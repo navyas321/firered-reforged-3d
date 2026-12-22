@@ -1553,18 +1553,45 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
     // The guards' way ends at Victory Road's mouth: the road is walked in, and the upper end of Route 23 (the Plateau's side) is reached from the road's far exit, not on foot from the south.
     let mouth = go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
-    use_strength(&mut app, &mut said);
-    let mut first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
-    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder search pushed one onto the floor switch and the rock barrier is gone: said {said:?}");
-    first.maps.extend(mouth.maps);
-    use_strength(&mut app, &mut said);
+    // The road's east exit (to Route 23's upper end) is behind all four switches.
+    victory_road_switches(&mut app, &mut said);
     let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("through the road to the Plateau: {e}"));
-    let seen: Vec<String> = first.maps.iter().chain(way.maps.iter()).cloned().collect();
+    let seen: Vec<String> = mouth.maps.iter().chain(way.maps.iter()).cloned().collect();
     eprintln!("victory road: {seen:?}");
-    for m in ["route23", "victory_road_1f", "victory_road_2f", "indigo_plateau"] {
+    for m in ["route23", "victory_road_2f", "indigo_plateau"] {
         assert!(seen.contains(&m.to_string()), "{m}: {seen:?}");
     }
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// From Victory Road's mouth: the three floor switches, the boulder let fall from 3F and 2F's second switch, after which the road's east exit is open to him.
+fn victory_road_switches(app: &mut App, said: &mut Vec<String>) {
+    let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
+    let none = |_: &str| false;
+    for (floor, switch, var) in [
+        ("victory_road_1f", Cell(20, 16), "VAR_MAP_SCENE_VICTORY_ROAD_1F"),
+        ("victory_road_2f", Cell(2, 19), "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER1"),
+        ("victory_road_3f", Cell(7, 7), "VAR_MAP_SCENE_VICTORY_ROAD_3F"),
+    ] {
+        if here(app).0 != floor {
+            go(app, floor, ANY, &opens, false, said).unwrap_or_else(|e| panic!("to {floor}: {e}"));
+        }
+        // 3F's switch is reached with the boulder of the west side: from the stairs at (5, 2).
+        if floor == "victory_road_3f" {
+            go(app, floor, Cell(5, 3), &opens, false, said).unwrap_or_else(|e| panic!("to 3F's west stairs: {e}"));
+        }
+        use_strength(app, said);
+        assert!(push_onto(app, switch, &[]).unwrap_or_else(|e| panic!("{floor}: {e}")), "{floor}: a boulder reaches the switch at {switch:?}");
+        settle_all(app, said);
+        assert_eq!(var_of(app, var), 100, "{floor}: the switch is pressed: {said:?}");
+    }
+    let fell = drop_boulders(app, &[Cell(7, 7)], said).unwrap_or_else(|e| panic!("3F: the boulder for 2F: {e}"));
+    assert!(fell >= 1, "a boulder is let fall from 3F");
+    go(app, "victory_road_2f", ANY, &none, false, said).unwrap_or_else(|e| panic!("down to 2F: {e}"));
+    use_strength(app, said);
+    assert!(push_onto(app, Cell(14, 19), &[]).unwrap_or_else(|e| panic!("2F: {e}")), "the fallen boulder reaches 2F's second switch");
+    settle_all(app, said);
+    assert_eq!(var_of(app, "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER2"), 100, "2F's second switch: {said:?}");
 }
 
 /// Victory Road's four floor switches, each pressed by a boulder pushed onto it, none handed past (owner D-1161, D-1162): 1F, the first of 2F, 3F, then the boulder let fall from 3F
@@ -1577,30 +1604,7 @@ fn victory_roads_four_switches_are_each_pressed_by_a_boulder() {
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
     let none = |_: &str| false;
     go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
-    for (floor, switch, var) in [
-        ("victory_road_1f", Cell(20, 16), "VAR_MAP_SCENE_VICTORY_ROAD_1F"),
-        ("victory_road_2f", Cell(2, 19), "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER1"),
-        ("victory_road_3f", Cell(7, 7), "VAR_MAP_SCENE_VICTORY_ROAD_3F"),
-    ] {
-        if here(&app).0 != floor {
-            go(&mut app, floor, ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to {floor}: {e}"));
-        }
-        // 3F's switch is reached with the boulder of the west side: from the stairs at (5, 2).
-        if floor == "victory_road_3f" {
-            go(&mut app, floor, Cell(5, 3), &opens, false, &mut said).unwrap_or_else(|e| panic!("to 3F's west stairs: {e}"));
-        }
-        use_strength(&mut app, &mut said);
-        assert!(push_onto(&mut app, switch, &[]).unwrap_or_else(|e| panic!("{floor}: {e}")), "{floor}: a boulder reaches the switch at {switch:?}");
-        settle_all(&mut app, &mut said);
-        assert_eq!(var_of(&app, var), 100, "{floor}: the switch is pressed: {said:?}");
-    }
-    let fell = drop_boulders(&mut app, &[Cell(7, 7)], &mut said).unwrap_or_else(|e| panic!("3F: the boulder for 2F: {e}"));
-    assert!(fell >= 1, "a boulder is let fall from 3F");
-    go(&mut app, "victory_road_2f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("down to 2F: {e}"));
-    use_strength(&mut app, &mut said);
-    assert!(push_onto(&mut app, Cell(14, 19), &[]).unwrap_or_else(|e| panic!("2F: {e}")), "the fallen boulder reaches 2F's second switch");
-    settle_all(&mut app, &mut said);
-    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_2F_BOULDER2"), 100, "2F's second switch: {said:?}");
+    victory_road_switches(&mut app, &mut said);
     go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("out to the Plateau: {e}"));
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1907,8 +1911,10 @@ fn rock_tunnel_leads_in_the_dark_through_both_ladders_to_route_10s_south_end() {
     }
     assert_eq!(here(&app).0, "rock_tunnel_1f", "up the last ladder, in the 1F's south part");
     // Route 10 has two parts too (the pond and the walls between them): the south door (18,37) leads to (8,57), the door cell of Route 10's south end, whose land is rows 56 to 61.
-    let way = go(&mut app, "route10", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out of the south door: {e}"));
-    eprintln!("rock tunnel: {:?}", way.maps);
+    // (18, 37) is FireRed's south arrow warp: he stands on it and holds south.
+    walk_to(&mut app, Cell(18, 37)).unwrap_or_else(|e| panic!("to the south door: {e}"));
+    hold_key(&mut app, Cell(0, 1), 40);
+    settle_all(&mut app, &mut said);
     assert_eq!(here(&app).0, "route10", "out of the south door");
     assert!(here(&app).1.1 >= 56, "Route 10's south end, not its north door: {:?}", here(&app).1);
     let _ = std::fs::remove_dir_all(dir);
