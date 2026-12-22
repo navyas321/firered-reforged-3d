@@ -180,6 +180,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In Saffron City some houses are drawn as bigger buildings with no door, Mr. Psychic's among them.
 - Maps: In Celadon City a tree by the north buildings hangs its leaves through RED.
 - Maps: In Celadon City the flower beds round the fountain are missing.
 - Maps: In Celadon City the fountain is a dry stone ring on a plain block.

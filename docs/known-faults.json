@@ -1,6 +1,7 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
+    {"id": "saffron-houses-no-door", "area": "Maps", "sees": "In Saffron City some houses are drawn as bigger buildings with no door, Mr. Psychic's among them.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "celadon-crown-through-red", "area": "Maps", "sees": "In Celadon City a tree by the north buildings hangs its leaves through RED.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "celadon-flower-beds-missing", "area": "Maps", "sees": "In Celadon City the flower beds round the fountain are missing.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "celadon-fountain-dry-on-block", "area": "Maps", "sees": "In Celadon City the fountain is a dry stone ring on a plain block.", "since": "1.3.2", "kind": "fault", "in_readme": false},

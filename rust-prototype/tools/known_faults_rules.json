@@ -33,6 +33,7 @@
     {"match": "^look\\|celadon-fountain-dry-on-block$", "entry": "celadon-fountain-dry-on-block"},
     {"match": "^look\\|celadon-flower-beds-missing$", "entry": "celadon-flower-beds-missing"},
     {"match": "^look\\|celadon-crown-through-red$", "entry": "celadon-crown-through-red"},
+    {"match": "^look\\|saffron-houses-no-door$", "entry": "saffron-houses-no-door"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
