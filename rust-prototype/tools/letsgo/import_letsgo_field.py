@@ -2313,12 +2313,26 @@ def building_parts(models, rec, door):
     read_here = 'aparts' not in rec      # (a model of the map's own keeps its parts: they are these, with their trees)
     building_of(models, rec, door)
     if len(_BUILDINGS[key]) == 2:
-        aparts = models.aparts(rec, trees=False)
-        for d in [door] + ([d2 for d2 in rec.get('doors') or () if d2.get('kind') == door.get('kind')] if read_here else []):
-            k = door_key(rec, d)
-            if len(_BUILDINGS.get(k, ())) != 3:
-                keep = building_of(models, rec, d)
-                _BUILDINGS[k] = (rec, keep, [p for p in aparts if p['key'] in keep])
+        doors = [door] + ([d2 for d2 in rec.get('doors') or () if d2.get('kind') == door.get('kind')] if read_here else [])
+        # setup-speed: every map's process read the same donor models again for these parts. The first hands them over through the run's folder (`share_things`);
+        # not for a model of the map's own, one a split building was joined in (building_of then keeps other parts) or a lane map's moved one.
+        share = None
+        if read_here and not rec.get('joined') and not rec.get('lane_map'):
+            share = ('donor-buildings', rec.get('area'), rec.get('name'), tuple(rec.get('root') or ()), door.get('kind'))
+        got = (shared_things(share) if share else None) or {}
+        keeps = {door_key(rec, d): building_of(models, rec, d) for d in doors}
+        if all({p['key'] for p in got.get(k[1:], ())} == keep for k, keep in keeps.items()):
+            for k, keep in keeps.items():
+                _BUILDINGS[k] = (rec, keep, got.get(k[1:], []))
+        else:
+            aparts = models.aparts(rec, trees=False)
+            for d in doors:
+                k = door_key(rec, d)
+                if len(_BUILDINGS.get(k, ())) != 3:
+                    keep = building_of(models, rec, d)
+                    _BUILDINGS[k] = (rec, keep, [p for p in aparts if p['key'] in keep])
+            if share:
+                share_things(share, {k[1:]: _BUILDINGS[k][2] for k in keeps})
         if read_here:
             models.lighten(rec)
     return _BUILDINGS[key][2]
