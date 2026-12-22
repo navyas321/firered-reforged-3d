@@ -56,6 +56,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - With Brilliant Diamond's files given to Setup, eleven more trainer classes wear Brilliant Diamond's own people: Aroma Lady, Crush Girl, Lady, Pokémon Breeder, both Rangers, Psychic (female), Ruin Maniac, both Tubers and Twins.
 - The help system is in: choose HELP in the START menu, or press F (RT on a controller), to read FireRed's own questions and answers for the place you stand in.
 - Songs the game asks for by number play (the Champion's victory song, the bikers' song and the like), DEOXYS's battle has its own song, and the title screen and the Hall of Fame play theirs, once Setup has made the song files.
+- Songs sound as they do on the cartridge, and are no longer quiet against everything else.
 - A masked flame, Charmander's tail first, is a whole flame, not a shard.
 - A trainer who walks up to talk to you stands in view beside RED, not hidden behind him.
 - Sounds as FireRed plays them: the ledge jump, a bump against a wall, leaving a place, saving, turning a page and the battle menus.
