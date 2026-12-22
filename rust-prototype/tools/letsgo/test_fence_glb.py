@@ -29,3 +29,20 @@ def test_a_panel_with_no_posts_is_one_span(tmp_path):
     rooms._made_parts(src, [("panel", (1.0, 1.0, 1.0, 1.0), [((2.0, 0.0, 2.95), (4.0, 0.4, 3.05))])])
     post, span, length = fence_glb.split(src, str(tmp_path / "post.glb"), str(tmp_path / "span.glb"))
     assert post is None and length == 2.0 and box_of(span) == [(0.0, 2.0), (0.0, 0.4), (-0.05, 0.05)]
+
+
+def test_the_made_runs_of_a_plan_are_merged_from_their_donor(tmp_path):
+    import glb_merge
+    import world_fit
+    src = str(tmp_path / "src.glb")
+    rooms._made_parts(src, [("post", (1.0, 1.0, 1.0, 1.0), [((-0.1, 0.0, z - 0.1), (0.1, 0.5, z + 0.1)) for z in (0.0, 1.0)]),
+                            ("rail", (1.0, 1.0, 1.0, 1.0), [((-0.02, 0.3, 0.0), (0.02, 0.35, 1.0))])])
+    donor = fence_glb.split(src, str(tmp_path / "post.glb"), str(tmp_path / "span.glb"))
+    run = dict(source="made", posts=[(2.0, 0.0, 3.0), (2.0, 0.0, 4.0), (2.0, 0.0, 5.0)], spans=[(0, 1, 1.0), (1, 2, 1.0)])
+    model = dict(source="model", posts=[], spans=[])
+    got = fence_glb.sources([run, model], lambda r: donor)
+    out = str(tmp_path / "fences.glb")
+    glb_merge.merge(got, out)
+    pts = [v for _, _, t in world_fit.glb_triangles(out, materials=True) for v in t]
+    box = [(round(min(v[i] for v in pts), 2), round(max(v[i] for v in pts), 2)) for i in range(3)]
+    assert box == [(1.9, 2.1), (0.0, 0.5), (2.9, 5.1)], box

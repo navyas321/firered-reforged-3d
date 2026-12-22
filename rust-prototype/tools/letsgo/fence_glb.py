@@ -39,3 +39,17 @@ def split(src, post_dst, span_dst):
     if donor['post'] is None:
         return None, write(span_dst, range(len(tris)), False), donor['length']
     return write(post_dst, donor['post'], False), write(span_dst, donor['rails'], True), donor['length']
+
+
+def sources(plan_runs, donor_of):
+    """The glb_merge sources of the made runs: [(file, points)], `donor_of(run)` = (post path or None, span path, length) as `split` answers."""
+    out = {}
+    for run in plan_runs:
+        if run['source'] != 'made':
+            continue
+        post, span, length = donor_of(run)
+        posts, spans = fence_plan.placements(run, length)
+        for path, points in ((post, posts), (span, spans)):
+            if path and points:
+                out.setdefault(path, []).extend(points)
+    return sorted(out.items())
