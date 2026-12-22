@@ -58,3 +58,26 @@ def test_an_own_house_that_fits_at_no_scale_is_sized_to_its_block(monkeypatch):
     assert seen == [('up', (3, 7, 2, 4)), ('down', (3, 7, 2, 4))]
     assert imp.own_town_fit(None, town, dict(at=(5, 5)), None, None, None) is None, 'no share of a block'
     assert 'own_town_fit(models, town, e, share' in open(imp.__file__, encoding='utf-8').read()
+
+
+def test_an_orange_roof_is_the_purple_houses_roof_tinted_and_nothing_else(tmp_path):
+    from PIL import Image
+    tex = tmp_path / 'tex' / 'area08'
+    tex.mkdir(parents=True)
+    dark = Image.new('RGBA', (4, 2), (97, 74, 120, 255))
+    dark.putpixel((0, 0), (40, 30, 50, 200))
+    dark.save(tex / imp.ROOF_PICTURES[0])
+    Image.new('RGBA', (4, 2), (166, 124, 199, 255)).save(tex / imp.ROOF_PICTURES[1])
+    Image.new('RGBA', (2, 2), (1, 2, 3, 255)).save(tex / 'house01_01_area08.png')
+    orange = (181 / 255, 142 / 255, 129 / 255)
+    assert imp.orange_roof(orange) and not imp.orange_roof((125 / 255, 83 / 255, 83 / 255)) and not imp.orange_roof((130 / 255, 98 / 255, 159 / 255))
+    rec = {'name': imp.ORANGE_HOUSE, 'texdir': str(tex), 'tmp': 'x'}
+    got = imp.roof_tinted(rec, orange, str(tmp_path / 'work'))
+    assert got['tmp'] == 'x' and rec['texdir'] == str(tex) and got['texdir'] != str(tex)
+    light = Image.open(os.path.join(got['texdir'], imp.ROOF_PICTURES[1])).getpixel((1, 1))
+    shade = Image.open(os.path.join(got['texdir'], imp.ROOF_PICTURES[0])).getpixel((0, 0))
+    assert light[0] > light[1] > light[2], light
+    assert shade[3] == 200 and shade[0] < Image.open(os.path.join(got['texdir'], imp.ROOF_PICTURES[0])).getpixel((1, 1))[0] < light[0]
+    assert Image.open(os.path.join(got['texdir'], 'house01_01_area08.png')).getpixel((0, 0)) == (1, 2, 3, 255)
+    assert Image.open(tex / imp.ROOF_PICTURES[1]).getpixel((1, 1)) == (166, 124, 199, 255), 'the source keeps its purple'
+    assert imp.roof_tinted(rec, orange, str(tmp_path / 'work'))['texdir'] == got['texdir']

@@ -2613,6 +2613,42 @@ def island_house_order(rgb, width, houses=ISLAND_HOUSES):
     return sorted(houses, key=lambda h: (sum((h[4][i] / 255 - rgb[i]) ** 2 for i in range(3)), abs(h[5] - width)))
 
 
+ORANGE_HOUSE = 'town005_00'     # Lavender's: the one house FireRed's orange roof is tinted on (its roof is a material of its own, roof01_area08)
+ROOF_PICTURES = ('roof01_01_area08.png', 'roof01_02_area08.png')
+
+
+def orange_roof(rgb):
+    """Whether FireRed's roof colour (0..1) is an orange one: warm and light (red over blue by 40 of 255 and at least 165)."""
+    return rgb[0] >= 165 / 255 - 1e-3 and rgb[0] - rgb[2] >= 40 / 255 - 1e-3
+
+
+def roof_tinted(rec, rgb, work):
+    """sevii-own-houses: `rec` with a copy of its textures in which the roof's two pictures wear `rgb`, each tile as light or dark as it was. The
+    house's other pictures and the pictures other houses read are untouched."""
+    from PIL import Image
+    want = [round(c * 255) for c in rgb]
+    dst = os.path.join(work, 'tex_roof_%02x%02x%02x' % tuple(want), os.path.basename(rec['texdir']))
+    if not os.path.isdir(dst):
+        shutil.copytree(rec['texdir'], dst + '.tmp', dirs_exist_ok=True)
+        found = [n for n in ROOF_PICTURES if os.path.exists(os.path.join(dst + '.tmp', n))]
+        pictures = [Image.open(os.path.join(dst + '.tmp', n)).convert('RGBA') for n in found]
+        greys = [p.convert('L') for p in pictures]
+        total = sum(sum(i * n for i, n in enumerate(g.histogram())) for g in greys)
+        mean = total / max(1, sum(g.width * g.height for g in greys))
+        for n, p, g in zip(found, pictures, greys):
+            out = Image.merge('RGB', [g.point(lambda v, c=c: min(255, round(c * v / max(1.0, mean)))) for c in want])
+            out.putalpha(p.getchannel('A'))
+            out.save(os.path.join(dst + '.tmp', n))
+        os.replace(dst + '.tmp', dst)
+    return dict(rec, texdir=dst)
+
+
+def island_roof(entry, fm, maps):
+    """FireRed's roof colour over the block of `entry`, or None."""
+    block = block_fit.building_block(fm, entry, [entry], _block_tiles(maps))
+    return roof_colour(fm, block) if block else None
+
+
 def island_house_cands(models, entry, fm, maps, log, mid):
     """The town houses an island's house entry is judged with, one candidate each, nearest roof first; [] when its roof cannot be read."""
     block = block_fit.building_block(fm, entry, [e_ for e_ in (entry,)], _block_tiles(maps))
@@ -5617,6 +5653,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             for one in island_house_cands(models, e, fm, maps, log, mid):
                 pl = place_building(models, [one], e, fm, ground_final, log, pinned=north, taken=occupied)
                 if pl:
+                    roof = island_roof(entry=e, fm=fm, maps=maps)
+                    if roof and orange_roof(roof) and pl['rec'].get('name') == ORANGE_HOUSE:
+                        pl = dict(pl, roof=roof)
                     break
         if pl is None and second is None and mine_door is None and md_list:
             town = own_town_houses(md_list, e)
@@ -5703,7 +5742,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             turn = area_rules.past_the_warp([p_ for p_ in building_parts(models, rec, d) if p_['key'] in pl['keep']], pl['src'], pl['dst'], k, ground_final, fm,
                                             e['cells'], e['at'], d['opening'], *(pl.get('axis') or (1.0, 1.0)))
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        info = convert_pl(pl, rec, dst)
+        info = convert_pl(pl, roof_tinted(rec, pl['roof'], models.work) if pl.get('roof') else rec, dst)
         if turn:
             scene_ground.mirror_glb(dst, turn['axis'], turn['plane'])
             pl = dict(pl, dst=turn['dst'], axis=turn['kxz'])
