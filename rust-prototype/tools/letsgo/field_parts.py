@@ -163,7 +163,7 @@ def kept_line(maps, why, n, total):
     return 'field: %s kept, %s (%d of %d)' % (' '.join(maps), why, n, total)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None, first=()):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None, first=(), finished=None):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
@@ -306,6 +306,11 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         for m in parts[j]:
             if m in made:
                 entries[m] = made[m]
+        if finished:      # import-stop-keeps: its files are whole in `out`: its entry is written and its key kept now, not when the run ends
+            with open(manifest_path + '.part', 'w') as f:
+                json.dump(dict(base_entries, **entries), f, indent=1)
+            os.replace(manifest_path + '.part', manifest_path)
+            finished()
         shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
         done.add(j)
         made_maps.update(parts[j])
