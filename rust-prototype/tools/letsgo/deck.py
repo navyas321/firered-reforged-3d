@@ -1,0 +1,282 @@
+"""Rule D, one plan per deck over water (piers, quays, jetties, plank bridges). Step D1: which cells are deck, and each deck as one run."""
+import os
+import math
+
+import scenery_kinds
+import tile_clip
+
+import wet_rules
+
+# FireRed's deck metatiles by tileset (numbers as in world.json's cells), read by eye from its own tiles: a deck's floor and its rim (the deck's edge tile).
+# The side a water cell shows under a deck (general 0x1cd..0x1cf) is water and no deck cell. A tileset's row counts on every map that wears it.
+DECK_TILES = {
+    'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)),      # planks
+    'secondary/vermilion_city': frozenset((0x1C1, 0x302, 0x303)) | frozenset(range(0x31B, 0x320)) | frozenset(range(0x2D4, 0x2DF))      # dock, rims, gangway
+    | frozenset(range(0x2EB, 0x2EE)) | frozenset(range(0x308, 0x30B)),      # the gangway's stone end and the planks up to it
+    'secondary/lavender_town': frozenset((0x2F0, 0x2F1, 0x2F2, 0x2F3, 0x2F4, 0x2F5, 0x2FC, 0x2FD, 0x300, 0x301, 0x302, 0x304, 0x305))
+    | frozenset(range(0x310, 0x316)) | frozenset((0x343, 0x345, 0x347, 0x34A, 0x34F)),      # Route 12's platforms, the gate house's deck, its plank walks
+    'secondary/sevii_islands_123': frozenset((692, 693, 694)),
+    'secondary/sevii_islands_45': frozenset((760, 761, 762)),
+    'secondary/sevii_islands_67': frozenset((739, 740, 741)),
+}
+# Walked cells with water on two sides that FireRed draws as no deck (read by eye the same way): by behaviour, sand and shallow water, a waterfall and a
+# current; by tile, necks of lawn, tall grass and sand, and in Vermilion the awning and the paved square.
+BEACH = (0x17, 0x21, 0x13, 0x50)
+LAND_TILES = {
+    'primary/general': frozenset((0x8, 0x9, 0xD, 0x10, 0x11, 0xD3, 0xD4, 0xD9, 0xDC, 0xE3, 0xE4, 0x132, 0x133, 0x134)),
+    'secondary/vermilion_city': frozenset((0x2C9, 0x2CD)),
+    'secondary/cinnabar_island': frozenset((0x285, 0x287)),
+}
+
+
+def cells(fm):
+    """The deck cells of a map, by FireRed's tiles: a set of (x, z). A blocked rim is deck; a water cell never is."""
+    ids = set().union(*(DECK_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    got = fm.get('cells') or []
+    w = len(fm['tiles'][0])
+    return {(i % w, i // w) for i, c in enumerate(got) if c & 0x3FF in ids and fm['tiles'][i // w][i % w] != 'W'}
+
+
+def runs(got):
+    """Touching deck cells are one deck: [set of cells], by each run's first cell."""
+    left, out = set(got), []
+    while left:
+        run, todo = set(), [min(left)]
+        left.discard(todo[0])
+        while todo:
+            x, z = todo.pop()
+            run.add((x, z))
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in left:
+                    left.discard(n)
+                    todo.append(n)
+        out.append(run)
+    return out
+
+
+def sea_cells(fm):
+    """(cells sea and bed lie under, those of them the table does not name): every deck cell, and a walked cell with water on two opposite sides that is no
+    beach (`wet_rules.pier_sea_cells`: a bridge whose tiles the table does not name yet keeps its sea rather than showing the void)."""
+    named = cells(fm)
+    land = set().union(*(LAND_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    got = fm.get('cells') or []
+    behaviours = fm.get('behaviors') or []
+    w = len(fm['tiles'][0])
+    unnamed = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if (x, z) not in named
+               and not (behaviours and behaviours[z * w + x] in BEACH) and not (got and got[z * w + x] & 0x3FF in land)]
+    return sorted(named | set(unnamed)), unnamed
+
+
+DECK_PAST_MODEL, DECK_LEVEL = 0.25, 0.05      # rule c: how far outside the outline, and off the walked height, a model's deck may lie
+
+
+def source(run, tris, walk):
+    """Rule c: 'model' when Let's Go's deck triangles `tris` cover every cell of the deck `run` (16 samples a cell), have no corner more than DECK_PAST_MODEL
+    outside its cells and lie within DECK_LEVEL of the walked height `walk(x, z)` under them; else 'made': the deck is made whole and nothing is mixed."""
+    for t in tris:
+        for x, y, z in t:
+            if not any(math.hypot(max(abs(x - a) - 0.5, 0.0), max(abs(z - b) - 0.5, 0.0)) <= DECK_PAST_MODEL + 1e-9 for a, b in run):
+                return 'made'
+    for a, b in run:
+        for i in range(4):
+            for k in range(4):
+                px, pz = a - 0.5 + (i + 0.5) / 4, b - 0.5 + (k + 0.5) / 4
+                if not any(y is not None and abs(y - walk(px, pz)) <= DECK_LEVEL for y in (_height_in(t, px, pz) for t in tris)):
+                    return 'made'
+    return 'model'
+
+
+def _height_in(t, x, z):
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-12:
+        return None
+    u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    w = 1 - u - v
+    return u * ay + v * by + w * cy if min(u, v, w) >= -1e-9 else None
+
+
+def zone(run, water):
+    """The cells a made deck clears of Let's Go's deck pieces: the deck's own, every cell beside it (corners too) and every water cell."""
+    return {(x + i, z + k) for x, z in run for i in (-1, 0, 1) for k in (-1, 0, 1)} | set(water)
+
+
+def cut(tris, cells_off):
+    """`tris` (three (x, y, z) each) without what lies on `cells_off`, cut exactly on the cells' edges."""
+    out = []
+    for t in tris:
+        lo_x, hi_x = min(v[0] for v in t), max(v[0] for v in t)
+        lo_z, hi_z = min(v[2] for v in t), max(v[2] for v in t)
+        keep = {(x, z) for x in range(math.floor(lo_x + 0.5), math.floor(hi_x + 0.5) + 1) for z in range(math.floor(lo_z + 0.5), math.floor(hi_z + 0.5) + 1)} - set(cells_off)
+        polys = tile_clip.clip_to_cells([(v[0], v[2]) for v in t], keep)
+        if polys is None:
+            out.append(t)
+            continue
+        for poly in polys:
+            pts = [tuple(sum(w[i] * t[i][n] for i in range(3)) for n in range(3)) for w in poly]
+            out += [(pts[0], pts[i], pts[i + 1]) for i in range(1, len(pts) - 1)]
+    return out
+
+
+def stays(foot, cells_off):
+    """A standing thing (container, lamp, post) goes or stays whole, by the cell its foot (x, z) is on."""
+    return tile_clip.area_cell(*foot) not in cells_off
+
+
+KERB_UP, KERB_WIDE = 0.05, 0.2      # rule e: the plain kerb, where Let's Go has no part for it
+
+
+def made(run, height, wet, bottom):
+    """Rule d: a made deck over the cells `run` at the walked height `height(x, z)`: {top: one quad a cell; side: a face from the top down to `bottom` on
+    every open edge (water beyond, `wet`); kerb: top, inner and outer face of a KERB_WIDE box along every open edge; kerb_edges}. A join with land has none."""
+    top, side, kerb, edges = [], [], [], []
+    for x, z in sorted(run):
+        x0, x1, z0, z1 = x - 0.5, x + 0.5, z - 0.5, z + 0.5
+        own = lambda px, pz: height(min(max(px, x - 0.49), x + 0.49), min(max(pz, z - 0.49), z + 0.49))      # a corner reads its own cell, not the water beyond
+        at = lambda px, pz: (px, own(px, pz), pz)
+        top.append([at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)])
+        for dx, dz, a, b in ((0, -1, (x0, z0), (x1, z0)), (1, 0, (x1, z0), (x1, z1)), (0, 1, (x1, z1), (x0, z1)), (-1, 0, (x0, z1), (x0, z0))):
+            if (x + dx, z + dz) in run or not wet(x + dx, z + dz):
+                continue
+            ya, yb = own(*a), own(*b)
+            edges.append(((x, z), (dx, dz)))
+            side.append([(a[0], bottom, a[1]), (b[0], bottom, b[1]), (b[0], yb, b[1]), (a[0], ya, a[1])])
+            ia, ib = (a[0] - dx * KERB_WIDE, a[1] - dz * KERB_WIDE), (b[0] - dx * KERB_WIDE, b[1] - dz * KERB_WIDE)
+            kerb.append([(a[0], ya + KERB_UP, a[1]), (b[0], yb + KERB_UP, b[1]), (ib[0], yb + KERB_UP, ib[1]), (ia[0], ya + KERB_UP, ia[1])])
+            for p, q, yp, yq in ((a, b, ya, yb), (ib, ia, yb, ya)):
+                kerb.append([(p[0], yp, p[1]), (q[0], yq, q[1]), (q[0], yq + KERB_UP, q[1]), (p[0], yp + KERB_UP, p[1])])
+    return dict(top=top, side=side, kerb=kerb, kerb_edges=edges)
+
+
+DECK_PIECES = ('roadbrige', 'asphalt', 'block01_area09', 'tile03_01_area09', 'plank')      # rule c: Let's Go's planks, pier floor, kerb trim, block side
+
+
+def deck_piece(material):
+    return any(word in (material or '').split('|')[0] for word in DECK_PIECES)
+
+
+def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
+    """Rules c and d, run once a map: each deck takes one source. A deck Let's Go's pieces fit is left alone; every other is made: the pieces on its cells,
+    the cells beside it and the water (outside a fitting deck) are cut off `files`, and its top, kerbs and sides are written to `dst`. Returns
+    {made, model: the number of decks of each source}."""
+    import stand_in
+    import wet_rules as wet
+    import world_fit
+    wanted = runs(cells(fm))
+    water = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'W'}
+    tris = [t for f in files for _, mat, t in world_fit.glb_triangles(f, materials=True) if deck_piece(mat)]
+    fits, made_runs = [], []
+    for run in wanted:
+        near = [t for t in tris if any(abs(v[0] - x) <= 1.5 and abs(v[2] - z) <= 1.5 for v in t for x, z in run)]
+        (fits if source(run, near, height) == 'model' else made_runs).append(run)
+    keep = faces
+    faces = dict(floor_deck=[], deck_side=[], deck_kerb=[])
+    if made_runs:
+        kept = set().union(*fits) if fits else set()
+        off = set().union(*(zone(run, water) for run in made_runs)) - kept
+        for f in files:
+            wet.cut_ground(f, {c: float('-inf') for c in off}, which=deck_piece)
+        for run in made_runs:
+            got = made(run, height, lambda x, z: (x, z) in water, sea_y - 0.3)
+            faces['floor_deck'] += got['top']
+            faces['deck_side'] += got['side']
+            faces['deck_kerb'] += got['kerb']
+        if keep is None:
+            stand_in.write_faces(dst, faces, pictures, rates)
+        else:
+            keep.update(faces)
+        log('%s: decks: %d made, %d as Let\'s Go has them' % (fm.get('id'), len(made_runs), len(fits)))
+    return dict(made=len(made_runs), model=len(fits))
+
+
+DECK_FILE = '%s_deck.glb'
+STONE_WORDS = ('asphalt',)
+TRIMS = ('tile03_01_area09', 'block01_area09')
+
+
+def pictures(files, work):
+    """({kind: png}, {kind: picture units a tile}) of a made deck, from the materials the map's own models wear: the top in the deck's floor picture (planks,
+    else the pier's stone), the kerb and the side in the block's trim where the models have it, else in the floor's. None where the models wear no deck picture."""
+    import stand_in
+    import world_fit
+    found = {}
+    for f in files:
+        for mat in {m.split('|')[0] for _, m, _ in world_fit.glb_triangles(f, materials=True) if m and deck_piece(m)}:
+            found.setdefault(mat, f)
+    order = sorted(found, key=lambda m: (any(t in m for t in TRIMS), any(s in m for s in STONE_WORDS), m))
+    if not order:
+        return None, None
+
+    def take(mat, kind):
+        return stand_in.material_picture(found[mat], mat, os.path.join(work, '%s.%s.png' % (kind, os.path.basename(found[mat]))))
+    floor = next((m for m in order if take(m, 'floor')), None)
+    if floor is None:
+        return None, None
+    edge = next((m for m in order if any(t in m for t in TRIMS) and take(m, 'edge')), floor)
+    png = dict(floor_deck=take(floor, 'floor'), deck_side=take(edge, 'edge'), deck_kerb=take(edge, 'edge'))
+    return png, {k: 0.25 for k in png}
+
+
+def bare_necks(fm, files, height):
+    """The walked land crossings (the cells sea_cells leaves out because FireRed draws land there) no written file has a ground under at the walked height."""
+    import world_fit
+    land = set().union(*(LAND_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    got, w = fm.get('cells') or [], len(fm['tiles'][0])
+    necks = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if got and got[z * w + x] & 0x3FF in land]
+    if not necks:
+        return [], None, None
+    ground = [(f, mat, t) for f in files for _, mat, t in world_fit.glb_triangles(f, materials=True)
+              if mat and (mat.startswith('sevii_floor') or scenery_kinds.is_ground(mat.split('|')[0]))]      # (a made island's own floor)
+
+    def covered(x, z):
+        return any(min(v[0] for v in t) - 0.01 <= x <= max(v[0] for v in t) + 0.01 and min(v[2] for v in t) - 0.01 <= z <= max(v[2] for v in t) + 0.01
+                   and all(abs(v[1] - height(x, z)) < 0.2 for v in t) for _, _, t in ground)
+    bare = [c for c in necks if not covered(*c)]
+    if not bare or not ground:
+        return bare, None, None
+    f, mat, _ = min(ground, key=lambda g: math.hypot(g[2][0][0] - bare[0][0], g[2][0][2] - bare[0][1]))
+    return bare, f, mat
+
+
+def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
+    """Rules c and d on one map's written files, and the ground of its bare land crossings: the scene entry of its deck file, or None when the map has
+    neither. `files` are cut in place."""
+    import hashlib
+    import tempfile
+
+    import stand_in
+    at = lambda x, z: grid[min(max(int((z + 0.5) * res), 0), len(grid) - 1)][min(max(int((x + 0.5) * res), 0), len(grid[0]) - 1)]
+    bare, donor, material = bare_necks(fm, files, at)
+    if not cells(fm) and not material:
+        return None
+    dst = os.path.join(out, DECK_FILE % mid)
+    with tempfile.TemporaryDirectory() as work:
+        faces, png, rates, made_decks = {}, {}, {}, 0
+        if cells(fm):
+            deck_png, deck_rates = pictures(files, work)
+            if deck_png is None:
+                log('%s: decks: the map\'s models wear no deck picture: none made' % mid)
+            else:
+                got = lay(files, dict(fm, id=mid), at, sea_y, deck_png, deck_rates, dst, log=log, faces=faces)
+                made_decks = got['made']
+                if made_decks:
+                    png.update(deck_png)
+                    rates.update(deck_rates)
+        if material:
+            picture = stand_in.material_picture(donor, material.split('|')[0], os.path.join(work, 'neck.png'))
+            if picture:
+                faces['floor_neck'] = [[(x + dx, at(x, z), z + dz) for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))] for x, z in bare]
+                png['floor_neck'], rates['floor_neck'] = picture, 0.25
+                log('%s: decks: %d walked land crossing(s) had no ground of their own: laid in %s' % (mid, len(bare), material))
+        if not any(faces.get(k) for k in png):
+            return None
+        stand_in.write_faces(dst, {k: v for k, v in faces.items() if k in png}, png, rates)
+    return dict(path='letsgo/%s' % (DECK_FILE % mid), source="the decks FireRed has where Let's Go's own pieces do not fit them, and the ground of a walked land crossing that had none",
+                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+
+
+def fills_off(fills, fm):
+    """Rule e: the cells of the fills `fills` that are not planted because they lie on a deck: every one there but a fence."""
+    on = cells(fm)
+    return {tuple(f['cell']) for f in fills if tuple(f['cell']) in on and f.get('kind') != 'fence'}
