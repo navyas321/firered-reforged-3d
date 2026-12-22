@@ -85,6 +85,12 @@ def test_a_pane_of_glass_alone_is_no_window():
     assert R.window_with_frame(bare, 1) is None
 
 
+def test_a_flat_sheet_is_no_window():
+    """BUG-4cb5a46b (room-back-wall-slot): the volunteer house's window was one flat sheet under a material not named glass: a black square on the wall."""
+    sheet = model([("window01_8", 0, box_tris(0, 0.0, 200.0, 0.0, 160.0, 0.0, 0.0)[:2])], ["wood01"])
+    assert R.window_with_frame(sheet, 1) is None
+
+
 def test_a_pane_whose_picture_is_only_its_animation_is_passed_over(tmp_path):
     two = box_tris(0, 0.0, 100.0, 0.0, 100.0, 0.0, 1.0)[:2]
     mdl = model([("monitor_pic", 0, two)], ["screen01"])

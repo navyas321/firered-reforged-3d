@@ -2066,11 +2066,17 @@ def pane_of_animation(romfs, mdl, bone):
     return "Transparent" in moving.get(name, {})
 
 
+FRAME_DEPTH = 2.0      # model units (100 a cell): the thinnest window frame the release wears is over 5
+
+
 def window_with_frame(mdl, bone):
     """ROOM-PIECES K4 (b): a window candidate holds a triangle that is not glass. A lump of glass alone is offered as its whole part (frame and glass) when that part holds one,
-    else it is passed over. Returns the bone to use, or None."""
+    else it is passed over. Returns the bone to use, or None. A frame stands out of the wall: a part flat as a sheet holds none, whatever its material is named
+    (BUG-4cb5a46b: Lavender's volunteer house drew a black sheet for its window)."""
     def has_frame(b):
-        return any(not scenery_kinds.is_glass(material_name(mdl, t[0])) for t in mdl.triangles([b]))
+        e = mdl.extent([b])
+        return e is not None and min(e[0][1] - e[0][0], e[2][1] - e[2][0]) >= FRAME_DEPTH and any(
+            not scenery_kinds.is_glass(material_name(mdl, t[0])) for t in mdl.triangles([b]))
     if has_frame(bone):
         return bone
     part = mdl.objects[bone][0] if bone in mdl.objects else mdl.m["bones"][bone]["parent"]
