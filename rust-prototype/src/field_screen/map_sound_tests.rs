@@ -14,7 +14,7 @@ fn map(item: bool) -> (App, firered_native_prototype::TestPath) {
     app.init_resource::<TownMapScreen>()
         .init_resource::<super::super::hand_back::HandBack>()
         .init_resource::<super::super::team_screen::Team>()
-        .add_systems(Update, town_map_screen::controls.after(update));
+        .add_systems(Update, (super::super::hand_back::new_frame, town_map_screen::controls).chain().after(update));
     app.edit_schedule(Update, |s| {
         s.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
     });

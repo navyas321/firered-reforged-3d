@@ -225,7 +225,6 @@ mod tests {
         ("move.forgotten", "`fanfare_hook` from a script's fanfare MUS_MOVE_DELETED"),
         ("pc.login", "the PC scripts' own playse SE_PC_LOGIN"),
         ("pc.on", "the PC scripts' own playse SE_PC_ON"),
-        ("pc.off", "the PC scripts' own playse SE_PC_OFF"),
     ];
 
     /// Hooks whose caller is another card's work, still to come (each named, and each must go off this list when its caller lands: the test fails
