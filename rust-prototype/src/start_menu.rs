@@ -27,6 +27,8 @@ pub(super) enum Entry {
     Player,
     Save,
     Option,
+    /// The HELP SYSTEM (help_system.c; FireRed opens it on L, which this game turns the camera with): the help window over the field.
+    Help,
     Exit,
 }
 
@@ -42,6 +44,7 @@ impl Entry {
             Entry::Player => firered_native_prototype::core::DEFAULT_PLAYER_NAME,
             Entry::Save => "SAVE",
             Entry::Option => "OPTION",
+            Entry::Help => "HELP",
             Entry::Exit => "EXIT",
         }
     }
@@ -55,6 +58,7 @@ impl Entry {
             Entry::Player => (Icon::Trainer, Accent::Gold),
             Entry::Save => (Icon::Save, Accent::Teal),
             Entry::Option => (Icon::Options, Accent::Slate),
+            Entry::Help => (Icon::Place, Accent::Teal),
             Entry::Exit => (Icon::Exit, Accent::Flame),
         }
     }
@@ -70,6 +74,7 @@ impl Entry {
             Entry::Player => "Check your money and other game data.",
             Entry::Save => "Save your game with a complete record of your progress to take a break.",
             Entry::Option => "Adjust various game settings such as text speed, game rules, etc.",
+            Entry::Help => "Look up how to play, topic by topic: what to do, how to do it, what a word means.",
             Entry::Exit => "Go to the title screen or quit the game.",
         }
     }
@@ -121,7 +126,7 @@ pub(super) fn menu_list(state: &firered_native_prototype::core::State, data: &fi
     if has_team {
         v.push(Entry::Pokemon);
     }
-    v.extend([Entry::Bag, Entry::Player, Entry::Option, Entry::Exit]);
+    v.extend([Entry::Bag, Entry::Player, Entry::Option, Entry::Help, Entry::Exit]);
     v
 }
 
@@ -131,7 +136,7 @@ pub(super) fn entries(has_team: bool) -> Vec<Entry> {
     if has_team {
         v.push(Entry::Pokemon);
     }
-    v.extend([Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit]);
+    v.extend([Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Help, Entry::Exit]);
     v
 }
 
@@ -378,6 +383,10 @@ pub(super) struct StartMenu {
     back_to: Option<Back>,
     /// Opened or closed this frame: the key that did it must not also act on the field.
     pub just_changed: bool,
+    /// HELP was chosen: the help window opens next (help_screen::open_from_menu takes this).
+    pub help_request: bool,
+    /// The help window is up over the field: the field stands still (mirrored from help_screen each frame).
+    pub help_showing: bool,
     root: Option<Entity>,
     /// What the drawn menu shows; it is drawn again when this changes.
     drawn: Option<String>,
@@ -453,7 +462,7 @@ impl StartMenu {
         self.root
     }
     pub fn blocks_field(&self) -> bool {
-        self.open || self.just_changed
+        self.open || self.just_changed || self.help_showing
     }
 }
 
@@ -758,6 +767,11 @@ pub(super) fn controls(
                 menu.open = false;
                 menu.just_changed = true;
                 s.game.pending_script = Some((firered_native_prototype::safari::RETIRE_SCRIPT.into(), "Safari".into()));
+            }
+            // The HELP SYSTEM: the menu is left and the help window opens over the field (help_screen::open_from_menu reads the request).
+            Action::Open(Entry::Help) => {
+                menu.leave_for_field();
+                menu.help_request = true;
             }
             Action::Open(Entry::Save) => menu.open_save(&session),
             Action::Open(Entry::Exit) => menu.leaving = Some(0),
@@ -1158,7 +1172,7 @@ mod tests {
     /// D-185 (BL-3067): the menu's entries and SAVE's YES / NO are in capitals, as FireRed has them.
     #[test]
     fn entries_are_in_capitals() {
-        let all = [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit];
+        let all = [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Help, Entry::Exit];
         for e in all {
             assert!(!e.label().chars().any(|c| c.is_ascii_lowercase()), "{:?}", e.label());
         }
@@ -1316,8 +1330,9 @@ mod tests {
     #[test]
     fn exit_asks_title_quit_or_cancel() {
         let e = entries(true);
-        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)), "EXIT asks instead of closing");
-        assert_eq!(press(&e, 5, Press::Back), (5, Action::Close), "B still just closes the menu");
+        // (changed on purpose with the HELP row: it sits before EXIT, so EXIT is the row after it)
+        assert_eq!(press(&e, 6, Press::Choose), (6, Action::Open(Entry::Exit)), "EXIT asks instead of closing");
+        assert_eq!(press(&e, 6, Press::Back), (6, Action::Close), "B still just closes the menu");
         assert_eq!(leave_press(0, Press::Choose), (0, Some(Leave::Title)));
         assert_eq!(leave_press(0, Press::Down), (1, None));
         assert_eq!(leave_press(1, Press::Choose), (1, Some(Leave::Quit)));
@@ -1326,25 +1341,38 @@ mod tests {
         assert_eq!(leave_press(1, Press::Back), (1, Some(Leave::Stay)));
     }
 
+    /// The HELP row closes the menu and asks for the help window; while that is up the field stands still, and HELP sits last before EXIT as in the help design.
+    #[test]
+    fn the_help_row_asks_for_the_help_and_the_field_waits_while_it_is_up() {
+        let list = entries(true);
+        assert_eq!(list[list.len() - 2], Entry::Help);
+        assert_eq!(Entry::Help.label(), "HELP");
+        let mut m = StartMenu::default();
+        assert!(!m.blocks_field());
+        m.help_showing = true;
+        assert!(m.blocks_field());
+    }
+
     #[test]
     fn entries_appear_in_firered_order_once_earned() {
         // BL-2871 test 2: no POKéMON before a team.
-        assert_eq!(entries(false), vec![Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit]);
-        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit]);
+        assert_eq!(entries(false), vec![Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Help, Entry::Exit]);
+        assert_eq!(entries(true), vec![Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Help, Entry::Exit]);
     }
 
     #[test]
     fn the_navigation_table_moves_wraps_opens_and_goes_back() {
         // BL-2871 test 1: every press leads where the design says; back always closes.
         let e = entries(true);
-        assert_eq!(press(&e, 0, Press::Up), (5, Action::Stay));
-        assert_eq!(press(&e, 5, Press::Down), (0, Action::Stay));
+        assert_eq!(press(&e, 0, Press::Up), (6, Action::Stay));
+        assert_eq!(press(&e, 6, Press::Down), (0, Action::Stay));
         assert_eq!(press(&e, 0, Press::Choose), (0, Action::Open(Entry::Pokemon)));
         assert_eq!(press(&e, 1, Press::Choose), (1, Action::Open(Entry::Bag)));
         assert_eq!(press(&e, 2, Press::Choose), (2, Action::Open(Entry::Player)));
         assert_eq!(press(&e, 3, Press::Choose), (3, Action::Open(Entry::Save)));
         assert_eq!(press(&e, 4, Press::Choose), (4, Action::Open(Entry::Option)));
-        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Exit)));
+        assert_eq!(press(&e, 5, Press::Choose), (5, Action::Open(Entry::Help)));
+        assert_eq!(press(&e, 6, Press::Choose), (6, Action::Open(Entry::Exit)));
         for c in 0..e.len() {
             assert_eq!(press(&e, c, Press::Back), (c, Action::Close));
             assert_eq!(press(&e, c, Press::PartyOrder), (c, Action::Open(Entry::Pokemon)));
@@ -1359,7 +1387,7 @@ mod tests {
 
     #[test]
     fn every_entry_has_firered_s_help_sentence_and_its_word() {
-        for e in [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Exit] {
+        for e in [Entry::Pokedex, Entry::Pokemon, Entry::Bag, Entry::Player, Entry::Save, Entry::Option, Entry::Help, Entry::Exit] {
             assert!(!e.help().is_empty() && !e.label().is_empty());
         }
         assert_eq!(Entry::Pokemon.help(), "Check and organize POKéMON that are traveling with you in your party.");

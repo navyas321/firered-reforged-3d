@@ -4228,6 +4228,9 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
+    // The help system stops every clock under it (FireRed's field task does not run while the help's task owns the screen): a script that
+    // waits on a delay, a fade, a walk or a line of words resumes exactly where it stood when the help closes.
+    let delta = if start_menu.as_ref().is_some_and(|m| m.help_showing) { 0. } else { delta };
     // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
     if !up.is_some_and(|u| u.0) {
         field.actor_time += delta;
@@ -11667,6 +11670,25 @@ mod no_save_tests {
     /// is enabled; saving is the start menu's or a script's own): with saving ON and a real file, F5, the start menu's key and the
     /// team's key leave the file's bytes as they were; RETURN TO TITLE's save (YES) leaves them; the autosave and the save on exit
     /// write nothing until the script ends, and the autosave writes then.
+    /// The help over a script's wait: the clocks stop while the help is up and the script resumes exactly where it stood.
+    #[test]
+    fn a_script_waiting_on_a_delay_resumes_exactly_where_it_was_after_the_help() {
+        let mut rig = waiting(Case::Delay);
+        let left = |rig: &Rig| rig.app.world().resource::<Field>().remaining;
+        let before = left(&rig);
+        assert!(before > 0., "the delay has time left");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = true;
+        for _ in 0..20 {
+            tick(&mut rig.app, false);
+        }
+        assert_eq!(left(&rig), before, "under the help the delay does not run down");
+        assert!(matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "and the script still waits");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = false;
+        tick(&mut rig.app, false);
+        let after = left(&rig);
+        assert!(after < before || !matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "after the help the delay runs on from where it was");
+    }
+
     #[test]
     fn nothing_saves_while_a_script_waits_and_the_autosave_writes_when_it_ends() {
         for case in [Case::Message, Case::Delay, Case::Chooser] {
