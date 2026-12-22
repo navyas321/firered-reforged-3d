@@ -1,0 +1,32 @@
+{
+  "id": "a-cliff-edge-over-a-slope-or-the-games-ground-gets-its-wall",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "indigo_plateau",
+    "pewter",
+    "route10",
+    "route11",
+    "route12",
+    "route14",
+    "route15",
+    "route16",
+    "route17",
+    "route18",
+    "route22",
+    "route23",
+    "route25",
+    "route3",
+    "route4",
+    "route9",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "saffron_connection",
+    "viridian"
+  ],
+  "changes": "Where a shelf of ground stands over a slope the model does not draw, or over ground the game fills in itself a step or more lower, the open edge still showed the sky or the far world through it from a low camera (Route 4's shelves beside the Mt. Moon gate). The importer now lays the wall from the edge down to the ground below it there too, in the picture of the cliff beside it. Edges with a wall, beside water, at a ledge, under a building or inside a hill are left as before.",
+  "gains": "less sky seen through the cliffs of these maps",
+  "at": "1.3.2"
+}
