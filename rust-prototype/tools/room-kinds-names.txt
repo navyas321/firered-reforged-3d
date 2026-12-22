@@ -395,8 +395,9 @@ UndergroundPath | 2ae 29d | lamp | floor lamp
 UndergroundPath | 2af 2b6 2b7 2be 2bf 2b4 2b5 2bc 2bd 2c4 2c5 2b8 2b9 2c6 2c7 2c0 2c1 2c2 2c3 | stairs | tunnel stairs with a yellow rail (2c0 to 2c3 the warp cells)
 General | 110 118 111 119 112 11a 113 11b 120 121 131 123 128 12a 12b 12c 130 1cb 1cc 1d3 1d4 1d0 1d2 1d9 1e0 1e2 212 213 21a 21b | sea | sea water, its shore edges and rocks in it (harbors, the SS Anne dock; MB_OCEAN_WATER)
 General | 1c1 | wall | pale dock edge (SS Anne dock)
-IslandHarbor | 28c 28e 28f 294 295 296 297 29d 2ac 2ad 2ae 2af | pier | walkable pier with rails and a ladder into the sea
-IslandHarbor | 288 289 28a 290 298 2c3 2c4 2cb 2c5 2c6 2cd | wall | harbor building walls, pillars and the railing along the quay
+IslandHarbor | 28c 28d 28e 28f 294 295 296 297 29d 2a5 | quay rail | the quay's green railings and posts, standing on floor
+IslandHarbor | 2ac 2ad 2ae 2af | sea | the sea at the pier's end: its rock rim and the gangway's cell (MB_OCEAN_WATER)
+IslandHarbor | 288 289 28a 290 298 2c3 2c4 2cb 2c5 2c6 2cd | wall | harbor building walls and pillars
 IslandHarbor | 2c0 2c1 2c2 2c8 2c9 2ca | doorway | 3x2 harbor door (2c9 walkable)
 VermilionCity | 325 | unclear | white post on the quay: a bollard
 VermilionCity | 2d4 2d5 2d6 2ff 306 307 30b 30c 30d | doorway | 3x3 dock gate with a shutter (2ff walkable)
