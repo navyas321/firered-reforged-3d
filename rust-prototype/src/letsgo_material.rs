@@ -4166,6 +4166,44 @@ mod despawned_mesh_tests {
         assert!(app.world().get_entity(e).is_err(), "still gone, and nothing was made of it");
     }
 
+    /// Every kind (BUG-86ccc40c): an entity met in a query may be let go in the same frame (a map crossing lets its scenery and people go), so no command puts a
+    /// component on one with `insert`, which panics on it; `try_insert` passes it over.
+    #[test]
+    fn no_command_inserts_on_an_entity_that_may_be_gone() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../src");
+        let mut left = vec![];
+        let mut dirs = vec![src];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                let text: String = std::fs::read_to_string(&path).unwrap().lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+                for (at, found) in text.match_indices(".entity(") {
+                    let mut depth = 1;
+                    let mut rest = &text[at + found.len()..];
+                    let close = rest.char_indices().find(|(_, c)| {
+                        depth += match c { '(' => 1, ')' => -1, _ => 0 };
+                        depth == 0
+                    });
+                    rest = close.map_or("", |(i, _)| rest[i + 1..].trim_start());
+                    if rest.starts_with(".remove::<") {
+                        rest = rest.find("()").map_or("", |i| rest[i + 2..].trim_start());
+                    }
+                    if rest.starts_with(".insert(") {
+                        left.push(format!("{}:{}", path.file_name().unwrap().to_string_lossy(), text[..at].matches('\n').count() + 1));
+                    }
+                }
+            }
+        }
+        assert!(left.is_empty(), "{} plain inserts on an entity: {left:?}", left.len());
+    }
+
     /// The other systems that mark a mesh they were handed: one let go in the same frame (queued before the mark is applied) is passed over too.
     #[test]
     fn a_mark_for_a_mesh_that_is_gone_is_passed_over_too() {
