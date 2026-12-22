@@ -281,6 +281,24 @@ def faces(found, solids):
     return out
 
 
+def _between(tri, lo, hi):
+    """The part of a triangle with x in [lo, hi], as triangles."""
+    poly = list(tri)
+    for sign, edge in ((1, lo), (-1, -hi)):
+        cut = []
+        for p, q in zip(poly, poly[1:] + poly[:1]):
+            dp, dq = sign * p[0] - edge, sign * q[0] - edge
+            if dp >= 0:
+                cut.append(p)
+            if dp * dq < 0:
+                k = dp / (dp - dq)
+                cut.append(tuple(u + (v - u) * k for u, v in zip(p, q)))
+        poly = cut
+        if not poly:
+            return []
+    return [(poly[0], poly[i], poly[i + 1]) for i in range(1, len(poly) - 1)]
+
+
 def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
     """Rule c: one donor out of a whole fence's triangles (((x, y, z) x3), standing on y = 0): {post, span, length} as `lay` takes them. The posts are the
     vertex-joined groups shorter than a rail; the span is every rail triangle between the middles of the first two posts, turned along +x. A fence with no posts
@@ -313,6 +331,5 @@ def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
         return dict(post=[], span=[turned(t, lo, mid(tris, b)) for t in tris], length=size(tris))
     first, second = mid(posts[0], a), mid(posts[1], a)
     across = mid(posts[0], b)
-    span = [turned(t, first, across) for t in rails if first - 1e-6 <= sum(v[a] for v in t) / 3 <= second + 1e-6]
-    span = [tuple((min(max(x, 0.0), second - first), y, z) for x, y, z in t) for t in span]      # cut at the posts' middles, where the cut is hidden
+    span = [piece for t in rails for piece in _between(turned(t, first, across), 0.0, second - first)]      # cut at the posts' middles, where the cut is hidden
     return dict(post=[turned(t, first, across) for t in posts[0]], span=span, length=second - first)
