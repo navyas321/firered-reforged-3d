@@ -7408,6 +7408,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
             cls = max(sorted(set(near)), key=near.count) if near else 'grass'
             quads.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     wanted = [c for c in stand_in.GROUND_CLASSES + stand_in.PIER_CLASSES if c in quads]
+    if 'rock' not in wanted and any(stand_in.rock_wall_cell(fm, x, z) and rock(x, z) for z in range(h) for x in range(w)):
+        wanted.append('rock')      # BUG-9f535b9a: the picture its rock walls' tops wear, where no cell one walks on is rock
     work = os.path.join(models.work, 'sevii')
     os.makedirs(work, exist_ok=True)
 
@@ -7449,7 +7451,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         cut = fence_run.cut_samples(dst, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor'))
         if cut:
             log(f'{mid}: made rock: {cut} triangle(s) under a building cut away')
-    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
+    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads.get(c, ()))} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
         + (f"; rock walls (SV-4) in {looks['wall']} {looks['wall_height']:.2f} high, {len(walls)} faces" if walls else ''))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
