@@ -84,7 +84,7 @@ def test_the_row_names_the_rooms_that_draw_them():
 def test_a_wall_thing_is_made_by_its_tables_maker_not_the_block_its_name_falls_back_to():
     """The crest, the lift's panel and its lamp rail were made as `block` (a 0.3 deep box): a kind found nowhere took the maker its NAME gives, over the table's."""
     kinds = load(os.path.join(PROTO, "room-kinds.json"))["kinds"]
-    for kind, maker in (("gym crest", "panel"), ("button panel", "panel"), ("lamp rail", "lamp_rail")):
+    for kind, maker in (("gym crest", "crest"), ("button panel", "panel"), ("lamp rail", "lamp_rail")):
         assert rooms.piece_how({}, "Room", kind, {kind: rooms.made_how_for(kind)}, kinds[kind]) == maker, kind
     assert rooms.piece_how({}, "Room", "barrel", {"barrel": "barrel"}, kinds["gym crest"] | {"made": "block"}) == "barrel"
     with open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8") as f:
