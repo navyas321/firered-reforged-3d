@@ -344,9 +344,15 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
         doors |= {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
     import loose_things      # (lazily: it reads this module's pieces)
     free = loose_things.free_cells(fm, doors)
+    held = set()
+    if maps is not None:
+        import block_fit
+        ours, ways = block_fit.building_metatiles(maps), world_fit.entries(fm, maps)
+        held = {c for e in ways for c in block_fit.building_block(fm, e, ways, ours)}
+    plants = loose_things.plant_cells(fm, held | doors) if maps is not None else set()
     dropped = 0
     for e, f in scenes:
-        n = loose_things.drop_file(f, free)
+        n = loose_things.drop_file(f, free, plants)
         if n:
             dropped += n
             with open(f, 'rb') as fh:

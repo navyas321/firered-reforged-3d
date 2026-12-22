@@ -49,23 +49,82 @@ def loose(pos, idx, free):
     return out
 
 
-def drop_file(path, free):
-    """The file without its loose rocks and props; the number of triangles taken."""
+def plant_cells(fm, held=()):
+    """The cells FireRed draws a tree or a fence on, never a building: blocked, of that kind, in no house's prop and not in `held` (the buildings' blocks)."""
+    houses = [p for p in fm.get('props', ()) if p.get('kind') in ('house', 'lab')]
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and (x, z) not in held and area_rules.fill_kind(fm, x, z) in ('tree', 'fence')
+            and not any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in houses)}
+
+
+def _cells(lo, hi):
+    return {(x, z) for x in range(area_rules.cell_of(lo[0] + 0.05, 0)[0], area_rules.cell_of(hi[0] - 0.05, 0)[0] + 1)
+            for z in range(area_rules.cell_of(0, lo[2] + 0.05)[1], area_rules.cell_of(0, hi[2] - 0.05)[1] + 1)}
+
+
+def strays(pieces, allowed):
+    """The pieces of building that stand on FireRed's trees alone (saffron-ochre-wall-slab). `pieces`: [(lo, hi)] boxes of the file's building pieces;
+    pieces whose boxes touch are one building, and it goes only when every cell under all of it is in `allowed`. Returns their indices."""
+    group = list(range(len(pieces)))
+
+    def root(i):
+        while group[i] != i:
+            group[i] = group[group[i]]
+            i = group[i]
+        return i
+    order = sorted(range(len(pieces)), key=lambda i: pieces[i][0][0])
+    for n, i in enumerate(order):
+        for k in order[n + 1:]:
+            if pieces[k][0][0] > pieces[i][1][0] + 0.1:
+                break
+            if all(pieces[i][0][a] <= pieces[k][1][a] + 0.1 and pieces[k][0][a] <= pieces[i][1][a] + 0.1 for a in (1, 2)):
+                group[root(k)] = root(i)
+    under, whole = {}, {}
+    for i, (lo, hi) in enumerate(pieces):
+        r = root(i)
+        under.setdefault(r, set()).update(_cells(lo, hi))
+        whole.setdefault(r, []).append(i)
+    return {i for r, ids in whole.items() if under[r] and under[r] <= allowed for i in ids}
+
+
+def drop_file(path, free, plants=frozenset()):
+    """The file without its loose rocks and props, and without a building that stands on FireRed's trees and fences alone (`plants`); the number of
+    triangles taken."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     taken = 0
     uses = collections.Counter(nd['mesh'] for nd in j['nodes'] if 'mesh' in nd)
-    for i, m in list(low_over_walked._nodes(j)):
+    nodes = list(low_over_walked._nodes(j))
+
+    def read(m, p):
+        pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+        return pos, [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+
+    def name(p):
+        return j['materials'][p['material']].get('name', '') if 'material' in p else ''
+
+    built, boxes = [], []      # every piece of building of the file, and its box
+    for i, m in nodes:
+        for n, p in enumerate(j['meshes'][j['nodes'][i]['mesh']]['primitives']):
+            if plants and 'indices' in p and scenery_kinds.kind(name(p)) == 'building':
+                pos, idx = read(m, p)
+                for g in low_over_walked._pieces(pos, idx):
+                    ps = [pos[idx[t + q]] for t in g for q in range(3)]
+                    built.append((i, n, g))
+                    boxes.append((tuple(map(min, zip(*ps))), tuple(map(max, zip(*ps)))))
+    stray = {}
+    for k in strays(boxes, plants):
+        i, n, g = built[k]
+        stray.setdefault((i, n), set()).update(g)
+    for i, m in nodes:
         nd = j['nodes'][i]
         prims = [dict(p, attributes=dict(p['attributes'])) for p in j['meshes'][nd['mesh']]['primitives']]
         before = taken
-        for p in prims:
-            mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-            if 'indices' not in p or not may_go(mat):
+        for n, p in enumerate(prims):
+            if 'indices' not in p or not (may_go(name(p)) or (i, n) in stray):
                 continue
-            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-            idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
-            gone = loose(pos, idx, free)
+            pos, idx = read(m, p)
+            gone = loose(pos, idx, free) if may_go(name(p)) else stray[(i, n)]
             if not gone:
                 continue
             keep = [k for t in range(0, len(idx) - 2, 3) if t not in gone for k in idx[t:t + 3]]

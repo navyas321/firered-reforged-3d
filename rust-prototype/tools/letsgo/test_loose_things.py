@@ -35,3 +35,14 @@ def test_the_file_loses_the_loose_rock_and_keeps_the_rest(tmp_path):
     g.save(path)
     assert loose_things.drop_file(path, FREE) == 1
     assert loose_things.drop_file(path, FREE) == 0, 'twice is once'
+
+
+def test_a_building_on_firereds_trees_alone_is_a_stray_and_one_that_reaches_a_houses_cell_stays():
+    fm = dict(tiles=['XXXXXXXXXX'], cells=[20] * 10, tree_metatiles=[20], props=[dict(kind='house', at=(8, 0), size=(2, 1))])
+    plants = loose_things.plant_cells(fm)
+    assert plants == {(x, 0) for x in range(8)}
+    wall = lambda x0, x1: ((x0, 0.0, -0.4), (x1, 3.0, 0.4))
+    # a slab of two touching pieces over trees alone; a house whose one end reaches over the trees beside it
+    pieces = [wall(0.6, 1.5), wall(1.5, 2.4), wall(5.6, 7.4), wall(7.4, 9.4)]
+    assert loose_things.strays(pieces, plants) == {0, 1}
+    assert loose_things.strays(pieces, set()) == set()
