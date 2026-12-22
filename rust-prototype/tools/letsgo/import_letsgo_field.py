@@ -2979,7 +2979,7 @@ def one_building(fm, a, b):
 
 def turned_away(fm, entry, door):
     """harbour-houses-no-door: whether the house placed for a way in shows it no door. Let's Go's houses open south and a ferry house's way out is north, so
-    harbour_copy stands it with its back to the way in: that back takes the opening a back way in takes (doorway frame, the wall cut, a dark inside)."""
+    a house stood for one has its back to the way in (no house does since BUG-28d7231e: harbour_halls)."""
     side = way_out_side(fm, entry)
     return harbour_entry(fm, entry) and side is not None and door.get('opening') != side
 
@@ -3118,71 +3118,74 @@ def harbour_entry(fm, entry):
     return any(tuple(w['at']) == tuple(entry['at']) and w['map'].endswith('_harbor') for w in fm.get('warps', ()))
 
 
-def harbour_cells(fm, entry):
-    """The cells of the harbour FireRed draws behind its way in: its one warp cell is the step before it, one walks south into it. Row by row below the warp, the run of
-    blocked cells through the warp's column; a block that reaches the map's last row goes one row on (FireRed's roof runs off the map). The entry's own cells where no
-    blocked cell lies below."""
+def harbour_hall_block(fm, entry):
+    """harbour-doors (BUG-28d7231e): the cells of FireRed's harbour hall below a way in, (x0, x1, z0, z1, porch): five wide about the way in's column, from the first row
+    blocked (or off the map) across all five, three rows at most. `porch`: the row between is the narrow one the way in leads through (One, Two Island, Navel Rock).
+    A hall whose rows lie past the map's last row is whole all the same."""
     x, z = (int(v) for v in entry['cells'][0])
     tiles = fm['tiles']
-    out = []
-    for row in range(z + 1, len(tiles)):
-        if tiles[row][x] != 'X':
-            break
-        x0 = x1 = x
-        while x0 > 0 and tiles[row][x0 - 1] == 'X':
-            x0 -= 1
-        while x1 + 1 < len(tiles[row]) and tiles[row][x1 + 1] == 'X':
-            x1 += 1
-        out += [(c, row) for c in range(x0, x1 + 1)]
-        if row == len(tiles) - 1:
-            out += [(c, row + 1) for c in range(x0, x1 + 1)]
-    if not out:
-        return [tuple(c) for c in entry['cells']]
-    widest = max(sum(1 for _, r in out if r == row) for _, row in out)      # Two Island's and Navel Rock's first row is narrower, walked cells at its ends: a box of
-    return [(c, r) for c, r in out if sum(1 for _, r2 in out if r2 == r) == widest]      # the rows of full width stands over no walked cell
+    wide = lambda row: row >= len(tiles) or all(0 <= c < len(tiles[row]) and tiles[row][c] == 'X' for c in range(x - 2, x + 3))
+    z0 = z + 1 if wide(z + 1) else z + 2
+    z1 = z0
+    while z1 - z0 < 2 and wide(z1 + 1):
+        z1 += 1
+    return x - 2, x + 2, z0, z1, z0 > z + 1
 
 
-def harbour_copy(models, cands, entry, fm, ground):
-    """harbour-buildings (1.3.2): a harbour no house of the map fits at a building's own scales takes the first house of the candidates whose door faces the way
-    one comes out, else (every door of Let's Go's houses opens south and a harbour's way out is north) of one whose door faces the other way, standing on the
-    block with its back to the way in; smallest first, made the size of FireRed's harbour cells (each axis on its own, never larger than it is), its door at the entry (a house turned
-    away shows no door to anyone: the middle of its box stands on the middle of the block, and its box, not its cells, is the block's size); smaller by
-    tenths while it still stands on a cell one walks on. None when no candidate's door faces either way."""
-    side = way_out_side(fm, entry)
-    block = harbour_cells(fm, entry)
-    xs, zs = [c[0] for c in block], [c[1] for c in block]
-    want = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
-    by_size = sorted(cands, key=lambda c: building_area(models, c[0], c[1]))
-    back = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}.get(side)
-    for cand in [c for c in by_size if not side or c[1].get('opening') == side] + [c for c in by_size if side and c[1].get('opening') == back]:
-        rec, d = cand[0], cand[1]
-        parts = building_parts(models, rec, d)
-        keep = building_of(models, rec, d)
-        if not parts:
-            continue
-        src, dst = world_fit.door_face(d), world_fit.entry_face(entry, d['opening'])
-        turned = bool(side) and d.get('opening') == back
-        if turned:
-            vs = [v for p in parts for n, tri in p['tris'] if scenery_kinds.kind(n) != 'walk' for v in tri]
-            if not vs:
-                continue
-            ends = [(min(v[i] for v in vs), max(v[i] for v in vs)) for i in (0, 2)]
-            kx, kz = (min(1.0, w / max(hi - lo, 1e-6)) for w, (lo, hi) in zip(want, ends))
-            off = [(lo + hi) / 2 - src[i] for i, (lo, hi) in enumerate(ends)]      # the box's middle from the door
-            mid = ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2)
-        else:
-            cover = area_rules.covered_cells(parts, src, dst, 1.0, ground, tall=True)
-            if not cover:
-                continue
-            have = (max(c[0] for c in cover) - min(c[0] for c in cover) + 1, max(c[1] for c in cover) - min(c[1] for c in cover) + 1)
-            kx, kz = (min(1.0, w / h) for w, h in zip(want, have))
-        for shrink in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
-            if turned:
-                dst = (mid[0] - kx * shrink * off[0], mid[1] - kz * shrink * off[1])
-            cells, dy = area_rules.placed_cells(parts, src, dst, 1.0, ground, fm, entry['cells'], kx=kx * shrink, kz=kz * shrink, walked_only=True)
-            if not cells:
-                return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(kx * shrink, kz * shrink))
-    return None
+def harbour_hall_piece(out, deep, porch):
+    """The hall made by rule, five cells wide and `deep` rows, about its own middle, facing south: a grey-blue wall with blue lines and a red mark, a dark doorway in
+    its north face (in the porch's, a three wide row further north, when `porch`), an orange striped roof, and red steel frames over the water at both sides. Its
+    materials are `hall_*` and `roof_*`: the game's fade thins them between the camera and RED (cutaway.rs made_roof)."""
+    import import_letsgo_rooms as rooms
+    rgb = lambda r, g, b: (r / 255.0, g / 255.0, b / 255.0, 1.0)
+    south, north = deep / 2.0, -deep / 2.0
+    face = north - (1.0 if porch else 0.0)
+    high, door, tall = 2.0, 0.5, 1.7
+    wall = [((-2.5, -0.3, north + 0.4), (2.5, high, south))]
+    dark = [((-door, 0.0, face + 0.35), (door, tall, face + 0.4))]
+    half = 1.5 if porch else 2.5
+    front = face + 0.4 if not porch else north + 0.4
+    wall += [((-half, -0.3, face), (-door, high, front)), ((door, -0.3, face), (half, high, front)), ((-door, tall, face), (door, high, front))]
+    if porch:      # the hall's own north face beside the porch
+        wall += [((-2.5, -0.3, north), (-1.5, high, north + 0.4)), ((1.5, -0.3, north), (2.5, high, north + 0.4))]
+    lines = [((x0, y, south), (x1, y + 0.1, south + 0.04)) for y in (0.6, 0.85) for x0, x1 in ((-2.4, -0.5), (0.5, 2.4))]
+    mark = [((-0.4 + 0.1 * k, 1.05 - 0.12 * k, south), (0.4 - 0.1 * k, 1.17 - 0.12 * k, south + 0.05)) for k in range(4)]
+    stripes = lambda odd, x0, x1, z0, z1: [((x0 + k * 0.25, high, z0), (x0 + (k + 1) * 0.25, high + 0.3, z1)) for k in range(int(round((x1 - x0) / 0.25))) if k % 2 == odd]
+    roof_a, roof_b = stripes(0, -2.5, 2.5, north, south), stripes(1, -2.5, 2.5, north, south)
+    if porch:
+        roof_a += stripes(0, -1.5, 1.5, face, north)
+        roof_b += stripes(1, -1.5, 1.5, face, north)
+    edge = [((-2.5, high - 0.12, south), (2.5, high + 0.2, south + 0.1))]
+    steel, base = [], []
+    for side in (-1, 1):
+        for zc in (north + 0.9, south + 0.5):
+            for px in (side * 2.65, side * 3.35):
+                for pz in (zc - 0.4, zc + 0.4):
+                    steel.append(((px - 0.07, -0.6, pz - 0.07), (px + 0.07, 1.6, pz + 0.07)))
+            for y in (0.7, 1.5):
+                for pz in (zc - 0.4, zc + 0.4):
+                    steel.append(((min(side * 2.5, side * 3.4), y, pz - 0.05), (max(side * 2.5, side * 3.4), y + 0.1, pz + 0.05)))
+            base.append(((min(side * 2.55, side * 3.45), -0.6, zc - 0.5), (max(side * 2.55, side * 3.45), -0.2, zc + 0.5)))
+    return rooms._made_parts(out, [('hall_wall', rgb(172, 189, 205), wall), ('hall_dark', rgb(24, 24, 36), dark), ('hall_line', rgb(72, 130, 200), lines),
+                                   ('hall_mark', rgb(210, 70, 60), mark), ('roof_orange', rgb(224, 104, 90), roof_a), ('roof_light', rgb(240, 160, 112), roof_b),
+                                   ('roof_edge', rgb(176, 32, 48), edge), ('hall_steel', rgb(200, 60, 50), steel), ('hall_base', rgb(172, 189, 205), base)], tops_out=True)
+
+
+def harbour_halls(out, mid, fm, entries, ground_y):
+    """One made hall a harbour way in of `entries`, at the walking height before it, and the cells it stands on (no fill's, no made house's)."""
+    scenes, cells = [], set()
+    for n, e in enumerate(e_ for e_ in entries if harbour_entry(fm, e_)):
+        x0, x1, z0, z1, porch = harbour_hall_block(fm, e)
+        x, z = (int(v) for v in e['cells'][0])
+        raw, dst = os.path.join(out, '%s_harbour_hall_%d_raw.glb' % (mid, n)), os.path.join(out, '%s_harbour_hall_%d.glb' % (mid, n))
+        harbour_hall_piece(raw, z1 - z0 + 1, porch)
+        wrap_glb(raw, dst, (float(x), float(ground_y(x, z)), (z0 + z1) / 2.0), 0.0, name='harbour_hall')
+        os.remove(raw)
+        scenes.append(dict(path='letsgo/%s' % os.path.basename(dst), source="made by rule: FireRed's harbour hall below (%d, %d)" % (x, z),
+                           sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()))
+        rows = range(z + 1, z1 + 1)
+        cells |= {(c, r) for c in range(x0, x1 + 1) for r in rows if 0 <= r < len(fm['tiles']) and 0 <= c < len(fm['tiles'][r]) and fm['tiles'][r][c] == 'X'}
+    return scenes, cells
 
 
 NARROWEST_AXIS = 0.6      # a doorless block's house: no axis under this share of the other (a squeezed house is worse than a small one)
@@ -3190,7 +3193,7 @@ NARROWEST_AXIS = 0.6      # a doorless block's house: no axis under this share o
 
 def doorless_copy(models, src_door, entry, fm, ground):
     """doorless-fit (1.3.2): the town's house (`src_door`, (model record, door)) where the plain copy does not fit its doorless block (`entry['doorless']`), as
-    harbour_copy sizes a harbour: made the size of the block's cells, each axis on its own, never larger than it is, neither axis under NARROWEST_AXIS of the other
+    follows: made the size of the block's cells, each axis on its own, never larger than it is, neither axis under NARROWEST_AXIS of the other
     (the narrower takes the smaller house, not a stretched one); the middle of its box on the block's middle from side to side and its front on the block's front
     row (the street, south); smaller by tenths while it stands on a cell one walks on. None when none stands, or its door does not face south."""
     rec, d = src_door[0], src_door[1]
@@ -5292,7 +5295,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # Entries: each to the model whose band holds it.
     # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
     # warp at Vermilion's pier got a Pallet house on the pier).
-    all_entries = [e for e in world_fit.entries(fm, maps, ports=bool(stand)) if e['map'] not in HARBOURS]      # BUG-2cf6cddb (Q4): a Sevii island's port is a building
+    ways = world_fit.entries(fm, maps, ports=bool(stand))
+    harbours = [e for e in ways if harbour_entry(fm, e)]      # BUG-28d7231e: a Sevii ferry harbour is a hall made by rule (harbour_halls), no house
+    all_entries = [e for e in ways if e['map'] not in HARBOURS and not harbour_entry(fm, e)]
     # stills10-diglett-entrances-sealed: a cave's way out (the wall cell an arrow warp leads into, FireRed's exit tiles) is an entry of kind 'cave'
     # as an outdoor cave mouth is (SF-4): the model's own cave door if it has one there, else the cave mouth of another model. No fill stands on it
     # (area_rules.ways_in) and a wall of the model over it is cut (the Diglett's Cave entrances: Let's Go's room has its way in as a light shaft,
@@ -5573,10 +5578,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     pl, bound = None, False
                 else:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building fits by SF-4e: {pl["rec"]["name"]} {pl["door"]["node"]} as on next/0.17.0 (bound)')
-        if pl is None and cands and harbour_entry(fm, e):
-            pl = harbour_copy(models, cands, e, fm, ground_final)
-            if pl is not None:
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): the harbour takes {pl["rec"]["name"]} {pl["door"]["node"]} in the box of its own cells (harbour-buildings)')
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
             report['no_building'] = report.get('no_building', []) + [list(e['at'])]
@@ -5664,6 +5665,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     def place_doorless(e):
         timed_place(e, final=True)
         return tuple(e['at']) in covers
+    halls, hall_cells = harbour_halls(out, mid, fm, harbours, ground_final)
+    entries_out.extend(halls)
+    occupied |= hall_cells
     doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
     def make_donor_of(e_o, o_):
         """BUILDING-BACKS-1221 B4: a way in with no building of its own on its map (the Safari Zone's way out) takes the building Let's Go draws at the OTHER outdoor way into
@@ -6608,6 +6612,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
     # cell D-260 lowered (it already holds a Let's Go thing), keep today's fill.
     mound_cells = area_rules.mound_cells(fm, lowered) if not cave else set()
+    doorless |= hall_cells      # the harbour hall's cells are no fill's
     mound_cells -= doorless      # doorless-houses: never a mound, a rock or a tree on a building's cell
     for x, z in doorless:
         heights['cover'][z][x] = 1.0      # doorless-houses

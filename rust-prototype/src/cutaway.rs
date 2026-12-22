@@ -49,7 +49,7 @@ pub fn fades_piece(kind: u32, flat: bool) -> bool {
 /// `roof_*`). It is a plain glTF material, which the fade never reached: the striped awning stood whole between the camera and RED. It takes the made rock's
 /// field material (letsgo_material::fade_made_rock) and thins as any other thing on the line to his head.
 pub fn made_roof(material: &str) -> bool {
-    material == "roof" || material.starts_with("roof_")
+    material == "roof" || material.starts_with("roof_") || material.starts_with("hall_")      // hall_*: the made harbour hall (BUG-28d7231e)
 }
 
 /// Whether a flat ground or paving piece at height `piece_y` is spared by the fade: only while it lies at or under RED's head. A road or a lawn he walks on is
@@ -152,7 +152,7 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
 mod tests {
     #[test]
     fn a_made_roof_one_walks_under_is_one_the_fade_reaches() {
-        for roof in ["roof", "roof_white", "roof_blue", "roof_front_white"] {
+        for roof in ["roof", "roof_white", "roof_blue", "roof_front_white", "hall_wall", "hall_steel"] {
             assert!(made_roof(roof), "{roof}");
         }
         for other in ["post", "white", "blue", "counter", "house_roof", ""] {
