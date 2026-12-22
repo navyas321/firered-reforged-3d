@@ -129,6 +129,11 @@ enum Case {
 // Contact before Intimidate: the party the first case leaves is the next case's (Intimidate's EKANS is a POISON type, which POISON POINT cannot poison).
 const NAMED_ONLY: [Case; 10] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate, Case::Mega, Case::Espeon, Case::Umbreon];
 
+/// `--battle-flow-ball ITEM_<NAME>_BALL`: the ball the ball case carries beside the POKe BALLS, selects and throws (the GREAT BALL when none is named).
+fn ball_named(args: impl IntoIterator<Item = String>) -> String {
+    args.into_iter().skip_while(|a| a != "--battle-flow-ball").nth(1).unwrap_or_else(|| "ITEM_GREAT_BALL".into())
+}
+
 /// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
 /// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
 struct DoubleStage {
@@ -980,7 +985,8 @@ pub(super) fn drive(
             // CH-12: ten GREAT BALLS for the ball case and for no other; the selected ball is the POKe BALL again.
             {
                 let persistence::Session { data, state, .. } = &mut *session;
-                let great = data.ids["ITEM_GREAT_BALL"];
+                // Another ball than the default is named for the ball case only: the other cases' bags stay as they were.
+                let great = data.ids[if case == Case::Ball { ball_named(std::env::args()) } else { "ITEM_GREAT_BALL".into() }.as_str()];
                 let have = firered_native_prototype::shops::in_bag(data, state, great);
                 if have > 0 {
                     state.bag.remove(data, great, have);
@@ -1298,7 +1304,8 @@ pub(super) fn drive(
             if director.player.showing_line() && director.player.shown.len() == 1 {
                 shot(&mut c, sm, format!("{tag}-opening"));
             }
-            if director.player.shown.last().is_some_and(|l| l.ends_with(" used GREAT BALL!")) {
+            let used = format!(" used {}!", super::bag_screen::item_name(&session.data, session.data.ids[ball_named(std::env::args()).as_str()]));
+            if director.player.shown.last().is_some_and(|l| l.ends_with(&used)) {
                 shot(&mut c, sm, format!("{tag}-used-line"));
             }
             if matches!(director.player.ball, Some(battle_director::Ball::Resting(_))) {
@@ -1693,7 +1700,7 @@ pub(super) fn drive(
                     return;
                 }
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-                let great = session.data.ids["ITEM_GREAT_BALL"];
+                let great = session.data.ids[ball_named(std::env::args()).as_str()];
                 let key = match (case, sm.sub) {
                     // The row with one kind's ball and the POKe BALL selected has the arrows (two kinds are carried).
                     (Case::Ball, 0) => {
@@ -1876,8 +1883,8 @@ pub(super) fn drive(
                     // the selected ball.
                     Case::Ball => {
                         let data = &session.data;
-                        let great = data.ids["ITEM_GREAT_BALL"];
-                        has(&format!("{} used GREAT BALL!", session.state.player_name()))
+                        let great = data.ids[ball_named(std::env::args()).as_str()];
+                        has(&format!("{} used {}!", session.state.player_name(), super::bag_screen::item_name(data, great)))
                             && has("Gotcha!")
                             && has("was added to your team.")
                             && firered_native_prototype::shops::in_bag(data, &session.state, great) == 9
@@ -2131,6 +2138,13 @@ fn owed_presses(has: &dyn Fn(&str) -> bool) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ball_case_throws_the_ball_that_is_named() {
+        let args = |a: &[&str]| super::ball_named(a.iter().map(|s| s.to_string()));
+        assert_eq!(args(&["game", "--battle-flow-ball", "ITEM_ULTRA_BALL", "--battle-flow-ball-shots"]), "ITEM_ULTRA_BALL");
+        assert_eq!(args(&["game", "--battle-flow-ball-shots"]), "ITEM_GREAT_BALL");
+    }
+
     use super::*;
 
     /// BUG-26e99f10: the team-share case's lines owe one press more than the same battle's lines without the team-share line: the line
