@@ -51,6 +51,32 @@ def startup_line(clear=True):
     return 'start-up work of this process: ' + parts
 
 
+_CALLS = {}      # name -> [seconds, calls]: the heavy calls inside a map's steps (a call inside another is in both)
+
+
+def tally(name):
+    """Decorator: the wall seconds of every call are added to `name`, said for each map (`calls_line`)."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def timed(*args, **kwargs):
+            t0 = time.time()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                entry = _CALLS.setdefault(name, [0.0, 0])
+                entry[0] += time.time() - t0
+                entry[1] += 1
+        return timed
+    return wrap
+
+
+def calls_line(mid):
+    """One log line for the map just made: what each timed call took since the last line, the most first."""
+    parts = ', '.join('%s %.1f (%d)' % (n, s, c) for n, (s, c) in sorted(_CALLS.items(), key=lambda kv: -kv[1][0])) or 'none timed'
+    _CALLS.clear()
+    return '%s: calls (s): %s' % (mid, parts)
+
+
 class phase:
     """Context manager: says one line when a phase of the import begins and one when it ends, each with the time of day, so every later
     saving is measured from the log (`field clock:` lines; nothing else of the run changes)."""

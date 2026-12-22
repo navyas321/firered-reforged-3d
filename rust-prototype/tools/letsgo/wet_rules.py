@@ -23,6 +23,7 @@ W3  BUG-3a792f3a: past the map's edge, on a cell a connected map holds as FireRe
     the nearest sample of its water as for W2, else none (all of it is cut). The connected map draws its own water there.
 
 Standard library and the importer's own readers (harbour_rules.classes / write_walk)."""
+import contextlib
 import hashlib
 import json
 import math
@@ -3080,7 +3081,9 @@ def _reads_kept(fn):
 
     @functools.wraps(fn)
     def run(*a, **k):
-        with world_fit.kept_parses():
+        # wet-ground-once: the steps of one map each ask the ground of the same files (GroundAt); a file whose bytes have not changed is binned once a map
+        # (held per file by its digest, as the border pass holds it); a file a step rewrote is read again.
+        with world_fit.kept_parses(), (holding_ground() if _HOLD_GROUND is None else contextlib.nullcontext()):
             try:
                 return fn(*a, **k)
             finally:

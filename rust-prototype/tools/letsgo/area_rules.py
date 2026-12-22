@@ -3306,6 +3306,14 @@ def line_kind(fm, x, z):
     return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
 
 
+def line_no_cube(fm, fills):
+    """kerb-mounds: the line cells the game must not stand its own block on (<map>_walls.json, `no_cube`): where nothing stands (`bare`: the game would stand a stone
+    block on the gangway's awning cell) and where the fill's own thing is drawn (a low rail or wall leaves the cell's side open to the walls rule)."""
+    drawn = {tuple(f['cell']) for f in fills if f.get('drawn')}
+    return sorted((x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+                  if ch == 'X' and line_kind(fm, x, z) and (line_kind(fm, x, z) == 'bare' or (x, z) in drawn))
+
+
 # BUG-9f8873ae: FireRed draws a rock in the sea over four water cells (top left, top right, bottom left, bottom right); every fill pass reads blocked land ('X') only, so
 # none stood. primary/general's three pictures of it.
 SEA_ROCKS = ((0x110, 0x111, 0x118, 0x119), (0x1CB, 0x1CC, 0x1D3, 0x1D4), (0x212, 0x213, 0x21A, 0x21B))
