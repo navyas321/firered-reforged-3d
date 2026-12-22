@@ -5541,5 +5541,8 @@ mod data_file_tests {
 
 #[cfg(test)]
 mod puzzle_tests;
+
+#[cfg(test)]
+mod credits_walks;
 #[cfg(test)]
 mod rules_parity;
