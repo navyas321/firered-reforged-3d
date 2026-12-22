@@ -197,6 +197,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
 - Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
 - Maps: In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.
+- Maps: On the S.S. ANNE's deck a dark panel stands in the sky and the sea ends in flat plates.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
 
 **Not built yet:**
