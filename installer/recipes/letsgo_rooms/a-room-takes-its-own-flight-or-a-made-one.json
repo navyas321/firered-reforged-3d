@@ -1,0 +1,32 @@
+{
+  "id": "a-room-takes-its-own-flight-or-a-made-one",
+  "areas": [
+    "CeladonCity_Condominiums_1F",
+    "CeladonCity_Condominiums_2F",
+    "CeladonCity_Condominiums_3F",
+    "CeladonCity_Condominiums_Roof",
+    "CeladonCity_DepartmentStore_2F",
+    "CeladonCity_DepartmentStore_3F",
+    "CeladonCity_DepartmentStore_4F",
+    "CeladonCity_DepartmentStore_5F",
+    "CeladonCity_GameCorner",
+    "PewterCity_Museum_2F",
+    "SilphCo_11F",
+    "TrainerTower_1F",
+    "TrainerTower_2F",
+    "TrainerTower_3F",
+    "TrainerTower_4F",
+    "TrainerTower_5F",
+    "TrainerTower_6F",
+    "TrainerTower_7F",
+    "TrainerTower_8F",
+    "TrainerTower_Lobby",
+    "TrainerTower_Roof",
+    "UndergroundPath_EastEntrance",
+    "UndergroundPath_SouthEntrance",
+    "UndergroundPath_WestEntrance"
+  ],
+  "changes": "Stairs in the Department Store, the Condominiums, the Trainer Tower and other rooms are the room's own flight or one made to fit, not another building's",
+  "gains": "stairs that belong to the room",
+  "at": "1.4.0"
+}
