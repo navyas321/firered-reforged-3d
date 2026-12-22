@@ -37,15 +37,13 @@ THINGS = {
 
 # Outdoor things no rule makes today, (thing, tileset): the metatiles. No decision leaves one of these out: each is open work (card every-thing-has-maker).
 OUTDOOR_OPEN = {
-    ('fountain', 'secondary/celadon_city'): '720-725',
-    ('handrail', 'secondary/saffron_city'): '786-787 799',
-    ('mailbox', 'secondary/saffron_city'): '815',
-    ('sign', 'primary/general'): '2-3',
-    ('sign', 'secondary/saffron_city'): '780 828',
+    ('fountain', 'secondary/celadon_city'): '720-725',      # Celadon's own model draws it (fountain01_area06): no rule of ours stands anything there
 }
 
 # Room kinds with no maker of their own: where Let's Go has no part for one, a plain block stands on its cells. Open work (card every-thing-has-maker).
-BLOCK_ONLY = {"TV", "bed", "bicycle", "bin", "binoculars", "blackboard", "blueprints", "bookshelf", "chair", "cupboard", "diary", "display case", "dresser", "floor sign", "food", "fountain", "game console", "generator", "gravestone", "kitchen", "lamp", "notice", "plant", "planter", "pole", "rock", "rubble", "rug", "seat", "shelf", "shutter", "sign", "sofa", "space shuttle", "telephone", "teleporter", "town map", "tree", "truck", "wall computer", "window", "wireless monitor"}
+BLOCK_ONLY = {"TV", "bed", "bicycle", "bicycle parts", "bin", "blackboard", "blueprints", "bookshelf", "chair", "cupboard", "deck chair", "diary", "display case", "dresser", "floor bicycle", "floor console", "floor sign", "fountain", "game console", "generator", "gravestone", "kitchen", "lamp", "notice", "planter", "pole", "rock", "rug", "seat", "shelf", "sofa", "space shuttle", "stool", "telephone", "teleporter", "town map", "tree", "truck", "walked bicycle parts", "walked display case", "walked game console", "wall computer", "window", "wireless monitor"}
+# kinds the table names that no room plan lays, so no maker is asked for them
+NEVER_LAID = {"lounger head", "lounger foot"}
 
 
 def expand(text):
@@ -87,10 +85,10 @@ def test_every_outdoor_thing_has_a_maker_or_is_listed():
 
 
 def test_a_thing_without_a_maker_is_found():
-    """A made-up map: one handrail cell no rule makes, one beside it that the map's fences take."""
-    m = dict(tiles=[".XX"], cells=[1, 786, 787], tilesets=["primary/general", "secondary/saffron_city"], signs=[], props=[], fence_metatiles=[787], behaviors=[0] * 3,
+    """A made-up map: one fountain cell no rule makes, one beside it that the map's fences take."""
+    m = dict(tiles=[".XX"], cells=[1, 720, 721], tilesets=["primary/general", "secondary/celadon_city"], signs=[], props=[], fence_metatiles=[721], behaviors=[0] * 3,
              stone_metatiles=[], warps=[], connections=[])
-    assert outdoor_without_a_maker([m]) == {("handrail", "secondary/saffron_city"): {786}}
+    assert outdoor_without_a_maker([m]) == {("fountain", "secondary/celadon_city"): {720}}
 
 
 def test_every_room_thing_has_a_maker_or_is_listed():
@@ -99,11 +97,16 @@ def test_every_room_thing_has_a_maker_or_is_listed():
     block = set()
     for name, kind in kinds.items():
         if kind["class"] in ("piece", "wall", "cushion", "cover"):
+            if name in NEVER_LAID:
+                continue
             how = kind.get("made") or rooms.made_how_for(name)
             assert rooms.MAKERS.get(how), "%s: no maker %s" % (name, how)
             if how == "block":
                 block.add(name)
     assert block == BLOCK_ONLY
+    with open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8") as f:
+        laid = {piece["kind"] for plan in json.load(f)["rooms"].values() for piece in plan}
+    assert not laid & NEVER_LAID
 
 
 def test_the_importers_fill_takes_every_line_cell_of_the_real_maps():
