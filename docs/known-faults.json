@@ -14,7 +14,7 @@
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "route8-lawn-over-red", "area": "Maps", "sees": "Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "rooms-wrong-furniture", "area": "Rooms", "sees": "Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump.", "since": "1.3.0", "kind": "fault", "in_readme": false},
-    {"id": "furniture-dropped", "area": "Rooms", "sees": "A cabin door in the S.S. ANNE's 3F corridor is left out.", "since": "1.3.1", "kind": "fault", "in_readme": false},
+    {"id": "furniture-dropped", "area": "Rooms", "sees": "The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "low-pieces-over-paths", "area": "Maps", "sees": "On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "celadon-lawn-over-paths", "area": "Celadon City", "sees": "Along the north and south edges a flat lawn can hang over the walked ground.", "since": "1.3.0", "kind": "fault", "in_readme": false}

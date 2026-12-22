@@ -115,7 +115,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Rooms**
 
 - The Day Cares, the Fan Clubs and the Lavender Volunteer house have their own tables, computers, windows and plants.
-- Furniture a room asks for is made for that room, at its own size, not left out or borrowed.
+- Furniture a room asks for is made for that room, at its own size, not left out or borrowed; the cabin door in the S.S. ANNE's 3F corridor is there.
 - Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room.
 - Counters are drawn once, with flat tops and closed ends, the Indigo Plateau Center among them.
 
@@ -131,7 +131,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump.
-- Rooms: A cabin door in the S.S. ANNE's 3F corridor is left out.
+- Rooms: The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
 - Celadon City: Along the north and south edges a flat lawn can hang over the walked ground.
