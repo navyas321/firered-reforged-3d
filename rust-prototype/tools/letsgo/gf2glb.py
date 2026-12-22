@@ -2227,7 +2227,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     a, b2, c = f[t], f[t + 1], f[t + 2]
                     if a in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened or scenery_kinds.standing_piece(name) is not None:      # a tree, hedge or boulder is never cut (by material: also one of a skipped shader)
                         continue
-                    corners = ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2]))
+                    # a cut that is by height too (cave_plan.model_cut) is told each corner's height
+                    corners = tuple((cols[0][v][0], cols[0][v][1], cols[0][v][2]) if getattr(cut, 'heights', False) else (cols[0][v][0], cols[0][v][2]) for v in (a, b2, c))
                     if drop is not None and drop(name, tri_info(cols, (a, b2, c), None)):      # what `drop` is told everywhere else (tri_info)
                         continue
                     pieces = cut(name, corners)

@@ -1,11 +1,16 @@
 """A cave's floor planned once from FireRed's cells (reports/design-cave-floors-1222.md, D-1352). `plan` says each cell's kind, the levels, each
 level's height and each cell's top; `lay` (next) is the one writer of the floor. Let's Go's model gives a level its height and the cave its
 pictures, and keeps its own floor where it draws a level whole."""
+import math
 import os
 import re
 import statistics
 
+import scenery_kinds
 import stand_in
+import terrain
+import tile_clip
+import world_fit
 
 MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x23, 0x26, 0x2A
 LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
@@ -360,3 +365,108 @@ def lay(out, mid, fm, p, looks, rock=None, made=False):
     path = os.path.join(out, '%s_floor.glb' % mid)
     stand_in.write_faces(path, made_faces_, pictures, rates)
     return grid_of(fm, p), water, path
+
+
+def own_floor(p_of, res, grid, holes, offset):
+    """`plan`'s `own`: whether the model draws cell (x, z) whole within KEPT_TOL of y (`grid`: the model's heights in samples, `holes` where it draws none)."""
+    def own(x, z, y):
+        return all(not holes[j][i] and abs(grid[j][i] + offset - y) <= KEPT_TOL for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res))
+    return own
+
+
+def bands(p):
+    """{cell: (from, to)}: the heights over a planned cell the model's rock and ground are cut away in (None: from any depth). A kept cell keeps the floor the
+    model draws there; a shaft and a pit are cut at any depth too, the plan makes their sides and bottom."""
+    out = {}
+    for c, k in p['kind'].items():
+        if c in p['top']:
+            out[c] = (max(p['top'][c]) + KEPT_TOL if c in p['kept'] else None, max(p['top'][c]) + world_fit.HEAD)
+        elif k in ('shaft', 'pit', 'thin ice') and c in p['level']:
+            out[c] = (None, p['height'][p['level'][c]] + world_fit.HEAD)
+    return out
+
+
+def _clip_y(poly, ys, bound, keep_above):
+    """`poly` ((x, z, bary)) cut at height `bound`: the height of a point is its barycentric mix of the corners' heights `ys`."""
+    out = []
+    for k, a in enumerate(poly):
+        b = poly[(k + 1) % len(poly)]
+        da, db = (sum(w * y for w, y in zip(v[2], ys)) - bound for v in (a, b))
+        if not keep_above:
+            da, db = -da, -db
+        if da >= 0:
+            out.append(a)
+        if (da > 0 and db < 0) or (da < 0 and db > 0):
+            t = da / (da - db)
+            out.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), tuple(a[2][q] + t * (b[2][q] - a[2][q]) for q in range(3))))
+    return out if len(out) >= 3 else []
+
+
+def cut_pieces(corners, band):
+    """The triangle `corners` ((x, y, z) in tiles) less its parts over the cells of `band` (bands): None when nothing of it goes, else polygons of barycentric
+    weights (gf2glb.convert's `cut`). A face that stands on a cell line is left whole: it is the side of the rock beside the floor."""
+    for axis in (0, 2):
+        line = corners[0][axis] - 0.5
+        if abs(line - round(line)) < 1e-4 and all(abs(c[axis] - corners[0][axis]) < 1e-4 for c in corners):
+            return None
+    ys = [c[1] for c in corners]
+    whole = [(c[0], c[2], tuple(1.0 if q == k else 0.0 for q in range(3))) for k, c in enumerate(corners)]
+    cell = lambda v: int(math.floor(v + 0.5))
+    lo = [min(c[a] for c in corners) for a in (0, 2)]
+    hi = [max(c[a] for c in corners) for a in (0, 2)]
+    span = [range(cell(lo[a] + 1e-6), cell(hi[a] - 1e-6) + 1) if hi[a] - lo[a] > 2e-6 else range(cell(lo[a]), cell(lo[a]) + 1) for a in (0, 1)]
+    cells = [(x, z) for x in span[0] for z in span[1]]
+    if not any(c in band and min(ys) < band[c][1] and (band[c][0] is None or max(ys) > band[c][0]) for c in cells):
+        return None
+    pieces = []
+    for x, z in cells:
+        poly = tile_clip._clip_polygon(whole, ((0, x - 0.5, True), (0, x + 0.5, False), (1, z - 0.5, True), (1, z + 0.5, False)))
+        if not poly:
+            continue
+        if (x, z) not in band:
+            pieces.append(poly)
+            continue
+        low, high = band[(x, z)]
+        pieces.append(_clip_y(poly, ys, high, True))
+        if low is not None:
+            pieces.append(_clip_y(poly, ys, low, False))
+    return [[v[2] for v in poly] for poly in pieces if poly]
+
+
+def model_cut(p, scale, tx, tz, dy):
+    """gf2glb.convert's `cut` for a cave model at (tx, tz) cells whose heights move by `dy`: its rock and ground over the planned cells goes, from under the
+    floor to head height (design 3h). Nothing is bent and nothing is judged by its middle."""
+    band = bands(p)
+
+    def cut(name, corners):
+        if not (terrain.is_ground(name, True) or scenery_kinds.kind(name, True) == 'rock'):
+            return None
+        return cut_pieces([(x * scale + tx, y * scale + dy, z * scale + tz) for x, y, z in corners], band)
+
+    cut.heights = True
+    return cut
+
+
+def model_looks(faces_glb, fm, work, tag):
+    """dict(floor=(png, rate), cliff=(png, rate)) from a cave model's own faces (the whole model converted at its place in `faces_glb`): the floor is the
+    picture its up faces wear on most walked ground, the cliff its own rock (stand_in.cave_cliff_looks)."""
+    faces = stand_in.glb_faces(faces_glb)
+    kind = kinds(fm)
+    area = {}
+    for m, t, _ in faces:
+        if terrain.tri_normal_y(t) > 0.7:
+            c = (int(math.floor(sum(v[0] for v in t) / 3 + 0.5)), int(math.floor(sum(v[2] for v in t) / 3 + 0.5)))
+            if kind.get(c) == 'floor':
+                u, v = [t[1][q] - t[0][q] for q in (0, 2)], [t[2][q] - t[0][q] for q in (0, 2)]
+                area[m] = area.get(m, 0.0) + abs(u[0] * v[1] - u[1] * v[0]) / 2
+    cliff = stand_in.cave_cliff_looks([(m, t) for m, t, _ in faces])['wall']
+    out = {}
+    for key, order_ in (('floor', sorted(area, key=lambda m: (-area[m], m))), ('cliff', [cliff])):
+        for m in order_:
+            png = stand_in.material_picture(faces_glb, m, os.path.join(work, '%s_%s.png' % (tag, key)))
+            if png is not None:
+                out[key] = (png, stand_in.picture_rate(faces, m))
+                break
+        else:
+            raise stand_in.SeviiError(f"{fm.get('id')}: the cave's model has no {key} picture")
+    return out

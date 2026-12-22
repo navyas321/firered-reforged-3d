@@ -154,3 +154,38 @@ def test_a_ladder_to_a_higher_floor_only_goes_up():
     assert cave_plan.up_ladders(dict(fm, warps=[dict(at=[x, z], map='made_up_b2f')])) == []
     assert cave_plan.up_ladders(dict(fm, warps=[dict(at=[x, z], map='a_house')])) == [], 'no floor in the name: it keeps its opening'
     assert cave_plan.filled([[None, 1.0, None], [None, None, None]]) == [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]
+
+
+def test_the_models_rock_over_a_planned_cell_is_cut_to_head_height_on_the_cell_lines():
+    band = {(1, 0): (None, 1.5)}
+    def area(pieces, corners):
+        pts = [[tuple(sum(w * c[a] for w, c in zip(ws, corners)) for a in (0, 1, 2)) for ws in poly] for poly in pieces]
+        return pts
+    sheet = [(0.0, 0.2, 0.0), (2.0, 0.2, 0.0), (0.0, 0.2, 0.4)]       # a flat rock sheet across cells 0, 1 and 2
+    kept = area(cave_plan.cut_pieces(sheet, band), sheet)
+    assert all(x <= 0.5 + 1e-6 or x >= 1.5 - 1e-6 for poly in kept for x, _, _ in poly), 'nothing of it stays over the planned cell'
+    wall = [(0.8, 0.0, 0.0), (1.2, 0.0, 0.0), (1.0, 3.0, 0.0)]
+    assert all(y >= 1.5 - 1e-6 for poly in area(cave_plan.cut_pieces(wall, band), wall) for _, y, _ in poly), 'what stands higher than one head stays'
+    on_line = [(1.5, 0.0, -0.4), (1.5, 0.0, 0.4), (1.5, 2.0, 0.0)]
+    assert cave_plan.cut_pieces(on_line, band) is None, 'a wall on the cell line is the side of the rock beside the floor'
+    assert cave_plan.cut_pieces([(3.0, 0.0, 0.0), (3.4, 0.0, 0.0), (3.0, 0.0, 0.4)], band) is None
+    kept_floor = {(1, 0): (0.05, 1.5)}
+    assert cave_plan.cut_pieces([(0.8, 0.0, 0.0), (1.2, 0.0, 0.0), (1.0, 0.0, 0.3)], kept_floor) is None, 'a kept cell keeps the floor the model draws'
+
+
+def test_a_paired_ladder_stands_north_of_the_one_who_arrives():
+    import import_letsgo_field as field
+    md = dict(shift={}, row=dict(model='made_up'))
+    lads = [dict(centre=(3.3, 1.2), parts=[dict(key=(0, 1))])]
+    keep, kept = set(), []
+    field.stand_ladders_north('made_up', md, lads, {0: ((3, 1), (-0.3, -0.2))}, [((3, 1), 'made_up_2f')], lambda line: None, keep, kept)
+    assert md['shift'][(0, 1)][1] * field.SCALE + 1.2 < 1 - 0.25 - 0.25, 'its middle is north of the body by half its depth'
+    assert keep == {(0, 1)} and kept[0]['warp'] == [3, 1]
+
+
+def test_the_setup_row_names_every_map_the_plan_takes():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', '..', 'data', 'world.json'), encoding='utf-8') as f:
+        d = json.load(f)
+    with open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'cave-floors-one-plan.json'), encoding='utf-8') as f:
+        assert json.load(f)['areas'] == cave_plan.row_maps(d.get('maps', d))

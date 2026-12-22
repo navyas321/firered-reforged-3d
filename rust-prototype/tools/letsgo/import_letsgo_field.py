@@ -715,124 +715,7 @@ def riser_pairs(fm, grid, res, cap=RISER_LIMIT, skip=()):
     return found
 
 
-TERRACE_RUN_SPREAD = 0.2     # a run of one level whose cell heights stand further apart than this is a ramp laid on FireRed's flat terrace
-
-
-def terrace_runs(fm):
-    """BUG-32280478: the runs of FireRed's one level in a cave: walked cells (no wall, no ledge, no stairs, no water) joined side by side when both are at
-    the same elevation (bits 12 to 15 of the map's cell word) and no_step_pairs does not part them. [[(x, z)]], each run in reading order."""
-    tiles = fm['tiles']
-    H, W = len(tiles), len(tiles[0])
-    cells = fm.get('cells')
-    if not cells:
-        return []
-    touch = ledge_touch(tiles, stairs_cells(fm))
-    apart = no_step_pairs(fm)
-    on = lambda c: tiles[c[1]][c[0]] not in 'XWL' and c not in touch
-    level = lambda c: cells[c[1] * W + c[0]] >> 12
-    seen, runs = set(), []
-    for z in range(H):
-        for x in range(W):
-            if (x, z) in seen or not on((x, z)):
-                continue
-            run, todo = [], [(x, z)]
-            seen.add((x, z))
-            while todo:
-                c = todo.pop()
-                run.append(c)
-                for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
-                    if 0 <= n[0] < W and 0 <= n[1] < H and n not in seen and on(n) and level(n) == level(c) and frozenset((c, n)) not in apart:
-                        seen.add(n)
-                        todo.append(n)
-            runs.append(sorted(run, key=lambda c: (c[1], c[0])))
-    return runs
-
-
-def level_terrace_runs(fm, grid, res, log=print):
-    """BUG-32280478 (Seafoam B3F's steep floor): FireRed's flat terrace is drawn on Let's Go's ramps, so two cells of one level stood up to a whole tile apart.
-    Every run of one level (terrace_runs) whose cell heights spread over more than TERRACE_RUN_SPREAD takes one height, the median of its cells' centres, over every
-    sample of its cells. A run that is flat already is left as it is. Changes `grid` in place; returns the number of runs levelled."""
-    n = 0
-    for run in terrace_runs(fm):
-        mids = sorted(terrain.sample(res, grid, x, z) for x, z in run)
-        if mids[-1] - mids[0] <= TERRACE_RUN_SPREAD + 0.005:
-            continue
-        level = round(mids[len(mids) // 2] if len(mids) % 2 else (mids[len(mids) // 2 - 1] + mids[len(mids) // 2]) / 2, 3)
-        for x, z in run:
-            for j in range(z * res, (z + 1) * res):
-                for i in range(x * res, (x + 1) * res):
-                    grid[j][i] = level
-        n += 1
-    if n:
-        log(f"{fm['id']}: {n} run(s) of one FireRed level take one height each (terrace on a ramp)")
-    return n
-
-
-def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
-    """MC-11: a cave's walkable cell that touches a wall and stands more than `cap` from the open cells it joins is on a rock crest (Let's
-    Go's bank reaches into FireRed's cell). Every sample of it takes the median centre height of those open cells (stairs, one-way
-    walls excepted). Changes `grid` in place; returns the number of cells."""
-    tiles = fm['tiles']
-    H, W = len(tiles), len(tiles[0])
-    touch = ledge_touch(tiles, stairs_cells(fm))
-    apart = no_step_pairs(fm)
-    walk = lambda c: 0 <= c[0] < W and 0 <= c[1] < H and tiles[c[1]][c[0]] not in 'XWL'
-    near = lambda c: [(c[0] + dx, c[1] + dz) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))]
-    soft = lambda c: any(not walk(n) for n in near(c))
-    plan = {}
-    for z in range(H):
-        for x in range(W):
-            c = (x, z)
-            if not walk(c) or c in touch or not soft(c):
-                continue
-            firm = sorted(terrain.sample(res, grid, *n) for n in near(c)
-                          if walk(n) and n not in touch and not soft(n) and frozenset((c, n)) not in apart)
-            if not firm:
-                continue
-            level = firm[len(firm) // 2] if len(firm) % 2 else (firm[len(firm) // 2 - 1] + firm[len(firm) // 2]) / 2
-            if abs(terrain.sample(res, grid, x, z) - level) > cap:
-                plan[c] = level
-    for (x, z), level in plan.items():
-        for j in range(z * res, (z + 1) * res):
-            for i in range(x * res, (x + 1) * res):
-                grid[j][i] = round(level, 3)
-    if plan:
-        log(f"{fm['id']}: {len(plan)} wall-foot cell(s) on a rock crest take the level of the open cells they join (MC-11)")
-    return len(plan)
-
-
 WALL_FOOT = 0.5      # tiles: a wall vertex this little above the walking height, inside a cell one walks on, is the wall's foot
-
-
-def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
-    """MC-10: the height (model units) of a vertex at (x, z, y) of a floor or wall part of a terraced cave. `t` is `terrace_ground`'s, `old_at(x, z)` the height the
-    model was sampled at before the levelling, the model lying at `s` tiles a unit from (tx, tz), `o` above the map's ground.
-    A floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the floor makes at its foot (terrace_ground's foot: the
-    nearest floor sample of a cell one walks on). Receipts 12-06 #6 (C28): over a wall cell the model's height is the rock's crest, and the change measured there
-    (walking height less crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down the face in flat teeth."""
-    xt, zt = x * s + tx, z * s + tz
-    target = t[0](xt, zt)
-    if target is None:
-        return y
-    wgt = t[1](xt, zt)
-    if floor and area_rules.cell_of(xt, zt) in t[2]:
-        return target / s
-    fx, fz = t[3](xt, zt)
-    y2 = y + wgt * (t[0](fx, fz) - old_at(fx, fz) - o) / s
-    # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it). Only its foot (rock-tunnel-torn-walls,
-    # BUG-3637cf75): a tall rock that overhangs the cell keeps its corners; pulled to the floor one by one they hung there as long pointed shreds.
-    if wgt >= 0.999 and y2 * s <= target + WALL_FOOT:
-        return min(y2, target / s)
-    return y2
-
-
-def terrace_tall(x, z, y, t, s, tx, tz, o):
-    """Whether the vertex (model units) stands above the wall's foot: more than WALL_FOOT over the walking height at its foot (`terrace_bend`'s names)."""
-    xt, zt = x * s + tx, z * s + tz
-    if t[0](xt, zt) is None:
-        return False
-    fx, fz = t[3](xt, zt)
-    return y * s + o > t[0](fx, fz) + WALL_FOOT
 
 
 def terrace_ground(fm, grid, res):
@@ -996,15 +879,6 @@ def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, sk
             if hit:
                 found.add(c)
     return found
-
-
-def straighten_cave_floor(fm, grid, level, res, log=print, skip=(), made=None):
-    """A cave's floor holds no step inside a walked cell (straighten_risers, every cell). Returns the ground as it stood before: what the models' solid parts move
-    with (area_rules.wants_thing_lift). A crevice filled inside a walked cell is no ground moving under a cliff: moved with it, Victory Road 1F's floor pieces
-    stood a third of a tile over the floor."""
-    before = [list(row) for row in grid]
-    straighten_risers(fm, grid, level, res, log=log, skip=skip, made=made, every=True)
-    return before
 
 
 def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(), keep=None, made=None, every=False):
@@ -1312,78 +1186,6 @@ def _stair_runs(group, axis):
             return None
         out.append((k, vs[0], vs[-1]))
     return out
-
-
-def cave_stairs_slope(fm, grid, res, log=print):
-    """CAVE-FALLS-STAIRS part S: a terraced cave's stairs are a straight slope between the cells either end too (stairs_slope), after terrace_ground made every
-    drop a ramp over the cell. Returns the cells given a slope."""
-    return stairs_slope(fm, grid, res, log)
-
-
-def stair_sides(tops, cells, ground):
-    """seafoam-b3f-133: the sides of a stair cut: for each edge of a tread quad that leaves the stair `cells`, where the `ground(x, z)` just outside stands
-    over the tread, an upright face from the tread up to it, as write_stairs takes a riser: (x0, z0, x1, z1, y0, y1)."""
-    out = []
-    for (x0, z0, x1, z1, y), _ in tops:
-        mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
-        for edge, px, pz in (((x0, z0, x0, z1), x0 - 0.05, mz), ((x1, z0, x1, z1), x1 + 0.05, mz), ((x0, z0, x1, z0), mx, z0 - 0.05), ((x0, z1, x1, z1), mx, z1 + 0.05)):
-            if area_rules.cell_of(px, pz) in cells:
-                continue
-            up = ground(px, pz)
-            if up - y > 0.1:
-                out.append(edge + (y, round(up, 3)))
-    return out
-
-
-def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
-    """CAVE-FALLS-STAIRS part S: the treads of a terraced cave's stairs (0x2A). Where the model's own floor over a flight has none (area_rules.cave_stairs: under
-    OWN_TREADS of its up-facing area is level) the floor over those cells is cut away on the cell lines from every file made so far, and `<map>_stairs.glb` lays the
-    treads (4 a cell) in the floor material of the cell at the flight's low end and their risers in the cave's rock wall material. The file is added to `entries_out`;
-    a file that was cut has its hash set again. Returns the cells given treads."""
-    if not any(b == area_rules.STAIRS_BEHAVIOUR for b in fm.get('behaviors') or []):
-        return set()
-    files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
-    floor, here, walls = [], {}, {}
-    for f in files:
-        for _, mat, tri in world_fit.glb_triangles(f, materials=True):
-            ny = terrain.tri_normal_y(tri)
-            if scenery_kinds.is_floor_face(mat, ny, True):
-                floor.append(tri)
-                c = area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
-                here.setdefault(c, {})[mat] = here.setdefault(c, {}).get(mat, 0) + 1
-            elif scenery_kinds.kind(mat.split('|')[0], True) == 'rock':
-                walls[mat] = walls.get(mat, 0) + 1
-    got = area_rules.cave_stairs(fm, grid, res, floor)
-    if not got['treads']:
-        log(f'{mid}: cave stairs: every flight has the floor\'s own treads or none is walkable end to end (CAVE-FALLS-STAIRS S)')
-        return set()
-    common = lambda d: max(sorted(d), key=d.get) if d else None
-    overall = {}
-    for d in here.values():
-        for m, n in d.items():
-            overall[m] = overall.get(m, 0) + n
-    tread = lambda cell: common(here.get(cell, {})) or common(overall)
-    wall = common(walls)
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    cut = 0
-    for f, e in zip(files, entries_out):
-        n = wet_rules.cut_ground(f, {c: float('-inf') for c in got['cells']}, which=lambda own: scenery_kinds.is_floor_face(own, 1.0, True), up=scenery_kinds.FLOOR_NORMAL)
-        if n:
-            e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
-            cut += n
-    _, rates = harbour_rules.classes(files, w, h, res)
-    tops = [(t['top'], tread(t['cell'])) for t in got['treads']]
-    tops += [((f['cell'][0] - 0.5, f['cell'][1] - 0.5, f['cell'][0] + 0.5, f['cell'][1] + 0.5, f['y']), tread(f['cell'])) for f in got['flats']]      # level with the flight's end
-    risers = [(r['riser'], wall or tread(r['cell'])) for r in got['risers']]
-    risers += [(s, wall or overall and common(overall)) for s in stair_sides(tops, got['cells'], lambda x, z: terrain.sample(res, grid, x, z))]
-    dst = os.path.join(out, '%s_stairs.glb' % mid)
-    info = harbour_rules.write_stairs(dst, tops, risers, rates, files=files)
-    named, plain = info.pop('named', 0), info.pop('plain', 0)      # the manifest keeps its own keys
-    log(f"{mid}: cave stairs pictures: {named} quad(s) took their picture by the material's name, {plain} stayed plain")
-    entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source="the cave's stairs (CAVE-FALLS-STAIRS part S): treads laid where the model's floor over a flight has none",
-                            sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
-    log(f"{mid}: cave stairs: {len(got['treads'])} tread(s) on {len(got['cells'])} cell(s) {sorted(got['cells'])[:6]}, {cut} floor triangle(s) cut under them (CAVE-FALLS-STAIRS S)")
-    return got['cells']
 
 
 def stairs_slope(fm, grid, res, log=print):
@@ -4782,6 +4584,20 @@ def released_door_panels(out, models, fms, log=print):
                   lambda: add_door_panels(out, mid, models, RELEASED_ROOT, 'area02', RELEASED_MODEL[mid], fms[mid], log=log), log)
 
 
+def stand_ladders_north(mid, md, lads, moves, cave_warps, log, ladder_keep, ladders_kept):
+    """MC-3 with D-1353, on a floor the plan laid: each paired ladder moves to the north edge of its warp cell, clear of the body that stands there. The model's
+    own openings are cut away with its floor, so none goes with it."""
+    for i, (cell, (dx, _)) in sorted(moves.items()):
+        x, z = cave_plan.ladder_place(cell, stand_in.LADDER_SIZE[1])
+        dz = z - lads[i]['centre'][1]
+        for p in lads[i]['parts']:
+            md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
+            ladder_keep.add(p['key'])
+        to = next(m for c, m in cave_warps if c == cell)
+        ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model'], opening_moved=False))
+        log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) to the north edge of the warp {list(cell)} to {to} (MC-3, D-1353)')
+
+
 def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, listed):
     """MC-3 and G4 (D-890): each ladder of `lads` is moved onto its warp cell (`moves`); a ladder that was set in an opening of the model's ground takes the
     opening with it (the one rule: area_rules.opening_samples), the old place is floor again; every ladder that was in an opening is in one after, or is
@@ -4906,13 +4722,33 @@ def stands_on_firered(md_list):
     return not md_list
 
 
+def cave_walk(fm, mid, md_list, w, h, res, own_grid, log):
+    """D-1352: a model cave's walked height is the plan's (cave_plan.py), in place of walk_of_map's chain; the model gives each level its height. The cave's
+    water rules (a terraced map's pools and falls) still lay the beds."""
+    holes = [[all(md['holes'][j][i] for md in md_list) for i in range(w * res)] for j in range(h * res)]
+    p = cave_plan.plan(fm, hint=lambda x, z: terrain.sample(res, own_grid, x, z), own=cave_plan.own_floor(None, res, own_grid, holes, 0.0),
+                       up=cave_plan.up_ladders(fm))
+    grid = cave_plan.filled(cave_plan.grid_of(fm, p))
+    if MAPS.get(mid, {}).get('terraced'):
+        pools = area_rules.cave_pools(fm, {(x, z): SEA_LEVEL for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'},
+                                      lambda x, z: terrain.sample(res, grid, x, z))
+        for j, row in enumerate(area_rules.pool_floor(grid, res, pools)):
+            grid[j][:] = row
+        falls = area_rules.cave_fall_plan(fm, pools, {(x, z - 1): terrain.sample(res, grid, x, z - 1) for g in area_rules.cave_falls(fm) for x, z in g},
+                                          lambda x, z: terrain.sample(res, grid, x, z))
+        for j, row in enumerate(area_rules.fall_grid(grid, res, falls)):
+            grid[j][:] = row
+    log(f"{mid}: the floor is the plan's: {len(set(p['level'].values()))} level(s) at {sorted(set(p['height']))}, {len(p['kept'])} cell(s) keep the model's floor (D-1352)")
+    return dict(lost=(), band_residuals=None, bridge_o=0.0, deck_drawn={}, grid=grid, map_offset=0.0, own_grid=own_grid, res=res, reshaped=None,
+                seam_grid=None, seam_walk=None, walk_holes=set(), plan=p)
+
+
 def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave, firered, north, sea_rule, later, log):
     """The walked height of a map (design family G, step 1; import_map's chain as it was): seam blend, soften, rules W and F, the levellings, ledges, borders,
     risers, stairs, sign beds, and which samples differ from the model's own ground (`reshaped`). Returns those values by name; `set_ground_down` then sets
     the ground down to the buildings once they are placed."""
-    terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
-    things_grid = None      # (a cave with one floor level: the ground before its walked cells were straightened, straighten_cave_floor)
-    bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
+    if cave and md_list:
+        return cave_walk(fm, mid, md_list, w, h, res, own_grid, log)
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     seam_walk = seam_low = None      # CE-3c, SF-9f: what the seams did to the walk and to the ground (seam_fields), a model-ground map's only
@@ -4971,49 +4807,17 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
         blend_edges(fm, grid, res, residuals, deck_rows=deck_rows)
         band_residuals = residuals
         soften_edges(fm, grid, res, maps, made, log=log)
-        if cave and MAPS.get(mid, {}).get('terraced'):
-            snap_wall_foot(fm, grid, res, log=log)      # MC-11
-            if mid != 'mt_moon_b2f':      # that floor is kept as it is (MC-10)
-                level_terrace_runs(fm, grid, res, log=log)      # BUG-32280478
-            # MC-10: the floor keeps its levels (no cell is eased toward another: a drop of a level between two cells is a ramp of that
-            # cell's width, at most 0.25 a quarter tile for a drop of one level); see terrace_ground.
-            # CAVE-FALLS-STAIRS part W: the cave's water (every wet behaviour, currents and falls too) is water here as in a Sevii cave: its pools have their floor
-            # under the sheet's level (one level a pool) and no cell of water is a node of the walk.
-            wet_fm = area_rules.cave_wet(fm)
-            pools = area_rules.cave_pools(fm, {(x, z): SEA_LEVEL for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'},
-                                          lambda x, z: terrain.sample(res, grid, x, z))
-            for j, row in enumerate(area_rules.pool_floor(grid, res, pools)):
-                grid[j][:] = row
-            falls = area_rules.cave_fall_plan(fm, pools, {(x, z - 1): terrain.sample(res, grid, x, z - 1) for g in area_rules.cave_falls(fm) for x, z in g},
-                                              lambda x, z: terrain.sample(res, grid, x, z))      # part F: the grid over a fall is the line from its head to its foot
-            for j, row in enumerate(area_rules.fall_grid(grid, res, falls)):
-                grid[j][:] = row
-            terrace = terrace_ground(wet_fm, grid, res)
-            height, _, node, _ = terrace
-            for j in range(len(grid)):
-                for i in range(len(grid[0])):
-                    x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                    if area_rules.cell_of(x, z) in node:
-                        grid[j][i] = round(height(x, z), 3)
-            drops = sorted({max(abs(node[a] - node[b]) for a, b in [(c, n)]) for c in node for n in ((c[0] + 1, c[1]), (c[0], c[1] + 1)) if n in node
-                            and frozenset((c, n)) not in no_step_pairs(fm) and not ({c, n} & ledge_touch(fm['tiles'], stairs_cells(fm)))})
-            log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
-            cave_stairs_slope(fm, grid, res, log)      # CAVE-FALLS-STAIRS part S: the stairs are the straight slope between the cells either end
-        else:
-            if drop_step is not None:
-                dropped = drop_step(grid)      # rule F: a drop inside one FireRed level falls on FireRed's own wall, water or ledge
-                if dropped:
-                    log(f'{mid}: rule F: {len(dropped)} walked sample(s) take the level of the part they join, the drop falls on FireRed\'s own wall, water or ledge')
-            level_walkable(fm, grid, res, log=log, skip=lost)
-            before_ledges = ledge_drops(fm, res, grid)
-            ledge_ground(fm, grid, res, log, covered=covered_ledges(fm, md_list, grid, res))
-            level_walkable(fm, grid, res, log=log, skip=lost)      # the ledge's own blend leaves a step beside it
-            log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
-            if settle_borders(fm, grid, res, maps, made, log=log, deck_skip=deck_skip)[0]:
-                level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
-            if cave:
-                # cave-floor-slabs: a walked cell of a cave holds no step of the model's crevices or cliff lines inside, moved by the levelling or not
-                things_grid = straighten_cave_floor(fm, grid, level, res, log=log, skip=lost, made=made)
+        if drop_step is not None:
+            dropped = drop_step(grid)      # rule F: a drop inside one FireRed level falls on FireRed's own wall, water or ledge
+            if dropped:
+                log(f'{mid}: rule F: {len(dropped)} walked sample(s) take the level of the part they join, the drop falls on FireRed\'s own wall, water or ledge')
+        level_walkable(fm, grid, res, log=log, skip=lost)
+        before_ledges = ledge_drops(fm, res, grid)
+        ledge_ground(fm, grid, res, log, covered=covered_ledges(fm, md_list, grid, res))
+        level_walkable(fm, grid, res, log=log, skip=lost)      # the ledge's own blend leaves a step beside it
+        log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
+        if settle_borders(fm, grid, res, maps, made, log=log, deck_skip=deck_skip)[0]:
+            level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
         if not cave:
             # GRID-EDGES-1221 part 2: a walked cell the levelling moved holds no step of the model's old bank inside it (a ramp, not a hump)
             straighten_risers(fm, grid, level, res, log=log, skip=lost, keep=(lambda i, j, decks=decks: (i, j) in decks) if decks else None, made=made)
@@ -5029,15 +4833,11 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
         if not cave:
             sign_beds(fm, grid, res, log=lambda line: log(f'{mid}: {line}'))      # before `diff`: the model's own bed goes with the step (S-1)
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
-        if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
-            # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
-            # levelled ground vertex by vertex, so none is taken away and the game fills no hole.
-            bent = True
-        elif any(any(r) for r in diff):
+        if any(any(r) for r in diff):
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
-    return dict(lost=lost, band_residuals=band_residuals, bent=bent, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
+    return dict(lost=lost, band_residuals=band_residuals, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
 
 
 def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
@@ -5278,7 +5078,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         f'{"FireRed" if firered else "the model"}\'s ground')
     clock.mark('models')
     walked = walk_of_map(fm, mid, maps, made, models, md_list, w, h, res if md_list else None, own_grid if md_list else None, cave, firered, north, sea_rule, later, log)
-    band_residuals, bent, bridge_o, deck_drawn, grid, map_offset, own_grid, res, reshaped, seam_grid, seam_walk, terrace, things_grid, walk_holes = (walked[k] for k in ('band_residuals', 'bent', 'bridge_o', 'deck_drawn', 'grid', 'map_offset', 'own_grid', 'res', 'reshaped', 'seam_grid', 'seam_walk', 'terrace', 'things_grid', 'walk_holes'))
+    band_residuals, bridge_o, deck_drawn, grid, map_offset, own_grid, res, reshaped, seam_grid, seam_walk, walk_holes = (walked[k] for k in ('band_residuals', 'bridge_o', 'deck_drawn', 'grid', 'map_offset', 'own_grid', 'res', 'reshaped', 'seam_grid', 'seam_walk', 'walk_holes'))
+    floor_plan = walked.get('plan')      # D-1352: a model cave's floor
     clock.mark('heights')
     def in_reshaped(x, z):
         if reshaped is None:
@@ -6238,7 +6039,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if firered:
             lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz)) / s
-        elif md['offset'] or map_offset or reshaped is not None or bent:
+        elif md['offset'] or map_offset or reshaped is not None:
             lift = lambda x, z, o=md['offset'] + map_offset: o / s
         else:
             lift = None
@@ -6249,13 +6050,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # A card of a tree mesh with no trunk keeps its authored height over the ground (scenery_kinds.standing_seats): the model's own ground under
         # it, None where the model draws none (a named stop, CardNoGround).
         authored_at = (lambda x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']: (lambda a: None if a is None else a / s)(
-            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered or (reshaped is not None and not bent) else None
+            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered or reshaped is not None else None
         # C39b (BUG-85342e11): on a map that keeps its own ground, where the levelling reshaped it (S-1: the model's ground is taken away and the game
         # draws the height map), a tree, hedge or boulder whose foot stands there is set down by its foot on that ground too, not moved by the change
         # under its part's middle (`thing_lift`): on 0.20.5's files 283 pieces stood higher over the ground than Let's Go has them, 101 by more than
         # a tenth of a tile, up to 1.5 (Viridian, Route 6, Pewter, Fuchsia, Celadon). Elsewhere (stand None) a piece keeps Let's Go's own height over
         # its ground, and so does one the model drew over no ground of its own; only the parts a seat moves change (seat_moves_only).
-        if not firered and reshaped is not None and not bent:
+        if not firered and reshaped is not None:
             def stand_at(x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']):
                 xt, zt = x * s + tx, z * s + tz
                 if not in_reshaped(xt, zt) or authored_ground(mres, g, hl, xt, zt) is None:
@@ -6263,14 +6064,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return terrain.sample(res, stand_grid, xt, zt) / s
         # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
         thing_lift = None
-        if terrace is not None and bent:
-            def thing_lift(x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                xt, zt = x * s + tx, z * s + tz
-                target = t[0](xt, zt)
-                return 0.0 if target is None else t[1](xt, zt) * (target - terrain.sample(mres, old, xt, zt) - o) / s
-        elif area_rules.wants_thing_lift(firered, reshaped, bent):
+        if area_rules.wants_thing_lift(firered, reshaped, False):
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
-                terrain.sample(res, things_grid or grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
+                terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
         # Q1 (BUG-85342e11): a tree, hedge or boulder moves whole, by its foot: the move of each of its parts is the one of the part that holds the foot
         # (gf2glb: the seat on FireRed's ground, else the lift at that part's middle). SF-5 and SF-15 measure what stands below head height where it is
         # drawn, so they read that one move for the whole thing (a crown measured by its own part's lift stood higher than it is drawn).
@@ -6285,8 +6081,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # ladder is moved onto the warp cell; a warp with none or two is skipped and logged; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
             moves, no_ladder = area_rules.ladder_moves(lads, cave_warps, lambda line: log(f'{mid}: {line}'))
-            sruns = area_rules.hole_sample_runs(md['holes'], md['res'])
-            move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, LADDERS_LEFT)
+            if floor_plan:
+                stand_ladders_north(mid, md, lads, moves, cave_warps, log, ladder_keep, ladders_kept)
+            else:
+                sruns = area_rules.hole_sample_runs(md['holes'], md['res'])
+                move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, LADDERS_LEFT)
             log(f'{mid} {md["row"]["model"]}: {len(lads) - len(moves)} ladder(s) with no warp near taken away; warps with no ladder: {[list(c) for c in no_ladder]}')
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it (`up`, defined above the scene fits).
@@ -6353,21 +6152,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         skip = gone | culled | placed
         floor_keys = terrain.floor_face_keys(m, md['root'], md['floor']) if md['cave'] else set()
         level_keys = terrain.floor_face_keys(m, md['root'], normal=area_rules.LEVEL_TOP) if md['cave'] else set()      # with floor_keys out: the cliff tops
-        bend_fn = None
-        if bent and terrace is not None:
-            def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
-            bend_fn.tall = lambda x, z, y, tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace: terrace_tall(x, z, y, t, s, tx, tz, o)
-        def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
-            # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
-            if scenery_kinds.is_floor_face(name, ny, True):
-                return False
-            for x, y, z in (a, b, c):
-                xt, zt = x * s + tx, z * s + tz
-                target = t[0](xt, zt)
-                if target is None or t[1](xt, zt) < 0.999 or y * s > target + 0.03:
-                    return False
-            return True
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         trim = md.get('trim') or set()
         fence_trim = set(md.get('fence_trim') or ())
@@ -6449,14 +6233,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # BUG-1aadb31e: the harbour block's side over FireRed water (a lime bar)
             if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # stills10: a wall over a way out FireRed draws open is cut
-            if cave and kind == 'rock' and area_rules.wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz, level_keys):
-                return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
         def flat(name, c, tn, tx=tx, tz=tz):
             # S-16: a cell one walks on (a ledge cell is a face on purpose) never wears a cliff's face: a steep triangle of a
             # cliff or rock material over it takes the ground picture. The cells it was for are counted (`faces_before`).
             if tn > 0.65:
-                return bent and cave        # MC-12: a terraced cave's up-facing cliff top takes the floor's picture (no cream lip)
+                return False
             cell = area_rules.cell_of(c[0] * s + tx, c[1] * s + tz)
             if in_ledge_jump(jump_cells, c[0] * s + tx, c[1] * s + tz):
                 return False                # R24 (F3): Let's Go's own face of a ledge keeps its picture, wherever it stands along the jump
@@ -6489,9 +6271,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               lay=md.get('lay'), band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
-                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
-                              is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
-                                         (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
+                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered,
+                              is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None,
+                              cut=cave_plan.model_cut(floor_plan, s, tx, tz, md['offset'] + map_offset) if floor_plan else None,      # D-1352, design 3h
                               under=under or None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
@@ -6595,10 +6377,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if (i // res, j // res) not in bridge_cells:
                 holes[j][i] = True
         if cave:
-            # MC-3: the opening the ladder stands in (its own cell) stays drawn: the game does not fill it; the cells round it are floor (diglett-black-pit).
-            holes = area_rules.ladder_opening_holes(holes, res, ladder_cells, {tuple(l['warp']) for l in ladders_kept})
-            # MC-1: no ground drawn by the game beyond the rock: the fill stays on cells one can stand on (never grass over the walls).
-            holes = area_rules.cave_holes(holes, res, lambda x, z: area_rules.walkable(fm, x, z))
+            holes = [[False] * len(row) for row in holes]      # D-1352: a cave has no hole: the plan lays its floor
     # S-17: FireRed's water cells, one pond per group of them (four neighbours): its level is one rim below the lowest ground
     # beside it; the ground under it goes down to a bed under the level, so its banks are faces. The game draws one surface.
     ponds = (area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)) if firered and not stand
@@ -6639,8 +6418,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                         break
     log(f'{mid}: walkable cells where the ground rises more than a ledge\'s drop over three cells without a FireRed ledge: {len(ramps)}'
         + (f' (first {ramps[:8]})' if ramps else ''))
-    if cave and MAPS.get(mid, {}).get('terraced'):
-        cave_treads(mid, fm, grid, res, out, entries_out, log)      # CAVE-FALLS-STAIRS part S: before the walking height is read off the drawn floor (MC-10)
     if not cave and not stand and mid not in HARBOUR_MAPS and area_rules.sea_apron_sides(fm, maps):
         # route20-horizon-wedges: the sea of the models' own is a donor rectangle that ends inside the picture; on the sides that open on the sea (no connected map, a sea edge)
         # it is carried on as the harbours' is (wet_rules.write_sea_apron), from the first scene file that holds a flat sea sheet
@@ -6660,41 +6437,19 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                         sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))
                 log(f'{mid}: the sea carried on past the donor rectangle on {sides_} (from {os.path.basename(e_["path"])})')
                 break
-    if bent:
-        # MC-10: the walking height of a cell one walks on is the floor as it is drawn there (the highest floor face of the bent scenes at
-        # each sample), so the player never stands in the floor or above it; what steps remain are the drawn floor's own.
-        drawn = {}
-        for e in entries_out:
-            for _, mat, tri in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True):
-                if not scenery_kinds.is_floor_face(mat, terrain.tri_normal_y(tri), cave):
-                    continue
-                for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
-                    if (j, i) not in drawn or y > drawn[(j, i)]:
-                        drawn[(j, i)] = y
-        n_set = 0
-        for (j, i), y in drawn.items():
-            x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-            c = area_rules.cell_of(x, z)
-            if area_rules.walkable(fm, *c) and fm['tiles'][c[1]][c[0]] != 'L':
-                if abs(grid[j][i] - y) > 0.004:
-                    n_set += 1
-                grid[j][i] = round(float(y), 3)
-        log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
     for md_l in md_list:
         if md_l.get('lay'):
             log(f"{mid}: lay by default: {md_l['lay'].get('pieces', 0)} piece(s) of the model's ground laid on the walked height")
-    if holes is not None and (mid in HARBOUR_MAPS or cave):
+    if floor_plan:
+        entries_out.append(cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work))
+    if holes is not None and mid in HARBOUR_MAPS:
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
-        # D-890: on a cave floor the cells a ladder left (its opening in the model's ground, once the ladder stands on its warp cell) are floor like any
-        # other hole, and so are the cells round a ladder (area_rules.ladder_keep: only its own cell and a moved opening are left out).
-        keep = area_rules.ladder_keep(ladders_kept, open_cells) if cave else ()
         decks = set()       # bank-loose-parts: the samples a model's own deck covers: the walk surface keeps off them (its edge on the deck's edge)
         walk_covered = {}      # BUG-ff9383fb: the samples of a laid cell the map's own ground covers (never a second layer over it)
-        walk_tongues = {}      # BUG-deb40427: a cave's laid floor goes on under the wall beside it
-        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met, decks=decks, covered=walk_covered, tongues=walk_tongues)
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, met=r2_met, decks=decks, covered=walk_covered)
         walk_dst = os.path.join(out, '%s_walk.glb' % mid)
-        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, decks=decks, covered=walk_covered, rise_cap=harbour_rules.CAVE_RISE_CAP if cave else None, tongues=walk_tongues)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, decks=decks, covered=walk_covered)
         if info:
             entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the walkable cells with no ground or with water over it (R2)",
                                     sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
@@ -6746,11 +6501,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if harbour_rules.drop_gate_foot(path, b['tile'], float(foot)):
                     e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
                     log(f"{mid}: the cave gate at {b['tile']} stands on the way's ground")
-    if cave:      # BUG-deb40427: no slit between a cave wall's cap and its face
-        for e in entries_out:
-            path = os.path.join(out, os.path.basename(e['path']))
-            if harbour_rules.weld_cliff_lips(path):
-                e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     if wet_raised is not None:
         heights['wet_raised'] = wet_raised
@@ -6811,10 +6561,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
-            # A ladder's own cell and a moved opening are not floor that should have been Let's Go's.
-            rim = area_rules.ladder_keep(ladders_kept, open_cells)
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
-                                 and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in rim})
+                                 and area_rules.walkable(fm, i // res, j // res)})
             heights['hole_cells'] = [list(c) for c in hole_cells]
             log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
                 + (f' (first {hole_cells[:12]})' if hole_cells else ''))
@@ -7140,7 +6888,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     log(f"{mid}: blocked cells {len(blocked)}: under half covered by the models {drawn_by + len(filler)}, drawn by a Let's Go fill {drawn_by}, "
         f"left to the game's own filler {len(filler)}, nothing drawn on them {len(bare)}")
     heights['bare'] = len(bare)
-    heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
+    heights['walked_ground'] = not floor_plan      # S-16: the game lays the ground picture on every walkable quad of a file that says so (a planned cave has its own floor)
     if not firered:
         # BUG-1a1549b5: the lowest water the map's files draw, where it lies under its lowest ground: the game's WR-9 floor goes under it.
         low = wet_rules.lowest_water([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], heights)
@@ -8010,6 +7758,18 @@ def sevii_islands(maps):
     rows = plan()
     return sorted((mid for mid, fm in maps.items() if stand_in.is_sevii(fm) and stand_in.secondary(fm) in stand_in.ISLAND_TILESETS and mid not in rows),
                   key=lambda mid: (stand_in.ISLAND_TILESETS.index(stand_in.secondary(maps[mid])), mid))
+
+
+def cave_floor_scene(out, mid, fm, p, md_list, work):
+    """D-1352: a model cave's floor file, laid by the plan in the model's own floor and cliff pictures; returns its scene."""
+    md = md_list[0]
+    tmp = os.path.join(work, 'cave_floor')
+    os.makedirs(tmp, exist_ok=True)
+    whole = os.path.join(tmp, '%s_model.glb' % mid)
+    gf2glb.convert(md['rec']['tmp'], md['rec']['texdir'], whole, root=md['root'])
+    _, _, path = cave_plan.lay(out, mid, fm, p, cave_plan.model_looks(whole, fm, tmp, mid))
+    return dict(path='letsgo/%s' % os.path.basename(path), source="the cave's floor planned from FireRed's cells (D-1352), in the pictures of bin/archive/field/%s/%s.gfpak" % (md['area'], md['row']['model']),
+                sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest())
 
 
 def sevii_cave_ground(fm):
@@ -8930,10 +8690,10 @@ def wet_unit_made(unit):
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
-        if not (MAPS.get(mid) or {}).get('released') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
+        if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
-        if not (MAPS.get(mid) or {}).get('released') and low_over_walked.apply(out, mid, maps_[mid], left[mid], log=lines.append, maps=maps_):      # BUG-2601b098
+        if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and low_over_walked.apply(out, mid, maps_[mid], left[mid], log=lines.append, maps=maps_):      # BUG-2601b098
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
         with open(path, encoding='utf-8') as fh:
@@ -8941,7 +8701,8 @@ def wet_unit_made(unit):
         if not (MAPS.get(mid) or {}).get('released') and ledge_paving.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # h03: a ledge in a paved yard wears the paving on top
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
-        riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
+        if not left[mid].get('cave'):      # D-1352: a cave's floor is closed by its plan
+            riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
         decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)
