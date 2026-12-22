@@ -4274,6 +4274,15 @@ def cuts_red(kind, height, plan):
     return kind in ("walked chair", "walked stool", "walked sofa", "armchair", "stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
 
 
+def stood_on(item, info, surface):
+    """FA-8, people-on-furniture: the height one stands at on a piece of a kind one stands on (`stand` of its entry), from its
+    triangles in metres over the floor: the surface over its middle, else (nothing lies there) its top."""
+    if not info.get("stand"):
+        return
+    h = piece_tops.stand(surface)
+    item["stand"] = h if h is not None else round(max(p[1] for t in surface for p in t), 3)
+
+
 def stool_piece(out, w, d, colour=None):
     """walkable-furniture: a square cushioned stool on a short dark base, in its tile's colour (the Pokemon Centers' yellow and blue pairs round the glass tables)."""
     base = [((-0.22, 0.0, -0.22), (0.22, 0.1, 0.22))]
@@ -5192,6 +5201,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
+            stood_on(entry["pieces"][kind], table["kinds"][kind], room_cover.read_glb(os.path.join(dest, file)))
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
@@ -5259,12 +5269,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["cut"] = cuts[kind]
             if kind in kept:
                 item["line_kept"] = kept[kind]
-            if info.get("stand"):
-                # FA-8: the height one stands at on it: its highest point over its middle.
-                mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
-                hw, hd = (max(xs) - min(xs)) * 0.2, (max(zs) - min(zs)) * 0.2
-                mid = [p[1] for p in pts if abs(p[0] - mx) < hw and abs(p[2] - mz) < hd]
-                item["stand"] = round(max(mid or ys) / UNIT, 3)
+            stood_on(item, info, [tuple((p[0] / UNIT, (p[1] - floor) / UNIT, p[2] / UNIT) for p in (t[2][0][v] for v in t[1])) for t in tris])
             if info["class"] == "piece" and not stairs:
                 # BL-3269, BL-3277: the piece's own surface (piece_tops.py), so what lies on it rests where it lies: the level most of its top
                 # is at (`rest`: a desk's top, not its lamp) and its top over its box (`tops`: a machine's tray falls away from its back panel).
