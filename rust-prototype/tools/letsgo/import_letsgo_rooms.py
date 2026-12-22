@@ -4570,7 +4570,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
     shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
-    scene_ground.sea_to_horizon(dst)      # BUG-eb16ea34: the sea reaches the horizon
+    sea = scene_ground.sea_to_horizon(dst)      # BUG-eb16ea34: the sea reaches the horizon
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
@@ -4600,22 +4600,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     floored = set()
     low = {}
     if ground and walk:
-        parts = scene_fit.ground_parts(dst)
         # The ground the file holds NOW: the parts the pieces were cut from are left out above, so a cell only such a part covered has none and is filled.
         slid = (round(at[0]), round(at[2]))
-
-        def laid():
-            # a cell has ground when the scene covers half of it, not when a plank's corner touches it (the sailor who walked on air beside the deck)
-            mine = {scene_ground.unturned(c, turn, slid): c for c in walk}
-            return {mine[c] for c in scene_fit.well_covered(dst, mine)}
-        held = laid()
-        runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
-        filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
-        # BUG-eb16ea34: where planks were laid past the model's deck, its edge moves out to them.
-        over = [c for c, _, _ in filled]
-        beside = {scene_ground.unturned((c[0] + dx, c[1] + dz), turn, slid): (c[0] + dx, c[1] + dz) for c in over for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
-        floored = {beside[c] for c in scene_fit.well_covered(dst, beside)} - set(over)
-        log(f"rooms: {room['map']}: {scene_ground.deck_edge(dst, over, walk, floored, turn, slid, floor_y)} side(s) of the filled planks got the deck's edge board")
+        filled, floored, laid = scene_ground.lay_deck(dst, walk, turn, slid, floor_y, sea, log=lambda t: log(f"rooms: {room['map']}: {t}"))
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
         # The census is read back from the written glb: its ground now, not the fill's own list.

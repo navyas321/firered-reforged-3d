@@ -147,7 +147,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.
 - Maps: On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.
 - Maps: In some places a ledge of grass or rock hides RED's feet.
-- Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
 - Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
 - Maps: In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.
 - Maps: On the S.S. ANNE's deck a dark panel stands in the sky, the sea ends in flat plates and the walls round the door stand as loose panels.
@@ -229,7 +228,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: In Mt. Moon B2F a long pale pole stands across the cave, and a rock sits through a lying ladder.
 - Maps: On Route 5 a stone arch and a blue roof stick out of a brown striped surface.
 - Maps: In the Vermilion Fan Club the Seel lies through an armchair.
-- Maps: On Route 10 a thin green blade floats across the way at waist height.
 - Maps: At the Indigo Plateau stacks of planks stand on top of the pillars.
 - Maps: In Viridian City's Pokémon Center the ends of the desk are thin red flaps with gaps.
 - Maps: In the Viridian City Mart blue see-through slabs stand along both side walls, and a gap splits the counter.
