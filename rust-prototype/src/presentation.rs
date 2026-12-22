@@ -5544,7 +5544,7 @@ pub(super) fn sway(
     screen: Res<battle_screen::Screen>,
     director: Res<battle_director::Director>,
     mut gust: ResMut<Gust>,
-    mut q: Query<(&Sway, &mut Transform)>,
+    mut q: Query<(&Sway, &mut Transform, Option<&Visibility>)>,
 ) {
     if !p.effects {
         return;
@@ -5558,10 +5558,18 @@ pub(super) fn sway(
         gust.strength = 0.;
     }
     let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
-    for (s, mut transform) in &mut q {
+    // cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again, so a hidden tree (the views built ahead)
+    // is left alone, and nothing is written that does not change.
+    for (s, mut transform, seen) in &mut q {
+        if seen == Some(&Visibility::Hidden) {
+            continue;
+        }
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
         let bent = if blowing { blown(s, gust.at, transform.translation, &gust, t) } else { Quat::IDENTITY };
-        transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        let turned = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        if transform.rotation != turned {
+            transform.rotation = turned;
+        }
     }
 }
 /// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
