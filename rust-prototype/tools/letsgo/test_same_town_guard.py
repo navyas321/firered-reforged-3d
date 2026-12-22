@@ -15,6 +15,7 @@ def run(tmp_path, monkeypatch, apply):
     monkeypatch.setattr(field, 'one_level_per_body', lambda *a, **k: None)
     monkeypatch.setattr(same_town, 'apply', apply)
     field.water_pass(str(tmp_path), log=lambda line: None, mids=set())
+    assert not (tmp_path / stopped.KEEP).exists()      # nothing of the guard is left in the game's folder
     return json.loads((tmp_path / 'scenery.json').read_text(encoding='utf-8'))
 
 

@@ -8313,7 +8313,11 @@ def water_pass(out, log=print, mids=None):
         left = json.loads(json.dumps(manifest))
         return {m: left[m] for m in same_town.apply(out, left, maps_, log=log)}
     # saffron-from-the-routes: after every map, so the town's houses are made. The endings name copies, not links: the step writes the height file in place.
-    got = stopped.Guard('same town', towns, whole=('.json', '.glb'), others=tuple(maps_))((out, next(iter(same_town.PIECE_OF))))
+    piece = next(iter(same_town.PIECE_OF))
+    if piece not in manifest:
+        return
+    with stopped.keeping(out):
+        got = stopped.Guard('same town', towns, whole=('.json', '.glb'), others=tuple(maps_))((out, piece))
     if not stopped.note(got) and got:
         manifest.update(got)
         save()
