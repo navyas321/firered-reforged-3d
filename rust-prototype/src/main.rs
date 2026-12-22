@@ -86,6 +86,7 @@ mod report_smoke;
 mod party_balls;
 mod title_gate;
 mod battle_blur;
+mod battle_wipes;
 mod story_smoke;
 mod story_order;
 mod state_maker;
@@ -1471,6 +1472,10 @@ fn main() {
         .add_systems(Update, fade::update_after_every_warp())
         .add_systems(Update, (field_screen::sweet_tint, field_screen::sweet_tint_plain, field_screen::sweet_keep_player))
         .add_systems(Update, battle_blur::update)
+        // The white bars and the slice a TEACHY TV lesson's battle begins with (battle_wipes.rs).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_wipes::SliceMaterial>::default())
+        .add_systems(Startup, battle_wipes::setup)
+        .add_systems(Update, battle_wipes::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1644,6 +1649,7 @@ fn main() {
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
+        .init_resource::<battle_wipes::Wipe>()
 
         .init_resource::<easy_chat_draw::EasyChatDraw>()
         .add_systems(Update, easy_chat_draw::draw)
