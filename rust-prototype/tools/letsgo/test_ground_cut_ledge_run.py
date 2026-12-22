@@ -113,8 +113,8 @@ def test_after_keep_covered_the_closure_makes_a_run_one_piece_and_the_order_matt
         for i in range(int((30.5 + 0.5) * RES), int((31.5 + 0.5) * RES)):
             covered[j][i] = True
     runs = run_row()
-    right = ground_cut.close_ledge_runs(ground_cut.keep_covered(m, covered), RES, runs, walked_all)
-    wrong = ground_cut.keep_covered(ground_cut.close_ledge_runs(m, RES, runs, walked_all), covered)
+    right = ground_cut.close_ledge_runs(ground_cut.without_freed(m, covered), RES, runs, walked_all)
+    wrong = ground_cut.without_freed(ground_cut.close_ledge_runs(m, RES, runs, walked_all), covered)
     for j in BAND:
         cols = [i for i, on in enumerate(right[j]) if on]
         assert cols == list(range(min(cols), max(cols) + 1)), 'one piece after both steps, in this order'

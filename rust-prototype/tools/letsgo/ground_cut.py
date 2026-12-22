@@ -40,26 +40,6 @@ def holes_of_mark(mark):
     return [[bool(on) for on in row] for row in mark]
 
 
-def keep_covered(mark, covered):
-    """holes-paving: the mark with every sample `covered` (terrain.stood_on: the model's own ground surface already stands at the height the game walks on
-    there) taken out: paving, stone steps and the like stay, the game draws no ground over them. A copy."""
-    return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
-
-
-def one_drawer(walk_holes, covered, mark):
-    """HOLE-STRIP-1221 rule 2 (one drawer a sample): rule W's walk holes (a set of samples (i, j)) are holes the game draws over, but the cut mark did not cover
-    them, so the model's own ground quad stayed under the game's ground at the same place (two grounds on one place, z-fighting along their edge: Saffron
-    Connection's asphalt, 62 of 68 triangles within 0.05 of the game's grid). A walk hole the model's surface already stands on at the walking height
-    (`covered`, terrain.stood_on) is no hole: the model draws it (holes-paving's rule for the mark, now for walk holes too). The others stay holes and join the
-    mark, so the model's ground is cut exactly there: the game is the one drawer. Returns (the walk holes left, a copy of `mark` with them in it)."""
-    left = {(i, j) for i, j in walk_holes if not (j < len(covered) and i < len(covered[j]) and covered[j][i])}
-    out = [row[:] for row in mark]
-    for i, j in left:
-        if j < len(out) and i < len(out[j]):
-            out[j][i] = True
-    return left, out
-
-
 def leave_cells(mark, walk_holes, cells, res):
     """Sheets over stairs (BUG-028f73a1, Cerulean's steps by the water): in a cell where the model has its own stairs the model is the one drawer: none of its samples is
     cut out of the model or drawn by the game. A hole the model itself has there stays one (it is not the mark's). -> (a copy of `mark`, the walk holes left)."""
@@ -437,45 +417,6 @@ def fill_hole_soil(holes, rows):
     return [''.join(r) for r in grid]
 
 
-NEAR = 0.125      # ground-holes-uncut: half of the riser easing's CENTRE_STEP: a ramp laid through steps no higher than that stays this near them
-
-
-def near_holes(mark, off, never, near=NEAR):
-    """ground-holes-uncut (design GROUND-HOLES-1221): the samples of every hole (a group of marked samples touching by an edge or a corner) the model's own
-    ground already stands near enough under: a boolean grid like `mark`, True on every sample of a hole freed. A hole is freed whole or not at all: freed
-    when, under each of its samples, `off[j][i]` is `(off, over)` (terrain.stand_off) with off <= near and over <= near (no ground over the walked
-    height by more than `near`), and no sample is in `never` (a set of (i, j): walk holes, samples under the model's water, ledge and stairs cells).
-    `mark` is not changed."""
-    h = len(mark)
-    w = len(mark[0]) if h else 0
-    seen = [[False] * w for _ in range(h)]
-    freed = [[False] * w for _ in range(h)]
-    eps = 1e-9
-    for j0 in range(h):
-        for i0 in range(w):
-            if not mark[j0][i0] or seen[j0][i0]:
-                continue
-            seen[j0][i0] = True
-            stack, hole = [(i0, j0)], []
-            while stack:
-                i, j = stack.pop()
-                hole.append((i, j))
-                for dj in (-1, 0, 1):
-                    for di in (-1, 0, 1):
-                        a, b = i + di, j + dj
-                        if 0 <= b < h and 0 <= a < w and mark[b][a] and not seen[b][a]:
-                            seen[b][a] = True
-                            stack.append((a, b))
-            ok = True
-            for i, j in hole:
-                v = off[j][i] if j < len(off) and i < len(off[j]) else None
-                if (i, j) in never or v is None or v[0] > near + eps or v[1] > near + eps:
-                    ok = False
-                    break
-            if ok:
-                for i, j in hole:
-                    freed[j][i] = True
-    return freed
 
 
 def without_freed(mark, freed):

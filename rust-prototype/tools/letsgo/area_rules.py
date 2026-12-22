@@ -1707,7 +1707,7 @@ def lay_trenches(fm, mark, grid, res):
         if not plain((x, z)) or (len(beh) == w * h and beh[z * w + x]):
             continue
         for a, b in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
-            if not (a in level and b in level and (plain(a) or plain(b))) or 'W' in (fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]):
+            if not (a in level and b in level and (plain(a) or plain(b))) or {'W', 'L'} & {fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]}:      # a ledge's foot is its drop, no trench
                 continue
             low = min(level[a], level[b])
             if abs(level[a] - level[b]) < 0.1 and low - level[(x, z)] > TRENCH:
