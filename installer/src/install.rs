@@ -346,10 +346,69 @@ impl Updating {
     }
 }
 
+/// How many times, and how far apart, the marker's removal is tried: a scanner or a backup program may hold the file for a moment, and a marker left behind
+/// keeps the game saying it is being updated for an hour.
+const MARKER_TRIES: u32 = 25;
+const MARKER_GAP: Duration = Duration::from_millis(200);
+
 impl Drop for Updating {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        for attempt in 1..=MARKER_TRIES {
+            match std::fs::remove_file(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    if attempt == MARKER_TRIES {
+                        trail(&format!("the updating marker could not be removed ({e}); the game takes it as gone after an hour: {}", self.0.display()));
+                    } else {
+                        std::thread::sleep(MARKER_GAP);
+                    }
+                }
+                _ => break,
+            }
+        }
     }
+}
+
+/// How long Setup waits for one of the player's files to answer when it reads it to see whether it changed. A file on a drive that has gone, on a
+/// share that does not answer, or one a cloud folder has to download first can keep the read waiting with no end.
+const SOURCE_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// `read` on a thread of its own, waited for at most `limit` and no longer than the player lets it (`cancel`). A read that never returns is left behind.
+fn read_within<T: Send + 'static>(limit: Duration, cancel: &AtomicBool, read: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(read());
+    });
+    let began = std::time::Instant::now();
+    loop {
+        match rx.recv_timeout(Duration::from_millis(100).min(limit)) {
+            Ok(value) => return Ok(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("the read stopped unexpectedly".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if cancel.load(Ordering::Relaxed) => return Err(CANCELLED.into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if began.elapsed() >= limit => return Err("no answer".into()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+/// The notes' records of the player's files a part reads (name, size, fingerprint), each said in the log before it is read. A file that cannot be read
+/// is left out, as before; one that does not answer within `limit` ends the part with a message.
+fn sources_of(cx: &mut Ctx, what: &str, paths: &[PathBuf], limit: Duration) -> Result<Vec<crate::notes::Source>, String> {
+    let mut sources = Vec::new();
+    for path in paths {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        cx.mark(&format!("{what}: reading {name} to see whether it changed"));
+        let file = path.clone();
+        match read_within(limit, cx.cancel, move || crate::notes::fingerprint(&file)) {
+            Ok(Ok(source)) => sources.push(source),
+            Ok(Err(_)) => {}
+            Err(e) if e == CANCELLED => return Err(e),
+            Err(e) => {
+                cx.log(&format!("{what}: {name} could not be read ({e} in {} seconds)", limit.as_secs()));
+                return Err(format!("Setup could not read {name}. Check that it is on a drive that is connected (a file in a cloud folder must be downloaded first), then try again."));
+            }
+        }
+    }
+    Ok(sources)
 }
 
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
@@ -393,30 +452,36 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     // same files is left alone, so an import handed the files it already used makes nothing, and one raised recipe
     // makes its own group, not the whole source again. (BL-2928: a note says what an import made and from which
     // file: name, size, fingerprint; never the file. The keys file is never fingerprinted or named.)
-    let rom_sources: Vec<_> = plan.rom.iter().filter_map(|rom| crate::notes::fingerprint(&rom.path).ok()).collect();
-    let rom_groups = plan.rom.as_ref().map(|_| crate::notes::to_make(&plan.dir, "FireRed", &rom_sources, plan.again.firered)).unwrap_or_default();
-    let lg_sources: Vec<_> = plan
+    let rom_paths: Vec<_> = plan.rom.iter().map(|rom| rom.path.clone()).collect();
+    let rom_read = sources_of(&mut cx, "FireRed", &rom_paths, SOURCE_WAIT);
+    let rom_sources = rom_read.clone().unwrap_or_default();
+    let rom_groups = plan.rom.as_ref().filter(|_| rom_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "FireRed", &rom_sources, plan.again.firered)).unwrap_or_default();
+    let lg_paths: Vec<_> = plan
         .letsgo
         .iter()
         .flat_map(|lg| std::iter::once(&lg.game.path).chain(lg.update.as_ref().map(|u| &u.path)))
-        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .cloned()
         .collect();
-    let lg_groups = plan.letsgo.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    let lg_read = sources_of(&mut cx, "Let's Go", &lg_paths, SOURCE_WAIT);
+    let lg_sources = lg_read.clone().unwrap_or_default();
+    let lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
     // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, and the Let's Go import carries the ones the game has over
     // either way (keep_bdsp_models, #823), so they are not made again because Let's Go's are (review of D-1291, proposal 8). Their size is Let's Go's
     // rule on their own height (bdsp_import make_variant, drawn_height) and their stride is Let's Go's measure (stride_speed): when Let's Go's Pokémon
     // were made and Brilliant Diamond's were not, those two numbers are written again from the models already made (refresh_bdsp_numbers: no game file,
     // no model made).
-    let bd_sources: Vec<_> = plan
+    let bd_paths: Vec<_> = plan
         .bdsp
         .iter()
         .flat_map(|bd| std::iter::once(&bd.game.path).chain(bd.update.as_ref().map(|u| &u.path)))
-        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .cloned()
         .collect();
+    let bd_read = sources_of(&mut cx, "Brilliant Diamond", &bd_paths, SOURCE_WAIT);
+    let bd_sources = bd_read.clone().unwrap_or_default();
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
     let mut bd_row_refreshed = false;
-    let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
+    let bd_groups = plan.bdsp.as_ref().filter(|_| bd_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
     // Brilliant Diamond's reading beside the Let's Go importer: only when both are made in this run and Brilliant Diamond makes models (a row that
     // only writes numbers, or none, opens no game file).
     let bd_beside_wanted = plan.letsgo.is_some()
@@ -433,7 +498,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         cx.part(index, State::Running, "");
         let nothing = rom_groups.is_empty();
         cx.mark(&if nothing { "FireRed: already made from this file by this version; nothing to make".to_string() } else { format!("FireRed: making {}", names(&rom_groups)) });
-        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx, &rom_groups)) };
+        let result = if nothing { rom_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx, &rom_groups)) };
         if result.is_ok() {
             let made: Vec<_> = rom_groups.iter().map(|g| crate::notes::note(&g.group, rom_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
@@ -457,7 +522,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         }
         let nothing = lg_groups.is_empty();
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
-        let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
+        let result = if nothing { lg_read.clone().map(|_| String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
         if let Ok(added) = &result {
             let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
@@ -505,7 +570,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
         bd_remade = !nothing;
-        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
+        let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
@@ -3353,6 +3418,36 @@ mod tests {
         assert!(log.contains("still cannot be opened for writing after 3 tries"), "{log}");
         drop(_holder);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scanner holds the marker for a moment as Setup ends: it is still removed, not left to say "being updated" for an hour.
+    #[test]
+    fn a_marker_held_for_a_moment_is_removed_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("fr3d-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = Updating::begin(&dir).unwrap();
+        let path = dir.join(system::UPDATING);
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();      // read shared only: no delete while it is open
+        let free = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(held);
+        });
+        drop(marker);
+        free.join().unwrap();
+        assert!(!path.exists(), "the marker stayed behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that does not answer ends the wait at the limit, and Stop ends it at once.
+    #[test]
+    fn a_file_that_does_not_answer_is_not_waited_for_without_end() {
+        let slow = || std::thread::sleep(Duration::from_secs(3));
+        let began = std::time::Instant::now();
+        assert_eq!(read_within(Duration::from_millis(300), &AtomicBool::new(false), slow), Err("no answer".to_string()));
+        assert_eq!(read_within(Duration::from_secs(60), &AtomicBool::new(true), slow), Err(CANCELLED.to_string()));
+        assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+        assert_eq!(read_within(Duration::from_secs(5), &AtomicBool::new(false), || 7), Ok(7));
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see
