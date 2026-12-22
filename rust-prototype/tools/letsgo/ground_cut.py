@@ -46,20 +46,6 @@ def keep_covered(mark, covered):
     return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
 
 
-def one_drawer(walk_holes, covered, mark):
-    """HOLE-STRIP-1221 rule 2 (one drawer a sample): rule W's walk holes (a set of samples (i, j)) are holes the game draws over, but the cut mark did not cover
-    them, so the model's own ground quad stayed under the game's ground at the same place (two grounds on one place, z-fighting along their edge: Saffron
-    Connection's asphalt, 62 of 68 triangles within 0.05 of the game's grid). A walk hole the model's surface already stands on at the walking height
-    (`covered`, terrain.stood_on) is no hole: the model draws it (holes-paving's rule for the mark, now for walk holes too). The others stay holes and join the
-    mark, so the model's ground is cut exactly there: the game is the one drawer. Returns (the walk holes left, a copy of `mark` with them in it)."""
-    left = {(i, j) for i, j in walk_holes if not (j < len(covered) and i < len(covered[j]) and covered[j][i])}
-    out = [row[:] for row in mark]
-    for i, j in left:
-        if j < len(out) and i < len(out[j]):
-            out[j][i] = True
-    return left, out
-
-
 def leave_cells(mark, walk_holes, cells, res):
     """Sheets over stairs (BUG-028f73a1, Cerulean's steps by the water): in a cell where the model has its own stairs the model is the one drawer: none of its samples is
     cut out of the model or drawn by the game. A hole the model itself has there stays one (it is not the mark's). -> (a copy of `mark`, the walk holes left)."""

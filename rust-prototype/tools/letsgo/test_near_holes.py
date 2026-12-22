@@ -91,15 +91,6 @@ def test_stand_off_wall_roof_and_down_face_give_none():
     assert stand([(PAVING, 0.0, 0.0, 0.0, 1.0, True)])[1][4] is None      # upright: x0 == x1
 
 
-def test_importer_calls_near_holes_after_one_drawer_and_before_the_ledge_runs():
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    a = src.index('ground_cut.one_drawer(walk_holes')
-    b = src.index('cut_mark = uncut_near_holes(md, fm')
-    c = src.index('ground_cut.close_ledge_runs(cut_mark')
-    assert a < b < c
-    assert 'ground_cut.near_holes(cut_mark, off, hole_never(' in src      # hole_never: the one place the never set is made (shared with the laid rule)
-
-
 def test_the_setup_row_names_thirty_eight_table_maps_with_no_cave_row():
     import json
     import import_letsgo_field as ilf

@@ -104,12 +104,3 @@ def test_covered_samples_are_taken_out_of_the_mark_and_no_other():
     assert out is not mark and mark == [[True, True, False, True], [True, False, False, True]]
 
 
-def test_one_drawer_a_sample_a_walk_hole_the_model_stands_on_is_no_hole_and_the_others_cut_the_model():
-    """HOLE-STRIP-1221 rule 2 (test 7): rule W's walk holes. One the model's own ground stands on at the walking height (`covered`) is no hole; one it does not
-    (a quad 0.3 off the grid) stays a hole and joins the cut mark, so the model's quad is not written there. Fails without ground_cut.one_drawer."""
-    mark = [[False] * 4 for _ in range(2)]
-    covered = [[True, False, False, False], [False, False, False, False]]
-    left, cut = ground_cut.one_drawer({(0, 0), (1, 0), (2, 1)}, covered, mark)
-    assert left == {(1, 0), (2, 1)}      # (0, 0) is covered: no hole
-    assert cut == [[False, True, False, False], [False, False, True, False]], cut      # the others are cut out of the model's ground
-    assert mark == [[False] * 4 for _ in range(2)], 'a copy'
