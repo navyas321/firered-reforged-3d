@@ -621,6 +621,47 @@ def drop_gate_foot(path, door, foot, over=0.3):
     return moved
 
 
+def weld_cliff_lips(path, reach=0.03):
+    """BUG-deb40427 (black lines along the tops of the cave walls): the model's cap and the face under it share their edge in plan but stand 0.02 apart in
+    height, and the camera looks into the slit. A vertex of a `cliff` material standing no more than `reach` under another at the same x and z is raised to
+    it (only the height moves). Returns how many vertices moved."""
+    with open(path, 'rb') as f:
+        raw = bytearray(f.read())
+    n = struct.unpack_from('<I', raw, 12)[0]
+    j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
+    places = collections.defaultdict(list)      # (x, z) in the file's units -> [(offset, accessor, y, unit of height)]
+    for node in j.get('nodes', []):
+        if 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+            continue
+        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
+        for prim in j['meshes'][node['mesh']]['primitives']:
+            if not (j['materials'][prim['material']].get('name') or '').startswith('cliff'):
+                continue
+            a = j['accessors'][prim['attributes']['POSITION']]
+            v = j['bufferViews'][a['bufferView']]
+            step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            for k in range(a['count']):
+                x, y, z = struct.unpack_from('<3f', raw, at + k * step)
+                places[(round(x * s[0] + t[0], 3), round(z * s[2] + t[2], 3))].append((at + k * step, a, y * s[1] + t[1], (s[1], t[1])))
+    moved = 0
+    for held in places.values():
+        top = max(y for _, _, y, _ in held)
+        for off, a, y, (sy, ty) in held:
+            if 0.005 < top - y <= reach:
+                local = (top - ty) / sy
+                struct.pack_into('<f', raw, off + 4, local)
+                if 'max' in a:
+                    a['max'][1] = max(a['max'][1], local)
+                moved += 1
+    if moved:
+        text = json.dumps(j, separators=(',', ':')).encode()
+        text += b' ' * (-len(text) % 4)
+        body = bytes(raw[20 + n:])
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+    return moved
+
+
 def wall_tongues(fm, quads, layers, res):
     """BUG-deb40427 (gaps at a cave wall's foot): {cell: directions} where a laid floor cell goes on half a cell under the blocked cell beside it. The model's floor
     stops short there and its wall's face stands back inside the blocked cell, so the strip between the laid floor's edge and the wall's foot showed nothing.

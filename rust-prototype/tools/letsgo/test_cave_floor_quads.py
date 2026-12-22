@@ -86,3 +86,19 @@ def test_a_cave_gates_posts_that_end_in_the_air_are_set_down_to_the_way(tmp_path
     assert abs(ys[0] - 8.73) < 1e-4 and abs(ys[1] - 8.73) < 1e-4 and abs(ys[2] - 12.0) < 1e-4, ys
     assert hr.drop_gate_foot(path, (8, 19), 8.73) == 0 and hr.drop_gate_foot(path, (40, 40), 0.0) == 0
 
+
+def test_a_cave_walls_face_reaches_its_cap(tmp_path):
+    g = gf2glb.GLB()
+    mi = g.material('cliff001|a', None, False, False, color=(0.5, 0.5, 0.5, 1.0))
+    pos = [(0.0, 1.0, 0.5), (1.0, 1.0, 0.5), (1.0, 1.0, 0.0), (0.0, 0.98, 0.5), (1.0, 0.98, 0.5), (1.0, 0.5, 0.7)]
+    prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True)), indices=g.acc([0, 1, 2, 3, 5, 4], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+    g.j['meshes'].append(dict(primitives=[prim]))
+    g.j['nodes'].append(dict(name='cliff', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    path = str(tmp_path / 'c.glb')
+    g.save(path)
+    assert hr.weld_cliff_lips(path) == 2
+    ys = sorted(round(v[1], 4) for _, _, t in world_fit.glb_triangles(path, materials=True) for v in t)
+    assert ys == [0.5, 1.0, 1.0, 1.0, 1.0, 1.0], ys
+    assert hr.weld_cliff_lips(path) == 0
+

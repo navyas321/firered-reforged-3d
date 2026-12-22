@@ -6662,6 +6662,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if harbour_rules.drop_gate_foot(path, b['tile'], float(foot)):
                     e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
                     log(f"{mid}: the cave gate at {b['tile']} stands on the way's ground")
+    if cave:      # BUG-deb40427: no slit between a cave wall's cap and its face
+        for e in entries_out:
+            path = os.path.join(out, os.path.basename(e['path']))
+            if harbour_rules.weld_cliff_lips(path):
+                e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     if rock_cells:
         heights['made_rock'] = rock_cells
