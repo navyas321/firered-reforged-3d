@@ -174,6 +174,20 @@ def test_a_lamp_post_is_taken_away_whole_or_stays_whole_and_stands_on_the_ground
     assert len(gone) == 3 and kept == []
 
 
+def test_a_cave_fill_takes_no_crystal_that_stands_on_its_point():
+    """BUG-0b7aa320's Cerulean rows: the cave's hanging crystals were stood on floor cells, point down."""
+    def cone(x, foot, top):
+        def ring(r, y):
+            return [(x + r, y, 0.0), (x, y, r), (x - r, y, 0.0), (x, y, -r)]
+        a, b = ring(foot, 0.0), ring(top, 1.0)
+        tris = [('crystal', t) for i in range(4) for t in ((a[i], a[(i + 1) % 4], b[i]), (a[(i + 1) % 4], b[(i + 1) % 4], b[i]))]
+        r = max(foot, top)
+        return dict(kind='rock', key=(0, x), centre=(x, 0), bbox=(x - r, x + r, -r, r), tris=tris, low=0.0, path='')
+    down, up = cone(0, 0.02, 0.3), cone(3, 0.3, 0.02)
+    assert area_rules.point_down(down) and not area_rules.point_down(up)
+    assert [p['key'] for p in area_rules.boulders([down, up], cave=False)] == [(0, 0), (0, 3)], 'outdoors as before'
+
+
 def test_fill_kind_reads_firered_tiles():
     fm = made_map(['XX'], tree_metatiles=[5], props=[dict(kind='house', at=[1, 0], size=[1, 1])])
     fm['cells'] = [5, 9]

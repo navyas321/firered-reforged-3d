@@ -4449,6 +4449,18 @@ def late_stones(cave, late, rocks_by_model, own):
     return bare_stones(cave, late)
 
 
+def point_down(p):
+    """A piece that stands on its point: its lowest tenth is under 0.4 as wide as its upper half. A cave model's hanging crystals are such (Cerulean: rows of
+    them stood on the floor)."""
+    pts = [v for _, tri in p['tris'] for v in tri]
+    low, high = min(v[1] for v in pts), max(v[1] for v in pts)
+
+    def width(a, b):
+        band = [v for v in pts if low + a * (high - low) <= v[1] <= low + b * (high - low)]
+        return max(max(v[k] for v in band) - min(v[k] for v in band) for k in (0, 2)) if band else 0.0
+    return width(0.0, 0.1) < 0.4 * width(0.5, 1.0)
+
+
 def boulders(parts, cave=False):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
     (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
@@ -4457,6 +4469,7 @@ def boulders(parts, cave=False):
     rocky = [p for p in parts if p['kind'] in ('rock', 'wall') and not is_ceiling(p)]
     if cave:
         rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
+        rocky = [p for p in rocky if not point_down(p)]      # the pieces that stand on the cave's floor
     return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
 
