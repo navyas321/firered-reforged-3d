@@ -1,0 +1,9 @@
+{
+  "id": "the-fountain-has-its-water",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "Celadon City's fountain basin was dry: the rule that keeps a pond's water on FireRed's water cells also cut the water out of the fountain. The water in a fountain's basin now stays.",
+  "gains": "water in Celadon's fountain",
+  "at": "1.3.3"
+}
