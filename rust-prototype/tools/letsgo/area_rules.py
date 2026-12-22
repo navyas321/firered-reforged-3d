@@ -3361,6 +3361,12 @@ def line_kind(fm, x, z):
     return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
 
 
+def round_bush(fm, x, z):
+    """BUG-a03647f9 (bushes-green-blocks): whether the cell's picture is FireRed's round bush (primary 0x005), a `hedge` line's cell that takes a round bush and
+    not the flat hedge's block (Route 10's column of them beside the Center)."""
+    return fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff == 0x005 and (fm.get('tilesets') or [''])[0] == 'primary/general'
+
+
 def line_no_cube(fm, fills):
     """kerb-mounds: the line cells the game must not stand its own block on (<map>_walls.json, `no_cube`): where nothing stands (`bare`: the game would stand a stone
     block on the gangway's awning cell) and where the fill's own thing is drawn (a low rail or wall leaves the cell's side open to the walls rule)."""
@@ -3926,7 +3932,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if made in MADE_LINES:
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
                     # one file a colour: a stone thing is the colour of its own metatile, so the metatile is in the model's name (a hedge is one green)
-                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made.replace(' ', '_'), fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
+                    model=('made:hedge:bush' if round_bush(fm, x, z) else 'made:hedge') if made == 'hedge' else 'made:%s:%d' % (made.replace(' ', '_'), fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
                     made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:

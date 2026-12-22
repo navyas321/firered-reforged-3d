@@ -4070,7 +4070,8 @@ def made_fill(made, out, fm, cell, models=None):
     """One cell of a made fill (`made`, area_rules.MADE_LINES) written to `out`: a hedge in its green; a kerb, a statue or a pillar in the colour of FireRed's metatile
     on `cell` (tile-colours.json). A statue is Let's Go's own where the models can be read."""
     if made == 'hedge':
-        return hedge_piece(out, 1.0, 1.0)
+        import area_rules  # (lazily: area_rules imports this module the same way)
+        return (bush_piece if area_rules.round_bush(fm, *cell) else hedge_piece)(out, 1.0, 1.0)
     if made == 'statue' and letsgo_statue(out, models):
         return None
     maker = {'kerb': kerb_piece, 'statue': statue_piece, 'pillar': post_piece, 'obelisk': obelisk_piece, 'mailbox': mailbox_piece, 'memorial': memorial_piece, 'awning': awning_piece,
@@ -4078,6 +4079,13 @@ def made_fill(made, out, fm, cell, models=None):
              'post': posts_piece, 'post column': lambda *a, **k: posts_piece(*a, down=True, **k)}[made]
     size = 0.8 if made in ('crate', 'pot') else 1.0      # a crate or a pot stands inside its cell, the ground showing round it
     return maker(out, size, size, colour=tile_colour.cell_rgb(PROTO, fm, cell))
+
+
+def bush_piece(out, w, d, colour=None):
+    """BUG-a03647f9: FireRed's round bush made by rule: a clipped dome, 0.64 high, in four eight-cornered layers (two crossed boxes each), in the hedge's green."""
+    layers = ((0.0, 0.14, 0.38), (0.14, 0.40, 0.47), (0.40, 0.54, 0.38), (0.54, 0.64, 0.24))
+    boxes = [box for y0, y1, r in layers for box in (((-r, y0, -r * 0.55), (r, y1, r * 0.55)), ((-r * 0.55, y0, -r), (r * 0.55, y1, r)), ((-r * 0.82, y0, -r * 0.82), (r * 0.82, y1 - 0.005, r * 0.82)))]
+    return _made_parts(out, [("bush", tuple(colour) if colour else HEDGE_GREEN, boxes)])
 
 
 def glb_box(path):
