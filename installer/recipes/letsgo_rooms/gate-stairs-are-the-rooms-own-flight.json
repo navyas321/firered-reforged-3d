@@ -1,0 +1,13 @@
+{
+  "id": "gate-stairs-are-the-rooms-own-flight",
+  "areas": [
+    "Route11_EastEntrance_1F",
+    "Route12_NorthEntrance_1F",
+    "Route15_WestEntrance_1F",
+    "Route16_NorthEntrance_1F",
+    "Route18_EastEntrance_1F"
+  ],
+  "changes": "The stairs up in the gate houses are the room's own wooden flight, not a grey slab with rails as high as the room",
+  "gains": "stairs that look like Let's Go's and leave the view clear",
+  "at": "1.4.0"
+}

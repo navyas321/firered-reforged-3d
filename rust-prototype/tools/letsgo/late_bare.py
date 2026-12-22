@@ -48,9 +48,10 @@ def plan(files, fm, holes, res, grid=None):
         rows = [sum(1 for i in range(res) if any(cls == 'land' and _deck(n) for _, cls, n in layers.get((z * res + j, x * res + i), ()))) for j in range(res)]
         return max(rows) >= DECK_SHARE
     add, remove = [], []
+    wet = area_rules.cycling_water(fm)      # BUG-18d92d0a: ridden and surfed on, and water to look at: no ground of the game's there
     for z in range(h):
         for x in range(w):
-            if not area_rules.walkable(fm, x, z):
+            if not area_rules.walkable(fm, x, z) or (x, z) in wet:
                 continue
             deck = deck_cell(x, z)
             # walked-sheet (1.3.3): a walked cell whose ground lies only a step or more under its walking height, at every sample, is bare as one with none:

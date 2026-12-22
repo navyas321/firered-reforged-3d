@@ -521,6 +521,57 @@ fn island_groups(map: &Map, plan: &Plan, lines: bool) -> Vec<(Vec<Cell>, bool)> 
     out
 }
 
+/// silph-fountains (BUG-2969836b): how wide a fountain pool's rim is, in cells.
+pub const POOL_RIM: f32 = 0.2;
+
+/// The cells of a room's fountain pools: every cell of its `fountain` pieces. They are drawn as one basin (water and one rim), not as a
+/// piece on each run.
+pub fn basin_cells(plan: &Plan) -> Vec<Cell> {
+    let mut seen = HashSet::new();
+    plan.pieces.iter().filter(|p| p.kind == "fountain").flat_map(|p| p.cells.iter().copied()).filter(|&c| seen.insert(c)).collect()
+}
+
+/// One rim round the whole pool: a strip `POOL_RIM` wide inside every side of a pool cell that has no pool cell beyond it, and a square in
+/// the corner of a cell whose two neighbours are pool and whose diagonal is not (the inner corner of a step). Cells side by side have
+/// nothing between them, and no two rects overlap.
+pub fn basin_rim(cells: &[Cell]) -> Vec<Rect> {
+    let set: HashSet<Cell> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &c in cells {
+        let r = Rect::of_cell(c);
+        let open = |x: i32, z: i32| !set.contains(&c.offset(Cell(x, z)));
+        let (north, south) = (open(0, -1), open(0, 1));
+        if north {
+            out.push(Rect { lo: r.lo, hi: [r.hi[0], r.lo[1] + POOL_RIM] });
+        }
+        if south {
+            out.push(Rect { lo: [r.lo[0], r.hi[1] - POOL_RIM], hi: r.hi });
+        }
+        // The sides along z end where the strips along x begin, so no two rects overlap.
+        let z0 = if north { r.lo[1] + POOL_RIM } else { r.lo[1] };
+        let z1 = if south { r.hi[1] - POOL_RIM } else { r.hi[1] };
+        for (x, x0, x1) in [(-1, r.lo[0], r.lo[0] + POOL_RIM), (1, r.hi[0] - POOL_RIM, r.hi[0])] {
+            if open(x, 0) {
+                out.push(Rect { lo: [x0, z0], hi: [x1, z1] });
+            }
+            for z in [-1, 1] {
+                if !open(x, 0) && !open(0, z) && open(x, z) {
+                    let (y0, y1) = if z < 0 { (r.lo[1], r.lo[1] + POOL_RIM) } else { (r.hi[1] - POOL_RIM, r.hi[1]) };
+                    out.push(Rect { lo: [x0, y0], hi: [x1, y1] });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The cells of a fountain pool where FireRed draws a spouting jet's foot (Silph Co's metatile 0x3DF).
+pub fn basin_jets(map: &Map, cells: &[Cell]) -> Vec<Cell> {
+    let mut feet: Vec<Cell> = cells.iter().copied().filter(|&c| metatile(map, c) == ("secondary/silph_co".to_string(), 991)).collect();
+    feet.sort_by_key(|c| (c.0, c.1));
+    feet
+}
+
 /// harbor-rooms (2): where a room's water meets a wall. The water's sheet lies below the floor and the floor's cells step down to it
 /// (`edges`); a water cell's side that is neither floor nor water is a wall's (or the map's edge): there was nothing from the wall's
 /// foot down to the water, a black strip all round the sheet (the nine harbours, the Cerulean Gym's pool). Each such side: (the water cell,
@@ -2501,6 +2552,38 @@ mod tests {
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
+    }
+
+    /// silph-fountains (BUG-2969836b): the Silph lobby's pool is one basin over all of FireRed's fountain cells, with one rim round it.
+    #[test]
+    fn the_silph_lobby_pool_is_one_basin_with_one_rim_round_it() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_1F").unwrap();
+        let p = plan(m);
+        let cells = basin_cells(&p);
+        assert!(cells.len() > 80, "the lobby's pool: {} cells", cells.len());
+        let set: HashSet<Cell> = cells.iter().copied().collect();
+        assert_eq!(set.len(), cells.len(), "each cell once");
+        // FireRed's two spouting jets (metatile 991 is a jet's foot): both stand in the pool.
+        assert_eq!(basin_jets(m, &cells), vec![Cell(14, 11), Cell(21, 11)]);
+        let rim = basin_rim(&cells);
+        let inside = |x: f32, z: f32| rim.iter().filter(|r| x > r.lo[0] && x < r.hi[0] && z > r.lo[1] && z < r.hi[1]).count();
+        for c in &cells {
+            let r = Rect::of_cell(*c);
+            let (mx, mz) = ((r.lo[0] + r.hi[0]) / 2., (r.lo[1] + r.hi[1]) / 2.);
+            assert_eq!(inside(mx, mz), 0, "no rim across the water at {c:?}");
+            for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
+                // just inside the side: rim on an outer side, water on a side shared with another pool cell (no step per square)
+                let at = inside(mx + d.0 as f32 * (0.5 - POOL_RIM / 2.), mz + d.1 as f32 * (0.5 - POOL_RIM / 2.));
+                assert_eq!(at, usize::from(!set.contains(&c.offset(d))), "cell {c:?} side {d:?}");
+            }
+            for d in [Cell(1, 1), Cell(-1, 1), Cell(1, -1), Cell(-1, -1)] {
+                // the corner: rim where a side or the diagonal is open, once
+                let open = !set.contains(&c.offset(d)) || !set.contains(&c.offset(Cell(d.0, 0))) || !set.contains(&c.offset(Cell(0, d.1)));
+                let at = inside(mx + d.0 as f32 * (0.5 - POOL_RIM / 2.), mz + d.1 as f32 * (0.5 - POOL_RIM / 2.));
+                assert_eq!(at, usize::from(open), "cell {c:?} corner {d:?}");
+            }
+        }
     }
 
     /// harbor-rooms (2): every side of a room's water is floor, water, or a wall that `water_walls` lists (so the wall goes down to the bed); the nine ferry

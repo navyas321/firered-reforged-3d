@@ -1661,19 +1661,33 @@ pub(crate) const LEDGE_END_MIN_RISE: f32 = 0.004;
 pub(crate) fn ledge_end_wall(end_side: bool, rise: f32) -> bool {
     end_side && rise > LEDGE_END_MIN_RISE
 }
-/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
-/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
-/// cave-floor-picture: the flat WR-9 floor and the floor of FireRed's own ground lie under the ground and show through its holes (a ladder's shaft, a gap in the model's floor):
-/// underground they wear what the cave's ground wears (the path picture, `ground_kind`), never the cliff picture laid flat (brown and green stripes on the main way: Diglett's
-/// Cave round the ladder, Mt. Moon B1F, Navel Rock's path rooms), nor a sea map's, whose see-through sea shows it as a striped band at the horizon (Navel Rock, Birth Island, Treasure Beach).
-/// Dry land outdoors keeps the earth picture.
-pub(crate) fn floor_kind(cave: bool, sea: bool) -> usize {
-    if cave || sea { 1 } else { 2 }
+/// no-flat-strip (BUG-03882d61), rule P: the pictures of the game's own ground, by place in `look_material`: the lawn, the path, the cliff's strip
+/// (cliff01_com: a moss band, earth with root lines, a foot, made for the side of one ledge step) and Let's Go's stone.
+pub(crate) const LOOK_LAWN: usize = 0;
+pub(crate) const LOOK_PATH: usize = 1;
+pub(crate) const LOOK_STRIP: usize = 2;
+pub(crate) const LOOK_STONE: usize = 3;
+/// What the game draws itself that is not the open lawn or path: a flat sheet, or a side with the height it falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Surface {
+    Sheet,
+    Side { drop: f32 },
 }
-/// The flat WR-9 floor's picture (BUG-2cf6cddb, Two Island beside a wall): on a map the Sevii rule made (`made`: it lists made rock) a dry floor wears the lawn. The
-/// fade opens the wall beside RED, and the earth picture laid flat under it read as a wide field of brown planks.
-pub(crate) fn floor_picture(cave: bool, sea: bool, made: bool) -> usize {
-    if made && !cave && !sea { 0 } else { floor_kind(cave, sea) }
+/// The one place that says which picture that is, so a mend at one drawer is a mend at all of them: a flat sheet wears the lawn (a cave's: the
+/// path), never the strip; a side wears the strip once per step down to `STRIP_DROP`, and a deeper side the stone, never the strip repeated.
+pub(crate) fn made_look(surface: Surface, cave: bool) -> usize {
+    match surface {
+        Surface::Sheet => if cave { LOOK_PATH } else { LOOK_LAWN },
+        Surface::Side { drop } => if drop <= STRIP_DROP { LOOK_STRIP } else { LOOK_STONE },
+    }
+}
+const STRIP_DROP: f32 = 1.0;
+fn look_material(a: &Art, look: usize) -> Handle<StandardMaterial> {
+    [&a.kit_grass, &a.kit_path, &a.kit_cliff, &a.kit_stone][look].clone()
+}
+/// A corner of the flat sheet: where the map has a sea it lies under it (the banks' number), so it cannot stand out of the water as a wall or a plain.
+fn sheet_corner(low: f32, sea: Option<f32>) -> f32 {
+    sea.map_or(low, |sea| low.min(sea - SEA_BED_UNDER))
 }
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
@@ -1796,15 +1810,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let (nx, nz) = (((w + 2. * BEYOND) * g.res()).round() as usize, (h * g.res()).round() as usize);
     // grass, soil, cliff: positions, normals, uvs, indices; then the soil laid over the grass, fading at
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
-    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
+    let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 4] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     // ground-edges: the lawn over a gentle face of the hole ground (same layout as the soil's)
     let mut lawn: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
-    // sevii-pad-planks: on a map the Sevii rule made, the game's own face quads wear the made rock, not the cliff picture's brown planks.
-    let face_stone = super::world_fill::game_face_is_made_rock(&g.made_rock);
     let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
@@ -1894,7 +1906,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
             let dz = (ys[1] + ys[2] - ys[0] - ys[3]) / (2. * step);
             let normal = Vec3::new(-dx, 1., -dz).normalize();
-            let part = &mut parts[k];
+            let part = &mut parts[if k == 2 { made_look(Surface::Side { drop: rise }, cave) } else { k }];
             let first = part.0.len() as u32;
             // A face's picture hangs from the top of its terrace (cliff_v), so the moss band sits at the face's top and its foot at the bottom.
             let uphill = Vec2::new(dx, dz).normalize_or_zero();
@@ -1995,7 +2007,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
             .with_inserted_indices(Indices::U32(idx));
-        let material = if k == 2 && face_stone { a.kit_stone.clone() } else { [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone() };
+        let material = look_material(a, k);
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
     next_row
@@ -2379,13 +2391,6 @@ pub(crate) fn cliff_v(top: f32, y: f32) -> f32 {
 const CLIFF_STEP: f32 = 0.5;
 /// The least fall across a ledge, in tiles, for which a lip is drawn on the drawn ground.
 const LIP_MIN_DROP: f32 = 0.2;
-/// The picture of the own-ground floor's tile (x, z): the lawn under a made island's land (`made`: it lists made rock; its blocks are
-/// hollow, and a faded wall or top shows this floor), else the floor's own rule (`floor_picture`; `sea`: the map has a sea).
-fn own_floor_picture(m: &firered_native_prototype::Map, made: bool, sea: bool, x: i32, z: i32) -> usize {
-    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
-    let land = made && !cave && x >= 0 && z >= 0 && m.tiles.get(z as usize).and_then(|r| r.as_bytes().get(x as usize)).is_some_and(|&b| b != b'W');
-    if land { 0 } else { floor_picture(cave, sea, made) }
-}
 /// The floor of a map drawn by its own ground (`spawn_floor`), for the tile rows from `first_row` on, as one mesh: it stops after
 /// the row in which `until` passes and gives the next row (past the last row when done). One height per tile corner (the lowest
 /// ground within a tile of it) is shared by the four quads round it, so the floor has no steps to see through; a row works out the
@@ -2394,9 +2399,10 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     const UNDER: f32 = 0.35;
     let _slow = Slow::new("floor_rows");
     let (w, h) = (m.width() as i32, m.height() as i32);
-    // One mesh a picture (`own_floor_picture`): lawn, path, cliff.
-    let mut meshes_of: [(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
-    let made = !g.made_rock.is_empty();
+    // One picture for the sheet (`made_look`), its corners under the map's sea where it has one.
+    let mut meshes_of: [(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 2] = Default::default();
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    let under_sea = if sea { g.water_top.values().copied().reduce(f32::min) } else { None };
     let at = |x: f32, z: f32| g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
     // A corner is the lowest of the 5 x 5 points half a tile apart round it, and a point is shared by about six corners: each
     // point of the half-tile lattice (u, v) = (2x - 3 + k, 2z - 3 + l) is read once, a row of them at a time, instead of once for
@@ -2428,10 +2434,10 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let lower = line(z + 1);
         for x in 0..w {
             let i = x as usize;
-            let (pos, uv, idx) = &mut meshes_of[own_floor_picture(m, made, sea, x, z)];
+            let (pos, uv, idx) = &mut meshes_of[made_look(Surface::Sheet, cave)];
             let first = pos.len() as u32;
             for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
-                let y = if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] };
+                let y = sheet_corner(if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] }, under_sea);
                 pos.push([(x + dx) as f32 - 0.5, y, (z + dz) as f32 - 0.5]);
                 uv.push([(x + dx) as f32, (z + dz) as f32]);
             }
@@ -2453,7 +2459,7 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_indices(Indices::U32(idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][picture].clone()), Transform::from_translation(origin()), NotShadowCaster));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, picture)), Transform::from_translation(origin()), NotShadowCaster));
     }
     next
 }
@@ -2488,7 +2494,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_picture(m.map_type == "MAP_TYPE_UNDERGROUND", wet || !scenery_sea.is_empty(), !g.made_rock.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(a, made_look(Surface::Sheet, m.map_type == "MAP_TYPE_UNDERGROUND"))), Transform::from_translation(origin()), NotShadowCaster));
 }
 /// BUG-7ea60fd9 (F2 of one far ground): a floor keeps to its map's own cells; past the edge the land and the sea are the far ground's. (x0, x1, z0, z1).
 fn floor_rect(width: usize, height: usize) -> [f32; 4] {
@@ -2815,9 +2821,11 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     if let Some((owner, pair)) = view_sea(world, around, scenery, preferences) {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
-    if let Some(mesh) = fill.face_mesh() {
-        let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+    for (deep, look) in [(false, LOOK_STRIP), (true, LOOK_STONE)] {
+        if let Some(mesh) = fill.face_mesh(deep) {
+            let material = if kit_on { look_material(a, look) } else { a.colors[GRASS].clone() };
+            c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+        }
     }
     for (label, mesh) in fill.lawn_meshes() {
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label)));
@@ -2973,9 +2981,10 @@ impl FillMesh {
     }
     /// The shore faces of the far ground, in the cliff picture: along the edge, hung from each end's top. Read by
     /// (x, z) as the ground is, the grass stood on them in stripes.
-    fn face_mesh(&self) -> Option<Mesh> {
+    fn face_mesh(&self, deep: bool) -> Option<Mesh> {
         let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-        for &face in &self.faces {
+        let falls = |f: &[[f32; 3]; 4]| f[0][1].max(f[1][1]) - f[2][1].min(f[3][1]);
+        for face in self.faces.iter().copied().filter(|f| (made_look(Surface::Side { drop: falls(f) }, false) == LOOK_STONE) == deep) {
             let first = pos.len() as u32;
             let along = if face[0][0] == face[1][0] { 2 } else { 0 };
             for (p, top) in face.into_iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
@@ -3224,7 +3233,7 @@ pub(super) fn build_ahead_border(
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
             let sea = view_sea(world, &j.around, &scenery, &preferences);
-            let faces = fill.face_mesh();
+            let faces = [(fill.face_mesh(false), LOOK_STRIP), (fill.face_mesh(true), LOOK_STONE)];
             let lawns = fill.lawn_meshes();
             let grass = fill.mesh();
             j.ground = if grass.is_none() && sea.is_none() && lawns.is_empty() {
@@ -3239,8 +3248,10 @@ pub(super) fn build_ahead_border(
                 for (label, mesh) in lawns {
                     c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label), ChildOf(parent)));
                 }
-                if let Some(mesh) = faces {
-                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
+                for (mesh, look) in faces {
+                    if let Some(mesh) = mesh {
+                        c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, look)), Transform::default(), ChildOf(parent)));
+                    }
                 }
                 if let Some((owner, pair)) = sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
@@ -3521,7 +3532,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
                             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
                             .with_inserted_indices(Indices::U32(idx));
-                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()),
+                        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(look_material(&a, made_look(Surface::Side { drop: CLIFF_STEP }, false))),
                             Transform::from_translation(p + Vec3::Y * lift(p.x, p.z) + origin())));
                     }
                 } else if tile == b'L' {
@@ -3695,6 +3706,25 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
 /// A room's pool surface: `letsgo_material::pool_water` gives it the water look.
 #[derive(Component)]
 pub(super) struct PoolWater;
+
+/// How high a fountain pool's rim stands and where its water lies, in cells above the room's floor.
+const BASIN_RIM_UP: f32 = 0.27;
+const BASIN_WATER_UP: f32 = 0.18;
+/// How high a jet of the pool spouts, in cells.
+const JET_UP: f32 = 1.2;
+
+/// silph-fountains: the water over a fountain pool's cells and the rim round the whole of it.
+fn basin_quads(cells: &[firered_native_prototype::rooms::Cell]) -> (Quads, Quads) {
+    let mut surface = Quads::default();
+    let mut rim = Quads::default();
+    for &c in cells {
+        surface.floor(firered_native_prototype::rooms::Rect::of_cell(c), BASIN_WATER_UP, 1.);
+    }
+    for r in firered_native_prototype::rooms::basin_rim(cells) {
+        rim.block(r, BASIN_RIM_UP, 1.);
+    }
+    (surface, rim)
+}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -4037,6 +4067,25 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         bed.spawn(c, meshes, look.floor.0.clone());
         edges.spawn(c, meshes, look.floor.0.clone());
     }
+    // silph-fountains (BUG-2969836b): FireRed's fountain cells are one pool: the room's own water over them and one light rim round it.
+    let basin = firered_native_prototype::rooms::basin_cells(plan);
+    if !basin.is_empty() {
+        let (surface, rim) = basin_quads(&basin);
+        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
+            c.entity(e).insert(PoolWater);
+        }
+        rim.spawn(c, meshes, a.colors[WHITE].clone());
+        // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
+        let mut jets = Quads::default();
+        for foot in firered_native_prototype::rooms::basin_jets(m, &basin) {
+            let at = firered_native_prototype::rooms::Rect::of_cell(foot);
+            let mid = [(at.lo[0] + at.hi[0]) / 2., (at.lo[1] + at.hi[1]) / 2.];
+            for (half, top) in [(0.12, JET_UP), (0.22, BASIN_WATER_UP + 0.08)] {
+                jets.block(firered_native_prototype::rooms::Rect { lo: [mid[0] - half, mid[1] - half], hi: [mid[0] + half, mid[1] + half] }, top, 1.);
+            }
+        }
+        jets.spawn(c, meshes, a.colors[WHITE].clone());
+    }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
     // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
@@ -4165,6 +4214,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
             continue;
+        }
+        if p.kind == "fountain" {
+            continue; // silph-fountains (BUG-2969836b): the whole pool is one basin, below (basin_quads)
         }
         let Some(art) = look.pieces.get(&p.kind) else { continue };
         let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
@@ -7049,21 +7101,6 @@ mod tests {
     }
 
 
-    /// BUG-2cf6cddb (Five Island and Two Island beside RED): a made island's block is hollow, and the faded wall or top shows the floor
-    /// under it. On its land it is the lawn, sea map or not; under water and past the edge it stays what the other floor wears.
-    #[test]
-    fn the_floor_under_a_made_islands_land_wears_the_lawn() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let m = world.map("five_island");
-        let at = |x: i32, z: i32| m.tiles[z as usize].as_bytes()[x as usize];
-        assert!(at(10, 5) != b'W' && at(0, 0) == b'W');
-        assert_eq!(own_floor_picture(m, true, true, 10, 5), 0, "land of a made sea map");
-        assert_eq!(own_floor_picture(m, true, true, 0, 0), floor_picture(false, true, true), "under its sea");
-        assert_eq!(own_floor_picture(m, true, true, -1, 5), floor_picture(false, true, true), "past the edge");
-        assert_eq!(own_floor_picture(m, false, true, 10, 5), floor_picture(false, true, false), "a map nothing made");
-        assert_eq!(own_floor_picture(m, false, false, 10, 5), floor_picture(false, false, false));
-    }
-
 
 
     /// A land border (a map whose border blocks are trees or grass) is never sea: its ground past the edge stays grass.
@@ -7329,12 +7366,41 @@ mod tests {
 
     use super::*;
 
+    /// no-flat-strip (BUG-03882d61, rule P): Sevii pads and banks showed the cliff's strip laid flat and stacked up tall walls: brown planks.
+    #[test]
+    fn no_flat_sheet_wears_the_cliffs_strip_and_no_deep_side_repeats_it() {
+        for cave in [false, true] {
+            assert_eq!(made_look(Surface::Sheet, cave), if cave { LOOK_PATH } else { LOOK_LAWN });
+            for drop in [0.25, 0.5, 1.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STRIP);
+            }
+            for drop in [1.01, 2.0, 3.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STONE);
+            }
+        }
+        assert!((sheet_corner(0.2, Some(0.0)) + 0.3).abs() < 1e-6, "held under the sea");
+        assert_eq!(sheet_corner(-2.0, Some(0.0)), -2.0);
+        assert_eq!(sheet_corner(0.2, None), 0.2, "a land map's sheet lies where it did");
+        // one place gives the cliff's picture out, so no drawer can lay it flat past the rule
+        let source = include_str!("presentation.rs");
+        assert_eq!(source.matches(concat!("a.kit_", "cliff")).count(), 1);
+    }
+
+    /// two-island-striped-field (BUG-2cf6cddb): the tall planked wall behind Six Island's harbour house is in no made file: `FillMesh::face_mesh` draws it, the
+    /// side of the border land down to the sea. Over one step such a side wears the stone, never the cliff's strip repeated.
+    #[test]
+    fn the_tall_side_the_border_fill_draws_over_a_sevii_sea_wears_rock_not_the_strip() {
+        let mut fill = FillMesh::default();
+        fill.faces.push([[2.5, 2.7, 29.5], [3.5, 2.7, 29.5], [3.5, -0.4, 29.5], [2.5, -0.4, 29.5]]);
+        assert!(fill.face_mesh(false).is_none(), "no strip on a side three tiles high");
+        assert!(fill.face_mesh(true).is_some(), "the stone");
+    }
+
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
     fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
-        assert_eq!(floor_kind(true, false), 1, "a cave's flat floor wears the path picture, not the cliff's stripes");
-        assert_eq!(floor_kind(false, true), 1, "a sea map's floor under the see-through sea is no striped band");
-        assert_eq!(floor_kind(false, false), 2, "outdoors the earth picture stays");
+        assert_eq!(made_look(Surface::Sheet, true), LOOK_PATH, "a cave's flat floor wears the path picture, not the cliff's stripes");
+        assert_eq!(made_look(Surface::Sheet, false), LOOK_LAWN, "outdoors, sea map or made island or neither, the sheet is lawn");
         assert_eq!(ground_kind(false, true), 1);
         assert_eq!(ground_kind(true, true), 2);
         assert_eq!(ground_kind(false, false), 0);
@@ -10560,18 +10626,5 @@ mod fill_true_size {
         assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
         // a copy that is not a bar stays within the clamp on a long run (stretched to the run it would be 6)
         assert_eq!(fill_scale(6., 1., Vec3::new(1., 1., 1.), false).x, FILL_SCALE.1);
-    }
-}
-
-#[cfg(test)]
-mod floor_picture_tests {
-    use super::*;
-
-    #[test]
-    fn a_dry_floor_under_a_made_islands_walls_wears_the_lawn_and_every_other_floor_is_as_before() {
-        assert_eq!(floor_picture(false, false, true), 0);
-        assert_eq!(floor_picture(false, false, false), floor_kind(false, false));
-        assert_eq!(floor_picture(true, false, true), 1);
-        assert_eq!(floor_picture(false, true, true), 1);
     }
 }
