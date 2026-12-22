@@ -3168,7 +3168,7 @@ def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, 
     if added or faded:
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
-        os.replace(mpath + '.part', mpath)
+        glb_stage.again(os.replace, mpath + '.part', mpath)
     return bool(added) or bool(faded)
 
 
@@ -3230,7 +3230,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         entry['scenes'].append(laid)
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
-        os.replace(mpath + '.part', mpath)
+        glb_stage.again(os.replace, mpath + '.part', mpath)
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
     # A height file with no `wet_raised` keeps the old order (cut first, level after): a made Sevii map (no cut, the game draws from the grid), and
@@ -3296,7 +3296,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
-        os.replace(mpath + '.part', mpath)
+        glb_stage.again(os.replace, mpath + '.part', mpath)
         log("%s: wet rules W5: %d shore-foam triangle(s) standing in open water taken off, W6: %d strip(s) of foam laid along FireRed's shore (BUG-1f182ae4)" % (mid, sum(foam), len(strips)))
     bed = got['deep']
     if not got['raised'] and not water and not past and not bed:
@@ -3495,10 +3495,10 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     if got['raised'] or water:
         with open(hpath + '.part', 'w', encoding='utf-8') as f:
             json.dump(heights, f)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
     with open(mpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut, %d tree(s) taken with it (nothing but the '
         'water under them), %d kept on a water cell with ground at the foot, %d fill piece(s) set down again on the ground as the step left it'
         % (mid, len(got['raised']), len(water), cut, len(trees), len(stay), reseated)
@@ -3657,7 +3657,7 @@ def record_tops(out, mid, fm, log=print):
         heights.pop('water_top', None)
     with open(hpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(heights, f)
-    os.replace(hpath + '.part', hpath)
+    glb_stage.again(os.replace, hpath + '.part', hpath)
     cells = sum(row.count('W') for row in fm['tiles'])
     log("%s: the water's top recorded on %d of its %d water cell(s) (BUG-6d255100)" % (mid, len(rows), cells))
     return True

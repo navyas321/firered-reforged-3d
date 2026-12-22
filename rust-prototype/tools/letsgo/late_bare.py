@@ -7,6 +7,7 @@ bed showed through as grey stone and water); the game draws its own ground only 
 This is not `import_letsgo_field.bare_samples` (BUG-7fe14cbb), which runs inside a map's own making and counts a standing piece as drawn: that one marks gaps of the map's
 own ground rules, this one the gaps left after everything. And it is not the ground-holes design (marks that should not be there): this adds the missing ones.
 `run` is called by import_letsgo_field.water_then_walls, after water_pass and before the walls; nothing may change a map's files after it."""
+import glb_stage
 import json
 import os
 
@@ -103,7 +104,7 @@ def apply(out, mid, fm, log=print, write=True):
             heights['hole_soil'] = [''.join(r) for r in srows]
         with open(hpath + '.part', 'w', encoding='utf-8') as f:
             json.dump(heights, f)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
     if got or gone:
         cells = sorted({(i // heights['res'], j // heights['res']) for j, i in got})
         log(f'{mid}: late bare: {len(got)} sample(s) of {len(cells)} walked cell(s) had no ground in the finished files and no hole mark, now holes (first {cells[:6]}); {len(gone)} mark(s) of deck cells taken out')

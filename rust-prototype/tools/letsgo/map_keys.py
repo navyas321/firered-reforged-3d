@@ -9,6 +9,7 @@ What the map reads of its neighbours is not in the key: an update's readers are 
 A new rule that starts to apply to a map ran in no earlier make, so no entry lists it: the recipe rows that name the map stay a floor (`plan`).
 A key that cannot be computed means the map is made again (`Uncomputable`, a function or module gone): the plan fails toward making, never toward keeping.
 """
+import glb_stage
 import hashlib
 import json
 import os
@@ -291,7 +292,7 @@ def set_unpassed(out, mids, passing=False):
         return
     with open(p + '.part', 'w', encoding='utf-8') as f:
         json.dump({'maps': sorted(mids), 'passing': passing}, f)
-    os.replace(p + '.part', p)
+    glb_stage.again(os.replace, p + '.part', p)
 
 
 def keep_made(out, global_digest, reach):
@@ -312,7 +313,7 @@ def save(out, entries):
     tmp = p + '.part%d' % os.getpid()
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump({'version': VERSION, 'maps': entries}, f, indent=1, sort_keys=True)
-    os.replace(tmp, p)
+    glb_stage.again(os.replace, tmp, p)
 
 
 def plan(old, now, folder=HERE, global_digest='', forced=(), floor=True, keyed=(), reach=''):
@@ -354,7 +355,7 @@ def write_fragment(out, mid, e):
     tmp = p + '.part%d' % os.getpid()
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(e, f)
-    os.replace(tmp, p)
+    glb_stage.again(os.replace, tmp, p)
 
 
 def take_fragments(out):
