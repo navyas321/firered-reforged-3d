@@ -573,16 +573,17 @@ def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
     cut at the sample lines and laid on the walked height instead of dropped for the game's sheet."""
     root = md['root']
     info = hole_lay.layers(md['rec']['m'], root, w, h, res, offset, kind=kind)
-    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
+    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res)
     n = sum(map(sum, laid))
     if not n:
         return cut_mark, None
     log(f"{mid}: paving-holes-laid: {n} marked sample(s) are no hole: the model's {what} over them is laid on the walked height")
     tx, tz, s = root
+    staying = ground_cut.without_freed(cut_mark, laid)      # the samples of the holes that stay: the game's sheet at the walked height, flush with a laid cell beside it
     lay = dict(squares=hole_lay.lay_squares(laid, res, root), ground=kind or hole_lay.paving_kind, up=terrain.STAND_NORMAL,
-               y=lambda x, z, laid=laid, grid=grid, tx=tx, tz=tz, s=s: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
-                                                                       if hole_lay.inside(laid, res, x * s + tx, z * s + tz) else None))
-    return ground_cut.without_freed(cut_mark, laid), lay
+               y=lambda x, z, laid=laid, staying=staying, grid=grid, tx=tx, tz=tz, s=s: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
+                                                                       if hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying) else None))
+    return staying, lay
 
 
 def stairs_cells(fm):
