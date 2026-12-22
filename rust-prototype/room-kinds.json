@@ -238,9 +238,10 @@
   "town map": {
    "class": "wall",
    "letsgo": [
-    "map",
-    "picture",
-    "board"
+    "map"
+   ],
+   "named": [
+    "t002pc01/t002pc01_00:com_pc_map_01"
    ]
   },
   "notice": {

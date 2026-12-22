@@ -922,11 +922,15 @@ pub fn run_layout(want_w: f32, want_d: f32, size: [f32; 2]) -> (Run, [f32; 2]) {
     let na = ((la + RUN_SLACK) / pa).floor().max(0.) as usize;
     let rest = (la - na as f32 * pa).max(0.);
     let rest = if rest < RUN_SLACK { 0. } else { rest };
-    let nb = (lb / pb).round().max(1.) as usize;
-    let sb = (lb / nb as f32 / pb).min(1.);
+    let rows = (lb / pb).round().max(1.) as usize;
+    // ROOMS row 28 (the gatehouse counters stood as two slabs side by side): a run one cell across is one row. Where the rounding would lay a shallow piece twice on it,
+    // one piece stands across, scaled to the cell as far as the import's bound goes (run_fit.py FILL_SCALE).
+    let (nb, sb) = if rows > 1 && lb <= 1. + RUN_SLACK { (1, (lb / pb).min(ONE_ROW_SCALE)) } else { (rows, (lb / rows as f32 / pb).min(1.)) };
     let (n, scale) = if along_x { ((na, nb), [1., sb]) } else { ((nb, na), [sb, 1.]) };
     (Run { n, rest, along_x, exact: true }, scale)
 }
+/// The most a shallow piece is widened across to stand as the one row of a one-cell run.
+pub const ONE_ROW_SCALE: f32 = 1.5;
 /// K5: how much short of a whole piece a run may be and still take it (cells): FireRed's cells are 1.0 and the pieces are measured to a hundredth.
 pub const RUN_SLACK: f32 = 0.02;
 
@@ -4339,6 +4343,18 @@ mod tests {
         assert!((o.size()[0] - 5.46).abs() < 1e-4 && (o.size()[1] - 0.92).abs() < 1e-4, "{o:?}");
         let o = run_outline([0., 0.], Side::West, run, 1.82, 0.92 * scale[1], 1.82);
         assert!((o.size()[1] - 5.46).abs() < 1e-4 && (o.size()[0] - 0.92).abs() < 1e-4, "turned west the run lies along z: {o:?}");
+    }
+
+    /// ROOMS row 28: a run one cell across is one row of its piece, scaled to the cell (bound 1.5), never two slabs side by side; two cells across still take two rows.
+    #[test]
+    fn a_shallow_piece_on_a_run_one_cell_across_is_one_row() {
+        let (run, scale) = run_layout(6.92, 0.92, [1.82, 0.571]);
+        assert_eq!((run.n.1, scale), (1, [1., ONE_ROW_SCALE]));
+        let (run, scale) = run_layout(0.92, 6.92, [0.571, 1.82]);
+        assert_eq!((run.n.0, scale), (1, [ONE_ROW_SCALE, 1.]));
+        let (run, scale) = run_layout(6.92, 0.92, [1.82, 0.6]);
+        assert!(run.n.1 == 1 && (scale[1] - 1.5).abs() < 1e-4, "{run:?} {scale:?}");
+        assert_eq!(run_layout(6.92, 1.92, [1.82, 0.92]).0.n.1, 2, "two cells across");
     }
 
     /// #771 review: a row runs along the longer side of its outline, whatever the piece's own long side. The Pokemon Tower's counter is an L

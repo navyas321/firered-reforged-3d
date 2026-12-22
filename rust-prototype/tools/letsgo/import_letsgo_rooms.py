@@ -2758,6 +2758,25 @@ def alike(own, objs):
     return len(shapes) == 1
 
 
+def without_door_frame(tris, materials, run, floor):
+    """ROOMS row 11 (the Pokemon Tower's tall frame behind the stair): a flight's stairwell has its side walls, and at one end of the run a thin door frame that stands
+    far higher than they do. A cut flight keeps the side walls and loses the frame: where the wall-named triangles that reach above two cells all lie in one thin slab of
+    the run (0.25 cell), every wall-named triangle wholly inside that slab is left out. `run`: the axis of the run (0 x, 2 z); `floor`: the flight's lowest height."""
+    def walled(t):
+        return 'wall' in (materials[t[0]].get('name') or '').lower()
+
+    def along(t):
+        return [t[2][0][v][run] for v in t[1]]
+    high = [c for t in tris if walled(t) and max(t[2][0][v][1] for v in t[1]) > floor + 2 * UNIT for c in along(t)]
+    if not high:
+        return tris
+    # (the frame's jambs stand at one end: a wall that high along the whole run is the room's own, and stays)
+    low, top = min(high), max(high)
+    if top - low > 0.25 * UNIT:
+        return tris
+    return [t for t in tris if not (walled(t) and min(along(t)) >= low - 0.5 and max(along(t)) <= top + 0.5)]
+
+
 def cut_to_cells(own, name, kind, laid, words):
     """D-1023, D-1104: the piece of a stairs kind of STAIRS_CUT: the room's own flight of the kind's way (`own_flights`: its one flight that goes
     that way, or one of flights alike) on the plan's cells (`plan_cells`; where the plan lays the kind on cells of more than one size, the least
@@ -2787,6 +2806,7 @@ def cut_to_cells(own, name, kind, laid, words):
     kept, clipped, capped = clip_to_window(tris, window)
     if not kept:
         raise SystemExit(f"rooms: {name}: {kind}: {own.name(flight)} keeps no triangle in its cells' window {window} (D-1104)")
+    kept = without_door_frame(kept, own.m["materials"], run, e[1][0])
     bone, _, k = own.objects[flight] if flight in own.objects else (flight, None, None)
     obj = len(own.m["bones"]) + len(own.objects)
     own.objects[obj] = (bone, kept, "cut" if k is None else f"{k}cut")
