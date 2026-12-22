@@ -59,6 +59,7 @@
    "TrainerTower_6F": ["stairs up"],
    "TrainerTower_7F": ["stairs up"],
    "TrainerTower_8F": ["stairs up"],
+  "PokemonMansion_1F": ["stairs up", "stairs down"],
   "Route12_NorthEntrance_1F": ["stairs up"],
   "Route15_WestEntrance_1F": ["stairs up"],
   "Route16_NorthEntrance_1F": ["stairs up"],
