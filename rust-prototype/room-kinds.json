@@ -4086,9 +4086,6 @@
     "375",
     "376",
     "37d",
-    "37e",
-    "380",
-    "385",
     "388",
     "389",
     "38a",
@@ -4126,8 +4123,34 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "38f",
-    "397"
+    "37e"
+   ],
+   "kind": "railing",
+   "note": "the plank strip's west end"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "3c5",
+    "3c6",
+    "3c7"
+   ],
+   "kind": "pier",
+   "note": "the harbour's pier beside the ship (deck)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "380",
+    "385"
+   ],
+   "kind": "floor",
+   "note": "the doorway's planks (warp)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "38f"
    ],
    "kind": "crates",
    "note": "wooden crates"
@@ -4137,8 +4160,8 @@
    "ids": [
     "396"
    ],
-   "kind": "barrel",
-   "note": "wooden barrel"
+   "kind": "crates",
+   "note": "a cargo stack, drawn as 38f beside it"
   },
   {
    "tileset": "secondary/ss_anne",
@@ -7812,6 +7835,14 @@
    ],
    "kind": "plant",
    "note": "walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "397"
+   ],
+   "kind": "crates",
+   "note": "a crate, drawn as 38f beside it (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/condominiums",
