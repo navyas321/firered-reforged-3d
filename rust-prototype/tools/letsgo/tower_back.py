@@ -8,7 +8,7 @@ import struct
 import scene_fit
 import scene_ground
 
-TOWER = 9.0       # a building this high is a tower
+TOWER = 9.0       # a building this high from its own foot is a tower
 PLANE = 0.15      # triangles this near a plane lie in it
 PROUD = 0.01      # the copy stands this far proud of the back wall
 
@@ -76,7 +76,7 @@ def dress(path, log=print, name=''):
     """The tower of `path`: its back (the north plane holding the most wall) has no window in it while its west side has window rows. The side's panel (window
     rows and the wall between them) is copied onto the back, as many times as fit its width. True when the file was changed."""
     j, blob, root, parts = _parts(path)
-    if not parts or max(v[1] for p in parts for v in p[3]) < TOWER:
+    if not parts or max(v[1] for p in parts for v in p[3]) - min(v[1] for p in parts for v in p[3]) < TOWER:      # its own height, not the hill's it stands on
         return False
     west, north = _faces(parts, 0), _faces(parts, 2)
     xw, zn = _main_plane(west, True), _main_plane(north, False)

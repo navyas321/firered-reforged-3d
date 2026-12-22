@@ -155,3 +155,18 @@ def test_a_sea_rock_over_a_surfed_cell_goes_whole_and_firereds_own_stays():
     assert low_over_walked.apply(out, 't', fm, entry, log=lambda s: None) and entry['scenes'][0]['sha256'] != 'old'
     xs = sorted({round(v[0], 3) for _, t, _ in harbour_rules.triangles_uv(path) for v in t})
     assert xs == [3.6, 4.4], 'the whole rock over the surfed cell is gone and the other is untouched: %s' % xs
+
+
+def test_a_sea_rock_that_holds_one_of_firereds_rock_cells_stays():
+    # Route 17 (1, 138), Route 21 and the Trainer Tower, measured: 54 of FireRed's own rock cells lay under a joined rock that also reached over a surfed cell,
+    # and the whole rock went, leaving the cell bare water.
+    out = tempfile.mkdtemp()
+    path = os.path.join(out, 't_0.glb')
+    write(path, [('searock02_com', [(0.6, 2.4, -0.5, 0.7, 0.6, 1.4)])])      # over the surfed (1, 1) and FireRed's rock cell (2, 1)
+    with open(os.path.join(out, 't_height.json'), 'w') as f:
+        json.dump(dict(res=1, grid=[[0.0] * 6 for _ in range(3)]), f)
+    cells = [0x400 if (x, z) == (2, 1) else 0 for z in range(3) for x in range(6)]
+    fm = dict(tiles=['......', 'WWWWWW', '......'], cells=cells, map_type='MAP_TYPE_ROUTE')
+    entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
+    low_over_walked.apply(out, 't', fm, entry, log=lambda s: None)
+    assert {round(v[0], 3) for _, t, _ in harbour_rules.triangles_uv(path) for v in t} == {0.6, 2.4}

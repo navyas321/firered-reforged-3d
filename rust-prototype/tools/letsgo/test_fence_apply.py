@@ -56,3 +56,16 @@ def test_a_gates_fence_material_and_a_fence_over_surfed_water_go_as_over_a_walke
     md = dict(md, water=(dict(wet, tiles=["......", ".XXXX.", "X..XXX", "......"]), 0.0))
     fence_apply.plan_map(wet, [md], 0.01)
     assert md["fence_planned"], "over water one surfs on it goes"
+
+
+def test_the_plans_cells_are_covered_leave_the_walls_file_and_are_not_given_their_low_cover_back(tmp_path):
+    import json
+    import import_letsgo_field as imp
+    import wall_faces
+    heights = {'cover': [[0.49, 0.49, 0.49]]}
+    lowered = {(0, 0): 0.6, (1, 0): 0.7}
+    fence_apply.claim(heights, lowered, {(1, 0), (2, 0)})
+    assert heights['cover'] == [[0.49, 1.0, 1.0]] and lowered == {(0, 0): 0.6} and heights['fence'] == [[1, 0], [2, 0]]
+    left = imp.walls_without_no_cube(str(tmp_path), 'a', [(0, 0), (1, 0), (2, 0)], heights)
+    assert left == [(0, 0)]
+    assert json.load(open(tmp_path / wall_faces.walls_name('a'))) == {'cells': [[0, 0]]}

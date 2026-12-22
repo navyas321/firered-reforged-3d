@@ -212,7 +212,13 @@ def open_cells(fm, doors=()):
             if c != 'X' and not (c == 'W' and (not cells or cells[z * w + x] & 0xc00)) and (x, z) not in doors}
 
 
-def _rocks(pos, idx, cells):
+def rock_cells(fm):
+    """FireRed's own rocks in the water: water cells with collision bits."""
+    w, cells = len(fm['tiles'][0]), fm.get('cells') or []
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'W' and cells and cells[z * w + x] & 0xc00}
+
+
+def _rocks(pos, idx, cells, rocks=frozenset()):
     """{triangle: (0, 0) it stays whole, None it goes} for a sea rock: each rock is one piece, and a rock over a cell he walks or surfs goes whole (BUG-d7776c1a:
     one sliced at a cell's edge left slabs and blades)."""
     out = {}
@@ -222,12 +228,14 @@ def _rocks(pos, idx, cells):
         over = any((min(x1, x + 0.5) - max(x0, x - 0.5)) * (min(z1, z + 0.5) - max(z0, z - 0.5)) >= ROCK_OVER
                    and min(x1, x + 0.5) > max(x0, x - 0.5) and min(z1, z + 0.5) > max(z0, z - 0.5)
                    for x in range(int(x0 - 0.5), int(x1 + 1.5)) for z in range(int(z0 - 0.5), int(z1 + 1.5)) if (x, z) in cells)
+        # a piece that holds a cell where FireRed has a rock (its middle) stays: nothing of FireRed's goes bare
+        over = over and not any(x0 <= x <= x1 and z0 <= z <= z1 for x, z in rocks)
         for t in g:
             out[t] = None if over else (0.0, 0.0)
     return out
 
 
-def cut_file(path, cells, ground, whole=False, surfed=frozenset()):
+def cut_file(path, cells, ground, whole=False, surfed=frozenset(), rocks=frozenset()):
     """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
@@ -244,7 +252,7 @@ def cut_file(path, cells, ground, whole=False, surfed=frozenset()):
             pos, idx, mat = got
             posts = _posts(pos, idx, cells) if scenery_kinds.kind(mat) == 'fence' else {}
             if surfed and scenery_kinds.is_sea_rock(mat):
-                posts = _rocks(pos, idx, surfed)
+                posts = _rocks(pos, idx, surfed, rocks)
             keep, made = [], []      # made: (corners, weights, move) of each new vertex
 
             def vertex(ks, ws, move=None):
@@ -336,9 +344,10 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
         doors |= {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
     cells = named([f for _, f in scenes], fm, ground, doors)
     surfed = open_cells(fm, doors)
+    rocks = rock_cells(fm)
     total = 0
     for e, f in scenes:
-        n = cut_file(f, cells, ground, surfed=surfed)
+        n = cut_file(f, cells, ground, surfed=surfed, rocks=rocks)
         if n:
             total += n
             with open(f, 'rb') as fh:

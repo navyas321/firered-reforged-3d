@@ -374,3 +374,79 @@ def test_a_gate_house_south_of_a_three_cell_way_out_fills_its_block_and_is_open_
     assert not _in_box([t for t in tris if t not in frame_and_pocket], box), 'nothing of the house stands in any of the three cells'
     w = _walls(path)
     assert abs(w[0] - 0.5) < 0.2 and abs(w[1] - 8.5) < 0.2 and abs(w[2] - 1.5) < 0.2 and abs(w[3] - 6.5) < 0.2, w
+
+
+def _cells(rows):
+    """The cells of measured rows {z: (x0, x1) | [x, ...]}."""
+    return {(x, z) for z, r in rows.items() for x in (range(r[0], r[1] + 1) if isinstance(r, tuple) else r)}
+
+
+def test_a_block_that_is_no_rectangle_takes_the_rectangle_behind_its_way_in():
+    """Measured on FireRed's cells: Bill's house (route25) joins the cliff rows at the map's top, Five Island's house a wall of rows, Pewter's gym has its door in a
+    recess three cells wide: the outline of the block put each building rows from its door."""
+    R = lambda *runs: [x for a, b in runs for x in range(a, b + 1)]
+    bills = _cells({0: R((0, 71)), 1: R((0, 42), (49, 53), (62, 71)), 2: R((0, 11), (49, 53), (62, 71)), 3: R((48, 53), (66, 71)), 4: R((48, 53), (66, 71)),
+                    5: R((66, 71)), 6: R((67, 71)), 7: R((69, 71))})
+    way = ((51.0, 4.5), (0, -1), 1)
+    got = block_fit.target_box(bills, [way])
+    assert got == (48.5, 53.5, -0.5, 4.5) and block_fit._on_edge(got, way[0], way[1]), got
+    five = _cells({**{z: R((10, 21)) for z in (2, 3, 4, 5)}, 6: R((10, 21), (23, 23)), 7: R((10, 10), (21, 23)), 8: R((10, 10), (20, 23)),
+                   9: R((10, 10), (14, 15), (21, 23)), 10: R((15, 15), (23, 23)), 11: R((15, 23))})
+    assert block_fit.target_box(five, [((22.0, 9.5), (0, -1), 1)]) == (20.5, 23.5, 6.5, 9.5)
+    gym = _cells({13: (12, 18), 14: (12, 18), 15: (12, 18), 16: (14, 16)})
+    assert block_fit.target_box(gym, [((15.0, 16.5), (0, -1), 1)]) is None, 'a door in a recess: the gym is not squeezed to the recess'
+    plain = _cells({z: (2, 6) for z in (1, 2, 3)})
+    assert block_fit.target_box(plain, [((4.0, 3.5), (0, -1), 1)]) == (1.5, 6.5, 0.5, 3.5)
+
+
+def test_every_blocks_box_on_every_map_holds_its_way_in_and_no_walked_cell():
+    import json
+    import os
+    import pytest
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json')
+    if not os.path.exists(path):
+        pytest.skip('no world.json made here')
+    world = json.load(open(path, encoding='utf-8'))
+    world = world.get('maps', world)
+    seen = 0
+    for m in (world.values() if isinstance(world, dict) else world):
+        if m.get('indoor'):
+            continue
+        for w in m.get('warps', []):
+            e = dict(at=w['at'], cells=[tuple(w['at'])], kind='house')
+            x, z = w['at']
+            if not (0 <= z < len(m['tiles']) and 0 <= x < len(m['tiles'][0])):
+                continue
+            block = block_fit.building_block(m, e)
+            way = block_fit.faces(m, e)
+            box = block_fit.target_box(block, [way]) if block else None
+            if box is None:
+                continue
+            seen += 1
+            cells = {(a, b) for a in range(int(box[0] + 0.5), int(box[1] + 0.5)) for b in range(int(box[2] + 0.5), int(box[3] + 0.5))}
+            assert cells <= block, (m['id'], w['at'], box, sorted(cells - block)[:5])
+            assert block_fit._on_edge(box, way[0], way[1]), (m['id'], w['at'], box, way)
+    assert seen > 100, seen
+
+
+def test_a_house_on_a_hill_is_opened_at_its_own_ground(tmp_path):
+    """Cerulean's houses stand on ground 9.4: the doorway was cut, its dark and frame drawn, at height 0 and the wall stayed whole across the way in."""
+    quads = [[(x, y + 9.4, z) for x, y, z in q] for q in _house(2.0, 6.0, 0.5, 3.5)]
+    path = _glb(tmp_path / 'h.glb', quads)
+    block_fit.open_way(path, (4.0, 3.5), (0, -1), 1, floor=9.4)
+    tris = block_fit.read_tris(path)
+    box = block_fit.door_box((4.0, 3.5), (0, -1), 1, floor=9.4)
+    assert min(v[1] for t in tris for v in t) >= 9.4 - 0.06, 'nothing of the way in is drawn under the ground'
+    assert not _in_box([t for t in tris if block_fit._normal(t) and abs(block_fit._normal(t)[2]) > 0.9 and abs(t[0][2] - 3.5) < 0.01], box), 'the front is cut'
+    assert block_fit.end_walled(tris, 6.0, block_fit.walls_box(tris), 11.4, 9.4) > 0.9
+
+
+def test_the_ground_and_the_cut_read_a_fitted_building_where_it_stands():
+    import import_letsgo_field as F
+    pl = dict(src=(10.0, 20.0), dst=(2.0, 3.5), scale=1.0, axis=None, cut=[(1, 1)])
+    jobs = [(pl, {}, dict(at=(2, 3)), {}), (dict(pl), {}, dict(at=(9, 9)), {})]
+    cuts = [({}, '/o/a_0.glb', [(1, 1)], {}, 'x'), ({}, '/o/a_1.glb', [(2, 2)], {}, 'y')]
+    refitted = [dict(path='/o/a_0.glb', stretch=(0.5, 1.0, 1.0, 0.0), entries=[dict(at=(2, 3))])]
+    got, left = F.fitted_jobs(jobs, cuts, refitted)
+    assert got[0][0]['dst'] == (2.0, 3.5) and got[0][0]['axis'] == (0.5, 1.0) and got[1][0]['axis'] is None
+    assert [c[1] for c in left] == ['/o/a_1.glb']

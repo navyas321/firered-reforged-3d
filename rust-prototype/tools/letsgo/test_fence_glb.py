@@ -64,3 +64,20 @@ def test_a_converted_donor_is_read_through_its_root(tmp_path):
     open(src, "wb").write(struct.pack("<III", 0x46546C67, 2, 20 + len(body) + len(rest)) + struct.pack("<II", len(body), 0x4E4F534A) + body + rest)
     _, span, length = fence_glb.split(src, str(tmp_path / "post.glb"), str(tmp_path / "span.glb"))
     assert abs(length - 2.0) < 1e-6 and box_of(span) == [(0.0, 2.0), (0.0, 0.4), (-0.05, 0.05)], (length, box_of(span))
+
+
+def test_a_run_is_merged_by_the_donors_own_span_on_the_drawn_ground(tmp_path):
+    import glb_merge
+    import world_fit
+    src = str(tmp_path / "src.glb")
+    rooms._made_parts(src, [("post", (1.0, 1.0, 1.0, 1.0), [((-0.1, 0.0, z - 0.1), (0.1, 0.5, z + 0.1)) for z in (0.0, 2.0)]),
+                            ("rail", (1.0, 1.0, 1.0, 1.0), [((-0.02, 0.3, 0.0), (0.02, 0.35, 2.0))])])
+    donor = fence_glb.split(src, str(tmp_path / "post.glb"), str(tmp_path / "span.glb"))
+    assert abs(donor[2] - 2.0) < 1e-5
+    run = dict(source="made", cells=[], lines=[[(2.0, 3.0), (2.0, 7.0)]], posts=[(2.0, 0.0, 3.0)], spans=[], ground=lambda x, z: 1.0)
+    got = fence_glb.sources([run], lambda r: donor)
+    out = str(tmp_path / "fences.glb")
+    glb_merge.merge(got, out)
+    pts = [v for _, _, t in world_fit.glb_triangles(out, materials=True) for v in t]
+    assert [(round(min(v[i] for v in pts), 2), round(max(v[i] for v in pts), 2)) for i in range(3)] == [(1.9, 2.1), (1.0, 1.5), (2.9, 7.1)]
+    assert sum(len(p) for f, p in got if f.endswith("span.glb")) == 2, "two spans of 2.0, not four of 1.0"

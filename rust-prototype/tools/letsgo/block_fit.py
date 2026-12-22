@@ -123,6 +123,67 @@ def outline(block):
     return (keep_x[0] - 0.5, keep_x[-1] + 0.5, keep_z[0] - 0.5, keep_z[-1] + 0.5)
 
 
+def largest_rect(block, cell):
+    """The largest rectangle (x0, x1, z0, z1, in cells) of `block`'s cells that holds `cell`; None when the cell is not of the block."""
+    if cell not in block:
+        return None
+    x, z = cell
+    best = None
+    z0 = z
+    while (x, z0 - 1) in block:
+        z0 -= 1
+    z1 = z
+    while (x, z1 + 1) in block:
+        z1 += 1
+    for a in range(z0, z + 1):
+        for b in range(z, z1 + 1):
+            rows = range(a, b + 1)
+            x0, x1 = x, x
+            while all((x0 - 1, r) in block for r in rows):
+                x0 -= 1
+            while all((x1 + 1, r) in block for r in rows):
+                x1 += 1
+            area = (x1 - x0 + 1) * len(rows)
+            if best is None or area > best[0]:
+                best = (area, (x0, x1, a, b))
+    return best[1]
+
+
+def _on_edge(box, face, side):
+    """Whether the way in `face` (stepped into by `side`) lies on the edge of `box` (x0, x1, z0, z1) it is entered by, within half a cell."""
+    (fx, fz), (sx, sz) = face, side
+    x0, x1, z0, z1 = box
+    if sz:
+        return abs(fz - (z0 if sz > 0 else z1)) <= 0.5 and x0 - 0.5 <= fx <= x1 + 0.5
+    return abs(fx - (x0 if sx > 0 else x1)) <= 0.5 and z0 - 0.5 <= fz <= z1 + 0.5
+
+
+def target_box(block, ways):
+    """Rule c: the box a building with the ways in `ways` (faces) takes on `block`. The block's outline where every cell of it is the block's and every way in is on
+    its edge; else (a block that is no rectangle: a house against a cliff, two houses joined, a recessed door) the largest rectangle of block cells behind one of its
+    ways in, the one that has most ways in on its edge. None when a way in would not lie on it: the building is then left as it is placed."""
+    o = outline(block)
+    cells_of = lambda b: {(x, z) for x in range(int(b[0] + 0.5), int(b[1] + 0.5)) for z in range(int(b[2] + 0.5), int(b[3] + 0.5))}
+    if cells_of(o) <= block and all(_on_edge(o, f, s) for f, s, _ in ways):
+        return o
+    size = lambda r: (r[1] - r[0] + 1) * (r[3] - r[2] + 1)
+    found = []
+    for (fx, fz), (sx, sz), _ in ways:
+        cell = (int(math.floor(fx + sx * 0.5 + 0.5)), int(math.floor(fz + sz * 0.5 + 0.5)))
+        r = largest_rect(block, cell)
+        if r is None:
+            continue
+        deeper = largest_rect(block, (cell[0] + sx, cell[1] + sz))
+        along = 0 if sz else 2
+        if deeper and size(deeper) > size(r) and deeper[along + 1] - deeper[along] > r[along + 1] - r[along]:
+            r = deeper      # a door in a recess: the house is the wider rows behind it, and its way in is then off their edge
+        found.append((r[0] - 0.5, r[1] + 0.5, r[2] - 0.5, r[3] + 0.5))
+    if not found:
+        return None
+    best = max(found, key=lambda b: (sum(_on_edge(b, f, s) for f, s, _ in ways), (b[1] - b[0]) * (b[3] - b[2])))
+    return best if all(_on_edge(best, f, s) for f, s, _ in ways) else None
+
+
 def _normal(t):
     (ax, ay, az), (bx, by, bz), (cx, cy, cz) = [v[:3] for v in t]
     n = ((by - ay) * (cz - az) - (bz - az) * (cy - ay), (bz - az) * (cx - ax) - (bx - ax) * (cz - az), (bx - ax) * (cy - ay) - (by - ay) * (cx - ax))
@@ -276,14 +337,14 @@ def bay_of(tris):
     return None
 
 
-def end_walled(tris, x, box, top):
+def end_walled(tris, x, box, top, floor=0.0):
     """The share of the end at `x` (over the walls' depth, to `top`) that an upright triangle facing along x covers."""
     z0, z1 = box[2], box[3]
     wall = [t for t in tris for n in [_normal(t)] if n and abs(n[0]) > 0.9 and all(abs(v[0] - x) <= END_SLAB for v in t)]
     hit = total = 0
     for i in range(8):
         for k in range(6):
-            z, y = z0 + (z1 - z0) * (i + 0.5) / 8, top * (k + 0.5) / 6
+            z, y = z0 + (z1 - z0) * (i + 0.5) / 8, floor + (top - floor) * (k + 0.5) / 6
             total += 1
             hit += any(_covers(t, z, y) for t in wall)
     return hit / total
@@ -299,12 +360,12 @@ def _covers(t, z, y):
     return min(a, b, 1 - a - b) >= -1e-9
 
 
-def close_ends(path, log=print, name=''):
+def close_ends(path, log=print, name='', floor=0.0):
     """Every open end gets the building's own end wall: the other end's, mirrored; a building open at both ends gets a flat wall of its front's picture."""
     tris = read_tris(path)
     box = walls_box(tris)
     top = max(v[1] for t in tris for n in [_normal(t)] if n and abs(n[1]) < UPRIGHT for v in t)
-    share = {x: end_walled(tris, x, box, top) for x in (box[0], box[1])}
+    share = {x: end_walled(tris, x, box, top, floor) for x in (box[0], box[1])}
     opened = [x for x in share if share[x] < END_SHARE]
     for x in opened:
         other = box[1] if x == box[0] else box[0]
@@ -323,11 +384,11 @@ def close_ends(path, log=print, name=''):
 
             def add(tri, x=x):
                 n = _normal(tri)
-                if done or not (n and n[2] > 0.9 and min(v[1] for v in tri) < WALL_LOW):
+                if done or not (n and n[2] > 0.9 and min(v[1] for v in tri) < floor + WALL_LOW):
                     return [tri]
                 done.append(True)
                 quad = []
-                for z, y in ((box[2], 0.0), (box[3], 0.0), (box[3], top), (box[2], top)):
+                for z, y in ((box[2], floor), (box[3], floor), (box[3], top), (box[2], top)):
                     v = list(tri[0])
                     v[0], v[1], v[2] = x, y, z
                     quad.append(v)
@@ -413,7 +474,7 @@ HALL_WIDE = 0.8       # an opening in the front this wide, from the floor up, is
 HALL_DEEP = 0.6       # nothing of the building this near behind the front: open
 
 
-def frame(path, face, side, width):
+def frame(path, face, side, width, floor=0.0):
     """Rule d: the frame round a way in: two posts and a lintel, FRAME_PROUD before the face, outside the doorway's box."""
     j, blob = scene_ground._read(path)
     root_i = next(i for i, n in enumerate(j['nodes']) if n.get('name') == 'letsgo_root')
@@ -424,9 +485,9 @@ def frame(path, face, side, width):
 
     def at(u, v, y):
         return (fx + px * u + sx * v, y, fz + pz * u + sz * v)
-    top = DOOR_HIGH + FRAME_WIDE
+    top = floor + DOOR_HIGH + FRAME_WIDE
     quads = []
-    for u0, u1, y0, y1 in ((-half - FRAME_WIDE, -half, 0.0, top), (half, half + FRAME_WIDE, 0.0, top), (-half, half, DOOR_HIGH, top)):
+    for u0, u1, y0, y1 in ((-half - FRAME_WIDE, -half, floor, top), (half, half + FRAME_WIDE, floor, top), (-half, half, floor + DOOR_HIGH, top)):
         v = -FRAME_PROUD
         quads.append((at(u0, v, y0), at(u1, v, y0), at(u1, v, y1), at(u0, v, y1)))
         for u in (u0, u1):
@@ -435,7 +496,7 @@ def frame(path, face, side, width):
     scene_ground._write_dark(path, j, blob, root_i, tx, tz, sc, quads, FRAME_SHADE, name='door_frame')
 
 
-def close_halls(path, ways, log=print, name=''):
+def close_halls(path, ways, log=print, name='', floor=0.0):
     """Rule d: an open hall of the front (+z) that no way in uses is closed with the wall's own bay beside it, as wide as the hall."""
     tris = read_tris(path)
     x0, x1, _, z1 = walls_box(tris)
@@ -447,7 +508,7 @@ def close_halls(path, ways, log=print, name=''):
     runs, run = [], []
     for i in range(int((x1 - x0) / step) + 1):
         x = x0 + (i + 0.5) * step
-        if x < x1 and not any(covered(x, y) for y in (0.2, 0.7, 1.2)):
+        if x < x1 and not any(covered(x, floor + y) for y in (0.2, 0.7, 1.2)):
             run.append(x)
         elif run:
             runs.append((run[0] - step / 2, run[-1] + step / 2))
@@ -479,7 +540,7 @@ def close_halls(path, ways, log=print, name=''):
 WALL_BEHIND = 1.0     # the wall of a way in may stand this far behind the face (under an eave)
 
 
-def wall_behind(tris, face, side, width):
+def wall_behind(tris, face, side, width, floor=0.0):
     """How far behind the face the building's own wall stands at a way in (0 when it stands on the face or before it, or when there is none within WALL_BEHIND)."""
     (fx, fz), (sx, sz) = face, side
     wall = []
@@ -490,7 +551,7 @@ def wall_behind(tris, face, side, width):
             wall.append([(0.0, y, u) for u, y, _ in local] + [sum(d for _, _, d in local) / 3.0])
     found = []
     for i in range(3):
-        for y in (0.5, 1.0, 1.5):
+        for y in (floor + 0.5, floor + 1.0, floor + 1.5):
             u = width * (i - 1) * 0.3
             here = [t[3] for t in wall if -0.1 <= t[3] <= WALL_BEHIND and _covers(t[:3], u, y)]
             if here:
@@ -498,14 +559,14 @@ def wall_behind(tris, face, side, width):
     return max(0.0, sorted(found)[len(found) // 2]) if found else 0.0
 
 
-def open_way(path, face, side, width):
+def open_way(path, face, side, width, floor=0.0):
     """Rule d at one entry: the box cut through whatever stands there, and the dark inside behind it, both from the wall's own surface."""
-    box = door_box(face, side, width)
-    deep = wall_behind(read_tris(path), face, side, width)
+    box = door_box(face, side, width, floor)
+    deep = wall_behind(read_tris(path), face, side, width, floor)
     rewrite(path, lambda tri: outside_box(tri, box))
     face = (face[0] + side[0] * deep, face[1] + side[1] * deep)
-    scene_ground.dark_pocket(path, face, side, POCKET_DEEP, 0.0, DOOR_HIGH, half=width / 2.0 if width > 1 else 0.5)
-    frame(path, face, side, width)
+    scene_ground.dark_pocket(path, face, side, POCKET_DEEP, floor, DOOR_HIGH, half=width / 2.0 if width > 1 else 0.5)
+    frame(path, face, side, width, floor)
 
 
 def leaf_place(pl, door, stretch_, face):
@@ -526,11 +587,15 @@ def town_leaf(pl, face, floor):
     return dict(pl, src=tuple(face), dst=tuple(face), axis=None), door
 
 
-def run(mid, fm, houses, log=print, ours=None, unhoused=()):
+def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None):
     """The step over one map, after the doors are paired with entries and before the ground meets the buildings. `houses`: [dict(path=the placed building's glb,
     entries=[FireRed entries it stands for], doors=[(x, z) of the model's own doorways as placed])]. A block's buildings are all the model's or all fitted. Returns
     (the block cells of every block: none is a fill cell, rule e; the houses fitted anew)."""
     every = [e for h in houses for e in h['entries']] + list(unhoused)
+
+    def floor_at(way):      # the ground one walks on in front of a way in: a placed building's file carries absolute heights
+        (fx, fz), (sx, sz), _ = way
+        return ground(fx - sx * 0.5, fz - sz * 0.5) if ground else 0.0
     blocks = []
     for i, h in enumerate(houses):
         cells = set()
@@ -561,16 +626,29 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=()):
         box = outline(cells)
         entry_faces = [faces(fm, e) for h in here for e in h['entries']]
         boxes = [walls_box(read_tris(h['path'])) for h in here]
-        filled |= cells
         if model_fits(boxes, cells, box, entry_faces, [d for h in here for d in h.get('doors', ())]):
+            filled |= cells
             continue
-        for h, target in zip(here, targets(box, here)):
+        goals = [target_box(cells, [faces(fm, e) for e in h['entries']]) for h in here]
+        if len(here) > 1 and any(goals):      # two buildings on one block: each keeps to its side of the line between their ways in
+            boxed = [g for g in goals if g]
+            union = (min(g[0] for g in boxed), max(g[1] for g in boxed), min(g[2] for g in boxed), max(g[3] for g in boxed))
+            goals = [g and (max(g[0], p[0]), min(g[1], p[1]), max(g[2], p[2]), min(g[3], p[3])) for g, p in zip(goals, targets(union, here))]
+        for h, target in zip(here, goals):
             name = f'{mid}: building of entry {h["entries"][0]["cells"][0]}'
-            h['stretch'] = fit(h['path'], target, log, name)
-            close_ends(h['path'], log, name)
-            close_halls(h['path'], [faces(fm, e) for e in h['entries']], log, name)
-            for e in h['entries']:
-                open_way(h['path'], *faces(fm, e))
+            ways = [faces(fm, e) for e in h['entries']]
+            floor = min(floor_at(w) for w in ways)
+            if target is None or target[1] - target[0] < 1 or target[3] - target[2] < 1:
+                log(f'{name}: no rectangle of its block has its way in on its edge: not fitted, it stands as placed, its way in is opened')
+                have = walls_box(read_tris(h['path']))
+                filled |= {(x, z) for x, z in cells if have[0] < x < have[1] and have[2] < z < have[3]}
+            else:
+                h['stretch'] = fit(h['path'], target, log, name)
+                close_ends(h['path'], log, name, floor)
+                close_halls(h['path'], ways, log, name, floor)
+                filled |= {(x, z) for x, z in cells if target[0] < x < target[1] and target[2] < z < target[3]}
+            for w in ways:
+                open_way(h['path'], *w, floor=floor_at(w))
             fitted.append(h)
     blocked = {i for _, members in blocks for i in members}
     for i, h in enumerate(houses):      # a house on no block: an arrow's way in is opened on it all the same, the house carried to the face first
@@ -584,6 +662,6 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=()):
         if any(abs(a - b) > 0.05 for a, b in zip(have, target)):
             h['stretch'] = fit(h['path'], target, log, f'{mid}: building of entry {h["entries"][0]["cells"][0]}')
         for way in ways:
-            open_way(h['path'], *way)
+            open_way(h['path'], *way, floor=floor_at(way))
         fitted.append(h)
     return filled, fitted
