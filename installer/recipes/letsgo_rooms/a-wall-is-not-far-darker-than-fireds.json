@@ -19,5 +19,5 @@
  ],
  "changes": "Walls drawn as plain dark grey blocks (Viridian Gym's maze, the Rocket Warehouse) are FireRed's own pale walls now",
  "gains": "Walls as light as FireRed draws them",
- "at": "1.3.4"
+ "at": "1.4.0"
 }

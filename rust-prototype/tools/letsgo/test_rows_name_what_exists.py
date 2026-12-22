@@ -21,6 +21,7 @@ STAGES = ('kit', 'battle', 'spawns')
 # A row that makes its whole group, and why it must.
 WHOLE_GROUP = {
     'bd-trainer-classes-people': "Brilliant Diamond's areas are national numbers; the row adds trainers' bodies, which no number names",
+    'the-lab-and-centers-are-their-own-rooms': "the floor and wall pictures of every room are read by one new rule, so every room's are made again",
 }
 
 

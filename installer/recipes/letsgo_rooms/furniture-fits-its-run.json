@@ -210,5 +210,5 @@
   ],
   "changes": "Each run of a room's furniture takes the room's own piece where it fits it, and a piece made to the run's size where it does not; cupboards, bookshelves and dressers are cabinets, and a way down is a solid flight.",
   "gains": "No shrunk, stretched or half-empty furniture in the rooms",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }
