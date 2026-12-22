@@ -1,6 +1,8 @@
 """Rule D, one plan per deck over water (piers, quays, jetties, plank bridges). Step D1: which cells are deck, and each deck as one run."""
 import math
 
+import tile_clip
+
 import wet_rules
 
 # FireRed's deck metatiles by tileset (numbers as in world.json's cells), read by eye from its own tiles: a deck's floor and its rim (the deck's edge tile).
@@ -94,12 +96,27 @@ def _height_in(t, x, z):
 
 
 def zone(run, water):
-    return set()
+    """The cells a made deck clears of Let's Go's deck pieces: the deck's own, every cell beside it (corners too) and every water cell."""
+    return {(x + i, z + k) for x, z in run for i in (-1, 0, 1) for k in (-1, 0, 1)} | set(water)
 
 
 def cut(tris, cells_off):
-    return []
+    """`tris` (three (x, y, z) each) without what lies on `cells_off`, cut exactly on the cells' edges."""
+    out = []
+    for t in tris:
+        lo_x, hi_x = min(v[0] for v in t), max(v[0] for v in t)
+        lo_z, hi_z = min(v[2] for v in t), max(v[2] for v in t)
+        keep = {(x, z) for x in range(math.floor(lo_x + 0.5), math.floor(hi_x + 0.5) + 1) for z in range(math.floor(lo_z + 0.5), math.floor(hi_z + 0.5) + 1)} - set(cells_off)
+        polys = tile_clip.clip_to_cells([(v[0], v[2]) for v in t], keep)
+        if polys is None:
+            out.append(t)
+            continue
+        for poly in polys:
+            pts = [tuple(sum(w[i] * t[i][n] for i in range(3)) for n in range(3)) for w in poly]
+            out += [(pts[0], pts[i], pts[i + 1]) for i in range(1, len(pts) - 1)]
+    return out
 
 
 def stays(foot, cells_off):
-    return True
+    """A standing thing (container, lamp, post) goes or stays whole, by the cell its foot (x, z) is on."""
+    return tile_clip.area_cell(*foot) not in cells_off
