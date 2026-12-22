@@ -6884,6 +6884,32 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # BL-3283: an entry with no Let's Go building has FireRed's building drawn behind its door by the game (kit pieces): no
     # fill (a Let's Go tree) stands through it.
     kit_body = door_rule.kit_body_cells(fm, maps, report.get('no_building', []))
+    # safari-hill-lumps-133: a big tree's cells take no fill of their own; one big tree stands for each (a tree the model draws itself there is left to it)
+    big_cells = area_rules.big_tree_cells(fm)
+    if big_cells:
+        had = {tuple(f['cell']) for f in heights['fill']}
+        places = [(a, b) for a, b in area_rules.big_trees(fm) if a in had or b in had]
+
+        def big_piece(model, thing):
+            row = rows_by_model[model]
+            rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+            tmp = os.path.join(models.work, 'bigtree_%s.glb' % mid)
+            keep = {tuple(q['key']) for q in thing['parts']}
+            low = min(v[1] for q in thing['parts'] for _, tri in q['tris'] for v in tri)
+            froot = (rec['root'][0] - thing['centre'][0], rec['root'][1] - thing['centre'][1], SCALE)
+            gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts={(p['group'], p['first']) for p in rec['wparts']} - keep,
+                           lift=lambda x, z, low=low: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave),
+                           authored=lambda x, z, low=low: low / SCALE, kept_only=True)
+            return tmp
+
+        trees = [s for s in area_rules.sources(things_by_model, 'tree') if s[0] in rows_by_model]
+        big_scene = big_tree_scene(out, mid, fm, trees, places, lambda x, z: terrain.sample(res, grid, x, z), models.work, big_piece)
+        if big_scene:
+            entries_out.append(big_scene)
+            heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in big_cells]
+            for x, z in big_cells:
+                heights['cover'][z][x] = 1.0
+            log(mid, "FireRed's big trees, one stood for each:", len(places))
     # plain-blocks (1.3.1): on a map that keeps Let's Go's own ground, a blocked rock or fence cell the import would draw nothing on (no donor fits it, it lies in the plain body of
     # a building the game draws no slab for, or, below, its fill is dropped because it lay over a cell one walks on) takes a LOW thing of the map's own, inside its own cell.
     lows = None if firered else area_rules.LowFills(fm, things_by_model, rocks_by_model, lambda x, z: terrain.sample(res, grid, x, z), more=rest_of_the_area)
@@ -7899,6 +7925,29 @@ def sevii_cave_plan(fm):
     """(the layout of made cave `fm` with the most walked cells, its plan): what its height and every layout's floor are made from."""
     main = max((lfm for _, lfm in stand_in.layouts(fm)), key=lambda m: sum(ch != 'X' for row in m['tiles'] for ch in row))
     return main, cave_plan.plan(main, up=cave_plan.up_ladders(main))
+
+
+def big_tree_scene(out, mid, fm, trees, places, ground, work, piece):
+    """safari-hill-lumps-133: one big tree for each FireRed draws (area_rules.big_trees), its trunk on its cell, BIG_TREE_WIDE cells wide and at least
+    BIG_TREE_TALL high; crown triangles lower than BIG_TREE_CLEAR over a cell one walks on are cut from the made file. `trees`: the (model, thing) a fill may
+    plant; `piece(model, thing)`: the thing's own file. Returns the scene or None."""
+    import released_trees
+    if not places or not trees:
+        return None
+    model, thing = max(trees, key=lambda s: (area_rules._thing_high(s[1], 1.0), s[0]))
+    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in thing['parts'])
+    k = round(area_rules.BIG_TREE_WIDE / side, 3)
+    ky = max(1.0, round(area_rules.BIG_TREE_TALL / (area_rules._thing_high(thing, 1.0) * k), 3))
+    path = os.path.join(out, '%s_bigtrees.glb' % mid)
+    glb_merge.merge([(piece(model, thing), [(float(x), round(ground(x, z), 3), float(z), (k, round(k * ky, 3), k)) for _, (x, z) in places])], path)
+    with open(path, 'rb') as f:
+        data = f.read()
+    cut = released_trees.cut_triangles(data, lambda tri: area_rules.crown_over_walked(fm, ground, tri))
+    if cut != data:
+        with open(path, 'wb') as f:
+            f.write(cut)
+    return dict(path='letsgo/%s' % os.path.basename(path), source="FireRed's big Safari trees, one for each (safari-hill-lumps-133), from %s" % model,
+                sha256=hashlib.sha256(cut).hexdigest())
 
 
 def cave_stone_piece(work, size, cell, fm):

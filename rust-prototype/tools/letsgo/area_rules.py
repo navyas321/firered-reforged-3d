@@ -3654,9 +3654,44 @@ def signs_under_water(fm, cover, dry):
                   if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][0]) and fm['tiles'][z][x] == 'X' and cover[z][x] >= 0.5 and dry[z][x] < 0.5)
 
 
-# safari-hill-lumps-133 (BUG-18fb0872): the metatiles of the Safari Zone's big trees (secondary/fuchsia_city): crowns, trunks and the foot round them
-SAFARI_BIG_TREES = frozenset(640 + n for n in (117, 118, 119, 125, 126, 127, 133, 134, 135, 141, 142, 143, 147, 149, 150, 151, 152, 154, 159, 160, 161, 162, 163, 164, 165, 166, 167))
-BIG_TREE_HIGH = 1.2      # tiles; a tree piece lower than this is a hedge or a bush: a big tree's cell takes it only where no tree fits
+# safari-hill-lumps-133 (BUG-18fb0872): the blocked cells of these metatiles of secondary/fuchsia_city are part of a big tree (crown tops 757..759, crown
+# 765..767, trunk rows 773..783, their forest-column and edge forms: 772 and 780 are a crown's right side and the leaves at its foot, where no tree stands beside it)
+SAFARI_BIG_TREES = frozenset(640 + n for n in (117, 118, 119, 124, 125, 126, 127, 132, 133, 134, 135, 139, 140, 141, 142, 143, 147, 149, 150, 151, 152, 153, 154, 157, 158,
+                                             159, 160, 161, 162, 163, 164, 165, 166, 167))
+BIG_TREE_CROWN = 766      # the middle of a big tree's crown: FireRed draws one for each tree
+BIG_TREE_NEXT = 758      # under a 766 this is the next tree's crown (a forest column, one tree every two rows)
+BIG_TREE_CLEAR = 2.0      # tiles; a big tree's crown never comes lower than this over a cell one walks on
+BIG_TREE_WIDE = 3.0      # cells: the three columns FireRed draws one in
+BIG_TREE_TALL = 2.6      # tiles: at least this high
+
+
+def big_tree_cells(fm):
+    """The blocked cells FireRed draws a big tree (or part of one) in."""
+    w = len(fm['tiles'][0])
+    if 'secondary/fuchsia_city' not in (fm.get('tilesets') or ()):
+        return set()
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in SAFARI_BIG_TREES}
+
+
+def big_trees(fm):
+    """One (crown cell, trunk cell) for each big tree: the crown is FireRed's 766, the trunk stands a row below it, in the crown's own cell where the next tree's
+    crown (758) starts there or the cell below is not blocked. The trunk never stands on a cell one walks on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cells = big_tree_cells(fm)
+    out = []
+    for x, z in sorted(cells):
+        if (fm['cells'][z * w + x] & 0x3ff) != BIG_TREE_CROWN:
+            continue
+        below = z + 1 < h and (x, z + 1) in cells and (fm['cells'][(z + 1) * w + x] & 0x3ff) != BIG_TREE_NEXT
+        out.append(((x, z), (x, z + 1) if below else (x, z)))
+    return out
+
+
+def crown_over_walked(fm, ground, tri, unit=100.0):
+    """Whether a crown triangle (a file's units, `unit` to a tile) hangs lower than BIG_TREE_CLEAR over a cell one walks on, measured over its corners and middle."""
+    points = list(tri) + [tuple(sum(v[k] for v in tri) / 3 for k in range(3))]
+    return any(walkable(fm, int(math.floor(p[0] / unit + 0.5)), int(math.floor(p[2] / unit + 0.5))) and
+               p[1] / unit - ground(p[0] / unit, p[2] / unit) < BIG_TREE_CLEAR for p in points)
 
 
 def fill_kind(fm, x, z):
@@ -3667,7 +3702,7 @@ def fill_kind(fm, x, z):
     if metatile in set(fm.get('tree_metatiles') or []):
         return 'tree'
     if metatile in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
-        return 'tree'      # FireRed's big Safari tree: the tree rule knows only the general tileset's crowns
+        return 'tree'      # FireRed's big Safari tree: the tree rule knows only the general tileset's crowns (the import stands one big tree for each: big_trees)
     if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
@@ -4207,15 +4242,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if kind not in pools:
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
                 near = ranked(pools[kind], x, z)
-                chosen, far, tall_shrunk = None, [], False
-                if kind == 'tree' and (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
-                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
-                    tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if more is not None else [])
-                    for scales in (FILL_SCALES, FILL_SHRINK):
-                        chosen = chosen or next((c for c in (first(t, scales, x, z) for t in tiers) if c is not None), None)
-                        if chosen is not None:
-                            tall_shrunk = scales is FILL_SHRINK
-                            break
+                chosen, far = None, []
                 # row T: the map's own trees and boulders are asked at both sizes before any other model's
                 mine = [s for s in near if s[0] in (fm.get('own_models') or ())] if kind in ('tree', 'rock') else []
                 shrunk_own = False
@@ -4229,7 +4256,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if not near and not far:
                     out.append(dict(cell=[x, z], kind=kind, source=None))
                     continue
-                shrunk = chosen is None or tall_shrunk or bool(shrunk_own)
+                shrunk = chosen is None or bool(shrunk_own)
                 intrudes = 0
                 if chosen is None:
                     chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)

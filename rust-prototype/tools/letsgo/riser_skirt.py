@@ -663,7 +663,7 @@ def bank_pick_by_level(files, bank=None):
     return pick
 
 
-SKIP_PLATE = ('_doors', '_water', '_foam', '_bed', '_bank', '_wet', '_skirt', '_fills')
+SKIP_PLATE = ('_doors', '_water', '_foam', '_bed', '_bank', '_wet', '_skirt', '_fills', '_bigtrees')
 
 
 def left_alone(entry, fm):
@@ -687,7 +687,7 @@ def read_map(out, mid, entry, fm):
     for e in entry['scenes']:
         f = os.path.join(out, os.path.basename(e['path']))
         base = os.path.basename(f)
-        if not os.path.exists(f) or e.get('fills') or e.get('doors') or any(base.endswith(k + '.glb') for k in ('_doors', '_water', '_foam', '_bed', '_fills', '_skirt')):
+        if not os.path.exists(f) or e.get('fills') or e.get('doors') or any(base.endswith(k + '.glb') for k in ('_doors', '_water', '_foam', '_bed', '_fills', '_skirt', '_bigtrees')):
             continue
         try:
             faces = stand_in.glb_faces(f, detail=True)
