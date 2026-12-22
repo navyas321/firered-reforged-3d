@@ -51,3 +51,45 @@ def test_the_trainer_tower_takes_lavenders_tower_though_its_door_is_of_no_kind()
 def test_a_house_takes_no_tower():
     names, _ = first(dict(at=(1.0, 1.0), kind='house', map='pallet_house', cells=[(1, 1)]), 'pallet')
     assert TOWER not in [n[:2] for n in names], names
+
+
+def test_a_house_never_takes_a_landmarks_door_and_the_landmarks_own_entry_does(monkeypatch):
+    rec = dict(name='town008_00')
+    monkeypatch.setattr(imp, 'walls_kind', lambda door, parts: door['made_of'])
+    bars = imp.house_bars(type('M', (), {'aparts': lambda self, r: []})(), rec)
+    mart, house = dict(node='town008_00_doorway', centre=(22.5, 21.2), made_of='shop'), dict(node='town008_00_doorway', centre=(33.9, 32.8), made_of=None)
+    assert bars(mart, dict(kind='house', map='fuchsia_house1')) and bars(mart, dict(kind='hut', map='a_hut'))
+    assert not bars(mart, dict(kind='shop', map='fuchsia_city_mart')) and not bars(house, dict(kind='house', map='fuchsia_house1'))
+    tower = dict(node='tower005_00_018', centre=(18.8, 1.1), made_of=None)
+    assert imp.house_bars(type('M', (), {'aparts': lambda self, r: []})(), dict(name='town005_00'))(tower, dict(kind='house', map='lavender_town_house1'))
+    assert not imp.house_bars(type('M', (), {'aparts': lambda self, r: []})(), dict(name='town005_00'))(tower, dict(kind='house', map='pokemon_tower_1f'))
+
+
+def test_fuchsia_as_the_games_files_draw_it(tmp_path):
+    import os
+    import pytest
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs:
+        pytest.skip('no game files (FIRERED_LETSGO_ROMFS)')
+    import register_areas
+    import world_fit
+    maps = register_areas.world()
+    fm = maps['fuchsia']
+    entries = world_fit.entries(fm, maps)
+    models = imp.Models(romfs, str(tmp_path))
+    mds, owned, shop_entry = [], set(), None
+    for r in imp.plan()['fuchsia']:
+        rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], imp.SCALE))
+        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, 'fuchsia', lambda *a: None, entry_list=entries, limit=imp.PAIR_REACH,
+                                     spare=imp.instance_doors(models, 'fuchsia', rec, lambda *a: None), bars=imp.house_bars(models, rec), own_buildings=imp.OWN_BUILDINGS)
+        for d in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
+            d['walls'], d['kind'] = imp.walls_kind(d, models.aparts(rec)), imp.wall_kind(d, models.aparts(rec))
+        for d, tile in fit['paired']:
+            if tuple(tile) == (28.0, 16.0):
+                assert d['walls'] != 'shop', (d['centre'], d.get('node'))
+        mds.append(dict(rec=rec, area=r['area'], row=r, fit=fit))
+        owned |= {imp.door_key(rec, d) for d, _ in fit['paired']}
+    shop_entry = next(e for e in entries if tuple(e['at']) == (11.0, 15.0))
+    got = imp.candidates(models, mds, shop_entry, None, fm, owned)
+    rec, door = got[0][0], got[0][1]
+    assert rec['name'] == 'town008_00' and door['walls'] == 'shop', (rec['name'], door['node'], door['centre'])

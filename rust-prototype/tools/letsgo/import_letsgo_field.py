@@ -2406,6 +2406,26 @@ def wall_kind(door, parts):
 LANDMARK_DOORS = (('game_corner', ('town007_00', 'doorway', 33.5, 21.1)), ('trainer_tower', ('town005_00', 'tower005_00_018', 18.8, 1.1)))
 
 
+LANDMARK_ROOMS = ('game_corner', 'pokemon_tower', 'trainer_tower', 'museum', 'lab')      # ways in that are a landmark's own though their kind says 'house'
+
+
+def landmarks_building(rec, door, parts):
+    """Whether a drawn door is a landmark's: a Center's, Mart's or Gym's walls, a museum's or lab's node, or the Game Corner's or a Tower's building (LANDMARK_DOORS)."""
+    if walls_kind(door, parts) or any(k in (door.get('node') or '') for k in ('museum', '_lab')):
+        return True
+    return any(rec['name'] == model and door['node'] == node and math.hypot(door['centre'][0] - x, door['centre'][1] - z) < 1.0 for _, (model, node, x, z) in LANDMARK_DOORS)
+
+
+def house_bars(models, rec):
+    """landmark-own-kind (BUG-b1b82934): world_fit.fit_moves' `bars`: a house's or a hut's way in never takes a landmark's door, in any town (Fuchsia's house at
+    (28, 16) took the Mart's by distance, and the Mart at (11, 15) stood as the Day Care house)."""
+    def bars(door, entry):
+        if entry.get('kind') not in ('house', 'hut') or any(k in (entry.get('map') or '') for k in LANDMARK_ROOMS):
+            return False
+        return landmarks_building(rec, door, models.aparts(rec))
+    return bars
+
+
 def landmark_door(entry):
     """LANDMARK_DOORS' building for this way in, or None."""
     return next((v for k, v in LANDMARK_DOORS if k in (entry.get('map') or '')), None)
@@ -4718,7 +4738,7 @@ def paired_doors(models, maps, mid):
         lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None
         fresh = (r['area'], r['model'], root, lane_map['id'] if lane_map else None) not in models.cache
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=quiet)
-        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, quiet, entry_list=mine, limit=PAIR_REACH, cave=False, spare=instance_doors(models, mid, rec, quiet), own_buildings=OWN_BUILDINGS)
+        _, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, quiet, entry_list=mine, limit=PAIR_REACH, cave=False, spare=instance_doors(models, mid, rec, quiet), bars=house_bars(models, rec), own_buildings=OWN_BUILDINGS)
         for d_, tile in fit['paired']:
             found[tuple(tile)] = (r, d_['node'])
         if fresh:
@@ -5061,7 +5081,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
         # BUG-268a6413: an entry no drawn door pairs takes a door Let's Go sets with no doorway of its own (instance_doors), within the same reach.
         fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave,
-                                      spare=instance_doors(models, mid, rec, log), own_buildings=OWN_BUILDINGS and not cave)
+                                      spare=instance_doors(models, mid, rec, log), bars=None if cave else house_bars(models, rec), own_buildings=OWN_BUILDINGS and not cave)
         md['fit'] = fit
         for d_ in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
             d_['walls'], d_['kind'] = walls_kind(d_, models.aparts(rec)), wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
