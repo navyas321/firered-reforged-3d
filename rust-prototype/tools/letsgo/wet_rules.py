@@ -187,60 +187,37 @@ def pocket_cells(fm, level, walk):
     return out
 
 
-STRIP_STEP = 0.3      # walked-steps-one-level: a step between two walked cells that FireRed has no ledge or stair on, over this, is a fault
-STRIP_WIDTH = 3       # ... a lower strip of at most this many cells across, against a map edge or a blocked cell, is lifted to the plateau beside it
-STRIP_PLATEAU = 0.25  # ... two cells of one level lie within this of each other
+STEP_LIMIT = 0.3      # walked-steps-one-level: a step inside one walked cell's own ground, over this, is a fault where FireRed has no ledge or stair
+STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a pit FireRed built, kept
+STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
 
 
-def strip_cells(fm, level, walk):
-    """walked-steps-one-level (Fuchsia's trench in front of the Center): a strip of one to STRIP_WIDTH walked cells across, with plain ground, that lies more than STRIP_STEP under a
-    walked plateau beside it and has a map edge or a blocked cell (not a ledge, stairs or water) on its other side, is land at the plateau's level to FireRed (no ledge or
-    stair is there): it takes the level and the ground of the plateau cell it lies against. Where the strip meets its own level along its length (it goes on lower beside it)
-    its last cells ramp over their own length, so no new step over STRIP_STEP appears. `level` is {cell: ground}. A cave has none. -> {cell: (level, the plateau cell it lies against)}"""
+def drop_cells(fm, samples, level, walk):
+    """walked-steps-one-level (Fuchsia's trench in front of the Center): a walked cell of plain ground whose own samples split in two groups with a gap of more than STEP_LIMIT
+    (and at most STEP_LONGEST) between them, with a walked neighbour on the high group's level and another on the low group's, takes the level halfway between them: the drop
+    is spread over the cell and the two borders it makes with its neighbours, each half as big (under STEP_LIMIT), where it was one step of the whole gap inside the cell.
+    A cave has none, and a cell with a behaviour of its own (stairs, a slope, a ledge) is kept. `samples` is {cell: its ground samples}, `level` {cell: their mean}.
+    -> {cell: (the halfway level, the walked neighbour on the high side)}"""
     if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
         return {}
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     beh = fm.get('behaviors') or []
-    plain = lambda c: len(beh) != w * h or beh[c[1] * w + c[0]] in PLAIN_BEHAVIOURS
-    walk = {c for c in walk if c in level and plain(c)}
     near = lambda c: ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
-    solid = lambda c: not (0 <= c[0] < w and 0 <= c[1] < h) or fm['tiles'][c[1]][c[0]] == 'X'      # the map's edge or a blocked cell: nothing to walk there
-    strip = {}
-    for c in sorted(walk):
-        for n in near(c):
-            if n not in walk or level[n] - level[c] <= STRIP_STEP:
-                continue
-            # the cells on the far side of c from the plateau: a strip is up to STRIP_WIDTH cells of its level, then the map's edge or a blocked cell
-            dx, dz = c[0] - n[0], c[1] - n[1]
-            run, cur = [c], c
-            for _ in range(STRIP_WIDTH):
-                nxt = (cur[0] + dx, cur[1] + dz)
-                if solid(nxt):
-                    break
-                if nxt not in walk or abs(level[nxt] - level[c]) > STRIP_PLATEAU:
-                    run = None
-                    break
-                run.append(nxt)
-                cur = nxt
-            else:
-                run = None           # still walkable ground after STRIP_WIDTH cells: a terrace's foot, not a strip against an edge
-            if not run or len(run) > STRIP_WIDTH:
-                continue
-            target = level[n]
-            for k in run:
-                if k not in strip or target < strip[k][0]:
-                    strip[k] = (target, n)
-    # the strip's own level goes on past its end: the cells next to a walked cell of the strip's old level that is not lifted ramp over their length
-    ends = {c for c in strip for n in near(c) if n in walk and n not in strip and abs(level[n] - level[c]) <= STRIP_PLATEAU}
     out = {}
-    for c, (target, n) in strip.items():
-        drop = target - level[c]
-        m = max(1, math.ceil(drop / STRIP_STEP))              # cells the ramp needs so each is under the step
-        d = 0
-        if ends:
-            d = min(abs(c[0] - e[0]) + abs(c[1] - e[1]) for e in ends) + 1
-        lv = target if not ends or d > m else level[c] + drop * min(1.0, d / (m + 1))
-        out[c] = (lv, n)
+    for c in sorted(walk):
+        if c not in samples or (len(beh) == w * h and beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS):
+            continue
+        q = sorted(samples[c])
+        gap, at = max((b - a, i) for i, (a, b) in enumerate(zip(q, q[1:])))
+        if not STEP_LIMIT < gap <= STEP_LONGEST:
+            continue
+        low, high = q[:at + 1], q[at + 1:]
+        lo, hi = sum(low) / len(low), sum(high) / len(high)
+        side = [n for n in near(c) if n in walk and n in level]
+        up = [n for n in side if abs(level[n] - hi) <= STEP_SIDE]
+        down = [n for n in side if abs(level[n] - lo) <= STEP_SIDE]
+        if up and down:
+            out[c] = ((lo + hi) / 2, up[0])
     return out
 
 
@@ -274,7 +251,7 @@ def plan(fm, files, grid, res, lakes=()):
     wet |= dug
     pocket = pocket_cells(fm, ground_of, walkable - wet)
     wet |= set(pocket)
-    pocket.update(strip_cells(fm, ground_of, walkable - wet))      # walked-steps-one-level: a strip of a few cells under a plateau takes its level (the pocket's own way of lifting a cell)
+    pocket.update(drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
