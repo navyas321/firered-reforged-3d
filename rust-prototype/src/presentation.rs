@@ -4468,6 +4468,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             at += front * off_the_wall(art_size.z, scale);
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
+            // BUG-c0f42b3f: over a low block and no full wall it comes down onto the block (a vent hung in the air).
+            if !reaches_the_floor(&p.kind) && p.kind != "cabin door" {
+                at.y -= firered_native_prototype::rooms::hung_drop(&drawn, p.front, rect, at.y + art.bottom, at.y + art.bottom + art_size.y);
+            }
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
