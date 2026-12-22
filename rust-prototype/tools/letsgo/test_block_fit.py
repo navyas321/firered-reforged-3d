@@ -205,7 +205,7 @@ def test_the_leaf_of_a_fitted_building_stands_at_the_entry():
 def test_a_back_way_in_with_no_block_round_it_still_opens_the_house_on_its_face(tmp_path):
     # an arrow warp walks south into a house that ends one cell short of it (BUILDING-BACKS-1221's case): no building metatile, so no block
     fm = _map(['.......', '.......', '.......', '.XXXXX.', '.XXXXX.', '.......'], {(3, 1): 0x65})
-    path = _glb(tmp_path / 'short.glb', _house(1.0, 5.0, 2.5, 4.4))
+    path = _glb(tmp_path / 'short.glb', _house(1.0, 5.0, 2.4, 4.4))
     back = dict(cells=[(3, 1)], at=(3, 1), kind='house', map='inside', arrow='down')
     cells, fitted = block_fit.run('made_up', fm, [dict(path=path, entries=[back], doors=[])], log=lambda *a: None, ours=set())
     face, side, width = block_fit.faces(fm, back)
@@ -307,3 +307,17 @@ def test_an_open_hall_no_entry_uses_is_closed_with_the_bay_beside_it(tmp_path):
     assert _walled_at(path, 3.5) and _walled_at(path, 3.1) and _walled_at(path, 3.9)
     used = _gapped(tmp_path / 'u.glb')
     assert block_fit.close_halls(used, [((3.5, 4.0), (0, -1), 1)], log=lambda *a: None) == 0 and not _walled_at(used, 3.5)
+
+
+def test_the_forest_gates_pocket_stands_in_the_wall_and_nothing_dark_before_it(tmp_path):
+    # gate-door-black-slab (BUG-45096817, D-1368): the gate's wall stands half a cell behind the face of the warp's cell, under a roof that reaches the face; the warp is
+    # one cell, walked into northward. A pocket set at the face stands out before the wall as a black slab.
+    quads = _house(0.0, 6.0, 0.0, 3.5) + [[(0, 2, 4.0), (6, 2, 4.0), (6, 2, 3.5), (0, 2, 3.5)]]
+    path = _glb(tmp_path / 'gate.glb', quads)
+    face, side = (3.0, 4.0), (0, -1)
+    block_fit.open_way(path, face, side, 1)
+    dark = _named(path, 'dark_inside')
+    assert dark and max(v[2] for t in dark for v in t) <= 3.5 + 0.01, 'nothing dark in front of the wall'
+    xs = [v[0] for t in dark for v in t]
+    assert abs(min(xs) - 2.5) < 0.01 and abs(max(xs) - 3.5) < 0.01, 'one cell wide'
+    assert max(v[2] for t in _named(path, 'door_frame') for v in t) <= 3.5 + 0.05

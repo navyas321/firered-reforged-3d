@@ -476,10 +476,34 @@ def close_halls(path, ways, log=print, name=''):
     return closed
 
 
+WALL_BEHIND = 1.0     # the wall of a way in may stand this far behind the face (under an eave)
+
+
+def wall_behind(tris, face, side, width):
+    """How far behind the face the building's own wall stands at a way in (0 when it stands on the face or before it, or when there is none within WALL_BEHIND)."""
+    (fx, fz), (sx, sz) = face, side
+    wall = []
+    for t in tris:
+        n = _normal(t)
+        if n and abs(n[0] * sx + n[2] * sz) > 0.9:
+            local = [((v[0] - fx) * -sz + (v[2] - fz) * sx, v[1], (v[0] - fx) * sx + (v[2] - fz) * sz) for v in t]      # (along the wall, up, into it)
+            wall.append([(0.0, y, u) for u, y, _ in local] + [sum(d for _, _, d in local) / 3.0])
+    found = []
+    for i in range(3):
+        for y in (0.5, 1.0, 1.5):
+            u = width * (i - 1) * 0.3
+            here = [t[3] for t in wall if -0.1 <= t[3] <= WALL_BEHIND and _covers(t[:3], u, y)]
+            if here:
+                found.append(min(here))
+    return max(0.0, sorted(found)[len(found) // 2]) if found else 0.0
+
+
 def open_way(path, face, side, width):
-    """Rule d at one entry: the box cut through whatever stands there, and the dark inside behind it."""
+    """Rule d at one entry: the box cut through whatever stands there, and the dark inside behind it, both from the wall's own surface."""
     box = door_box(face, side, width)
+    deep = wall_behind(read_tris(path), face, side, width)
     rewrite(path, lambda tri: outside_box(tri, box))
+    face = (face[0] + side[0] * deep, face[1] + side[1] * deep)
     scene_ground.dark_pocket(path, face, side, POCKET_DEEP, 0.0, DOOR_HIGH, half=width / 2.0 if width > 1 else 0.5)
     frame(path, face, side, width)
 
