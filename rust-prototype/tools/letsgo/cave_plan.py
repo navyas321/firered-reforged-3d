@@ -318,7 +318,7 @@ def faces(fm, p, rock=None, made=False, walls=()):
             y, c = grid[j][i], (i // RES, j // RES)
             if y is None or c in p['kept']:
                 continue
-            flat('floor_thin_%d_%d' % c if kind[c] == 'thin ice' else 'floor_ice' if kind[c] == 'ice' else 'floor', i, j, y)
+            flat('floor_thin_%d_%d' % c if kind[c] == 'thin ice' else 'floor_ice' if kind[c] == 'ice' else 'floor_patch' if stand_in.floor_patch(fm, *c) else 'floor', i, j, y)
             for side in SIDES:
                 dx, dz = side
                 n = (i + dx, j + dz)
@@ -391,6 +391,8 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     for k in made_faces_:
         picture = looks['floor'] if k.startswith('floor') else looks['cliff']
         pictures[k], rates[k] = picture
+        if k == 'floor_patch':
+            pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
         if k.endswith('_shaft'):
             pictures[k] = os.path.join(out, 'shaft_dark.png')
             Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])
@@ -399,6 +401,22 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     on = filled(grid)
     stand_in.write_faces(path, made_faces_, pictures, rates, foot=stand_in.foot_of(lambda x, z: terrain.sample(RES, on, x, z)))
     return grid, water, path
+
+
+def patch_picture(path, fm, floor):
+    """sevii-cave-things: the floor's picture `floor` in the tint of FireRed's patch: each colour by how FireRed's patch stands to its plain floor."""
+    import import_letsgo_rooms as rooms
+    import tile_colour
+    w = len(fm['tiles'][0])
+    cells = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch != 'X']
+    patch = [c for c in cells if stand_in.floor_patch(fm, *c)]
+    plain = [c for c in cells if not stand_in.floor_patch(fm, *c)]
+    usual = lambda cs: statistics.mode([fm['cells'][z * w + x] & 0x3ff for x, z in cs])
+    rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
+    tint = [a / max(b, 1e-3) for a, b in zip(*rgb)] if all(rgb) else (0.75, 0.66, 0.5)
+    img = Image.open(floor).convert('RGB')
+    Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]).save(path)
+    return path
 
 
 def own_floor(p_of, res, grid, holes, offset):

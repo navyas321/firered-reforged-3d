@@ -280,6 +280,24 @@ def test_a_boulder_and_the_rubble_beside_it_stand_as_rocks_of_their_size_never_a
     assert 0.5 <= high['boulder'] <= 0.9 and high['rubble'] <= 0.3, high
 
 
+def test_firereds_floor_patch_is_the_floor_in_the_patchs_colour(tmp_path):
+    """sevii-cave-things (BUG-a8589920): Altering Cave's sand patch is walked floor, in its own colour on its own cells."""
+    import stand_in
+    from PIL import Image
+    rows = ['XXXXXX', 'X....X', 'X....X', 'XXXXXX']
+    fm = dict(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', tiles=rows, behaviors=[0] * 24, cells=[641 | 3 << 12] * 24, warps=[],
+              tilesets=['primary/general', 'secondary/rock_tunnel'])
+    for x in (2, 3):
+        fm['cells'][6 + x] = 764 | 3 << 12
+    assert stand_in.floor_patch(fm, 2, 1) and not stand_in.floor_patch(fm, 1, 1) and not stand_in.floor_patch(fm, 0, 0)
+    png = str(tmp_path / 'floor.png')
+    Image.new('RGB', (4, 4), (200, 200, 200)).save(png)
+    looks = dict(floor=(png, 1.0), cliff=(png, 1.0))
+    cave_plan.lay(str(tmp_path), 'made_up_cave', fm, cave_plan.plan(fm), looks)
+    got = Image.open(str(tmp_path / 'made_up_cave_floor_patch.png')).convert('RGB').getpixel((0, 0))
+    assert max(got) < 200, 'darker than the floor beside it'
+
+
 def test_rock_tunnels_ladder_at_45_21_goes_down_into_an_opening():
     # tunnel-ladder-frame: seen from (43,24) it stood as a low wooden frame on a brown patch; the plan opens a shaft under it
     world = json.load(open(game_data.data_file('world.json', PROTO), encoding='utf-8'))['maps']
