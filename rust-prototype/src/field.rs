@@ -369,7 +369,7 @@ pub enum Host {
     WaitButton,
     /// `playse` (false) or `playfanfare` (true) with the song's number.
     Sound(u16, bool),
-    /// `waitse` (false: no wait, Z-7) or `waitfanfare` (true).
+    /// `waitse` (false: waits while an effect sounds, ScrCmd_waitse) or `waitfanfare` (true).
     WaitSound(bool),
     /// `playmoncry`: the species (VarGet) and the cry mode (CRY_MODE_*).
     PlayCry { species: u16, mode: u16 },
