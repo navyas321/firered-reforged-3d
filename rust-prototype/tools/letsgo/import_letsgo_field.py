@@ -3095,6 +3095,14 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
         parts_f = [p for p in building_parts(models, item['rec'], item['door']) if p['key'] in item['keep']]
         return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1], fm=None if r15 else fm)), item)
 
+    fences = {}      # setup-speed: the fences of one candidate at one place and scale are judged once (the plain scales, the pinned fits and the slide ask the same)
+
+    def fenced(parts, keep, src, dst, k):
+        key = (id(parts), frozenset(keep), tuple(src), tuple(dst), k, tuple(map(tuple, entry['cells'])))
+        if key not in fences:
+            fences[key] = (parts, fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15))      # (parts held: its id stays its own)
+        return set(fences[key][1])
+
     def slid_own(rec, d, parts, keep, src, dst):
         """OB-4 (ii), then GATE-SLIDE-1221: the entry's own building, which stands on a cell one walks on at every scale, slides back along its door's axis
         (slide_back): first as before (only a deck in front of the door is on a walked cell), then whatever parts it is, kept at its entry and off the
@@ -3102,7 +3110,7 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
         and the least slide at the largest scale it clears at wins."""
         for front_only in (True, False):
             for k in area_rules.BUILDING_SCALES:
-                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
+                keep_k = fenced(parts, keep, src, dst, k)
                 slid = slide_back(parts, keep_k, src, dst, k, ground, fm, entry['cells'], d, walked_only=not r15, exits=way_out, front_only=front_only,
                                   reach=lambda cv: reaches(fm, entry0, cv), taken=taken)
                 if slid:
@@ -3152,7 +3160,7 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
         for k in ((force[0],) if force else area_rules.BUILDING_SCALES):
             if force and tuple(force[1]) != (1.0, 1.0):
                 break
-            keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
+            keep_k = fenced(parts, keep, src, dst, k)
             kept = [p for p in parts if p['key'] in keep_k]
             # setup-speed: a stand-in that covers any cell is thrown away whole (its cells are read only for the entry's own building and the bound): stop at the first
             with area_rules.first_only(not base and not (own and cand is cands[0])):
@@ -3182,7 +3190,7 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
         if pinned and not (force and tuple(force[1]) == (1.0, 1.0)):
             fitted = None
             for k in ((force[0],) if force else area_rules.BUILDING_SCALES):
-                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
+                keep_k = fenced(parts, keep, src, dst, k)
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in ([tuple(force[1])] if force else area_rules.pinned_axes()):
                     with area_rules.first_only(not base and not (own and cand is cands[0])):
