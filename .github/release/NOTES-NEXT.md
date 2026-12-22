@@ -111,6 +111,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Landing pads and banks are rock, not planks or stripes; water holes in the lawns have round corners (28 maps).
 - The islands' stones, ports and caves wear matching walls.
 - Berry Forest and Pattern Bush are made like the other islands, with Let's Go's forest floor, cliff walls and trees.
+- The ferry harbours on the Sevii Islands are buildings.
 
 **Rooms**
 
@@ -136,7 +137,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
 - Celadon City: Along the north and south edges a flat lawn can hang over the walked ground.
 - Saffron City: Some houses without a door are rock mounds, and mounds line the streets.
-- Sevii Islands: The ferry harbour buildings are plain mounds.
 
 **Not built yet:**
 
