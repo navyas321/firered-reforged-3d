@@ -104,6 +104,9 @@ def blocks(fm, entries, taken=()):
                         break
                 cells = {(x, r) for x in range(x0, x1 + 1) for r in rows}
                 below = {(x, max(rows) + 1) for x in range(x0, x1 + 1)}      # a way in right under a block: it is that building's upper part (Saffron's Dojo)
+                # a wide block's way in two rows down, under a blocked cell, is its building's door too (Fuchsia (24,5): the Safari entrance's upper rows)
+                if x1 - x0 >= 4 and any(fm['tiles'][r - 1][x] == 'X' and (x, r) in ways for x, r in ((x, max(rows) + 2) for x in range(x0, x1 + 1))):
+                    continue
                 if len(rows) < 3 or (cells | below) & ways or cells & held or len(cells & taken) * 4 > len(cells):
                     continue
                 held |= cells
