@@ -1,0 +1,9 @@
+{
+ "id": "viridian-canopy-trunks",
+ "areas": [
+  "viridian_forest"
+ ],
+ "changes": "Let's Go's forest has trunks that stand 2 to 5 tiles above their own leaves (its camera never shows the tops), so the bare tops showed against the sky. A trunk now ends in its own crown, and a trunk with no crown at 5.5 tiles",
+ "gains": "Viridian Forest reads as a forest of crowned trees, not bare poles against the sky",
+ "at": "1.2.2"
+}
