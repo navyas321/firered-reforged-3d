@@ -70,6 +70,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: ground and paths**
 
 - Dirt paths on Routes 3, 4, 9 and 22 and in Pewter City lose their torn brown wedges and holes; Viridian City's west exit and Pallet Town lose their pits.
+
 - Trenches beside paths look the same on both sides.
 - Rock mounds in a row are turned to differ and no longer stand in front of a door (Pewter City's museum among them).
 - Saffron City and its connection road lose their thin black lines.
@@ -115,6 +116,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The sea past a map's edge is one sheet, with no layered see-through sheets (Route 14 and 42 more maps).
 - Fuchsia City's Kangaskhan pen is level with the land, not a black pit.
 - Route 19's sea floor is rock, not flat lime squares.
+- The islands of the Sevii Islands have Kanto's foam strip where the water meets the lawn.
+- Pallet Town's pond bank has no sloping lime strip beside it, and the Ember Spa's hot springs are drawn in cave water, not a flat sheet.
 
 **Maps: piers, bridges and harbours**
 
@@ -124,6 +127,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Maps: caves**
 
+- Cave floors FireRed makes level lie level, with no steep ragged plates (Seafoam Islands B3F, Cerulean Cave and more), and the stairs in eight caves wear the floor's picture, not plain white.
 - A cave's gate is dark inside, with no planks of daylight in the arch.
 
 **Maps: Sevii Islands**
