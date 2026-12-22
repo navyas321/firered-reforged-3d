@@ -1,0 +1,12 @@
+{
+ "id": "a-buildings-steps-are-not-cut",
+ "areas": [
+  "cinnabar_island",
+  "lavender",
+  "pewter",
+  "seven_island_trainer_tower"
+ ],
+ "changes": "Parts of a few buildings were cut away along with the ground: Pokemon Tower's outside stairs had gaps the lawn showed through. A building's own steps and plinths are left whole",
+ "gains": "whole steps at Pokemon Tower",
+ "at": "1.3.3"
+}

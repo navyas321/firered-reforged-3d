@@ -318,6 +318,18 @@ def test_ce10_a_bridge_piece_is_never_cut_at_a_seam_between_two_models():
     assert not area_rules.seam_cuts('bridge', True)          # the deck and its rails run on past the seam to the other model's pieces
 
 
+def test_no_stone_stands_under_the_gate_in_the_doors_own_row():
+    # BUG-39d0632d (Three Isle Port): the gate drawn at the way in is four cells wide, and a stone on each blocked cell beside the door stood out of it
+    import world_fit
+    wall = lambda x0, x1, z0, z1: [('n', 'bldg_wall01', ((x0, 0.0, z0), (x1, 1.0, z0), (x1, 0.0, z1))),
+                                   ('n', 'bldg_wall01', ((x0, 0.0, z0), (x0, 1.0, z1), (x1, 0.0, z1)))]
+    mouth = dict(path='letsgo/m_1.glb', building=True, mouth=True)
+    house = dict(path='letsgo/m_0.glb', building=True)
+    fm = dict(fm_of(['XXXXXXXXXX', 'XXXXXXXXXX', 'XXX.XXXXXX']), warps=[dict(at=[3, 2])])
+    got = world_fit.mouth_door_cells(fm, [(mouth, wall(1.0, 5.0, 0.6, 2.5)), (house, wall(6.0, 9.0, 0.6, 2.5))])
+    assert got == {(1, 2), (2, 2), (3, 2), (4, 2), (5, 2)}          # the door's row only, and only the gate's: the rock of row 1 stays for the fills
+
+
 def test_cm1_a_cave_mouth_leaves_the_rock_round_its_door_to_the_fills():
     # receipts 12-06 #6 (Cerulean Cave): FireRed draws the mouth at (1,12) in rock; the stand-in's box takes no blocked cell out of the fills
     import world_fit

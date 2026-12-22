@@ -169,7 +169,7 @@ SilphCo | 28f 3ab | stop pad | floor pad that ends a slide (walkable)
 SilphCo | 2a0 2a1 2a8 2a9 | spin arrow | floor arrow that slides the player (walkable)
 SilphCo | 2a2 2a3 2a4 2aa 2ab 2ac 340 341 342 348 349 2e2 | elevator door | 3x2 orange double door
 SilphCo | 2ad 2af 2b5 2b6 2b7 2bd 2be | machine | 3x3 grey machine with a white tank
-SilphCo | 2b8 2b9 2ba | unclear | white slatted panels: blinds or shutters
+SilphCo | 2b8 2b9 2ba 397 398 | office desk | silph-desks-blocks (BUG-0d2e0eb3): the striped white tops of the work tables, the clipboards on them; named blinds and a wall notice before
 SilphCo | 2bb 2c3 2c4 391 | computer | computer on a desk
 SilphCo | 2c5 2cb 2cc 2cd 2d3 2d4 2d5 2dc 2dd 350 351 3b3 358 359 360 361 | stairs up | 3x3
 SilphCo | 354 352 353 3b2 35a 35b | stairs down | 3x3
@@ -189,7 +189,6 @@ SilphCo | 362 36a 363 36b | doorway | blue side doorway (walkable)
 SilphCo | 36c 370 371 372 373 374 3be | counter | reception counter (374 has a computer)
 SilphCo | 38a 38b 38c 38d | cupboard | 2x2 glass-front cabinet
 SilphCo | 390 | warp pad | teleport pad on the floor
-SilphCo | 397 398 | notice | clipboard or paper on the wall
 SilphCo | 3c6 3c7 3c8 3c9 3ca 3cc 3ce 3cf 3d0 3d1 3d2 3d3 3d4 3d5 3d6 3d7 3d9 3da 3db 3dc 3dd 3de 3df | fountain | indoor fountain and its pool (Silph Co lobby)
 SilphCo | 3f0 3f1 3f2 3f3 | table | orange-top table
 SilphCo | 3f8 3f9 | table | front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)
@@ -214,7 +213,7 @@ TrainerTower | 2bd 2be 2c5 2c6 | healing machine | 2x2 on the counter
 TrainerTower | 2bf 2c7 | first-aid box | red-cross box on the counter
 TrainerTower | 2d0 2d1 2d8 2d9 | monitor | 2x2 big screen on the wall
 TrainerTower | 2a8 2a9 2aa 2ab | statue | grey Pokemon statue
-TrainerTower | 2f0 2f8 | monitor | small terminal with lights (Trainer Tower monitor)
+TrainerTower | 2f0 2f8 | computer | small terminal with lights standing on the floor (Trainer Tower records terminal)
 TrainerTower | 2ba 2bb 2bc 2b5 2c2 2c3 2c4 2b9 36a 34d 34e 34f 355 356 357 | elevator door | orange double door with its frame (36a lamp post beside it)
 TrainerTower | 2c9 | exit mat | red mat
 TrainerTower | 30a 30b 30c 30d 30e 30f 310 311 363 364 365 366 367 | stairs down | 3x3 (30f 365 warp)

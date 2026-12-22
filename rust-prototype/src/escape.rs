@@ -55,6 +55,13 @@ pub fn reset_avatar(game: &mut Game) {
     game.facing = SOUTH;
 }
 
+/// Overworld_ResetStateAfterDigEscRope and ...Teleport (overworld.c): off the Cycling Road (FLAG_SYS_ON_CYCLING_ROAD) and Route 16's scene
+/// (VAR_MAP_SCENE_ROUTE16) back to its start.
+pub fn leave_the_road(state: &mut State) {
+    state.events.flag_clear(crate::riding::FLAG_SYS_ON_CYCLING_ROAD);
+    let _ = state.events.var_set(0x405E, 0);
+}
+
 /// DIG (the field move, fldeff_dig.c): where it is allowed and there is somewhere to go, the destination; nothing is used up.
 /// The field-moves piece calls this from its row for DIG.
 pub fn dig(world: &World, game: &Game, _state: &State) -> Result<Destination, Refusal> {
@@ -118,6 +125,18 @@ mod tests {
             }
         }
         game
+    }
+
+    /// Overworld_ResetStateAfterTeleport and ...DigEscRope: leaving by either clears the Cycling Road and Route 16's scene.
+    #[test]
+    fn an_escape_leaves_the_cycling_road() {
+        let data = Data::source();
+        let mut state = State::new(&data, 7, 3);
+        state.events.flag_set(crate::riding::FLAG_SYS_ON_CYCLING_ROAD);
+        state.events.var_set(0x405E, 1).unwrap();
+        leave_the_road(&mut state);
+        assert!(!state.events.flag_get(crate::riding::FLAG_SYS_ON_CYCLING_ROAD));
+        assert_eq!(state.events.var_get(0x405E).unwrap(), 0);
     }
 
     /// TELEPORT takes him to the heal location last used (its own cell outside the door, where FLY lands, not the whiteout's cell inside)

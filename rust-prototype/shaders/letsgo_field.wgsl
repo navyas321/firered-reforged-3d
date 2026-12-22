@@ -641,6 +641,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let near = 1.0 - smoothstep(0.6 * radius, radius, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * most;
+        // lost-cave-ladder (cutaway::ladder_in_the_way): on a ladder's cell (f.z), the cell's part between him and the camera gives way, so the
+        // ladder is never drawn over his legs.
+        let from_him = in.world_position.xz - head.xz;
+        if (fade_data.f.z > 0.5 && (lg.flags & F_FLAT) == 0u && all(abs(from_him) < vec2<f32>(0.6)) && in.world_position.y > head.y - 1.1 && dot(from_him, eye.xz - head.xz) > 0.0) {
+            amount = max(amount, fade_data.a.w * fade_data.f.x);
+        }
         // What stands between the camera and a person or an item near RED gives way as for him (cutaway::amount_all); never flat ground or paving.
         for (var i = 0u; i < 4u; i++) {
             let other = fade_data.others[i];

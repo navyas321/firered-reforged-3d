@@ -22,6 +22,7 @@ mod slot_screen;
 mod slot_smoke;
 mod choice_smoke;
 mod bill_smoke;
+mod reel;
 mod pc_smoke;
 mod teleporter_screen;
 mod ferry_screen;
@@ -519,7 +520,12 @@ fn main() {
     smoke_report::clear(&base, &args);
     let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
-    let world = match World::load(&path) {
+    // A shot run plays no story, yet its pictures show the people a new game's story shows (Data::new_game_people).
+    let people = args.iter().any(|a| a == "--shots").then(|| {
+        use firered_native_prototype::{actors, core, field};
+        actors::Data::source().new_game_people(&core::Data::source(), &field::Data::source()).expect("a new game's people")
+    });
+    let world = match World::load_keeping(&path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("World data error: {e}");
@@ -663,9 +669,18 @@ fn main() {
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
     // `--promo <folder>`, the bill smoke's take (bill_smoke::promo_dir): asked for wrongly, the run stops here, named.
-    let promo = match bill_smoke::promo_dir(&args) {
-        Ok(dir) => dir,
+    // `--reel <shot>` (reel.rs) films with the same folder, size and step; asked for wrongly, the run stops here too.
+    let reel_film = match reel::film(&args) {
+        Ok(film) => film,
         Err(e) => {
+            eprintln!("--reel: {e}");
+            firered_native_prototype::log_out::exit(1)
+        }
+    };
+    let promo = match (&reel_film, bill_smoke::promo_dir(&args)) {
+        (Some(film), _) => Some(film.dir.clone()),
+        (None, Ok(dir)) => dir,
+        (None, Err(e)) => {
             eprintln!("--promo: {e}");
             firered_native_prototype::log_out::exit(1)
         }
@@ -883,7 +898,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && reel_film.is_none() && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -955,9 +970,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || slot_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
+    if shop_smoke || choice_smoke || slot_smoke || own_smoke || bill_smoke || reel_film.is_some() || exhibit_smoke || pc_smoke || ride_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if slot_smoke { "slot-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if reel_film.is_some() { "reel-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if slot_smoke { "slot-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -967,6 +982,12 @@ fn main() {
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
+        // The reel's shot: the HUD hidden, the third-person camera, the scenery, its roamers (reel::set_prefs).
+        if let Some(film) = &reel_film {
+            reel::set_prefs(&mut prefs, film.shot);
+        }
+        // BILL's take (--bill-smoke --promo) is filmed with the HUD hidden too.
+        reel::hide_hud_when_filming(&mut prefs, promo.is_some());
     }
     if args.iter().any(|a| a == "--long-run") {
         // The long run (long_run.rs): a player's settings, grid movement, battles from the grass, the START menu; its own config file.
@@ -1553,7 +1574,7 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
-        .insert_resource(daynight_scene::HourPin::from_args(&args))
+        .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
             (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies, letsgo_material::dim_models)
@@ -1634,6 +1655,17 @@ fn main() {
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json"), promo.clone()))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
+        .insert_resource(match reel::SoundCapture::from_args(&args, promo.as_ref()) {
+            Ok(capture) => capture,
+            Err(e) => {
+                eprintln!("{e}");
+                firered_native_prototype::log_out::exit(1)
+            }
+        })
+        .insert_resource(reel::ReelState::new(reel_film.as_ref(), base.join("reel-result.json")))
+        .add_systems(PreUpdate, reel::drive.after(gamepad::translate))
+        .add_systems(PreUpdate, reel::act.after(reel::drive))
+        .add_systems(PreUpdate, reel::card.after(reel::drive))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()

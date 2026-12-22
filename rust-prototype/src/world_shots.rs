@@ -306,12 +306,12 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
                 face: s["face"].as_f64().map(|v| v as f32),
                 card: s["card"].as_bool().unwrap_or(false),
-                pick: match s.get("pick").filter(|p| !p.is_null()) {
+                pick: match s.get("name_at").or_else(|| s.get("pick")).filter(|p| !p.is_null()) {
                     None => Vec::new(),
                     Some(p) => p
                         .as_array()
                         .and_then(|a| a.iter().map(|px| Some([px[0].as_f64()? as f32, px[1].as_f64()? as f32])).collect::<Option<Vec<_>>>())
-                        .ok_or(format!("shot pick is not a list of [x, y] pixels: {s}"))?,
+                        .ok_or(format!("shot name_at (pick) is not a list of [x, y] pixels: {s}"))?,
                 },
             })
         })
@@ -1272,6 +1272,8 @@ mod tests {
         assert_eq!(one(r#", "pick": [[800, 450], [12.5, 30]]"#).unwrap()[0].pick, vec![[800., 450.], [12.5, 30.]]);
         assert!(one(r#", "pick": [[800]]"#).unwrap_err().contains("pick"));
         assert!(one(r#", "pick": 5"#).unwrap_err().contains("pick"));
+        assert_eq!(one(r#", "name_at": [[10, 20]]"#).unwrap()[0].pick, vec![[10., 20.]]);
+        assert!(one(r#", "name_at": [1]"#).unwrap_err().contains("name_at"));
     }
 
     #[test]

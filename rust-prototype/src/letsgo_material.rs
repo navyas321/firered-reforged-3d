@@ -1193,7 +1193,7 @@ pub(super) fn swap(
 /// extras.lg, so `swap` never sees them and the camera-line fade never reached them. A cave wall's flat top lay whole between the camera and RED
 /// (BUG cave-wall-top-hides-you: Altering Cave (5,3), Diglett's Cave (6,3) (6,4)). The floors (`sevii_floor*`) are never between them and stay plain.
 pub(super) fn is_made_rock(material: &str) -> bool {
-    matches!(material, "sevii_wall" | "sevii_wall2" | "sevii_top" | "sevii_ledge") || material.strip_prefix("sevii_cliff_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    matches!(material, "sevii_wall" | "sevii_wall2" | "sevii_top" | "sevii_ledge" | "sevii_lip") || material.strip_prefix("sevii_cliff_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The made rock takes a field material of kind 0 with the flag F_PLAIN and nothing else, over its own StandardMaterial unchanged (colour, roughness, normal, UV
@@ -1761,7 +1761,7 @@ pub(super) fn fade(
     for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
         *slot = Vec3::from_array(head_).extend(1.);
     }
-    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }
@@ -2271,7 +2271,7 @@ pub(super) fn sky(
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
-    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
+    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source) && !firered_native_prototype::rooms::under_sky(map);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
@@ -3819,7 +3819,7 @@ mod made_rock_tests {
     #[test]
     fn the_made_rock_is_taken_by_the_fade_and_the_floor_is_not() {
         use bevy::gltf::GltfMaterialName;
-        for rock in ["sevii_wall", "sevii_wall2", "sevii_top", "sevii_ledge", "sevii_cliff_0", "sevii_cliff_12"] {
+        for rock in ["sevii_wall", "sevii_wall2", "sevii_top", "sevii_ledge", "sevii_lip", "sevii_cliff_0", "sevii_cliff_12"] {
             assert!(super::is_made_rock(rock), "{rock}");
         }
         for other in ["sevii_floor", "sevii_floor_sand", "sevii_cliff_", "sevii_cliffs", "rock01_com", "sevii_cliff_x", ""] {

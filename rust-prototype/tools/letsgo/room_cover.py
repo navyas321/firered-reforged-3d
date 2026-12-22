@@ -578,7 +578,50 @@ def bar_joins(path, top=0.9, near=0.15):
     return hit / (n * n) >= top
 
 
-def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None):
+def _end_caps(tris, axis, a, b):
+    """The faces that close closed solids cut at the planes `a` and `b` across `axis`: for each solid (triangles that share corners) that crosses a plane, the fan
+    of its cross-section's hull there, facing out of the slab."""
+    key = lambda v: tuple(round(c, 5) for c in v[:3])
+    head = {}
+
+    def find(k):
+        while head.setdefault(k, k) != k:
+            head[k] = head[head[k]]
+            k = head[k]
+        return k
+    for t in tris:
+        for v in t[1:]:
+            head[find(key(v))] = find(key(t[0]))
+    solids = {}
+    for t in tris:
+        solids.setdefault(find(key(t[0])), []).append(t)
+    other = 2 if axis == 0 else 0
+    out = []
+    for solid in solids.values():
+        lo, hi = min(v[axis] for t in solid for v in t), max(v[axis] for t in solid for v in t)
+        for at, side in ((a, -1.0), (b, 1.0)):
+            if not lo + 1e-6 < at < hi - 1e-6:
+                continue
+            pts = {}
+            for t in solid:
+                for v in _clip_poly(_clip_poly(list(t), axis, at, True), axis, at, False):
+                    pts.setdefault((round(v[other], 5), round(v[1], 5)), v)
+            turn = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+            hull = []
+            for run in (sorted(pts), sorted(pts, reverse=True)):      # the lower and the upper chain
+                chain = []
+                for p in run:
+                    while len(chain) > 1 and turn(chain[-2], chain[-1], p) <= 0:
+                        chain.pop()
+                    chain.append(p)
+                hull += chain[:-1]
+            normal = tuple(side if k == axis else 0.0 for k in range(3))
+            face = [pts[p][:3] + normal + pts[p][6:] for p in hull]
+            out += [(face[0], face[i], face[i + 1]) for i in range(1, len(face) - 1)]
+    return out
+
+
+def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None, cap=False):
     """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
     horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred
     on the floor plan (x and z) and standing on the floor, made facing south as the piece was. Written to `dst`. Returns the bar's size
@@ -586,7 +629,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     cannot be run is stretched whole by the game, as before.
     D-587 (the deck's handrail): `meshes` limits the meshes read to those indices, `scale` multiplies positions (the scene's units to cells),
     `box` = (x0, x1, z0, z1) cuts exactly that part (along x), and `floor_at` keeps heights above that value instead of lifting the bar
-    to the floor (the rail stands where it did over the deck)."""
+    to the floor (the rail stands where it did over the deck).
+    `cap` (a piece made by rule, closed solids): each solid's cut ends are closed (BUG-9d78f3c7: the bar of a made machine was a tube, open at the end of a run)."""
     with open(src, "rb") as f:
         data = f.read()
     n = struct.unpack("<I", data[12:16])[0]
@@ -644,6 +688,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
                 out.append((poly[0], poly[k], poly[k + 1]))
             for v in poly:
                 xs.append(v[0]); zs.append(v[2]); ys.append(v[1])
+        if cap:
+            out += _end_caps(tris, axis, mid - half, mid + half)
         cut.append((pr, names, comps, out))
     if not xs:
         return None
@@ -670,6 +716,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     along = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
     if cross > max_cross or max(ys) < 0.2 or (not box and min(cross, along) < 0.05):     # (a bar with no size is never laid; a box cut may be a flat rail)
         return None
+    if floor_at is None and not box and min(ys) > lo[1] + 0.1:
+        return None      # BUG-9d78f3c7: a top whose legs stand at the piece's ends is no bar: lifted to the floor it lay there as a flat strip; the piece is laid whole
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
     floor = min(ys) if floor_at is None else floor_at
     if box:
@@ -1126,6 +1174,41 @@ def scaled_piece(src, dst, scale):
 HEAP_STONE, HEAP_HIGH, HEAP_STEP = 0.72, (0.32, 0.78), 0.38
 
 
+STONE_GREYS = ((150, 144, 134), (164, 158, 148), (132, 126, 118), (176, 171, 162))      # broken stone, no grain far from the others
+
+
+def _write_stones(dst, tris, source_normals):
+    """BUG-05ef721b, first miss: the stones' faces in ONE stone picture, each face with its own normal. The rock's own normals are shared across its hard
+    edges (a face ran from white to near black, like crumpled paper) and its picture is a wall's; they only say which side of a face is outside."""
+    import gf2glb
+    import tempfile
+    import import_letsgo_rooms as rooms
+    pos, nrm, uv = [], [], []
+    for tri, was in zip(tris, source_normals):
+        (a, b, c) = tri = [tuple(v) for v in tri]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        length = math.sqrt(sum(x * x for x in n))
+        if length < 1e-12:
+            continue
+        n = [x / length for x in n]
+        if was and sum(n[i] * sum(m[i] for m in was) for i in range(3)) < 0:
+            tri, n = [tri[0], tri[2], tri[1]], [-x for x in n]
+        drop = max(range(3), key=lambda i: abs(n[i]))
+        pos += tri
+        nrm += [tuple(n)] * 3
+        uv += [tuple(q[i] for i in range(3) if i != drop) for q in tri]
+    g = gf2glb.GLB()
+    name = os.path.splitext(os.path.basename(dst))[0]
+    with tempfile.TemporaryDirectory() as folder:      # (the picture goes into the file; no loose one is left in the rooms' folder)
+        mat = g.material("rubble_stone", rooms.speckle_picture(folder, "rubble_stone", STONE_GREYS), False, True, (1.0, 1.0, 1.0, 1.0))
+    g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nrm, "VEC3"), TEXCOORD_0=g.acc(uv, "VEC2")),
+                                                          indices=g.acc(list(range(len(pos))), "SCALAR", comp=5125, target=34963), material=mat)]))
+    g.j["nodes"].append(dict(name=name, mesh=0))
+    g.j["scenes"][0]["nodes"] = [0]
+    g.save(dst)
+
+
 def heap_piece(src, dst, want):
     """mansion-rubble (BUG-05ef721b): the run `want` (width, depth) as a heap: copies of the piece `src` (the rubble's one tall slab) made into stones, each
     turned, tipped and as high as its place says (lower at the run's edge), laid over all of the run's cells and none past them. The same run gives the same
@@ -1180,7 +1263,7 @@ def heap_piece(src, dst, want):
                         v[o:o + 3] = [a / length for a in n]
                     tri.append(tuple(v))
                 made.append(tuple(tri))
-    _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
+    _write_stones(dst, [[v[:3] for v in t] for _, _, _, tris in out for t in tris], [[v[3:6] for v in t] if "NORMAL" in names else None for _, names, _, tris in out for t in tris])
     all_pts = [v for _, _, _, tris in out for t in tris for v in t]
     return [round(max(v[0] for v in all_pts) - min(v[0] for v in all_pts), 3), round(max(v[1] for v in all_pts), 3), round(max(v[2] for v in all_pts) - min(v[2] for v in all_pts), 3)]
 

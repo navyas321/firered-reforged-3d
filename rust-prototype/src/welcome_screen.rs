@@ -198,14 +198,8 @@ pub(super) fn controls(
             error!("welcome: {e}");
         }
     }
-    if welcome.take_warp() {
-        // PlaySE(SE_WARP_IN) at the 40th frame of the shrink.
-        sound.sounds.effect("SE_WARP_IN");
-    }
-    if welcome.take_cry() {
-        // PlayCry_Normal(INTRO_SPECIES = SPECIES_NIDORAN_F, 0).
-        sound.sounds.cry(NIDORAN_F_SPECIES, firered_native_prototype::sound::CryMode::Normal, 0);
-    }
+    let (warp, cry) = (welcome.take_warp(), welcome.take_cry());
+    welcome_sounds(warp, cry, &mut sound.sounds);
     if welcome.done() {
         if !welcome.guide_only {
             session.state.player_name = Some(welcome.player.clone());
@@ -213,6 +207,18 @@ pub(super) fn controls(
         }
         screen.welcome = None;
         screen.just_changed = true;
+    }
+}
+
+/// What the welcome asked for this frame: the shrink's sound and the cry of OAK's POKéMON.
+fn welcome_sounds(warp: bool, cry: bool, sounds: &mut firered_native_prototype::sound::Sounds) {
+    if warp {
+        // PlaySE(SE_WARP_IN) at the 40th frame of the shrink.
+        sounds.effect("SE_WARP_IN");
+    }
+    if cry {
+        // PlayCry_Normal(INTRO_SPECIES = SPECIES_NIDORAN_F, 0).
+        sounds.cry(NIDORAN_F_SPECIES, firered_native_prototype::sound::CryMode::Normal, 0);
     }
 }
 
@@ -447,6 +453,18 @@ fn name_entry(root: &mut ChildSpawnerCommands, kit: &Kit, title: &str, entry: &E
 mod tests {
     use super::*;
     use bevy::math::Vec2;
+
+    /// BUG-11adf03a: OAK's welcome plays the shrink's sound and NIDORAN F's cry when the welcome asks for them, and nothing else.
+    #[test]
+    fn the_welcome_plays_the_cry_and_the_shrinking_sound() {
+        use firered_native_prototype::sound::{song_number, CryMode, Request, Sounds};
+        let mut s = Sounds::new(None);
+        welcome_sounds(false, false, &mut s);
+        assert!(s.requests().is_empty());
+        welcome_sounds(false, true, &mut s);
+        welcome_sounds(true, false, &mut s);
+        assert_eq!(s.take_requests(), [Request::Cry { species: NIDORAN_F_SPECIES, mode: CryMode::Normal, pan: 0 }, Request::Effect(song_number("SE_WARP_IN").expect("FireRed has it"))]);
+    }
 
     /// The controls page holds A while a figure whose model is installed is not drawn yet (pictures late: the page
     /// waits), lets it through once all are drawn, and never waits for a figure with no model (no models: no wait).

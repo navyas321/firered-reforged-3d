@@ -579,39 +579,61 @@ def cave_mouths(buildings):
     return {(int(b['tile'][0]) + dx, int(b['tile'][1]) + dz) for b in buildings if b.get('kind') == 'cave' for dx in (-1, 0, 1) for dz in (0, 1)}
 
 
-def drop_gate_foot(path, door, foot, over=0.3):
+def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     """BUG-7641b5a8 (route10-mouth-torn): a cave's gate moved onto FireRed's door cell keeps its foot at the height of the ledge it was modelled on, so its posts
-    ended in the air over the lower ground of the way. The lowest vertices of each `cave_gate` node standing within three cells of `door` (x, z) are set down to
-    `foot` where they stand more than `over` above it; the top stays. Returns how many vertices moved."""
+    ended in the air over the lower ground of the way. In each `cave_gate` node standing within three cells of `door` (x, z) every connected piece is judged by its
+    own lowest point: where that is more than `over` above `foot`, the piece's lowest vertices are set down to it; the top stays. A piece whose lowest point is
+    over `head` above the floor is the lintel's cap or the roof and stays. Heights and places are read through the node's parents (the scene's root holds the
+    model in centimetres). Returns how many vertices moved."""
+    import low_over_walked      # it imports this module
     with open(path, 'rb') as f:
         raw = bytearray(f.read())
     n = struct.unpack_from('<I', raw, 12)[0]
     j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
     moved = 0
-    for node in j.get('nodes', []):
-        if 'cave_gate' not in (node.get('name') or '') or 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+    for i, m in list(low_over_walked._nodes(j)):
+        node = j['nodes'][i]
+        if 'cave_gate' not in (node.get('name') or '') or abs(m[1][0]) > 1e-9 or abs(m[1][2]) > 1e-9 or abs(m[1][1]) < 1e-9:
             continue
-        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
-        places = []
+        rows, parent = [], {}
+
+        def find(k):
+            while parent.setdefault(k, k) != k:
+                parent[k] = parent[parent[k]]
+                k = parent[k]
+            return k
+
         for prim in j['meshes'][node['mesh']]['primitives']:
             a = j['accessors'][prim['attributes']['POSITION']]
             v = j['bufferViews'][a['bufferView']]
             step = v.get('byteStride', 12)
             at = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
-            places += [(at + k * step, a) for k in range(a['count'])]
-        world = [(off, a, [struct.unpack_from('<3f', raw, off)[k] * s[k] + t[k] for k in range(3)]) for off, a in places]
-        if not world or not any(abs(p[0] - door[0]) <= 3 and abs(p[2] - door[1]) <= 3 for _, _, p in world):
+            keys = []
+            for k in range(a['count']):
+                q = struct.unpack_from('<3f', raw, at + k * step)
+                world = [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]
+                keys.append(tuple(round(c, 3) for c in world))
+                rows.append((at + k * step, a, world, keys[-1]))
+            idx = [r[0] for r in _accessor(j, bytes(raw), start, prim['indices'])] if 'indices' in prim else list(range(a['count']))
+            for t0 in range(0, len(idx) - 2, 3):
+                for k in idx[t0 + 1:t0 + 3]:
+                    parent[find(keys[k])] = find(keys[idx[t0]])
+        if not any(abs(p[0] - door[0]) <= 3 and abs(p[2] - door[1]) <= 3 for _, _, p, _ in rows):
             continue
-        low = min(p[1] for _, _, p in world)
-        if low - foot <= over:
-            continue
-        local = (foot - t[1]) / s[1]
-        for off, a, p in world:
-            if p[1] <= low + 0.05:
-                struct.pack_into('<f', raw, off + 4, local)
-                if 'min' in a:
-                    a['min'][1] = min(a['min'][1], local)
-                moved += 1
+        pieces = collections.defaultdict(list)
+        for row in rows:
+            pieces[find(row[3])].append(row)
+        local = (foot - m[1][3]) / m[1][1]
+        for piece in pieces.values():
+            low = min(p[1] for _, _, p, _ in piece)
+            if not over < low - foot <= head:
+                continue
+            for off, a, p, _ in piece:
+                if p[1] <= low + 0.05:
+                    struct.pack_into('<f', raw, off + 4, local)
+                    if 'min' in a:
+                        a['min'][1] = min(a['min'][1], local)
+                    moved += 1
     if moved:
         text = json.dumps(j, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)
@@ -744,10 +766,11 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         elif scenery_kinds.is_grass(short):
             surface.setdefault(cell, None)
     needs = {}
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: water under a roof: no deck
     for z in range(h):
         for x in range(w):
             laid = (not cave and (x, z) in met and fm['tiles'][z][x] != 'W')
-            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
+            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep or (x, z) in roofed:
                 continue
             n = 0
             have = set()
@@ -1040,3 +1063,53 @@ def one_water(has_sea, ponds, sea_levels):
     under = (min(sea_levels) - 0.12) if sea_levels else None
     beds = [dict(p, level=min(p['level'], under) if under is not None else p['level']) for p in ponds]
     return [], beds
+
+
+DECK_PAST = 0.51      # tiles: how far past the deck's cells a jetty's plank still belongs to it
+
+
+def planks_onto_deck(path, dry):
+    """BUG-85f4b3db (the jetty's planks, seen again in 1.3.2): the town's jetty stands half a cell off FireRed's cells, so the face at its end hung past
+    the dock's deck over the water, a lone brown plank. A vertex of a bridge material (bridge_stays_whole) over water, within DECK_PAST of a `dry` cell,
+    goes onto that cell's edge; the piece stays whole. Returns the number of vertices moved."""
+    import low_over_walked
+    import wet_rules
+    j, b, start = _read(path)
+    b = bytearray(b)
+    moved = 0
+
+    def onto(x, z):
+        near = None
+        for cx, cz in dry:
+            nx, nz = min(max(x, cx - 0.5), cx + 0.5), min(max(z, cz - 0.5), cz + 0.5)
+            d = max(abs(nx - x), abs(nz - z))
+            if near is None or d < near[0]:
+                near = (d, nx, nz)
+        return near if near and 1e-6 < near[0] <= DECK_PAST else None
+    for i, m in list(low_over_walked._nodes(j)):
+        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
+            mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+            if not bridge_stays_whole(mat.split('|')[0]):
+                continue
+            ai = p['attributes']['POSITION']
+            rows = [tuple(r) for r in _accessor(j, bytes(b), start, ai)]
+            n = 0
+            for k, v in enumerate(rows):
+                x, y, z = (m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
+                got = onto(x, z)
+                if got:
+                    step = low_over_walked._local(m, (got[1] - x, got[2] - z))
+                    rows[k] = tuple(v[r] + step[r] for r in range(3))
+                    n += 1
+            if n:
+                p['attributes']['POSITION'] = wet_rules._append(j, b, start, rows, ai)
+                moved += n
+    if moved:
+        b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+        j['buffers'][0]['byteLength'] = len(b) - start
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return moved

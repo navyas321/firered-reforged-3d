@@ -1,0 +1,12 @@
+{
+  "id": "no-grass-card-over-the-games-ground",
+  "areas": [
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west"
+  ],
+  "changes": "Safari Zone: the flat grass cards left where the model has no ground are taken away",
+  "gains": "at the exits RED stands on the ground, not knee-deep in a dark green sheet",
+  "at": "1.3.3"
+}

@@ -79,6 +79,14 @@ pub fn amount_all(eye: [f32; 3], head: [f32; 3], others: &[[f32; 3]], p: [f32; 3
     others.iter().fold(amount(eye, head, p, strength, building, leaves), |most, o| most.max(amount(eye, *o, p, strength, building, false)))
 }
 
+/// lost-cave-ladder (BUG-77727ac2): while RED stands on a ladder's cell, the part of the cell between him and the camera, above the floor,
+/// gives way: seen from the side the ladder stands on, its rails were drawn over his legs (FireRed draws him over the ladder). Asked by the
+/// shader only on such a cell (`FadeParams::f.z`), never of flat ground.
+pub fn ladder_in_the_way(eye: [f32; 3], head: [f32; 3], p: [f32; 3]) -> bool {
+    let (dx, dz) = (p[0] - head[0], p[2] - head[2]);
+    dx.abs() < 0.6 && dz.abs() < 0.6 && p[1] > head[1] - 1.1 && dx * (eye[0] - head[0]) + dz * (eye[2] - head[2]) > 0.
+}
+
 /// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
 /// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building; `leaves`: it is a tree, hedge or plant (the importer's `foliage` mark, D-862).
 pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
@@ -120,7 +128,43 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn on_a_ladders_cell_what_stands_between_him_and_the_camera_gives_way() {
+        // RED on (5, 5), head 1.15 over the floor; the camera north of him looking south; the ladder's rails on the north half of his cell.
+        let (eye, head) = ([5., 3.0, 0.8], [5., 1.15, 5.]);
+        for rail in [[4.6, 0.2, 4.75], [5.4, 1.0, 4.5], [5., 0.6, 4.95]] {
+            assert!(super::ladder_in_the_way(eye, head, rail), "{rail:?}");
+        }
+        // Behind him, in the shaft under the floor, and on the next cell: untouched.
+        for other in [[5., 0.6, 5.3], [5., -0.3, 4.75], [6., 0.6, 4.75], [5., 0.6, 4.2]] {
+            assert!(!super::ladder_in_the_way(eye, head, other), "{other:?}");
+        }
+        // The camera south of him: the same rails stand behind him.
+        assert!(!super::ladder_in_the_way([5., 3.0, 9.2], head, [5., 0.6, 4.75]));
+    }
+
     use super::*;
+
+    /// BUG-f9134e5a: a cave gate stands whole (the importer cuts nothing of it); what of it lies between the camera and RED on the way out's cell gives way, and
+    /// only then. A made gate in the cave: lintel, roof and back over and behind him as the camera south of him sees it, two jambs a cell to each side.
+    #[test]
+    fn a_whole_cave_gate_gives_way_only_between_the_camera_and_red() {
+        let red = |z: f32| ([10., 1.15, z], [10., 3.45, z + 3.9]);      // head on the cell, the eye behind and above him
+        let on_line = |eye: [f32; 3], head: [f32; 3], t: f32| [0, 1, 2].map(|i| eye[i] + (head[i] - eye[i]) * t);
+        let (head, eye) = red(10.);
+        // a cave: the gate's pieces thin as rock does (`house_strip` is false under no sky)
+        assert!(!house_strip(true, 1.));
+        for t in [0.45, 0.6, 0.75] {
+            let p = on_line(eye, head, t);
+            assert!(amount(eye, head, p, 1., false, false) > 0.8, "the lintel and roof on the line to his head give way: {p:?}");
+        }
+        for jamb in [[8.2, 1.2, 10.4], [11.8, 1.2, 10.4]] {
+            assert_eq!(amount(eye, head, jamb, 1., false, false), 0., "a jamb beside him stands");
+        }
+        // he has walked on into the room: the same lintel stands whole
+        let (away, far) = red(5.);
+        assert_eq!(amount(far, away, on_line(eye, head, 0.6), 1., false, false), 0.);
+    }
 
     // RED's head at the origin of the street, the camera behind and above him (south, looking north).
     const HEAD: [f32; 3] = [10., 1.15, 10.];

@@ -182,7 +182,14 @@ pub(super) fn advance(time: Res<Time>, p: Res<Preferences>, mut sound: ResMut<So
 
 /// Makes the sound device follow the window: open (behind the gate) while it is shown and in front, closed
 /// otherwise. What cannot be heard is not mixed.
-pub(super) fn output(window: Single<&Window, With<PrimaryWindow>>, mut sound: ResMut<SoundPlayer>) {
+pub(super) fn output(window: Single<&Window, With<PrimaryWindow>>, mut sound: ResMut<SoundPlayer>, mut capture: Option<ResMut<super::reel::SoundCapture>>) {
+    // A take with `--sound` (reel.rs): the mixer is rendered by the take's own fixed step into a file, never to a device.
+    if let Some(capture) = capture.as_deref_mut().filter(|c| c.active() && sound.silent) {
+        let mut block = vec![0i16; capture.block() * 2];
+        sound.sounds.render(&mut block);
+        capture.keep(&block);
+        return;
+    }
     follow(&mut sound, window.visible, window.focused);
 }
 

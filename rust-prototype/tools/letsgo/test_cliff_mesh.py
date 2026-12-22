@@ -480,3 +480,19 @@ def test_a_wall_side_at_the_maps_sea_edge_goes_down_to_the_bed_too():
     assert _lowest_y(base, south) >= -1e-6
     assert _lowest_y(edge, south) <= -0.8 and _lowest_y(edge, south) > -0.8 - 2 * grid['bh']
     assert _lowest_y(edge, lambda x, z: z < 4.0) == _lowest_y(base, lambda x, z: z < 4.0)
+
+
+def test_the_lids_edge_runs_straight_along_a_side_and_does_not_wander_by_the_post():
+    """BUG-48d7ae15 (Navel Rock): the grass at the top of the walls ended in jagged points: every grid corner's post took its own offset for the lid row."""
+    posts = [dict(plain=False, key=(k, 3), kind=kind, narrow=False) for k in range(12) for kind in ('straight', 'outer', 'inner')]
+    assert {cliff_mesh._row_offset(p, 0, 2, 'lid') for p in posts} == {cliff_mesh.LID_IN}
+    assert {cliff_mesh._row_offset(p, 0, 2, 'lip') for p in posts} == {cliff_mesh.LID_IN - cliff_mesh.LIP}
+
+
+def test_a_gateways_jambs_stand_plain_and_no_other_side():
+    """BUG-48d7ae15: the passage through Navel Rock's one-thick wall: the two faces that look at each other over it are flat; a thick rock's and a wide way's are not."""
+    rows = ['.......', '.......', 'XX...XX', '.......', 'XXX.XXX', 'XXX.XXX', 'X.....X', '.......']
+    wall = lambda x, z: rows[z][x] == 'X'
+    got = cliff_mesh.gateway_jambs(7, 8, wall)
+    assert got == {(1, 2, (1, 0)), (5, 2, (-1, 0))}, got
+    assert cliff_mesh.gateway_jambs(7, 8, lambda x, z: x in (0, 6) and z == 1) == set(), 'five cells wide is no gateway'

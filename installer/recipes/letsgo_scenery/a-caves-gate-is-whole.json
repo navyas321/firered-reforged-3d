@@ -1,0 +1,16 @@
+{
+  "id": "a-caves-gate-is-whole",
+  "areas": [
+    "cerulean_cave_1f",
+    "digletts_cave_north_entrance",
+    "digletts_cave_south_entrance",
+    "mt_moon_1f",
+    "rock_tunnel_1f",
+    "seafoam_islands_1f",
+    "victory_road_1f",
+    "victory_road_2f"
+  ],
+  "changes": "The gate at a cave's way out stands whole, with its lintel and roof; what stands between the camera and you gives way while you are under it.",
+  "gains": "no more loose posts at cave exits",
+  "at": "1.3.3"
+}

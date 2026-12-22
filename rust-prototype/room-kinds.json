@@ -3032,10 +3032,12 @@
    "ids": [
     "2b8",
     "2b9",
-    "2ba"
+    "2ba",
+    "397",
+    "398"
    ],
-   "kind": "shutter",
-   "note": "0.18.0: white slatted panels: blinds or shutters"
+   "kind": "office desk",
+   "note": "silph-desks-blocks (BUG-0d2e0eb3): the striped white tops of the work tables, the clipboards on them; named blinds and a wall notice before"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3264,15 +3266,6 @@
    ],
    "kind": "warp pad",
    "note": "teleport pad on the floor"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "397",
-    "398"
-   ],
-   "kind": "notice",
-   "note": "clipboard or paper on the wall"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3688,8 +3681,8 @@
     "2f0",
     "2f8"
    ],
-   "kind": "monitor",
-   "note": "small terminal with lights (Trainer Tower monitor)"
+   "kind": "computer",
+   "note": "small terminal with lights standing on the floor (Trainer Tower records terminal)"
   },
   {
    "tileset": "secondary/trainer_tower",

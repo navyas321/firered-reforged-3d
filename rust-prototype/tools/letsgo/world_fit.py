@@ -752,6 +752,9 @@ HEAD = 1.5
 CLEARANCE_MARGIN = 0.5
 CLEARANCE = HEAD + CLEARANCE_MARGIN
 OVERHEAD = CLEARANCE
+# over-walked-clearance (BUG-2601b098, BUG-f7011e49): outdoors too a thing is over a walked cell up to the one clearance (RED is 1.65, HEAD 1.5 let her
+# cap stand in a canopy that counted as nothing). Every "does it stand on a cell one walks on" reads this top: the samplers below and area_rules.
+WALK_TOP = CLEARANCE
 _lattice = {}
 
 
@@ -788,7 +791,7 @@ def _edge_steps(tri, step):
     return int(max(1, min(48, math.ceil(t))))
 
 
-def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
+def low_samples(tri, g, head=WALK_TOP, step=0.1, high=HIGH):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
     wall's foot, a trunk or a rock counts and the part of a crown above head height does not. (The same points and the same arithmetic per
@@ -816,7 +819,7 @@ def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
     return set(zip(sx.tolist(), sz.tolist()))
 
 
-def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
+def low_samples_many(tris, gs, head=WALK_TOP, step=0.1, chunk=256):
     """`low_samples` of many triangles at once: (sx, sz), two int arrays, the sample points of every triangle given (`tris`: (T, 3, 3) float array of
     (x, y, z) corners, `gs`: (T,) the ground heights), each triangle's points in turn, a point that two triangles share twice. The caller has dropped the
     triangles `low_samples` would pass over (not wholly above HIGH, or wholly at `head` or above). The same points: the lattice of the same size per triangle
@@ -858,7 +861,7 @@ def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
     return np.concatenate(xs), np.concatenate(zs)
 
 
-def low_samples_split(tris, gs, head=HEAD, step=0.1, chunk=256):
+def low_samples_split(tris, gs, head=WALK_TOP, step=0.1, chunk=256):
     """`low_samples_many`'s points, kept apart by triangle: [(sx, sz)] one pair of int arrays per triangle given, in the order `low_samples` meets its points (the lattice's order), so
     `set(zip(sx.tolist(), sz.tolist()))` is the very set `low_samples` returns for it, made by the same inserts. The caller has dropped the triangles `low_samples` would pass
     over, as for `low_samples_many` (same arithmetic per point; test_low_samples_split)."""
@@ -1344,6 +1347,19 @@ def body_boxes(mats_by_scene):
     manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
     material, triangle)])]."""
     return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
+
+
+MOUTH_REACH = 0.25      # BUG-39d0632d: a way-in's drawn gate that reaches this far into a cell, both ways, stands on it
+
+
+def mouth_door_cells(fm, mats_by_scene):
+    """BUG-39d0632d: the cells of a warp's own row that the gate drawn at a way in (a scene with `mouth`) stands on. The gate draws its own walls there, so no
+    stone is planted under it: a stone there stood out of the gate, in front of the door. {(x, z)}. The rock FireRed draws round the door in other rows stays
+    (CM-1)."""
+    boxes = building_boxes([t for s, ts in mats_by_scene if s.get('mouth') for t in ts])
+    rows = {w['at'][1] for w in fm.get('warps', [])}
+    return {(x, z) for z in rows for x in range(len(fm['tiles'][0])) for x0, x1, z0, z1, _top in boxes
+            if min(x1, x + 0.5) - max(x0, x - 0.5) > MOUTH_REACH and min(z1, z + 0.5) - max(z0, z - 0.5) > MOUTH_REACH}
 
 
 def tri_sample_lows(tri):

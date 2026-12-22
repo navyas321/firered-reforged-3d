@@ -5027,6 +5027,10 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 if b.modern_details && weather & (WEATHER_HAIL | WEATHER_SNOW) != 0 && data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("blizzard") {
                     mv.accuracy = 0;
                 }
+                // The promo reel's take names the lead's moves: they land (battle::reel_lead_lands; false in every game a player plays).
+                if battle::reel_lead_lands(actor) {
+                    mv.accuracy = 0;
+                }
                 // GRAVITY's onModifyAccuracy (moves.ts 7813-7815) joins the one ModifyAccuracy chain in accuracy_roll_for (a sure hit stays one).
                 if !battle::accuracy_roll_for(&mv, actor, 3, &b.mons[actor], &target, &mut b.rng, weather, powder.as_ref(), b.modern_abilities, hustle, b.gravity_turns != 0) {
                     r.out.result |= MISSED;
