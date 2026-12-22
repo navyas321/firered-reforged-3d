@@ -5610,7 +5610,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         apron = {tuple(c_) for c_ in e_m['cells']}
         apron |= {(c_[0] + ox_m, c_[1] + oz_m) for c_ in e_m['cells']}
         apron = {c_ for c_ in apron if 0 <= c_[0] < w and 0 <= c_[1] < h}
-        changed_by_buildings |= area_rules.meet_ground(grid, res, w, h, parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], sorted(apron), kx_m, kz_m)
+        front_m = apron - {tuple(c_) for c_ in e_m['cells']}
+        beside_m = sorted({(x_ + dx_, z_ + dz_) for x_, z_ in front_m for dx_, dz_ in ((ox_m, oz_m), (oz_m, ox_m), (-oz_m, -ox_m))
+                           if 0 <= x_ + dx_ < w and 0 <= z_ + dz_ < h and (x_ + dx_, z_ + dz_) not in apron and area_rules.walkable(fm, x_ + dx_, z_ + dz_)})
+        changed_by_buildings |= area_rules.meet_ground(grid, res, w, h, parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], sorted(apron), kx_m, kz_m, sorted(front_m), beside_m)
     if changed_by_buildings:
         H_g, W_g = h * res, w * res
         near_b = [[False] * W_g for _ in range(H_g)]

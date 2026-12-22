@@ -1628,14 +1628,19 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
     return out
 
 
-def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0):
+DOOR_STEP = 0.3     # a step RED takes (wet_rules.STEP_LIMIT)
+
+
+def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0, front=(), beside=()):
     """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
     part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
     apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); nowhere else is the ground set down.
     The ground also meets a building from below (BUG route7-hut-floor, the Underground Path hut standing over an open pit): a building is lifted at
     most SILL_LIFT_MAX above the ground at its door (`sill_dy`), so ground that lies lower than the part above it by no more than that (the pit
     the lift left under the foundation and on the apron) is raised to the part's lowest vertex; ground lower by more (a hall over a drop, a
-    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed."""
+    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed.
+    BUG-028f73a1 (Cerulean's wedge at the door): the cells in front of the door (`front`) are raised no higher than the walked cells beside them (`beside`) stand, but never
+    further under the floor than a step RED takes: raised whole, a cell in front stood half a tile over its own street, with no ground of the model's under it."""
     floor = building_floor(parts, k, dy)
     target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
     under = dict(target)        # the samples the ground may be raised to meet (below): the foundation's, and the apron's at the floor
@@ -1657,6 +1662,14 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
         if grid[j][i] > y:
             grid[j][i] = y
             changed.add((i, j))
+    levels = [sum(grid[j][i] for j in range(cz * res, (cz + 1) * res) for i in range(cx * res, (cx + 1) * res)) / (res * res) for cx, cz in beside]
+    if levels:
+        most = max(max(levels), floor - DOOR_STEP)
+        for cx, cz in front:
+            for j in range(cz * res, (cz + 1) * res):
+                for i in range(cx * res, (cx + 1) * res):
+                    if (i, j) in under:
+                        under[(i, j)] = min(under[(i, j)], most)
     for (i, j), y in under.items():
         if 0 < y - grid[j][i] <= SILL_LIFT_MAX + 1e-9:
             grid[j][i] = y
