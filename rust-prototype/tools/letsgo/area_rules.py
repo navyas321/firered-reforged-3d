@@ -1677,6 +1677,30 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
     return changed
 
 
+def own_cells(fm, xs, zs):
+    """A building's own cells: FireRed's blocked cells (no water) within a cell of the rectangle its vertices (`xs`, `zs`, in tiles) stand on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return [(x, z) for z in range(max(0, int(min(zs) + 0.5) - 1), min(h, int(max(zs) + 0.5) + 2))
+            for x in range(max(0, int(min(xs) + 0.5) - 1), min(w, int(max(xs) + 0.5) + 2))
+            if not walkable(fm, x, z) and fm['tiles'][z][x] != 'W']
+
+
+def lay_own_ground(mark, grid, res, cells, floor):
+    """BUG-290053d1 (Route 7's Underground Path hut over an open pit): in a building's own cell that holds a pit deeper than a building is lifted, every sample under the
+    floor is given the floor and joins `mark` (the holes the game draws its own ground over; the model's ground is cut along it). Changes both; returns those samples."""
+    laid = set()
+    for cx, cz in cells:
+        at = [(i, j) for j in range(cz * res, (cz + 1) * res) for i in range(cx * res, (cx + 1) * res) if j < len(grid) and i < len(grid[j])]
+        if not at or min(grid[j][i] for i, j in at) >= floor - SILL_LIFT_MAX:
+            continue
+        for i, j in at:
+            if grid[j][i] < floor - 0.1:
+                grid[j][i] = floor
+                mark[j][i] = True
+                laid.add((i, j))
+    return laid
+
+
 def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
     """R3: [(node name, depth)] for the parts of a placed building that have a vertex below the final ground under it (depth: the
     deepest, cells), the worst first: below means lower than `ground` there at all (`ground` is terrain.sample_lerp: where the samples round a point
