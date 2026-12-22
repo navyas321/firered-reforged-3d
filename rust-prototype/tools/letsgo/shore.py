@@ -182,3 +182,46 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         mat = max(sorted(set(lands)), key=lands.count) if lands else None
         runs.append(dict(source='made', edges=group, material=material_of(group[0]['class'], mat, cells, files, held, max(levels[c] for c in cells), island)))
     return dict(edges=edges, runs=runs, beds=beds)
+
+
+def _bed_fit(name):
+    """Whether a bed may wear the material: no cliff laid flat, no lawn, no path floor."""
+    own, picture = name.split('|')[0], name.split('|')[-1]
+    return not (own.startswith(('cliff', 'sevii_cliff')) or picture.startswith(('grass', 'cliff')) or 'floor_path' in own) and wet_rules.bed_wears(own)
+
+
+def bed_material(got, files, held, level, cells, island):
+    """The picture of one water body's bed (rule f): the floor Let's Go draws under the water, else its shore's own where that is no cliff and no lawn, else sand."""
+    floor = wet_rules.bank_material(files, level, bed=True, island=island)
+    if floor and _bed_fit(floor[1]):
+        return floor
+    for run in got['runs']:
+        if run['material'] and _bed_fit(run['material'][1]) and any(e['water'] in cells for e in run['edges']):
+            return run['material']
+    for name in wet_rules.bed_picture_first(sorted(n for n in held if 'sand' in n.split('|')[0])):
+        return held[name], name
+    return floor
+
+
+def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=False, cuts=None):
+    """Writes the plan: one face an edge of the made runs into `bank_path`, the beds of `got['beds']` into `bed_path`. `rates`: wet_rules.plan's. Returns
+    {'bank': the manifest info or None, 'bed': ...}."""
+    groups = []
+    for run in got['runs']:
+        if not run['material']:
+            continue
+        src, name = run['material']
+        rate = wet_rules.side_rate(src, name) or (1 / wet_rules.SIDE_UV, 1 / wet_rules.SIDE_UV)     # no side picture: the same rate up as along
+        faces = [(e['a'], e['b'], e['tops'][0], e['tops'][1], e['bottom'], e['d']) for e in run['edges']]
+        groups.append((faces, src, name, rate))
+    out = dict(bank=wet_rules.write_banks(bank_path, groups) if groups else None, bed=None)
+    held = _materials(files)
+    rates, quads = dict(rates), []
+    for body in _bodies(set(got['beds'])):
+        pick = bed_material(got, files, held, max(got['beds'][c] for c in body) + wet_rules.SHORE_DOWN, body, island)
+        if pick:
+            rates[pick[1]] = ((1.0, 0.0, 0.0, 1.0), pick[0])
+            quads += [(c, pick[1]) for c in sorted(body) if 0 <= c[0] < width and 0 <= c[1] < height]
+    if quads:
+        out['bed'] = harbour_rules.write_walk(bed_path, quads, rates, files, heights['grid'], heights['res'], flat=got['beds'], cuts=cuts)
+    return out

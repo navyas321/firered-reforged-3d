@@ -103,3 +103,23 @@ def test_a_decked_edge_has_no_face_and_keeps_its_bed():
                    decked=lambda x, z: z < 0.5)
     assert {e['source'] for e in got['edges'] if e['d'] == (0, -1)} == {'none'}
     assert (1, 1) in got['beds']
+
+
+def test_lay_writes_one_face_an_edge_on_the_bed_with_a_picture_that_rises_and_a_bed_that_is_no_cliff():
+    import world_fit
+    rows = POND
+    files = scene('g', walls=[('cliff01_com', 9.0, 9.0, 12.0, 9.0, -1.0, 0.0)], tops=[('soil05_com', (0, 0))])
+    got = run_plan(rows, files, land_of(rows, 'soil05_com'))
+    out = tempfile.mkdtemp()
+    bank, bed = os.path.join(out, 'bank.glb'), os.path.join(out, 'bed.glb')
+    infos = shore.lay(got, files, heights_of(rows), bank, bed, {}, len(rows[0]), len(rows))
+    assert infos['bank'] and infos['bed']
+    faces = hr.triangles_uv(bank)
+    assert len(faces) == 2 * len(got['edges'])
+    assert {round(min(v[1] for v in t), 3) for _, t, _ in faces} == {LEVEL - 0.3}
+    for _, tri, uv in faces:
+        (y0, v0), (y1, v1) = min((p[1], q[1]) for p, q in zip(tri, uv)), max((p[1], q[1]) for p, q in zip(tri, uv))
+        assert abs(v1 - v0) >= 0.2 * (y1 - y0) - 1e-6, 'the picture rises with height'
+    under = [(m, t) for _, m, t in world_fit.glb_triangles(bed, materials=True)]
+    assert under and {round(v[1], 3) for _, t in under for v in t} == {LEVEL - 0.3}
+    assert not any((m or '').startswith('cliff') for m, _ in under)
