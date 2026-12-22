@@ -259,6 +259,11 @@ def dress(entry, fr, plan, src, dest, stem, log=print):
             fitted.append(dict(want=want, path=ref(file), size=size, at=[cells[0][1], cells[0][0]]))
         for part in tints.values():
             os.remove(part)
+        old = entry.get('pieces', {}).get(RAIL_KIND)
+        if old:      # the importer's stand-in bar, replaced
+            for one in [old] + old.get('fitted', []):
+                if one.get('path') and os.path.exists(at(os.path.basename(one['path']))) and '_quay_rail_' not in one['path']:
+                    os.remove(at(os.path.basename(one['path'])))
         entry.setdefault('pieces', {})[RAIL_KIND] = dict(path=fitted[0]['path'], size=fitted[0]['size'], want=fitted[0]['want'], source='made:quay_rail', fitted=fitted)
 
     # the sea, its bed and the quay's face
@@ -323,3 +328,88 @@ def tint_glb(src, dst, tone, pictures):
                     mean = ImageStat.Stat(pic.convert('RGB')).mean
         pbr['baseColorFactor'] = [round(min(1.0, linear(t) / max(linear(a), 1e-4)), 4) for t, a in zip(tone, mean)] + [pbr.get('baseColorFactor', [1, 1, 1, 1])[3]]
     _write(dst, j, binary)
+
+
+def sources(rooms, romfs, work, pier='area09/t006r0301_00'):
+    """Let's Go's pieces a quay room is made of, converted once into `work`/quay: the harbour pier's kerb tiles, block and sea rocks, the harbour sea, the gate's plain
+    wall picture, one cell of the S.S. Anne deck's handrail with its post, and the ship. `rooms`: the rooms importer (its model reader and piece writer)."""
+    from PIL import Image
+
+    import bntx
+    import gf2glb
+    import gfbmdl
+    import gfpak
+    import room_cover
+    d = os.path.join(work, 'quay')
+    os.makedirs(d, exist_ok=True)
+
+    def pack(folder, name):
+        entries = [b for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', folder, name + '.gfpak'))]
+        texdir = os.path.join(d, 'tex_' + folder)      # a model's pictures are its area's: the area pack's, as the field import reads them
+        if not os.path.isdir(texdir):
+            bntx.export_once([b for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', folder + '.gfpak'))] + entries, texdir)
+        return next(b for b in entries if b[:4] == b'\x20\x00\x00\x00' and gfbmdl.load(b)['groups']), texdir
+
+    def across(tris):
+        pts = [t[2][0][v] for t in tris for v in t[1]]
+        return max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in (0, 2))
+
+    folder, name = pier.split('/')
+    data, texdir = pack(folder, name)
+    out = dict(rail_pictures=None)
+    model = rooms.Model(romfs, pier, data=data)
+    out['rocks'] = []
+    for k in range(1, 5):
+        bone = next((i for i, b in enumerate(model.m['bones']) if b['name'].endswith('sea_rock0%d_group' % k)), None)
+        # one lump of the group (the group holds many rocks along the whole pier): the middle one by size
+        lumps = sorted((model.triangles([o]) for o in (model.split(bone) or [bone])), key=len) if bone is not None else []
+        lumps = [t for t in lumps if across(t) <= 6 * rooms.UNIT]      # (a group that does not part is a whole line of rocks: none of it is one lump)
+        tris = lumps[len(lumps) // 2] if lumps else []
+        if tris:
+            pts = [t[2][0][v] for t in tris for v in t[1]]
+            middle = [(min(p[i] for p in pts) + max(p[i] for p in pts)) / 2 for i in (0, 2)]
+            path = os.path.join(d, 'rock%d.glb' % k)
+            rooms.write_piece(model, texdir, tris, path, (middle[0], min(p[1] for p in pts), middle[1]))
+            out['rocks'].append(path)
+    with Image.open(os.path.join(texdir, 'tile03_01_area09.png')) as sheet:
+        rows = os.path.join(d, 'white_tiles.png')
+        sheet.crop((0, sheet.height * 11 // 32, sheet.width, sheet.height)).save(rows)      # the sheet's white row under its orange one
+    out.update(tile_sheet=rows, sheet_tiles=(3, 1), bed_picture=os.path.join(texdir, 'block01_area09.png'))
+
+    data, texdir = pack('area09', 'sea_00')
+    sea = gfbmdl.load(data)
+    out['sea'] = None
+    for mat in sea['materials']:
+        have = mat.get('colors', {})
+        if 'Base_Color2' in have and 'WaterNetTex01_Color' in have:
+            picture = gf2glb.tex_name(sea, mat, gf2glb.SLOTS[gf2glb.KIND_WATER][0])
+            png = picture and os.path.join(texdir, picture + '.png')
+            if png and os.path.exists(png):
+                out['sea'] = dict(picture=png, cells=6.0, color=[round(float(v), 4) for v in have['Base_Color2'][:3]],
+                                  net_color=[round(float(v), 4) for v in have['WaterNetTex01_Color'][:3]])
+                break
+
+    gate = rooms.textures_for(romfs, 't011g01', work)
+    out.update(wall_picture=os.path.join(gate, 'wall01_com_gate.png'), wall_cells=2.0)
+
+    deck = rooms.textures_for(romfs, 't006r0306', work)
+    whole = os.path.join(d, 'deck.glb')
+    gf2glb.convert(os.path.join(romfs, 'bin', 'field', 'model', 't006r0306', 't006r0306_00.gfbmdl'), deck, whole, root=(0.0, 0.0, 1.0 / rooms.UNIT))
+    meshes = rooms.handrail_meshes(whole)
+    box = room_cover.rail_box(whole, meshes, 1.0 / rooms.UNIT)
+    bar, post = os.path.join(d, 'rail_bar.glb'), os.path.join(d, 'rail_post.glb')
+    room_cover.straight_run(whole, bar, meshes=meshes, box=box, scale=1.0 / rooms.UNIT)
+    room_cover.straight_run(whole, post, meshes=meshes, box=(box[0] + 0.4, box[0] + 0.6, box[2], box[3]), scale=1.0 / rooms.UNIT)
+    out.update(rail_bar=bar, rail_post=post, rail_pictures=deck)
+
+    demo = os.path.join(romfs, 'bin', 'demo', 'res', 'ev0440_ship', 'bg', 'model')
+    ships = os.path.join(d, 'tex_ship')
+    if not os.path.isdir(ships):
+        for f in sorted(os.listdir(demo)):
+            if f.endswith('.bntx'):
+                with open(os.path.join(demo, f), 'rb') as fh:
+                    bntx.export(fh.read(), ships)
+    ferry = os.path.join(d, 'ferry.glb')
+    gf2glb.convert(os.path.join(demo, 'ev0440_bg02_ship.gfbmdl'), ships, ferry, root=(0.0, 0.0, 1.0 / rooms.UNIT), place=((0.0, 0.0, 0.0), 0.0))
+    out['ferry'] = ferry
+    return out

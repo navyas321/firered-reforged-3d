@@ -104,3 +104,12 @@ def test_a_quay_room_is_dressed_to_its_end(tmp_path):
     bare = dict(floor={}, wall={})
     quay_room.dress(bare, fr, plan, dict(src, sea=None), str(dest), 'i', log=said.append)
     assert 'water' not in bare and len(said) == 1, 'a sea without its colours does not stop the room'
+
+
+def test_a_harbours_row_carries_quay_and_a_gates_does_not():
+    import json
+    import os
+    with open(os.path.join(os.path.dirname(__file__), '..', '..', 'rooms.json'), encoding='utf-8') as f:
+        rows = {r['map']: r for r in json.load(f)['rooms']}
+    assert all(rows[n + '_Harbor'].get('quay') == 'area09/t006r0301_00' for n in ('OneIsland', 'SevenIsland', 'NavelRock', 'BirthIsland'))
+    assert not any('quay' in r for n, r in rows.items() if 'Entrance' in n)
