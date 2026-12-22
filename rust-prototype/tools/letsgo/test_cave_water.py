@@ -407,3 +407,24 @@ def test_the_four_cells_of_seafoam_are_water_and_wear_no_ladder_or_hole():
         water = area_rules.cave_water(fm)
         for c, (look, _) in stand_in.warp_looks(fm).items():
             assert not (c in water and look in ('ladder', 'hole', 'arrow', 'opening')), (mid, c, look)
+
+
+def test_a_tread_material_with_no_rate_takes_its_picture_from_the_files(tmp_path):
+    """BUG-18d92d0a (Cerulean Cave's white stairs): a material no rate names was written with no picture. It takes the picture of the material of its name in the files."""
+    import gf2glb
+    import harbour_rules
+    png = tmp_path / 'floor.png'
+    from PIL import Image
+    Image.new('RGB', (2, 2), (90, 90, 120)).save(png)
+    g = gf2glb.GLB()
+    mi = g.material('rockfloor|grd001', str(png), False, True)      # a joined name: the stairs write the first part alone
+    g.j['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=g.acc([(0, 0, 0), (1, 0, 0), (0, 0, 1)], 'VEC3', minmax=True)), material=mi, mode=4)]))
+    g.j['nodes'].append(dict(mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    src = str(tmp_path / 'm_0.glb')
+    g.save(src)
+    quad = (0.0, 0.0, 1.0, 1.0, 0.5)
+    bare = harbour_rules.write_stairs(str(tmp_path / 'bare.glb'), [(quad, 'rockfloor')], [], {})
+    assert bare['images'] == 0, 'with no rate and no files the quad has no picture (the white stairs)'
+    got = harbour_rules.write_stairs(str(tmp_path / 'got.glb'), [(quad, 'rockfloor')], [], {}, files=[src])
+    assert got['images'] == 1, 'the picture of the material of that name is written with it'

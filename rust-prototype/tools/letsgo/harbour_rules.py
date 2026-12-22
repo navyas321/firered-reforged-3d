@@ -703,10 +703,28 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
 
 
-def write_stairs(path, tops, risers, rates):
+def _picture_material(j, name):
+    """The first material of the parsed glb `j` that has a base colour picture and is called `name` or `name|...` (a joined material name keeps the first part's
+    name where a rule writes one part alone), exact names first; None when there is none."""
+    have = [m for m in j.get('materials', []) if 'baseColorTexture' in m.get('pbrMetallicRoughness', {})]
+    return next((m for m in have if m.get('name') == name), None) or next((m for m in have if m.get('name', '').startswith(name + '|')), None)
+
+
+def _has_picture(path, name):
+    """True when the glb at `path` holds a material called `name` (or `name|...`) that has a base colour picture."""
+    try:
+        j, _, _ = _read(path)
+    except (OSError, ValueError, KeyError):
+        return False
+    return _picture_material(j, name) is not None
+
+
+def write_stairs(path, tops, risers, rates, files=()):
     """`<map>_stairs.glb` (CAVE-FALLS-STAIRS part S): a cave's treads. `tops`: [((x0, z0, x1, z1, y), material)] each a level quad; `risers`: [((x0, z0, x1, z1, y0, y1),
     material)] each an upright quad on the line from (x0, z0) to (x1, z1), from y0 up to y1. A material's picture is taken from `rates[material]` = (rate, source file)
-    as write_walk does (none: a plain quad). Returns the glb's manifest info, or None when there is nothing to write."""
+    as write_walk does. A material with no rate takes the picture of the material of that name in the first of `files` that has one (Cerulean Cave's white
+    stairs: a tread's material with no rate was written with no picture and drew plain white); none anywhere: a plain quad. Returns the glb's manifest info, or None
+    when there is nothing to write."""
     if not tops and not risers:
         return None
     g = gf2glb.GLB()
@@ -719,11 +737,11 @@ def write_stairs(path, tops, risers, rates):
     prims = []
     for n, (mat, (flat, upright)) in enumerate(sorted(by_mat.items())):
         r = rates.get(mat)
-        src = r[1] if r else None
+        src = r[1] if r else next((f for f in files if _has_picture(f, mat)), None)
         png = None
         if src:
             j, b, start = _read(src)
-            m = next((m for m in j['materials'] if m.get('name') == mat), None)
+            m = next((m for m in j['materials'] if m.get('name') == mat), None) or _picture_material(j, mat)
             tex = m and m['pbrMetallicRoughness'].get('baseColorTexture')
             if tex is not None:
                 image = j['images'][j['textures'][tex['index']]['source']]
