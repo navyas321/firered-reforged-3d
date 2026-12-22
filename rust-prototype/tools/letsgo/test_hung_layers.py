@@ -72,6 +72,17 @@ def test_the_wet_pass_runs_it_on_every_map():
     assert 'hung_layers.apply(out, mid, maps_[mid], ' in src
 
 
+def test_a_rocks_mask_card_goes_from_a_lower_height_than_a_lawn():
+    # Route 18's seam: rockmask01 at 0.10 over soil at -0.08; a lawn at the same height stays
+    for material, goes in (('rockmask01_com', True), ('grass01_com', False)):
+        out = tempfile.mkdtemp()
+        floor(os.path.join(out, 't_0.glb'), [(-0.5, 4.5, -0.5, 2.5, 0.0)])
+        floor(os.path.join(out, 't_1.glb'), [(-0.5, 4.5, -0.5, 0.5, 0.15)], material)
+        fm = dict(tiles=TILES, map_type='MAP_TYPE_TOWN')
+        cells = hung_layers.hung_cells([os.path.join(out, 't_0.glb'), os.path.join(out, 't_1.glb')], fm, [[0.0] * 5 for _ in range(3)], 1)
+        assert bool(cells) == goes, (material, cells)
+
+
 def test_a_lip_over_part_of_a_walked_cell_goes_at_the_cells_edge():
     # walked-sheet: the cliff top of the blocked row south of the way reaches 0.45 of a cell into it: neither the face's middle nor the cell's middle is under it
     changed, tris, _ = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (2.5, 4.5, 0.2, 1.4, 0.5)])
@@ -82,14 +93,3 @@ def test_a_lip_over_part_of_a_walked_cell_goes_at_the_cells_edge():
 def test_a_sheet_with_nothing_under_it_goes_where_the_game_draws_the_ground():
     changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)], holes=[[True] * 5 for _ in range(3)])
     assert changed and over(tris, 0.5) == [], over(tris, 0.5)
-
-
-def test_a_rocks_mask_card_goes_from_a_lower_height_than_a_lawn():
-    # Route 18's seam: rockmask01 at 0.10 over soil at -0.08; a lawn at the same height stays
-    for material, goes in (('rockmask01_com', True), ('grass01_com', False)):
-        out = tempfile.mkdtemp()
-        floor(os.path.join(out, 't_0.glb'), [(-0.5, 4.5, -0.5, 2.5, 0.0)])
-        floor(os.path.join(out, 't_1.glb'), [(-0.5, 4.5, -0.5, 0.5, 0.15)], material)
-        fm = dict(tiles=TILES, map_type='MAP_TYPE_TOWN')
-        cells = hung_layers.hung_cells([os.path.join(out, 't_0.glb'), os.path.join(out, 't_1.glb')], fm, [[0.0] * 5 for _ in range(3)], 1)
-        assert bool(cells) == goes, (material, cells)

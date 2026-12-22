@@ -470,9 +470,9 @@ def test_mc11_census_no_rock_of_victory_roads_floors_is_a_face_of_a_stone():
             models.cache.clear()
 
 
-def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on():
-    # BUG-85342e11 (Fuchsia's shop): R-15a lowered a building by 0.12 and its roof edge, over a cell one walks on, went from 1.56 to 1.44 over the
-    # ground: under the player's head (world_fit.HEAD). The lift stops where it would, and never goes past R-15's own.
+def test_r15a_lifts_by_the_ground_alone_an_eave_is_the_over_walked_rule_s():
+    # over-walked-clearance: the lift that raised an eave to just over 1.5 is gone (1.5 is under RED's head); what hangs under the clearance over a
+    # walked cell is cut or slid by the over-walked rules (test_walk_clearance.py), and the building stays on its ground.
     foundation = [('x', ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.0, 4.0))), ('x', ((0.0, 0.0, 0.0), (4.0, 0.0, 4.0), (0.0, 0.0, 4.0)))]
     src, dst = (2.0, 4.0), (10.0, 10.5)          # the building stands on world cells 8..12, 6..10; its roof edge (src x 5) hangs over world x 13
     back = lambda x, z: 0.12 if z < 7.5 else 0.0     # the ground rises under its back row, over cells one cannot reach
@@ -484,9 +484,7 @@ def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on(
         parts = [dict(kind='building', key=(0, 1), centre=(2, 2), bbox=(0, 5, 0, 4), tris=foundation + roof, low=0.0, path='')]
         return area_rules.sill_dy(parts, src, dst, 1.0, back, 0.0, walk), area_rules.sill_dy(parts, src, dst, 1.0, back, 0.0)
     assert lift(3.0) == (0.0, 0.12), 'a roof well over head height: R-15a lowers it as before'
-    got, r15 = lift(1.6)
-    assert 0.0 < got < r15 and abs((1.6 + got - 0.12) - (area_rules.world_fit.HEAD + 0.02)) < 1e-9, 'the eave is raised only as far as clears head height'
-    assert lift(1.45)[0] == 0.12, 'never past R-15\'s lift'
+    assert lift(1.6) == (0.0, 0.12) and lift(3.0) == (0.0, 0.12)
 
 
 def test_a_fence_cell_nothing_touches_is_not_covered():

@@ -752,6 +752,9 @@ HEAD = 1.5
 CLEARANCE_MARGIN = 0.5
 CLEARANCE = HEAD + CLEARANCE_MARGIN
 OVERHEAD = CLEARANCE
+# over-walked-clearance (BUG-2601b098, BUG-f7011e49): outdoors too a thing is over a walked cell up to the one clearance (RED is 1.65, HEAD 1.5 let her
+# cap stand in a canopy that counted as nothing). Every "does it stand on a cell one walks on" reads this top: the samplers below and area_rules.
+WALK_TOP = CLEARANCE
 _lattice = {}
 
 
@@ -788,7 +791,7 @@ def _edge_steps(tri, step):
     return int(max(1, min(48, math.ceil(t))))
 
 
-def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
+def low_samples(tri, g, head=WALK_TOP, step=0.1, high=HIGH):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
     wall's foot, a trunk or a rock counts and the part of a crown above head height does not. (The same points and the same arithmetic per
@@ -816,7 +819,7 @@ def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
     return set(zip(sx.tolist(), sz.tolist()))
 
 
-def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
+def low_samples_many(tris, gs, head=WALK_TOP, step=0.1, chunk=256):
     """`low_samples` of many triangles at once: (sx, sz), two int arrays, the sample points of every triangle given (`tris`: (T, 3, 3) float array of
     (x, y, z) corners, `gs`: (T,) the ground heights), each triangle's points in turn, a point that two triangles share twice. The caller has dropped the
     triangles `low_samples` would pass over (not wholly above HIGH, or wholly at `head` or above). The same points: the lattice of the same size per triangle
@@ -858,7 +861,7 @@ def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
     return np.concatenate(xs), np.concatenate(zs)
 
 
-def low_samples_split(tris, gs, head=HEAD, step=0.1, chunk=256):
+def low_samples_split(tris, gs, head=WALK_TOP, step=0.1, chunk=256):
     """`low_samples_many`'s points, kept apart by triangle: [(sx, sz)] one pair of int arrays per triangle given, in the order `low_samples` meets its points (the lattice's order), so
     `set(zip(sx.tolist(), sz.tolist()))` is the very set `low_samples` returns for it, made by the same inserts. The caller has dropped the triangles `low_samples` would pass
     over, as for `low_samples_many` (same arithmetic per point; test_low_samples_split)."""

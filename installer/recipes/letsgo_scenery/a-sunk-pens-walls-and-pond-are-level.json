@@ -1,0 +1,9 @@
+{
+  "id": "a-sunk-pens-walls-and-pond-are-level",
+  "areas": [
+    "fuchsia"
+  ],
+  "changes": "Round Fuchsia City's walled pens and ponds the ground was still a black ditch and a pond stood above the ground; the walls stand on level ground and the ponds lie in it",
+  "gains": "level ground round the zoo pens",
+  "at": "1.3.3"
+}

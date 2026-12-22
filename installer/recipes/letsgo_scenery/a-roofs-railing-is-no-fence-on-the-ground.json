@@ -1,0 +1,11 @@
+{
+  "id": "a-roofs-railing-is-no-fence-on-the-ground",
+  "areas": [
+    "celadon",
+    "route16",
+    "route7"
+  ],
+  "changes": "a fence drawn on the ground no longer takes the flat railing panel from the department store's roof",
+  "gains": "no brown lattice card standing across the fences of Route 16, Route 7 and Celadon City",
+  "at": "1.3.3"
+}
