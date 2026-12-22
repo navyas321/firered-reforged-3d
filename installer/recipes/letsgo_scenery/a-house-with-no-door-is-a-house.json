@@ -1,0 +1,10 @@
+{
+  "id": "a-house-with-no-door-is-a-house",
+  "areas": [
+    "celadon",
+    "saffron"
+  ],
+  "changes": "A house FireRed draws with no door (Saffron's rows of houses and office blocks) is a house of the town, in place of rock mounds and small trees",
+  "gains": "houses where FireRed has houses",
+  "at": "1.3.2"
+}

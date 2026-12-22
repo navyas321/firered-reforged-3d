@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound  # noqa: E402
+import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, doorless_houses  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -5134,7 +5134,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         return None
 
     def second_copy_at(e, own):
-        if not md_list or not usable_door(fm, e):
+        if not md_list or not (e.get('doorless') or usable_door(fm, e)):
             return None
         return second_copy(models, candidates(models, md_list, e, own, fm, owned_doors), e, fm, ground_final, occupied, north)
 
@@ -5143,7 +5143,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return None      # the row's own house is drawn here (row_claimed, above): no stand-in, nothing listed as left without a building
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
         jp = join_plan(e) if own is not None else None      # BUG-70e70b97: this entry is half of a mirror join
-        host = door_host(fm, e, own, all_entries, own_tiles, drawn, final=final) if own is None else None
+        host = door_host(fm, e, own, all_entries, own_tiles, drawn, final=final) if own is None and not e.get('doorless') else None
         if host == WAIT:
             return WAIT
         if host is not None:
@@ -5182,10 +5182,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                         f'a second copy of its own building stands at this door (GATE-SLIDE-1221)')
         row_copy = None      # a house no building of the map belongs to: a second copy of the map's nearest own row house, before any other place's stand-in
         src = row_house_copy(e, all_entries, own_tiles) if own is None and jp is None and md_list and usable_door(fm, e) else None
+        if e.get('doorless') and md_list:
+            src = doorless_houses.source(e, all_entries, own_tiles, row_house_copy)
         if src is not None:
             second = row_copy = second_copy_at(e, src)
             if second is not None:
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building of the map stands at it: a copy of its own row house {src[1]["node"]} stands at this door (1.3.3)')
+        if e.get('doorless') and second is None:
+            log(f'{mid}: doorless house at {e["doorless"]}: no house of the town fits its cells: its cells are left to the ground')
+            return None
         cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
         pl = dict(jp['pl']) if jp else (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
         if pl is None and mine_door is not None:
@@ -5313,6 +5318,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     deferred = [e for e in all_entries if timed_place(e) == WAIT]
     for e in deferred:      # SF-4f: a door whose host was not placed when it came: after every other entry
         timed_place(e, final=True)
+    def place_doorless(e):
+        timed_place(e, final=True)
+        return tuple(e['at']) in covers
+    doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
     # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
     bt('place_entry for every entry')
     placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
@@ -6386,6 +6395,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
     # cell D-260 lowered (it already holds a Let's Go thing), keep today's fill.
     mound_cells = area_rules.mound_cells(fm, lowered) if not cave else set()
+    mound_cells -= doorless      # doorless-houses: never a mound, a rock or a tree on a building's cell
+    for x, z in doorless:
+        heights['cover'][z][x] = 1.0      # doorless-houses
     # BUG-70e70b97: a blocked cell of no kind a player meets takes the mound where what stands over it is under half covered. Cover is measured again
     # without a lake's water sheet (the water pass trims it to the water's own cells later: Fuchsia's strip south of the lake was held covered by it); a
     # cell a line piece or a building holds keeps what it has. A cell something real covers (a wall, a crown, a cliff) is left alone.
@@ -6394,7 +6406,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         dry = world_fit.cover([t for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) != 'water' and not world_fit.walk_through(p_)],
                               ground_cover, w, h)
         bare = area_rules.bare_kindless(kindless, dry, set(world_fit.line_pieces(fm, node_tris, cave)),
-                                        set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene))))
+                                        set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))) - doorless
         mound_cells -= kindless - bare
         forced = [c for c in sorted(bare) if heights['cover'][c[1]][c[0]] >= 0.5]
         for x, z in forced:
