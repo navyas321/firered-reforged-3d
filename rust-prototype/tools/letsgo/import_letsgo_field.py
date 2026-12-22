@@ -5096,7 +5096,7 @@ def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, 
     if cut_mark is not None and not firered:
         # holes-paving: a sample the model's own ground surface (paving, stone steps) already covers at the height the game walks on is no hole: it
         # stays the model's, the game lays no grass and no terrace face over it (Pewter's museum steps). On FireRed's own ground the model's is dropped.
-        stood = terrain.stood_on(md['rec']['m'], md['root'], w, h, res, grid, md['offset'] + map_offset, soil=lambda x, z, t=fm['tiles']: ground_pictures.path_weight(t, x, z))      # route4-ground
+        stood = terrain.stood_on(md['rec']['m'], md['root'], w, h, res, grid, md['offset'] + map_offset)
     if not firered:
         # sheets over stairs: where the model draws stairs of its own, no sheet of ours is laid and the model is not cut
         stairs_m = terrain.stair_cells(md['rec']['m'], md['root'], w, h, res)
