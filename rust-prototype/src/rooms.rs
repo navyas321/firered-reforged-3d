@@ -3983,6 +3983,18 @@ mod tests {
         }
     }
 
+    /// BUG-ad83c165 (the rival's home): no white ledge stands before the back wall beside the TV.
+    #[test]
+    fn the_rivals_home_has_no_low_block_before_its_back_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "PalletTown_RivalsHouse").expect("the room");
+        let p = plan(m);
+        let (walls, _) = standing_walls(m, drawn_walls(m, &p));
+        for x in [4, 7, 8, 9, 10] {
+            assert!(!walls.iter().any(|b| b.height == LEDGE && b.rect.covers(Cell(x, 1)) > 0.5), "({x}, 1) stands as a low block");
+        }
+    }
+
     /// What FireRed puts ON a wall's lower row (a shelf, a counter's end) stands in front of the wall, never in it: no piece's place reaches
     /// into a wall box.
     #[test]
