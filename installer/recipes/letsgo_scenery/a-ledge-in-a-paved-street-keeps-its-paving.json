@@ -1,0 +1,15 @@
+{
+ "id": "a-ledge-in-a-paved-street-keeps-its-paving",
+ "areas": [
+  "viridian",
+  "pewter",
+  "cerulean",
+  "celadon",
+  "fuchsia",
+  "saffron",
+  "six_island"
+ ],
+ "changes": "A ledge in a paved street is laid with the street's paving.",
+ "gains": "No bare strips in the paving.",
+ "at": "1.4.0"
+}

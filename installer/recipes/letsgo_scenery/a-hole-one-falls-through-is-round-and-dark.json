@@ -1,0 +1,18 @@
+{
+ "id": "a-hole-one-falls-through-is-round-and-dark",
+ "areas": [
+  "seafoam_islands_1f",
+  "seafoam_islands_b1f",
+  "seafoam_islands_b2f",
+  "seafoam_islands_b3f",
+  "victory_road_3f",
+  "dotted_hole_1f",
+  "dotted_hole_b1f",
+  "dotted_hole_b2f",
+  "dotted_hole_b3f",
+  "dotted_hole_b4f"
+ ],
+ "changes": "A cave hole one falls through is a round dark hole in a rock rim.",
+ "gains": "Holes you can see.",
+ "at": "1.4.0"
+}

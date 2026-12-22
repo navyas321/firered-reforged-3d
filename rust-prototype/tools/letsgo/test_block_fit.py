@@ -350,7 +350,7 @@ def test_a_block_cell_the_model_does_not_cover_takes_no_rock(tmp_path):
     assert {(x, z) for x in range(2, 6) for z in range(1, 4)} <= cells, sorted(cells)
     src = inspect.getsource(F)
     taken = src.index('doorless |= blocked')
-    assert taken < src.index("heights['cover'][z][x] = 1.0      # doorless-houses", taken) < src.index("heights['fill'] = area_rules.fill(", taken)
+    assert taken < src.index("heights['cover'][z][x] = 1.0      # doorless-houses", taken) < src.index("heights['fill'] = area_rules.cave_fill_left(cave, area_rules.fill(", taken)
 
 
 def test_a_gate_house_south_of_a_three_cell_way_out_fills_its_block_and_is_open_at_all_three(tmp_path):

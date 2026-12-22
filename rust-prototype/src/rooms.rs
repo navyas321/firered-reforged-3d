@@ -1443,14 +1443,14 @@ pub const SURFACE_H: f32 = 0.75;
 pub fn thing_lift(rest: f32) -> f32 {
     if rest > 0. { 0.004 } else { 0.025 }
 }
-/// seel-through-the-armchair (BUG-96896a0e): how high above the floor a Pokemon on a seat one walks on sits (FireRed draws it on the chair, not in it).
-pub const SEAT_H: f32 = 0.45;
-pub fn seat_rest(plan: &Plan, c: Cell) -> Option<f32> {
-    plan.pieces.iter().any(|p| p.stand && p.cells.contains(&c) && (p.kind.ends_with("chair") || p.kind.ends_with("sofa"))).then_some(SEAT_H)
-}
 /// The piece of furniture standing on cell `c` (a table, a counter, a machine), if any: what a thing placed there rests on.
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
+}
+/// What a thing FireRed places on cell `c` rests on: the piece of furniture standing there, or the seat one stands on there
+/// (a walked chair is a cushion, which `surface_at` passes over: the Fan Club's SEEL stood on the floor inside its chair).
+pub fn rest_under(plan: &Plan, c: Cell) -> Option<&Piece> {
+    surface_at(plan, c).or_else(|| plan.pieces.iter().find(|p| p.stand && p.cells.contains(&c)))
 }
 /// D-1122: what a doll at `c` rests on, and the cell it is drawn on: the piece standing on its cell, or, for a doll in the wall row, the piece
 /// standing against that wall on the cell below. FireRed draws that piece's top in the wall row, where the doll sits (LORELEI's PIDGEOT and
@@ -2874,16 +2874,6 @@ mod tests {
                 assert!(walls.iter().any(|b| b.height == WALL_HIGH && b.rect.lo[0] <= px && b.rect.hi[0] >= px && b.rect.lo[1] <= pz && b.rect.hi[1] >= pz), "{source}: a slit at ({px}, {pz})");
             }
         }
-    }
-
-    /// seel-through-the-armchair (BUG-96896a0e): the Fan Club's Seel and Pikachu are on the two armchairs' cells and sit on them; a floor cell is no seat.
-    #[test]
-    fn a_pokemon_on_an_armchair_sits_on_its_seat() {
-        let w = world();
-        let p = plan(w.maps.iter().find(|m| m.source == "VermilionCity_PokemonFanClub").expect("the club"));
-        assert_eq!(seat_rest(&p, Cell(4, 6)), Some(SEAT_H), "the Seel's chair");
-        assert_eq!(seat_rest(&p, Cell(7, 6)), Some(SEAT_H), "the Pikachu's chair");
-        assert_eq!(seat_rest(&p, Cell(3, 6)), None, "the floor beside");
     }
 
     #[test]
@@ -5125,6 +5115,15 @@ mod tests {
     /// wall row of the back wall's tables) over the front, its orange panel with slats (3f8 3f9, FireRed's map.bin). The kind table called the
     /// front a railing, a structure no rule lays, so its 14 blocked cells had no place and the room waited with a status. The front is the
     /// table's: every one of the 14 cells is in a table piece, and the room's plan is complete.
+    #[test]
+    fn what_fire_red_places_on_a_chair_rests_on_the_chair() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "VermilionCity_PokemonFanClub").expect("the fan club");
+        let p = plan(m);
+        let under = rest_under(&p, Cell(4, 6)).expect("SEEL's cell has its chair");
+        assert!(under.stand && under.kind.ends_with("chair"), "{}", under.kind);
+    }
+
     #[test]
     fn the_rocket_warehouse_is_built_with_its_tables_two_cells_deep() {
         let w = world();

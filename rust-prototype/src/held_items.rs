@@ -133,10 +133,12 @@ pub enum Take {
 /// TryTakeMonItem (party_menu.c 1630): the held item goes back into the BAG.
 pub fn take(data: &Data, state: &mut State, slot: usize) -> Take {
     let Some(item) = held(state, slot) else { return Take::NotHolding };
-    let State { bag, events, party, .. } = state;
+    let State { bag, events, party, quest_events, .. } = state;
     if !bag.add(data, events, item, 1) {
         return Take::BagFull(item);
     }
+    let (id, words) = crate::quest_log_uses::held_item(crate::quest_log_uses::Held::Took, item, party[slot].species);
+    quest_events.push((id, words.to_vec()));
     party[slot].held_item = 0;
     Take::Took(item)
 }
@@ -150,6 +152,8 @@ pub fn give(data: &Data, state: &mut State, slot: usize, item: u16) -> bool {
     }
     state.bag.remove(data, item, 1);
     state.party[slot].held_item = item;
+    let (id, words) = crate::quest_log_uses::held_item(crate::quest_log_uses::Held::GaveFromBag, item, state.party[slot].species);
+    state.quest_events.push((id, words.to_vec()));
     true
 }
 
@@ -181,7 +185,13 @@ pub fn mon_at(state: &State, at: At) -> Option<bool> {
 /// item goes into the BAG; with no room it stays held.
 pub fn take_at(data: &Data, state: &mut State, at: At) -> Take {
     let (b, k) = match at {
-        At::Party(slot) => return take(data, state, slot),
+        At::Party(slot) => {
+            // The storage screens record no quest log event.
+            let told = state.quest_events.len();
+            let out = take(data, state, slot);
+            state.quest_events.truncate(told);
+            return out;
+        }
         At::Box(b, k) => (b, k),
     };
     let State { bag, events, storage, .. } = state;
@@ -198,7 +208,12 @@ pub fn take_at(data: &Data, state: &mut State, at: At) -> Take {
 /// (nothing changed) for an EGG, a Pokemon that holds something already, or an item the BAG does not have.
 pub fn give_at(data: &Data, state: &mut State, at: At, item: u16) -> bool {
     let (b, k) = match at {
-        At::Party(slot) => return give(data, state, slot, item),
+        At::Party(slot) => {
+            let told = state.quest_events.len();
+            let out = give(data, state, slot, item);
+            state.quest_events.truncate(told);
+            return out;
+        }
         At::Box(b, k) => (b, k),
     };
     let State { bag, storage, .. } = state;
@@ -226,12 +241,14 @@ pub fn switch(data: &Data, state: &mut State, slot: usize, item: u16) -> Option<
     if !state.bag.has(data, item, 1) {
         return None;
     }
-    let State { bag, events, party, .. } = state;
+    let State { bag, events, party, quest_events, .. } = state;
     bag.remove(data, item, 1);
     if !bag.add(data, events, old, 1) {
         bag.add(data, events, item, 1);
         return Some(Switch::BagFull(old));
     }
+    let (id, words) = crate::quest_log_uses::swapped_item(false, old, item, party[slot].species);
+    quest_events.push((id, words.to_vec()));
     party[slot].held_item = item;
     Some(Switch::Switched(old))
 }
@@ -262,6 +279,31 @@ mod tests {
         let State { bag, events, .. } = state;
         assert!(bag.add(data, events, id, n));
         id
+    }
+
+    /// Giving, taking and switching a held item are told to the quest log with the item and the Pokemon's kind (a switch: the item taken off, the item given).
+    #[test]
+    fn giving_taking_and_switching_are_queued_for_the_quest_log() {
+        let (data, mut state) = game();
+        let species = state.party[0].species;
+        let rock = stock(&data, &mut state, "ITEM_KINGS_ROCK", 1);
+        let coat = stock(&data, &mut state, "ITEM_METAL_COAT", 1);
+        assert!(give(&data, &mut state, 0, rock));
+        assert_eq!(switch(&data, &mut state, 0, coat), Some(Switch::Switched(rock)));
+        assert_eq!(take(&data, &mut state, 0), Take::Took(coat));
+        assert_eq!(take(&data, &mut state, 0), Take::NotHolding);
+        use crate::quest_log::ev::{GAVE_HELD_ITEM_BAG, SWAPPED_HELD_ITEM, TOOK_HELD_ITEM};
+        assert_eq!(state.quest_events, vec![(GAVE_HELD_ITEM_BAG, vec![rock, species]), (SWAPPED_HELD_ITEM, vec![rock, coat, species]), (TOOK_HELD_ITEM, vec![coat, species])]);
+    }
+
+    /// The boxes' GIVE and TAKE tell the quest log nothing, for a party Pokemon too (only the party menu records them).
+    #[test]
+    fn the_boxes_give_and_take_tell_the_quest_log_nothing() {
+        let (data, mut state) = game();
+        let rock = stock(&data, &mut state, "ITEM_KINGS_ROCK", 1);
+        assert!(give_at(&data, &mut state, At::Party(0), rock));
+        assert_eq!(take_at(&data, &mut state, At::Party(0)), Take::Took(rock));
+        assert_eq!(state.quest_events, vec![]);
     }
 
     /// UpdatePartyMonHeldItemSprite: a card has no icon without an item, the MAIL icon for a MAIL, the item icon for anything else; a Pokemon
