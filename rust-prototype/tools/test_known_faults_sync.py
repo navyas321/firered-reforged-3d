@@ -25,7 +25,8 @@ rows = [
 lost_records, lost_rows = ks.unlisted(rules, recs, rows)
 assert lost_records == ['BUG-c'], lost_records
 assert lost_rows == ['a-row-no-rule-covers'], lost_rows
-assert ks.match_record(rules, 'spike', 'spike|route1')['entry'] == 'frame-stutter'
+# The pause between two maps is mended (#1679): a spike record is no longer a named entry, the rules file says why.
+assert 'not_a_fault' in ks.match_record(rules, 'spike', 'spike|route1')
 assert 'not_a_fault' in ks.match_record(rules, 'look', 'look|K01|sheet-to-read')
 assert ks.match_row(rules, 'stable-bar-known-faults-sync')['not_a_fault']
 assert 'not_a_fault' in ks.match_record(rules, 'check-failed', 'check|C15|game-died')
