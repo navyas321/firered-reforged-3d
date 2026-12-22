@@ -4521,6 +4521,8 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
 
 
 DECK_SIDE_TURN = {"south": 0, "east": 90, "north": 180, "west": 270}      # a made piece faces south (+z); the turn about y that has it face its side (the game turns it about its cells' middle)
+DECK_SIDE_STEP = {"south": (0, 1), "east": (1, 0), "north": (0, -1), "west": (-1, 0)}
+DECK_FACE = 0.54      # cells from a wall cell's middle to where a piece with no depth (a door, a porthole) hangs: a hair before the cell's face
 
 
 def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
@@ -4549,6 +4551,9 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
+        if min(w, d) == 0:      # it hangs on the wall's face, not in its cell's middle: the S.S. Anne's cabin doors stood half a cell inside the cabin's wall
+            sx, sz = DECK_SIDE_STEP[x.get("side", "south")]
+            at = [round(at[0] + sx * DECK_FACE, 3), round(at[1] + sz * DECK_FACE, 3)]
         out.append({"kind": x["kind"], "cells": cells, "part": "made:" + how, "at": at, "turn": DECK_SIDE_TURN.get(x.get("side", "south"), 0), "scale": 1.0,
                     "path": "letsgo/rooms/" + name, "source": "made:" + how})
         log(f"rooms: {map_name}: {x['kind']} at {x['cells']}: no part of the scene is named for it ({x['why']}): made by rule ({how}) on its cells")
@@ -4610,7 +4615,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         # Rule 4 (BUG-53dbaa31): what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell is cut out of the scene
         # (the player never walks through a drawn wall; the cabin wall over the door cells opens); the census below reads the file back.
         blocked = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "X"}
-        cut, closed = scene_ground.cut_walk_band(dst, walk, blocked, turn, (round(at[0]), round(at[2])), floor_y, world_fit.HIGH, world_fit.CLEARANCE)
+        cut, closed = scene_ground.cut_walk_band(dst, walk, blocked, turn, (round(at[0]), round(at[2])), floor_y, scene_ground.DECK_BAND_LOW, world_fit.CLEARANCE)
         for part, n in sorted(cut.items()):
             log(f"rooms: {room['map']}: CUT: {n} piece(s) of {part} stood lower than {world_fit.CLEARANCE} cells over a walkable cell"
                 f"{f', closed against rock with {closed[part]} quad(s)' if part in closed else ''}")
