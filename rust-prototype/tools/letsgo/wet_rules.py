@@ -1566,16 +1566,6 @@ def PIER(own):
     return scenery_kinds.kind(own) not in ('water', 'rock') and 'searock' not in own.lower()
 
 
-def cut_pier_past_walk(path, fm, margin=16):
-    """ssanne-jetty (BUG-2bb4ca64, BUG-85f4b3db): the dock's pier model is cut at the cells' edges to where FireRed has no water: the walk and the blocked cells
-    beside it. Nothing of it stands over FireRed's water or past the map. Trimmed by each triangle's middle, and only its walk surfaces near the walk, its big deck
-    pieces left a gap across the jetty, their edge strips lay over the sea and a slot stood along one side."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    off = {(x, z): float('-inf') for x in range(-margin, w + margin) for z in range(-margin, h + margin)
-           if not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] == 'W'}
-    return cut_ground(path, off, PIER)
-
-
 def GROUND(own):
     """W2's cut: the ground (`scenery_kinds.is_ground`), never a tree, hedge or boulder standing on it. A sand face counts (route21-sand-wedges): Let's Go's
     flat sand beside a slab of the sea stood half over FireRed's water, a wedge over the slab's top and out over the sea; it is cut at the cells' edges like any ground."""
