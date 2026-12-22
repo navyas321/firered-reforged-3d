@@ -1380,15 +1380,26 @@ def fence_units(pos, idx, margin=30.0):
     return list(out.values())
 
 
-def _poly_area(poly, xz):
+def _point(ws, xz, at):
+    """Where the weights `ws` stand over the corners `xz`, (x, z). `at` (None, or a dict for one cut) keeps each corner's answer: a piece's corners
+    are asked by every side of every square, and each asking was twelve exact fraction steps."""
+    if at is None:
+        return sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))
+    got = at.get(id(ws))
+    if got is None:
+        got = at[id(ws)] = (ws, _point(ws, xz, None))      # (the weights held with their point, so their id stays theirs)
+    return got[1]
+
+
+def _poly_area(poly, xz, at=None):
     """Twice the area (x, z) of a polygon given by barycentric weights over the three corners `xz`."""
-    pts = [(sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))) for ws in poly]
+    pts = [_point(ws, xz, at) for ws in poly]
     return abs(sum(pts[k][0] * pts[(k + 1) % len(pts)][1] - pts[(k + 1) % len(pts)][0] * pts[k][1] for k in range(len(pts))))
 
 
-def _keep_side(poly, xz, f):
+def _keep_side(poly, xz, f, at=None):
     """The part of the convex polygon `poly` (barycentric weights over the corners `xz`) where f(x, z) >= 0, by Sutherland-Hodgman."""
-    vals = [f(sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))) for ws in poly]
+    vals = [f(*_point(ws, xz, at)) for ws in poly]
     out = []
     for k in range(len(poly)):
         a, b, fa, fb = poly[k], poly[(k + 1) % len(poly)], vals[k], vals[(k + 1) % len(poly)]
@@ -1592,6 +1603,7 @@ def cut_outside_squares(xz, squares):
     xz = [(F(x), F(z)) for x, z in xz]
     squares = [tuple(F(v) for v in sq) for sq in squares]
     one, zero = F(1), F(0)
+    at = {}
     pieces = [[(one, zero, zero), (zero, one, zero), (zero, zero, one)]]
     boxes = [piece_box(pieces[0], fxz)]      # a piece's box, in floats: a square it lies clear of is not asked (every piece was, by every square)
     changed = False
@@ -1603,8 +1615,8 @@ def cut_outside_squares(xz, squares):
                 nxt.append(poly)
                 nxt_boxes.append(box)
                 continue
-            inside = _keep_side(_keep_side(_keep_side(_keep_side(poly, xz, lambda x, z: x - x0), xz, lambda x, z: x1 - x), xz, lambda x, z: z - z0), xz, lambda x, z: z1 - z)
-            if len(inside) < 3 or _poly_area(inside, xz) == 0:
+            inside = _keep_side(_keep_side(_keep_side(_keep_side(poly, xz, lambda x, z: x - x0, at), xz, lambda x, z: x1 - x, at), xz, lambda x, z: z - z0, at), xz, lambda x, z: z1 - z, at)
+            if len(inside) < 3 or _poly_area(inside, xz, at) == 0:
                 nxt.append(poly)
                 nxt_boxes.append(box)
                 continue
@@ -1612,11 +1624,11 @@ def cut_outside_squares(xz, squares):
             rest = poly
             for out_f, in_f in ((lambda x, z: x0 - x, lambda x, z: x - x0), (lambda x, z: x - x1, lambda x, z: x1 - x),
                                 (lambda x, z: z0 - z, lambda x, z: z - z0), (lambda x, z: z - z1, lambda x, z: z1 - z)):
-                part = _keep_side(rest, xz, out_f)
-                if len(part) >= 3 and _poly_area(part, xz) > 0:
+                part = _keep_side(rest, xz, out_f, at)
+                if len(part) >= 3 and _poly_area(part, xz, at) > 0:
                     nxt.append(part)
                     nxt_boxes.append(piece_box(part, fxz))
-                rest = _keep_side(rest, xz, in_f)
+                rest = _keep_side(rest, xz, in_f, at)
                 if len(rest) < 3:
                     break
         pieces, boxes = nxt, nxt_boxes
@@ -1639,15 +1651,15 @@ def split_by_squares(xz, squares):
         return [], outside
     exz = [(F(x), F(z)) for x, z in xz]
     one, zero = F(1), F(0)
-    inside = []
+    inside, at = [], {}
     for x0, x1, z0, z1 in squares:
         x0, x1, z0, z1 = F(x0), F(x1), F(z0), F(z1)
         poly = [(one, zero, zero), (zero, one, zero), (zero, zero, one)]
         for f in (lambda x, z: x - x0, lambda x, z: x1 - x, lambda x, z: z - z0, lambda x, z: z1 - z):
-            poly = _keep_side(poly, exz, f)
+            poly = _keep_side(poly, exz, f, at)
             if len(poly) < 3:
                 break
-        if len(poly) >= 3 and _poly_area(poly, exz) > 0:
+        if len(poly) >= 3 and _poly_area(poly, exz, at) > 0:
             inside.append([tuple(float(w) for w in ws) for ws in poly])
     return inside, outside
 

@@ -34,5 +34,7 @@ def test_the_cut_and_the_split_give_the_long_ways_bytes(monkeypatch):
     fast = run()
     monkeypatch.setattr(gf2glb, 'box_apart', lambda *_: False)
     monkeypatch.setattr(gf2glb, 'inside_one', lambda *_: False)
+    kept = gf2glb._point
+    monkeypatch.setattr(gf2glb, '_point', lambda ws, xz, at: kept(ws, xz, None))
     assert fast == run()
     assert one > 40
