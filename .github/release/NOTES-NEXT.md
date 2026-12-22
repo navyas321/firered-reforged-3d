@@ -49,7 +49,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Setup**
 
-- **Lead.** One or two sentences, places, count.
+- One line: what the player now sees, the places, the count.
 
 **Maps: ground and paths**
 
@@ -105,6 +105,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pokémon: With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained (they need Johto or Hoenn sources, a trade or the clock). The Modern rules reach all 386.
 - Pokémon: Galarian forms and 26 of the Mega Evolutions.
 
-### What comes in 1.x
+### What's coming
 
-1.0.x releases fix faults. 1.x.0 releases add features, each planned whole and followed by a fix release or two: the rest of the rooms and scenery, the places named under Known problems, and what the Pokédex and the Pokémon screens still lack.
+- **Fix releases** (<the next numbers> and on) keep coming until every known problem above is fixed.
+- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
+- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
