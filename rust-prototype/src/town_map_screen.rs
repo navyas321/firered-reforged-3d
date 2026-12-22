@@ -153,7 +153,16 @@ pub(super) fn controls(
         return;
     }
     if dx != 0 || dy != 0 {
+        let from = screen.nav.cursor;
         screen.nav.step(dx, dy);
+        if let Some(t) = s.world.town_map.as_ref().filter(|_| screen.nav.cursor != from) {
+            let fly = screen.fly.is_some();
+            let button = screen.nav.cursor == town_map::CANCEL_CELL || screen.nav.cursor == town_map::SWITCH_CELL && t.has_switch(screen.nav.ty, flag);
+            let dungeon = t.dungeon_at(screen.nav.page, screen.nav.cursor.0, screen.nav.cursor.1, flag);
+            if let Some(hook) = cursor_hook(t.kind(screen.nav.section(t, flag), fly, flag), fly, button, dungeon) {
+                super::sound_device::ask(hook);
+            }
+        }
         hand.by_key();
         return;
     }
@@ -388,4 +397,32 @@ pub(super) fn draw(
         })
         .id();
     screen.root = Some(root);
+}
+
+/// BUG-11adf03a: the sound of the cursor landing on a cell (PlaySEForSelectedMapsec): a place with a name, a place FLY goes to, one of the two
+/// buttons, a route with a dungeon on it; any other route or the sea is silent.
+fn cursor_hook(kind: town_map::Kind, fly: bool, button: bool, dungeon: bool) -> Option<&'static str> {
+    use town_map::Kind;
+    match kind {
+        _ if button => Some("map.button"),
+        Kind::Visited if fly => Some("map.fly_place"),
+        Kind::Visited | Kind::NotVisited => Some("map.place"),
+        Kind::Route | Kind::None => dungeon.then_some("map.place"),
+    }
+}
+
+#[cfg(test)]
+mod cursor_sounds {
+    use super::*;
+    use town_map::Kind;
+
+    #[test]
+    fn the_cursor_sounds_on_places_and_buttons_and_nowhere_else() {
+        assert_eq!(cursor_hook(Kind::Visited, true, false, false), Some("map.fly_place"));
+        assert_eq!(cursor_hook(Kind::Visited, false, false, false), Some("map.place"));
+        assert_eq!(cursor_hook(Kind::NotVisited, true, false, false), Some("map.place"));
+        assert_eq!(cursor_hook(Kind::None, false, true, false), Some("map.button"));
+        assert_eq!(cursor_hook(Kind::Route, true, false, false), None);
+        assert_eq!(cursor_hook(Kind::Route, false, false, true), Some("map.place"));
+    }
 }

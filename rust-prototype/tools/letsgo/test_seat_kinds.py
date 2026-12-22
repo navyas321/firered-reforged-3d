@@ -79,7 +79,7 @@ def test_each_thing_is_of_one_kind_and_the_kitchen_box_is_no_chair():
     for x in t["things"]:
         kinds = {named[(x["tileset"], i)] for row in x["ids"] for i in row}
         assert len({k.split(" ")[0] for k in kinds}) == 1, (x, kinds)
-    assert named[("secondary/ss_anne", "304")] == "kitchen"
+    assert named[("secondary/ss_anne", "304")] == "wall"      # seen beside FireRed's drawing: the back wall over the Captain's chair
 
 
 def test_a_walked_seat_kind_says_which_lets_go_piece_to_take():

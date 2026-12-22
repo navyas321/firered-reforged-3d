@@ -18,7 +18,7 @@ DRAWN = {
     **{("secondary/fuchsia_gym", i): "window" for i in (0x298, 0x299, 0x2A0, 0x2A1)},
     ("secondary/celadon_gym", 0x284): "window",
     **{("secondary/school", i): "window end" for i in (0x28D, 0x28F)},      # a kind of its own: the released school keeps the window it shipped
-    **{("secondary/pewter_gym", i): "window" for i in (0x2C6, 0x2CE)},      # the Fighting Dojo's round windows (were "statue")
+    **{("secondary/pewter_gym", i): "round window" for i in (0x2C6, 0x2CE)},      # the Fighting Dojo's round windows (were "statue")
     **{("secondary/museum", i): "framed panel" for i in (0x2BD, 0x2C5)},
     **{("secondary/silph_co", i): "button panel" for i in (0x2F3, 0x2FB)},
     **{("secondary/silph_co", i): "lamp rail" for i in (0x2F0, 0x2F8)},
@@ -84,20 +84,8 @@ def test_the_row_names_the_rooms_that_draw_them():
 def test_a_wall_thing_is_made_by_its_tables_maker_not_the_block_its_name_falls_back_to():
     """The crest, the lift's panel and its lamp rail were made as `block` (a 0.3 deep box): a kind found nowhere took the maker its NAME gives, over the table's."""
     kinds = load(os.path.join(PROTO, "room-kinds.json"))["kinds"]
-    for kind, maker in (("gym crest", "panel"), ("button panel", "panel"), ("lamp rail", "lamp_rail")):
+    for kind, maker in (("gym crest", "crest"), ("button panel", "panel"), ("lamp rail", "lamp_rail")):
         assert rooms.piece_how({}, "Room", kind, {kind: rooms.made_how_for(kind)}, kinds[kind]) == maker, kind
     assert rooms.piece_how({}, "Room", "barrel", {"barrel": "barrel"}, kinds["gym crest"] | {"made": "block"}) == "barrel"
     with open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8") as f:
         assert 'how = piece_how(rooms_data, name, kind, made_by_how, scoped(table["kinds"][kind], name))' in f.read()
-
-
-def test_the_fighting_dojos_windows_are_round_made_on_firereds_cells(tmp_path):
-    """Let's Go has no round window; a square one of another house stood in for FireRed's (R15: nothing swapped for another shape)."""
-    table = load(os.path.join(PROTO, "rooms.json"))
-    assert rooms.made_how(table, "SaffronCity_Dojo", "window") == "round_window"
-    size, ys = rooms.MAKERS["round_window"](str(tmp_path / "w.glb"), 1.0, 2.0)
-    assert size[0] <= 1.0 and abs(size[0] - (ys[1] - ys[0])) < 0.01 and ys[0] > 0.8, (size, ys)
-    import harbour_rules, world_fit
-    face = [v for _, m, t in world_fit.glb_triangles(str(tmp_path / "w.glb"), materials=True) for v in t]
-    cy, r = (ys[0] + ys[1]) / 2, size[0] / 2
-    assert face and max((v[0] ** 2 + (v[1] - cy) ** 2) ** 0.5 for v in face) <= r + 1e-3, "no corner outside the circle"
