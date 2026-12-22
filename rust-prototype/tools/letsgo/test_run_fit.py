@@ -119,3 +119,13 @@ def test_a_scene_rooms_part_is_taken_only_where_it_fits_and_every_other_piece_is
     plan = [dict(kind='table', cells=[[0, 0]], size=[1.0, 1.0])]
     with mock.patch.object(rooms.scene_pieces, 'node_boxes', lambda p: {}):
         assert rooms.deck_pieces('scene.glb', str(tmp_path), 'deck', plan, kinds, lambda line: None)[0]['part'] == 'made:table'
+
+
+def test_the_rooms_that_change_are_named_and_the_released_ones_are_left():
+    kinds = {'table': {'class': 'piece'}, 'bookshelf': {'class': 'piece'}, 'poster': {'class': 'wall'}, 'counter': {'class': 'piece'}}
+    piece = lambda source='model:part', **more: dict(size=[1, 1, 1], source=source, **more)
+    manifest = {'A': {'pieces': {'table': piece()}}, 'B': {'pieces': {'table': piece(unbound=0.3)}}, 'C': {'pieces': {'table': piece(unbound=0.2)}},
+                'D': {'pieces': {'bookshelf': piece('made:block')}}, 'E': {'pieces': {'poster': piece(unbound=0.3), 'counter': piece(unbound=0.3)}}}
+    plans = {name: [] for name in manifest}
+    assert run_fit.changed_rooms(plans, manifest, kinds, ()) == ['B', 'C', 'D']
+    assert run_fit.changed_rooms(plans, manifest, kinds, ('C',)) == ['B', 'D']

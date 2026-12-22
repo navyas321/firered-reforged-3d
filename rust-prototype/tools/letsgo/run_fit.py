@@ -63,6 +63,24 @@ def over_runs(item, runs, maker, dest, stem):
     return made
 
 
+def changed_rooms(plans, rooms_manifest, kinds, released):
+    """The rooms an import with this choice draws differently from the manifest `rooms_manifest` (rooms.json of the last import): not released, and holding a piece
+    of furniture the manifest names `unbound` (no one piece fits its runs: the game dropped or shrank it), or a plain made case whose kind has a maker of its own now.
+    In the plans' order."""
+    import import_letsgo_rooms as rooms
+    out = []
+    for name in plans:
+        if name in released:
+            continue
+        for kind, item in rooms_manifest.get(name, {}).get('pieces', {}).items():
+            if kinds.get(kind, {}).get('class') != 'piece' or item.get('joins') or item.get('whole') or item.get('scene') or kind == 'counter':
+                continue
+            if 'unbound' in item or (item.get('source') == 'made:block' and (rooms.made_how_for(kind) or 'block') != 'block'):
+                out.append(name)
+                break
+    return out
+
+
 def make(out, cls, run):
     """The class's made piece sized to the run, written to `out`: the maker's answer."""
     if MAKERS[cls] is None:
