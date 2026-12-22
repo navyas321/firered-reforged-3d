@@ -44,3 +44,11 @@ def test_the_part_the_model_calls_wall_comes_first_when_it_is_light_enough():
     d = pictures(dark=(60, 58, 50), wall=(180, 170, 150), pale=(222, 230, 230))
     assert R.wall_by_colour({"dark": 6.0, "wall": 2.0, "pale": 2.0}, "dark", d, (222, 231, 231), named="wall") == "wall"
     assert R.wall_by_colour({"dark": 6.0, "pale": 2.0}, "dark", d, (222, 231, 231), named="missing") == "pale"
+
+
+def test_a_dark_brown_panel_stays_and_a_dark_grey_block_goes():
+    """The houses keep Let's Go's wooden panelling: only a dark picture with next to no colour is no wall."""
+    d = pictures(panel=(79, 69, 56), block=(74, 68, 58), pale=(222, 230, 230))
+    want = (222, 231, 231)
+    assert R.wall_by_colour({"panel": 6.0, "pale": 3.0}, "panel", d, want) == "panel"
+    assert R.wall_by_colour({"block": 6.0, "pale": 3.0}, "block", d, want) == "pale"

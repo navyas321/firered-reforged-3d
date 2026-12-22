@@ -3145,10 +3145,11 @@ def wall_texture(model, texdir):
 
 WALL_DARK = 0.6         # a wall picture under this share of the brightness of FireRed's own wall tiles is not that wall
 WALL_SHARE = 0.05       # a picture with less of the upright faces than this is no wall of the room
+WALL_GREY = 20          # a dark picture with less colour than this (greatest channel less least) is a grey block; a wooden panel has more and stays
 
 
 def wall_by_colour(area, pick, texdir, want, named=None):
-    """walls-as-plain-dark-blocks (BUG-7a7a3d19): `pick`, the wall picture by shape (most area), unless its mean colour is far darker than FireRed's wall tiles
+    """walls-as-plain-dark-blocks (BUG-7a7a3d19): `pick`, the wall picture by shape (most area), unless its mean colour is nearly grey and far darker than FireRed's wall tiles
     (`want`, rgb): then the picture of the model's part called wall (`named`) where that is light enough, else the picture of `area` (wall-height area by
     picture) nearest that colour."""
     if want is None:
@@ -3160,7 +3161,7 @@ def wall_by_colour(area, pick, texdir, want, named=None):
         return Image.open(path).convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0)) if os.path.exists(path) else None
     light = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
     now = mean(pick)
-    if now is None or light(now) >= WALL_DARK * light(want):
+    if now is None or light(now) >= WALL_DARK * light(want) or max(now) - min(now) >= WALL_GREY:
         return pick
     called = mean(named) if named else None
     if called is not None and light(called) >= WALL_DARK * light(want):
