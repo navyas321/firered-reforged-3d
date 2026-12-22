@@ -102,8 +102,8 @@ def _standing(j, b, start, p, m):
     mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
     if 'indices' not in p or not (scenery_kinds.is_standing(mat, False) or scenery_kinds.is_sea_rock(mat)):
         return None
-    pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-    return pos, [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])], mat
+    pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+    return pos, [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])], mat
 
 
 def _cells_of(tri, ground):

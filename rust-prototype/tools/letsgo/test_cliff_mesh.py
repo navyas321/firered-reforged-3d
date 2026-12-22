@@ -496,3 +496,29 @@ def test_a_gateways_jambs_stand_plain_and_no_other_side():
     got = cliff_mesh.gateway_jambs(7, 8, wall)
     assert got == {(1, 2, (1, 0)), (5, 2, (-1, 0))}, got
     assert cliff_mesh.gateway_jambs(7, 8, lambda x, z: x in (0, 6) and z == 1) == set(), 'five cells wide is no gateway'
+
+
+def test_an_outer_corner_keeps_the_grass_bevel_so_the_rock_never_notches_the_wall_top():
+    """navel-rock-exterior-133 (BUG-48d7ae15): over an outer corner's rounding the lip row was the lid row, so the rock ran up to the top there and cut a dark
+    spike into the grass edge. Every lip quad keeps two corners on the lid and two a bevel below, at outer corners too."""
+    fm, is_wall = block(2, 8, 2, 6)
+    t, (made, meshes, grid) = build(fm, is_wall)
+    top = max(p[1] for q in made['top'] for p in q)
+    lips = [q for q in made['top'] if len({round(p[1], 6) for p in q}) > 1]
+    assert not [q for q in lips if sum(abs(p[1] - top) < 1e-6 for p in q) != 2], 'a lip quad that falls away to nothing'
+    assert max(p[1] for ts in meshes.values() for verts, _ in ts for p in verts) <= top - cliff_mesh.LIP + 1e-6, 'rock stands up into the grass edge'
+    _lips_are_bevels(made)
+
+
+def test_a_gateways_jambs_keep_the_grass_bevel_too_and_their_faces_stay_on_the_wall_plane():
+    """navel-rock-exterior-133: the four notches were the gateway's jamb corners, which stand plain: the lid drew no bevel there. The lid steps in by the
+    bevel's depth, so the face stays on the plane and the grass edge runs on."""
+    rows = ['.......', '.......', 'XX...XX', '.......', '.......']
+    fm = dict(tiles=['.' * 7 for _ in rows])
+    t, (made, meshes, grid) = build(fm, lambda x, z: rows[z][x] == 'X')
+    assert cliff_mesh.gateway_jambs(7, 5, lambda x, z: rows[z][x] == 'X'), 'the two faces over the gap are jambs'
+    top = max(p[1] for q in made['top'] for p in q)
+    assert max(p[1] for p in _verts(meshes)) <= top - cliff_mesh.LIP + 1e-6, 'rock stands up into the grass edge'
+    _lips_are_bevels(made)
+    ends = [p for p in _verts(meshes) if min(abs(p[2] - 1.5), abs(p[2] - 2.5)) < 1e-6 and 1.3 < p[0] < 1.8]
+    assert ends and all(abs(p[0] - 1.5) < 1e-6 for p in ends), 'the jamb corners stay on the wall plane: %s' % sorted(ends)[:4]
