@@ -2939,6 +2939,7 @@ def face_rates(pa, pb, pc, ua, ub, uc):
     return rate(along), rate(up)
 
 
+NO_WALL_WORDS = frozenset(("comlight", "entrance", "flame", "floor", "light"))      # O2: things on or before a wall that no kind asks for
 WALL_EDGE = 0.5 * UNIT      # O2 (b): how far a wall's face may lie from the floor box's edge line on its side
 
 
@@ -2946,7 +2947,7 @@ WALL_EDGE = 0.5 * UNIT      # O2 (b): how far a wall's face may lie from the flo
 def thing_words():
     """O2 (a): the words a part is a candidate by (room-kinds.json's `letsgo` words): a part with one in its name or material is a thing, never wall."""
     kinds = load_json(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "room-kinds.json"))["kinds"]
-    return frozenset(w for v in kinds.values() for w in v.get("letsgo", []))
+    return frozenset(w for v in kinds.values() for w in v.get("letsgo", [])) | NO_WALL_WORDS
 
 
 def wall_faces(model, texdir):
@@ -2987,7 +2988,7 @@ def wall_faces(model, texdir):
             side, run = next(((s, (min(q), max(q))) for s, d, inward, *q in sides if d <= WALL_EDGE and inward / size > 0.7), (None, None))
             if side is None and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) > near:
                 continue
-            thing = bool(own_room.words(named.get(j, set()), mat.get("name", "")) & thing_words())
+            thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | tokens(t)) & thing_words())      # (by its part, material or picture)
             out.append(room_shell.Face(t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), side, run, j, thing, f, cols))
     return out
 
@@ -3037,6 +3038,7 @@ def wall_measure(model, texdir):
     if not kept:
         tallest = max((f.high for f in faces), default=0.0)
         kept, top = [f for f in faces if f.high >= 0.8 * tallest], tallest
+        kept = [f for f in kept if not f.thing] or kept      # a thing is no wall here either
     area, band = {}, {}
     for f in kept:
         area[f.picture] = area.get(f.picture, 0.0) + f.area

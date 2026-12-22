@@ -71,7 +71,7 @@ def shell(y0, y1, mi, back=0.0):
     return [upright(0.0, 10.0, y0, y1, back, mi), west(0.0, 0.0, 11.0, y0, y1, mi), east(10.0, 0.0, 11.0, y0, y1, mi)]
 
 
-PICTURES = ("lower", "frame01", "upper", "shelf01", "tomb01", "elevator01", "paint")
+PICTURES = ("lower", "frame01", "upper", "shelf01", "tomb01", "elevator01", "paint", "flame01_x", "bm_comlight01_01")
 
 
 def measured(tmp_path, monkeypatch, parts):
@@ -194,3 +194,12 @@ def test_a_hung_thing_slides_the_least_way_onto_free_wall():
     assert R.own_room.slide_onto(13.0, 1.0, 5.5, [(5.0, 6.0)]) in (4.5, 6.5)
     assert R.own_room.slide_onto(13.0, 2.0, 3.0, []) == 3.0
     assert R.own_room.slide_onto(3.0, 2.0, 1.5, [(1.0, 2.0)]) is None
+
+
+def test_a_flame_or_a_light_is_no_wall_even_where_no_side_has_one(tmp_path, monkeypatch):
+    # no face lies along a side of the floor box: the faces at the bounds that reach up, but never a thing's picture.
+    def stand(mi, z, x1):
+        return (mi, [(x1, 0.0, z), (0.0, 0.0, z), (0.0, 3.0, z), (x1, 3.0, z)])
+    for thing in (7, 8):
+        wall, _ = measured(tmp_path, monkeypatch, [("d1", [stand(6, 0.0, 4.0)]), ("d2", [stand(thing, 0.0, 9.0)])])
+        assert wall == "paint"
