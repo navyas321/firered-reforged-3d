@@ -354,6 +354,34 @@ def islet_keys_that_go(m, root, cave, in_water):
     return {keys[i] for i in ground_cut.islet_groups_that_go(tris, names, in_water)}
 
 
+SUNKEN = 0.25   # route23-sign-hole: the drawn ground this far under a sample's walking height, beside a sample the game draws, is a pit (a step's worth)
+
+
+def sunken_samples(grid, holes, faces, res, land):
+    """route23-sign-hole (a square dirt pit at a sign's seat): the samples (i, j) the game must draw too. `faces` is [(material, (a, b, c))] of the map's written
+    scenes, corners (x, y, z) in tiles; `land(x, z)` is false for a cell whose ground may lie low (water, a bridge's). A sample is sunken when it is no hole, its cell
+    is land, and no face but water's reaches within SUNKEN of its height `grid[j][i]`: seen from a hole beside it, drawn at the walking height, that is a square pit
+    down to whatever lies below. Every run of sunken samples that touches a hole sample is returned whole; a low patch no hole touches is the model's own."""
+    H, W = len(grid), len(grid[0])
+    covered = set()
+    for name, (a, b, c) in faces:
+        if scenery_kinds.is_water((name or '').split('|')[0]):
+            continue
+        for j, i, y in cover(a, b, c, res, W, H):
+            if y >= grid[j][i] - SUNKEN:
+                covered.add((i, j))
+    low = {(i, j) for j in range(H) for i in range(W) if not holes[j][i] and (i, j) not in covered and land(i // res, j // res)}
+    near = lambda i, j: ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))
+    found = {(i, j) for i, j in low if any(0 <= a < W and 0 <= b < H and holes[b][a] for a, b in near(i, j))}
+    queue = list(found)
+    while queue:
+        for n in near(*queue.pop()):
+            if n in low and n not in found:
+                found.add(n)
+                queue.append(n)
+    return found
+
+
 def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None, floor=None):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
