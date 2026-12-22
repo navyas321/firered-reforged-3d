@@ -3692,11 +3692,9 @@
     "2ba",
     "2bb",
     "2bc",
-    "2b5",
     "2c2",
     "2c3",
     "2c4",
-    "2b9",
     "34d",
     "34e",
     "34f",
@@ -3706,6 +3704,15 @@
    ],
    "kind": "elevator door",
    "note": "orange double door with its frame"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2b5",
+    "2b9"
+   ],
+   "kind": "pillar",
+   "note": "the white post at the lobby counter's end (its top and foot)"
   },
   {
    "tileset": "secondary/trainer_tower",

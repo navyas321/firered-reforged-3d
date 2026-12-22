@@ -2915,6 +2915,10 @@ mod tests {
             let rails: Vec<_> = p.pieces.iter().filter(|q| q.kind == "rail").map(|q| q.cells.clone()).collect();
             assert_eq!(rails, vec![rows.map(|z| Cell(x, z)).collect::<Vec<_>>()], "{source}: the posts one can have opened are one rail");
         }
+        // the white post at the Trainer Tower lobby's counter is a post, not a fourth column of the elevator's door
+        let lobby = plan(of("TrainerTower_Lobby"));
+        assert!(lobby.pieces.iter().any(|q| q.kind == "pillar" && q.cells == [Cell(15, 8), Cell(15, 9)]), "the post by the elevator");
+        assert!(lobby.pieces.iter().filter(|q| q.kind == "elevator door").all(|q| q.cells.iter().all(|c| c.0 > 15)), "the door is the door alone");
         for source in ["PokemonMansion_1F", "PokemonMansion_2F", "PokemonMansion_3F", "PokemonMansion_B1F"] {
             let m = of(source);
             let shelves = plan(m).pieces.into_iter().filter(|q| q.kind == "shelf").flat_map(|q| q.cells);
