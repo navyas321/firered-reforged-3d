@@ -125,7 +125,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
-- Maps: At Celadon City's fountain a house's see-through roof fills much of the view.
 - Maps: At Viridian City's west exit the cliff's edge is torn into jagged steps, and green slivers stand up out of the path.
 - Maps: Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.
 - Maps: On nine islands the harbour house has a blank wall where its door should be, as on One Island and Six Island.
