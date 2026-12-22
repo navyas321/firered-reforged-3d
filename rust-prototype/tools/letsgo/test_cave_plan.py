@@ -1,5 +1,6 @@
 """reports/design-cave-floors-1222.md: the plan of a cave's floor, on a made-up cave and over FireRed's own caves."""
 import json
+import math
 import os
 import sys
 
@@ -357,3 +358,25 @@ def test_made_rock_carries_its_foot_and_a_floor_none(tmp_path):
     assert marked['wall'] and not any(v for k, v in marked.items() if k.startswith('floor')), marked
     foot = stand_in.foot_of(lambda x, z: 1.0 if z < 2.5 else 0.0)
     assert foot(3.0, 2.5) == 1.0 and foot(3.0, 3.0) == 0.0, 'the higher floor at a step, so a riser under it stays'
+
+
+def test_a_hole_one_falls_through_is_round_and_dark_in_a_rock_rim_with_the_floor_whole_round_it():
+    """sevii-cave-things (BUG-a8589920): the Dotted Hole's fall cells were square lit pits."""
+    fm = made_up()
+    p = cave_plan.plan(fm)
+    x, z = next(c for c, k in p['kind'].items() if k == 'pit')
+    y = p['height'][p['level'][(x, z)]]
+    out, _ = cave_plan.faces(fm, p)
+    mid = lambda q: (sum(v[0] for v in q) / 4 - x, sum(v[2] for v in q) / 4 - z)
+    inside = lambda q: abs(mid(q)[0]) < 0.5 and abs(mid(q)[1]) < 0.5
+    far = lambda v: math.hypot(v[0] - x, v[2] - z)
+    floor = [q for q in out['floor'] if inside(q) and abs(q[0][1] - y) < 1e-9]
+    assert floor and min(far(v) for q in floor for v in q) >= cave_plan.HOLE_RADIUS - 1e-6, 'no floor over the hole'
+    for corner in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+        assert any(abs(v[0] - x - corner[0]) < 1e-6 and abs(v[2] - z - corner[1]) < 1e-6 for q in floor for v in q), 'the floor reaches every corner'
+    bottom = [q for q in out['floor_shaft'] if inside(q)]
+    assert bottom and all(v[1] < y - 0.5 and far(v) <= cave_plan.HOLE_RADIUS + 1e-6 for q in bottom for v in q), 'dark, far below the floor'
+    assert len([q for q in out['wall_shaft'] if inside(q)]) >= 12, 'dark round sides'
+    rim = [q for q in out['wall'] if inside(q) and max(v[1] for v in q) > y + 1e-6]
+    assert len(rim) >= 12 and all(far(v) <= cave_plan.HOLE_RADIUS + cave_plan.RIM_WIDE + 1e-6 for q in rim for v in q), 'a rock rim'
+    assert not any(inside(q) for q in out.get('wall2', ())), 'no lit pit floor'

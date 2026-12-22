@@ -383,6 +383,31 @@ def grid_of(fm, p):
     return [[at(i, j) for i in range(w * RES)] for j in range(h * RES)]
 
 
+HOLE_RADIUS, RIM_WIDE, RIM_HIGH, HOLE_SIDES = 0.36, 0.1, 0.04, 16      # sevii-cave-things: a hole one falls through (sides: four a cell side)
+
+
+def round_hole(add, cx, cz, y, low, floor):
+    """A fall cell: the floor (kind `floor`) whole round a round hole, a rock rim on its edge, dark sides and a dark bottom at `low`."""
+    step = 4.0 / HOLE_SIDES      # round the cell's own edge, from the middle of its east side: the floor beside meets it point for point
+    line = ([(0.5, k * step) for k in range(HOLE_SIDES // 8)] + [(0.5 - k * step, 0.5) for k in range(HOLE_SIDES // 4)] + [(-0.5, 0.5 - k * step) for k in range(HOLE_SIDES // 4)]
+            + [(-0.5 + k * step, -0.5) for k in range(HOLE_SIDES // 4)] + [(0.5, -0.5 + k * step) for k in range(HOLE_SIDES // 8)])
+    turn = [math.atan2(dz, dx) for dx, dz in line]
+    turn.append(turn[0])
+    at = lambda a, r, h: (cx + r * math.cos(a), h, cz + r * math.sin(a))
+    sides = {a: (cx + dx, y, cz + dz) for a, (dx, dz) in zip(turn, line)}
+    edge = sides.__getitem__
+    out = HOLE_RADIUS + RIM_WIDE
+    for a, b in zip(turn, turn[1:]):
+        add(floor, [at(a, HOLE_RADIUS, y), edge(a), edge(b), at(b, HOLE_RADIUS, y)])
+        add('wall_shaft', [at(a, HOLE_RADIUS, low), at(b, HOLE_RADIUS, low), at(b, HOLE_RADIUS, y), at(a, HOLE_RADIUS, y)])
+        top = y + RIM_HIGH
+        add('wall', [at(a, HOLE_RADIUS, top), at(b, HOLE_RADIUS, top), at(b, out, top), at(a, out, top)])
+        add('wall', [at(a, HOLE_RADIUS, y), at(b, HOLE_RADIUS, y), at(b, HOLE_RADIUS, top), at(a, HOLE_RADIUS, top)])      # seen from the hole
+        add('wall', [at(b, out, y), at(a, out, y), at(a, out, top), at(b, out, top)])      # seen from the floor
+    for k in range(0, HOLE_SIDES, 2):
+        add('floor_shaft', [(cx, low, cz), at(turn[k], HOLE_RADIUS, low), at(turn[k + 1], HOLE_RADIUS, low), at(turn[k + 2], HOLE_RADIUS, low)])
+
+
 def wall_cells(kind, cells):
     """Which of `cells` are wall: rock cells beside rock or the map's edge. A lone blocked cell in open floor is a rock standing there, no wall."""
     return {c for c in cells if kind.get(c) == 'rock' and any(kind.get((c[0] + dx, c[1] + dz), 'rock') == 'rock' for dx, dz in SIDES)}
@@ -425,6 +450,9 @@ def faces(fm, p, rock=None, made=False, walls=()):
     for c, y in sorted(bottom.items()):
         if kind[c] == 'shaft':
             continue
+        if kind[c] == 'pit':
+            round_hole(add, c[0], c[1], p['height'][p['level'][c]], y, 'floor')
+            continue
         add('wall2', [(c[0] + dx, y, c[1] + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for j in range(h * RES):
         for i in range(w * RES):
@@ -446,6 +474,10 @@ def faces(fm, p, rock=None, made=False, walls=()):
                 elif ny is not None:
                     if y - ny > 1e-6 or (q in p['kept'] and ny - y > 1e-6):
                         upright('wall', i, j, side, ny, y)
+                elif kind.get(q) == 'pit' and q in bottom:      # the round hole has its own sides; the floor goes on at its level to the cell's edge
+                    level_y = p['height'][p['level'][q]]
+                    if y - level_y > 1e-6:
+                        upright('wall', i, j, side, level_y, y)
                 elif q in bottom:
                     upright('wall', i, j, side, bottom[q], y)
                 elif kind.get(q) == 'water':
