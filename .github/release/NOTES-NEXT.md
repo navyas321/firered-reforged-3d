@@ -120,6 +120,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Route 20's sea has one sheet where a second model's twin lay over it, and the sea runs on past it.
 - The islands of the Sevii Islands have Kanto's foam strip where the water meets the lawn.
 - Pallet Town's pond bank has no sloping lime strip beside it, and the Ember Spa's hot springs are drawn in cave water, not a flat sheet.
+- A pond that has no water of its own is drawn in the water of a map that has, with its bed: Berry Forest's pond, not a flat sheet.
 
 **Maps: piers, bridges and harbours**
 
