@@ -173,6 +173,7 @@ RELEASED_FUNCTIONS = (
     ('glb_stage', 'key'),
     ('glb_stage', 'read'),
     ('glb_stage', 'staged'),
+    ('glb_stage', 'put'),
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),

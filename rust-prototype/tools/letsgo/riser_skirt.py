@@ -614,7 +614,10 @@ def write_skirt(path, groups):
     prims = []
     for (src, name), faces, rate in groups:
         j, b = glb_merge.read(src)
-        mi = next(k for k, mt in enumerate(j['materials']) if mt.get('name') == name)
+        names = [mt.get('name') for mt in j['materials']]
+        if name not in names:
+            raise KeyError('%s holds no material %r, only %s' % (os.path.basename(src), name, names))
+        mi = names.index(name)
         material = wet_rules._copy_material(out, j, b, mi)
         pos, uvs, idx, normals = [], [], [], []
         for (a, c, ta, tc, bot, n, s0, s1, *_) in faces:
@@ -701,7 +704,7 @@ def bank_pick_by_level(files, bank=None):
     # design-banks (D-1349): where the map's shore was planned (`bank`, its <map>_bank.glb), a skirt face wears the material of the run it stands by
     runs = []
     if bank and os.path.exists(bank):
-        for mat, t in ((m, t) for _, m, t in world_fit.glb_triangles(bank, materials=True)):
+        for mat, t in ((m, t) for _, m, t in world_fit.glb_triangles(bank, materials=True, pictures=True)):      # the material's whole name: write_skirt asks the file for it
             runs.append((sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3, mat))
 
     def pick(face):

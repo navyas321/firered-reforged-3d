@@ -170,3 +170,14 @@ def test_a_sea_rock_that_holds_one_of_firereds_rock_cells_stays():
     entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
     low_over_walked.apply(out, 't', fm, entry, log=lambda s: None)
     assert {round(v[0], 3) for _, t, _ in harbour_rules.triangles_uv(path) for v in t} == {0.6, 2.4}
+
+
+def test_a_file_of_many_pieces_is_read_without_being_copied_for_each():
+    """The import's water step stood for minutes on Berry Forest (127 MB, some 9000 pieces): the whole buffer was copied for every accessor read."""
+    import glob
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in glob.glob(os.path.join(here, '*.py')):
+        if os.path.basename(path).startswith('test_'):
+            continue
+        with open(path, encoding='utf-8-sig') as f:
+            assert '(j, bytes(b), ' not in f.read(), os.path.basename(path)
