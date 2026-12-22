@@ -6851,7 +6851,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if piece_fence:
             log(f'{mid}: {len(piece_fence)} fence cell(s) a fill piece lies on were left to the game filler: covered by the piece')
     if cave and not stand:
-        rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log)
+        rock = cave_rock(mid, fm, out, entries_out, heights, models.work, log, stone=own_stone(heights['fill'], mine, made_things))
         if rock:
             entries_out.append(rock)
     # Measured from what was made: every blocked cell is covered (a Let's Go thing or fill, cover 0.5 or more) or left to the
@@ -7149,7 +7149,20 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
-def cave_rock(mid, fm, out, scenes, heights, work, log=print):
+def own_stone(fills, mine, made_things):
+    """rock-tunnel-torn-walls (the grey box at (45,27)): (file, scale, stretch) of the cave's own stone as one of its rock cells already stands it: the first, in cell order,
+    of the drawn rock fills of the map's own models (`mine`) that is a whole stone (no mound, low thing, slice or turned copy); None where the cave has none."""
+    for f in sorted(fills, key=lambda f: tuple(f['cell'])):
+        src = f.get('source')
+        if not src or f.get('kind') != 'rock' or not f.get('drawn') or f.get('low') or f.get('mound') or src['model'] not in mine or src.get('slice') or src.get('turn'):
+            continue
+        path = made_things.get((src['model'], tuple(tuple(k) for k in src['parts']), False, False, 0))
+        if path:
+            return path, f.get('scale', 1.0), f.get('stretch', 1.0)
+    return None
+
+
+def cave_rock(mid, fm, out, scenes, heights, work, log=print, stone=None):
     """BUG-eb1fffef: a cave drawn from its own Let's Go scene shows its own rock on every blocked cell its scenes leave bare, where
     the game stood the kit's small tree (world_fill.rs fillers: a cave's filler is its undergrowth), so trees stood in caves
     (Seafoam Islands B3F's ice). The cells are those the game would fill: a side that meets a cell one walks on and shows
@@ -7194,8 +7207,13 @@ def cave_rock(mid, fm, out, scenes, heights, work, log=print):
     if picture is None:
         raise stand_in.SeviiError(f"{mid}: the cave's cliff {looks['wall']} wears no picture")
 
-    made = stand_in.rock_faces(cells, open_sides, ground, looks['wall_height'], lambda x, z: stand_in.rock_least(ground, x, z))
-    stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
+    if stone:
+        # R15: a plain box on a bare blocked cell is a plain block; the cell takes the cave's own stone where it has one (own_stone)
+        path, k, ky = stone
+        glb_merge.merge([(path, [(float(x), ground(x, z), float(z), k if ky == 1.0 else (k, k * ky, k)) for x, z in sorted(cells)])], dst)
+    else:
+        made = stand_in.rock_faces(cells, open_sides, ground, looks['wall_height'], lambda x, z: stand_in.rock_least(ground, x, z))
+        stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
     for x, z in cells:
         heights['cover'][z][x] = 1.0
     # a box with no top (a lone one) shows no cover samples: the walls file must still not list its cell (walls_without_no_cube)
