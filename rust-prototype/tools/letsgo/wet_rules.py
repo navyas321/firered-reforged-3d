@@ -2495,17 +2495,29 @@ def island_pond_levels(heights):
     return {tuple(c): q['level'] for q in heights.get('ponds', []) if q.get('level') is not None for c in q['cells']}
 
 
-def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_cut=False):
+SUNK = 0.1     # cells: foam this far under the water of its cell lies under the sheet and does not show
+
+
+def on_its_water(near, level):
+    """The foam row `near` at the height of the water at `level` where it lies under it; else as it is."""
+    if level is None or near[3] > level - SUNK:
+        return near
+    return near[:2] + (round(level + 0.02, 3),) * 2 + near[4:]
+
+
+def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_cut=False, surface=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
     line (the strip is on the water side of it, `depth` out from it).
+    `surface` ({water cell: level}, the step's own reading): no strip lies under the water of its cell, whatever foam it takes its height from (BUG-0493bfb0).
     `donor` (lawn-water-notches): a foam row (foam_triangles') to take the picture, depth and heights from where a pond edge has no foam of its own near it: a made
     Sevii map's water edges take Kanto's (`sevii_foam_donor`). A pond's edge is served by the foam `after` W5 only (sevii-foam-nine)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
     levels = levels or {}
+    surface = surface or {}
     for z in range(h):
         for x in range(w):
             if tiles[z][x] != 'W':
@@ -2532,6 +2544,7 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                     else:
                         # BUG-0493bfb0 (design-banks rule g): a face at the shore is upright: foam rising to it stood white against it, so the strip lies flat
                         near = near[:3] + (near[2],) + near[4:]
+                    near = on_its_water(near, surface.get((x, z)))
                     depth = min(max(near[4], 0.15), 0.5)
                     tx, tz = (0, 1) if dx else (1, 0)
                     ends = []
@@ -2571,6 +2584,7 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                 depth = min(max(near[4], 0.15), 0.5)
                 if donor is not None and (x, z) in levels:
                     near = near[:2] + (round(levels[(x, z)] + 0.02, 3),) * 2 + near[4:]
+                near = on_its_water(near, surface.get((x, z)))
                 if dx:
                     out.append((mx, mz - 0.5, mx, mz + 0.5, depth, near[2], near[2], near[5], near[6], (-dx, 0)))
                 else:
@@ -3266,7 +3280,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files), land_cut)
         if more - bare:
             foam = [n + take_foam(f, fm['tiles'], beside(f), beyond, bare | more, level)[0] for n, f in zip(foam, files)]
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut)
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut, got['deep'])
     if eased_of(entry, fm['tiles'], ()) is not None:
         import shore
         strips = shore.eased_foam(strips, fm['tiles'])

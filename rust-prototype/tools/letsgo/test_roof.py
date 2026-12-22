@@ -26,4 +26,4 @@ def test_nothing_is_stood_over_the_shaft_of_an_aerial():
 def test_the_dojos_windows_are_the_round_ones():
     with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
         rows = json.load(f)["made_by_rule"]
-    assert any(r["map"] == "SaffronCity_Dojo" and r["kind"] == "window" and r["how"] == "porthole" for r in rows)
+    assert any(r["map"] == "SaffronCity_Dojo" and r["kind"] == "window" and r["how"] == "round_window" for r in rows)

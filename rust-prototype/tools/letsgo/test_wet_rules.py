@@ -1470,6 +1470,22 @@ class Wet(unittest.TestCase):
         tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
         self.assertTrue([t for t in tris if all(1.6 < v[2] < 2.1 for v in t)], "no sheet under the streak in open water: it is the surface, it stays")
 
+    def test_a_strip_never_lies_under_the_water_of_its_cell(self):
+        # BUG-0493bfb0 (Kindle Road (1,127), Trainer Tower (45,29), seen with no foam): a made Sevii map's strip took the height of the nearest foam there was, or
+        # the donor's, at the sea's -2.0, while the water on its cell stood at -0.48: the strip lay under the bed and no foam showed.
+        water = {(x, z): -0.48 for z, row in enumerate(self.POND) for x, c in enumerate(row) if c == 'W'}
+        deep = self.foam_file(tempfile.mkdtemp(), [(1.0, 5.0, 1.15, 1.45)], y=-2.0)
+        before = wet_rules.foam_triangles([deep])
+        donor = before[0]
+        for ponds in ((), frozenset(water)):
+            strips = wet_rules.shore_strips(self.POND, before, [], ponds, donor if ponds else None, None, True, water)
+            self.assertTrue(strips)
+            self.assertEqual({(st[5], st[6]) for st in strips}, {(-0.46, -0.46)}, ponds and 'as ponds' or 'as sea')
+        # and foam that stands on its water keeps its own height
+        high = self.foam_file(tempfile.mkdtemp(), [(1.0, 5.0, 1.15, 1.45)])
+        strips = wet_rules.shore_strips(self.POND, wet_rules.foam_triangles([high]), [], (), None, None, True, water)
+        self.assertTrue(strips and all(abs(st[5] + 0.47) < 1e-6 for st in strips))
+
     def test_a_strip_is_written_in_a_foam_material_whose_name_carries_a_picture_suffix(self):
         # The foam triangles name their material as world_fit.glb_triangles does, cut at "|" (a Let's Go material is "wave_com|<picture>"); write_foam looks the
         # file's own material up by that label (the first import of the 27 maps stopped in it: StopIteration).
