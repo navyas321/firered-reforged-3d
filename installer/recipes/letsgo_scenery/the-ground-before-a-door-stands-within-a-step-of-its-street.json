@@ -1,0 +1,9 @@
+{
+  "id": "the-ground-before-a-door-stands-within-a-step-of-its-street",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "The ground before a building's door is raised no higher than the walked cells beside it, and never further under the door than a step",
+  "gains": "no wedge of dirt at the house door left of Cerulean's Pokemon Center",
+  "at": "1.3.3"
+}

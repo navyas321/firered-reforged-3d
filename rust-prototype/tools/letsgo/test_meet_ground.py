@@ -162,3 +162,14 @@ def test_a_canopy_over_the_door_is_no_wall_for_the_recess():
     canopy = dict(key=(2, 0), kind='building', tris=[('bm_comroof01', [(1.0, 1.0, 5.0), (3.0, 1.0, 5.0), (3.0, 1.2, 6.5)])], bbox=(1.0, 3.0, 5.0, 6.5))
     down = dict(opening='down', bbox=(1.5, 2.5, 5.9, 6.0))
     assert f.door_recess([wall, canopy], (2.0, 6.0), down) == f.door_recess([wall], (2.0, 6.0), down) == 0.0
+
+
+def test_the_cell_in_front_of_a_door_stands_within_a_step_of_the_door_and_of_its_street():
+    # Cerulean's burgled house: the floor half a tile over the street, the ground under it and before it lower (BUG-028f73a1)
+    res, w, h = 2, 12, 12
+    part = box_building(3, 7, 3, 5)
+    grid = [[-0.5] * (w * res) for _ in range(h * res)]
+    area_rules.meet_ground(grid, res, w, h, [part], (0, 0), (0, 0), 1.0, 0.0, [(5, 5), (5, 6)], front=[(5, 6)], beside=[(4, 6), (6, 6), (5, 7)])
+    front = grid[int((6.0 + 0.5) * res)][int((5.0 + 0.5) * res)]
+    assert 0.0 - front <= area_rules.DOOR_STEP + 1e-9, front          # the door's foot and the cell before it
+    assert front - -0.5 <= area_rules.DOOR_STEP + 1e-9, front         # the cell before the door and the street
