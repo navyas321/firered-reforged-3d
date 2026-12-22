@@ -13371,6 +13371,8 @@ mod tower_tests;
 #[cfg(test)]
 mod flute_tests;
 #[cfg(test)]
+mod map_sound_tests;
+#[cfg(test)]
 mod fame_tests;
 #[cfg(test)]
 mod repel_tests;

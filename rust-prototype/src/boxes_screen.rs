@@ -1343,5 +1343,11 @@ pub(crate) mod tests {
         assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_SELECT"]);
         assert_eq!(screen(&app), (None, None, None, Some(hi::PLACED_IN_BAG_LINE.to_string())));
         assert_eq!((app.world().resource::<Session>().state.party[0].held_item, potions(&app)), (0, vec![(potion, 999)]), "TAKE for a party place");
+        // BUG-11adf03a: leaving the storage is heard (Task_OnBPressed, pokemon_storage_system_tasks.c 2025: SE_PC_OFF), alone; a trade's chooser is no PC.
+        app.world_mut().resource_mut::<BoxesScreen>().open_from_menu();
+        assert_eq!(press(&mut app, KeyCode::ShiftLeft), vec!["SE_PC_OFF"]);
+        assert!(!app.world().resource::<BoxesScreen>().open);
+        app.world_mut().resource_mut::<BoxesScreen>().open_for_choice();
+        assert!(!press(&mut app, KeyCode::ShiftLeft).contains(&"SE_PC_OFF"));
     }
 }
