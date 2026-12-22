@@ -4,6 +4,8 @@ on the other side of it, its door facing him. Made-up map: warps (south arrows) 
 import os
 
 import area_rules
+import scene_ground
+from test_cut_over_cells import made_building
 
 
 def fm(arrow=0x65, north='.'):
@@ -46,7 +48,15 @@ def test_only_a_way_out_walked_into_and_only_when_walked_cells_are_walled_in():
     assert turn(fm(north='X')) is None, 'it walls in nothing one walks on'
 
 
-def test_the_importer_turns_such_a_building():
+def test_the_importer_turns_such_a_building_and_the_turn_is_a_reflection_with_its_faces_outward():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
         src = f.read()
     assert 'area_rules.past_the_warp(' in src and "scene_ground.mirror_glb(dst, turn['axis'], turn['plane'])" in src
+    path = made_building([[(0, 0, 5), (4, 0, 5), (4, 3, 5)], [(0, 0, 5), (4, 3, 5), (0, 3, 5)], [(-0.5, 3, 4), (4.5, 3, 4), (4.5, 3, 6)]], at=(1.0, 2.0))
+    was = scene_ground.world_tris(path)
+    scene_ground.mirror_glb(path, 2, 8.5)
+    now = scene_ground.world_tris(path)
+    assert len(now) == len(was) == 3
+    for a, b in zip(was, now):
+        want = [(v[0], v[1], 17.0 - v[2]) for v in (a[0], a[2], a[1])]      # the winding turns, so the face still looks outward
+        assert all(abs(p - q) < 1e-4 for v, w in zip(want, b) for p, q in zip(v, w)), (want, b)
