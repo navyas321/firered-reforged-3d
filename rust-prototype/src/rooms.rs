@@ -1885,6 +1885,28 @@ pub fn plan(map: &Map) -> Plan {
     out
 }
 
+/// bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face. `rect` is the line it hangs on, at its wall cell's edge; where the
+/// full-height wall drawn in that cell stops short of the edge (a partition), the line goes back to the wall's face. It never comes forward.
+pub fn on_wall_face(drawn: &[WallBox], front: Side, rect: Rect) -> Rect {
+    let step = front.step();
+    let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
+    let along = 1 - axis;
+    let line = rect.lo[axis];
+    // how far towards the room each box of the wall cell behind the line reaches, along the whole of the thing
+    let face = drawn
+        .iter()
+        .filter(|b| b.height == WALL_HIGH && b.rect.lo[along] < rect.hi[along] - 0.01 && b.rect.hi[along] > rect.lo[along] + 0.01)
+        .filter(|b| (b.rect.centre()[axis] - (line - way * 0.5)).abs() < 0.5)
+        .map(|b| way * if way > 0. { b.rect.hi[axis] } else { b.rect.lo[axis] })
+        .fold(f32::NEG_INFINITY, f32::max)
+        * way;
+    let mut out = rect;
+    if face.is_finite() && (line - face) * way > 0.01 {
+        (out.lo[axis], out.hi[axis]) = (face, face);
+    }
+    out
+}
+
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
 fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
     let d = Cell(room.0 - wall.0, room.1 - wall.1);
@@ -3261,12 +3283,29 @@ mod tests {
         let p = plan(&m);
         let drawn = drawn_walls(&m, &p);
         let high = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
-        for pz in [1.6, 2.0, 2.6, 3.0, 3.4] {
+        for pz in [1.6, 2.0] {
             assert!(high(6.0, pz), "the partition is low or gone at z {pz}");
+        }
+        // the end cell is drawn by its edges (floor under its middle): both its faces stand full
+        for pz in [2.6, 3.0, 3.4] {
+            assert!(high(5.6, pz) && high(6.4, pz), "the partition's end is low or gone at z {pz}");
         }
         for px in [5.6, 6.0, 6.4] {
             assert!(high(px, 0.5 - PARTITION / 2.), "a gap in the back wall at x {px}");
         }
+    }
+
+    /// bedroom-notice-floats: a made-up thin wall, a partition down the middle of column 3, and a thing hung on the east edge of that cell.
+    #[test]
+    fn a_thing_hung_on_a_thin_wall_lies_on_its_face() {
+        let wall = |x0: f32, x1: f32| WallBox { rect: Rect { lo: [x0, 0.5], hi: [x1, 2.5] }, height: WALL_HIGH };
+        let hung = Rect { lo: [3.5, 0.5], hi: [3.5, 1.5] };
+        let on = on_wall_face(&[wall(2.9, 3.1)], Side::East, hung);
+        assert_eq!((on.lo, on.hi), ([3.1, 0.5], [3.1, 1.5]), "on the partition's east face");
+        assert_eq!(on_wall_face(&[wall(2.5, 3.5)], Side::East, hung).lo, hung.lo, "a whole wall cell: already on its face");
+        assert_eq!(on_wall_face(&[], Side::East, hung).lo, hung.lo, "no wall drawn there: left where it was");
+        let west = Rect { lo: [2.5, 0.5], hi: [2.5, 1.5] };
+        assert_eq!(on_wall_face(&[wall(2.9, 3.1)], Side::West, west).lo, [2.9, 0.5], "from the west side too");
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
