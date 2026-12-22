@@ -453,3 +453,26 @@ def test_what_rides_on_a_made_counter_is_drawn_on_its_top():
     got = R.own_room.on_surfaces(lamps, lay, surfaces)
     assert [(at, top, tris) for at, top, tris in got] == [((4.4, 2.4), 0.7, ["left"]), ((10.4, 2.4), 0.7, ["right"])]
     assert R.own_room.on_surfaces(lamps, lay, {(4, 2): 0.7}) is None, "one of them stands on nothing made"
+
+
+def test_a_part_holding_things_apart_is_several_things_and_what_lies_on_one_is_of_it():
+    """The Center's two glass tables are one part; its flowers and glass are parts of their own on them."""
+    U = 100.0
+    tables = [((0, 100, 0, 100), (0.0, 40.0), ["a"]), ((1000, 1100, 0, 100), (0.0, 40.0), ["b"]), ((30, 70, 30, 70), (40.0, 60.0), ["flower"]),
+              ((0, 300, 0, 300), (0.0, 1.0), ["rug"])]
+    got = R.own_room.things_apart(tables, U)
+    assert sorted(sorted(t["tris"]) for t in got) == [["a", "flower"], ["b"], ["rug"]]
+
+
+def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
+    blocked = lambda x, z: x <= 0
+    assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)
+    assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, {(0, 3), (0, 2), (0, 4)}) is None
+    assert R.own_room.slide_to_blocked(((3.0, 4.0), (3.0, 4.0)), blocked, set()) is None, "more than a cell away: not drawn"
+
+
+def test_firereds_seat_takes_lets_gos_seat_on_or_beside_its_cell():
+    things = [{"words": {"chair"}, "box": (((11.2, 12.0), (5.1, 5.9)))}, {"words": {"chair"}, "box": ((12.1, 12.9), (5.1, 5.9))},
+              {"words": {"sofa"}, "box": ((0.0, 1.0), (5.0, 7.0))}]
+    assert R.own_room.takes([[(11, 5)], [(12, 5)]], things, {"chair", "stool"}) == [0, 1]
+    assert R.own_room.takes([[(11, 5)], [(20, 5)]], things, {"chair"}) is None, "a run with none keeps what it had"

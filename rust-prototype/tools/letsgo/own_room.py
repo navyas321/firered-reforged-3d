@@ -297,3 +297,58 @@ def nearest_model(size, kinds, models):
 def stand_in(row, size, kinds, models):
     """The model a room's rooms.json `row` is built from as a stand-in: the one it names when it says `why`, else the nearest (`nearest_model`)."""
     return row['letsgo'] if row.get('why') else nearest_model(size, kinds, models)
+
+
+# D-1403: Let's Go's things on cells FireRed lets one walk on.
+FLAT_HIGH, APART = 0.1, 0.1      # cells: a thing no higher lies flat; lumps further apart than this are two things
+
+
+def things_apart(lumps, unit):
+    """`lumps` [((x0, x1, z0, z1), (low, high), triangles)] as things: lumps whose outlines meet, or lie nearer than APART, are one; a flat one (a rug)
+    stays itself. [{"box": (x0, x1, z0, z1), "y": (low, high), "tris": [...]}]."""
+    gap, flat = APART * unit, FLAT_HIGH * unit
+    got = [{"box": tuple(b), "y": tuple(y), "tris": list(t)} for b, y, t in lumps]
+    thin = lambda t: t["y"][1] - t["y"][0] <= flat
+    i = 0
+    while i < len(got):
+        a = got[i]
+        for j in range(len(got) - 1, i, -1):
+            b = got[j]
+            if thin(a) != thin(b):
+                continue
+            p, q = a["box"], b["box"]
+            if p[0] <= q[1] + gap and q[0] <= p[1] + gap and p[2] <= q[3] + gap and q[2] <= p[3] + gap:
+                a["box"] = (min(p[0], q[0]), max(p[1], q[1]), min(p[2], q[2]), max(p[3], q[3]))
+                a["y"] = (min(a["y"][0], b["y"][0]), max(a["y"][1], b["y"][1]))
+                a["tris"] += b["tris"]
+                del got[j]
+                i -= 1      # (grown: looked at again)
+                break
+        i += 1
+    return got
+
+
+def slide_to_blocked(box, blocked, held):
+    """(b): the least shift (dx, dz), at most a cell each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
+    blocked and hold nothing; None where there is none. (0, 0) where it stands so already."""
+    steps = [s / 4 for s in range(-4, 5)]
+    for dx, dz in sorted(((a, b) for a in steps for b in steps), key=lambda d: (d[0] ** 2 + d[1] ** 2, d)):
+        (x0, x1), (z0, z1) = box
+        if stands_on_blocked(((x0 + dx, x1 + dx), (z0 + dz, z1 + dz)), blocked, held):
+            return dx, dz
+    return None
+
+
+def takes(runs, things, words):
+    """(a): for each run of FireRed's cells, Let's Go's thing of one of `words` on or beside it (`at_place`), the nearest, each thing once; None where
+    a run finds none."""
+    out = []
+    for cells in runs:
+        cx = sum(c for c, _ in cells) / len(cells) + 0.5
+        cz = sum(r for _, r in cells) / len(cells) + 0.5
+        near = [(((t["box"][0][0] + t["box"][0][1]) / 2 - cx) ** 2 + ((t["box"][1][0] + t["box"][1][1]) / 2 - cz) ** 2, i) for i, t in enumerate(things)
+                if i not in out and t["words"] & words and at_place(t["box"], cells)]
+        if not near:
+            return None
+        out.append(min(near)[1])
+    return out
