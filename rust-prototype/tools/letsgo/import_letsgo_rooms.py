@@ -1438,6 +1438,24 @@ class Model:
         tris = self.objects[o][1]
         return shelf_cut([item((bone, m)) for m in members], [item(k) for k in keys], lambda a, end, at: end_panel(tris, a, end, at)) is not None
 
+    def whole_of(self, i):
+        """Rule 2 (design/ROOMS-WHOLE-1222): the thing `i` with what holds it, covers it and lies on it (held_by), whatever its height: a new
+        object, or `i` itself where nothing does."""
+        extra = self.held_by(i)
+        if extra is None:
+            return i
+        if ("all", i) not in self.splits:
+            raw, k = i, "whole"
+            if i in self.objects:
+                raw, _, k = self.objects[i]
+                while raw in self.objects:
+                    raw = self.objects[raw][0]
+            n = len(self.m["bones"]) + len(self.objects)
+            mine = self.objects[i][1] if i in self.objects else self.triangles([i])
+            self.objects[n] = (raw, list(mine) + self.objects[extra][1], k)
+            self.splits[("all", i)] = n
+        return self.splits[("all", i)]
+
     def held_by(self, i):
         """What HOLDS a thing beside what rides on it: the lumps of the other parts of its set that hang together with it (set_components) and lie
         within its own outline, a quarter cell more at most (a bookcase's case round its books; a rail along the whole wall is no case of one). A new
@@ -6032,7 +6050,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             continue
         q, window, _ = how
         bones = [t["bone"]] + carried.get(t["bone"], [])
-        case = mdl.held_by(t["bone"]) if t["bone"] in mdl.objects else None      # (a cluster's thing has its case in another part)
+        case = mdl.held_by(t["bone"])      # (a thing's case, top or stem may be another part's)
         if case is not None and case not in bones:
             bones.append(case)
         at = min(r["cells"], key=lambda c: (c[1], c[0]))
@@ -6634,6 +6652,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                         under = by_bone.get(part_names[1])
                 if bone is None or (len(part_names) > 1 and under is None):
                     raise SystemExit(f"rooms: {name} is a released room: its {kind} must be the part {pin['source']} as it shipped, and your Let's Go files do not hold that part")
+                if under is None and (not pin.get("grouping") or re.search(r"#lumps\d+$", part_names[0])):
+                    bone = mdl.whole_of(bone)      # rule 2: a released piece is the whole of its thing too (a part of one is never offered)
                 if under is not None and info.get("device"):
                     mdl.narrow_pairs.add((bone, under))
                 if "whole" in pin:

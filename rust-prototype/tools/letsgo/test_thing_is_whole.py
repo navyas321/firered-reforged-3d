@@ -82,3 +82,19 @@ def test_every_center_is_offered_its_own_seats_and_table_released_or_not():
         got = R.seats_offered(plan, pieces, "t002pc01/x", frozen, "center")
         assert set(got) == {"walked blue stool", "table"}, (frozen, got)
     assert set(R.seats_offered(plan, pieces, "t002pc01/x", True, "other")) == {"walked blue stool"}, "a released house keeps its table"
+
+
+def test_a_table_with_a_cloth_hanging_under_its_top_is_one_thing_on_every_route():
+    """Rule 2 (ROOMS-WHOLE): the thing with what holds it, covers it and lies on it, whatever its height; the same object when nothing does."""
+    m = model()
+    whole = m.whole_of(3)
+    assert whole != 3 and m.objects[whole][1] == [tri("book a"), tri("case a")]
+    assert m.whole_of(3) == whole
+    m.children, m.splits, m.near_cache = {0: [1]}, {}, {}
+    assert m.whole_of(3) == 3, "nothing holds it: the thing itself"
+
+
+def test_the_pin_and_the_own_pick_take_the_whole_thing():
+    src = open(R.__file__, encoding="utf-8").read()
+    assert 'if t["bone"] in mdl.objects else None' not in src, "a part that is no cluster has its case too"
+    assert "bone = mdl.whole_of(bone)" in src
