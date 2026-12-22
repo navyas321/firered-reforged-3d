@@ -228,10 +228,11 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         import import_letsgo_rooms as R
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
         dest = tempfile.mkdtemp()
-        plan = [{"kind": "porthole", "cells": [[3, 2]], "size": [1.0, 1.0]}, {"kind": "crates", "cells": [[5, 6], [6, 6]], "size": [2.0, 1.0]}]
+        plan = [{"kind": "porthole", "cells": [[3, 2]], "size": [1.0, 1.0], "side": "north"}, {"kind": "crates", "cells": [[5, 6], [6, 6]], "size": [2.0, 1.0], "side": "east"}]
         out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lambda x: None, 90)
         self.assertEqual([(e["kind"], e["part"], e["at"], e["turn"], e["scale"], e["source"]) for e in out],
-                         [("porthole", "made:porthole", [3.0, 2.0], 90, 1, "made:porthole"), ("crates", "made:crates", [5.5, 6.0], 90, 1, "made:crates")])
+                         [("porthole", "made:porthole", [3.0, 2.0], 180, 1, "made:porthole"), ("crates", "made:crates", [5.5, 6.0], 90, 1, "made:crates")],
+                         "a made piece turns to its row's side and not by the scene's turn (90 here): a porthole on a north wall faces north")
         j, _ = P._read_glb(os.path.join(dest, "SSAnne_Deck_piece_01_crates.glb"))
         acc = [a for a in j["accessors"] if "min" in a and len(a["min"]) == 3]
         self.assertTrue(acc and max(a["max"][0] for a in acc) - min(a["min"][0] for a in acc) > 1.5, "the crate fills its two cells, not one")

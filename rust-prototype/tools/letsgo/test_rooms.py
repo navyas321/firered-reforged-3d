@@ -500,6 +500,25 @@ class Rules(unittest.TestCase):
                   "tilesets": ["primary/building", "secondary/pokemon_center"]}
         self.assertEqual(self.R.room_kinds(stairs, table, []), ({"stairs up": (1, 1, False)}, []))
 
+    def test_a_cabin_door_on_a_plain_cell_of_the_plan_is_a_kind_of_the_room(self):
+        # furn-made-by-rule: the S.S. Anne 3F corridor's cabin door at (0, 4) stands on a walkable cell with no behaviour: it was skipped, so no door was made.
+        table = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))
+        row = [r for r in table["rows"] if r["kind"] == "cabin door" and r["tileset"] == "secondary/ss_anne"][0]
+        mid = int(row["ids"][0], 16)
+        world_map = {"source": "T", "tiles": [[0]], "cells": [mid], "behaviors": [0], "tilesets": ["primary/general", "secondary/ss_anne"]}
+        self.assertEqual(self.R.room_kinds(world_map, table, []), ({"cabin door": (1, 1, False)}, []))
+
+    def test_a_flight_made_by_rule_reaches_the_height_a_way_up_leads_to_and_only_a_way_up_is_made(self):
+        import tempfile
+        R = self.R
+        out = os.path.join(tempfile.mkdtemp(), "f.glb")
+        size, ys = R.flight_piece(out, 2.0, 3.0)
+        self.assertAlmostEqual(size[0], 2.0, 2)
+        self.assertAlmostEqual(size[2], 3.0, 2)
+        self.assertAlmostEqual(ys[1], R.STAIRS_REACH / R.UNIT, 2)
+        self.assertTrue(R.flight_instead_of_floor("stairs up") and R.flight_instead_of_floor("stairs"))
+        self.assertFalse(R.flight_instead_of_floor("stairs down") or R.flight_instead_of_floor("escalator up"))
+
     def test_tokens(self):
         self.assertEqual(self.R.tokens("bm_tv011"), {"bm", "tv"})
         self.assertIn("spaceshuttle", self.R.tokens("object02_SpaceShuttle"))

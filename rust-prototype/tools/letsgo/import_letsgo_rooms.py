@@ -175,7 +175,9 @@ def room_kinds(world_map, table, corrections):
             if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
                 # RC-15: a rug or a chair at a table is a plain cell, named by its metatile.
                 k = by.get((ts, mid))
-                if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "cushion"):
+                # furn-made-by-rule: a door or porthole made by rule on a walkable cell of the plan is its kind too (the S.S. Anne 3F corridor's cabin door at (0, 4)
+                # stands on a plain cell: it was skipped here and no door was made, with no log line)
+                if k is not None and (table["kinds"].get(k, {}).get("class") in ("cover", "cushion") or table["kinds"].get(k, {}).get("made") in ("door", "porthole")):
                     kinds.setdefault(k, set()).add((x, z))
                 continue
             # FireRed's behaviour names a counter whatever its picture (MB_COUNTER, 0x80: one talks across it; rooms.rs cell_kind).
@@ -3471,6 +3473,25 @@ def crate_piece(out, w, d):
 
 # furn-made-by-rule: the makers a deck piece with no part of its kind in the scene is made by, by the kind's `made` word in room-kinds.json
 # or, for the deck's loose things, by the kind's name.
+def flight_piece(out, w, d):
+    """furn-made-by-rule (the Celadon Hotel's stairs up, the Pokemon Mansion 1F steps): a flight of steps made by rule on the plan's cells (`w` across, `d` along,
+    entry looking south): steps cut to the cells, each as long as its share of `d` and as high as its share of the height a way up leads to (STAIRS_REACH), so the
+    top step is as high as the way reaches. Floor at y = 0."""
+    n = max(3, round(d * 3))
+    top = STAIRS_REACH / UNIT
+    hx, run = w / 2, d / n
+    steps = [((-hx, 0.0, d / 2 - (i + 1) * run), (hx, top * (i + 1) / n, d / 2 - i * run)) for i in range(n)]
+    return _made_parts(out, [("step", (0.62, 0.58, 0.52, 1.0), steps)])
+
+
+def flight_instead_of_floor(kind):
+    """furn-made-by-rule: a stairs kind (not one leading down) the rule finds no flight for is made as a flight on its cells, not left to show the floor or blocks."""
+    return kind.startswith("stairs") and not kind.endswith("down")
+
+
+# A made piece stands in FireRed's own frame (not the scene's), facing south as made: it turns only to the side the plan row says it faces
+# (Bevy's yaw: +90 faces east), never by the scene's turn, which is for the parts cut from the scene's own frame.
+SIDE_TURN = {"south": 0, "east": 90, "north": 180, "west": 270}
 DECK_MAKERS = {"door": door_piece, "porthole": porthole_piece, "barrel": barrel_piece, "crates": crate_piece}
 
 
@@ -3561,7 +3582,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
         cells = x["cells"]
         out.append({"kind": x["kind"], "cells": cells, "part": f"made:{how}", "source": f"made:{how}", "path": "letsgo/rooms/" + name,
                     "at": [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2],
-                    "turn": turn, "scale": 1,
+                    "turn": SIDE_TURN.get(row.get("side", "south"), 0), "scale": 1,
                     "found": f"made by rule (furn-made-by-rule): the scene has no part for a {x['kind']}, and the cell is not left bare"})
         log(f"rooms: {map_name}: piece {x['kind']} at {cells} made by rule ({how}): {x['why']}")
     log(f"rooms: {map_name}: census: FireRed pieces drawn {len(out)} of {len(taken) + len(listed)}")
@@ -4062,6 +4083,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         fitted = {}   # BUG-cf3f1557: kind -> the runs (width, depth) its own building's part on a base is fitted to (fitted_piece), one file each
         kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
+        flights = set()   # furn-made-by-rule: the stairs kinds made as a flight
         left_why = None
         for kind, want in sorted(kinds.items()):
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
@@ -4491,10 +4513,24 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # 1F stairs would stand 1.25 high where the wall is 2.8), so it keeps its full height and is fitted
                             # along its run; the squeeze (not below 0.45) is the listed fault and the room stays buildable.
                             found = item[1:] + (place + f", none fits: fitted along its run, full height kept, squeezed to {whole_s:.2f} (a listed fault, bound {STAIRS_BOUND})",)
+                        elif stairs and flight_instead_of_floor(kind) and not frozen(name):
+                            made_here[kind] = want     # furn-made-by-rule: the Mansion 1F steps (squeezed to a third) are made as a flight, not left out whole
+                            flights.add(kind)
+                            found = None
+                            log(f"rooms: {name}: {kind}: no flight fits (scaled whole {whole_s:.2f}): made by rule as a flight")
                         else:
                             unbound[(name, kind)] = whole_s
                     else:
                         found = item[1:] + (place + ", none fits: covers under half its cells",)
+            if not found and kind in flights:
+                unbound.pop((name, kind), None)
+                continue
+            if not found and floor_rule is not None and flight_instead_of_floor(kind) and not frozen(name):
+                unbound.pop((name, kind), None)
+                made_here[kind] = want
+                flights.add(kind)
+                log(f"rooms: {name}: {kind}: no flight fits its cells ({floor_rule['why']}): made by rule as a flight")
+                continue
             if not found and floor_rule is not None:
                 unbound.pop((name, kind), None)
                 floor_rule["why"] += "; the line has no piece for it either"
@@ -4514,11 +4550,22 @@ def make_rooms(run, rooms, log=print, announce=None):
                 gx, gz, _ = squeeze(e_c, q_c, floor_rule["cells"]) if e_c else (1.0, 1.0, True)
                 line = (f"the line's own pick {mdl.key}:{mdl.name(bone)} ({place}) is drawn at {gx:.2f} x {gz:.2f} on its "
                         f"{floor_rule['cells'][0]} x {floor_rule['cells'][1]} cells")
+                if (min(gx, gz) < 0.5 or (name, kind) in unbound) and flight_instead_of_floor(kind) and not frozen(name):
+                    unbound.pop((name, kind), None)
+                    made_here[kind] = want
+                    flights.add(kind)
+                    log(f"rooms: {name}: {kind}: {line}, below half: made by rule as a flight (furn-made-by-rule)")
+                    continue
                 if min(gx, gz) < 0.5 or (name, kind) in unbound:
                     unbound.pop((name, kind), None)
                     floor_rule["why"] += f"; {line}, below half (RC-19)"
                     entry.setdefault("left_out", {})[kind] = floor_rule
                     log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
+                    continue
+                if kind == "stairs up" and not way_up_whole(mdl, bone, kind, squeeze(e_c, q_c, want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)) and not frozen(name):
+                    made_here[kind] = want
+                    flights.add(kind)
+                    log(f"rooms: {name}: {kind}: the line's pick is no way up: made by rule as a flight (furn-made-by-rule)")
                     continue
                 if kind == "stairs up" and not way_up_whole(mdl, bone, kind, squeeze(e_c, q_c, want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)):
                     # 0.17.2: a way up is kept only as one, by the test the line's own pick passes (`way_ok`: it reaches the height it leads to and its
@@ -4549,12 +4596,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            how = made_how(rooms_data, name, kind) or scoped(table["kinds"][kind], name)["made"]
-            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece}[how](os.path.join(dest, file), bw, bd)
+            how = "flight" if kind in flights else made_how(rooms_data, name, kind) or scoped(table["kinds"][kind], name)["made"]
+            size, ys = {"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "flight": flight_piece}[how](os.path.join(dest, file), bw, bd)
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else
                                                f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
+                                               "made by rule (furn-made-by-rule): no flight of Let's Go's fits its cells, and a way up is not left to show the floor" if how == "flight" else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
