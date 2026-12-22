@@ -855,6 +855,22 @@ pub fn kinds(data: &Data) -> HashMap<u16, Kind> {
 mod tests {
     use super::*;
 
+    /// No item changes an egg, its cycles (its friendship) included: the vitamins, the berries and the rest all find "no effect" (party_menu.c, an egg's species).
+    #[test]
+    fn no_item_changes_an_eggs_cycles() {
+        let d = Data::source();
+        let mut rng = crate::core::Rng { state: 9, calls: 0 };
+        let items: Vec<u16> = d.ids.iter().filter(|(k, _)| k.starts_with("ITEM_")).map(|(_, v)| *v).collect();
+        assert!(items.len() > 300);
+        for item in items {
+            let mut egg = Pokemon::create(&d, &mut rng, d.ids["SPECIES_PIDGEY"], 5, 15, Some(0x2222), crate::core::OtId::Player, 1).unwrap();
+            egg.is_egg = true;
+            egg.set_friendship(7);
+            let out = apply(&d, item, &mut egg, 0, None);
+            assert!(out.no_effect && egg.friendship == 7, "item {item}");
+        }
+    }
+
     /// G-5: every stone and every kind FireRed's table lets it evolve (src/data/pokemon/evolution.h, its 21 EVO_ITEM
     /// rows over all 386 kinds), and no other: stone_target gives each, and nothing else gives a stone's evolution.
     #[test]
