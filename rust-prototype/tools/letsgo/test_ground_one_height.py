@@ -21,6 +21,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import area_rules          # noqa: E402
+import ground_cut
 import import_letsgo_field as ilf          # noqa: E402
 import terrain          # noqa: E402
 
@@ -346,6 +347,30 @@ def test_a_dry_basin_is_levelled_and_laid_and_only_water_is_the_water_passs():
     reshaped, _, wet = ilf.finish_ground(fm, [md], 4, 4, res, grid, 0.0, set(), None, [], [], False, False, lambda line: None)
     assert wet == [] and grid[res + 1][res + 1] > -0.1
     assert reshaped[res + 1][res + 1]
+
+
+def test_a_hole_left_beside_ground_that_was_not_laid_meets_its_edge():
+    """The model's ground stands 0.2 over the walk where nothing is reshaped, and has nothing beside it: the sample that stays the game's is listed on
+    the ring at that height, and the game raises the hole's rim to it (hole_rim_corner)."""
+    res = 4
+    fm = firered(['....'])
+    md = dict(rec=dict(m=model([flat(-0.5, 1.5, 0.2, 1)])), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * 16 for _ in range(4)])
+    grid = [[0.0] * 16 for _ in range(4)]
+    reshaped = [[i >= 2 * res for i in range(16)] for _ in range(4)]
+    mark = ilf.cut_of_model(fm, fm['id'], md, 4, 1, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
+    rows = ground_cut.hole_rim_rows(mark, md['stand_over'], set(), res, lambda c: True)
+    assert mark[1][2 * res] and rows and abs((ord(rows[1][2 * res - 1]) - 48) * ground_cut.RIM_UNIT - 0.2) <= ground_cut.RIM_UNIT
+    rust = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'presentation.rs'), encoding='utf-8').read()
+    assert 'hole_rim_corner(&g.hole_rim' in rust
+
+
+def test_a_dock_cell_over_water_takes_its_level_before_the_water_pass():
+    """ssanne_exterior is made outside the field chain: its walked cells take the water rules' level from the pier's own model, saved to `wet_raised`."""
+    res = 4
+    pier = model([flat(-0.5, 0.5, 0.0, 1), flat(0.5, 1.5, -0.2, 1), flat(1.5, 2.5, 0.0, 1), flat(0.5, 1.5, 0.0, 1, WATER)])
+    grid = [[-0.2 if res <= i < 2 * res else 0.0 for i in range(3 * res)] for _ in range(res)]
+    saved = ilf.level_dock(firered(['...']), pier, ROOT, grid, res)
+    assert [(x, z) for x, z, _ in saved] == [(1, 0)] and min(grid[1]) >= -0.01
 
 
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
