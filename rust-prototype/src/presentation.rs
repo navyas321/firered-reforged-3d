@@ -11128,3 +11128,34 @@ mod open_edge_tests {
         assert!(maps > 0, "no made map with a hole was read");
     }
 }
+
+#[cfg(test)]
+mod sway_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Marked(usize);
+
+    /// cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again. A frame in which nothing moves marks
+    /// nothing, and a tree that is hidden (the views built ahead, BorderTrees::ahead) is not swayed at all.
+    #[test]
+    fn a_frame_in_which_nothing_moves_marks_no_tree() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(Preferences { effects: true, ..default() })
+            .insert_resource(battle_screen::Screen::new(true))
+            .init_resource::<super::super::battle_director::Director>()
+            .init_resource::<Gust>()
+            .init_resource::<Marked>()
+            .add_systems(Update, (sway, |q: Query<(), Changed<Transform>>, mut m: ResMut<Marked>| m.0 = q.iter().count()).chain());
+        let tree = |phase| (Sway { base: Quat::IDENTITY, phase, amount: 0.05 }, Transform::default());
+        app.world_mut().spawn((tree(1.0), Visibility::Inherited));
+        app.world_mut().spawn((tree(2.0), Visibility::Hidden));
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Marked>().0, 0, "no time has passed, nothing moved");
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        assert_eq!(app.world().resource::<Marked>().0, 1, "the seen tree sways, the hidden one does not");
+    }
+}
