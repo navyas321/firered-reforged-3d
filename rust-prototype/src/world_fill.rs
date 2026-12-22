@@ -757,6 +757,31 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
+/// gate-arch-planks: how deep behind a cave door (MB_CAVE_DOOR) on a map that is no cave the rock cells that show through the arch are dark, tiles.
+pub const DOOR_INSIDE_DEPTH: i32 = 3;
+/// gate-arch-planks (Route 23's and Route 10's cave gates): the rock cells inside the arch of a cave door on a map that is no cave. FireRed shows the inside of a
+/// cave door black; the game's ground drew those blocked cells with the cliff picture, the brown planks one saw through the arch. The cells of the door's own
+/// column and the column either side, `DOOR_INSIDE_DEPTH` deep, that one cannot walk on (the way `doors::way_of` reads).
+pub fn door_inside_cells(m: &Map) -> Vec<Cell> {
+    let mut out: Vec<Cell> = Vec::new();
+    if is_cave(m) || m.indoor {
+        return out;
+    }
+    for w in m.warps.iter().filter(|w| m.behavior(w.at) == MB_CAVE_DOOR) {
+        let Some(into) = way_of(m, w.at) else { continue };
+        let side = Cell(into.1.abs(), into.0.abs());
+        for k in 1..=DOOR_INSIDE_DEPTH {
+            for l in -1..=1 {
+                let c = Cell(w.at.0 + into.0 * k + side.0 * l, w.at.1 + into.1 * k + side.1 * l);
+                if m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes()[c.0 as usize] == b'X' && !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// sevii-cave-slabs: where Let's Go stands its cave ladder against its hole, as the offset of the ladder piece's middle from the middle of the
 /// warp's cell (x east, z south, tiles; the piece is not turned). READ from a made file of Let's Go's own cave with a ladder: Diglett's Cave's
 /// entrance rooms (digletts_cave_north_entrance_1.glb, material ladder001_r023d01): the ladder's footprint is x 5.29 to 6.11, z 3.56 to 4.07 on the
@@ -1141,6 +1166,20 @@ mod tests {
     }
 
     /// BUG-5d7e1a40: where FireRed's border block is the sea (0x1d9: Route 19, Route 20, Vermilion and the other sea routes) the fill past an open edge
+    /// gate-arch-planks: Route 23's and Route 10's cave gates showed brown planks in the arch (the cliff picture on the blocked cells behind the door).
+    /// Those cells are the door's inside, dark; a cell one walks on, or one beside the gate, is not.
+    #[test]
+    fn the_rock_cells_behind_a_cave_door_are_its_dark_inside() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let r23 = door_inside_cells(world.map("route23"));
+        assert!(r23.contains(&Cell(5, 27)), "the cell straight behind Route 23's cave door: {r23:?}");
+        assert!(!r23.contains(&Cell(5, 28)), "the door's own cell is walked on");
+        assert!(r23.iter().all(|c| world.map("route23").behavior(*c) != MB_CAVE_DOOR));
+        let r10 = door_inside_cells(world.map("route10"));
+        assert!(!r10.is_empty(), "Route 10's cave gate has an inside");
+        assert!(door_inside_cells(world.map("viridian")).is_empty(), "a map with no cave door has none");
+    }
+
     /// is sea, not grass: every cell of such a map's fill says so, and none of them stands a tree.
     #[test]
     fn a_map_whose_border_is_the_sea_has_a_sea_fill() {

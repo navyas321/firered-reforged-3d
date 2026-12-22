@@ -8,7 +8,7 @@ import tempfile
 import textwrap
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LIMIT = 60
+LIMIT = 120      # a hang runs to this and fails; a busy PC (spawned workers importing gf2glb) took 33 s of the old 30 s, so the headroom is large
 
 
 def run_limited(body):

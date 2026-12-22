@@ -1776,8 +1776,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     std::fs::create_dir_all(&switch).map_err(|e| e.to_string())?;
     let base_nca = lgdir.join("game.nca");
     let update_nca = lgdir.join("update.nca");
-    let romfs = lgdir.join("romfs");
+    let work_romfs = lgdir.join("romfs");
+    // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
+    let cache = crate::romfs_cache::Cache::new(dir);
+    let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
+    let fingerprint = crate::romfs_cache::fingerprint(&sources).ok();
+    let kept = fingerprint.as_deref().and_then(|f| cache.lookup(f));
     let result = (|| {
+      let romfs = if let Some(kept) = kept {
+        cx.mark("Let's Go: unpacked files kept from the last run are the same: reused");
+        kept
+      } else {
         cx.mark("Let's Go: copying the game's program out of your files");
         cx.activity("Opening your Let's Go game", Some(0.));
         let total = lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size);
@@ -1810,7 +1819,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         cmd.current_dir(&lgdir);
         let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _: &str| {
-            let written = system::folder_size(&romfs);
+            let written = system::folder_size(&work_romfs);
             cx.fraction((written as f32 / expected as f32).min(0.99));
         });
         let _ = std::fs::remove_dir_all(&switch);
@@ -1819,9 +1828,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if unpacked.as_ref().is_err_and(|e| e == CANCELLED) {
             return Err(CANCELLED.into());
         }
-        if unpacked.is_err() || !romfs.join("bin/archive").is_dir() {
+        if unpacked.is_err() || !work_romfs.join("bin/archive").is_dir() {
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
+        // Kept for the next run (about 6 GB in the install's .setup-cache); when it cannot be kept (a full drive) this run goes on with what it unpacked.
+        match fingerprint.as_deref().map(|f| cache.store(f, &work_romfs)) {
+            Some(Ok(path)) => path,
+            _ => work_romfs.clone(),
+        }
+      };
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
@@ -1841,7 +1856,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
-            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref()), made("letsgo_rooms") && plan.rooms.is_none())
+            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
                 .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
@@ -1900,8 +1915,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
 /// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
 /// some maps only (the field importer clears the files of the maps it makes itself).
-fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>) -> bool {
-    scenery_made && field_maps.is_none()
+/// setup-remake-named: and the field script runs: a scenery made only for a stage a row names (battle, kit, spawns) empties nothing of the maps.
+fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &[&str]) -> bool {
+    scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
@@ -2065,10 +2081,19 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    // setup-remake-named: a stage a row names (kit, battle, spawns) is made whole and its script runs; the maps it names are made by area; the field script runs only when a map is named.
+    let stage_script = |a: &str| match a {
+        "kit" => Some(LETSGO_SCRIPTS[1]),
+        "battle" => Some(LETSGO_SCRIPTS[3]),
+        "spawns" => Some(LETSGO_SCRIPTS[4]),
+        _ => None,
+    };
+    let maps: Vec<&String> = named.iter().filter(|a| stage_script(a).is_none()).collect();
+    let stages: Vec<&str> = named.iter().filter_map(|a| stage_script(a)).collect();
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
-    let scripts = scripts.into_iter().filter(|s| *s == LETSGO_SCRIPTS[0] || !scenery.iter().any(|x| x == s)).collect();
-    LetsGoPlan { scripts, field_maps: Some(maps), rooms }
+    let scripts = scripts.into_iter().filter(|s| if *s == LETSGO_SCRIPTS[0] { !maps.is_empty() } else { !scenery.iter().any(|x| x == s) || stages.contains(s) }).collect();
+    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2869,6 +2894,13 @@ mod tests {
         let plan = super::letsgo_plan(&whole);
         assert_eq!(plan.field_maps, None);
         assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
+        // setup-remake-named: a row that names a stage beside maps runs that stage whole and the maps by area; a stage alone runs no field script and empties no map.
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle", "pewter", "route24"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (Some("pewter,route24"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (None, vec!["import_letsgo_battle.py"]), "a stage alone: no field script");
+        assert!(!super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), "and the maps are not emptied for it");
+        assert!(super::clears_whole_scenery(true, None, &super::letsgo_plan(&[group("letsgo_scenery", None)]).scripts), "the whole scenery still empties them");
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
         assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
@@ -2898,7 +2930,7 @@ mod tests {
         let present = || (letsgo.join("route3_1.glb").is_file(), letsgo.join("rooms").join("a.json").is_file());
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (true, true), "an update of two maps empties nothing: the importer clears those maps itself");
         // D-1108: an update of two rooms empties no room either (import_letsgo's own rule: rooms made, and made whole).
         let plan = super::letsgo_plan(&[group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
@@ -2909,7 +2941,7 @@ mod tests {
         assert_eq!(present(), (true, false), "the rooms whole empty the rooms' folder");
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", None)]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (false, true), "a whole scenery empties its files and leaves the rooms'");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3017,6 +3049,7 @@ mod tests {
         }
         assert!(!marker.exists(), "removed when the work ends");
         assert!(system::is_setup_file(system::UPDATING));
+        assert!(system::is_setup_file(crate::romfs_cache::FOLDER), "uninstall takes the kept unpacked files with the rest");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
