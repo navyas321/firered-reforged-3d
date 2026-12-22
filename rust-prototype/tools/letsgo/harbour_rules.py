@@ -616,8 +616,7 @@ def drop_gate_lid(path, fm, head=1.2):
                         struct.pack_into(fmt, raw, off + (t0 + k) * size, idx[t0])
                     gone += 1
     if gone:
-        with open(path, 'wb') as f:
-            f.write(raw)
+        glb_stage.put(path, bytes(raw))
     return gone
 
 
