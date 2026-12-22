@@ -1,6 +1,6 @@
 # Release notes: the layout every release page follows
 
-Every release page has the same nine parts in the same order and style as the 1.3.1 page. `NOTES-NEXT.md` is the skeleton; `rust-prototype/tools/test_release_notes.py` holds the order, the one-line style and the two feature lines.
+Every release page has the same nine parts in the order below, in the style of the 1.3.1 page. `NOTES-NEXT.md` is the skeleton; `rust-prototype/tools/test_release_notes.py` holds the order, the one-line style and the two feature lines.
 
 ## The layout
 
@@ -13,10 +13,10 @@ Order by what a player needs first. Nine parts, always in this order, with these
 | 3 | `### What you need` | A Windows PC; the optional game files, one sub-bullet each; what you see without them; no game files included | Rarely |
 | 4 | `### Update` | "Open the new setup and click **Update**. Your saves and settings are kept." Then one sentence: Setup remakes only the maps and rooms this version changes, the ones under What's new. No second list. | Rarely |
 | 5 | `### Report a problem` | F8, the menu path, where to paste, the SUPPORT.md link | No |
-| 6 | `### What you get` | Three or four lines, the last one pointing to the README's feature list. Features are not repeated here. | Rarely |
-| 7 | `### What's new in <version>` | The changelog, grouped (see below) | Yes |
+| 6 | `### What's new in <version>` | The changelog, grouped (see below) | Yes |
+| 7 | `### What you get` | Right under What's new. Three or four lines, the last one pointing to the README's feature list. Features are not repeated here. | Rarely |
 | 8 | `### Known problems` | Made by the generator, never by hand. One line a fault. | Generated |
-| 9 | `### What's coming` | Three bullets: fix releases go on until every known problem is fixed (name the next numbers), then the README's What's coming lines word for word | Each release (the version numbers) |
+| 9 | `### What's coming` | The README's What's coming lines, word for word, and nothing else: no line about fix releases | When the README's lines change |
 
 ### Style
 
@@ -65,10 +65,6 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 (as in the 1.3.1 page)
 
-### What you get
-
-(as in the 1.3.1 page: three or four lines and the pointer to the README)
-
 ### What's new in <version>
 
 **Setup**
@@ -82,6 +78,10 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 **Rooms**
 
 - ...
+
+### What you get
+
+(as in the 1.3.1 page: three or four lines and the pointer to the README)
 
 ### Known problems
 
