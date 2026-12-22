@@ -6457,3 +6457,7 @@ if __name__ == "__main__":
             print(f"STOPPED MAP {name}: step rooms: {why}", flush=True)
         print(f"{len(ROOM_STOPS)} map(s) stopped, not whole: {', '.join(sorted(n for n, _ in ROOM_STOPS))}", flush=True)
         sys.exit(3)
+
+
+def stairs_down_piece(out, w, d, colour=None, picture=None):
+    return None
