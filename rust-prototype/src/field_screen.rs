@@ -13307,6 +13307,9 @@ mod pad_chooser_tests;
 mod tower_floor_tests;
 #[cfg(test)]
 mod field_move_cry_tests;
+mod story_boulders;
+#[cfg(test)]
+mod story_ways_tests;
 
 #[cfg(test)]
 mod safari_tests;
