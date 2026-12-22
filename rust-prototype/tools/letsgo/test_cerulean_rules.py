@@ -216,14 +216,6 @@ def test_a_bridge_footprint_and_its_rails_cover_their_cells():
     assert {(x, z) for x in (2, 3, 4) for z in range(4)} <= fp and (0, 5) not in fp and (6, 7) not in fp
 
 
-def test_the_deck_stands_as_far_above_the_ground_as_in_lets_go_on_firered_ground():
-    fm = corridor()
-    model = grid_of(7, 8, lambda x, z: 0.0)
-    firered = grid_of(7, 8, lambda x, z: 2.0)                                # FireRed's own ground stands 2 tiles higher here
-    assert abs(f.deck_shift(fm, model, RES, firered, RES) - 2.0) < 1e-6
-    assert f.deck_shift(fm_of(['.' * 3] * 3), model, RES, firered, RES) == 0.0
-
-
 # --- water (CE-3, CE-5) ---
 
 def test_water_is_judged_by_a_triangles_middle_and_by_what_it_covers():
@@ -341,3 +333,18 @@ def test_cm1_a_cave_mouth_leaves_the_rock_round_its_door_to_the_fills():
     assert world_fit.body_boxes(scenes) == [(5.6, 7.4, 0.6, 2.4, 1.0)]          # the box's fifth number is its roof height (D-862): the walls' top
     cells = world_fit.building_cells(fm, world_fit.body_boxes(scenes))
     assert cells == {(6, 1), (6, 2), (7, 1), (7, 2)}          # the house's cells only: none of the mouth's
+
+
+def test_a_cell_the_way_ins_gate_stands_on_is_not_listed_as_an_invisible_wall(monkeypatch):
+    # BUG-39d0632d, again (Three Isle Port): the fills no longer stood a stone under the gate, but <map>_walls.json still listed the two cells
+    # beside the door as blocked sides nothing shows, and the game stood its own stone on each.
+    import wall_faces
+    import world_fit
+    face = lambda ax, az, bx, bz: ('n', 'bldg_wall01', ((ax, 0.0, az), (ax, 1.0, az), (bx, 1.0, bz)))
+    # a gate four cells wide whose end walls and back stand beside the two cells, nothing of it lying over them
+    wall = [face(1.0, 1.5, 1.0, 2.5), face(5.0, 1.5, 5.0, 2.5), face(1.0, 1.5, 5.0, 1.5)]
+    monkeypatch.setattr(world_fit, 'glb_triangles', lambda path, **k: list(wall))
+    fm = dict(fm_of(['XXXXXXX', 'XXXXXXX', 'XXX.XXX', '.......']), warps=[dict(at=[3, 2])], cells=[0] * 28)
+    entry = dict(scenes=[dict(path='letsgo/m_1.glb', building=True, mouth=True)])
+    samples = wall_faces.map_samples('.', entry, fm, lambda x, z: 0.0, lambda *a, **k: [])
+    assert not {(2, 2), (4, 2)} & set(wall_faces.bare_cells(fm, samples))

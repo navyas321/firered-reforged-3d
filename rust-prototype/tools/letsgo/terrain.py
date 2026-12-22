@@ -111,13 +111,11 @@ STAND_TOL = 0.05      # a tile: how far the model's own surface may stand off th
 STAND_NORMAL = 0.5    # the y of a unit normal from which a face is stood on (a ramp), not a wall
 
 
-def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False, soil=None):
+def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=False):
     """holes-paving: the samples (a boolean grid, rows of the map's sample grid) that a model's own up-facing ground surface (what `heightmap` is made of: ground,
     paving, rock outside a cave; never a roof, a prop's top or a deck) covers at the height the game walks on there: `grid` (the game's height of each sample)
     within `tol` of the surface's height + `offset` (the model's move onto the map). Such a sample is no hole: the model's surface stays and the game lays no
-    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules).
-    route4-ground: `soil(x, z)` (ground_pictures.path_weight of the map) over 0 is where the game lays a path's dirt: a lawn (scenery_kinds.is_grass) there covers
-    nothing, so the sample stays the game's (FireRed's cell decides the picture, D-1007); paving and stone cover whatever the cell."""
+    ground (no grass, no terrace face) over it. A prop's fill is no ground (SF-5c). Not for a cave (its floor is bent or levelled by its own rules)."""
     tx, tz, s = root
     W, H = width * res, height * res
     out = [[False] * W for _ in range(H)]
@@ -131,7 +129,6 @@ def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=
             name = m['materials'][poly['material']]['name'] or ''
             if not is_ground(name, cave) or _statue(m, grp, name):
                 continue
-            lawn = soil is not None and scenery_kinds.is_grass(name.split('|')[0])
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 if f[t] in fill:
@@ -140,8 +137,6 @@ def stood_on(m, root, width, height, res, grid, offset=0.0, tol=STAND_TOL, cave=
                 if signed_normal_y((a, b, c)) < STAND_NORMAL:
                     continue
                 for j, i, y in cover(a, b, c, res, W, H):
-                    if lawn and soil(((i + 0.5) / res) - 0.5, ((j + 0.5) / res) - 0.5) > 0.0:
-                        continue
                     if abs(grid[j][i] - (y + offset)) <= tol:
                         out[j][i] = True
     return out
@@ -224,42 +219,6 @@ def rim_blockers(m, root, width, height, res, cave=False):
                 for j, i, _ in cover(pts[f[t]], pts[f[t + 1]], pts[f[t + 2]], res, W, H):
                     out.add((i, j))
     return out
-
-
-def stand_off(m, root, width, height, res, grid, offset=0.0, cave=False):
-    """ground-holes-uncut: per sample (a grid of rows) `(off, over)` or None. `off`: how far the walked height `grid` stands from the nearest up-facing
-    ground face of the model (the faces `stood_on` reads: ground, paving, rock outside a cave; a prop's fill, a statue, a wall and a roof are none) at
-    the face's height + `offset`; `over`: how far the highest such face stands over the walked height (negative when all lie under it). None where no
-    face covers the sample."""
-    tx, tz, s = root
-    W, H = width * res, height * res
-    nearest = [[None] * W for _ in range(H)]
-    highest = [[None] * W for _ in range(H)]
-    fills = prop_fill_vertices(m, root, cave)
-    for gi, grp in enumerate(m['groups']):
-        mesh = m['meshes'][grp['mesh']]
-        n, cols = decode_vertices(mesh)
-        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
-        fill = fills.get(gi, ())
-        for poly in mesh['polys']:
-            name = m['materials'][poly['material']]['name'] or ''
-            if not is_ground(name, cave) or _statue(m, grp, name):
-                continue
-            f = poly['faces']
-            for t in range(0, len(f) - 2, 3):
-                if f[t] in fill:
-                    continue
-                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
-                if signed_normal_y((a, b, c)) < STAND_NORMAL:
-                    continue
-                for j, i, y in cover(a, b, c, res, W, H):
-                    d = abs(grid[j][i] - (y + offset))
-                    if nearest[j][i] is None or d < nearest[j][i]:
-                        nearest[j][i] = d
-                    o = (y + offset) - grid[j][i]
-                    if highest[j][i] is None or o > highest[j][i]:
-                        highest[j][i] = o
-    return [[None if nearest[j][i] is None else (nearest[j][i], highest[j][i]) for i in range(W)] for j in range(H)]
 
 
 def wall_keys_that_go(m, root, cave, covered):

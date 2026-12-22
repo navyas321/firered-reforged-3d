@@ -1,0 +1,29 @@
+{
+  "id": "no-flat-card-at-reds-knees",
+  "areas": [
+    "cinnabar_island",
+    "indigo_plateau",
+    "route10",
+    "route14",
+    "route15",
+    "route17",
+    "route18",
+    "route22",
+    "route23",
+    "route24",
+    "route25",
+    "route3",
+    "route4",
+    "route6",
+    "route9",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "viridian",
+    "viridian_forest"
+  ],
+  "changes": "Flat grass and flower cards that lay at knee height over ground RED walks on are taken away",
+  "gains": "RED's legs and feet are seen: no sheet at his knees at the Safari Zone's exits or elsewhere",
+  "at": "1.4.0"
+}

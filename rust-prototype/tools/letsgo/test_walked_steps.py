@@ -126,12 +126,3 @@ def test_the_import_keeps_the_steps_of_the_released_maps_alone():
 
 
 
-def test_one_cell_between_two_that_stand_off_its_level_is_not_raised_alone():
-    # Route 4 (8,8): the path's row stands at 9.45 and 9.51, the cell between would stand at 9.70 (BUG-2da18907)
-    fm = dict(tiles=['...'] * 3, behaviors=[0] * 9)
-    walk = {(x, z) for x in range(3) for z in range(3)}
-    at = {(0, 0): 9.95, (1, 0): 9.95, (2, 0): 9.95, (0, 1): 9.45, (2, 1): 9.51, (0, 2): 9.45, (1, 2): 9.45, (2, 2): 9.45}
-    samples = {c: [y] * 8 for c, y in at.items()}
-    samples[(1, 1)] = [9.95] * 4 + [9.45] * 4
-    level = {c: sum(q) / len(q) for c, q in samples.items()}
-    assert wet_rules.drop_cells(fm, samples, level, walk) == {}

@@ -27,7 +27,7 @@ def test_every_awning_firered_draws_is_found():
 def test_one_walks_under_an_awning_between_its_posts(tmp_path):
     """As the importer calls it: the map as the importer reads it, its own ground, one scene an awning at its cell."""
     fm = field.world()["vermilion"]
-    res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+    res, grid = field.sevii_cave_ground(fm)
     scenes = field.awning_scenes(str(tmp_path), "vermilion", fm, lambda x, z: terrain.sample(res, grid, x, z))
     assert [s["path"] for s in scenes] == ["letsgo/vermilion_awning_0.glb", "letsgo/vermilion_awning_1.glb"]
     for n, (x, z) in enumerate(harbour_rules.awnings(fm)):

@@ -3,6 +3,8 @@ import json
 import os
 import types
 
+import pytest
+
 import import_letsgo_rooms as R
 
 PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -142,3 +144,86 @@ def test_a_room_with_another_wall_at_the_north_names_it_for_that_side(tmp_path, 
     assert made["wall"]["texture"].endswith("paint01_a.png")
     assert list(made["wall"]["sides"]) == ["n"] and made["wall"]["sides"]["n"]["texture"].endswith("north01_a.png")
     assert made["wall"]["sides"]["n"]["cells"] > 0
+
+
+def test_a_standing_part_is_never_drawn_on_a_person(tmp_path, monkeypatch):
+    # review-1700 M4: (1, 2) is open and no way leads to it (a counter's back), and a person stands there: nothing of the room's model is set on them.
+    monkeypatch.setattr(R, "write_piece", lambda *a, **k: None)
+    monkeypatch.setattr(R, "see_through", lambda *a, **k: False)
+    monkeypatch.setattr(R.gf2glb, "choose", lambda shader, mat, m, a, b: (shader, None))
+    monkeypatch.setattr(R.gf2glb, "tex_name", lambda m, mat, shader: "paint")
+    (tmp_path / "paint.png").write_bytes(b"")
+    parts = [("floor01", (0, 8, -0.01, 0, 0, 8)), ("wall1", (0, 8, 0, 3, -0.1, 0)), ("machine01", (1.1, 1.9, 0, 1.4, 2.1, 2.9))]
+
+    class Back(Study):
+        def __init__(self):
+            super().__init__("", "r000/room")
+            self.m = {"bones": [{"name": n, "parent": -1} for n, _ in parts], "materials": [{"name": n + "_a", "shader": "s"} for n, _ in parts]}
+            self.shapes = [box(*b) for _, b in parts]
+    with open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8") as f:
+        kinds = json.load(f)["kinds"]
+    walkable = {(x, z) for x in range(8) for z in range(1, 8) if z != 3}      # row 3 closes rows 1 and 2 off the way at (4, 7)
+    extras = lambda people: R.shell_and_extras(Back(), str(tmp_path), NAME, [], kinds, ((0, 8), (0, 8)), walkable, {(4, 7)}, set(), {}, str(tmp_path), "made_up",
+                                               people=people)[1]
+    assert [e["source"] for e in extras(set())] == ["r000/room:machine01"]
+    assert not extras({(1, 2)})
+
+
+# review-1700 M2: a run's size is in its side's frame; the thing standing at its place in the room's model is measured in the room's frame. The thing and its
+# run on each of the four sides, and a bed two by three: it is turned as the run faces and taken whole, never windowed.
+@pytest.mark.parametrize("side, at, turn", [("south", (3, 0.05, 1), 0), ("east", (0.05, 3, 1), 1), ("west", (6.95, 3, 0), 3), ("north", (3, 6.95, 0), 2)])
+def test_a_thing_at_its_place_is_measured_in_the_runs_own_frame(side, at, turn):
+    x, z, _ = at
+    along, deep = 3.0, 1.0      # the run: three along its wall, one deep
+    wide = (along, deep) if side in ("south", "north") else (deep, along)
+
+    class Shelf(Study):
+        def __init__(self):
+            super().__init__("", "r000/room")
+            parts = [("floor01", "floor01", (0, 8, -0.01, 0, 0, 8)), ("shelf01", "shelf01_a", (x, x + wide[0] - 0.1, 0, 1.5, z, z + wide[1] - 0.1))]
+            self.m = {"bones": [{"name": n, "parent": -1} for n, _, _ in parts], "materials": [{"name": m, "shader": "s"} for _, m, _ in parts]}
+            self.shapes = [box(*b) for _, _, b in parts]
+    with open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8") as f:
+        kinds = json.load(f)["kinds"]
+    cells = [[int(x) + i, int(z)] for i in range(3)] if side in ("south", "north") else [[int(x), int(z) + i] for i in range(3)]
+    plan = [{"kind": "shelf", "cells": cells, "size": [along, deep], "side": side}]
+    picks = R.own_picks(Shelf(), plan, kinds, ((0, 8), (0, 8)), NAME)
+    (pick,) = picks["shelf"].values()
+    assert (pick["q"] % 4, pick["window"]) == (turn, None), pick
+
+
+def sides_of(monkeypatch, tmp_path, name=NAME):
+    """`shell_and_extras` on a made-up room: a north wall and, against it, a shelf group the room has taken as its own piece (the shelf's faces are its
+    child's). Returns the shell and the parts each written file holds."""
+    wrote = {}
+    monkeypatch.setattr(R, "write_piece", lambda mdl, texdir, tris, out, centre: wrote.setdefault(os.path.basename(out), {t[0] for t in tris}))
+    monkeypatch.setattr(R, "see_through", lambda *a, **k: False)
+    monkeypatch.setattr(R.gf2glb, "choose", lambda shader, mat, m, a, b: (shader, None))
+    monkeypatch.setattr(R.gf2glb, "tex_name", lambda m, mat, shader: "paint")
+    (tmp_path / "paint.png").write_bytes(b"")
+    parts = [("floor01", -1, (0, 8, -0.01, 0, 0, 8)), ("wall1", -1, (0, 8, 0, 3, -0.1, 0)), ("bm_shelf01", -1, None),
+             ("shelf01_base", 2, (2, 4, 0.5, 1.4, -0.05, 0.05))]
+
+    class Grouped(Study):
+        def __init__(self):
+            super().__init__("", "r000/room")
+            self.m = {"bones": [{"name": n, "parent": p} for n, p, _ in parts], "materials": [{"name": n + "_a", "shader": "s"} for n, _, _ in parts]}
+            self.children = {2: [3]}
+            self.shapes = [box(*b) if b else ([], []) for _, _, b in parts]
+    with open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8") as f:
+        kinds = json.load(f)["kinds"]
+    walked = {(x, z) for x in range(8) for z in range(1, 8)}
+    shell, _ = R.shell_and_extras(Grouped(), str(tmp_path), name, [], kinds, ((0, 8), (0, 8)), walked, set(), {2}, {}, str(tmp_path), "made_up")
+    return shell, wrote
+
+
+def test_a_taken_groups_children_are_not_drawn_again_in_a_side(tmp_path, monkeypatch):
+    shell, wrote = sides_of(monkeypatch, tmp_path)
+    assert "N" in shell["sides"]
+    assert 3 not in wrote["made_up_shell_n.glb"], wrote
+
+
+def test_a_shell_of_sides_alone_carries_its_box(tmp_path, monkeypatch):
+    shell, _ = sides_of(monkeypatch, tmp_path, name="MadeUp_Gym")
+    assert "N" in shell["sides"] and "floor" not in shell
+    assert shell.get("box") == [[0, 0], [8, 8]], shell

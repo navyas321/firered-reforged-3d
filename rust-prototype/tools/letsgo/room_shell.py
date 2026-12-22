@@ -141,11 +141,19 @@ def hangs(words):
     return bool(set(words) & HUNG_WORDS)
 
 
-def shown_on(cells, spans, box):
-    """Whether FireRed's wall thing on `cells` is one the shell's sides already show: `spans` {side: [(from, to)] along the side, in cells} of what
-    hangs on each, `box` FireRed's floor box."""
+# review-1700 M1 (R15): the words a part of Let's Go's room must carry to stand for FireRed's wall thing of a kind: window for window, map for map, sign
+# for sign. A kind with no row (every door and doorway, lamps, buttons) is never stood for: FireRed's own piece is kept.
+STANDS_FOR = {"window": {"window"}, "window end": {"window"}, "picture": {"picture"}, "poster": {"poster", "picture"}, "town map": {"map"},
+              "blackboard": {"blackboard"}, "notice": {"calendar", "pamphlet"}, "porthole": {"porthole"}, "floor sign": {"plate"}}
+
+
+def shown_on(kind, cells, spans, box):
+    """Whether FireRed's wall thing of `kind` on `cells` is one the shell's sides already show: `spans` {side: [(from, to, words)] along the side, in
+    cells} of what hangs on each, `box` FireRed's floor box. Each cell needs a part of the kind over half its width or more."""
     (fx0, fx1), (fz0, fz1) = box
 
+    same = STANDS_FOR.get(kind, set())
+
     def over(side, at):
-        return any(a < at + 1 and b > at for a, b in spans.get(side, []))
-    return all(over("N", x) if y <= fz0 else over("W", y) if x <= fx0 else x >= fx1 - 1 and over("E", y) for x, y in cells)
+        return any(min(b, at + 1) - max(a, at) >= 0.5 and same & set(words) for a, b, words in spans.get(side, []))
+    return bool(same) and all(over("N", x) if y <= fz0 else over("W", y) if x <= fx0 else x >= fx1 - 1 and over("E", y) for x, y in cells)

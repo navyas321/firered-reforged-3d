@@ -294,7 +294,6 @@ def stair_layer_cells(layers, res):
     return {(i // res, j // res) for (j, i), here in layers.items() if any('stair' in t[2].split('|')[0].lower() for t in here)}
 
 
-ALONE_OFF = 0.08     # a walked cell stands off its neighbour by this: its side shows
 
 
 def drop_cells(fm, samples, level, walk):
@@ -325,21 +324,84 @@ def drop_cells(fm, samples, level, walk):
         down = [n for n in side if abs(level[n] - lo) <= STEP_SIDE]
         if up and down:
             out[c] = ((lo + hi) / 2, up[0])
-    # BUG-2da18907 (Route 4 (8,8)): one cell raised alone, with the walked ground on both its sides off its level, stands as a square block with dark sides in an
-    # open path: it is left as it is. A run of cells spreads the drop together (Fuchsia's trench).
-    for c, (mid, up) in list(out.items()):
-        dx, dz = up[0] - c[0], up[1] - c[1]
-        sides = [(c[0] + dz, c[1] + dx), (c[0] - dz, c[1] - dx)]
-        if all(n in walk and n in level and n not in out and abs(level[n] - mid) > ALONE_OFF for n in sides):
-            del out[c]
     return out
 
 
 def plan(fm, files, grid, res, lakes=()):
+    """`plan_from` over the surfaces of the written files."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    layers, rates = harbour_rules.classes(files, w, h, res)
+    return plan_from(fm, layers, rates, lambda name: _kind(rates[name][1], name), grid, res, lakes)
+
+
+def model_layers(md_list, offset, w, h, res, firered):
+    """`harbour_rules.classes` read from the models in memory, before a file is written: ({(j, i): [(y, class, material)]}, {material: True},
+    {material: its Let's Go kind}). `offset`: the map's own, on top of each model's. `firered`: the map stands on FireRed's ground, the model's land
+    is dropped."""
+    layers, rates, kinds = {}, {}, {}
+    for md in md_list:
+        m, (tx, tz, s) = md['rec']['m'], md['root']
+        dy = offset if firered else md['offset'] + offset      # a FireRed-ground map moves a model's water as its bridges
+        for grp in m['groups']:
+            mesh = m['meshes'][grp['mesh']]
+            cols = terrain.decode_vertices(mesh)[1]
+            pts = [(p[0] * s + tx, p[1] * s + dy, p[2] * s + tz) for p in cols[0]]
+            for poly in mesh['polys']:
+                mat = m['materials'][poly['material']]
+                name = mat['name'] or ''
+                short = harbour_rules.picture_part(name)
+                if scenery_kinds.is_water(short):
+                    cls = 'water'
+                elif scenery_kinds.kind(short) in scenery_kinds.STANDING:
+                    cls = 'standing'
+                elif not firered and (scenery_kinds.kind(short) in ('ground', 'paving', 'bridge', 'walk', 'rock') or harbour_rules.is_walk_surface(short)):
+                    cls = 'land'
+                else:
+                    continue
+                kinds[name] = gf2glb.lg_kind(mat.get('shader') or '')
+                rates[name] = True
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    for j, i, y in terrain.cover(pts[f[t]], pts[f[t + 1]], pts[f[t + 2]], res, w * res, h * res):
+                        layers.setdefault((j, i), []).append((float(y), cls, name))
+    return layers, rates, kinds
+
+
+def level_from_models(fm, md_list, offset, grid, res, firered):
+    """G1 (design family G): the levels the water rules give walked cells (raised, pocket, drop, dug, the shore), set into `grid` in the import's own
+    chain, before anything is cut: the map's one plan. Returns (sunk, dry), each [[x, z, level]]: `sunk` are the cells under Let's Go's water (the model
+    has a bed there, nothing to lay: the water pass draws its ground over them), `dry` the rest (their samples are reshaped and the model's ground is
+    laid on them)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    layers, rates, kinds = model_layers(md_list, offset, w, h, res, firered)
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water, as `apply` reads them
+    if roofed:
+        fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
+    got = plan_from(fm, layers, rates, kinds.get, grid, res)
+    for (x, z), lv, _ in got['raised'] + [r for r in got.get('water', ()) if r[0] in roofed]:      # a roofed cell stands at the water's level
+        for j, i in _cell_samples(x, z, res):
+            grid[j][i] = lv
+    sunk = [[x, z, lv] for (x, z), lv, _ in got['raised'] if (x, z) in got['sunk']]
+    return sunk, [[x, z, lv] for (x, z), lv, _ in got['raised'] if (x, z) not in got['sunk']]
+
+
+def levelled(got, saved):
+    """`got['raised']` of a map whose import set the levels itself (`saved`, level_from_models): those cells and levels, each wearing the ground the
+    files give it, else the ground of the nearest cell that has one."""
+    own = {c: m for c, _, m in got['raised']}
+    out = []
+    for x, z, lv in saved:
+        c, land = (x, z), got['land']
+        mat = own.get(c) or land.get(c) or (land[min(sorted(land), key=lambda n: (math.hypot(n[0] - x, n[1] - z), n))] if land else None)
+        if mat is not None:
+            out.append((c, lv, mat))
+    return out
+
+
+def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    layers, rates = harbour_rules.classes(files, w, h, res)
 
     def any_sunk(x, z):
         """A sample whose top surface is water with a ground of Let's Go's under it (a bed below the water's level)."""
@@ -354,11 +416,12 @@ def plan(fm, files, grid, res, lakes=()):
     def is_ground(name):
         """Whether the material is of Let's Go's ground kind (read once from its file)."""
         if name not in ground_kind:
-            ground_kind[name] = bool(rates.get(name)) and _kind(rates[name][1], name) == gf2glb.KIND_GROUND
+            ground_kind[name] = bool(rates.get(name)) and kind_of(name) == gf2glb.KIND_GROUND
         return ground_kind[name]
 
     walkable = {(x, z) for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L'}
     wet = {c for c in walkable if any_sunk(*c)}
+    sunk = frozenset(wet)
     # fuchsia-strip: a walkable cell the model digs a dry basin on (no water over it) is land to FireRed, like the pen: it takes the walked land's level the same way.
     ground_of = {c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res) for c in walkable}
     dug = dug_cells(fm, ground_of, walkable, wet)
@@ -406,7 +469,7 @@ def plan(fm, files, grid, res, lakes=()):
             name = ground_name(*c)
             if name is not None:
                 material[c] = name
-    body_names = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
+    body_names = {n for n in rates if scenery_kinds.is_water(n.split('|')[0]) and kind_of(n) == gf2glb.KIND_WATER}
     raised, todo = [], set(wet)
     while todo:
         ring = []
@@ -485,7 +548,7 @@ def plan(fm, files, grid, res, lakes=()):
     # W2: the FireRed water cells Let's Go's water does not cover in every sample. They are drawn with the map's own water material (the body
     # of its sea: the water kind of the importer's own shader table, its textures and parameters from the file) at the level of the nearest sample of that water; a map that has
     # no such material gets no water here (named by the census).
-    body = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
+    body = {n for n in rates if scenery_kinds.is_water(n.split('|')[0]) and kind_of(n) == gf2glb.KIND_WATER}
     sea = {}
     for (j, i), items in layers.items():
         for y, cls, name in items:
@@ -561,7 +624,7 @@ def plan(fm, files, grid, res, lakes=()):
     for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
         if c in material:
             raised.append((c, lv, material[c]))
-    return dict(raised=raised, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
+    return dict(raised=raised, sunk=sunk, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
 
 
 def past_water(fm, maps):
@@ -3352,6 +3415,21 @@ def land_beside_pond(raised, ponds):
     return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx in (-1, 0, 1) for dz in (-1, 0, 1) if dx or dz)}
 
 
+def basin_cells(files):
+    """BUG-079e801d (Celadon's fountain was dry): the cells under a fountain's own model, {(x, z)}. The water in its basin is its own: FireRed
+    calls those cells blocked land, not water, and the cuts that keep a pond's sheet and foam on FireRed's water cells leave these."""
+    got = set()
+    for path in files:
+        if not os.path.exists(path) or not any(scenery_kinds.is_fountain(m.get('name', '')) for m in harbour_rules._read(path)[0].get('materials', [])):
+            continue
+        pts = [v for _, mat, t in world_fit.glb_triangles(path, materials=True) if scenery_kinds.is_fountain((mat or '').split('|')[0]) for v in t]
+        if pts:
+            xs, zs = [v[0] for v in pts], [v[2] for v in pts]
+            got |= {(x, z) for x in range(math.floor(min(xs)), math.ceil(max(xs)) + 1) for z in range(math.floor(min(zs)), math.ceil(max(zs)) + 1)
+                    if min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)}
+    return got
+
+
 @_reads_kept
 def apply(out, mid, fm, log=print, maps=None, ponds=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
@@ -3377,6 +3455,17 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         if f in sunk_sheets:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
+    levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
+    unsaved = []
+    if levels_set is not None:
+        planned = {c for c, _, _ in got['raised']}
+        if mid != 'ssanne_exterior' and entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+            # there the saved cells are the sunk ones: one the files read as dry has ground of its own and gets no quad
+            levels_set = [s for s in levels_set if (s[0], s[1]) in planned or (s[0], s[1]) in got['sunk']]
+        unsaved = [r for r in got['raised'] if r[0] not in {(x, z) for x, z, _ in levels_set}]
+        for c, lv, _ in unsaved:
+            log('%s: wet rules: cell %s reads in the files as to be raised to %.2f and the import did not: raised here' % (mid, c, lv))
+        got['raised'] = levelled(got, levels_set) + unsaved
     for c, lo, inland, wl in got['lowland']:
         log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
@@ -3387,10 +3476,21 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     foam_before = [] if sea else foam_triangles(files)
     beyond = past_water(fm, maps) if maps is not None else set()
     level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
+    basins = basin_cells(files)
+    ring = None
+    if level is not None:
+        ring = lambda f: foam_beside_things(f, files, level)
+    in_basin = lambda t: (round(sum(v[0] for v in t) / 3), round(sum(v[2] for v in t) / 3)) in basins
+
+    def beside(f):
+        own = ring(f) if ring else None
+        if not basins:
+            return own
+        return lambda t: in_basin(t) or bool(own and own(t))
     pond_cells = frozenset(ponds or ())
     land_cut = bool(got['deep'])      # W3c cuts the waves to the water cells on such a map: foam on the land side serves no edge (BUG-82ee5a9a)
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before, land_cut) if pond_cells and foam_before else frozenset()      # BANK-RING K4
-    foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
+    foam = [0 if sea else take_foam(f, fm['tiles'], beside(f), beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
     # lawn-water-notches, sevii-foam-nine: a made Sevii map's water edges take Kanto's foam (the donor), as a Kanto pond's edge does, wherever Let's Go's own foam
     # does not stand once W5 has taken off what floats in open water: an edge is judged by the foam that is left.
@@ -3400,7 +3500,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     if strip_ponds and foam_before:
         more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files), land_cut)
         if more - bare:
-            foam = [n + take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare | more, level)[0] for n, f in zip(foam, files)]
+            foam = [n + take_foam(f, fm['tiles'], beside(f), beyond, bare | more, level)[0] for n, f in zip(foam, files)]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
@@ -3428,7 +3528,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     floor = [f for k, f in enumerate(files) if k not in fills_at]
     own_ground = entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND'
     drawn_before = terrain.up_ground(floor) if fills_at and own_ground else None
-    for (x, z), lv, _ in got['raised']:
+    for (x, z), lv, _ in got['raised'] if levels_set is None else unsaved:      # what the import did not level (a made Sevii map)
         for j, i in _cell_samples(x, z, res):
             heights['grid'][j][i] = lv
     covered = {c for c, _, _ in water}
@@ -3467,6 +3567,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         wh, ww = len(fm['tiles']), len(fm['tiles'][0])
         # No distance bound: the sheet of a kept-pond map lies over no cell that is not water, however far from the pond it overran (the importer's count NONWETALL says so).
         rim = {(x, z) for z in range(wh) for x in range(ww) if fm['tiles'][z][x] != 'W'}
+        rim -= basins      # BUG-079e801d: nor the water in a fountain's basin
         rim -= set(rim_pit)      # cerulean-cave-1f: the sheet over the pool's pit beside FireRed's water cells is the pool, not an overrun over land
     rim_counts = [cut_ground(f, {c: float('-inf') for c in rim}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rim else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rim_counts)]

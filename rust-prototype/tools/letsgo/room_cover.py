@@ -915,6 +915,33 @@ def open_backed(tris, whole=0.9):
     return back_cover(tris) < whole
 
 
+def has_body(tris, whole=0.5, grid=12):
+    """A machine or a stove is a whole piece with a body (BUG-c0f42b3f: rings and loose panels; BUG-76f6efa9: hob plates with nothing under them): the lower half of
+    its height, seen from the front and from the side, is at least half filled (a cabinet with a wide deck or a sink on legs is, the two found are not). `tris`: vertex tuples whose first three numbers are the position."""
+    pts = [v[:3] for t in tris for v in t]
+    if not pts:
+        return False
+    lo, hi = [min(p[i] for p in pts) for i in range(3)], [max(p[i] for p in pts) for i in range(3)]
+    for across in (0, 2):
+        flat = [[(v[across], v[1]) for v in t] for t in tris]
+        hit = 0
+        for i in range(grid):
+            for k in range(grid):
+                px, py = lo[across] + (i + .5) * (hi[across] - lo[across]) / grid, lo[1] + (k + .5) * (hi[1] - lo[1]) / 2 / grid
+                for a, b, c in flat:
+                    d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                    if abs(d) < 1e-12:
+                        continue
+                    l1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / d
+                    l2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / d
+                    if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6:
+                        hit += 1
+                        break
+        if hit < whole * grid * grid:
+            return False
+    return True
+
+
 def close_back(path, whole=0.9):
     """store-counters (5F, 12-21: a free-standing shelf is walked round, and its back shows what the model never drew, the open shelves seen
     from behind): a shelf whose back plane (`back_cover`) is covered less than `whole` gets one plain back panel in the piece's OWN material,
