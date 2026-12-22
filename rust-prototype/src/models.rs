@@ -820,8 +820,8 @@ pub(super) struct Heights {
     /// hole-picture: for each sample (as `grid`) the soil weight 0 to 9 that the model's own ground had at a hole sample, 255 where it had none (or the sample is no hole);
     /// empty when the import gave none. The game draws a hole's picture from it, so the hole wears what the model's ground showed there (presentation.rs `hole_soil_weights`).
     pub hole_soil: Vec<u8>,
-    /// The samples (as `grid`) the import listed round its holes (ground_cut.hole_rim_rows), 255 where not listed: the lawn joint is drawn only on a listed
-    /// ring sample (presentation.rs `wears_joint`), which is all the game still reads of it; empty when the import gave none.
+    /// pits: for each sample (as `grid`) how far over the walked height the drawn ground of a hole sample stands, in hundredths of a tile (a hole's rim meets the model's own
+    /// edge and eases down, ground_cut.hole_rim_rows), 255 where the sample is drawn at the walked height; empty when the import gave none. Drawn height only.
     pub hole_rim: Vec<u8>,
     /// How much of each FireRed cell (row by row) the area's models cover with things more than a quarter of a
     /// tile high (WR-2); empty for an older import.
