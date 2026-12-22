@@ -333,14 +333,17 @@ def test_saffrons_ramp_is_not_stretched_down_to_the_paving_it_leaves():
 
 
 def test_a_dry_basin_is_levelled_and_laid_and_only_water_is_the_water_passs():
-    """Review find 5: a walked dry cell the model digs takes its level and its model ground is laid on it (reshaped), no quad of the water pass over it."""
-    fm = firered(['...'] * 3)
-    quads = [flat(-0.5, 2.5, 0.0, 1), ('grass01_com', -0.5, 0.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', 0.5, 1.5, 0.5, 1.5, -0.4, -0.4),
-             ('grass01_com', 1.5, 2.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', -0.5, 2.5, 1.5, 2.5, 0.0, 0.0)]
+    """Review find 5: four walked dry cells the model digs take their level and their samples are reshaped (the model's ground is laid on them), and
+    no quad of the water pass goes over them. Two by two, so that the trench rule is no part of it."""
+    fm = firered(['....'] * 4)
+    low = ('grass01_com', 0.5, 2.5, 0.5, 2.5, -0.4, -0.4)
+    quads = [('grass01_com', -0.5, 3.5, -0.5, 0.5, 0.0, 0.0), ('grass01_com', -0.5, 3.5, 2.5, 3.5, 0.0, 0.0),
+             ('grass01_com', -0.5, 0.5, 0.5, 2.5, 0.0, 0.0), ('grass01_com', 2.5, 3.5, 0.5, 2.5, 0.0, 0.0), low]
     res = 4
     md = dict(rec=dict(m=model(quads)), root=ROOT, cave=False, offset=0.0)
-    grid = [[-0.4 if res <= i < 2 * res and res <= j < 2 * res else 0.0 for i in range(3 * res)] for j in range(3 * res)]
-    reshaped, _, wet = ilf.finish_ground(fm, [md], 3, 3, res, grid, 0.0, set(), None, [], [], False, False, lambda line: None)
+    inside = lambda k: res <= k < 3 * res
+    grid = [[-0.4 if inside(i) and inside(j) else 0.0 for i in range(4 * res)] for j in range(4 * res)]
+    reshaped, _, wet = ilf.finish_ground(fm, [md], 4, 4, res, grid, 0.0, set(), None, [], [], False, False, lambda line: None)
     assert wet == [] and grid[res + 1][res + 1] > -0.1
     assert reshaped[res + 1][res + 1]
 
