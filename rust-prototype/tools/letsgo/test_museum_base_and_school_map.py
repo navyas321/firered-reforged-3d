@@ -65,7 +65,7 @@ ROMFS = os.environ.get("FIRERED_LETSGO_ROMFS", "")
 
 
 @pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-@pytest.mark.parametrize("name", ["ViridianCity_School", "PewterCity_Museum_1F"])
+@pytest.mark.parametrize("name", ["ViridianCity_School", "PewterCity_Museum_1F", "CeruleanCity_Gym", "CeruleanCity_House2"])
 def test_the_stopped_room_is_made_to_its_end(tmp_path, name):
     with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
         row = next(r for r in json.load(f)["rooms"] if r["map"] == name)
