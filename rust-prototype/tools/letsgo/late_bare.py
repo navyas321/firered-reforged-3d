@@ -54,8 +54,9 @@ def plan(files, fm, holes, res, grid=None):
                 continue
             deck = deck_cell(x, z)
             # walked-sheet (1.3.3): a walked cell whose ground lies only a step or more under its walking height, at every sample, is bare as one with none:
-            # RED walks on the grid's height, over a pit (Route 7's four cells: a lawn 0.3 under, and no hole for the game to draw)
-            pit = bool(grid) and not cave and not deck and not any(y >= grid[j][i] - terrain.SUNKEN
+            # RED walks on the grid's height, over a pit (Route 7's four cells: a lawn 0.3 under, and no hole for the game to draw) (a cell holding a deck's planks is walked on them: no ground of ours over them)
+            planks = any(_deck(n) for j in range(z * res, z * res + res) for i in range(x * res, x * res + res) for _, cls, n in layers.get((j, i), ()))
+            pit = bool(grid) and not cave and not deck and not planks and not any(y >= grid[j][i] - terrain.SUNKEN
                                                                    for j in range(z * res, z * res + res) for i in range(x * res, x * res + res)
                                                                    for y, cls, n in layers.get((j, i), ()) if is_ground(cls, n, cave))
             for j in range(z * res, z * res + res):
