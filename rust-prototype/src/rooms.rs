@@ -4712,6 +4712,22 @@ mod tests {
         assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&Cell(0, 12))), "the near rail");
     }
 
+    /// D-1389: a rail run's file is made for its own cells, so the game lays it on them: the run's middle, scale 1, whatever stands north of it.
+    #[test]
+    fn a_rail_run_is_laid_on_its_own_cells() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "OneIsland_Harbor").unwrap();
+        let p = plan(m);
+        for run in p.pieces.iter().filter(|q| q.kind == "quay rail") {
+            let [width, depth] = run.rect.size();
+            let size = if matches!(run.front, Side::South | Side::North) { [width, depth] } else { [depth, width] };
+            let (at, scale, repeat) = lay_piece(m, &p, run, run.front, size, 0.0, false);
+            assert!(repeat.is_none() && (scale[0] - 1.0).abs() < 1e-6 && (scale[1] - 1.0).abs() < 1e-6, "{:?}: {scale:?}", run.cells);
+            let mid = run.rect.centre();
+            assert!((at[0] - mid[0]).abs() < 1e-6 && (at[1] - mid[1]).abs() < 1e-6, "{:?}: {at:?} not {mid:?}", run.cells);
+        }
+    }
+
     /// The gyms and the Elite Four's rooms: the map, the leader's place in FireRed's own map.json (x, y, MOVEMENT_TYPE_FACE_DOWN for all of
     /// them) read from pret/pokefirered's data/maps/<map>/map.json object_events, and `at` the one object of the champion's two.
     const LEADER_ROOMS: [(&str, &str, i32, i32); 13] = [
