@@ -2981,7 +2981,7 @@ struct LawnPart {
 pub(super) struct FarLawn(String);
 pub(super) fn far_lawn_look(mut c: Commands, server: Res<AssetServer>, laid: Query<(Entity, &FarLawn), Added<FarLawn>>) {
     for (entity, lawn) in &laid {
-        c.entity(entity).insert(MeshMaterial3d(server.load::<StandardMaterial>(lawn.0.clone())));
+        c.entity(entity).try_insert(MeshMaterial3d(server.load::<StandardMaterial>(lawn.0.clone())));
     }
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
@@ -4213,7 +4213,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     if !basin.is_empty() {
         let (surface, rim) = basin_quads(&basin);
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
-            c.entity(e).insert(PoolWater);
+            c.entity(e).try_insert(PoolWater);
         }
         rim.spawn(c, meshes, a.colors[WHITE].clone());
         // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
