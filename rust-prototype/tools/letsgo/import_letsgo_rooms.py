@@ -4536,13 +4536,18 @@ def sign_piece(out, w, d, colour=None):
 
 
 def pc_piece(out, w, d, colour=None):
-    """rooms-wrong-furniture (the Day Care's PC): a computer made for its cell where the room's own model has none, so that none is cut from another house together with that
-    house's desk (Cerulean's pc01 + bm_desk02): a low stand 0.75 of the cell, a cream case on it with a dark screen on its south face, a keyboard slab in front. Floor at y = 0."""
+    """rooms-wrong-furniture (the Day Care's PC): a computer made where the room's own model has none, so that none is cut from another house together with that
+    house's desk (Cerulean's pc01 + bm_desk02): one to each cell FireRed draws it on (two cabinets in the Mansion are two, not one small thing in the middle), each a
+    low stand 0.75 of the cell, a cream case on it with a dark screen on its south face, a keyboard slab in front. Floor at y = 0."""
+    nx, nz = max(1, round(w)), max(1, round(d))
     hx, hz = max(min(w, 1.0) - 0.25, 0.3) / 2, max(min(d, 1.0) - 0.25, 0.3) / 2
-    stand = [((-hx, 0.0, -hz), (hx, 0.55, hz))]
-    case = [((-hx * 0.9, 0.55, -hz * 0.8), (hx * 0.9, 1.0, hz * 0.8))]
-    screen = [((-hx * 0.7, 0.62, hz * 0.8), (hx * 0.7, 0.93, hz * 0.8 + 0.02))]
-    keys = [((-hx * 0.7, 0.55, hz * 0.8), (hx * 0.7, 0.58, hz * 0.8 + 0.18))]
+    stand, case, screen, keys = [], [], [], []
+    for x in (i - (nx - 1) / 2 for i in range(nx)):
+        for z in (j - (nz - 1) / 2 for j in range(nz)):
+            stand.append(((x - hx, 0.0, z - hz), (x + hx, 0.55, z + hz)))
+            case.append(((x - hx * 0.9, 0.55, z - hz * 0.8), (x + hx * 0.9, 1.0, z + hz * 0.8)))
+            screen.append(((x - hx * 0.7, 0.62, z + hz * 0.8), (x + hx * 0.7, 0.93, z + hz * 0.8 + 0.02)))
+            keys.append(((x - hx * 0.7, 0.55, z + hz * 0.8), (x + hx * 0.7, 0.58, z + hz * 0.8 + 0.18)))
     return _made_parts(out, [("stand", tone(colour, (0.62, 0.55, 0.42, 1.0), 0.8), stand), ("case", tone(colour, (0.93, 0.90, 0.80, 1.0), 1.3), case),
                              ("screen", (0.10, 0.18, 0.22, 1.0), screen), ("keys", tone(colour, (0.55, 0.55, 0.52, 1.0), 0.9), keys)])
 
@@ -4585,7 +4590,7 @@ def pool_piece(out, w, d, colour=None):
 
 def made_by_run(how):
     """Whether a made kind takes a file for each size of run the room lays (BUG-c0f42b3f: one machine stretched or shrunk over another run read as loose panels)."""
-    return how in ("pool", "office_desk", "rail", "conveyor", "machine")
+    return how in ("pool", "office_desk", "rail", "conveyor", "machine", "pc")
 
 
 def made_runs_of(entry, plan, kind, maker, dest, stem, **colour):
