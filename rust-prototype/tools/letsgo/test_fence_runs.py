@@ -143,3 +143,15 @@ def test_a_rail_on_the_side_of_a_cell_toward_its_blocked_neighbour_stays():
 def test_the_importer_takes_the_run_cut_with_the_fence_cut():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "md['run_cut']" in src and "| set(md.get('run_cut') or ())" in src
+
+
+def test_the_importers_two_fence_steps_cut_the_rail_on_a_made_up_map():
+    # to the end of the step: fence_run_fits, then fence_trim_of, as scene_fits runs them
+    import import_letsgo_field as ilf
+    fm = dict(tiles=['.......', '.......', 'XXXXXXX'])
+    md = dict(cave=False, shift={}, root=(0.0, 0.0, 1.0))
+    aparts = [rail((0, 0), 1.0, 5.0, 0.53)]
+    said = []
+    aparts = ilf.fence_run_fits(md, aparts, fm, GROUND, said.append, 'm', set())
+    cut = ilf.fence_trim_of(md, aparts, fm, GROUND, 'm') | set(md.get('run_cut') or ())
+    assert cut and any('cut away' in line for line in said), said
