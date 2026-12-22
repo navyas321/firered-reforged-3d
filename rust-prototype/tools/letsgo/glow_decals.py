@@ -1,5 +1,6 @@
-"""BUG-2ade1ce1: Let's Go's Cerulean Cave lays glow decals on its floor (cut-out quads of an emission material, coloured by their corners: a light of
-the crystals that its shader adds to the floor). Drawn as paint they were flat pink, yellow-green and grey splashes. A cave draws none."""
+"""BUG-2ade1ce1: Let's Go's Cerulean Cave lays pools of crystal light on its floor (cut-out quads of an emission material, coloured by their corners).
+Drawn as solid paint they were flat pink, yellow-green and grey splashes. They are light: added onto the floor with their alpha (extras.lg.blend "add",
+which the game draws as AlphaMode::Add: nothing behind is hidden and no depth is written)."""
 import hashlib
 import json
 import os
@@ -11,51 +12,39 @@ def is_glow(material):
     return material.get('alphaMode') == 'MASK' and 'Emission' in str(extras.get('shader')) and '|' in material.get('name', '')
 
 
-def drop_file(path):
-    """The glow primitives of the glb at `path` go (their meshes' other primitives stay). Returns how many went."""
+def light_file(path):
+    """The glow materials of the glb at `path` are written to be drawn as light. Returns how many were changed."""
     with open(path, 'rb') as f:
         raw = f.read()
     n = struct.unpack_from('<I', raw, 12)[0]
     j = json.loads(raw[20:20 + n])
-    glow = {i for i, m in enumerate(j.get('materials', [])) if is_glow(m)}
-    gone, empty = 0, set()
-    drawn = {node['mesh'] for node in j.get('nodes', []) if 'mesh' in node}
-    for i, mesh in enumerate(j.get('meshes', [])):
-        if i not in drawn:
-            continue
-        kept = [p for p in mesh['primitives'] if p.get('material') not in glow]
-        if len(kept) == len(mesh['primitives']):
-            continue
-        gone += len(mesh['primitives']) - len(kept)
-        if kept:
-            mesh['primitives'] = kept
-        else:
-            empty.add(i)      # a mesh of nothing is no valid glTF: its nodes drop it, the mesh stays unused
-    if not gone:
+    changed = 0
+    for m in j.get('materials', []):
+        if is_glow(m) and m['extras']['lg'].get('blend') != 'add':
+            m['extras']['lg']['blend'] = 'add'
+            changed += 1
+    if not changed:
         return 0
-    for node in j.get('nodes', []):
-        if node.get('mesh') in empty:
-            del node['mesh']
     text = json.dumps(j, separators=(',', ':')).encode()
     text += b' ' * (-len(text) % 4)
     body = raw[20 + n:]
     with open(path, 'wb') as f:
         f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
-    return gone
+    return changed
 
 
 def apply(out, mid, entry, log=print):
-    """Every scene of the cave's manifest `entry` without its glow decals (the hashes set anew). Returns how many primitives went."""
+    """Every scene of the cave's manifest `entry` with its pools of light drawn as light (the hashes set anew). Returns how many materials changed."""
     total = 0
     for scene in entry.get('scenes', []):
         path = os.path.join(out, os.path.basename(scene['path']))
         if not path.endswith('.glb') or not os.path.exists(path):
             continue
-        gone = drop_file(path)
-        if gone:
-            total += gone
+        changed = light_file(path)
+        if changed:
+            total += changed
             with open(path, 'rb') as f:
                 scene['sha256'] = hashlib.sha256(f.read()).hexdigest()
     if total:
-        log(f"{mid}: {total} glow decal(s) of the cave's floor are not drawn (BUG-2ade1ce1)")
+        log(f"{mid}: {total} pool(s) of light on the cave's floor are drawn as light, not paint (BUG-2ade1ce1)")
     return total

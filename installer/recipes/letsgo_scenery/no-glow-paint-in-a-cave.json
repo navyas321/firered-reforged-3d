@@ -4,7 +4,7 @@
   "cerulean_cave_1f",
   "cerulean_cave_2f"
  ],
- "changes": "No flat coloured splash lies on the floor of Cerulean Cave.",
- "gains": "A clean cave floor.",
+ "changes": "Cerulean Cave's pools of crystal light are light on its floor, not flat coloured splashes.",
+ "gains": "Soft light where the crystals glow.",
  "at": "1.4.0"
 }
