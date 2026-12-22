@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back, flat_caps  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back, flat_caps, tile_colour  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -2577,6 +2577,47 @@ def landmark_copy(models, cands, entry, fm, ground, share):
     five cell share): sized to the share as a doorless house is to its block. None when no candidate is of its kind or it does not stand."""
     own = next((c for c in cands if of_its_kind(c[0], c[1], entry)), None)
     return doorless_copy(models, own, dict(entry, doorless=share), fm, ground) if own and share else None
+
+
+# sevii-own-houses (BUG-36d757b9): Let's Go's one-storey town houses, read from their files: (model, door node, the door's x, z, the roof picture's mean
+# colour, width in cells). Pallet's are two storeys and are lent to no island; Cinnabar has no house (its house05 pictures are the Lab's and Mansion's walls).
+ISLAND_HOUSES = (('town005_00', 'doorway_grp', 8.0, 9.9, (130, 98, 159), 5),       # Lavender: purple
+                 ('town002_00', 'town002_00_doorway', 24.9, 16.3, (74, 106, 79), 5),       # Viridian: green
+                 ('town003_00', 'doorway_01_minka01', 9.3, 29.9, (91, 124, 156), 5),       # Pewter: slate
+                 ('town004_00', 'com_doorway', 12.8, 27.5, (112, 194, 226), 5),       # Cerulean: sky blue
+                 ('town008_00', 'town008_00_doorway', 33.9, 32.8, (91, 108, 146), 5))       # Fuchsia: dark blue
+
+
+def roof_colour(fm, block):
+    """The mean colour (0..1) of FireRed's roof of the building on `block`: its cells but the lowest row (the wall); None when the table holds none."""
+    low = max(z for _, z in block)
+    w = len(fm['tiles'][0])
+    proto = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    got = [tile_colour.metatile_rgb(proto, fm['tilesets'], fm['cells'][z * w + x] & 0x3ff) for x, z in sorted(block) if z < low]
+    got = [c for c in got if c]
+    return tuple(round(sum(c[i] for c in got) / len(got), 4) for i in range(3)) if got else None
+
+
+def island_house_order(rgb, width, houses=ISLAND_HOUSES):
+    """The houses, the one whose roof is nearest in colour to `rgb` first, then nearest in width."""
+    return sorted(houses, key=lambda h: (sum((h[4][i] / 255 - rgb[i]) ** 2 for i in range(3)), abs(h[5] - width)))
+
+
+def island_house_cands(models, entry, fm, maps, log, mid):
+    """The town houses an island's house entry is judged with, one candidate each, nearest roof first; [] when its roof cannot be read."""
+    block = block_fit.building_block(fm, entry, [e_ for e_ in (entry,)], _block_tiles(maps))
+    rgb = roof_colour(fm, block) if block else None
+    if not rgb:
+        log(f'{mid}: entry {entry["at"]}: FireRed\'s roof has no colour in the table: the town house by the Kanto rules')
+        return []
+    width = max(x for x, _ in block) - min(x for x, _ in block) + 1
+    table = {r['model']: r for rows in plan().values() for r in rows}
+    out = []
+    for model, node, x, z, _, _ in island_house_order(rgb, width):
+        r = table[model]
+        rec = models.stand_in(r['area'], model, (r['root'][0], r['root'][1], SCALE))
+        out += [(rec, d) for d in rec['doors'] if d['node'] == node and math.hypot(d['centre'][0] - x, d['centre'][1] - z) < 1.0][:1]
+    return out
 
 
 def of_its_kind(rec, door, entry):
@@ -5544,7 +5585,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid}: doorless house at {e["doorless"]}: no house of the town fits its cells: its cells are left to the ground')
             return None
         cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
-        pl = (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
+        pl = None
+        if second is None and not md_list and e['kind'] == 'house' and not landmark_door(e):      # sevii-own-houses: a rule-made island's house
+            for one in island_house_cands(models, e, fm, maps, log, mid):
+                pl = place_building(models, [one], e, fm, ground_final, log, pinned=north, taken=occupied)
+                if pl:
+                    break
+        pl = pl or (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
         if landmark_door(e) and not (pl and of_its_kind(pl['rec'], pl['door'], e)):
             ways_ = [e_ for e_ in all_entries if e_['kind'] != 'cave']
             here_ = next((e_ for e_ in ways_ if tuple(e_['at']) == tuple(e['at'])), e)

@@ -1,0 +1,37 @@
+"""sevii-own-houses (BUG-36d757b9): an island's house takes the Let's Go one-storey town house whose roof is nearest in colour to FireRed's roof of that
+house, then nearest in width. Made-up houses and a made-up block; no game file."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import import_letsgo_field as imp  # noqa: E402
+import tile_colour  # noqa: E402
+
+PURPLE = ('town_a', 'doorway', 0.0, 0.0, (130, 98, 159), 5)
+RED = ('town_b', 'doorway', 0.0, 0.0, (189, 73, 73), 5)
+
+
+def test_a_purple_roof_takes_the_purple_house():
+    assert imp.island_house_order((150 / 255, 100 / 255, 170 / 255), 5, (RED, PURPLE)) == [PURPLE, RED]
+    wide = PURPLE[:5] + (7,)
+    assert imp.island_house_order((130 / 255, 98 / 255, 159 / 255), 5, (wide, PURPLE)) == [PURPLE, wide], 'the same colour: the nearer width'
+
+
+def test_the_roof_is_the_block_without_its_wall_row():
+    fm = dict(tiles=['...'] * 3, cells=[700, 700, 700, 700, 700, 700, 701, 701, 701], tilesets=['a', 'b'])
+    block = {(x, z) for x in range(3) for z in range(3)}
+    real, seen = tile_colour.metatile_rgb, []
+    try:
+        tile_colour.metatile_rgb = lambda proto, sets, mid: seen.append(mid) or {700: (0.5, 0.2, 0.6), 701: (0.0, 1.0, 0.0)}[mid]
+        assert imp.roof_colour(fm, block) == (0.5, 0.2, 0.6) and 701 not in seen
+    finally:
+        tile_colour.metatile_rgb = real
+
+
+def test_every_rule_made_island_has_its_colours_and_the_houses_are_asked_for():
+    import json
+    proto = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    table = json.load(open(os.path.join(proto, 'tile-colours.json'), encoding='utf-8'))
+    assert len(table['primary/general|secondary/sevii_islands_45']) > 100
+    src = open(imp.__file__, encoding='utf-8').read()
+    assert 'island_house_cands(models, e, fm, maps' in src
