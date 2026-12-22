@@ -777,6 +777,31 @@ def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
     return len(plan)
 
 
+WALL_FOOT = 0.5      # tiles: a wall vertex this little above the walking height, inside a cell one walks on, is the wall's foot
+
+
+def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
+    """MC-10: the height (model units) of a vertex at (x, z, y) of a floor or wall part of a terraced cave. `t` is `terrace_ground`'s, `old_at(x, z)` the height the
+    model was sampled at before the levelling, the model lying at `s` tiles a unit from (tx, tz), `o` above the map's ground.
+    A floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the floor makes at its foot (terrace_ground's foot: the
+    nearest floor sample of a cell one walks on). Receipts 12-06 #6 (C28): over a wall cell the model's height is the rock's crest, and the change measured there
+    (walking height less crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down the face in flat teeth."""
+    xt, zt = x * s + tx, z * s + tz
+    target = t[0](xt, zt)
+    if target is None:
+        return y
+    wgt = t[1](xt, zt)
+    if floor and area_rules.cell_of(xt, zt) in t[2]:
+        return target / s
+    fx, fz = t[3](xt, zt)
+    y2 = y + wgt * (t[0](fx, fz) - old_at(fx, fz) - o) / s
+    # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it). Only its foot (rock-tunnel-torn-walls,
+    # BUG-3637cf75): a tall rock that overhangs the cell keeps its corners; pulled to the floor one by one they hung there as long pointed shreds.
+    if wgt >= 0.999 and y2 * s <= target + WALL_FOOT:
+        return min(y2, target / s)
+    return y2
+
+
 def terrace_ground(fm, grid, res):
     """MC-10: the walking height of a map whose floor has several levels, as one smooth function: between the centres of cells one walks on
     it is the straight line from one centre's height to the next (a drop of a level becomes a ramp over the cell, never a step within
@@ -6063,22 +6088,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         bend_fn = None
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                # MC-10: a floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the
-                # floor makes at its foot (terrace_ground's foot: the nearest floor sample of a cell one walks on). Receipts 12-06 #6
-                # (C28): over a wall cell the model's height is the rock's crest, and the change measured there (walking height less
-                # crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down
-                # the face in flat teeth.
-                xt, zt = x * s + tx, z * s + tz
-                target = t[0](xt, zt)
-                if target is None:
-                    return y
-                wgt = t[1](xt, zt)
-                if floor and area_rules.cell_of(xt, zt) in t[2]:
-                    return target / s
-                fx, fz = t[3](xt, zt)
-                y2 = y + wgt * (t[0](fx, fz) - terrain.sample(mres, old, fx, fz) - o) / s
-                # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it)
-                return min(y2, target / s) if wgt >= 0.999 else y2
+                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
             # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
             if scenery_kinds.is_floor_face(name, ny, True):
