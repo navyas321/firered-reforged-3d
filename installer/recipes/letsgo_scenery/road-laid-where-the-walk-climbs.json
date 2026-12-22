@@ -1,0 +1,10 @@
+{
+  "id": "road-laid-where-the-walk-climbs",
+  "areas": [
+    "saffron_connection",
+    "saffron_city"
+  ],
+  "changes": "A paved road lying under a walk that climbs to the next map is laid on the walked height",
+  "gains": "the street into Saffron is road, not torn dirt",
+  "at": "1.3.3"
+}

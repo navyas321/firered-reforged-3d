@@ -11,11 +11,17 @@ import terrain
 
 REACH = 0.5        # one FireRed level: the paving may stand this far off the walked height
 ONE_LAYER = 0.05   # two faces this near are one layer (a tile and its edge strip)
+ROAD_UNDER = 1.2   # a road may lie this far UNDER the walked height and still be laid on it: the walk climbs to a neighbour, the model's street does not
 
 
 def paving_kind(name, cave=False):
     """A ground material that is paving or stone (never lawn or a path's soil)."""
     return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) in ('paving', 'rock')
+
+
+def road_kind(name, cave=False):
+    """Paving only, never rock: the road of a street."""
+    return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) == 'paving'
 
 
 def lawn_kind(name, cave=False):
@@ -98,11 +104,12 @@ def _holes(mark):
             yield hole
 
 
-def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None):
+def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None, under=None):
     """The samples of every hole of `mark` laid: a boolean grid. A hole (marked samples touching by an edge or a corner) is laid whole or not at all, when
     under each sample `info` (`layers`) has paving or stone only, one layer (highest - lowest <= `one`), within `reach` of the walked height `grid`, and no
     sample is in `never` (a set of (i, j): walk holes, water, ledge and stairs cells). `mark` is not changed.
     route14-entrance-again: with `res` (samples to a cell) a hole is laid CELL BY CELL: a cell of the hole (its samples that are marked) is laid when each of them passes, and a
+    `under`: how far a face may lie under the walked height (`reach` when None).
     cell with one that does not (a ledge, a walk hole, a slab with a lawn lip over it) is left to its own rules, the game's sheet; the cells beside it that pass are still laid."""
     h = len(mark)
     w = len(mark[0]) if h else 0
@@ -110,7 +117,7 @@ def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None):
     eps = 1e-9
     def passes(i, j):
         v = info[j][i] if j < len(info) and i < len(info[j]) else None
-        return not ((i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps or abs(v[0] - grid[j][i]) > reach + eps or abs(v[1] - grid[j][i]) > reach + eps)
+        return not ((i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps or grid[j][i] - v[0] > (reach if under is None else under) + eps or v[1] - grid[j][i] > reach + eps)
 
     for hole in _holes(mark):
         if res:

@@ -275,3 +275,11 @@ def test_a_cut_card_of_grass_is_never_the_ground_a_hole_is_laid_with():
 
     assert laid(False) == 2 * RES        # the model's lawn a quarter over the walk: laid, as before
     assert laid(True) == 0               # the same picture as a card: the hole stays, the game draws its ground
+
+
+def test_a_road_far_under_the_walk_is_laid_up_and_one_far_over_it_is_not():
+    # BUG-3ef82d8b: Saffron's street at 2.72 under a walk that climbs to Route 8
+    mark, grid = [[True]], [[3.6]]
+    assert hole_lay.lay_holes(mark, [[(2.72, 2.72, True)]], grid, set(), under=hole_lay.ROAD_UNDER) == [[True]]
+    assert hole_lay.lay_holes(mark, [[(2.72, 2.72, True)]], grid, set()) == [[False]]
+    assert hole_lay.lay_holes(mark, [[(4.4, 4.4, True)]], grid, set(), under=hole_lay.ROAD_UNDER) == [[False]]
