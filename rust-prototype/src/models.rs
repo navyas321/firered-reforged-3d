@@ -6173,6 +6173,25 @@ mod tests {
         assert_eq!((sc.level("route1"), sc.scene_level("route1"), sc.heights["route1"].lift), (0., 0.7, 0.7));
     }
 
+    /// BUG-18d92d0a (one-sea): whoever is on a cell the one sheet lies on (a swimmer, the player's SURF) is on the sheet's level, whatever water the
+    /// map's files still hold there; a pond keeps its own, and water the sheet does not lie on is as it was.
+    #[test]
+    fn a_swimmer_on_the_one_sea_stands_at_its_level() {
+        use super::Scenery;
+        let mut h = super::Heights::new(1, 4, 1, vec![0.; 4]);
+        h.sea = Some(super::SeaKey { level: -0.5, open: true, cells: [(0, 0), (1, 0), (2, 0)].into_iter().collect() });
+        h.water = Some(0.1);
+        h.water_top.insert((0, 0), -0.2);
+        h.ponds = vec![(0.4, [(2, 0)].into_iter().collect())];
+        let mut sc = Scenery::default();
+        sc.heights.insert("sea".into(), h);
+        assert_eq!(sc.afloat(true, "sea", 0., 0.), Some(-0.5), "the files' water under him does not lift him off the sheet");
+        assert_eq!(sc.afloat(true, "sea", 1., 0.), Some(-0.5), "nor the harbour's sea");
+        assert_eq!(sc.afloat(true, "sea", 2., 0.), Some(0.4), "a pond is its own");
+        assert_eq!(sc.afloat(true, "sea", 3., 0.), Some(0.1), "off the sheet as it was");
+        assert_eq!(sc.surface(true, "sea", 0., 0.), -0.5);
+    }
+
     /// C32 (map-seam-lines): two maps the game draws (Route 22 and Route 23, made-up heights): the one whose id sorts first gives. Every
     /// sample of the shared stretch of both edges is the same number on both sides, through `ground` and the drawn lattice, and every lattice
     /// corner of the shared stretch the two meshes both have is drawn at the same height by both.
