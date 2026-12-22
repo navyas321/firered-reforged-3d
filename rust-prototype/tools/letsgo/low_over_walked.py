@@ -345,11 +345,12 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
     import loose_things      # (lazily: it reads this module's pieces)
     free = loose_things.free_cells(fm, doors)
     held = set()
-    if maps is not None:
+    known = maps is not None and fm.get('cells') and fm.get('warps') is not None
+    if known:
         import block_fit
         ours, ways = block_fit.building_metatiles(maps), world_fit.entries(fm, maps)
         held = {c for e in ways for c in block_fit.building_block(fm, e, ways, ours)}
-    plants = loose_things.plant_cells(fm, held | doors) if maps is not None else set()
+    plants = loose_things.plant_cells(fm, held | doors) if known else set()
     dropped = 0
     for e, f in scenes:
         n = loose_things.drop_file(f, free, plants)

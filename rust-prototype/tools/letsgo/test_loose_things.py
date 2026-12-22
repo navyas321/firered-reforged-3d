@@ -46,3 +46,12 @@ def test_a_building_on_firereds_trees_alone_is_a_stray_and_one_that_reaches_a_ho
     pieces = [wall(0.6, 1.5), wall(1.5, 2.4), wall(5.6, 7.4), wall(7.4, 9.4)]
     assert loose_things.strays(pieces, plants) == {0, 1}
     assert loose_things.strays(pieces, set()) == set()
+
+
+def test_a_low_strip_of_rocks_along_open_ground_goes_and_a_lamp_of_separate_parts_goes_whole():
+    free = {(x, 0) for x in range(8)}
+    assert loose_things.loose(_box(-0.4, 6.4, -0.2, 0.2, 0.5), list(range(3)), free) == {0}      # (Safari Zone Center's line of mossy rocks)
+    # a lamp: a foot and a head that share no point, each under the height a piece stands at
+    pos = _box(1.9, 2.1, -0.1, 0.1, 0.2) + [(x, y + 2.0, z) for x, y, z in _box(1.9, 2.1, -0.1, 0.1, 0.2)]
+    assert loose_things.loose(pos, list(range(6)), free) == set()
+    assert loose_things.loose(pos, list(range(6)), free, whole=True) == {0, 3}

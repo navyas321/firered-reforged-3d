@@ -2514,8 +2514,9 @@ def keeps_its_own(entry, entries):
 def cut_to_block(path, pl):
     """A placement too big for its block at the least scale (`pl['slice']`, tiles along x and z; `pl['cut']` is D-1152's walked cells, another thing): a slice out of its middle each way, its front and the middle of its
     width left where they were."""
-    wide = block_fit.split(path, 0, pl['slice'][0], [pl['dst']]) if pl['slice'][0] > 0 else 0.0
-    deep = block_fit.split(path, 2, pl['slice'][1], [pl['dst']]) if pl['slice'][1] > 0 else 0.0
+    keep = [] if pl.get('doorless') else [pl['dst']]      # (a doorless block's house has no door to keep)
+    wide = block_fit.split(path, 0, pl['slice'][0], keep) if pl['slice'][0] > 0 else 0.0
+    deep = block_fit.split(path, 2, pl['slice'][1], keep) if pl['slice'][1] > 0 else 0.0
     if wide or deep:
         block_fit.stretch(path, 1.0, 1.0, wide / 2, deep)
 
@@ -3160,7 +3161,7 @@ def doorless_copy(models, src_door, entry, fm, ground):
         cut = (max(0.0, (hx - lx) * ax - (x1 - x0 + 1)), max(0.0, (hz - lz) * az - (z1 - z0 + 1)))
         dst = at(ax, az)
         dy = area_rules.placed_cells([p for p in parts if p['key'] in keep], src, dst, 1.0, ground, fm, entry['cells'], kx=ax, kz=az, walked_only=True)[1]
-        return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(ax, az), slice=cut)
+        return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(ax, az), slice=cut, doorless=True)
     for shrink in (1.0, 0.9, 0.8, 0.7):
         ax, az = max(kx * shrink, least), max(kz * shrink, least)
         dst = at(ax, az)
@@ -5680,14 +5681,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     halls, hall_cells = harbour_halls(out, mid, fm, harbours, ground_final)
     entries_out.extend(halls)
     occupied |= hall_cells
-    # FireRed's pylons and wooden posts, which Let's Go has no part for, are made in their cells (R15)
+    # FireRed's pylons, which Let's Go has no part for, are made in their cells (R15)
     masts = os.path.join(out, '%s_pylons.glb' % mid)
     mast_cells = pylons.write(masts, fm, ground_final)
     if mast_cells:
-        entries_out.append(dict(path='letsgo/%s' % os.path.basename(masts), source="made by rule: FireRed's pylons and wooden posts", sha256=hashlib.sha256(open(masts, 'rb').read()).hexdigest()))
+        entries_out.append(dict(path='letsgo/%s' % os.path.basename(masts), source="made by rule: FireRed's pylons", sha256=hashlib.sha256(open(masts, 'rb').read()).hexdigest()))
         occupied |= set(mast_cells)
         hall_cells |= set(mast_cells)
-        log(f'{mid}: {len(mast_cells)} pylon and post cell(s) made (first {mast_cells[:8]})')
+        log(f'{mid}: {len(mast_cells)} pylon(s) made in their cells: {mast_cells}')
     # the doorless houses are built round what the fit will leave of the others (block_fit.cells_kept), not round the models as they stand now
     stood = set(occupied)
     if not fm.get('indoor'):

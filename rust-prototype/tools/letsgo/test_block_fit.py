@@ -572,7 +572,7 @@ def test_every_doorless_block_of_every_map_is_filled_to_its_back_row(monkeypatch
             ax, az = got['axis']
             x, z = got['dst']
             made = _glb(tmp_path / f'{mid}_{x0}_{z0}.glb', _house(x - w * ax / 2, x + w * ax / 2, z - d * az, z))
-            if got.get('cut'):
+            if got.get('slice'):
                 imp.cut_to_block(made, got)
             left, right, back, front = _walls(made)
             assert back <= z0 - 0.5 + 0.05 and front >= z1 + 0.45 and right - left <= x1 - x0 + 1.05, (mid, (x0, x1, z0, z1), (left, right, back, front))
