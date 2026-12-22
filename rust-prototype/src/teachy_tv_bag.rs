@@ -206,9 +206,10 @@ impl TmCase {
     }
 
     /// The blue around the description window is darkened (tm_case.c SetDescriptionWindowShade): dark from the start (state 0) through the first text, lightened when
-    /// A or B closes it (state 10), dark again for the second text (state 18).
+    /// A or B closes it (state 10), dark again for the second text (state 18, which says it and
+    /// goes on to 20 in one frame: state 18 itself is still the last light frame).
     pub fn shaded(&self) -> bool {
-        self.state <= 10 || self.state >= 18
+        self.state <= 10 || self.state >= 20
     }
 }
 

@@ -24,6 +24,6 @@
     "TrainerTower_Roof"
   ],
   "changes": "A thing on a wall is judged by what looks into the room, wherever it stands in the slice behind its front face. An elevator's two sliding leaves stand a little behind their frame, so the old test, which counted only faces lying on the front plane, turned every elevator door down.",
-  "gains": "the elevator doors of Silph Co., the Celadon Dept. Store, the Rocket Hideout and the Trainer Tower, drawn as Let's Go's own door",
+  "gains": "elevator doors that face the room",
   "at": "1.3.2"
 }

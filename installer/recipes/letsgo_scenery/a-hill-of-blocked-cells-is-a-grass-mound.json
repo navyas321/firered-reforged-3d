@@ -8,6 +8,6 @@
     "safari_zone_west"
   ],
   "changes": "A grass hill FireRed itself draws (its bush tiles that are blocked; rock, cliff and boulder tiles keep their rocks) (twelve or more blocked cells together with a top of whole cells) is one grass mound in the ground picture beside it: the top cells raised a tile, the edge cells sloping down to the ground, instead of rows of rock lumps standing on a flat sheet. The cells under the mound keep no rock and no grey stone block",
-  "gains": "Hills of blocked cells (the Safari Zone's, Route 3's, Route 9's and the like) drawn as one grass mound",
+  "gains": "better hills and ledges",
   "at": "1.3.2"
 }

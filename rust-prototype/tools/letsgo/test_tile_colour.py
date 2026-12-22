@@ -156,6 +156,7 @@ def test_the_committed_table_is_what_the_decomp_gives_for_every_cell_of_the_indo
     world = json.loads(pathlib.Path(game_data.data_file('world.json', str(PROTO))).read_text(encoding='utf-8'))
     committed = json.loads((PROTO / T.TABLE).read_text(encoding='utf-8'))
     made = maker.table(str(DECOMP), maker.maps_with_rooms(world))
+    maker.add_kerbs(made, str(DECOMP), world['maps'])
     lost = {k: sorted(set(made[k]) - set(committed.get(k, {})))[:5] for k in made if set(made[k]) - set(committed.get(k, {}))}
     assert not lost, f'run tools/make_tile_colours.py: cells with no colour in the table: {lost}'
     assert {k: {m: committed[k][m] for m in made[k]} for k in made} == made

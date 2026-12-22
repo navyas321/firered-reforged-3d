@@ -6,6 +6,6 @@
     "route16"
   ],
   "changes": "Saffron City's houses stand in terraces that Let's Go draws under one node, and the first door placed took the whole terrace as its building, so the other doors in it got a plain stand-in house; a terrace is now cut between the doors set in it, each house to its nearest door (the same for any map with two or more such doors in one terrace)",
-  "gains": "Saffron City's houses, and any other town's with the same shape, are drawn as Let's Go's own houses instead of plain stand-in houses",
+  "gains": "more of Let's Go's own houses and gates",
   "at": "1.3.2"
 }

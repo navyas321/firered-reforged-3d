@@ -53,6 +53,6 @@
     "water_path"
   ],
   "changes": "A fence drawn between two cells one walks on, at the other side of the cell from anything FireRed blocks (Route 16's north field), is taken away instead of left across the way",
-  "gains": "no fence drawn across open ground you walk through",
+  "gains": "tidier lawns and fences",
   "at": "1.3.2"
 }
