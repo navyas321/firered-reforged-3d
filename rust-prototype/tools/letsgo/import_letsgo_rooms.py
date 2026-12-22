@@ -4439,10 +4439,10 @@ def made_fill(made, out, fm, cell, models=None):
 
 
 def bush_piece(out, w, d, colour=None):
-    """BUG-a03647f9: FireRed's round bush made by rule: one smooth rounded body 0.9 wide and 0.63 high, in the leaf picture (four layers of boxes read as a
+    """BUG-a03647f9: FireRed's round bush made by rule: one smooth rounded body 0.9 wide and 0.64 high, in the leaf picture (four layers of boxes read as a
     stack of cubes, seen 12-22)."""
     rings = ((0.0, 0.33), (0.07, 0.42), (0.18, 0.45), (0.31, 0.435), (0.43, 0.375), (0.53, 0.275), (0.59, 0.17))
-    return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.63, 16)])])
+    return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.64, 16)])])
 
 
 def glb_box(path):
