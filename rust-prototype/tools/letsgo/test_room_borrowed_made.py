@@ -219,7 +219,7 @@ def test_a_flight_has_smooth_sides_not_a_saw_tooth(tmp_path):
         off = max(abs(y - (ya + (yb - ya) * (z - za) / (zb - za))) for z, y in top.items())
         assert off < 1e-3, (maker.__name__, off, sorted(top.items()))
         tone = {m["name"]: sum(m["pbrMetallicRoughness"]["baseColorFactor"][:3]) for m in j["materials"]}
-        assert tone["treads"] > tone["sides"] + 0.3, tone
+        assert tone["treads"] > tone["glass" if "glass" in tone else "sides"] + 0.3, tone      # (an escalator's sides are glass, rooms rule 1)
 
 
 def test_the_ss_anne_kitchens_counter_is_a_closed_cabinet_not_a_loose_top(tmp_path):
