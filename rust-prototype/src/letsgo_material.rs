@@ -556,14 +556,17 @@ impl GlbTextures {
 
     /// Holds each file of `wanted` and each one still waiting whose facts are known (the file under `root`); a file whose facts are being
     /// read waits for them, and one whose read failed is not held (its materials ask by label, as before). The number of files held now.
-    fn hold_new(&mut self, wanted: HashSet<String>, root: &std::path::Path) -> usize {
+    /// `root` is asked only when there is a file to take in: a frame with nothing new asks for nothing (BUG-24511ded).
+    fn hold_new(&mut self, wanted: HashSet<String>, root: &dyn Fn() -> std::path::PathBuf) -> usize {
         let mut all = wanted;
         all.extend(std::mem::take(&mut self.waiting));
         let mut held = 0;
+        let mut at = None;
         for f in all {
             if self.files.contains_key(&f) {
                 continue;
             }
+            let root = at.get_or_insert_with(root);
             match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
                 Some(info) => {
                     held += 1;
@@ -673,6 +676,8 @@ struct HeldFile {
     tries: u8,
     /// A field material waits for one of the textures not taken.
     needed: bool,
+    /// The last look at its slots took nothing: it is not looked at again until something changes (`slots_are_looked_up`).
+    quiet: bool,
     /// The textures the file's Let's Go materials name, and the light ramps among them (from the file's JSON chunk: no scene
     /// of the file need be spawned to know them).
     named: Vec<usize>,
@@ -702,10 +707,13 @@ fn register(file: &mut HeldFile, lg: &mut LgImages) {
 }
 
 /// Whether a held file's texture slots are looked up this frame: not while the server is still reading the file (nothing of it has landed; the lookups only take the
-/// asset server's lock, which a crossing's loads hold, and find nothing).
-pub(super) fn slots_are_looked_up(file_is_being_read: bool) -> bool {
-    !file_is_being_read
+/// asset server's lock, which a crossing's loads hold, and find nothing). And not while it is `quiet`: the last look took nothing and no read has been seen
+/// since (BUG-24511ded: four files with 23 textures no material ever asked for were looked up every frame for minutes, 10 ms a frame). A quiet file is looked
+/// at again when a material waits for it and may still read it again (`wanted_again`), and every `QUIET_LOOK` frames.
+pub(super) fn slots_are_looked_up(file_is_being_read: bool, quiet: bool, wanted_again: bool, tick: u32) -> bool {
+    !file_is_being_read && (!quiet || wanted_again || tick % QUIET_LOOK == 0)
 }
+const QUIET_LOOK: u32 = 120;
 
 /// How many more reads of a file may be made to take a texture that was let go before it was taken.
 const GLB_TRIES: u8 = 1;
@@ -790,7 +798,7 @@ pub(super) fn hold_textures(
     held.keep_roots(&server, &wanted, None);
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
-    let counted = held.hold_new(wanted, &super::models::asset_root());
+    let counted = held.hold_new(wanted, &super::models::asset_root);
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
     let (mut asked, mut files) = (0usize, 0usize);
@@ -817,14 +825,18 @@ pub(super) fn hold_textures(
         // (three takings of the server's one lock each) frame after frame while the read runs: the read is asked about once, and the slots when it has landed.
         let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
         let busy = reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone()));
-        if !slots_are_looked_up(busy) {
+        let wanted_again = file.needed && file.again.is_none() && file.tries < GLB_TRIES;
+        if !slots_are_looked_up(busy, file.quiet, wanted_again, *tick) {
+            file.quiet &= !busy;      // a read seen: its textures are taken in the frame it lands
             continue;
         }
         let lost_now = file.lost.clone();
         let mut failed_now = Vec::new();
+        let mut took = 0;
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
             asked += 1;
             *slot = take_texture(&server, f, i);
+            took += usize::from(slot.is_some());
             if slot.is_none() && texture_failed(&server, f, i) {
                 failed_now.push(i);
             }
@@ -848,6 +860,7 @@ pub(super) fn hold_textures(
             file.again = Some(crate::models::load_glb(&server, f.clone().into()));
             again_ms += t_again.elapsed().as_secs_f32() * 1000.;
         }
+        file.quiet = took == 0 && file.again.is_none();
     }
     let total = t_count.elapsed().as_secs_f32() * 1000.;
     if total > 3. {
@@ -2777,12 +2790,12 @@ mod texture_count_tests {
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{}],"materials":[{"extras":{"lg":{"kind":8,"tex":[0,1,-1,-1,-1,-1]}}}]}  "#, &dir.join("geodude.glb"));
         let mut held = super::GlbTextures::default();
         let new_scene: HashSet<String> = ["geodude.glb".to_string()].into();
-        assert_eq!(held.hold_new(new_scene, &dir), 0, "its facts are not known in the frame its scene is new");
+        assert_eq!(held.hold_new(new_scene, &|| dir.to_path_buf()), 0, "its facts are not known in the frame its scene is new");
         assert!(held.waiting.contains("geodude.glb"), "the file waits for its facts");
         assert!(matches!(super::texture_source(held.files.get("geodude.glb"), held.waiting.contains("geodude.glb"), 1), Tex::Wait), "swap waits: no label read");
         read_done(&held.infos, "geodude.glb");
         // The frames after: the scene is not new any more, and nothing else wants the file.
-        assert_eq!(held.hold_new(HashSet::new(), &dir), 1, "held the frame its facts are known");
+        assert_eq!(held.hold_new(HashSet::new(), &|| dir.to_path_buf()), 1, "held the frame its facts are known");
         assert!(held.waiting.is_empty());
         let file = held.files.get("geodude.glb").expect("the file is held");
         assert_eq!((file.tex.len(), file.named.clone()), (3, vec![0, 1]));
@@ -2790,9 +2803,9 @@ mod texture_count_tests {
         assert_eq!(held.infos.reads, 1, "one read of its facts");
         // A file whose facts cannot be read is not held and waits no more: its textures are asked for by label, as before.
         std::fs::write(dir.join("broken.glb"), b"not a glb file").unwrap();
-        assert_eq!(held.hold_new(["broken.glb".to_string()].into(), &dir), 0);
+        assert_eq!(held.hold_new(["broken.glb".to_string()].into(), &|| dir.to_path_buf()), 0);
         read_done(&held.infos, "broken.glb");
-        assert_eq!(held.hold_new(HashSet::new(), &dir), 0);
+        assert_eq!(held.hold_new(HashSet::new(), &|| dir.to_path_buf()), 0);
         assert!(!held.waiting.contains("broken.glb") && !held.files.contains_key("broken.glb"), "a failed file waits no more");
         assert!(matches!(super::texture_source(None, false, 0), Tex::Ask), "a file not held: asked for by label");
         let _ = std::fs::remove_dir_all(&dir);
@@ -4087,8 +4100,28 @@ mod crossing_lookup_tests {
     /// A file still being read has its slots left alone (the crossing frame, with the next map's files in flight, takes no lookup of its own for them); a file whose read has landed is looked up.
     #[test]
     fn a_file_being_read_is_not_looked_up_and_a_landed_one_is() {
-        assert!(!slots_are_looked_up(true));
-        assert!(slots_are_looked_up(false));
+        assert!(!slots_are_looked_up(true, false, true, 0));
+        assert!(slots_are_looked_up(false, false, false, 1));
+    }
+
+    /// BUG-24511ded: with nothing new, a held file costs a look every `QUIET_LOOK` frames and the folder is not asked for at all.
+    #[test]
+    fn a_frame_with_nothing_new_makes_no_call() {
+        let looks = (1..=480).filter(|&t| slots_are_looked_up(false, true, false, t)).count();
+        assert_eq!(looks, 4, "a file whose last look took nothing");
+        assert!(slots_are_looked_up(false, true, true, 1), "a material waits and the file may be read again");
+        let asked = std::cell::Cell::new(0);
+        let root = || {
+            asked.set(asked.get() + 1);
+            std::path::PathBuf::from("assets")
+        };
+        let mut held = GlbTextures::default();
+        held.files.insert("kept.glb".to_string(), HeldFile::default());
+        for _ in 0..100 {
+            assert_eq!(held.hold_new(["kept.glb".to_string()].into(), &root), 0);
+            assert_eq!(held.hold_new(Default::default(), &root), 0);
+        }
+        assert_eq!(asked.get(), 0, "the asset folder was asked for in a frame with no new file");
     }
 }
 

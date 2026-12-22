@@ -210,6 +210,12 @@ const MISSING: &str = "models/missing/missing.glb";
 
 /// The assets folder beside the exe (else ./assets).
 pub(super) fn asset_root() -> std::path::PathBuf {
+    // BUG-24511ded: asked once. Each call asked the file system whether the folder is there, and `hold_textures` called it every frame: 240 and 427 ms in
+    // frames with nothing new, on a busy disk. The folder stays where the program is.
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(find_asset_root).clone()
+}
+fn find_asset_root() -> std::path::PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into())
 }
 
