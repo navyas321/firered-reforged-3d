@@ -597,7 +597,7 @@ const WARM_SCALE: f32 = 0.02;
 pub(super) fn spawn_warm(c: &mut Commands, catalog: &Catalog, key: &str, at: Vec3) -> Entity {
     let spot = at - Vec3::Y;
     let e = spawn(c, catalog, key, Role::Warm, spot);
-    c.entity(e).insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
+    c.entity(e).try_insert(Transform::from_translation(spot).with_scale(Vec3::splat(WARM_SCALE)));
     e
 }
 
@@ -1864,6 +1864,13 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .flatten()
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
+        // BUG-2f7c85f3: the room's own tint on its walls' picture (rooms.json `wall_tint`).
+        if let Some([red, green, blue]) = firered_native_prototype::rooms::rooms().rooms.iter().find(|x| x.map == *map).and_then(|x| x.wall_tint) {
+            if let Some(m) = materials.get_mut(&wall.0) {
+                let c = m.base_color.to_linear();      // (over Let's Go's own vertex colour, where it has one)
+                m.base_color = Color::linear_rgb(c.red * red, c.green * green, c.blue * blue);
+            }
+        }
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
         let left_out_bars = r["pieces"]
             .as_object()
@@ -3167,14 +3174,14 @@ fn scene_ready(
     };
     let field_swimmer = !matches!(root.role, Role::Battle(_) | Role::Sheet | Role::SheetField | Role::Portrait(_));
     for child in children.iter_descendants(event.entity) {
-        c.entity(child).insert(layers.clone());
+        c.entity(child).try_insert(layers.clone());
         // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
         if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
-            c.entity(child).insert(bevy::light::NotShadowCaster);
+            c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
-            c.entity(child).insert(Visibility::Hidden);
+            c.entity(child).try_insert(Visibility::Hidden);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
@@ -3263,7 +3270,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
+            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -4040,7 +4047,7 @@ pub(super) fn ride_mount(
     }
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
-        c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+        c.entity(e).try_insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
 /// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
@@ -4310,7 +4317,7 @@ pub(super) fn follower_ball(
             let mut found = false;
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert(AnimationGraphHandle(handle.clone()));
+                    c.entity(e).try_insert(AnimationGraphHandle(handle.clone()));
                     found = true;
                 }
             }
@@ -4617,10 +4624,10 @@ pub(super) fn eye_scan(mut c: Commands, parts: Query<(Entity, &bevy::gltf::GltfM
     for (e, extras, mesh) in &parts {
         match extras.value.contains("eye_closed").then(|| eye_closed_of(&extras.value)).flatten() {
             Some(by) => {
-                c.entity(e).insert(EyeStep::new(by, mesh.0.clone()));
+                c.entity(e).try_insert(EyeStep::new(by, mesh.0.clone()));
             }
             None => {
-                c.entity(e).insert(EyeScanned);
+                c.entity(e).try_insert(EyeScanned);
             }
         }
     }
@@ -6897,7 +6904,7 @@ fn set_shadows(c: &mut Commands, surfing: bool, roots: &Query<(Entity, &Characte
         let casts = casts_shadow(&root.role, &root.key, surfing);
         for child in children.iter_descendants(entity) {
             match (casts, marked.contains(child)) {
-                (false, false) => { c.entity(child).insert(bevy::light::NotShadowCaster); }
+                (false, false) => { c.entity(child).try_insert(bevy::light::NotShadowCaster); }
                 (true, true) => { c.entity(child).remove::<bevy::light::NotShadowCaster>(); }
                 _ => {}
             }

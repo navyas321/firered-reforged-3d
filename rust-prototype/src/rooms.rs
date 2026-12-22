@@ -135,6 +135,8 @@ pub struct Room {
     pub scene: bool,
     /// room-low-blocks (c): a room with no ceiling and no back wall (a roof): every wall cell is a parapet, never a full-height wall.
     pub roof: bool,
+    /// trainer-tower-roof-block (BUG-2f7c85f3): what the walls' picture is multiplied by (linear), where FireRed draws them another colour than Let's Go's.
+    pub wall_tint: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -160,7 +162,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), wall_tint: r["wall_tint"].as_array().map(|c| [0, 1, 2].map(|i| c.get(i).and_then(|v| v.as_f64()).unwrap_or(1.) as f32)), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -1785,6 +1787,8 @@ pub fn plan(map: &Map) -> Plan {
         // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
         blocked(c)
             && !stacked(c)
+            // (FiveIsland's orange units stand under the wall: their upper row is the unit, not a top drawn on the wall)
+            && name(c) != Some("conveyor unit")
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
@@ -2273,6 +2277,16 @@ pub fn stands_free(drawn: &[WallBox], front: Side, rect: Rect) -> bool {
         let face = if way > 0. { b.rect.hi[axis] } else { b.rect.lo[axis] };
         b.height == WALL_HIGH && b.rect.lo[along] < rect.hi[along] - 0.01 && b.rect.hi[along] > rect.lo[along] + 0.01 && (face - rect.lo[axis]).abs() < 0.05
     })
+}
+
+/// BUG-c0f42b3f (the Rocket Hideout B3F): a thing hung flat where the only wall is a low block, hanging wholly above the block's top, hung in the air (the vent at
+/// 2.2 over a block 0.55 high). How far it comes down so that its top is the block's; 0 on a full wall, or where some of it is at the block's own height.
+pub fn hung_drop(drawn: &[WallBox], front: Side, rect: Rect, bottom: f32, top: f32) -> f32 {
+    if bottom > BLOCK_HIGH && stands_free(drawn, front, rect) {
+        top - BLOCK_HIGH
+    } else {
+        0.
+    }
 }
 
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
@@ -2980,6 +2994,8 @@ mod tests {
 
     #[test]
     fn a_roof_stands_on_its_tower() {
+        let tinted: Vec<&str> = rooms().rooms.iter().filter(|r| r.wall_tint.is_some()).map(|r| r.map.as_str()).collect();
+        assert_eq!(tinted, ["TrainerTower_Roof"], "FireRed's roof walls are olive");
         let w = world();
         let m = w.maps.iter().find(|m| m.source == "TrainerTower_Roof").expect("the roof");
         let p = plan(m);
@@ -3046,7 +3062,7 @@ mod tests {
     fn the_orange_units_and_the_fish_tanks_are_what_firered_draws() {
         let w = world();
         for (source, kind, cells) in [
-            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 2), (8, 2)][..]),
+            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 1), (7, 2), (8, 2)][..]),
             ("SilphCo_9F", "conveyor unit", &[(21, 15), (22, 16), (21, 17)]),
             ("VermilionCity_PokemonFanClub", "fish tank", &[(11, 5), (11, 8), (0, 6)]),
             ("Route5_PokemonDayCare", "fish tank", &[(0, 5)]),
@@ -4027,10 +4043,11 @@ mod tests {
             let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
             (p, walls, raised)
         };
-        let (_, warehouse, _) = stood("FiveIsland_RocketWarehouse");
+        let (plan_of, warehouse, _) = stood("FiveIsland_RocketWarehouse");
         for x in 8..=13 {
-            // (the last cell is a thin upright, so its box is narrower than the cell)
-            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - 1.).abs() < 0.1).map(|b| b.height).collect();
+            // (where an orange unit stands on the lower row the wall is the row behind it; the last cell is a thin upright, so its box is narrower than the cell)
+            let row = if plan_of.pieces.iter().any(|q| q.kind == "conveyor unit" && q.cells.contains(&Cell(x, 1))) { 0.4 } else { 1. };
+            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - row).abs() < 0.1).map(|b| b.height).collect();
             assert!(!here.is_empty() && here.iter().all(|h| *h == WALL_HIGH), "cell ({x}, 1) beside the telephone is a low block: {here:?}");
         }
         for source in ["FourIsland_PokemonDayCare", "TwoIsland_JoyfulGameCorner"] {
@@ -7036,5 +7053,21 @@ mod rail_tests {
             }
         }
         assert_eq!(shut, 38);
+    }
+}
+
+#[cfg(test)]
+mod hung_drop_tests {
+    use super::*;
+
+    /// BUG-c0f42b3f: the Rocket Hideout's vent, hung at 2.2 where the wall behind it is a low block, came to stand in the air.
+    #[test]
+    fn a_thing_hung_over_a_low_block_comes_down_onto_it_and_one_on_a_full_wall_stays() {
+        let line = Rect { lo: [2.0, 6.5], hi: [3.0, 6.5] };
+        let wall = |height: f32| vec![WallBox { rect: Rect { lo: [2.0, 5.5], hi: [3.0, 6.5] }, height }];
+        let drop = hung_drop(&wall(BLOCK_HIGH), Side::South, line, 2.245, 2.795);
+        assert!((2.795 - drop - BLOCK_HIGH).abs() < 1e-5, "its top is the block's: {drop}");
+        assert_eq!(hung_drop(&wall(WALL_HIGH), Side::South, line, 2.245, 2.795), 0.0, "on a full wall it stays up");
+        assert_eq!(hung_drop(&wall(BLOCK_HIGH), Side::South, line, 0.3, 1.0), 0.0, "what reaches the block is not in the air");
     }
 }

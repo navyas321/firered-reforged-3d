@@ -265,7 +265,7 @@ fn give_scenes(c: &mut Commands, mut list: Vec<(f32, Entity, Handle<Scene>)>, sc
     list.sort_by(|a, b| a.0.total_cmp(&b.0));
     let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(scenes, h)), budget);
     for (_, e, scene) in list.into_iter().take(count) {
-        c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+        c.entity(e).remove::<Deferred>().try_insert(SceneRoot(scene));
     }
 }
 /// PAUSE-LEFT-1221 cut 2: whether a Let's Go scene file of `map` waits for its scene root (`Deferred`, given by `release_pieces` a frame budget at a time,
@@ -1188,7 +1188,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
         let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if let (true, Some(width)) = (is_pokemon, seat) { firered_native_prototype::people_models::seat_scale(t.foot_of_key(key), width) } else { 1. };
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
-        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
+        c.entity(entity).try_insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
             return;
         }
@@ -1209,7 +1209,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     } else {
         block(c, a, base + offset, size, STONE)
     };
-    c.entity(part).insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
+    c.entity(part).try_insert(NpcPart { id, offset, emote: false, kind: 0, tilt: 0., marker: false, model, pokemon });
 }
 fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model: Option<Entity>) {
     let parts = [
@@ -1260,9 +1260,9 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     for (offset, size, color) in parts {
         let id = block(c, a, pos + offset, size, color);
         if player {
-            c.entity(id).insert(PlayerPart(offset));
+            c.entity(id).try_insert(PlayerPart(offset));
         } else {
-            c.entity(id).insert(NpcPart {
+            c.entity(id).try_insert(NpcPart {
                 id: npc,
                 offset,
                 emote: false,
@@ -1281,19 +1281,19 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         Vec3::new(0.65, 0.015, 0.48),
         BARK,
     );
-    c.entity(shadow).insert(NotShadowCaster);
+    c.entity(shadow).try_insert(NotShadowCaster);
     if player {
         c.entity(shadow)
-            .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
+            .try_insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
         // The same marks the people have, over the player (shown while Actors::player_emote runs and is of the part's kind): the "!" of a
         // script's movement, the slot machines' smiley.
         for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
             emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
-                c.entity(e).insert((PlayerPart(offset), PlayerEmote(kind, tilt), Visibility::Hidden));
+                c.entity(e).try_insert((PlayerPart(offset), PlayerEmote(kind, tilt), Visibility::Hidden));
             });
         }
     } else {
-        c.entity(shadow).insert(NpcPart {
+        c.entity(shadow).try_insert(NpcPart {
             id: npc,
             offset: Vec3::new(0., 0.008, 0.),
             emote: false,
@@ -1307,7 +1307,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         // VS SEEKER's "!!" and "X" (vs_seeker.c 572-586). Each is its own parts, shown while the person's mark is its kind.
         for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
             emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
-                c.entity(e).insert((
+                c.entity(e).try_insert((
                     NpcPart {
                         id: npc,
                         offset,
@@ -2982,7 +2982,7 @@ struct LawnPart {
 pub(super) struct FarLawn(String);
 pub(super) fn far_lawn_look(mut c: Commands, server: Res<AssetServer>, laid: Query<(Entity, &FarLawn), Added<FarLawn>>) {
     for (entity, lawn) in &laid {
-        c.entity(entity).insert(MeshMaterial3d(server.load::<StandardMaterial>(lawn.0.clone())));
+        c.entity(entity).try_insert(MeshMaterial3d(server.load::<StandardMaterial>(lawn.0.clone())));
     }
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
@@ -4204,7 +4204,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
-            c.entity(e).insert(PoolWater);
+            c.entity(e).try_insert(PoolWater);
         }
         bed.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
         edges.spawn(c, meshes, quay.clone().unwrap_or_else(|| look.floor.0.clone()));
@@ -4214,7 +4214,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     if !basin.is_empty() {
         let (surface, rim) = basin_quads(&basin);
         if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
-            c.entity(e).insert(PoolWater);
+            c.entity(e).try_insert(PoolWater);
         }
         rim.spawn(c, meshes, a.colors[WHITE].clone());
         // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
@@ -4299,11 +4299,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             own.block(cap.rect, cap.height, look.wall.1);
         }
         if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).insert(CutWall { rect: in_world(run) });
+            c.entity(e).try_insert(CutWall { rect: in_world(run) });
         }
         for (k, side) in sides.into_iter().enumerate() {
             if let Some(e) = side.and_then(|(q, _)| q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone())) {
-                c.entity(e).insert(CutWall { rect: in_world(run) });
+                c.entity(e).try_insert(CutWall { rect: in_world(run) });
             }
         }
     }
@@ -4318,7 +4318,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
         upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
         if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall));
+            c.entity(e).try_insert((CutWall { rect: in_world(run) }, NearWall));
         }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
@@ -4347,7 +4347,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 let mut own = Quads::default();
                 own.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
                 if let Some(e) = own.spawn(c, meshes, trim.material.clone()) {
-                    c.entity(e).insert(CutWall { rect: in_world(b.rect) });
+                    c.entity(e).try_insert(CutWall { rect: in_world(b.rect) });
                 }
             } else {
                 frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
@@ -4378,11 +4378,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut light = |at: Vec3, size: Vec3| c.spawn((geo(), ExitLight, Mesh3d(a.cube.clone()), MeshMaterial3d(a.mat_exit.clone()), Transform::from_translation(at + origin()).with_scale(size), NotShadowCaster)).id();
         light(Vec3::new(o.0 as f32, 0.02, o.1 as f32), Vec3::new(1., 0.04, 1.));
         let e = light(at, pane);
-        c.entity(e).insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
+        c.entity(e).try_insert(ExitPane { out: ((at.x - o.0 as f32) * 2., (at.z - o.1 as f32) * 2.) });
         // The pane of a way out in a full-height wall goes with that wall when the camera stands behind it (BUG-ded6b030: left standing
         // in the cut, it was a glowing sheet over RED).
         if firered_native_prototype::rooms::in_full_height_wall(plan, o) {
-            c.entity(e).insert(CutWall { rect: in_world(footprint(at, pane)) });
+            c.entity(e).try_insert(CutWall { rect: in_world(footprint(at, pane)) });
         }
     }
     let mut corner_rows = Vec::new();
@@ -4469,6 +4469,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             at += front * off_the_wall(art_size.z, scale);
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
+            // BUG-c0f42b3f: over a low block and no full wall it comes down onto the block (a vent hung in the air).
+            if !reaches_the_floor(&p.kind) && p.kind != "cabin door" {
+                at.y -= firered_native_prototype::rooms::hung_drop(&drawn, p.front, rect, at.y + art.bottom, at.y + art.bottom + art_size.y);
+            }
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
@@ -4571,14 +4575,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // bedroom-notice-floats (BUG-75f15f3f): a thing hung flat on a full-height wall goes with that wall while the camera cuts it away (RED's notice stood in the air).
         if p.class == Class::Wall && !proud && p.kind != "cabin door" {
             if let Some(run) = firered_native_prototype::rooms::hung_cut_run(&drawn, p.front, rect) {
-                c.entity(id).insert(CutWall { rect: in_world(run) });
+                c.entity(id).try_insert(CutWall { rect: in_world(run) });
             }
         }
         // ssanne-cabin-door: a cabin door stands in a full-height wall; the leaf goes with the run of wall it is set in while the camera cuts
         // that wall away (it stood alone between the camera and RED when he came in).
         if p.kind == "cabin door" {
             if let Some(run) = firered_native_prototype::rooms::door_cut_run(&drawn, p.cells[0]) {
-                c.entity(id).insert(CutWall { rect: in_world(run) });
+                c.entity(id).try_insert(CutWall { rect: in_world(run) });
             }
         }
         // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
@@ -4591,7 +4595,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
             let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
             let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
-            c.entity(id).insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp, lamp_mesh: art.lamp_mesh.clone().map(|m| (m, Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))) });
+            c.entity(id).try_insert(super::teleporter_screen::PlacedPiece { map: m.id.clone(), kind: p.kind.clone(), lo, hi, front: side, lamp, lamp_mesh: art.lamp_mesh.clone().map(|m| (m, Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))) });
             if let Some(door) = &art.door {
                 let (a, z) = (turn(door.lo), turn(door.hi));
                 c.spawn((
@@ -4606,7 +4610,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let centres: Vec<[f32; 2]> = riders.iter().map(|r| r.1).collect();
     for (rider, on) in riders.iter().zip(ride_with(&carriers.iter().map(|k| k.rect).collect::<Vec<_>>(), &centres)) {
         if let Some(i) = on {
-            c.entity(rider.0).insert(carriers[i]);
+            c.entity(rider.0).try_insert(carriers[i]);
         }
     }
     // 0.19.0: a counter round a corner is closed (rooms::corner_bars): the counter's straight bar from a row's end to the side of the row it
@@ -5192,7 +5196,7 @@ pub(super) fn build_ahead_scenery(
         list.sort_by(|x, y| x.0.total_cmp(&y.0));
         let count = pieces_within_budget(list.iter().map(|(_, _, h)| scene_nodes(&scene_assets, h)), PIECE_NODES_PER_FRAME);
         for (_, e, scene) in list.into_iter().take(count) {
-            c.entity(e).remove::<Deferred>().insert(SceneRoot(scene));
+            c.entity(e).remove::<Deferred>().try_insert(SceneRoot(scene));
         }
     }
     // What is held and no longer planned (the player went back from the border) is let go; one planned map's pieces are made a frame.
@@ -5254,7 +5258,7 @@ pub(super) fn build_ahead_scenery(
         let lift = scenery.ground(preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32);
         let y = models::ahead_swim_y(world, &scenery, preferences.letsgo_scenery, &w.map, w.cell.0 as f32, w.cell.1 as f32, model, &catalog, 0.025 + lift);
         let entity = models::spawn(&mut c, &catalog, model, models::Role::Npc(0), Vec3::new(w.at.x, y, w.at.z));
-        c.entity(entity).insert((Geometry, PersonModel(w.key), AheadPerson));
+        c.entity(entity).try_insert((Geometry, PersonModel(w.key), AheadPerson));
         next.push((w.key, entity));
     }
     ahead.people = next;
@@ -5266,7 +5270,7 @@ pub(super) fn hide_ahead_pieces(mut c: Commands, ahead: Res<SceneAhead>, fresh: 
     }
     for (e, p) in &fresh {
         if ahead.holds(p.0) {
-            c.entity(e).insert((AheadPiece, Visibility::Hidden));
+            c.entity(e).try_insert((AheadPiece, Visibility::Hidden));
         }
     }
 }
@@ -5766,7 +5770,7 @@ pub(super) fn settle_scene(
     };
     // Cut 3: a later scene of a map that was moved is hidden and settled by `settle_queued`, one a frame.
     if let Some(queue) = queue.as_mut().filter(|_| is_settled_later(later, scenery.heights.get(scene.0.as_str()).is_some_and(|h| !h.moved.is_empty()))) {
-        c.entity(root).insert((Unsettled, Visibility::Hidden));
+        c.entity(root).try_insert((Unsettled, Visibility::Hidden));
         queue.0.push_back(root);
         return;
     }
@@ -5811,7 +5815,7 @@ pub(super) fn settle_queued(
                 Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
             }
         }
-        c.entity(root).remove::<Unsettled>().insert(kept_visibility(false));
+        c.entity(root).remove::<Unsettled>().try_insert(kept_visibility(false));
     }
     super::crossing_log::note_system("settle", timed.elapsed().as_secs_f32() * 1000.);
 }
@@ -6630,7 +6634,7 @@ pub(super) fn rebuild(
     for (e, piece, person, mut t) in &mut old {
         if Some(e) == fill_ground {
             t.translation = Vec3::ZERO;
-            c.entity(e).remove::<FillAhead>().insert(Visibility::Inherited);
+            c.entity(e).remove::<FillAhead>().try_insert(Visibility::Inherited);
             continue;
         }
         if let Some(PersonModel(key)) = person {
@@ -6647,7 +6651,7 @@ pub(super) fn rebuild(
                 if crossing && adopts(p.0, &wanted) {
                     t.translation += shift.0;
                     let real = p.0 ^ 2;
-                    c.entity(e).insert((MapPiece(real), Visibility::Inherited)).remove::<AheadPiece>();
+                    c.entity(e).try_insert((MapPiece(real), Visibility::Inherited)).remove::<AheadPiece>();
                     if !scenery_adopted.contains(&real) {
                         scenery_adopted.push(real);
                     }
@@ -6865,7 +6869,7 @@ pub(super) fn rebuild(
         sp.people_made += 1;
         let model = models::npc_key(&p.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = timed!(sp.models, { let y = models::ahead_swim_y(&s.world, &scenery, preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z, key, &catalog, 0.025 + lift); models::spawn(&mut c, &catalog, key, models::Role::Npc(0), Vec3::new(at.x, y, at.z)) });
-            c.entity(entity).insert((Geometry, PersonModel(pkey)));
+            c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
         character(&mut c, &a, at, false, 0, model);
@@ -6908,7 +6912,7 @@ pub(super) fn rebuild(
         sp.people_made += 1;
         let model = models::npc_key(&n.graphics).filter(|key| catalog.has(key)).map(|key| {
             let entity = timed!(sp.models, models::spawn(&mut c, &catalog, key, models::Role::Npc(n.local_id), spot));
-            c.entity(entity).insert((Geometry, PersonModel(pkey)));
+            c.entity(entity).try_insert((Geometry, PersonModel(pkey)));
             entity
         });
         character(&mut c, &a, cell_position(n.at), false, n.local_id, model);
