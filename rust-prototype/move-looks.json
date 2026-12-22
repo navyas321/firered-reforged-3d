@@ -89404,8 +89404,8 @@
    "motion": "wing",
    "body": "own",
    "fast": false,
-   "hit": 24,
-   "length": 86,
+   "hit": 22,
+   "length": 52,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -89413,62 +89413,12 @@
    "why": "touches the target",
    "parts": [
     {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.028,
-     "t1": 0.279,
-     "count": 5,
-     "life": 0.384,
-     "speed": 0.5,
-     "spread": 30,
-     "size": [
-      0.075,
-      0.125
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       150,
-       170,
-       240
-      ],
-      [
-       52,
-       59,
-       84
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
      "kind": "mesh",
-     "shape": "slash",
+     "shape": "ring",
      "from": "start",
      "to": "end",
-     "t0": 0.028,
-     "t1": 0.279,
+     "t0": 0.044,
+     "t1": 0.423,
      "r": 0.5625,
      "ref": "target",
      "grow": [
@@ -89486,17 +89436,20 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      110,
+      220,
+      230
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.028,
-     "t1": 0.279,
-     "count": 12,
-     "life": 0.192,
+     "t0": 0.044,
+     "t1": 0.423,
+     "count": 10,
+     "life": 0.3,
      "speed": 0.3,
      "spread": 30,
      "size": [
@@ -89520,19 +89473,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       146,
+       229,
+       236
       ],
       [
-       150,
-       170,
-       240
+       110,
+       220,
+       230
       ],
       [
-       52,
-       59,
-       84
+       38,
+       77,
+       80
       ]
      ],
      "dense_kind": "sparks",
@@ -89541,11 +89494,40 @@
     },
     {
      "kind": "mesh",
+     "shape": "sphere",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.211,
+     "r": 0.25,
+     "ref": "user",
+     "grow": [
+      0.6,
+      1.3
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "white": 0.3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.015,
+     "rgb": [
+      110,
+      220,
+      230
+     ]
+    },
+    {
+     "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.249,
-     "t1": 0.384,
+     "t0": 0.393,
+     "t1": 0.529,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -89563,17 +89545,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      110,
+      220,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.249,
-     "t1": 0.384,
+     "t0": 0.393,
+     "t1": 0.529,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -89591,17 +89575,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      110,
+      220,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.249,
-     "t1": 0.366,
+     "t0": 0.393,
+     "t1": 0.511,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -89618,17 +89604,19 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      110,
+      220,
+      230
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.254,
-     "t1": 0.319,
-     "count": 10,
+     "t0": 0.398,
+     "t1": 0.463,
+     "count": 8,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -89653,52 +89641,24 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       146,
+       229,
+       236
       ],
       [
-       150,
-       170,
-       240
+       110,
+       220,
+       230
       ],
       [
-       52,
-       59,
-       84
+       38,
+       77,
+       80
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.653,
-     "t1": 0.76,
-     "r": 0.3125,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.032,
-     "spread": 0.0,
-     "closing": true
     }
    ],
    "view": "both",
@@ -89707,11 +89667,11 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "shaken",
-   "like": "MOVE_WING_ATTACK",
+   "like": "MOVE_AERIAL_ACE",
    "num": 512,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "535212f56582"
+   "signature": "02b758a93cc1"
   },
   "MOVE_ACUPRESSURE": {
    "recipe": "aura",
@@ -90498,8 +90458,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": true,
-   "hit": 30,
-   "length": 73,
+   "hit": 32,
+   "length": 80,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -90509,12 +90469,12 @@
     {
      "kind": "mesh",
      "shape": "glow",
-     "from": "end",
+     "from": "start",
      "to": "end",
-     "t0": 0.314,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
+     "t0": 0.045,
+     "t1": 0.4,
+     "r": 0.2,
+     "ref": "user",
      "grow": [
       1,
       1
@@ -90524,19 +90484,23 @@
       0
      ],
      "white": 0.2,
-     "pulse": true,
-     "path": "straight",
-     "bend": 0.0,
+     "path": "homing",
+     "bend": 0.3,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.015,
+     "rgb": [
+      120,
+      230,
+      200
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.314,
+     "t0": 0.3,
      "t1": 0.8,
      "r": 0.3,
      "ref": "target",
@@ -90556,14 +90520,19 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      120,
+      230,
+      200
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.314,
+     "t0": 0.3,
      "t1": 0.8,
      "r": 0.4,
      "ref": "target",
@@ -90581,14 +90550,19 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      120,
+      230,
+      200
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
      "t0": 0.045,
-     "t1": 0.411,
+     "t1": 0.4,
      "count": 10,
      "life": 0.3,
      "speed": 0.3,
@@ -90614,19 +90588,19 @@
      "area": 0.0,
      "ramp": [
       [
-       144,
-       96,
-       224
+       154,
+       236,
+       214
       ],
       [
-       255,
-       100,
-       170
+       120,
+       230,
+       200
       ],
       [
-       89,
-       35,
-       59
+       42,
+       80,
+       70
       ]
      ],
      "dense_kind": "sparks",
@@ -90640,11 +90614,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
-   "like": "MOVE_TELEPORT",
+   "like": "MOVE_SKILL_SWAP",
    "num": 502,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ccc31c5fbe36"
+   "signature": "5488121ad45d"
   },
   "MOVE_AQUA_JET": {
    "recipe": "strike",
@@ -90653,10 +90627,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "lunge",
+   "body": "own",
    "fast": true,
-   "hit": 30,
-   "length": 72,
+   "hit": 24,
+   "length": 122,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -90668,8 +90642,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.387,
-     "t1": 0.867,
+     "t0": 0.167,
+     "t1": 0.374,
      "r": 0.35,
      "ref": "target",
      "grow": [
@@ -90685,15 +90659,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      60,
+      160,
+      240
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.387,
-     "t1": 0.537,
+     "t0": 0.167,
+     "t1": 0.317,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -90710,15 +90689,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      160,
+      240
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.387,
-     "t1": 0.537,
+     "t0": 0.167,
+     "t1": 0.317,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -90735,15 +90719,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      160,
+      240
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.387,
-     "t1": 0.517,
+     "t0": 0.167,
+     "t1": 0.297,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -90759,14 +90748,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      160,
+      240
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.392,
-     "t1": 0.457,
+     "t0": 0.172,
+     "t1": 0.237,
      "count": 8,
      "life": 0.2,
      "speed": 2.4,
@@ -90792,24 +90786,90 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       109,
+       184,
+       244
       ],
       [
-       64,
-       140,
-       255
+       60,
+       160,
+       240
       ],
       [
-       22,
-       49,
-       89
+       21,
+       56,
+       84
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.41,
+     "t1": 0.476,
+     "r": 0.25,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.016,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      60,
+      160,
+      240
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.787,
+     "t1": 0.853,
+     "r": 0.25,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.016,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      60,
+      160,
+      240
+     ]
     }
    ],
    "view": "both",
@@ -90818,11 +90878,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
-   "like": "MOVE_CLAMP",
+   "like": "MOVE_WATERFALL",
    "num": 453,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c8e327d278df"
+   "signature": "81b797cd4666"
   },
   "MOVE_AQUA_RING": {
    "recipe": "aura",
@@ -91388,10 +91448,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
-   "hit": 22,
-   "length": 57,
+   "hit": 24,
+   "length": 56,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -91402,9 +91462,9 @@
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.044,
-     "t1": 0.386,
-     "count": 10,
+     "t0": 0.043,
+     "t1": 0.429,
+     "count": 12,
      "life": 0.3,
      "speed": 0.225,
      "spread": 30,
@@ -91429,34 +91489,64 @@
      "area": 0.0,
      "ramp": [
       [
-       176,
-       32,
-       32
+       124,
+       116,
+       146
       ],
       [
-       112,
-       92,
-       84
+       80,
+       70,
+       110
       ],
       [
-       39,
-       32,
-       29
+       28,
+       24,
+       38
       ]
      ],
      "dense_kind": "smoke",
      "blend": "alpha",
-     "min_screen": 0.02,
-     "path": "arc",
-     "bend": 0.3
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.214,
+     "r": 0.25,
+     "ref": "user",
+     "grow": [
+      0.6,
+      1.3
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "dark",
+     "plane": "screen",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      80,
+      70,
+      110
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.356,
-     "t1": 0.491,
+     "t0": 0.399,
+     "t1": 0.531,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -91473,15 +91563,23 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      80,
+      70,
+      110
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.356,
-     "t1": 0.491,
+     "t0": 0.399,
+     "t1": 0.531,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -91498,15 +91596,23 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      80,
+      70,
+      110
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.356,
-     "t1": 0.474,
+     "t0": 0.399,
+     "t1": 0.514,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -91522,15 +91628,23 @@
      "bend": 0.0,
      "blend": "dark",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      80,
+      70,
+      110
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.361,
-     "t1": 0.426,
-     "count": 12,
+     "t0": 0.404,
+     "t1": 0.469,
+     "count": 15,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -91555,19 +91669,19 @@
      "area": 0.0,
      "ramp": [
       [
-       176,
-       32,
-       32
+       124,
+       116,
+       146
       ],
       [
-       112,
-       92,
-       84
+       80,
+       70,
+       110
       ],
       [
-       39,
-       32,
-       29
+       28,
+       24,
+       38
       ]
      ],
      "dense_kind": "sparks",
@@ -91581,11 +91695,11 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
-   "like": "MOVE_BITE",
+   "like": "MOVE_CRUSH_CLAW",
    "num": 372,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c91123b958ea"
+   "signature": "33d4f7e4cc6f"
   },
   "MOVE_AURORA_VEIL": {
    "recipe": "screen",
@@ -91818,7 +91932,12 @@
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      215,
+      225,
+      230
+     ]
     },
     {
      "kind": "emitter",
@@ -91851,19 +91970,19 @@
      "area": 0.4,
      "ramp": [
       [
-       255,
-       255,
-       255
+       225,
+       232,
+       236
       ],
       [
-       184,
-       190,
-       214
+       215,
+       225,
+       230
       ],
       [
-       64,
-       66,
-       75
+       75,
+       79,
+       80
       ]
      ],
      "dense_kind": "sparks",
@@ -91892,7 +92011,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      215,
+      225,
+      230
+     ]
     },
     {
      "kind": "emitter",
@@ -91925,19 +92049,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       225,
+       232,
+       236
       ],
       [
-       184,
-       190,
-       214
+       215,
+       225,
+       230
       ],
       [
-       64,
-       66,
-       75
+       75,
+       79,
+       80
       ]
      ],
      "dense_kind": "sparks",
@@ -91955,7 +92079,7 @@
    "num": 475,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "ddab19a1134c"
+   "signature": "f4f6f5d2adda"
   },
   "MOVE_AVALANCHE": {
    "recipe": "strike",
@@ -93186,7 +93310,7 @@
    "body": "spot",
    "fast": false,
    "hit": 50,
-   "length": 206,
+   "length": 108,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -93198,7 +93322,7 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.213,
+     "t0": 0.433,
      "t1": 0.8,
      "r": 0.66,
      "ref": "target",
@@ -93208,7 +93332,7 @@
      ],
      "alpha": [
       1,
-      0.394
+      0.313
      ],
      "white": 0.2,
      "path": "straight",
@@ -93216,16 +93340,71 @@
      "plane": "screen",
      "blend": "add",
      "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.039,
-     "spread": 0.0
+     "count": 3,
+     "lag": 0.1481,
+     "spread": 0.0,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.463,
+     "count": 8,
+     "life": 0.6,
+     "speed": 0.425,
+     "spread": 30,
+     "size": [
+      0.132,
+      0.22
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": -0.3,
+     "picture": "ring",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       236,
+       236,
+       236
+      ],
+      [
+       230,
+       230,
+       230
+      ],
+      [
+       80,
+       80,
+       80
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.213,
+     "t0": 0.433,
      "t1": 0.8,
      "r": 0.308,
      "ref": "target",
@@ -93235,7 +93414,7 @@
      ],
      "alpha": [
       1,
-      0.391
+      0.289
      ],
      "white": 0.2,
      "plane": "screen",
@@ -93243,15 +93422,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.026,
-     "t1": 0.243,
+     "t0": 0.05,
+     "t1": 0.463,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -93268,14 +93452,19 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.213,
+     "t0": 0.433,
      "t1": 0.8,
      "r": 0.28,
      "ref": "target",
@@ -93285,22 +93474,27 @@
      ],
      "alpha": [
       1,
-      0.393
+      0.305
      ],
      "white": 0.5,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.026,
-     "t1": 0.243,
+     "t0": 0.05,
+     "t1": 0.463,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -93317,16 +93511,21 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.216,
-     "t1": 0.59,
+     "t0": 0.413,
+     "t1": 0.763,
      "count": 10,
-     "life": 0.21,
+     "life": 0.4,
      "speed": 2.0,
      "spread": 160,
      "size": [
@@ -93350,19 +93549,19 @@
      "area": 0.4,
      "ramp": [
       [
-       255,
-       255,
-       255
+       236,
+       236,
+       236
       ],
       [
-       200,
-       196,
-       176
+       230,
+       230,
+       230
       ],
       [
-       70,
-       69,
-       62
+       80,
+       80,
+       80
       ]
      ],
      "dense_kind": "sparks",
@@ -93375,7 +93574,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.232,
+     "t1": 0.443,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -93391,14 +93590,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.213,
+     "t0": 0.433,
      "t1": 0.8,
      "r": 0.64,
      "ref": "target",
@@ -93408,21 +93612,26 @@
      ],
      "alpha": [
       0.9,
-      0.352
+      0.26
      ],
      "plane": "ground",
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.103,
+     "t0": 0.379,
      "t1": 0.8,
      "r": 0.9,
      "ref": "target",
@@ -93440,58 +93649,12 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
-    },
-    {
-     "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.709,
-     "t1": 0.866,
-     "count": 10,
-     "life": 0.21,
-     "speed": 2.0,
-     "spread": 160,
-     "size": [
-      0.1,
-      0.03
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "target",
-     "aim": "out",
-     "gravity": 2.0,
-     "picture": "shard",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       200,
-       196,
-       176
-      ],
-      [
-       70,
-       69,
-       62
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02,
-     "closing": true
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      230,
+      230
+     ]
     }
    ],
    "view": "both",
@@ -93499,12 +93662,12 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "reaction": "pressed",
-   "like": "MOVE_HYPER_VOICE",
+   "reaction": "pushed",
+   "like": "MOVE_UPROAR",
    "num": 586,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "61fb5755638a"
+   "signature": "62aa6d43c7e1"
   },
   "MOVE_BRAVE_BIRD": {
    "recipe": "strike",
@@ -93515,8 +93678,8 @@
    "motion": "wing",
    "body": "lunge",
    "fast": false,
-   "hit": 38,
-   "length": 84,
+   "hit": 54,
+   "length": 114,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -93525,11 +93688,40 @@
    "parts": [
     {
      "kind": "mesh",
+     "shape": "sphere",
+     "from": "start",
+     "to": "end",
+     "t0": 0.075,
+     "t1": 0.474,
+     "r": 0.704,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
+    },
+    {
+     "kind": "mesh",
      "shape": "slash",
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.452,
+     "t1": 0.474,
      "r": 0.99,
      "ref": "target",
      "grow": [
@@ -93546,7 +93738,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
@@ -93554,7 +93751,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.452,
+     "t1": 0.474,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -93571,7 +93768,12 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
@@ -93579,7 +93781,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.432,
+     "t1": 0.454,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -93595,15 +93797,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.752,
+     "t0": 0.444,
+     "t1": 0.774,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -93619,15 +93826,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.572,
+     "t0": 0.444,
+     "t1": 0.594,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -93644,15 +93856,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.572,
+     "t0": 0.444,
+     "t1": 0.594,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -93669,15 +93886,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.572,
+     "t0": 0.444,
+     "t1": 0.594,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -93694,15 +93916,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.572,
+     "t0": 0.444,
+     "t1": 0.594,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -93719,15 +93946,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.422,
-     "t1": 0.552,
+     "t0": 0.444,
+     "t1": 0.574,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -93743,14 +93975,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      120,
+      230
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.427,
-     "t1": 0.492,
+     "t0": 0.449,
+     "t1": 0.514,
      "count": 18,
      "life": 0.2,
      "speed": 2.4,
@@ -93776,19 +94013,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       124,
+       154,
+       236
       ],
       [
-       150,
-       170,
-       240
+       80,
+       120,
+       230
       ],
       [
-       52,
-       59,
-       84
+       28,
+       42,
+       80
       ]
      ],
      "dense_kind": "sparks",
@@ -93801,12 +94038,12 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "reaction": "lifted",
-   "like": "MOVE_FLY",
+   "reaction": "shaken",
+   "like": "MOVE_SKY_ATTACK",
    "num": 413,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "4604b6f74037"
+   "signature": "9976a82f69d4"
   },
   "MOVE_BRINE": {
    "recipe": "stream",
@@ -94696,7 +94933,12 @@
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      190,
+      140,
+      70
+     ]
     },
     {
      "kind": "emitter",
@@ -94729,19 +94971,19 @@
      "area": 0.4,
      "ramp": [
       [
-       90,
-       64,
-       32
+       206,
+       169,
+       116
       ],
       [
-       226,
        190,
-       96
+       140,
+       70
       ],
       [
-       79,
        66,
-       34
+       49,
+       24
       ]
      ],
      "dense_kind": "smoke",
@@ -94771,7 +95013,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      190,
+      140,
+      70
+     ]
     },
     {
      "kind": "mesh",
@@ -94798,7 +95045,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      190,
+      140,
+      70
+     ]
     },
     {
      "kind": "mesh",
@@ -94824,7 +95076,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      190,
+      140,
+      70
+     ]
     }
    ],
    "view": "both",
@@ -94837,7 +95094,7 @@
    "num": 523,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "9aea027b9201"
+   "signature": "2b4fdc6335d9"
   },
   "MOVE_BULLET_PUNCH": {
    "recipe": "punch",
@@ -96985,13 +97242,13 @@
    "recipe": "stat_up",
    "type": "POISON",
    "size": "small",
-   "start": "user.front",
+   "start": "user.feet",
    "end": "user.over",
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 30,
-   "length": 72,
+   "hit": 26,
+   "length": 60,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -97003,7 +97260,7 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.321,
+     "t0": 0.342,
      "t1": 0.8,
      "r": 0.3,
      "ref": "target",
@@ -97021,14 +97278,19 @@
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      150,
+      60,
+      170
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.342,
-     "t1": 0.889,
+     "t0": 0.358,
+     "t1": 0.97,
      "count": 10,
      "life": 0.6,
      "speed": 0.26,
@@ -97054,19 +97316,19 @@
      "area": 0.4,
      "ramp": [
       [
-       122,
-       194,
-       74
-      ],
-      [
        176,
-       78,
-       200
+       109,
+       191
       ],
       [
-       62,
-       27,
-       70
+       150,
+       60,
+       170
+      ],
+      [
+       52,
+       21,
+       59
       ]
      ],
      "dense_kind": "spray",
@@ -97078,7 +97340,7 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.387,
+     "t0": 0.403,
      "t1": 0.8,
      "r": 0.3,
      "ref": "target",
@@ -97088,21 +97350,26 @@
      ],
      "alpha": [
       0.7,
-      0.202
+      0.189
      ],
      "white": 0.0,
      "plane": "ground",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      150,
+      60,
+      170
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.046,
-     "t1": 0.417,
+     "t0": 0.05,
+     "t1": 0.433,
      "count": 10,
      "life": 0.3,
      "speed": 0.39,
@@ -97128,19 +97395,19 @@
      "area": 0.0,
      "ramp": [
       [
-       122,
-       194,
-       74
-      ],
-      [
        176,
-       78,
-       200
+       109,
+       191
       ],
       [
-       62,
-       27,
-       70
+       150,
+       60,
+       170
+      ],
+      [
+       52,
+       21,
+       59
       ]
      ],
      "dense_kind": "spray",
@@ -97154,11 +97421,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
-   "like": "MOVE_ACID_ARMOR",
+   "like": "MOVE_MEDITATE",
    "num": 489,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "3d1d7904f260"
+   "signature": "b5dd7f967fd8"
   },
   "MOVE_COPYCAT": {
    "recipe": "aura",
@@ -99834,7 +100101,7 @@
    "body": "lunge",
    "fast": false,
    "hit": 38,
-   "length": 92,
+   "length": 189,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -99843,11 +100110,11 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "start",
      "to": "end",
-     "t0": 0.046,
-     "t1": 0.413,
+     "t0": 0.022,
+     "t1": 0.201,
      "r": 0.99,
      "ref": "target",
      "grow": [
@@ -99864,15 +100131,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "cylinder",
+     "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.046,
-     "t1": 0.413,
+     "t0": 0.022,
+     "t1": 0.201,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -99889,15 +100161,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "sphere",
+     "shape": "glow",
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.394,
+     "t1": 0.192,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -99913,15 +100190,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.687,
+     "t0": 0.171,
+     "t1": 0.334,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -99937,15 +100219,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.522,
+     "t0": 0.171,
+     "t1": 0.321,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -99962,15 +100249,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.522,
+     "t0": 0.171,
+     "t1": 0.321,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -99987,15 +100279,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.522,
+     "t0": 0.171,
+     "t1": 0.321,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -100012,15 +100309,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.522,
+     "t0": 0.171,
+     "t1": 0.321,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -100037,15 +100339,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.504,
+     "t0": 0.171,
+     "t1": 0.301,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -100061,14 +100368,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.388,
-     "t1": 0.453,
+     "t0": 0.176,
+     "t1": 0.241,
      "count": 18,
      "life": 0.2,
      "speed": 2.4,
@@ -100094,24 +100406,156 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       109,
+       214,
+       169
       ],
       [
-       150,
-       170,
-       240
+       60,
+       200,
+       140
       ],
       [
-       52,
-       59,
-       84
+       21,
+       70,
+       49
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.45,
+     "t1": 0.493,
+     "r": 0.55,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 3,
+     "lag": 0.053,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.577,
+     "t1": 0.62,
+     "r": 0.55,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 3,
+     "lag": 0.053,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.746,
+     "t1": 0.789,
+     "r": 0.55,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 3,
+     "lag": 0.053,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.513,
+     "t1": 0.556,
+     "r": 0.55,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 3,
+     "lag": 0.053,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      60,
+      200,
+      140
+     ]
     }
    ],
    "view": "both",
@@ -100120,11 +100564,11 @@
    "marks": "scorch_big",
    "answer": "heavy",
    "reaction": "lifted",
-   "like": "MOVE_FLY",
+   "like": "MOVE_EXTREME_SPEED",
    "num": 620,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "eb1d292d8c05"
+   "signature": "a61bf4b4a636"
   },
   "MOVE_DRAGON_HAMMER": {
    "recipe": "strike",
@@ -103402,8 +103846,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 40,
-   "length": 66,
+   "hit": 30,
+   "length": 129,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -103411,86 +103855,42 @@
    "why": "a thrown ball",
    "parts": [
     {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
-     "count": 3,
-     "life": 0.6,
-     "speed": 0.225,
-     "spread": 30,
-     "size": [
-      0.06,
-      0.1
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       255,
-       220,
-       40
-      ],
-      [
-       89,
-       77,
-       14
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
      "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.576,
-     "t1": 0.8,
-     "r": 0.25,
-     "ref": "target",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.031,
+     "t1": 0.186,
+     "r": 0.3,
+     "ref": "user",
      "grow": [
-      0.2,
-      1.4
+      1.7,
+      0.3
      ],
      "alpha": [
       1,
       0
      ],
      "white": 0.2,
+     "pulse": true,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      240,
+      80
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
+     "t0": 0.026,
+     "t1": 0.233,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -103508,16 +103908,21 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      255,
+      240,
+      80
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.544,
-     "t1": 0.97,
+     "t0": 0.201,
+     "t1": 0.544,
      "count": 10,
-     "life": 0.5,
+     "life": 0.256,
      "speed": 0.225,
      "spread": 170,
      "size": [
@@ -103542,23 +103947,153 @@
      "ramp": [
       [
        255,
-       255,
-       255
+       244,
+       124
       ],
       [
        255,
-       220,
-       40
+       240,
+       80
       ],
       [
        89,
-       77,
-       14
+       84,
+       28
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.026,
+     "t1": 0.233,
+     "count": 10,
+     "life": 0.153,
+     "speed": 0.135,
+     "spread": 30,
+     "size": [
+      0.08,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       244,
+       124
+      ],
+      [
+       255,
+       240,
+       80
+      ],
+      [
+       89,
+       84,
+       28
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "glow",
+     "from": "end",
+     "to": "end",
+     "t0": 0.203,
+     "t1": 0.8,
+     "r": 0.3,
+     "ref": "target",
+     "grow": [
+      0.5,
+      1.2
+     ],
+     "alpha": [
+      1,
+      0.399
+     ],
+     "white": 0.4,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      240,
+      80
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.705,
+     "t1": 0.943,
+     "count": 10,
+     "life": 0.256,
+     "speed": 0.225,
+     "spread": 170,
+     "size": [
+      0.05,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "path",
+     "gravity": 0.5,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       244,
+       124
+      ],
+      [
+       255,
+       240,
+       80
+      ],
+      [
+       89,
+       84,
+       28
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -103567,11 +104102,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "stiff",
-   "like": "MOVE_SONIC_BOOM",
+   "like": "MOVE_SHOCK_WAVE",
    "num": 486,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "975d4a0c3e63"
+   "signature": "401de787fb3a"
   },
   "MOVE_ENERGY_BALL": {
    "recipe": "projectile",
@@ -104086,7 +104621,7 @@
    "body": "spot",
    "fast": false,
    "hit": 40,
-   "length": 66,
+   "length": 103,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -104095,47 +104630,47 @@
    "parts": [
     {
      "kind": "emitter",
-     "from": "start",
+     "from": "end",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
-     "count": 2,
-     "life": 0.6,
-     "speed": 0.6,
-     "spread": 30,
+     "t0": 0.356,
+     "t1": 0.622,
+     "count": 5,
+     "life": 0.256,
+     "speed": 1.2,
+     "spread": 180,
      "size": [
-      0.06,
-      0.1
+      0.084,
+      0.028
      ],
      "alpha": [
       1,
       0
      ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.4,
+     "picture": "spark",
      "frames": 1,
      "trail": false,
      "white": 0.0,
      "rises": false,
      "dense": false,
      "inward": false,
-     "area": 0.0,
+     "area": 0.4,
      "ramp": [
       [
        255,
-       255,
-       255
+       191,
+       229
       ],
       [
-       250,
-       160,
+       255,
+       170,
        220
       ],
       [
-       88,
-       56,
+       89,
+       59,
        77
       ]
      ],
@@ -104144,37 +104679,113 @@
      "min_screen": 0.02
     },
     {
-     "kind": "mesh",
-     "shape": "ring",
+     "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
-     "t1": 0.8,
-     "r": 0.25,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
+     "t0": 0.356,
+     "t1": 0.622,
+     "count": 5,
+     "life": 0.256,
+     "speed": 1.2,
+     "spread": 180,
+     "size": [
+      0.06,
+      0.02
      ],
      "alpha": [
       1,
-      0.097
+      0
      ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.4,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       255,
+       191,
+       229
+      ],
+      [
+       255,
+       170,
+       220
+      ],
+      [
+       89,
+       59,
+       77
+      ]
+     ],
+     "dense_kind": "sparks",
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.356,
+     "t1": 0.622,
+     "count": 5,
+     "life": 0.256,
+     "speed": 1.2,
+     "spread": 180,
+     "size": [
+      0.042,
+      0.014
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.4,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       255,
+       191,
+       229
+      ],
+      [
+       255,
+       170,
+       220
+      ],
+      [
+       89,
+       59,
+       77
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
+     "t0": 0.032,
+     "t1": 0.388,
      "count": 14,
-     "life": 0.7,
+     "life": 0.449,
      "speed": 0.48,
      "spread": 100,
      "size": [
@@ -104199,17 +104810,17 @@
      "ramp": [
       [
        255,
-       255,
-       255
+       191,
+       229
       ],
       [
-       250,
-       160,
+       255,
+       170,
        220
       ],
       [
-       88,
-       56,
+       89,
+       59,
        77
       ]
      ],
@@ -104222,8 +104833,8 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.508,
-     "t1": 1.0,
+     "t0": 0.285,
+     "t1": 0.8,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -104240,7 +104851,63 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      170,
+      220
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.728,
+     "t1": 0.97,
+     "count": 5,
+     "life": 0.256,
+     "speed": 1.2,
+     "spread": 180,
+     "size": [
+      0.084,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.4,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       191,
+       229
+      ],
+      [
+       255,
+       170,
+       220
+      ],
+      [
+       89,
+       59,
+       77
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -104249,11 +104916,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "spun",
-   "like": "MOVE_GUST",
+   "like": "MOVE_SILVER_WIND",
    "num": 584,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8b84da43c1ae"
+   "signature": "3236fadb581a"
   },
   "MOVE_FEINT": {
    "recipe": "projectile",
@@ -104772,8 +105439,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 40,
-   "length": 66,
+   "hit": 30,
+   "length": 78,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -104782,52 +105449,52 @@
    "parts": [
     {
      "kind": "emitter",
-     "from": "start",
+     "from": "end",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
-     "count": 3,
-     "life": 0.6,
-     "speed": 0.35,
-     "spread": 30,
+     "t0": 0.341,
+     "t1": 0.88,
+     "count": 7,
+     "life": 0.35,
+     "speed": 0.98,
+     "spread": 170,
      "size": [
-      0.06,
-      0.1
+      0.12,
+      0.05
      ],
      "alpha": [
       1,
       0
      ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
+     "ref": "target",
+     "aim": "out",
+     "gravity": -0.9,
+     "picture": "puff",
+     "frames": 4,
      "trail": false,
      "white": 0.0,
      "rises": false,
-     "dense": false,
+     "dense": true,
      "inward": false,
-     "area": 0.0,
+     "area": 0.4,
      "ramp": [
       [
        255,
+       139,
+       109
+      ],
+      [
        255,
-       255
+       100,
+       60
       ],
       [
-       214,
-       72,
-       52
-      ],
-      [
-       75,
-       25,
-       18
+       89,
+       35,
+       21
       ]
      ],
-     "dense_kind": "sparks",
-     "blend": "add",
+     "dense_kind": "smoke",
+     "blend": "alpha",
      "min_screen": 0.02
     },
     {
@@ -104835,32 +105502,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
+     "t0": 0.355,
      "t1": 0.8,
-     "r": 0.25,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.576,
-     "t1": 0.826,
      "r": 0.34,
      "ref": "target",
      "grow": [
@@ -104869,21 +105512,26 @@
      ],
      "alpha": [
       1,
-      0
+      0.341
      ],
      "white": 0.2,
      "plane": "screen",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      255,
+      100,
+      60
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
+     "t0": 0.355,
      "t1": 0.8,
      "r": 0.4,
      "ref": "target",
@@ -104893,7 +105541,7 @@
      ],
      "alpha": [
       1,
-      0
+      0.341
      ],
      "white": 0.2,
      "plane": "screen",
@@ -104901,7 +105549,62 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      100,
+      60
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.385,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.21,
+     "spread": 30,
+     "size": [
+      0.08,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       139,
+       109
+      ],
+      [
+       255,
+       100,
+       60
+      ],
+      [
+       89,
+       35,
+       21
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
     }
    ],
    "view": "user",
@@ -104910,11 +105613,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
-   "like": "MOVE_SONIC_BOOM",
+   "like": "MOVE_EXPLOSION",
    "num": 515,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "8546a2286c25"
+   "signature": "20c32e21fec0"
   },
   "MOVE_FIRE_FANG": {
    "recipe": "bite",
@@ -105832,8 +106535,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 48,
-   "length": 117,
+   "hit": 38,
+   "length": 87,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -105845,7 +106548,7 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.313,
+     "t0": 0.346,
      "t1": 0.8,
      "r": 0.45,
      "ref": "target",
@@ -105863,14 +106566,19 @@
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      200,
+      215,
+      235
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.388,
-     "t1": 0.62,
+     "t0": 0.414,
+     "t1": 0.637,
      "count": 8,
      "life": 0.18,
      "speed": 1.28,
@@ -105896,19 +106604,19 @@
      "area": 0.4,
      "ramp": [
       [
-       255,
-       255,
-       255
+       214,
+       225,
+       240
       ],
       [
-       184,
-       190,
-       214
+       200,
+       215,
+       235
       ],
       [
-       64,
-       66,
-       75
+       70,
+       75,
+       82
       ]
      ],
      "dense_kind": "sparks",
@@ -105920,7 +106628,7 @@
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
+     "t0": 0.407,
      "t1": 0.8,
      "r": 0.18,
      "ref": "target",
@@ -105930,21 +106638,26 @@
      ],
      "alpha": [
       1,
-      0.328
+      0.31
      ],
      "white": 0.2,
      "plane": "screen",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      200,
+      215,
+      235
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
+     "t0": 0.407,
      "t1": 0.8,
      "r": 0.28,
      "ref": "target",
@@ -105954,14 +106667,19 @@
      ],
      "alpha": [
       1,
-      0.339
+      0.323
      ],
      "white": 0.5,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      200,
+      215,
+      235
+     ]
     },
     {
      "kind": "mesh",
@@ -105969,7 +106687,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.41,
+     "t1": 0.437,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -105986,7 +106704,12 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      200,
+      215,
+      235
+     ]
     }
    ],
    "view": "both",
@@ -105995,11 +106718,11 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pressed",
-   "like": "MOVE_DOOM_DESIRE",
+   "like": "MOVE_FLASH",
    "num": 430,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "89c40ed68f5a"
+   "signature": "2939cfe2d634"
   },
   "MOVE_FLING": {
    "recipe": "projectile",
@@ -107076,10 +107799,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
-   "hit": 28,
-   "length": 111,
+   "hit": 30,
+   "length": 109,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -107091,8 +107814,8 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.03,
-     "t1": 0.252,
+     "t0": 0.029,
+     "t1": 0.275,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -107110,17 +107833,19 @@
      "blend": "dark",
      "plane": "screen",
      "min_screen": 0.025,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      60,
+      30,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.364,
+     "t0": 0.245,
+     "t1": 0.395,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -107138,17 +107863,19 @@
      "bend": 0.0,
      "blend": "dark",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      60,
+      30,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.364,
+     "t0": 0.245,
+     "t1": 0.395,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -107166,17 +107893,19 @@
      "bend": 0.0,
      "blend": "dark",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      60,
+      30,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.364,
+     "t0": 0.245,
+     "t1": 0.395,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -107194,17 +107923,19 @@
      "bend": 0.0,
      "blend": "dark",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      60,
+      30,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.345,
+     "t0": 0.245,
+     "t1": 0.375,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -107221,17 +107952,19 @@
      "blend": "dark",
      "plane": "screen",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      60,
+      30,
+      90
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.227,
-     "t1": 0.292,
-     "count": 15,
+     "t0": 0.25,
+     "t1": 0.315,
+     "count": 12,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -107256,19 +107989,19 @@
      "area": 0.0,
      "ramp": [
       [
-       176,
-       32,
-       32
+       109,
+       86,
+       131
       ],
       [
-       112,
-       92,
-       84
+       60,
+       30,
+       90
       ],
       [
-       39,
-       32,
-       29
+       21,
+       10,
+       31
       ]
      ],
      "dense_kind": "sparks",
@@ -107280,8 +108013,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.621,
-     "t1": 0.699,
+     "t0": 0.679,
+     "t1": 0.752,
      "r": 0.375,
      "ref": "target",
      "grow": [
@@ -107293,15 +108026,18 @@
       0
      ],
      "white": 0.0,
+     "pulse": true,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "dark",
      "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.097,
-     "spread": 0.0,
-     "closing": true
+     "closing": true,
+     "rgb": [
+      60,
+      30,
+      90
+     ]
     }
    ],
    "view": "both",
@@ -107309,12 +108045,12 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
-   "reaction": "pushed",
-   "like": "MOVE_CRUNCH",
+   "reaction": "shaken",
+   "like": "MOVE_FAINT_ATTACK",
    "num": 492,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "e93c1d9161cd"
+   "signature": "921cc1e1542f"
   },
   "MOVE_FREEZE_DRY": {
    "recipe": "projectile",
@@ -108257,13 +108993,13 @@
    "recipe": "strike",
    "type": "NORMAL",
    "size": "large",
-   "start": "user.mouth",
+   "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "own",
+   "body": "lunge",
    "fast": false,
-   "hit": 38,
-   "length": 96,
+   "hit": 56,
+   "length": 274,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -108275,8 +109011,41 @@
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.396,
+     "t0": 0.102,
+     "t1": 0.204,
+     "r": 0.198,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "tail": 0.6,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.025,
+     "count": 4,
+     "lag": 0.004,
+     "spread": 0.0,
+     "rgb": [
+      255,
+      120,
+      30
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.025,
+     "t1": 0.204,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -108294,16 +109063,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.025,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.396,
+     "t0": 0.025,
+     "t1": 0.204,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -108321,9 +109093,11 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.025,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
@@ -108331,7 +109105,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.376,
+     "t1": 0.194,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -108348,17 +109122,19 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.696,
+     "t0": 0.174,
+     "t1": 0.356,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -108375,17 +109151,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.174,
+     "t1": 0.324,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -108403,17 +109181,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.174,
+     "t1": 0.324,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -108431,17 +109211,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.174,
+     "t1": 0.324,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -108459,17 +109241,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.174,
+     "t1": 0.324,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -108487,17 +109271,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.496,
+     "t0": 0.174,
+     "t1": 0.304,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -108514,17 +109300,19 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      255,
+      120,
+      30
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.371,
-     "t1": 0.436,
-     "count": 22,
+     "t0": 0.179,
+     "t1": 0.244,
+     "count": 18,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -108550,23 +109338,227 @@
      "ramp": [
       [
        255,
+       154,
+       86
+      ],
+      [
        255,
-       255
+       120,
+       30
       ],
       [
-       200,
-       196,
-       176
-      ],
-      [
-       70,
-       69,
-       62
+       89,
+       42,
+       10
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.518,
+     "t1": 0.669,
+     "count": 10,
+     "life": 0.201,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       154,
+       86
+      ],
+      [
+       255,
+       120,
+       30
+      ],
+      [
+       89,
+       42,
+       10
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.584,
+     "t1": 0.735,
+     "count": 10,
+     "life": 0.201,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       154,
+       86
+      ],
+      [
+       255,
+       120,
+       30
+      ],
+      [
+       89,
+       42,
+       10
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.65,
+     "t1": 0.801,
+     "count": 10,
+     "life": 0.201,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       154,
+       86
+      ],
+      [
+       255,
+       120,
+       30
+      ],
+      [
+       89,
+       42,
+       10
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.453,
+     "t1": 0.518,
+     "count": 18,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.24,
+      0.04
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       255,
+       154,
+       86
+      ],
+      [
+       255,
+       120,
+       30
+      ],
+      [
+       89,
+       42,
+       10
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -108574,12 +109566,12 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "reaction": "spun",
-   "like": "MOVE_SKULL_BASH",
+   "reaction": "pushed",
+   "like": "MOVE_HYPER_BEAM",
    "num": 416,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "12a1862c7f82"
+   "signature": "445810439d2f"
   },
   "MOVE_GRASSY_TERRAIN": {
    "recipe": "weather",
@@ -108933,8 +109925,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 40,
-   "length": 66,
+   "hit": 42,
+   "length": 171,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -108945,60 +109937,10 @@
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
-     "count": 3,
-     "life": 0.6,
-     "speed": 0.55,
-     "spread": 30,
-     "size": [
-      0.06,
-      0.1
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       232,
-       224,
-       96
-      ],
-      [
-       96,
-       214,
-       84
-      ],
-      [
-       34,
-       75,
-       29
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
+     "t0": 0.03,
+     "t1": 0.246,
      "count": 12,
-     "life": 0.6,
+     "life": 0.358,
      "speed": 0.88,
      "spread": 100,
      "size": [
@@ -109022,19 +109964,19 @@
      "area": 0.0,
      "ramp": [
       [
-       232,
-       224,
-       96
+       124,
+       191,
+       101
       ],
       [
-       96,
-       214,
-       84
+       80,
+       170,
+       50
       ],
       [
-       34,
-       75,
-       29
+       28,
+       59,
+       18
       ]
      ],
      "dense_kind": "sparks",
@@ -109046,8 +109988,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
-     "t1": 0.726,
+     "t0": 0.216,
+     "t1": 0.366,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -109064,15 +110006,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      170,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
-     "t1": 0.726,
+     "t0": 0.216,
+     "t1": 0.366,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -109089,15 +110036,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      170,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
-     "t1": 0.706,
+     "t0": 0.216,
+     "t1": 0.346,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -109113,14 +110065,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      80,
+      170,
+      50
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.581,
-     "t1": 0.646,
+     "t0": 0.221,
+     "t1": 0.286,
      "count": 8,
      "life": 0.2,
      "speed": 2.4,
@@ -109146,24 +110103,57 @@
      "area": 0.0,
      "ramp": [
       [
-       232,
-       224,
-       96
+       124,
+       191,
+       101
       ],
       [
-       96,
-       214,
-       84
+       80,
+       170,
+       50
       ],
       [
-       34,
-       75,
-       29
+       28,
+       59,
+       18
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.591,
+     "t1": 0.639,
+     "r": 0.25,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.018,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      80,
+      170,
+      50
+     ]
     }
    ],
    "view": "both",
@@ -109172,11 +110162,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
-   "like": "MOVE_SONIC_BOOM",
+   "like": "MOVE_FRENZY_PLANT",
    "num": 447,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cb03df3988c2"
+   "signature": "f4a36d4ceb12"
   },
   "MOVE_GRAVITY": {
    "recipe": "weather",
@@ -110049,7 +111039,7 @@
    "body": "lunge",
    "fast": false,
    "hit": 24,
-   "length": 123,
+   "length": 80,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -110061,8 +111051,8 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.165,
-     "t1": 0.315,
+     "t0": 0.27,
+     "t1": 0.42,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -110079,15 +111069,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      180,
+      195
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.165,
-     "t1": 0.315,
+     "t0": 0.27,
+     "t1": 0.42,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -110104,15 +111099,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      180,
+      195
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.165,
-     "t1": 0.295,
+     "t0": 0.27,
+     "t1": 0.4,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -110128,14 +111128,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      180,
+      195
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.17,
-     "t1": 0.235,
+     "t0": 0.275,
+     "t1": 0.34,
      "count": 8,
      "life": 0.2,
      "speed": 2.4,
@@ -110161,19 +111166,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       191,
+       199,
+       210
       ],
       [
-       184,
-       190,
-       214
+       170,
+       180,
+       195
       ],
       [
-       64,
-       66,
-       75
+       59,
+       63,
+       68
       ]
      ],
      "dense_kind": "sparks",
@@ -110181,28 +111186,54 @@
      "min_screen": 0.02
     },
     {
-     "kind": "mesh",
-     "shape": "ring",
+     "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.789,
-     "t1": 0.854,
-     "r": 0.25,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
+     "t0": 0.675,
+     "t1": 0.97,
+     "count": 3,
+     "life": 0.36,
+     "speed": 0.64,
+     "spread": 180,
+     "size": [
+      0.08,
+      0.04
      ],
      "alpha": [
       1,
       0
      ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       191,
+       199,
+       210
+      ],
+      [
+       170,
+       180,
+       195
+      ],
+      [
+       59,
+       63,
+       68
+      ]
+     ],
+     "dense_kind": "sparks",
      "blend": "add",
-     "min_screen": 0.015,
+     "min_screen": 0.02,
      "closing": true
     }
    ],
@@ -110212,11 +111243,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
-   "like": "MOVE_GUILLOTINE",
+   "like": "MOVE_RAPID_SPIN",
    "num": 360,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "cb62187235a1"
+   "signature": "37c04e06ce9e"
   },
   "MOVE_HAMMER_ARM": {
    "recipe": "punch",
@@ -111209,10 +112240,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
    "hit": 24,
-   "length": 135,
+   "length": 58,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -111220,12 +112251,62 @@
    "why": "touches the target",
    "parts": [
     {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.041,
+     "t1": 0.414,
+     "count": 12,
+     "life": 0.3,
+     "speed": 0.24,
+     "spread": 30,
+     "size": [
+      0.08,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 0.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       146,
+       150,
+       161
+      ],
+      [
+       110,
+       115,
+       130
+      ],
+      [
+       38,
+       40,
+       46
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.148,
-     "t1": 0.287,
+     "t0": 0.384,
+     "t1": 0.513,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -111245,15 +112326,20 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      110,
+      115,
+      130
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.148,
-     "t1": 0.287,
+     "t0": 0.384,
+     "t1": 0.513,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -111273,15 +112359,20 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      110,
+      115,
+      130
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.148,
-     "t1": 0.269,
+     "t0": 0.384,
+     "t1": 0.497,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -111300,14 +112391,19 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      110,
+      115,
+      130
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.153,
-     "t1": 0.218,
+     "t0": 0.389,
+     "t1": 0.454,
      "count": 10,
      "life": 0.2,
      "speed": 2.4,
@@ -111333,100 +112429,24 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       146,
+       150,
+       161
       ],
       [
-       184,
-       190,
-       214
+       110,
+       115,
+       130
       ],
       [
-       64,
-       66,
-       75
+       38,
+       40,
+       46
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.789,
-     "t1": 0.854,
-     "r": 0.25,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015,
-     "closing": true
-    },
-    {
-     "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.719,
-     "t1": 0.784,
-     "count": 10,
-     "life": 0.2,
-     "speed": 2.4,
-     "spread": 180,
-     "size": [
-      0.12,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "target",
-     "aim": "out",
-     "gravity": 0.0,
-     "picture": "streak",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       184,
-       190,
-       214
-      ],
-      [
-       64,
-       66,
-       75
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02,
-     "closing": true
     }
    ],
    "view": "both",
@@ -111434,12 +112454,12 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
-   "reaction": "pressed",
-   "like": "MOVE_GUILLOTINE",
+   "reaction": "shaken",
+   "like": "MOVE_BODY_SLAM",
    "num": 484,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "46b8af086f8e"
+   "signature": "604b23fe8274"
   },
   "MOVE_HEX": {
    "recipe": "burst",
@@ -114291,10 +115311,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "horn",
-   "body": "own",
+   "body": "lunge",
    "fast": false,
    "hit": 30,
-   "length": 104,
+   "length": 63,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -114302,62 +115322,45 @@
    "why": "touches the target",
    "parts": [
     {
-     "kind": "emitter",
+     "kind": "mesh",
+     "shape": "glow",
      "from": "start",
-     "to": "end",
-     "t0": 0.03,
-     "t1": 0.288,
-     "count": 4,
-     "life": 0.363,
-     "speed": 0.4,
-     "spread": 30,
-     "size": [
-      0.09,
-      0.15
+     "to": "start",
+     "t0": 0.02,
+     "t1": 0.274,
+     "r": 0.45,
+     "ref": "user",
+     "grow": [
+      1,
+      1
      ],
      "alpha": [
       1,
       0
      ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       184,
-       190,
-       214
-      ],
-      [
-       64,
-       66,
-       75
-      ]
-     ],
-     "dense_kind": "sparks",
+     "white": 0.2,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
      "blend": "add",
-     "min_screen": 0.02
+     "min_screen": 0.06,
+     "count": 3,
+     "lag": 0.0317,
+     "spread": 0.0,
+     "rgb": [
+      140,
+      150,
+      165
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.03,
-     "t1": 0.288,
+     "t0": 0.05,
+     "t1": 0.476,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -114374,15 +115377,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      140,
+      150,
+      165
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.258,
-     "t1": 0.408,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -114399,15 +115407,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      140,
+      150,
+      165
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.258,
-     "t1": 0.408,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -114424,15 +115437,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      140,
+      150,
+      165
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.258,
-     "t1": 0.408,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -114449,15 +115467,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      140,
+      150,
+      165
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.258,
-     "t1": 0.388,
+     "t0": 0.446,
+     "t1": 0.576,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -114473,14 +115496,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      140,
+      150,
+      165
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.263,
-     "t1": 0.328,
+     "t0": 0.451,
+     "t1": 0.516,
      "count": 12,
      "life": 0.2,
      "speed": 2.4,
@@ -114506,52 +115534,24 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       169,
+       176,
+       188
       ],
       [
-       184,
-       190,
-       214
+       140,
+       150,
+       165
       ],
       [
-       64,
-       66,
-       75
+       49,
+       52,
+       58
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.663,
-     "t1": 0.74,
-     "r": 0.375,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.03,
-     "spread": 0.0,
-     "closing": true
     }
    ],
    "view": "both",
@@ -114560,11 +115560,11 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
-   "like": "MOVE_STEEL_WING",
+   "like": "MOVE_HEADBUTT",
    "num": 442,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "aecd601f8aa4"
+   "signature": "39f0505322d3"
   },
   "MOVE_LASER_FOCUS": {
    "recipe": "aura",
@@ -114750,13 +115750,13 @@
    "recipe": "strike",
    "type": "NORMAL",
    "size": "large",
-   "start": "user.mouth",
+   "start": "user.front",
    "end": "target.center",
    "motion": "plain",
    "body": "own",
    "fast": false,
    "hit": 38,
-   "length": 96,
+   "length": 90,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -114765,11 +115765,11 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "streak",
+     "shape": "cylinder",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.396,
+     "t0": 0.047,
+     "t1": 0.422,
      "r": 0.11,
      "ref": "target",
      "grow": [
@@ -114783,18 +115783,23 @@
      "white": 0.2,
      "plane": "screen",
      "count": 2,
-     "path": "arc",
-     "bend": 0.3,
+     "path": "straight",
+     "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "streak",
+     "shape": "cylinder",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.396,
+     "t0": 0.047,
+     "t1": 0.422,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -114807,19 +115812,24 @@
      ],
      "tail": 0.5,
      "white": 0.3,
-     "path": "arc",
-     "bend": 0.3,
+     "path": "straight",
+     "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "glow",
+     "shape": "sphere",
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.376,
+     "t1": 0.403,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -114835,15 +115845,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.696,
+     "t0": 0.392,
+     "t1": 0.702,
      "r": 0.64,
      "ref": "target",
      "grow": [
@@ -114859,15 +115874,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.392,
+     "t1": 0.534,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -114884,15 +115904,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.392,
+     "t1": 0.534,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -114909,15 +115934,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.392,
+     "t1": 0.534,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -114934,15 +115964,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.516,
+     "t0": 0.392,
+     "t1": 0.534,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -114959,15 +115994,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.366,
-     "t1": 0.496,
+     "t0": 0.392,
+     "t1": 0.515,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -114983,14 +116023,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      210,
+      90
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.371,
-     "t1": 0.436,
+     "t0": 0.397,
+     "t1": 0.462,
      "count": 18,
      "life": 0.2,
      "speed": 2.4,
@@ -115017,18 +116062,18 @@
      "ramp": [
       [
        255,
+       221,
+       131
+      ],
+      [
        255,
-       255
+       210,
+       90
       ],
       [
-       200,
-       196,
-       176
-      ],
-      [
-       70,
-       69,
-       62
+       89,
+       74,
+       31
       ]
      ],
      "dense_kind": "sparks",
@@ -115041,12 +116086,12 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "reaction": "spun",
-   "like": "MOVE_SKULL_BASH",
+   "reaction": "pushed",
+   "like": "MOVE_RETURN",
    "num": 387,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "888052e41e32"
+   "signature": "d14eb8d840ef"
   },
   "MOVE_LAVA_PLUME": {
    "recipe": "wave",
@@ -119227,7 +120272,7 @@
    "body": "spot",
    "fast": false,
    "hit": 36,
-   "length": 80,
+   "length": 72,
    "dir": -1,
    "multi": false,
    "two_turn": false,
@@ -119235,38 +120280,61 @@
    "why": "a sound",
    "parts": [
     {
-     "kind": "mesh",
-     "shape": "slash",
-     "from": "end",
+     "kind": "emitter",
+     "from": "start",
      "to": "end",
-     "t0": 0.42,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.3,
-      1.7
+     "t0": 0.05,
+     "t1": 0.5,
+     "count": 4,
+     "life": 0.6,
+     "speed": 0.425,
+     "spread": 30,
+     "size": [
+      0.06,
+      0.1
      ],
      "alpha": [
       1,
-      0.319
+      0
      ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
+     "ref": "user",
+     "aim": "path",
+     "gravity": -0.3,
+     "picture": "ring",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       244,
+       206,
+       124
+      ],
+      [
+       240,
+       190,
+       80
+      ],
+      [
+       84,
+       66,
+       28
+      ]
+     ],
+     "dense_kind": "sparks",
      "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.0278,
-     "spread": 0.0
+     "min_screen": 0.02
     },
     {
      "kind": "mesh",
      "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
+     "t0": 0.47,
      "t1": 0.8,
      "r": 0.14,
      "ref": "target",
@@ -119276,7 +120344,7 @@
      ],
      "alpha": [
       1,
-      0.3
+      0.25
      ],
      "white": 0.2,
      "plane": "screen",
@@ -119284,15 +120352,22 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      240,
+      190,
+      80
+     ]
     },
     {
      "kind": "mesh",
      "shape": "cylinder",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.45,
+     "t0": 0.05,
+     "t1": 0.5,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -119309,15 +120384,22 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      240,
+      190,
+      80
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.45,
-     "count": 10,
+     "t0": 0.05,
+     "t1": 0.5,
+     "count": 12,
      "life": 0.3,
      "speed": 0.255,
      "spread": 30,
@@ -119342,19 +120424,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       244,
+       206,
+       124
       ],
       [
-       200,
-       196,
-       176
+       240,
+       190,
+       80
       ],
       [
-       70,
-       69,
-       62
+       84,
+       66,
+       28
       ]
      ],
      "dense_kind": "sparks",
@@ -119367,12 +120449,12 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
-   "reaction": "shaken",
-   "like": "MOVE_SCREECH",
+   "reaction": "pressed",
+   "like": "MOVE_ROAR",
    "num": 568,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "c5e4f6590c81"
+   "signature": "2857bacb2a0a"
   },
   "MOVE_NUZZLE": {
    "recipe": "strike",
@@ -119744,8 +120826,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 49,
-   "length": 99,
+   "hit": 47,
+   "length": 109,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -119755,12 +120837,12 @@
     {
      "kind": "mesh",
      "shape": "glow",
-     "from": "end",
+     "from": "start",
      "to": "end",
-     "t0": 0.419,
-     "t1": 0.8,
-     "r": 0.54,
-     "ref": "target",
+     "t0": 0.175,
+     "t1": 0.431,
+     "r": 0.36,
+     "ref": "user",
      "grow": [
       1,
       1
@@ -119770,19 +120852,26 @@
       0
      ],
      "white": 0.2,
-     "pulse": true,
-     "path": "straight",
-     "bend": 0.0,
+     "path": "homing",
+     "bend": 0.3,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "count": 4,
+     "lag": 0.0092,
+     "spread": 0.0,
+     "rgb": [
+      40,
+      110,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.439,
-     "t1": 0.695,
+     "t0": 0.375,
+     "t1": 0.631,
      "count": 16,
      "life": 0.45,
      "speed": 1.4,
@@ -119808,18 +120897,18 @@
      "area": 0.4,
      "ramp": [
       [
-       255,
-       255,
+       94,
+       146,
        255
       ],
       [
-       64,
-       140,
+       40,
+       110,
        255
       ],
       [
-       22,
-       49,
+       14,
+       38,
        89
       ]
      ],
@@ -119832,8 +120921,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.465,
-     "t1": 0.945,
+     "t0": 0.401,
+     "t1": 0.881,
      "r": 0.63,
      "ref": "target",
      "grow": [
@@ -119842,21 +120931,26 @@
      ],
      "alpha": [
       0.8,
-      0
+      0.069
      ],
      "white": 0.2,
      "plane": "ground",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      40,
+      110,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.465,
+     "t0": 0.401,
      "t1": 0.8,
      "r": 0.28,
      "ref": "target",
@@ -119866,14 +120960,19 @@
      ],
      "alpha": [
       1,
-      0.278
+      0.327
      ],
      "white": 0.5,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      40,
+      110,
+      255
+     ]
     },
     {
      "kind": "mesh",
@@ -119881,7 +120980,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.495,
+     "t1": 0.431,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -119898,14 +120997,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      40,
+      110,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.445,
-     "t1": 0.795,
+     "t0": 0.381,
+     "t1": 0.731,
      "count": 10,
      "life": 0.4,
      "speed": 2.0,
@@ -119931,18 +121035,18 @@
      "area": 0.4,
      "ramp": [
       [
-       255,
-       255,
+       94,
+       146,
        255
       ],
       [
-       64,
-       140,
+       40,
+       110,
        255
       ],
       [
-       22,
-       49,
+       14,
+       38,
        89
       ]
      ],
@@ -119975,7 +121079,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      40,
+      110,
+      255
+     ]
     },
     {
      "kind": "mesh",
@@ -120001,7 +121110,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      40,
+      110,
+      255
+     ]
     }
    ],
    "view": "both",
@@ -120010,11 +121124,11 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "pushed",
-   "like": "MOVE_SURF",
+   "like": "MOVE_HYDRO_PUMP",
    "num": 618,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "d9e0a42cfca5"
+   "signature": "ebdb87d12582"
   },
   "MOVE_PAYBACK": {
    "recipe": "strike",
@@ -120023,10 +121137,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
-   "hit": 22,
-   "length": 50,
+   "hit": 24,
+   "length": 143,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -120034,62 +121148,12 @@
    "why": "touches the target",
    "parts": [
     {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.44,
-     "count": 10,
-     "life": 0.3,
-     "speed": 0.225,
-     "spread": 30,
-     "size": [
-      0.1,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": 0.2,
-     "picture": "puff",
-     "frames": 4,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": true,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       176,
-       32,
-       32
-      ],
-      [
-       112,
-       92,
-       84
-      ],
-      [
-       39,
-       32,
-       29
-      ]
-     ],
-     "dense_kind": "smoke",
-     "blend": "alpha",
-     "min_screen": 0.02
-    },
-    {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.41,
-     "t1": 0.56,
+     "t0": 0.138,
+     "t1": 0.288,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -120106,15 +121170,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      110,
+      60,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.41,
-     "t1": 0.56,
+     "t0": 0.138,
+     "t1": 0.288,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -120131,15 +121200,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      110,
+      60,
+      140
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.41,
-     "t1": 0.54,
+     "t0": 0.138,
+     "t1": 0.268,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -120155,14 +121229,19 @@
      "bend": 0.0,
      "blend": "dark",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      110,
+      60,
+      140
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.415,
-     "t1": 0.48,
+     "t0": 0.143,
+     "t1": 0.208,
      "count": 8,
      "life": 0.2,
      "speed": 2.4,
@@ -120188,24 +121267,173 @@
      "area": 0.0,
      "ramp": [
       [
-       176,
-       32,
-       32
+       146,
+       109,
+       169
       ],
       [
-       112,
-       92,
-       84
+       110,
+       60,
+       140
       ],
       [
-       39,
-       32,
-       29
+       38,
+       21,
+       49
       ]
      ],
      "dense_kind": "sparks",
      "blend": "alpha",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.168,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.225,
+     "spread": 30,
+     "size": [
+      0.1,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 0.2,
+     "picture": "puff",
+     "frames": 4,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       146,
+       109,
+       169
+      ],
+      [
+       110,
+       60,
+       140
+      ],
+      [
+       38,
+       21,
+       49
+      ]
+     ],
+     "dense_kind": "smoke",
+     "blend": "alpha",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.573,
+     "t1": 0.629,
+     "r": 0.3125,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.056,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      110,
+      60,
+      140
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.734,
+     "t1": 0.79,
+     "r": 0.3125,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.056,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      110,
+      60,
+      140
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.804,
+     "t1": 0.86,
+     "r": 0.3125,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.056,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      110,
+      60,
+      140
+     ]
     }
    ],
    "view": "both",
@@ -120214,11 +121442,11 @@
    "marks": "dust",
    "answer": "small",
    "reaction": "pushed",
-   "like": "MOVE_BITE",
+   "like": "MOVE_REVENGE",
    "num": 371,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "db7c669a2ccb"
+   "signature": "d9193a496d66"
   },
   "MOVE_PETAL_BLIZZARD": {
    "recipe": "wave",
@@ -120963,8 +122191,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 36,
-   "length": 72,
+   "hit": 26,
+   "length": 60,
    "dir": -1,
    "multi": false,
    "two_turn": false,
@@ -120972,38 +122200,61 @@
    "why": "changes the foe's stats",
    "parts": [
     {
-     "kind": "mesh",
-     "shape": "ring",
+     "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.47,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.3,
-      1.7
+     "t0": 0.346,
+     "t1": 0.97,
+     "count": 3,
+     "life": 0.7,
+     "speed": 0.425,
+     "spread": 40,
+     "size": [
+      0.1,
+      0.07
      ],
      "alpha": [
       1,
-      0.283
+      0
      ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
+     "ref": "target",
+     "aim": "up",
+     "gravity": -0.5,
+     "picture": "spark",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.4,
+     "ramp": [
+      [
+       255,
+       169,
+       199
+      ],
+      [
+       255,
+       140,
+       180
+      ],
+      [
+       89,
+       49,
+       63
+      ]
+     ],
+     "dense_kind": "sparks",
      "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.0278,
-     "spread": 0.0
+     "min_screen": 0.02
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.47,
+     "t0": 0.403,
      "t1": 0.8,
      "r": 0.14,
      "ref": "target",
@@ -121013,7 +122264,7 @@
      ],
      "alpha": [
       1,
-      0.25
+      0.313
      ],
      "white": 0.2,
      "plane": "screen",
@@ -121021,7 +122272,12 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      255,
+      140,
+      180
+     ]
     },
     {
      "kind": "mesh",
@@ -121029,7 +122285,7 @@
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.5,
+     "t1": 0.433,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -121046,14 +122302,19 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      255,
+      140,
+      180
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.5,
+     "t1": 0.433,
      "count": 10,
      "life": 0.3,
      "speed": 0.255,
@@ -121080,18 +122341,18 @@
      "ramp": [
       [
        255,
+       169,
+       199
+      ],
+      [
        255,
-       255
+       140,
+       180
       ],
       [
-       200,
-       196,
-       176
-      ],
-      [
-       70,
-       69,
-       62
+       89,
+       49,
+       63
       ]
      ],
      "dense_kind": "sparks",
@@ -121105,11 +122366,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
-   "like": "MOVE_SCREECH",
+   "like": "MOVE_CHARM",
    "num": 589,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "da0e26930ba9"
+   "signature": "c2bb136b7684"
   },
   "MOVE_PLAY_ROUGH": {
    "recipe": "strike",
@@ -121420,10 +122681,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "horn",
-   "body": "own",
+   "body": "lunge",
    "fast": false,
    "hit": 24,
-   "length": 97,
+   "length": 48,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -121431,62 +122692,12 @@
    "why": "touches the target",
    "parts": [
     {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.025,
-     "t1": 0.247,
-     "count": 5,
-     "life": 0.384,
-     "speed": 0.5,
-     "spread": 30,
-     "size": [
-      0.075,
-      0.125
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       150,
-       170,
-       240
-      ],
-      [
-       52,
-       59,
-       84
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
      "kind": "mesh",
      "shape": "ring",
      "from": "start",
      "to": "end",
-     "t0": 0.025,
-     "t1": 0.247,
+     "t0": 0.05,
+     "t1": 0.5,
      "r": 0.5625,
      "ref": "target",
      "grow": [
@@ -121505,16 +122716,21 @@
      "blend": "add",
      "min_screen": 0.06,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      150,
+      200,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.025,
-     "t1": 0.247,
+     "t0": 0.05,
+     "t1": 0.5,
      "count": 12,
-     "life": 0.192,
+     "life": 0.3,
      "speed": 0.3,
      "spread": 30,
      "size": [
@@ -121538,19 +122754,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
+       176,
+       214,
        255
       ],
       [
        150,
-       170,
-       240
+       200,
+       255
       ],
       [
        52,
-       59,
-       84
+       70,
+       89
       ]
      ],
      "dense_kind": "sparks",
@@ -121559,11 +122775,43 @@
     },
     {
      "kind": "mesh",
+     "shape": "sphere",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.25,
+     "r": 0.25,
+     "ref": "user",
+     "grow": [
+      0.6,
+      1.3
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "white": 0.3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      150,
+      200,
+      255
+     ]
+    },
+    {
+     "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.217,
-     "t1": 0.34,
+     "t0": 0.47,
+     "t1": 0.62,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -121583,15 +122831,20 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      150,
+      200,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.217,
-     "t1": 0.34,
+     "t0": 0.47,
+     "t1": 0.62,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -121611,15 +122864,20 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      150,
+      200,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.217,
-     "t1": 0.324,
+     "t0": 0.47,
+     "t1": 0.6,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -121638,14 +122896,19 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      150,
+      200,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.283,
+     "t0": 0.475,
+     "t1": 0.54,
      "count": 15,
      "life": 0.2,
      "speed": 2.4,
@@ -121671,52 +122934,24 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
+       176,
+       214,
        255
       ],
       [
        150,
-       170,
-       240
+       200,
+       255
       ],
       [
        52,
-       59,
-       84
+       70,
+       89
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.217,
-     "t1": 0.674,
-     "r": 0.3125,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.032,
-     "spread": 0.0,
-     "closing": true
     }
    ],
    "view": "both",
@@ -121724,12 +122959,12 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
-   "reaction": "shaken",
-   "like": "MOVE_WING_ATTACK",
+   "reaction": "spun",
+   "like": "MOVE_PECK",
    "num": 365,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "7dd67c0d6de9"
+   "signature": "12983442e50a"
   },
   "MOVE_POISON_JAB": {
    "recipe": "strike",
@@ -122921,13 +124156,13 @@
    "recipe": "aura",
    "type": "PSYCHIC",
    "size": "small",
-   "start": "user.center",
+   "start": "user.shoot",
    "end": "user.center",
    "motion": "plain",
    "body": "spot",
    "fast": false,
    "hit": 32,
-   "length": 80,
+   "length": 127,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -122936,37 +124171,41 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.37,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.011,
+     "t1": 0.2,
+     "r": 0.28,
+     "ref": "user",
      "grow": [
-      0.3,
-      1.7
+      1,
+      1
      ],
      "alpha": [
       1,
-      0.347
+      0
      ],
      "white": 0.2,
+     "count": 4,
+     "lag": 0.03,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
      "min_screen": 0.015,
-     "count": 4,
-     "lag": 0.0833,
-     "spread": 0.0
+     "rgb": [
+      120,
+      200,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.3,
+     "t0": 0.115,
      "t1": 0.8,
      "r": 0.3,
      "ref": "target",
@@ -122981,20 +124220,24 @@
      "white": 0.2,
      "plane": "screen",
      "pulse": true,
-     "lag": 0.08,
+     "lag": 0.048,
      "count": 3,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.015,
-     "spread": 0.0
+     "rgb": [
+      120,
+      200,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.3,
+     "t0": 0.115,
      "t1": 0.8,
      "r": 0.4,
      "ref": "target",
@@ -123013,18 +124256,20 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      120,
+      200,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.4,
-     "count": 12,
-     "life": 0.3,
+     "t0": 0.028,
+     "t1": 0.251,
+     "count": 10,
+     "life": 0.18,
      "speed": 0.3,
      "spread": 30,
      "size": [
@@ -123048,19 +124293,19 @@
      "area": 0.0,
      "ramp": [
       [
-       144,
-       96,
-       224
+       154,
+       214,
+       255
       ],
       [
-       255,
-       100,
-       170
+       120,
+       200,
+       255
       ],
       [
-       89,
-       35,
-       59
+       42,
+       70,
+       89
       ]
      ],
      "dense_kind": "sparks",
@@ -123074,11 +124319,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "lifted",
-   "like": "MOVE_HYPNOSIS",
+   "like": "MOVE_ROLE_PLAY",
    "num": 379,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "fa272245bff1"
+   "signature": "528404e13066"
   },
   "MOVE_POWER_UP_PUNCH": {
    "recipe": "punch",
@@ -123772,8 +125017,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 52,
-   "length": 120,
+   "hit": 48,
+   "length": 175,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -123781,13 +125026,63 @@
    "why": "hits every foe",
    "parts": [
     {
+     "kind": "emitter",
+     "from": "over",
+     "to": "end",
+     "t0": 0.029,
+     "t1": 0.275,
+     "count": 8,
+     "life": 0.291,
+     "speed": 0.66,
+     "spread": 20,
+     "size": [
+      0.308,
+      0.264
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "down",
+     "gravity": 2.6,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       236,
+       131,
+       94
+      ],
+      [
+       230,
+       90,
+       40
+      ],
+      [
+       80,
+       31,
+       14
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
      "kind": "mesh",
-     "shape": "glow",
+     "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.342,
+     "t0": 0.244,
      "t1": 0.8,
-     "r": 0.66,
+     "r": 0.88,
      "ref": "target",
      "grow": [
       1,
@@ -123795,24 +125090,30 @@
      ],
      "alpha": [
       1,
-      0
+      0.358
      ],
      "white": 0.2,
-     "pulse": true,
+     "count": 2,
+     "lag": 0.029,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.365,
-     "t1": 0.633,
+     "t0": 0.234,
+     "t1": 0.479,
      "count": 14,
-     "life": 0.55,
+     "life": 0.321,
      "speed": 0.99,
      "spread": 40,
      "size": [
@@ -123836,19 +125137,19 @@
      "area": 0.4,
      "ramp": [
       [
+       236,
+       131,
+       94
+      ],
+      [
+       230,
        90,
-       64,
-       32
+       40
       ],
       [
-       226,
-       190,
-       96
-      ],
-      [
-       79,
-       66,
-       34
+       80,
+       31,
+       14
       ]
      ],
      "dense_kind": "smoke",
@@ -123860,7 +125161,7 @@
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
+     "t0": 0.244,
      "t1": 0.8,
      "r": 1.1,
      "ref": "target",
@@ -123870,7 +125171,7 @@
      ],
      "alpha": [
       1,
-      0.313
+      0.382
      ],
      "white": 0.0,
      "plane": "ground",
@@ -123878,14 +125179,19 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
+     "t0": 0.244,
      "t1": 0.8,
      "r": 0.28,
      "ref": "target",
@@ -123895,22 +125201,27 @@
      ],
      "alpha": [
       1,
-      0.326
+      0.386
      ],
      "white": 0.5,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.433,
+     "t0": 0.029,
+     "t1": 0.275,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -123927,16 +125238,21 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.383,
-     "t1": 0.733,
+     "t0": 0.245,
+     "t1": 0.567,
      "count": 10,
-     "life": 0.4,
+     "life": 0.233,
      "speed": 2.0,
      "spread": 160,
      "size": [
@@ -123960,19 +125276,19 @@
      "area": 0.4,
      "ramp": [
       [
+       236,
+       131,
+       94
+      ],
+      [
+       230,
        90,
-       64,
-       32
+       40
       ],
       [
-       226,
-       190,
-       96
-      ],
-      [
-       79,
-       66,
-       34
+       80,
+       31,
+       14
       ]
      ],
      "dense_kind": "sparks",
@@ -123985,7 +125301,7 @@
      "from": "start",
      "to": "start",
      "t0": 0.0,
-     "t1": 0.413,
+     "t1": 0.263,
      "r": 0.45,
      "ref": "user",
      "grow": [
@@ -124001,14 +125317,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.403,
+     "t0": 0.244,
      "t1": 0.8,
      "r": 0.64,
      "ref": "target",
@@ -124018,21 +125339,26 @@
      ],
      "alpha": [
       0.9,
-      0.281
+      0.344
      ],
      "plane": "ground",
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.342,
+     "t0": 0.143,
      "t1": 0.8,
      "r": 0.9,
      "ref": "target",
@@ -124050,15 +125376,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "start",
      "to": "end",
-     "t0": 0.04,
-     "t1": 0.8,
+     "t0": 0.023,
+     "t1": 0.466,
      "r": 1.76,
      "ref": "user",
      "grow": [
@@ -124072,20 +125403,25 @@
      "plane": "screen",
      "white": 0.15,
      "count": 3,
-     "lag": 0.08,
+     "lag": 0.047,
      "offy": 0.3,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "start",
      "to": "end",
-     "t0": 0.04,
-     "t1": 0.8,
+     "t0": 0.023,
+     "t1": 0.466,
      "r": 1.1,
      "ref": "user",
      "grow": [
@@ -124099,11 +125435,48 @@
      "plane": "ground",
      "white": 0.1,
      "count": 3,
-     "lag": 0.1,
+     "lag": 0.058,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "end",
+     "to": "end",
+     "t0": 0.68,
+     "t1": 0.783,
+     "r": 0.88,
+     "ref": "target",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "count": 2,
+     "lag": 0.029,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.06,
+     "closing": true,
+     "rgb": [
+      230,
+      90,
+      40
+     ]
     }
    ],
    "view": "both",
@@ -124111,12 +125484,12 @@
    "step": 5,
    "marks": "scorch_big",
    "answer": "heavy",
-   "reaction": "shaken",
-   "like": "MOVE_EARTHQUAKE",
+   "reaction": "pressed",
+   "like": "MOVE_ROCK_TOMB",
    "num": 619,
    "windup": 0.24,
    "aftermath": 0.36,
-   "signature": "6a89f922ac70"
+   "signature": "c5f5c5fb7b98"
   },
   "MOVE_PSYCHO_CUT": {
    "recipe": "slice",
@@ -124593,13 +125966,13 @@
    "recipe": "burst",
    "type": "PSYCHIC",
    "size": "medium",
-   "start": "user.mouth",
+   "start": "user.front",
    "end": "target.center",
    "motion": "plain",
    "body": "spot",
    "fast": false,
    "hit": 32,
-   "length": 75,
+   "length": 167,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -124608,36 +125981,43 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "sphere",
+     "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.333,
+     "t0": 0.162,
      "t1": 0.8,
      "r": 0.45,
      "ref": "target",
      "grow": [
-      1,
-      1
+      0.3,
+      1.7
      ],
      "alpha": [
       1,
-      0
+      0.404
      ],
      "white": 0.2,
-     "pulse": true,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.024,
+     "spread": 0.0,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "slash",
+     "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.327,
-     "t1": 0.827,
+     "t0": 0.04,
+     "t1": 0.8,
      "r": 0.45,
      "ref": "target",
      "grow": [
@@ -124651,20 +126031,25 @@
      "white": 0.2,
      "plane": "screen",
      "pulse": true,
-     "lag": 0.08,
+     "lag": 0.036,
      "count": 3,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "sphere",
+     "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.327,
-     "t1": 0.827,
+     "t0": 0.04,
+     "t1": 0.8,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -124681,14 +126066,19 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "sphere",
+     "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.397,
+     "t0": 0.162,
      "t1": 0.8,
      "r": 0.28,
      "ref": "target",
@@ -124698,22 +126088,27 @@
      ],
      "alpha": [
       1,
-      0.329
+      0.403
      ],
      "white": 0.5,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "cylinder",
+     "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.427,
+     "t0": 0.022,
+     "t1": 0.192,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -124730,35 +126125,111 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "slash",
+     "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.96,
-     "t1": 1.0,
+     "t0": 0.467,
+     "t1": 0.563,
      "r": 0.45,
      "ref": "target",
      "grow": [
-      0.4,
-      1.5
+      0.3,
+      1.7
      ],
      "alpha": [
       1,
       0
      ],
      "white": 0.2,
-     "plane": "screen",
-     "pulse": true,
-     "lag": 0.08,
-     "count": 3,
      "path": "straight",
      "bend": 0.0,
+     "plane": "screen",
      "blend": "add",
      "min_screen": 0.015,
-     "closing": true
+     "count": 4,
+     "lag": 0.024,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.599,
+     "t1": 0.695,
+     "r": 0.45,
+     "ref": "target",
+     "grow": [
+      0.3,
+      1.7
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.024,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.731,
+     "t1": 0.827,
+     "r": 0.45,
+     "ref": "target",
+     "grow": [
+      0.3,
+      1.7
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.024,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      255,
+      120,
+      210
+     ]
     }
    ],
    "view": "both",
@@ -124767,11 +126238,11 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "lifted",
-   "like": "MOVE_EXTRASENSORY",
+   "like": "MOVE_PSYWAVE",
    "num": 473,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "142a61144ee1"
+   "signature": "2a4f0d9e8fe2"
   },
   "MOVE_QUASH": {
    "recipe": "cloud",
@@ -126028,10 +127499,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "own",
+   "body": "lunge",
    "fast": false,
    "hit": 30,
-   "length": 63,
+   "length": 65,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -126040,11 +127511,90 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "cylinder",
+     "shape": "sphere",
+     "from": "start",
+     "to": "end",
+     "t0": 0.3,
+     "t1": 0.462,
+     "r": 0.24,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "rgb": [
+      160,
+      125,
+      95
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "over",
+     "to": "end",
+     "t0": 0.3,
+     "t1": 0.462,
+     "count": 5,
+     "life": 0.5,
+     "speed": 0.51,
+     "spread": 20,
+     "size": [
+      0.21,
+      0.18
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "down",
+     "gravity": 2.6,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       184,
+       158,
+       135
+      ],
+      [
+       160,
+       125,
+       95
+      ],
+      [
+       56,
+       44,
+       33
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.476,
+     "t1": 0.462,
      "r": 0.075,
      "ref": "target",
      "grow": [
@@ -126062,16 +127612,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.025,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      160,
+      125,
+      95
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "cylinder",
+     "shape": "streak",
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.476,
+     "t1": 0.462,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -126089,17 +127642,19 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.025,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      160,
+      125,
+      95
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.446,
-     "t1": 0.596,
+     "t0": 0.432,
+     "t1": 0.582,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -126117,17 +127672,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      160,
+      125,
+      95
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.446,
-     "t1": 0.596,
+     "t0": 0.432,
+     "t1": 0.582,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -126145,17 +127702,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      160,
+      125,
+      95
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.446,
-     "t1": 0.596,
+     "t0": 0.432,
+     "t1": 0.582,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -126173,17 +127732,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      160,
+      125,
+      95
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.446,
-     "t1": 0.576,
+     "t0": 0.432,
+     "t1": 0.562,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -126200,17 +127761,19 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      160,
+      125,
+      95
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.451,
-     "t1": 0.516,
-     "count": 15,
+     "t0": 0.437,
+     "t1": 0.502,
+     "count": 12,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -126235,19 +127798,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       184,
+       158,
+       135
       ],
       [
-       200,
-       196,
-       176
+       160,
+       125,
+       95
       ],
       [
-       70,
-       69,
-       62
+       56,
+       44,
+       33
       ]
      ],
      "dense_kind": "sparks",
@@ -126260,12 +127823,12 @@
    "step": 3,
    "marks": "one",
    "answer": "medium",
-   "reaction": "shaken",
-   "like": "MOVE_TAKE_DOWN",
+   "reaction": "pushed",
+   "like": "MOVE_ROCK_SMASH",
    "num": 431,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "30acf4d7ee96"
+   "signature": "b8b8966ab19c"
   },
   "MOVE_ROCK_POLISH": {
    "recipe": "stat_up",
@@ -130935,13 +132498,13 @@
    "recipe": "burst",
    "type": "PSYCHIC",
    "size": "small",
-   "start": "user.mouth",
+   "start": "user.front",
    "end": "target.center",
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 26,
-   "length": 102,
+   "hit": 40,
+   "length": 143,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -130951,12 +132514,12 @@
     {
      "kind": "mesh",
      "shape": "glow",
-     "from": "end",
+     "from": "start",
      "to": "end",
-     "t0": 0.119,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
+     "t0": 0.069,
+     "t1": 0.28,
+     "r": 0.2,
+     "ref": "user",
      "grow": [
       1,
       1
@@ -130966,19 +132529,26 @@
       0
      ],
      "white": 0.2,
-     "pulse": true,
-     "path": "straight",
-     "bend": 0.0,
+     "path": "homing",
+     "bend": 0.3,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.015,
+     "count": 4,
+     "lag": 0.364,
+     "spread": 0.0,
+     "rgb": [
+      200,
+      90,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.119,
+     "t0": 0.15,
      "t1": 0.8,
      "r": 0.3,
      "ref": "target",
@@ -130993,19 +132563,24 @@
      "white": 0.2,
      "plane": "screen",
      "pulse": true,
-     "lag": 0.05,
+     "lag": 0.037,
      "count": 3,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      200,
+      90,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.119,
+     "t0": 0.15,
      "t1": 0.8,
      "r": 0.4,
      "ref": "target",
@@ -131023,16 +132598,21 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      200,
+      90,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.029,
-     "t1": 0.255,
+     "t0": 0.023,
+     "t1": 0.28,
      "count": 10,
-     "life": 0.188,
+     "life": 0.138,
      "speed": 0.3,
      "spread": 30,
      "size": [
@@ -131056,19 +132636,19 @@
      "area": 0.0,
      "ramp": [
       [
-       144,
-       96,
-       224
+       214,
+       131,
+       255
       ],
       [
-       255,
-       100,
-       170
+       200,
+       90,
+       255
       ],
       [
-       89,
-       35,
-       59
+       70,
+       31,
+       89
       ]
      ],
      "dense_kind": "sparks",
@@ -131082,11 +132662,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pressed",
-   "like": "MOVE_CONFUSION",
+   "like": "MOVE_HIDDEN_POWER",
    "num": 500,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "a8d19e7cde35"
+   "signature": "9f7c233f7932"
   },
   "MOVE_STRENGTH_SAP": {
    "recipe": "cloud",
@@ -132454,8 +134034,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 36,
-   "length": 80,
+   "hit": 26,
+   "length": 60,
    "dir": -1,
    "multi": false,
    "two_turn": false,
@@ -132463,38 +134043,61 @@
    "why": "changes the foe's stats",
    "parts": [
     {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
+     "kind": "emitter",
+     "from": "start",
      "to": "end",
-     "t0": 0.42,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
-     "grow": [
-      0.3,
-      1.7
+     "t0": 0.113,
+     "t1": 0.433,
+     "count": 5,
+     "life": 0.35,
+     "speed": 1.02,
+     "spread": 24,
+     "size": [
+      0.07,
+      0.04
      ],
      "alpha": [
       1,
-      0.319
+      0
      ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
+     "ref": "user",
+     "aim": "path",
+     "gravity": 1.6,
+     "picture": "drop",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": true,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       161,
+       199,
+       255
+      ],
+      [
+       130,
+       180,
+       255
+      ],
+      [
+       46,
+       63,
+       89
+      ]
+     ],
+     "dense_kind": "spray",
      "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.0278,
-     "spread": 0.0
+     "min_screen": 0.02
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.42,
+     "t0": 0.403,
      "t1": 0.8,
      "r": 0.14,
      "ref": "target",
@@ -132504,7 +134107,7 @@
      ],
      "alpha": [
       1,
-      0.3
+      0.313
      ],
      "white": 0.2,
      "plane": "screen",
@@ -132513,16 +134116,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.015,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      130,
+      180,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.45,
+     "t0": 0.05,
+     "t1": 0.433,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -132540,16 +134146,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.025,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      130,
+      180,
+      255
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.045,
-     "t1": 0.45,
-     "count": 12,
+     "t0": 0.05,
+     "t1": 0.433,
+     "count": 10,
      "life": 0.3,
      "speed": 0.255,
      "spread": 30,
@@ -132574,19 +134183,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
+       161,
+       199,
        255
       ],
       [
-       200,
-       196,
-       176
+       130,
+       180,
+       255
       ],
       [
-       70,
-       69,
-       62
+       46,
+       63,
+       89
       ]
      ],
      "dense_kind": "sparks",
@@ -132600,11 +134209,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "shaken",
-   "like": "MOVE_SCREECH",
+   "like": "MOVE_FAKE_TEARS",
    "num": 715,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "b592d91677fc"
+   "signature": "166442d3a75a"
   },
   "MOVE_THROAT_CHOP": {
    "recipe": "strike",
@@ -132613,10 +134222,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "punch",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
-   "hit": 28,
-   "length": 111,
+   "hit": 30,
+   "length": 146,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -132627,9 +134236,121 @@
      "kind": "mesh",
      "shape": "cylinder",
      "from": "start",
+     "to": "start",
+     "t0": 0.013,
+     "t1": 0.177,
+     "r": 0.825,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.015,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "sphere",
+     "from": "start",
      "to": "end",
-     "t0": 0.03,
-     "t1": 0.252,
+     "t0": 0.028,
+     "t1": 0.206,
+     "r": 0.24,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.0,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "dark",
+     "min_screen": 0.015,
+     "count": 3,
+     "lag": 0.39,
+     "spread": 0.0,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "over",
+     "to": "end",
+     "t0": 0.134,
+     "t1": 0.206,
+     "count": 5,
+     "life": 0.223,
+     "speed": 0.45,
+     "spread": 20,
+     "size": [
+      0.21,
+      0.18
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "down",
+     "gravity": 2.6,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       191,
+       94,
+       116
+      ],
+      [
+       170,
+       40,
+       70
+      ],
+      [
+       59,
+       14,
+       24
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "alpha",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "streak",
+     "from": "start",
+     "to": "end",
+     "t0": 0.022,
+     "t1": 0.206,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -132646,15 +134367,20 @@
      "bend": 0.0,
      "blend": "dark",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.364,
+     "t0": 0.175,
+     "t1": 0.325,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -132671,15 +134397,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.364,
+     "t0": 0.175,
+     "t1": 0.325,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -132696,15 +134427,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.364,
+     "t0": 0.175,
+     "t1": 0.325,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -132721,15 +134457,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "dark",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.222,
-     "t1": 0.345,
+     "t0": 0.175,
+     "t1": 0.305,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -132745,14 +134486,19 @@
      "bend": 0.0,
      "blend": "dark",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.227,
-     "t1": 0.292,
+     "t0": 0.18,
+     "t1": 0.245,
      "count": 12,
      "life": 0.2,
      "speed": 2.4,
@@ -132778,19 +134524,19 @@
      "area": 0.0,
      "ramp": [
       [
-       176,
-       32,
-       32
+       191,
+       94,
+       116
       ],
       [
-       112,
-       92,
-       84
+       170,
+       40,
+       70
       ],
       [
-       39,
-       32,
-       29
+       59,
+       14,
+       24
       ]
      ],
      "dense_kind": "sparks",
@@ -132802,8 +134548,8 @@
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.621,
-     "t1": 0.699,
+     "t0": 0.747,
+     "t1": 0.802,
      "r": 0.375,
      "ref": "target",
      "grow": [
@@ -132820,10 +134566,15 @@
      "plane": "screen",
      "blend": "dark",
      "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.097,
+     "count": 3,
+     "lag": 0.39,
      "spread": 0.0,
-     "closing": true
+     "closing": true,
+     "rgb": [
+      170,
+      40,
+      70
+     ]
     }
    ],
    "view": "both",
@@ -132832,11 +134583,11 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "pushed",
-   "like": "MOVE_CRUNCH",
+   "like": "MOVE_BRICK_BREAK",
    "num": 675,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "94bee4b35eb7"
+   "signature": "f7b0c8fd52e3"
   },
   "MOVE_THUNDER_FANG": {
    "recipe": "bite",
@@ -134053,8 +135804,8 @@
    "motion": "plain",
    "body": "spot",
    "fast": true,
-   "hit": 40,
-   "length": 66,
+   "hit": 22,
+   "length": 46,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -134062,86 +135813,41 @@
    "why": "a shot",
    "parts": [
     {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.606,
-     "count": 2,
-     "life": 0.6,
-     "speed": 0.35,
-     "spread": 30,
-     "size": [
-      0.06,
-      0.1
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       214,
-       72,
-       52
-      ],
-      [
-       75,
-       25,
-       18
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
      "kind": "mesh",
-     "shape": "ring",
+     "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
+     "t0": 0.448,
      "t1": 0.8,
-     "r": 0.25,
+     "r": 0.5,
      "ref": "target",
      "grow": [
-      0.2,
-      1.4
+      1,
+      1
      ],
      "alpha": [
       1,
-      0.097
+      0.302
      ],
      "white": 0.2,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.06,
+     "rgb": [
+      235,
+      245,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
-     "t1": 0.826,
+     "t0": 0.448,
+     "t1": 0.8,
      "r": 0.34,
      "ref": "target",
      "grow": [
@@ -134150,21 +135856,26 @@
      ],
      "alpha": [
       1,
-      0
+      0.275
      ],
      "white": 0.2,
      "plane": "screen",
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      235,
+      245,
+      255
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.576,
+     "t0": 0.448,
      "t1": 0.8,
      "r": 0.4,
      "ref": "target",
@@ -134174,7 +135885,7 @@
      ],
      "alpha": [
       1,
-      0
+      0.275
      ],
      "white": 0.2,
      "plane": "screen",
@@ -134182,7 +135893,62 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      235,
+      245,
+      255
+     ]
+    },
+    {
+     "kind": "emitter",
+     "from": "start",
+     "to": "end",
+     "t0": 0.05,
+     "t1": 0.478,
+     "count": 10,
+     "life": 0.3,
+     "speed": 0.21,
+     "spread": 30,
+     "size": [
+      0.08,
+      0.02
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": 0.0,
+     "picture": "spark",
+     "frames": 1,
+     "trail": true,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       240,
+       248,
+       255
+      ],
+      [
+       235,
+       245,
+       255
+      ],
+      [
+       82,
+       86,
+       89
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
     }
    ],
    "view": "both",
@@ -134191,11 +135957,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
-   "like": "MOVE_GUST",
+   "like": "MOVE_AIR_CUTTER",
    "num": 410,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "d64cf05788af"
+   "signature": "67d21bb66910"
   },
   "MOVE_VENOM_DRENCH": {
    "recipe": "cloud",
@@ -138677,10 +140443,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "wing",
-   "body": "lunge",
+   "body": "own",
    "fast": false,
    "hit": 24,
-   "length": 48,
+   "length": 75,
    "dir": 1,
    "multi": true,
    "two_turn": false,
@@ -138688,12 +140454,62 @@
    "why": "touches the target",
    "parts": [
     {
-     "kind": "mesh",
-     "shape": "ring",
+     "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.5,
+     "t0": 0.032,
+     "t1": 0.32,
+     "count": 3,
+     "life": 0.384,
+     "speed": 0.5,
+     "spread": 30,
+     "size": [
+      0.06,
+      0.1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "user",
+     "aim": "path",
+     "gravity": -0.3,
+     "picture": "ring",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       206,
+       184,
+       244
+      ],
+      [
+       190,
+       160,
+       240
+      ],
+      [
+       66,
+       56,
+       84
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "slash",
+     "from": "start",
+     "to": "end",
+     "t0": 0.032,
+     "t1": 0.32,
      "r": 0.45,
      "ref": "target",
      "grow": [
@@ -138711,66 +140527,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "lag": 0.05,
-     "spread": 0.0
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.05,
-     "t1": 0.5,
-     "count": 12,
-     "life": 0.3,
-     "speed": 0.3,
-     "spread": 30,
-     "size": [
-      0.08,
-      0.02
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "streak",
-     "frames": 1,
-     "trail": true,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       150,
-       170,
-       240
-      ],
-      [
-       52,
-       59,
-       84
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
+     "rgb": [
+      190,
+      160,
+      240
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
+     "t0": 0.29,
+     "t1": 0.44,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -138788,17 +140557,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      190,
+      160,
+      240
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.47,
-     "t1": 0.62,
+     "t0": 0.29,
+     "t1": 0.44,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -138816,17 +140587,19 @@
      "bend": 0.0,
      "blend": "add",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      190,
+      160,
+      240
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.47,
-     "t1": 0.6,
+     "t0": 0.29,
+     "t1": 0.42,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -138843,17 +140616,19 @@
      "blend": "add",
      "plane": "screen",
      "min_screen": 0.06,
-     "count": 2,
-     "lag": 0.05,
-     "spread": 0.0
+     "rgb": [
+      190,
+      160,
+      240
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.475,
-     "t1": 0.54,
-     "count": 10,
+     "t0": 0.295,
+     "t1": 0.36,
+     "count": 8,
      "life": 0.2,
      "speed": 2.4,
      "spread": 180,
@@ -138878,24 +140653,57 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       206,
+       184,
+       244
       ],
       [
-       150,
-       170,
+       190,
+       160,
        240
       ],
       [
-       52,
-       59,
+       66,
+       56,
        84
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "mesh",
+     "shape": "ring",
+     "from": "end",
+     "to": "end",
+     "t0": 0.653,
+     "t1": 0.76,
+     "r": 0.25,
+     "ref": "target",
+     "grow": [
+      0.2,
+      1.4
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.032,
+     "spread": 0.0,
+     "closing": true,
+     "rgb": [
+      190,
+      160,
+      240
+     ]
     }
    ],
    "view": "both",
@@ -138903,12 +140711,12 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
-   "reaction": "spun",
-   "like": "MOVE_PECK",
+   "reaction": "shaken",
+   "like": "MOVE_WING_ATTACK",
    "num": 814,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "060b7a0e47be"
+   "signature": "b6235590a768"
   },
   "MOVE_HEADLONG_RUSH": {
    "recipe": "punch",
@@ -139294,10 +141102,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "horn",
-   "body": "own",
+   "body": "lunge",
    "fast": false,
    "hit": 35,
-   "length": 75,
+   "length": 184,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -139306,11 +141114,73 @@
    "parts": [
     {
      "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.008,
+     "t1": 0.095,
+     "r": 0.54,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.06,
+     "count": 3,
+     "lag": 0.239,
+     "spread": 0.0,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "cone",
+     "from": "start",
+     "to": "end",
+     "t0": 0.025,
+     "t1": 0.19,
+     "r": 0.18,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
+    },
+    {
+     "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.467,
+     "t0": 0.02,
+     "t1": 0.19,
      "r": 0.09,
      "ref": "target",
      "grow": [
@@ -139327,15 +141197,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.05,
-     "t1": 0.467,
+     "t0": 0.02,
+     "t1": 0.19,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -139352,15 +141227,20 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.587,
+     "t0": 0.16,
+     "t1": 0.31,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -139377,15 +141257,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.587,
+     "t0": 0.16,
+     "t1": 0.31,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -139402,15 +141287,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.587,
+     "t0": 0.16,
+     "t1": 0.31,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -139427,15 +141317,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.437,
-     "t1": 0.567,
+     "t0": 0.16,
+     "t1": 0.29,
      "r": 0.6,
      "ref": "target",
      "grow": [
@@ -139451,14 +141346,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      200,
+      180,
+      150
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.442,
-     "t1": 0.507,
+     "t0": 0.165,
+     "t1": 0.23,
      "count": 18,
      "life": 0.2,
      "speed": 2.4,
@@ -139484,24 +141384,177 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
-      ],
-      [
-       200,
-       196,
+       214,
+       199,
        176
       ],
       [
+       200,
+       180,
+       150
+      ],
+      [
        70,
-       69,
-       62
+       63,
+       52
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.446,
+     "t1": 0.568,
+     "count": 10,
+     "life": 0.163,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       214,
+       199,
+       176
+      ],
+      [
+       200,
+       180,
+       150
+      ],
+      [
+       70,
+       63,
+       52
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.543,
+     "t1": 0.665,
+     "count": 10,
+     "life": 0.163,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       214,
+       199,
+       176
+      ],
+      [
+       200,
+       180,
+       150
+      ],
+      [
+       70,
+       63,
+       52
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.641,
+     "t1": 0.763,
+     "count": 10,
+     "life": 0.163,
+     "speed": 2.0,
+     "spread": 160,
+     "size": [
+      0.1,
+      0.03
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 2.0,
+     "picture": "shard",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       214,
+       199,
+       176
+      ],
+      [
+       200,
+       180,
+       150
+      ],
+      [
+       70,
+       63,
+       52
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -139510,11 +141563,11 @@
    "marks": "one_grass",
    "answer": "large",
    "reaction": "shaken",
-   "like": "MOVE_TAKE_DOWN",
+   "like": "MOVE_HORN_DRILL",
    "num": 887,
    "windup": 0.18,
    "aftermath": 0.27,
-   "signature": "9d7148b25edb"
+   "signature": "05de248c80fd"
   },
   "MOVE_MYSTICAL_FIRE": {
    "recipe": "stream",
@@ -140578,10 +142631,10 @@
    "start": "user.front",
    "end": "target.center",
    "motion": "plain",
-   "body": "own",
+   "body": "lunge",
    "fast": false,
    "hit": 30,
-   "length": 74,
+   "length": 63,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -140590,11 +142643,73 @@
    "parts": [
     {
      "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.02,
+     "t1": 0.274,
+     "r": 0.45,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "pulse": true,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.06,
+     "count": 3,
+     "lag": 0.0317,
+     "spread": 0.0,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
+    },
+    {
+     "kind": "mesh",
+     "shape": "cone",
+     "from": "start",
+     "to": "end",
+     "t0": 0.3,
+     "t1": 0.476,
+     "r": 0.15,
+     "ref": "user",
+     "grow": [
+      1,
+      1
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "white": 0.2,
+     "path": "straight",
+     "bend": 0.0,
+     "plane": "screen",
+     "blend": "add",
+     "min_screen": 0.015,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
+    },
+    {
+     "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.043,
-     "t1": 0.405,
+     "t0": 0.05,
+     "t1": 0.476,
      "r": 0.075,
      "ref": "target",
      "grow": [
@@ -140608,18 +142723,23 @@
      "white": 0.2,
      "plane": "screen",
      "count": 2,
-     "path": "arc",
-     "bend": 0.3,
+     "path": "straight",
+     "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "streak",
      "from": "start",
      "to": "end",
-     "t0": 0.043,
-     "t1": 0.405,
+     "t0": 0.05,
+     "t1": 0.476,
      "r": 0.05,
      "ref": "user",
      "grow": [
@@ -140632,19 +142752,24 @@
      ],
      "tail": 0.5,
      "white": 0.3,
-     "path": "arc",
-     "bend": 0.3,
+     "path": "straight",
+     "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.025
+     "min_screen": 0.025,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.375,
-     "t1": 0.507,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -140661,15 +142786,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.375,
-     "t1": 0.507,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -140686,15 +142816,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.375,
-     "t1": 0.507,
+     "t0": 0.446,
+     "t1": 0.596,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -140711,15 +142846,20 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.375,
-     "t1": 0.49,
+     "t0": 0.446,
+     "t1": 0.576,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -140735,14 +142875,19 @@
      "bend": 0.0,
      "blend": "add",
      "plane": "screen",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      220,
+      70,
+      50
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.38,
-     "t1": 0.445,
+     "t0": 0.451,
+     "t1": 0.516,
      "count": 12,
      "life": 0.2,
      "speed": 2.4,
@@ -140768,24 +142913,75 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       229,
+       116,
+       101
       ],
       [
-       200,
-       196,
-       176
-      ],
-      [
+       220,
        70,
-       69,
-       62
+       50
+      ],
+      [
+       77,
+       24,
+       18
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
+    },
+    {
+     "kind": "emitter",
+     "from": "end",
+     "to": "end",
+     "t0": 0.762,
+     "t1": 0.827,
+     "count": 12,
+     "life": 0.2,
+     "speed": 2.4,
+     "spread": 180,
+     "size": [
+      0.168,
+      0.028
+     ],
+     "alpha": [
+      1,
+      0
+     ],
+     "ref": "target",
+     "aim": "out",
+     "gravity": 0.0,
+     "picture": "streak",
+     "frames": 1,
+     "trail": false,
+     "white": 0.0,
+     "rises": false,
+     "dense": false,
+     "inward": false,
+     "area": 0.0,
+     "ramp": [
+      [
+       229,
+       116,
+       101
+      ],
+      [
+       220,
+       70,
+       50
+      ],
+      [
+       77,
+       24,
+       18
+      ]
+     ],
+     "dense_kind": "sparks",
+     "blend": "add",
+     "min_screen": 0.02,
+     "closing": true
     }
    ],
    "view": "both",
@@ -140794,11 +142990,11 @@
    "marks": "one",
    "answer": "medium",
    "reaction": "shaken",
-   "like": "MOVE_TAKE_DOWN",
+   "like": "MOVE_HORN_ATTACK",
    "num": 873,
    "windup": 0.1,
    "aftermath": 0.15,
-   "signature": "2ee4199aebd9"
+   "signature": "b5cce9535f4b"
   },
   "MOVE_RETALIATE": {
    "recipe": "strike",
@@ -141123,13 +143319,13 @@
    "recipe": "protect",
    "type": "NORMAL",
    "size": "small",
-   "start": "user.shoot",
+   "start": "user.center",
    "end": "user.center",
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 24,
-   "length": 60,
+   "hit": 30,
+   "length": 66,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -141139,12 +143335,12 @@
     {
      "kind": "mesh",
      "shape": "glow",
-     "from": "end",
+     "from": "start",
      "to": "end",
-     "t0": 0.3,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
+     "t0": 0.05,
+     "t1": 0.455,
+     "r": 0.16,
+     "ref": "user",
      "grow": [
       1,
       1
@@ -141154,22 +143350,26 @@
       0
      ],
      "white": 0.2,
-     "pulse": true,
-     "path": "straight",
-     "bend": 0.0,
+     "path": "arc",
+     "bend": 0.35,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06,
+     "min_screen": 0.015,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      170,
+      220,
+      140
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "glow",
+     "shape": "sphere",
      "from": "end",
      "to": "end",
-     "t0": 0.37,
+     "t0": 0.425,
      "t1": 0.8,
      "r": 0.14,
      "ref": "target",
@@ -141179,7 +143379,7 @@
      ],
      "alpha": [
       1,
-      0.333
+      0.296
      ],
      "white": 0.2,
      "plane": "screen",
@@ -141189,15 +143389,20 @@
      "blend": "add",
      "min_screen": 0.015,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      170,
+      220,
+      140
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "streak",
+     "shape": "cylinder",
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.4,
+     "t1": 0.455,
      "r": 0.05,
      "ref": "target",
      "grow": [
@@ -141216,14 +143421,19 @@
      "blend": "add",
      "min_screen": 0.025,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      170,
+      220,
+      140
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
      "t0": 0.05,
-     "t1": 0.4,
+     "t1": 0.455,
      "count": 12,
      "life": 0.3,
      "speed": 0.255,
@@ -141239,8 +143449,8 @@
      "ref": "user",
      "aim": "path",
      "gravity": 0.0,
-     "picture": "soft",
-     "frames": 1,
+     "picture": "puff",
+     "frames": 4,
      "trail": true,
      "white": 0.0,
      "rises": false,
@@ -141249,19 +143459,19 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       191,
+       229,
+       169
       ],
       [
-       200,
-       196,
-       176
+       170,
+       220,
+       140
       ],
       [
-       70,
-       69,
-       62
+       59,
+       77,
+       49
       ]
      ],
      "dense_kind": "sparks",
@@ -141275,11 +143485,11 @@
    "marks": "none",
    "answer": "small",
    "reaction": "pushed",
-   "like": "MOVE_SUBSTITUTE",
+   "like": "MOVE_BATON_PASS",
    "num": 880,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "50101ca4b51d"
+   "signature": "9602c6e2c2d9"
   },
   "MOVE_SLUDGE_WAVE": {
    "recipe": "wave",
@@ -141547,7 +143757,7 @@
    "body": "own",
    "fast": false,
    "hit": 24,
-   "length": 106,
+   "length": 55,
    "dir": 1,
    "multi": false,
    "two_turn": false,
@@ -141558,60 +143768,10 @@
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.022,
-     "t1": 0.227,
-     "count": 5,
-     "life": 0.303,
-     "speed": 0.4,
-     "spread": 30,
-     "size": [
-      0.075,
-      0.125
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "user",
-     "aim": "path",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       184,
-       190,
-       214
-      ],
-      [
-       64,
-       66,
-       75
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02
-    },
-    {
-     "kind": "emitter",
-     "from": "start",
-     "to": "end",
-     "t0": 0.022,
-     "t1": 0.227,
+     "t0": 0.044,
+     "t1": 0.436,
      "count": 12,
-     "life": 0.152,
+     "life": 0.3,
      "speed": 0.24,
      "spread": 30,
      "size": [
@@ -141635,18 +143795,18 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       206,
+       214,
+       225
       ],
       [
-       184,
        190,
-       214
+       200,
+       215
       ],
       [
-       64,
        66,
+       70,
        75
       ]
      ],
@@ -141656,11 +143816,43 @@
     },
     {
      "kind": "mesh",
+     "shape": "glow",
+     "from": "start",
+     "to": "start",
+     "t0": 0.0,
+     "t1": 0.218,
+     "r": 0.25,
+     "ref": "user",
+     "grow": [
+      0.6,
+      1.3
+     ],
+     "alpha": [
+      0.9,
+      0
+     ],
+     "white": 0.3,
+     "path": "straight",
+     "bend": 0.0,
+     "blend": "add",
+     "plane": "screen",
+     "min_screen": 0.015,
+     "count": 2,
+     "lag": 0.05,
+     "spread": 0.0,
+     "rgb": [
+      190,
+      200,
+      215
+     ]
+    },
+    {
+     "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.196,
-     "t1": 0.334,
+     "t0": 0.406,
+     "t1": 0.541,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -141680,15 +143872,20 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      190,
+      200,
+      215
+     ]
     },
     {
      "kind": "mesh",
      "shape": "slash",
      "from": "end",
      "to": "end",
-     "t0": 0.196,
-     "t1": 0.334,
+     "t0": 0.406,
+     "t1": 0.541,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -141708,15 +143905,20 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      190,
+      200,
+      215
+     ]
     },
     {
      "kind": "mesh",
      "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.196,
-     "t1": 0.316,
+     "t0": 0.406,
+     "t1": 0.524,
      "r": 0.42,
      "ref": "target",
      "grow": [
@@ -141735,14 +143937,19 @@
      "min_screen": 0.06,
      "count": 2,
      "lag": 0.05,
-     "spread": 0.0
+     "spread": 0.0,
+     "rgb": [
+      190,
+      200,
+      215
+     ]
     },
     {
      "kind": "emitter",
      "from": "end",
      "to": "end",
-     "t0": 0.201,
-     "t1": 0.267,
+     "t0": 0.411,
+     "t1": 0.476,
      "count": 15,
      "life": 0.2,
      "speed": 2.4,
@@ -141768,103 +143975,24 @@
      "area": 0.0,
      "ramp": [
       [
-       255,
-       255,
-       255
+       206,
+       214,
+       225
       ],
       [
-       184,
        190,
-       214
+       200,
+       215
       ],
       [
-       64,
        66,
+       70,
        75
       ]
      ],
      "dense_kind": "sparks",
      "blend": "add",
      "min_screen": 0.02
-    },
-    {
-     "kind": "mesh",
-     "shape": "ring",
-     "from": "end",
-     "to": "end",
-     "t0": 0.726,
-     "t1": 0.81,
-     "r": 0.3125,
-     "ref": "target",
-     "grow": [
-      0.2,
-      1.4
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "white": 0.2,
-     "path": "straight",
-     "bend": 0.0,
-     "plane": "screen",
-     "blend": "add",
-     "min_screen": 0.015,
-     "count": 2,
-     "lag": 0.025,
-     "spread": 0.0,
-     "closing": true
-    },
-    {
-     "kind": "emitter",
-     "from": "end",
-     "to": "end",
-     "t0": 0.651,
-     "t1": 0.856,
-     "count": 5,
-     "life": 0.303,
-     "speed": 0.4,
-     "spread": 30,
-     "size": [
-      0.075,
-      0.125
-     ],
-     "alpha": [
-      1,
-      0
-     ],
-     "ref": "target",
-     "aim": "out",
-     "gravity": -0.3,
-     "picture": "ring",
-     "frames": 1,
-     "trail": false,
-     "white": 0.0,
-     "rises": false,
-     "dense": false,
-     "inward": false,
-     "area": 0.0,
-     "ramp": [
-      [
-       255,
-       255,
-       255
-      ],
-      [
-       184,
-       190,
-       214
-      ],
-      [
-       64,
-       66,
-       75
-      ]
-     ],
-     "dense_kind": "sparks",
-     "blend": "add",
-     "min_screen": 0.02,
-     "closing": true
     }
    ],
    "view": "both",
@@ -141872,12 +144000,12 @@
    "step": 2,
    "marks": "dust",
    "answer": "small",
-   "reaction": "shaken",
-   "like": "MOVE_STEEL_WING",
+   "reaction": "pressed",
+   "like": "MOVE_METAL_CLAW",
    "num": 684,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "6bbea225c687"
+   "signature": "97443044404a"
   },
   "MOVE_SNOWSCAPE": {
    "recipe": "weather",
@@ -142330,13 +144458,13 @@
    "recipe": "burst",
    "type": "PSYCHIC",
    "size": "small",
-   "start": "user.mouth",
+   "start": "user.front",
    "end": "target.center",
    "motion": "plain",
    "body": "spot",
    "fast": false,
-   "hit": 26,
-   "length": 96,
+   "hit": 40,
+   "length": 66,
    "dir": 1,
    "multi": true,
    "two_turn": false,
@@ -142345,13 +144473,13 @@
    "parts": [
     {
      "kind": "mesh",
-     "shape": "sphere",
-     "from": "end",
+     "shape": "streak",
+     "from": "start",
      "to": "end",
-     "t0": 0.139,
-     "t1": 0.8,
-     "r": 0.3,
-     "ref": "target",
+     "t0": 0.102,
+     "t1": 0.606,
+     "r": 0.09,
+     "ref": "user",
      "grow": [
       1,
       1
@@ -142361,20 +144489,28 @@
       0
      ],
      "white": 0.2,
-     "pulse": true,
+     "tail": 0.6,
      "path": "straight",
      "bend": 0.0,
      "plane": "screen",
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.025,
+     "count": 4,
+     "lag": 0.0152,
+     "spread": 0.0,
+     "rgb": [
+      255,
+      160,
+      90
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "slash",
+     "shape": "ring",
      "from": "end",
      "to": "end",
-     "t0": 0.139,
-     "t1": 0.8,
+     "t0": 0.508,
+     "t1": 1.0,
      "r": 0.3,
      "ref": "target",
      "grow": [
@@ -142388,20 +144524,25 @@
      "white": 0.2,
      "plane": "screen",
      "pulse": true,
-     "lag": 0.05,
+     "lag": 0.08,
      "count": 3,
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.015
+     "min_screen": 0.015,
+     "rgb": [
+      255,
+      160,
+      90
+     ]
     },
     {
      "kind": "mesh",
-     "shape": "sphere",
+     "shape": "glow",
      "from": "end",
      "to": "end",
-     "t0": 0.139,
-     "t1": 0.8,
+     "t0": 0.508,
+     "t1": 1.0,
      "r": 0.4,
      "ref": "target",
      "grow": [
@@ -142418,16 +144559,21 @@
      "path": "straight",
      "bend": 0.0,
      "blend": "add",
-     "min_screen": 0.06
+     "min_screen": 0.06,
+     "rgb": [
+      255,
+      160,
+      90
+     ]
     },
     {
      "kind": "emitter",
      "from": "start",
      "to": "end",
-     "t0": 0.031,
-     "t1": 0.271,
+     "t0": 0.05,
+     "t1": 0.606,
      "count": 10,
-     "life": 0.188,
+     "life": 0.3,
      "speed": 0.3,
      "spread": 30,
      "size": [
@@ -142451,19 +144597,19 @@
      "area": 0.0,
      "ramp": [
       [
-       144,
-       96,
-       224
+       255,
+       184,
+       131
       ],
       [
        255,
-       100,
-       170
+       160,
+       90
       ],
       [
        89,
-       35,
-       59
+       56,
+       31
       ]
      ],
      "dense_kind": "sparks",
@@ -142476,12 +144622,12 @@
    "step": 1,
    "marks": "none",
    "answer": "small",
-   "reaction": "pressed",
-   "like": "MOVE_CONFUSION",
+   "reaction": "lifted",
+   "like": "MOVE_SIGNAL_BEAM",
    "num": 888,
    "windup": 0.0,
    "aftermath": 0.0,
-   "signature": "f60da32d77aa"
+   "signature": "143a77d64772"
   },
   "MOVE_WAVE_CRASH": {
    "recipe": "strike",
