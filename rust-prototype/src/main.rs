@@ -2478,7 +2478,7 @@ fn advance(
     // The quest log (slice 5b): what each tick looked like from outside, fed to the recording hook once the frame's ticks have run.
     let mut seen: Vec<firered_native_prototype::quest_log_hook::Observed> = Vec::new();
     run_ticks(&mut s, |s| {
-        started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
+        started = field_screen::tick_step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
     }, |s| seen.push(quest_observed(s)));
     {
