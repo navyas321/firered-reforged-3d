@@ -2330,6 +2330,24 @@ def bare_quarters(tiles, ponds, foam):
 FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
 
 
+SAME_SHORE_REACH = 4.0      # sea-foam-gap: foam of the same shore this near the middle of a sea edge that had none within FOAM_HAD still gives it a strip
+SAME_SHORE_OUT = 0.75       # and no further out than this on the edge's water side (further out it is another line's)
+
+
+def same_shore_foam(tiles, cell, d, foam):
+    """sea-foam-gap: the foam a sea edge of `cell` toward `d` takes a strip from when none lies within FOAM_HAD of it: the nearest, within SAME_SHORE_REACH, that is
+    of the same shore: it stands on the map, its own nearest FireRed shore edge faces the way this one does, and it is no more than SAME_SHORE_OUT out on the water
+    side of this one. None where the nearest foam there is is another bank's, round a corner, past the map edge or out on the sea."""
+    w, h = len(tiles[0]), len(tiles)
+    mx, mz = cell[0] + d[0] * 0.5, cell[1] + d[1] * 0.5
+    near = min((t for t in foam if math.hypot(t[0] - mx, t[1] - mz) <= SAME_SHORE_REACH), key=lambda t: math.hypot(t[0] - mx, t[1] - mz), default=None)
+    if near is None or not (-0.5 <= near[0] < w - 0.5 and -0.5 <= near[1] < h - 0.5) or (near[0] - mx) * d[0] + (near[1] - mz) * d[1] < -SAME_SHORE_OUT:
+        return None
+    water = {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W'}
+    _, facing = min(pond_edges(tiles, water), key=lambda e: math.hypot(e[0][0] + e[1][0] * 0.5 - near[0], e[0][1] + e[1][1] * 0.5 - near[1]))
+    return near if facing == d else None
+
+
 def shore_strips(tiles, before, after, ponds=(), donor=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
@@ -2377,7 +2395,10 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
                     continue
                 had = [t for t in before if math.hypot(t[0] - mx, t[1] - mz) <= FOAM_HAD]
                 if not had:
-                    continue
+                    same = same_shore_foam(tiles, (x, z), (dx, dz), before)
+                    if same is None:
+                        continue
+                    had = [same]
                 # the shore half of the edge, on the water side: a foam triangle whose box reaches into it serves the edge
                 rx0, rx1 = sorted((mx, mx - dx * 0.5)) if dx else (mx - 0.5, mx + 0.5)
                 rz0, rz1 = sorted((mz, mz - dz * 0.5)) if dz else (mz - 0.5, mz + 0.5)
