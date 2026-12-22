@@ -191,6 +191,42 @@ def test_a_cave_fill_takes_no_crystal_that_stands_on_its_point():
     assert area_rules.is_column(drum) and not area_rules.is_column(up)
 
 
+def test_cliff_cells_are_the_thick_rock_fills_never_a_lone_boulder_or_a_row():
+    """cliffs-as-boulders (BUG-74d4b493): Route 22's cliffs stood as rows of single boulders with gaps."""
+    rock = lambda x, z, **kw: dict(cell=[x, z], kind='rock', source=dict(model='m'), **kw)
+    fills = [rock(x, z) for x in range(3) for z in range(2)] + [rock(6, 0), rock(8, 3), rock(9, 3), rock(10, 3)]
+    fills += [rock(4, 4, low=True), dict(cell=[12, 0], kind='rock', source=None), dict(cell=[12, 1], kind='tree', source=dict(model='m'))]
+    assert area_rules.cliff_cells(fills) == {(x, z) for x in range(3) for z in range(2)}
+
+
+def test_the_cliff_scene_stands_one_face_on_the_cliff_cells(tmp_path, monkeypatch):
+    import import_letsgo_field as field
+    import cliff_mesh
+    import stand_in
+    wall = lambda z, h: [((0.0, 0.0, z), (1.0, 0.0, z), (1.0, h, z)), ((0.0, 0.0, z), (1.0, h, z), (0.0, h, z))]
+    flat = [((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))]
+    uv = ((0.0, 0.0),) * 3
+    faces = [('ground01', t, uv) for t in flat] + [('cliff01_com', t, uv) for t in wall(0.0, 2.0)]
+    written = {}
+
+    def write(dst, faces_out, pictures, rates, meshes, mesh_pictures, foot=None):
+        written.update(faces_out)
+        open(dst, 'wb').write(b'walls')
+    monkeypatch.setattr(field.gf2glb, 'convert', lambda tmp, texdir, dst, **kw: open(dst, 'wb').write(b'model'))
+    monkeypatch.setattr(stand_in, 'glb_faces', lambda path, detail=False: faces)
+    monkeypatch.setattr(stand_in, 'material_picture', lambda glb, mat, dst: dst)
+    monkeypatch.setattr(stand_in, 'picture_rate', lambda f, mat: 1.0)
+    monkeypatch.setattr(stand_in, 'write_faces', write)
+    monkeypatch.setattr(cliff_mesh, 'band_templates', lambda f: {})
+    fm = made_map(['XXXX', 'XXXX', '....'])
+    md = dict(area='area01', row=dict(model='road'), rec=dict(tmp='t', texdir='x'))
+    got = field.cliff_wall_scene(str(tmp_path), 'made', fm, lambda x, z: 0.0, {(0, 0), (1, 0), (0, 1), (1, 1)}, md, str(tmp_path), None, lambda *a: None)
+    assert got['path'] == 'letsgo/made_cliffs.glb' and written['wall']
+    assert all(-0.6 <= v[0] <= 1.6 and -0.6 <= v[2] <= 1.6 for q in written['wall'] for v in q), 'on the cliff cells alone'
+    monkeypatch.setattr(stand_in, 'glb_faces', lambda path, detail=False: faces[:1])
+    assert field.cliff_wall_scene(str(tmp_path), 'made', fm, lambda x, z: 0.0, {(0, 0)}, md, str(tmp_path), None, lambda *a: None) is None, 'a model with no cliff keeps its stones'
+
+
 def test_fill_kind_reads_firered_tiles():
     fm = made_map(['XX'], tree_metatiles=[5], props=[dict(kind='house', at=[1, 0], size=[1, 1])])
     fm['cells'] = [5, 9]

@@ -4449,6 +4449,18 @@ def late_stones(cave, late, rocks_by_model, own):
     return bare_stones(cave, late)
 
 
+def cliff_cells(fills):
+    """cliffs-as-boulders: the cells of `fills` where a model's own stone stands rock on rock in a full 2 x 2 square: a cliff, which is one face. A lone boulder
+    and a single row stay stones."""
+    cells = {tuple(f['cell']) for f in fills if f.get('kind') == 'rock' and f.get('source') and not f.get('low')}
+    out = set()
+    for x, z in cells:
+        square = {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
+        if square <= cells:
+            out |= square
+    return out
+
+
 def point_down(p):
     """A crystal that stands on its point: its lowest tenth is under 0.4 as wide as its upper half. A cave model's hanging crystals are such (Cerulean: rows of
     them stood on the floor)."""

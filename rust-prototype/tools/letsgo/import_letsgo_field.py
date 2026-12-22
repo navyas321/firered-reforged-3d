@@ -6869,6 +6869,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if made_walls:
         entries_out[floor_at] = cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work, made_walls)
         log(mid, 'bare wall cells that take a made wall in place of a fill (BUG-0b7aa320):', len(made_walls))
+    # cliffs-as-boulders: outdoors, rock on rock is a cliff: one face of the model's own cliff pieces, never a boulder a cell
+    cliff_face = None
+    cliffs = area_rules.cliff_cells(heights['fill']) if not cave and not fm.get('indoor') else set()
+    if cliffs:
+        cliff_face = cliff_wall_scene(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z), cliffs, md_list[0], models.work, maps, log)
+        if cliff_face:
+            made_walls |= cliffs
+            log(mid, 'cliff cells that take one cliff face in place of single stones:', len(cliffs))
     if way_outs:
         floor_y = lambda x, z: max(floor_plan['top'][(x, z)]) if floor_plan and (x, z) in floor_plan['top'] else terrain.sample(res, grid, x, z)
         lit = cave_way_scene(out, mid, md_list[0]['rec'], models.aparts(md_list[0]['rec']), way_outs, floor_y, models.work, log)
@@ -6912,6 +6920,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     elif os.path.exists(fills_path):
         os.remove(fills_path)
+    if cliff_face:
+        entries_out.append(cliff_face)
     clock.mark('fill_meshes')
     # find-building-doors-black-holes: the doors' panels, one more scene of the map.
     panel_scene, report['door_panels'] = map_door_panels(mid, meet_jobs + shared_panel_jobs, models, out, log, fm)
@@ -7851,6 +7861,29 @@ def sevii_cave_ground(fm):
     """D-1352: a made cave's ground, the plan's (cave_plan.py): one height a level from FireRed's cells, a flight's climb, a ledge's step; a sample nobody walks
     takes the nearest walked one's, for the walls and pond beds. Returns (res, grid)."""
     return cave_plan.RES, cave_plan.filled(cave_plan.grid_of(fm, cave_plan.plan(fm, up=cave_plan.up_ladders(fm))))
+
+
+def cliff_wall_scene(out, mid, fm, ground, cells, md, work, maps, log):
+    """cliffs-as-boulders (BUG-74d4b493): one closed cliff face on `cells`, from the cliff pieces of the map's own model (`md`), in place of a boulder a cell.
+    Returns the manifest entry, or None where the model draws no cliff."""
+    area, name = md['area'], md['row']['model']
+    own = os.path.join(work, 'cliffs_%s_%s.glb' % (area, name))
+    if not os.path.exists(own):
+        gf2glb.convert(md['rec']['tmp'], md['rec']['texdir'], own, root=(0.0, 0.0, SCALE))
+    faces = stand_in.glb_faces(own)
+    try:
+        looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces], cliffs=True)
+    except stand_in.SeviiError as e:
+        log(f'{mid}: the cliff keeps its stones: {e}')
+        return None
+    looks.update(stand_in.terrace_looks([(m_, t) for m_, t, _ in faces], looks))
+    made_, meshes_ = sevii_wall_faces(mid, fm, ground, looks, lambda x, z: (x, z) in cells, own, log, maps, floors=False)
+    faces_out, pictures, rates = {}, {}, {}
+    mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, own, faces, work, 'cliffs_%s_%s' % (area, name), faces_out, pictures, rates)
+    dst = os.path.join(out, '%s_cliffs.glb' % mid)
+    stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures, foot=stand_in.foot_of(ground))
+    return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (cliffs-as-boulders) from bin/archive/field/%s/%s.gfpak' % (area, name),
+                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
 def thing_piece(rec, thing, yaw, dst):
