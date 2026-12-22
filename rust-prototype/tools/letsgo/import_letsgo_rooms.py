@@ -5811,7 +5811,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
+            how = piece_how(rooms_data, name, kind, made_by_how, scoped(table["kinds"][kind], name))
             maker = MAKERS[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
@@ -6376,6 +6376,12 @@ def made_how(rooms_data, name, kind):
         if r["map"] == name and r["kind"] == kind:
             return r["how"]
     return None
+
+
+def piece_how(rooms_data, name, kind, made_by_how, info):
+    """The maker of a made piece: the rooms table's row for this room, else a flat wall thing's own maker (`FLAT_WALL`: the maker its name gives is a box, which
+    stood for a gym's crest and a lift's lamp rail), else the one its name gives (`made_by_how`), else the kind table's."""
+    return made_how(rooms_data, name, kind) or (info.get("made") if info.get("made") in FLAT_WALL else None) or made_by_how.get(kind) or info["made"]
 
 
 def row_in(c, name):
