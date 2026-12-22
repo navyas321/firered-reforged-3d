@@ -38,7 +38,7 @@ SEEN = [
     ("secondary/fuchsia_gym", "29f", "gym crest"),
     ("secondary/cerulean_gym", "294", "gym crest"),
     ("secondary/saffron_gym", "2a5", "gym crest"),
-    ("secondary/island_harbor", "28d 2a5", "rail"),
+    ("secondary/island_harbor", "28d 2a5", "quay rail"),      # (the harbours' own rooms, D-1389)
     ("secondary/condominiums", "33c 33d 33e", "rail"),
     ("secondary/fan_club_daycare", "302 304 2ff 2f6 2f2 2fc 2f5", "rail"),
     ("secondary/department_store", "339 341 349 34a 352 35a 350 35d 358 351", "rail"),
