@@ -1436,3 +1436,18 @@ def test_a_cave_gate_in_a_mountain_keeps_no_made_mass_between_its_posts(tmp_path
     assert field.walls_without_no_cube(str(tmp_path), 'made_up', [[2, 2], [1, 1], [4, 3]], hj) == [[4, 3]]
     src = open(field.__file__, encoding='utf-8').read()
     assert src.index('gate_opening.cover_gate_cells(heights') < src.index('cliff_face = mountain_step(') and 'card_bare=' not in src
+
+
+def test_every_tree_cell_of_fire_reds_takes_a_tree_and_not_the_nearer_hedge():
+    """Batch 6 beside FireRed, L7: Route 16's row of trees north of its fence stood as clipped hedge lines."""
+    def tree(key, high, at):
+        x, z = at
+        tris = [('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x + 0.8, 0.0, z - 0.8), (x, high, z + 0.8))),
+                ('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x, high, z + 0.8), (x - 0.8, high, z)))]
+        p = dict(kind='tree', key=(0, key), path='', tris=tris, bbox=(x - 0.8, x + 0.8, z - 0.8, z + 0.8), centre=(x, z), low=0.0)
+        return dict(kind='tree', parts=[p], centre=(x, z), bbox=p['bbox'])
+    fm = made_map(['XX'], tree_metatiles=[20])
+    fm['cells'] = [20, 20]
+    hedge, big = tree(1, 0.4, (0.5, 0.0)), tree(2, 2.8, (9.0, 9.0))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('road016_2_00', [hedge, big])], [], ground=lambda x, z: 0.0)
+    assert [f['source']['first'] for f in out] == [2, 2], out

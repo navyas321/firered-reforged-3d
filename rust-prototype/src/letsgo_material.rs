@@ -1260,7 +1260,7 @@ pub(super) fn fade_made_rock(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
     for (entity, material, name, mesh) in &meshes {
-        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) {
+        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) && !firered_native_prototype::cutaway::made_dark(&name.0) {
             continue;
         }
         // (a file made before the row carries no ground: its rock is thinned as before)
@@ -1803,7 +1803,8 @@ pub(super) fn fade(
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
     let most = fade_most(s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
-    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
+    // BUG-da09eb6a: and the building he stands under is cleared the same way.
+    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye) || super::presentation::stands_under(&scenery, &s.game.map, head);
     // The people and items near RED (on foot, a battle's line is its own): the point looked at is a person's head, a ball's top.
     let heads: Vec<[f32; 3]> = field.as_ref().filter(|_| !clearing && *strength > 0.).map_or_else(Vec::new, |field| {
         field.actors.actors.iter().filter_map(|actor| {

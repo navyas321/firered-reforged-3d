@@ -1,0 +1,7 @@
+{
+ "id": "the-sand-of-the-exit-paths-is-bare",
+ "areas": ["safari_zone_north", "safari_zone_west", "safari_zone_center", "pattern_bush", "berry_forest"],
+ "changes": "Rocks stood on the sand of the exit paths",
+ "gains": "plain sand",
+ "at": "1.4.0"
+}
