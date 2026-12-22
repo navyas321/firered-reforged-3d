@@ -210,7 +210,14 @@ def pictures(files, work):
 
     def take(mat, kind):
         return stand_in.material_picture(found[mat], mat, os.path.join(work, '%s.%s.png' % (kind, os.path.basename(found[mat]))))
-    floor = next((m for m in order if take(m, 'floor')), None)
+
+    def flat(mat):      # a face that looks up takes no strip (stand_in.write_faces stops the map on one)
+        got = take(mat, 'floor')
+        if not got:
+            return False
+        wide, high = stand_in.picture_size(got)
+        return wide < 3 * high
+    floor = next((m for m in order if flat(m)), None)
     if floor is None:
         return None, None
     edge = next((m for m in order if any(t in m for t in TRIMS) and take(m, 'edge')), floor)
@@ -265,7 +272,7 @@ def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
                     rates.update(deck_rates)
         if material:
             picture = stand_in.material_picture(donor, material.split('|')[0], os.path.join(work, 'neck.png'))
-            if picture:
+            if picture and stand_in.picture_size(picture)[0] < 3 * stand_in.picture_size(picture)[1]:
                 faces['floor_neck'] = [[(x + dx, at(x, z), z + dz) for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))] for x, z in bare]
                 png['floor_neck'], rates['floor_neck'] = picture, 0.25
                 log('%s: decks: %d walked land crossing(s) had no ground of their own: laid in %s' % (mid, len(bare), material))

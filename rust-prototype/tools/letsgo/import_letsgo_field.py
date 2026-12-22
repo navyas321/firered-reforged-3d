@@ -4898,8 +4898,9 @@ def released_shared_rock(out, fms, log=print):
         return
     mine, theirs = (json.load(open(p, encoding='utf-8')) for p in paths)
     if level_shared_rock(fms['route1'], mine['grid'], mine['res'], fms, {'pallet': theirs}, log=log):
-        with open(paths[0], 'w', encoding='utf-8') as f:
+        with open(paths[0] + '.part', 'w', encoding='utf-8') as f:
             json.dump(mine, f)
+        os.replace(paths[0] + '.part', paths[0])
 
 
 def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
