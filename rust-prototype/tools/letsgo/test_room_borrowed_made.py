@@ -222,6 +222,21 @@ def test_a_flight_has_smooth_sides_not_a_saw_tooth(tmp_path):
         assert tone["treads"] > tone["sides"] + 0.3, tone
 
 
+def test_the_ss_anne_kitchens_counter_is_a_closed_cabinet_not_a_loose_top(tmp_path):
+    """BUG-76f6efa9: the galley's hand row took `bm_kitchen01#lumps0`, one lump of a house's kitchen unit: its top and one side, with no cabinet under
+    them, so the stove tops hung loose over the floor. No model of the galley has a counter one cell wide that is whole: it is made by rule."""
+    with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    assert rooms.made_how(data, "SSAnne_Kitchen", "counter") == "counter"
+    assert not [c for c in data["corrections"] if c["map"] == "SSAnne_Kitchen" and "lumps0" in c.get("piece", "")], "no hand row puts the shell back"
+    out = str(tmp_path / "counter.glb")
+    rooms.MAKERS["counter"](out, 1.0, 1.0)
+    j, blob = rooms.scene_pieces._read_glb(out)
+    body = [v for m in j["meshes"] if m["name"].endswith("_body") for v in rooms.scene_pieces._values(j, blob, m["primitives"][0]["attributes"]["POSITION"])[0]]
+    lo, hi = [min(v[k] for v in body) for k in range(3)], [max(v[k] for v in body) for k in range(3)]
+    assert lo[1] == 0.0 and hi[1] > 0.6 and hi[0] - lo[0] > 0.9 and hi[2] - lo[2] > 0.7, (lo, hi)
+
+
 def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_makes_it():
     t = table()
     plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
