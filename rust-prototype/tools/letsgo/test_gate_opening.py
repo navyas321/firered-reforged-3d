@@ -132,7 +132,7 @@ def test_lay_floor_marks_the_floorless_samples_as_holes_at_the_door_cells_level_
     mark = [[False] * (20 * res) for _ in range(30 * res)]
     has = lambda x, z: x < 8.0
     laid = go.lay_floor(mark, grid, op, 5.0, res, has)
-    assert laid and laid == set(go.floorless(op, res, has))
+    assert laid and laid == set(go.floorless(dict(op, lat=op['foot']), res, has))
     assert all(mark[j][i] and grid[j][i] == 5.0 for i, j in laid)
     keep = set(go.samples_of(op, res)) - laid
     assert keep and all(not mark[j][i] and grid[j][i] == 5.2 for i, j in keep)      # a sample with a floor is left alone
@@ -224,3 +224,19 @@ def test_blocked_cells_under_a_gates_posts_take_no_filler(tmp_path):
     left = imp.walls_without_no_cube(str(tmp_path), 'a', walls, heights)
     assert left == [(0, 0)]
     assert json.load(open(tmp_path / wall_faces.walls_name('a'))) == {'cells': [[0, 0]]}
+
+
+def test_the_floor_is_laid_out_to_the_gates_outer_faces_in_a_straight_edge():
+    """ledge-stepped-edges: a hole with no model ground beside a gate's posts ended in a stair. A made-up gate (posts to 2.0 out) over no ground at all."""
+    res = 4
+    op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
+    assert op['foot'] == (6.0, 10.0)
+    mark = [[False] * (16 * res) for _ in range(24 * res)]
+    grid = [[0.0] * (16 * res) for _ in range(24 * res)]
+    laid = go.lay_floor(mark, grid, op, BASE, res, lambda x, z: False)
+    rows = {}
+    for i, j in laid:
+        rows.setdefault(j, set()).add(i)
+    assert len({frozenset(r) for r in rows.values()}) == 1, 'every row of the laid floor has the same two ends'
+    cols = next(iter(rows.values()))
+    assert (min(cols) + 0.5) / res - 0.5 < 6.25 and (max(cols) + 0.5) / res - 0.5 > 9.75, sorted(cols)
