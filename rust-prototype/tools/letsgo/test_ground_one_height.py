@@ -13,6 +13,7 @@ What each piece should break on step 1's code (the chain split into functions, n
   seam to a higher neighbour: 5 (the blend lifts the walk off the model's lawn).
   house with an apron: none or 5 (the apron's paving is laid back where it can be; what is past the lay's reach is the game's)."""
 import os
+import re
 import struct
 import sys
 
@@ -277,6 +278,26 @@ def test_of_two_layers_the_one_at_the_walk_is_laid_and_the_one_over_it_goes():
 def half_a_cell_high():
     """The lone-drop rule's place (Route 4 (8,8)): half of one walked cell stands 0.5 over its neighbours."""
     return run(firered(['.....'] * 3), [flat(-0.5, 1.5, 0.0, 3), flat(1.5, 2.0, 0.5, 3), flat(2.0, 4.5, 0.0, 3)])
+
+
+def test_a_hole_at_the_foot_of_a_bank_has_no_ring_square_over_a_step():
+    """D-1338: beside a hole at the foot of a bank the chain leaves ring squares that climb the bank; the game must not draw them (BUG-65bd525c's torn slab).
+    That is a limit on what the game draws (world_fill.rs `flat_ring`, its own Rust test), not a second maker of the height. Held here: the chain makes
+    the case, the game calls the limit, and the limit is the chain's own no-stretching step."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src')
+    fill_rs = open(os.path.join(src, 'world_fill.rs'), encoding='utf-8').read()
+    assert 'world_fill::flat_ring(&mut fill' in open(os.path.join(src, 'presentation.rs'), encoding='utf-8').read(), 'the game limits its ring'
+    step = float(re.search(r'pub const RING_STEP: f32 = ([0-9.]+);', fill_rs).group(1))
+    assert step == ilf.hole_lay.RING_STEP == 0.75
+    res = 4
+    grid = [[0.0 if i < 2 * res else 3.0 for i in range(4 * res)] for _ in range(res)]      # a bank 3 tiles high: two walked cells at its foot, blocked on top
+    md, _ = lay_on(firered(['..XX']), [flat(-0.5, 1.25, 0.0, 1)], grid, ())                # the model has nothing under the last sample of the foot
+    holes = md['cut_mark']
+    assert all(holes[j][2 * res - 1] and not holes[j][2 * res] for j in range(res)), 'the hole at the foot of the bank'
+    at = lambda i, j: terrain.sample(res, grid, i / res - 0.5, j / res - 0.5)              # the game's lattice corner (presentation.rs `lattice`)
+    span = lambda i, j: (lambda y: max(y) - min(y))([at(a, b) for a in (i, i + 1) for b in (j, j + 1)])
+    assert span(2 * res, 1) > step, 'the ring square beside it climbs the bank: the one the game leaves out'
+    assert span(2 * res - 2, 1) <= step, 'and the ring square on the foot side is drawn'
 
 
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)

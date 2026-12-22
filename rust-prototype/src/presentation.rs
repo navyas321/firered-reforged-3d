@@ -1956,6 +1956,11 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     }
     let cols = g.columns();
     let mut fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
+    super::world_fill::flat_ring(&mut fill, &g.holes, cols, &|i, j| {
+        let at = |a: usize, b: usize| drawn_height(m, g, beyond, lattice(g, a), lattice(g, b));
+        let y = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
+        y.iter().fold(f32::MIN, |a, b| a.max(*b)) - y.iter().fold(f32::MAX, |a, b| a.min(*b))
+    });
     // A cave draws it only where one can stand, in rock, never as grass over or behind its walls.
     let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
     if cave {
