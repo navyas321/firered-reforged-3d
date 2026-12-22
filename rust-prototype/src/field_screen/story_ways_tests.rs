@@ -89,6 +89,12 @@ pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native
         .init_resource::<ButtonInput<MouseButton>>()
         .add_message::<bevy::window::CursorMoved>()
         .add_systems(Update, super::super::choice_screen::controls.before(update));
+    // As the program runs them (main.rs): a technique's line waits for its press (field_move_use.rs), and a pushed boulder is moved by the field
+    // (surf_field.rs). Without them "used STRENGTH!" stayed up for ever and no boulder moved.
+    app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default()));
+    let server = app.world().resource::<AssetServer>().clone();
+    app.insert_resource(super::super::models::Catalog::empty(server))
+        .add_systems(Update, (super::super::field_move_use::drive, super::super::surf_field::drive).chain().after(update));
     let window = app.world_mut().query_filtered::<Entity, With<bevy::window::PrimaryWindow>>().single(app.world()).unwrap();
     app.world_mut().entity_mut(window).insert(bevy::window::CursorOptions::default());
     for _ in 0..6000u32 {
