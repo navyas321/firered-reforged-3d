@@ -5545,7 +5545,9 @@ pub(super) fn sway(
     screen: Res<battle_screen::Screen>,
     director: Res<battle_director::Director>,
     mut gust: ResMut<Gust>,
-    mut q: Query<(&Sway, &mut Transform)>,
+    mut q: Query<(Entity, &Sway, &mut Transform, Option<&Visibility>)>,
+    children: Query<&Children>,
+    drawn: Query<&ViewVisibility, With<Mesh3d>>,
 ) {
     if !p.effects {
         return;
@@ -5559,11 +5561,25 @@ pub(super) fn sway(
         gust.strength = 0.;
     }
     let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
-    for (s, mut transform) in &mut q {
+    // cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again, so a hidden tree (the views built ahead)
+    // is left alone, and nothing is written that does not change.
+    for (e, s, mut transform, seen) in &mut q {
+        if seen == Some(&Visibility::Hidden) || unseen(e, &children, &drawn) {
+            continue;
+        }
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
         let bent = if blowing { blown(s, gust.at, transform.translation, &gust, t) } else { Quat::IDENTITY };
-        transform.rotation = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        let turned = bent * s.base * Quat::from_rotation_x(a) * Quat::from_rotation_z(a * 0.6);
+        if transform.rotation != turned {
+            transform.rotation = turned;
+        }
     }
+}
+/// Whether the last frame drew no mesh of `root`, in the camera or in a shadow cascade (ViewVisibility is set by both): a tree behind the
+/// camera that casts nothing into the picture. One whose meshes are not there yet is not unseen.
+fn unseen(root: Entity, children: &Query<&Children>, drawn: &Query<&ViewVisibility, With<Mesh3d>>) -> bool {
+    let mut meshes = children.iter_descendants(root).filter_map(|e| drawn.get(e).ok()).peekable();
+    meshes.peek().is_some() && meshes.all(|v| !v.get())
 }
 /// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
 /// tileset with no sky, whatever the cave is drawn from). Gives the distance haze's colour (none when closed over) and the
@@ -11129,5 +11145,81 @@ mod open_edge_tests {
             }
         }
         assert!(maps > 0, "no made map with a hole was read");
+    }
+}
+
+#[cfg(test)]
+mod sway_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Marked(usize);
+
+    /// cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again. A frame in which nothing moves marks
+    /// nothing, and a tree that is hidden (the views built ahead, BorderTrees::ahead) is not swayed at all.
+    #[test]
+    fn a_frame_in_which_nothing_moves_marks_no_tree() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(Preferences { effects: true, ..default() })
+            .insert_resource(battle_screen::Screen::new(true))
+            .init_resource::<super::super::battle_director::Director>()
+            .init_resource::<Gust>()
+            .init_resource::<Marked>()
+            .add_systems(Update, (sway, |q: Query<(), Changed<Transform>>, mut m: ResMut<Marked>| m.0 = q.iter().count()).chain());
+        let tree = |phase| (Sway { base: Quat::IDENTITY, phase, amount: 0.05 }, Transform::default());
+        app.world_mut().spawn((tree(1.0), Visibility::Inherited));
+        app.world_mut().spawn((tree(2.0), Visibility::Hidden));
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<Marked>().0, 0, "no time has passed, nothing moved");
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        assert_eq!(app.world().resource::<Marked>().0, 1, "the seen tree sways, the hidden one does not");
+    }
+}
+
+#[cfg(test)]
+mod sway_seen_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Marked(Vec<Entity>);
+
+    /// BUG-20df8f14: most trees of the border fill stand outside the picture. One no mesh of which was drawn (camera or shadow) is not
+    /// written again; a seen one and one still loading sway.
+    #[test]
+    fn a_tree_nothing_of_which_is_drawn_is_not_swayed() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(Preferences { effects: true, ..default() })
+            .insert_resource(battle_screen::Screen::new(true))
+            .init_resource::<super::super::battle_director::Director>()
+            .init_resource::<Gust>()
+            .init_resource::<Marked>()
+            .add_systems(Update, (sway, |q: Query<Entity, (With<Sway>, Changed<Transform>)>, mut m: ResMut<Marked>| m.0 = q.iter().collect()).chain());
+        let tree = || (Sway { base: Quat::IDENTITY, phase: 1.0, amount: 0.05 }, Transform::default());
+        let w = app.world_mut();
+        let mut with_part = |w: &mut World, seen: bool| {
+            let mut view = ViewVisibility::default();
+            if seen {
+                view.set();
+            }
+            let root = w.spawn(tree()).id();
+            let node = w.spawn(ChildOf(root)).id();
+            w.spawn((ChildOf(node), Mesh3d(Handle::default()))).insert(view);
+            root
+        };
+        let seen = with_part(w, true);
+        let _behind = with_part(w, false);
+        let loading = w.spawn(tree()).id();
+        app.update();
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        let mut swayed = app.world().resource::<Marked>().0.clone();
+        swayed.sort();
+        let mut want = vec![seen, loading];
+        want.sort();
+        assert_eq!(swayed, want);
     }
 }
