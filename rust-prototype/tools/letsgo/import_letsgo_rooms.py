@@ -5571,8 +5571,8 @@ def two_sided(path):
 
 
 def seen_from_behind(laid, kind, blocked):
-    """Whether a run of `kind` stands with every cell behind it (north) walked on: FireRed's player sees its back there."""
-    return any(p["kind"] == kind and all((x, min(c[1] for c in p["cells"]) - 1) not in blocked for x in {c[0] for c in p["cells"]}) for p in laid)
+    """Whether a run of `kind` stands with a cell behind it (north) walked on: FireRed's player sees its back there."""
+    return any(p["kind"] == kind and any((x, min(c[1] for c in p["cells"]) - 1) not in blocked for x in {c[0] for c in p["cells"]}) for p in laid)
 
 
 def screen_in_frame(path, colour=(0.08, 0.08, 0.14, 1.0)):
