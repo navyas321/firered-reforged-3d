@@ -707,3 +707,13 @@ def test_nothing_of_lets_gos_stands_in_reds_way():
     assert not stands(box(3, 3.15, 1, 6, 0, 0.9), walkable, set()), "a thin rail or screen keeps its place"
     assert not stands(box(2, 5, 3, 6, 0, 0.8, "stairs01_step"), walkable, set()), "steps are walked"
     assert not stands(box(0.1, 1.2, 3, 4, 0, 0.8), walkable, set()), "an edge over a walked cell is not in the way"
+
+
+def test_what_lay_on_a_thing_that_is_not_drawn_goes_with_it():
+    def sheet(x0, x1, z0, z1, y):
+        return [("top", ((x0, y, z0), (x1, y, z0), (x1, y, z1))), ("top", ((x0, y, z0), (x1, y, z1), (x0, y, z1)))]
+    body = [((3.0, 4.0), (3.0, 4.0))]
+    assert R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8), body), "a counter's top over a counter that is gone"
+    assert not R.own_room.lay_on(sheet(5.0, 6.0, 3.0, 4.0, 0.8), body), "beside it"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.0), body), "a mat on the floor stays"
+    assert not R.own_room.lay_on(sheet(3.1, 3.9, 3.1, 3.9, 0.8) + [("top", ((3.1, 0.0, 3.1), (3.9, 0.0, 3.1), (3.9, 0.8, 3.1)))], body), "a standing thing is no sheet"

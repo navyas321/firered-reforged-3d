@@ -504,3 +504,15 @@ def in_the_way(triangles, walkable, sat):
                     if cell in walkable and cell not in sat:
                         hits[cell] = hits.get(cell, 0) + 1
     return any(n >= 3 for n in hits.values())
+
+
+def lay_on(triangles, outlines):
+    """Whether `triangles` (as in_the_way's) are a flat sheet in the air whose middle is over one of `outlines` [((x0, x1), (z0, z1))]: it lay on that thing."""
+    pts = [p for _, t in triangles for p in t]
+    if not pts:
+        return False
+    low, high = min(p[1] for p in pts), max(p[1] for p in pts)
+    if high - low > FLAT_HIGH or low <= FLAT_HIGH:
+        return False
+    x, z = ((min(p[i] for p in pts) + max(p[i] for p in pts)) / 2 for i in (0, 2))
+    return any(x0 <= x <= x1 and z0 <= z <= z1 for (x0, x1), (z0, z1) in outlines)

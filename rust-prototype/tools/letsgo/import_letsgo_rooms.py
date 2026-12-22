@@ -8102,7 +8102,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         os.remove(file_of(e["path"]))
                     log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
             sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
-            stood = []
+            stood, under, drawn = [], [], []
             for e in extras:
                 if e["source"].startswith("made:"):
                     continue
@@ -8110,6 +8110,14 @@ def make_rooms(run, rooms, log=print, announce=None):
                 (ax, az), s = e["at"], e.get("scale", 1.0)
                 laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
                 if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
+                    stood.append(e)
+                    xs, zs = ([p[i] for _, t in laid for p in t] for i in (0, 2))
+                    under.append(((min(xs), max(xs)), (min(zs), max(zs))))
+                    os.remove(path)
+                else:
+                    drawn.append((e, path, laid))
+            for e, path, laid in drawn:      # its top does not stay in the air without it
+                if own_room.lay_on(laid, under):
                     stood.append(e)
                     os.remove(path)
             if stood:
