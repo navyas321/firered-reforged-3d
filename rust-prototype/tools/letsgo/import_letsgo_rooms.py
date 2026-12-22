@@ -2950,6 +2950,12 @@ def thing_words():
     return frozenset(w for v in kinds.values() for w in v.get("letsgo", [])) | NO_WALL_WORDS
 
 
+def unpacked(name, model):
+    """A name without the building code after a `com_` wherever it stands (`wall01_com_pc`: a Center's wall, no PC)."""
+    codes = re.findall(r"[a-z]+", getattr(model, "folder", "").lower())
+    return re.sub(r"_com_(?:%s)(?=_|$)" % "|".join(c for c in codes if len(c) > 1), "", name.lower()) if any(len(c) > 1 for c in codes) else name
+
+
 def wall_faces(model, texdir):
     """The model's upright faces at its bounds that wear a picture, as room_shell.Face."""
     (x0, x1), (z0, z1) = room_box(model)
@@ -2962,7 +2968,7 @@ def wall_faces(model, texdir):
     for j in range(len(bones)):
         above = j
         while above >= 0:
-            named.setdefault(j, set()).update(tokens(bones[above].get("name", "")))
+            named.setdefault(j, set()).update(hit_tokens(unpacked(bones[above].get("name", ""), model), getattr(model, "folder", "")))
             above = bones[above]["parent"]
         kids = [c for c, b in enumerate(bones) if b["parent"] == j]
         for mi, f, cols, nr in (model.triangles([j], drop=kids) if kids else model.triangles([j])):
@@ -2988,7 +2994,8 @@ def wall_faces(model, texdir):
             side, run = next(((s, (min(q), max(q))) for s, d, inward, *q in sides if d <= WALL_EDGE and inward / size > 0.7), (None, None))
             if side is None and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) > near:
                 continue
-            thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | tokens(t)) & thing_words())      # (by its part, material or picture)
+            pictured = hit_tokens(unpacked(t, model), getattr(model, "folder", ""))
+            thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | pictured) & (thing_words() - {"frame"}))      # (by its part, material or picture)
             out.append(room_shell.Face(t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), side, run, j, thing, f, cols))
     return out
 
@@ -3029,8 +3036,7 @@ def wall_rates(faces):
 def repeating(faces):
     """`faces` without the pictures that have no repeat up the wall (a backdrop's one stretched row: Route 22's gate, bm_combg01): no wall to lay."""
     up = wall_rates(faces)[1]
-    flat = {t for t, rates in up.items() if not sorted(rates)[len(rates) // 2] > 0.0}
-    return [f for f in faces if f.picture not in flat]
+    return [f for f in faces if f.picture in up and sorted(up[f.picture])[len(up[f.picture]) // 2] > 0.0]
 
 
 def wall_measure(model, texdir):
@@ -3430,7 +3436,11 @@ FLOOR_REACH = 0.15 * UNIT      # O1: how far a floor part's top may lie from FLO
 
 def floor_parts_of(model):
     """O1: the model's floor parts at the level one walks (own_room.floor_parts)."""
-    return own_room.floor_parts(model, lambda n: "floor" in tokens(n) and not (set(STAIR_WORDS) & tokens(n)), FLOOR_Y, FLOOR_REACH)
+    is_floor = lambda n: "floor" in tokens(n) and not (set(STAIR_WORDS) & tokens(n))
+    # (the level one walks: the top of the largest floor under one cell high; Indigo's Center and the League's rooms walk 0.2 up)
+    low = own_room.floor_parts(model, is_floor, FLOOR_Y, UNIT)
+    level = own_room.extent_top(model, low) if len(low) > 1 else low[0][1][1][1] if low else FLOOR_Y
+    return own_room.floor_parts(model, is_floor, level, FLOOR_REACH)
 
 
 def room_box(model):
@@ -5483,11 +5493,14 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         if not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
             continue
         tris, mine = [], set()
+        # the side stands at its own wall faces' plane, which may lie inside the floor part's edge
+        edge = room_shell.plane([f for f in faces if f.part in walls], side, axis, edge)
         for i in sorted(set(tops) | walls):
             e = extents.get(i)
             if not e or i in taken or i in used and i not in walls:
                 continue
-            fixed = e[axis][0] >= edge - on_wall and e[axis][1] <= edge + on_wall and e[1][0] < top
+            flat_on = room_shell.FLAT * UNIT
+            fixed = e[axis][0] >= edge - flat_on and e[axis][1] <= edge + flat_on and e[1][0] < top
             if not (fixed or i in walls):
                 continue
             kids = [c for c, b in enumerate(bones) if b.get("parent", -1) == i]
@@ -5672,7 +5685,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         if t:
             area, span, _, _ = wall_measure(own, texdir)
             lighter = wall_by_colour(area, t, texdir, fr_wall_tone(proto, world.get(name), plans.get(name, [])), named=before)
-            if lighter != t:
+            if lighter != t and wall_rows(own, texdir, lighter):      # (a picture with no measured rows cannot be laid)
                 log(f"rooms: {name}: wall picture {lighter}, not {t}: far darker than FireRed's own wall (walls-as-plain-dark-blocks)")
                 t, cells = lighter, cells_per_repeat(span, lighter) if lighter in span else base_texture(own, texdir, named)[1]
                 share = round(area.get(lighter, 0.0) / sum(area.values()), 2)
@@ -5735,7 +5748,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         # O3, O4: in a room that fits its model, each run of a kind takes its own thing from that model.
         # (the walked cells and the standing furniture's; a thing hung in the wall row is no part of the floor)
         walked = set(room_kinds.walkable) | {tuple(c) for p in plans[name] for c in p["cells"] if table["kinds"].get(p["kind"], {}).get("class") in ("piece", "cushion")}
-        fr_box = ((min(x for x, _ in walked), max(x for x, _ in walked) + 1), (min(z for _, z in walked), max(z for _, z in walked) + 1)) if walked else None
+        floor_cells = own_room.joined(walked)      # (an open cell off the floor, (1, 0) in every Center, is not in its box)
+        fr_box = ((min(x for x, _ in floor_cells), max(x for x, _ in floor_cells) + 1), (min(z for _, z in floor_cells), max(z for _, z in floor_cells) + 1)) if walked else None
         twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box and own_room_named(name) else {}
         for kind, want in sorted(kinds.items()):
             TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
