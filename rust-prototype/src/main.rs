@@ -2926,20 +2926,19 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        // The decompilation keeps unused Japanese debug messages; the English game never shows them.
-        let japanese = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
-        // Also in the source: help_texts.rs, made from FireRed's own file, holds one Japanese line no English screen shows (TRY_DOING_IT_ON_YOUR_OWN).
         // The game's sources are in the program (src) and in the base package (app-base/src).
         for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {
-                    for s in literals(line).into_iter().filter(|s| !s.chars().any(japanese)) {
+                    for s in literals(line) {
                         check(&s, &path.display().to_string());
                     }
                 }
             }
         }
+        // The decompilation keeps unused Japanese debug messages; the English game never shows them.
+        let japanese = |c: char| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}');
         // Every string in every data file the game reads: map names in the text box, people's and signs'
         // lines, kinds, moves, items. Anything read from them could be shown.
         let mut files = 0;

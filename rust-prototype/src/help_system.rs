@@ -129,7 +129,21 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("reference/pokefirered/data/text/help_system.inc");
         let Ok(src) = std::fs::read_to_string(path) else { return };
         let generated = include_str!("help_texts.rs");
-        let labels = src.lines().filter(|l| l.ends_with("::")).count();
+        // The one Japanese label (an unused line the decompilation keeps) is not generated: no English screen shows it.
+        let japanese = |l: &str| l.chars().any(|c| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}'));
+        let mut labels = 0;
+        let mut block: Vec<&str> = vec![];
+        for l in src.lines().chain(std::iter::once("end::")) {
+            if l.ends_with("::") {
+                if !block.is_empty() && !block.iter().any(|b| japanese(b)) {
+                    labels += 1;
+                }
+                block.clear();
+                block.push("");
+            } else if !block.is_empty() {
+                block.push(l);
+            }
+        }
         assert_eq!(generated.lines().filter(|l| l.starts_with("pub const HELP_TEXT_")).count(), labels);
         assert!(super::super::help_texts::HELP_TEXT_EXIT == "EXIT" && super::super::help_texts::HELP_TEXT_WHAT_SHOULD_I_DO == "What should I do in this situation?");
     }
