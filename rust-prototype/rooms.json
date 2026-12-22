@@ -351,6 +351,7 @@
 
 ],
  "made_by_rule": [
+    {"map": "UndergroundPath_NorthEntrance", "kind": "stairs down", "how": "stairs_down", "why": "N5: the room's model has two flights down and FireRed draws one way, so the flight is made by rule"},
     {"map": "SilphCo_11F", "kind": "stairs down", "how": "stairs_down", "why": "N5: the room's model has no flight that goes down, so the flight is made by rule, not taken from another room"},
     {"map": "CeladonCity_Condominiums_1F", "kind": "stairs up", "how": "stairs_up", "why": "N5: the room's model has no flight that goes up, so the flight is made by rule, not taken from another room"},
     {"map": "CeladonCity_Condominiums_2F", "kind": "stairs down", "how": "stairs_down", "why": "N5: the room's model has no flight that goes down, so the flight is made by rule, not taken from another room"},
