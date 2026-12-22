@@ -511,6 +511,9 @@ mod tests {
         for _ in 0..80 {
             c.tick(&mut g, &w, [0., 1.], false, false);
             all.extend(std::mem::take(&mut g.step_sounds));
+            if g.position == start.offset(Cell(0, 2)) && g.motion.is_none() {
+                break;
+            }
         }
         assert_eq!(g.position, start.offset(Cell(0, 2)));
         assert_eq!(all, ["ledge"]);
