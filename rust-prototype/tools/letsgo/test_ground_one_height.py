@@ -22,6 +22,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import area_rules          # noqa: E402
 import ground_cut
+import gf2glb
 import import_letsgo_field as ilf          # noqa: E402
 import terrain          # noqa: E402
 
@@ -413,3 +414,18 @@ def test_the_five_properties_hold_on(piece):
 def test_the_five_properties_hold_on_a_house_with_an_apron(monkeypatch):
     got = broken(house_with_an_apron(monkeypatch))
     assert not got, {n: (len(v), v[:4]) for n, v in got.items()}
+
+
+def test_a_grass_card_over_a_walked_hole_goes_and_one_over_tall_grass_stays():
+    """safari-exits-red-sunk: the Safari Zone's exits have no model ground, and a grass card stayed 0.5 up over the game's ground there."""
+    fm = firered(['..g'])
+    res = 4
+    holes = [[True] * (3 * res) for _ in range(res)]
+    for row in holes:
+        row[:res] = [False] * res      # the first cell has its model's ground
+    squares = ilf.bare_card_squares(fm, [dict(holes=holes)], res)
+    covers = lambda x: any(x0 < x < x1 and z0 < 0.1 < z1 for x0, x1, z0, z1 in squares)
+    assert not covers(0.1) and covers(1.1) and not covers(2.1)
+    place = {0: (0.9, 0.5, 0.0), 1: (1.3, 0.5, 0.0), 2: (1.1, 0.5, 0.2)}
+    hung = gf2glb.hung_cards([(0, 1, 2)], ['card'], lambda v: place[v], squares, lambda x, y, z: y > gf2glb.CARD_HANG)
+    assert hung == {'card'}
