@@ -109,12 +109,14 @@ def drop_rules(path, drop):
     """Takes the rules of known_faults_rules.json that name an entry in `drop` out of the file at `path` (one rule a line): check_rules refuses a rule whose entry
     is gone, so closing a record left the list's own test red until somebody took the rule out by hand."""
     p = pathlib.Path(path)
-    lines = p.read_text(encoding='utf-8').split('\n')
+    raw = p.read_bytes().decode('utf-8')
+    end = '\r\n' if '\r\n' in raw else '\n'      # its line ends stay as they are
+    lines = raw.replace('\r\n', '\n').split('\n')
     gone = [m.group(1) for line in lines for m in [re.match(r'\s*\{"match": .*"entry": "([^"]+)"\}', line)] if m and m.group(1) in drop]
     keep = [line for line in lines if not any(re.match(r'\s*\{"match": .*"entry": "%s"\}' % re.escape(e), line) for e in gone)]
     text = re.sub(r',(\s*\n\s*\])', r'\1', '\n'.join(keep))
     json.loads(text)
-    p.write_text(text, encoding='utf-8', newline='')
+    p.write_bytes(text.replace('\n', end).encode('utf-8'))
     return gone
 
 
