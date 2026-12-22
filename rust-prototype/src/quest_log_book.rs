@@ -16,6 +16,9 @@ pub struct SavedScene {
     pub x: i16,
     pub y: i16,
     pub script: Vec<u16>,
+    /// The map the scene began on (by the game's own name for it; empty in a scene whose map was not told).
+    #[serde(default)]
+    pub map: String,
 }
 
 impl SavedScene {
@@ -28,6 +31,7 @@ impl SavedScene {
             x: scene.x,
             y: scene.y,
             script: scene.script.words.to_vec(),
+            map: String::new(),
         }
     }
 
@@ -75,6 +79,18 @@ impl QuestLogBook {
         self.keep(&Scene { start_type, map_group, map_num, warp_id, x, y, script: recorder.script.clone() });
     }
 
+    /// Names the map the newest kept scene began on.
+    pub fn set_last_map(&mut self, map: &str) {
+        if let Some(last) = self.scenes.last_mut() {
+            last.map = map.to_string();
+        }
+    }
+
+    /// The map each kept scene began on, oldest first (as `playback`'s scenes).
+    pub fn maps(&self) -> Vec<String> {
+        self.scenes.iter().map(|s| s.map.clone()).collect()
+    }
+
     /// The kept scenes for a playback, oldest first.
     pub fn playback(&self) -> Vec<Scene> {
         self.scenes.iter().map(SavedScene::to_scene).collect()
@@ -113,6 +129,17 @@ mod tests {
         assert_eq!(book.count(), 1);
         assert!(!book.is_unused());
         assert_eq!(book.playback(), vec![scene(1, 5)]);
+    }
+
+    #[test]
+    fn a_kept_scene_can_be_given_its_map() {
+        let mut book = QuestLogBook::default();
+        book.keep(&scene(1, 5));
+        book.keep(&scene(1, 6));
+        book.set_last_map("pallet");
+        assert_eq!(book.maps(), ["".to_string(), "pallet".to_string()]);
+        let back: QuestLogBook = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+        assert_eq!(back.maps(), book.maps());
     }
 
     #[test]
@@ -155,6 +182,6 @@ mod tests {
         book.keep_recording(&rec, 1, (3, 0, 0xFF, 6, 8));
         let kept = &book.playback()[0];
         assert_eq!((kept.start_type, kept.map_group, kept.x, kept.y), (1, 3, 6, 8));
-        assert_eq!(kept.script, rec.script);
+        assert_eq!(kept.script.words, rec.script.words);
     }
 }

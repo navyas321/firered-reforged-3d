@@ -18,12 +18,22 @@ pub enum Dir {
 impl Dir {
     /// DIR_SOUTH 1, DIR_NORTH 2, DIR_WEST 3, DIR_EAST 4 (the byte `FieldInput::dpadDirection` holds).
     pub fn dpad(self) -> u8 {
-        Default::default()
+        match self {
+            Dir::South => 1,
+            Dir::North => 2,
+            Dir::West => 3,
+            Dir::East => 4,
+        }
     }
 
     /// 0 down, 1 up, 2 left, 3 right: the offset FireRed's movement ids come in.
     fn offset(self) -> u8 {
-        Default::default()
+        match self {
+            Dir::South => 0,
+            Dir::North => 1,
+            Dir::West => 2,
+            Dir::East => 3,
+        }
     }
 }
 
@@ -43,7 +53,12 @@ pub enum Step {
 impl Step {
     /// The movement action id (constants/event_object_movement.h).
     pub fn movement(self) -> u8 {
-        Default::default()
+        match self {
+            Step::Turn(d) => d.offset(),
+            Step::Walk(d) => 0x10 + d.offset(),
+            Step::Run(d) => 0x3D + d.offset(),
+            Step::Bike(d) => 0x35 + d.offset(),
+        }
     }
 }
 
@@ -62,7 +77,21 @@ pub struct TickFacts {
 
 /// FieldInput as a word (`& 0x00FF00F3` is what a recording keeps): bit 0 A, 4 and 5 a direction held, 6 took a step, 7 B, bits 16 to 23 the dpad direction.
 pub fn field_input(f: &TickFacts) -> u32 {
-    Default::default()
+    let mut word = 0u32;
+    if f.pressed_a {
+        word |= 1;
+    }
+    if let Some(d) = f.held {
+        word |= (1 << 4) | (1 << 5);
+        word |= u32::from(d.dpad()) << 16;
+    }
+    if f.step.is_some_and(|s| !matches!(s, Step::Turn(_))) {
+        word |= 1 << 6;
+    }
+    if f.pressed_b {
+        word |= 1 << 7;
+    }
+    word
 }
 
 /// Where a scene began, as the save keeps it (map group, map number, warp id, x, y) with its start type (1 standing, 2 by warp).
@@ -79,35 +108,70 @@ pub struct Tap {
     start: Option<Start>,
     /// Scenes finished so far in this run of the game (the recorder's slot number).
     scene_num: usize,
+    /// Scenes put in the book so far (a hook compares it before and after a call to know one was kept).
+    kept: u32,
 }
 
 impl Tap {
     /// A scene begins (QL_StartRecordingAction): the player faces `facing`, the scene began as `start`.
     pub fn begin(&mut self, facing: Facing, start: Start) {
+        self.recorder = Some(Recorder::start(facing, self.scene_num % ql::SCENE_COUNT));
+        self.start = Some(start);
     }
 
     pub fn recording(&self) -> bool {
-        Default::default()
+        self.recorder.as_ref().is_some_and(|r| r.recording)
     }
 
     /// One tick of the field: the step, then the field input, then the recorder's own tick; a script that fills up ends its scene by itself.
     pub fn tick(&mut self, f: &TickFacts, book: &mut QuestLogBook) {
+        let Some(rec) = self.recorder.as_mut().filter(|r| r.recording) else { return };
+        if let Some(step) = f.step {
+            rec.record_player_step(step.movement(), f.locked);
+        }
+        rec.record_field_input(field_input(f), f.locked);
+        // QL_TryRunActions in the recording state, once a tick: an unlocked tick adds one to the next action's wait, and a full buffer stops the recording.
+        rec.count_tick(f.locked);
+        rec.tick();
+        if !rec.recording {
+            self.keep(book);
+        }
     }
 
     /// An event ends the scene (QL_FinishRecordingScene): it is kept.
     pub fn end(&mut self, book: &mut QuestLogBook) {
+        if let Some(rec) = self.recorder.as_mut() {
+            rec.finish();
+        }
+        self.keep(book);
     }
 
     /// The game is saved mid-scene (QuestLog_CutRecording): what was recorded so far is kept, ended with a wait.
     pub fn cut(&mut self, book: &mut QuestLogBook) {
+        if let Some(rec) = self.recorder.as_mut() {
+            rec.cut();
+        }
+        self.keep(book);
     }
 
     fn keep(&mut self, book: &mut QuestLogBook) {
+        if let (Some(rec), Some(start)) = (self.recorder.take(), self.start.take()) {
+            if rec.script.cursor > 0 {
+                book.keep_recording(&rec, start.start_type, start.place);
+                self.kept += 1;
+            }
+            self.scene_num += 1;
+        }
+    }
+
+    /// How many scenes this tap has put in the book.
+    pub fn kept(&self) -> u32 {
+        self.kept
     }
 
     /// The script written so far (for a test or a look): empty when nothing records.
     pub fn script(&self) -> Script {
-        Default::default()
+        self.recorder.as_ref().map(|r| r.script.clone()).unwrap_or_default()
     }
 }
 
