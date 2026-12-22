@@ -318,39 +318,28 @@ def stand_in(row, size, kinds, models):
 FLAT_HIGH, APART = 0.1, 0.1      # cells: a thing no higher lies flat; lumps further apart than this are two things
 
 
-def things_apart(lumps, unit, floor=0.0):
-    """`lumps` [((x0, x1, z0, z1), (low, high), triangles)] as things: lumps whose outlines meet, or lie nearer than APART, are one. A flat one lying on
-    the floor and reaching past what it meets (a rug) stays itself; a flat one off the floor (a lamp's cap) or within its outline (a pot's base) is of
-    it. [{"box": (x0, x1, z0, z1), "y": (low, high), "tris": [...]}]."""
+def things_apart(lumps, unit):
+    """`lumps` [((x0, x1, z0, z1), (low, high), triangles)] as things: lumps whose outlines meet, or lie nearer than APART, are one; a flat one (a rug)
+    stays itself. [{"box": (x0, x1, z0, z1), "y": (low, high), "tris": [...]}]."""
     gap, flat = APART * unit, FLAT_HIGH * unit
     got = [{"box": tuple(b), "y": tuple(y), "tris": list(t)} for b, y, t in lumps]
-    spread = lambda t: t["y"][1] - t["y"][0] <= flat and t["y"][0] <= floor + flat      # flat, on the floor
-    within = lambda p, q: p[0] >= q[0] - gap and p[1] <= q[1] + gap and p[2] >= q[2] - gap and p[3] <= q[3] + gap
-
-    def one(a, b):
-        p, q = a["box"], b["box"]
-        if not (p[0] <= q[1] + gap and q[0] <= p[1] + gap and p[2] <= q[3] + gap and q[2] <= p[3] + gap):
-            return False
-        if spread(a) == spread(b):
-            return True
-        return within(p, q) if spread(a) else within(q, p)
-    changed = True
-    while changed:      # (a grown thing may meet one looked at before it)
-        changed, i = False, 0
-        while i < len(got):
-            a = got[i]
-            j = len(got) - 1
-            while j > i:
-                b = got[j]
-                if one(a, b):
-                    p, q = a["box"], b["box"]
-                    a["box"] = (min(p[0], q[0]), max(p[1], q[1]), min(p[2], q[2]), max(p[3], q[3]))
-                    a["y"] = (min(a["y"][0], b["y"][0]), max(a["y"][1], b["y"][1]))
-                    a["tris"] += b["tris"]
-                    del got[j]
-                    changed = True
-                j -= 1
-            i += 1
+    thin = lambda t: t["y"][1] - t["y"][0] <= flat
+    i = 0
+    while i < len(got):
+        a = got[i]
+        for j in range(len(got) - 1, i, -1):
+            b = got[j]
+            if thin(a) != thin(b):
+                continue
+            p, q = a["box"], b["box"]
+            if p[0] <= q[1] + gap and q[0] <= p[1] + gap and p[2] <= q[3] + gap and q[2] <= p[3] + gap:
+                a["box"] = (min(p[0], q[0]), max(p[1], q[1]), min(p[2], q[2]), max(p[3], q[3]))
+                a["y"] = (min(a["y"][0], b["y"][0]), max(a["y"][1], b["y"][1]))
+                a["tris"] += b["tris"]
+                del got[j]
+                i -= 1      # (grown: looked at again)
+                break
+        i += 1
     return got
 
 
