@@ -3325,6 +3325,10 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         for c, lv, _ in unsaved:
             log('%s: wet rules: cell %s reads in the files as to be raised to %.2f and the import did not: raised here' % (mid, c, lv))
         got['raised'] = levelled(got, levels_set) + unsaved
+    if levels_set is None and heights.get('water') is not None and got['raised']:
+        # a harbour made outside import_map (ssanne_exterior): its walk is the harbour rules' own; nothing is raised or drawn on it here
+        log('%s: wet rules: a harbour keeps its walk: %d cell(s) read as to be raised and left: %s' % (mid, len(got['raised']), [c for c, _, _ in got['raised']][:12]))
+        got['raised'] = []
     for c, lo, inland, wl in got['lowland']:
         log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
@@ -3376,7 +3380,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     floor = [f for k, f in enumerate(files) if k not in fills_at]
     own_ground = entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND'
     drawn_before = terrain.up_ground(floor) if fills_at and own_ground else None
-    for (x, z), lv, _ in got['raised'] if levels_set is None else unsaved:      # what the import did not level (a sea map, a made Sevii one)
+    for (x, z), lv, _ in got['raised'] if levels_set is None else unsaved:      # what the import did not level (a made Sevii map)
         for j, i in _cell_samples(x, z, res):
             heights['grid'][j][i] = lv
     covered = {c for c, _, _ in water}

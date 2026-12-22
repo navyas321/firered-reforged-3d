@@ -43,9 +43,10 @@ class ModelGround:
                     if terrain.signed_normal_y(tri) < terrain.STAND_NORMAL:
                         continue
                     xs, zs = [p[0] for p in tri], [p[2] for p in tri]
-                    for cz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1):
-                        for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1):
-                            self.faces.setdefault((cx, cz), []).append((tri, name))
+                    # by the samples its box touches, so a point is asked of the few faces over its own sample
+                    for sj in range(math.floor((min(zs) + 0.5) * res), math.floor((max(zs) + 0.5) * res) + 1):
+                        for si in range(math.floor((min(xs) + 0.5) * res), math.floor((max(xs) + 0.5) * res) + 1):
+                            self.faces.setdefault((si, sj), []).append((tri, name))
 
     def wears(self, name):
         """Whether a face of material `name` is ground that is laid."""
@@ -58,7 +59,7 @@ class ModelGround:
 
     def under(self, x, z):
         """(height, material) of every face of ground over or under a point."""
-        for (a, b, c), name in self.faces.get((math.floor(x + 0.5), math.floor(z + 0.5)), ()):
+        for (a, b, c), name in self.faces.get((math.floor((x + 0.5) * self.res), math.floor((z + 0.5) * self.res)), ()):
             d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
             if abs(d) < 1e-12:
                 continue

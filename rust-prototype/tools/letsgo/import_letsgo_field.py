@@ -574,8 +574,12 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
         mark[j][i] = True
     ground = hole_lay.ModelGround(m, root, res, grid, offset, cave=md['cave'])
     # pits: how far the model's highest ground stands over the walked height (hole_rim_rows lists the ring round a hole by it; the game's joint reads the list)
-    md['stand_over'] = [[max((y for y, _ in ground.under((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)), default=None) for i in range(W_)] for j in range(H_)]
-    md['stand_over'] = [[None if v is None else v - grid[j][i] for i, v in enumerate(row)] for j, row in enumerate(md['stand_over'])]
+    near = {(i + di, j + dj) for j, row in enumerate(mark) for i, on in enumerate(row) if on for dj in (-1, 0, 1) for di in (-1, 0, 1)}
+
+    def over(i, j):      # a ring sample is beside a marked one: no other is read
+        top = max((y for y, _ in ground.under((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)), default=None) if (i, j) in near else None
+        return None if top is None else top - grid[j][i]
+    md['stand_over'] = [[over(i, j) for i in range(W_)] for j in range(H_)]
     laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, ()), res, lambda cx, cz: area_rules.walkable(fm, cx, cz), walk_holes)
     md['lay'] = None
     n = sum(map(sum, laid))
@@ -6662,6 +6666,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
+    for md_l in md_list:
+        if md_l.get('lay'):
+            log(f"{mid}: lay by default: {md_l['lay'].get('pieces', 0)} piece(s) of the model's ground laid on the walked height")
     if holes is not None and (mid in HARBOUR_MAPS or cave):
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]

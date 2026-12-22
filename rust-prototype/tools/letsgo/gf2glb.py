@@ -1604,6 +1604,7 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
                         below.append(piece)      # hidden under the laid ground: left where it is
                     elif py <= at + lay['tol']:
                         laid_p.append(piece)
+                lay['pieces'] = lay.get('pieces', 0) + len(laid_p)
                 inside_p = laid_p
             out_tris = []
             for k_p, piece in enumerate(inside_p + outside_p + below):

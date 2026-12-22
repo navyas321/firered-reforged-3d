@@ -106,11 +106,10 @@ def broken(got):
         cut = bool(mark and mark[j][i])
         hole = bool(md['holes'][j][i]) or cut or (i, j) in md['walk_holes']
         laid = lay is not None and lay['y'](x, z) is not None
-        if (i // res, j // res) in md['wet'] and (not ys or max(ys) < grid[j][i] - 0.03):
-            ys, laid = [], True      # the water pass's own ground over a raised cell; what the model has lies under it
-        drawn = ([grid[j][i]] if laid else []) + ([grid[j][i]] if hole and not laid else []) + ([max(ys)] if ys and not cut else [])
-        if hole and not laid and ys and not cut:
-            drawn = [max(ys), grid[j][i]]
+        sheet = (i // res, j // res) in md['wet']      # the water pass lays its own quad on every cell saved to it
+        if sheet and ys and max(ys) < grid[j][i] - 0.03:
+            ys = []      # what the model has lies under the quad, out of sight
+        drawn = ([grid[j][i]] if sheet else []) + ([grid[j][i]] if laid or (hole and not sheet) else []) + ([max(ys)] if ys and not cut else [])
         if len(drawn) != 1:
             bad[1].append((i, j, len(drawn)))
         elif abs(drawn[0] - grid[j][i]) > 0.03:
