@@ -2052,9 +2052,21 @@ def give_low_things(fills, lows, wanted):
     for c in sorted(left, key=lambda c: (c[1], c[0])):
         f = todo[c]
         pick = lows.pick(c[0], c[1], f['kind'])
+        if pick is None and f['kind'] == 'fence' and area_rules.quay_edge(lows.fm, *c):
+            pick = fence_beside(fills, c)
         if pick is not None:
             take(f, pick, ())
     return took
+
+
+def fence_beside(fills, cell):
+    """Rock on the jetty (R6): the fill of a quay's fence cell that no low fence fits: the fence drawn on the fence cell beside it, stood here too."""
+    x, z = cell
+    by = {tuple(g['cell']): g for g in fills if g['kind'] == 'fence' and g.get('source') and not g.get('low') and not g.get('dropped')}
+    for n in ((x, z + 1), (x, z - 1), (x - 1, z), (x + 1, z)):
+        if n in by:
+            return dict({k: v for k, v in by[n].items() if k not in ('was', 'drawn')}, cell=[x, z], source=dict(by[n]['source']), low=True)
+    return None
 
 
 def fills_in_gate_openings(fill_tris, gate_openings):

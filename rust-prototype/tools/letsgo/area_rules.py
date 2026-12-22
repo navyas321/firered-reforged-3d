@@ -3670,9 +3670,15 @@ def fill_kind(fm, x, z):
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
             # second building on them would be a building FireRed does not have.
             return 'tree'
-    if harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+    if quay_edge(fm, x, z):
         return 'fence'
     return 'rock'
+
+
+def quay_edge(fm, x, z):
+    """R6: whether (x, z) is a cell of a harbour on the water's edge."""
+    w = len(fm['tiles'][0])
+    return harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
 
 
 DOOR_LINE = 2      # pewter-museum-rocks: how far in front of a door (cells, in a straight line) no mound stands
@@ -4299,6 +4305,8 @@ class LowFills:
                 order.setdefault(n, len(order))
             first = 'fence' if kind == 'fence' else 'rock'
             ranked = sorted(pool, key=lambda s: (s[1]['kind'] != first, order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+            if kind == 'fence' and quay_edge(fm, x, z):      # R6, rock on the jetty: a quay's end takes a fence, never a boulder
+                ranked = [s for s in ranked if s[1]['kind'] == 'fence']
             fits = []
             for n, t in ranked:
                 k = _inside_cell(t)

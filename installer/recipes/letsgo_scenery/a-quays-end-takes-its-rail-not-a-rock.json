@@ -1,0 +1,9 @@
+{
+  "id": "a-quays-end-takes-its-rail-not-a-rock",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "The two cells at the end of the Vermilion jetty carry the rail that runs beside them instead of a yellow lump of rock",
+  "gains": "no rock stands on the planks",
+  "at": "1.3.4"
+}
