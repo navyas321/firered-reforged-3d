@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers  # noqa: E402
+import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -8170,6 +8170,7 @@ def water_pass(out, log=print, mids=None):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
             mid, _, entry, _ = got
             manifest[mid] = entry
+    same_town.apply(out, manifest, maps_, log=log)      # saffron-from-the-routes: after every map, so the town's houses are made
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
