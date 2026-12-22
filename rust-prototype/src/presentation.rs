@@ -10574,6 +10574,29 @@ mod exit_light_tests {
         assert!(exit_pane_seen(Vec3::new(9., 2., 6.), Vec3::new(4.5, 0.65, 6.), west));
     }
 
+    /// BUG-24511ded (map-pause-left), the amount of a neighbour's ground made in one frame: a slice whose time is up makes one row of the
+    /// drawn lattice and hands back the next, so no frame after a crossing builds a whole map's ground.
+    #[test]
+    fn a_slice_whose_time_is_up_makes_one_row_of_ground() {
+        use bevy::ecs::system::RunSystemOnce;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = world.map("route1").clone();
+        let ground = models::Heights::new(2, map.tiles[0].len() * 2 + 1, map.tiles.len() * 2 + 1, vec![0.; (map.tiles[0].len() * 2 + 1) * (map.tiles.len() * 2 + 1)]);
+        let rows = ground_row_count(&map, &ground);
+        assert!(rows > 40, "{rows}");
+        let mut bevy_world = bevy::ecs::world::World::new();
+        bevy_world.insert_resource(Assets::<Mesh>::default());
+        let mut art = Art::default();
+        art.colors = vec![Handle::default(); 64];
+        let made = bevy_world
+            .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>| {
+                let gone = std::time::Instant::now();
+                [0, 1, rows / 2].map(|row| spawn_ground_rows(&mut c, &art, &mut meshes, &map, &ground, None, false, 0., &|_, _| [1.; 3], &|_, _| None, row, Some(gone)))
+            })
+            .unwrap();
+        assert_eq!(made, [1, 2, rows / 2 + 1]);
+    }
+
     /// vp-ledge-end (D-1273, G11): a ledge lip tapers to a point at each end of its drawn stretch, whole in the middle.
     #[test]
     fn a_ledge_lip_ends_in_a_point_at_each_end_of_its_drawn_stretch() {
