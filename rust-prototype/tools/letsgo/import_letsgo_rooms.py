@@ -2939,42 +2939,69 @@ def face_rates(pa, pb, pc, ua, ub, uc):
     return rate(along), rate(up)
 
 
+WALL_EDGE = 0.5 * UNIT      # O2 (b): how far a wall's face may lie from the floor box's edge line on its side
+
+
+@functools.lru_cache(maxsize=None)
+def thing_words():
+    """O2 (a): the words a part is a candidate by (room-kinds.json's `letsgo` words): a part with one in its name or material is a thing, never wall."""
+    kinds = load_json(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "room-kinds.json"))["kinds"]
+    return frozenset(w for v in kinds.values() for w in v.get("letsgo", []))
+
+
 def wall_faces(model, texdir):
-    """The model's upright faces at its bounds that wear a picture: [(picture, area, low, high, face, columns)], in the model's units."""
+    """The model's upright faces at its bounds that wear a picture, as room_shell.Face."""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
         return []
     near = 40.0
-    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    bones = model.m["bones"]
+    named = {}
     out = []
-    for mi, f, cols, nr in model.triangles(roots):
-        pa, pb, pc = (cols[0][v] for v in f)
-        ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
-        vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
-        nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
-        size = math.sqrt(nx * nx + ny * ny + nz * nz)
-        if size < 1e-6 or abs(ny) / size > 0.3:
-            continue  # not upright
-        cx, cz = (pa[0] + pb[0] + pc[0]) / 3, (pa[2] + pb[2] + pc[2]) / 3
-        inside = x0 - near <= cx <= x1 + near and z0 - near <= cz <= z1 + near
-        edge = min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near
-        if not (inside and edge):
-            continue
-        mat = model.m["materials"][mi]
-        if see_through(mat, model, texdir):
-            continue
-        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
-        t = gf2glb.tex_name(model.m, mat, sh) if sh else None
-        if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
-            continue
-        out.append((t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), f, cols))
+    for j in range(len(bones)):
+        above = j
+        while above >= 0:
+            named.setdefault(j, set()).update(tokens(bones[above].get("name", "")))
+            above = bones[above]["parent"]
+        kids = [c for c, b in enumerate(bones) if b["parent"] == j]
+        for mi, f, cols, nr in (model.triangles([j], drop=kids) if kids else model.triangles([j])):
+            pa, pb, pc = (cols[0][v] for v in f)
+            ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
+            vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
+            nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+            size = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if size < 1e-6 or abs(ny) / size > 0.3:
+                continue  # not upright
+            cx, cz = (pa[0] + pb[0] + pc[0]) / 3, (pa[2] + pb[2] + pc[2]) / 3
+            if not (x0 - WALL_EDGE <= cx <= x1 + WALL_EDGE and z0 - WALL_EDGE <= cz <= z1 + WALL_EDGE):
+                continue
+            mat = model.m["materials"][mi]
+            if see_through(mat, model, texdir):
+                continue
+            sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+            t = gf2glb.tex_name(model.m, mat, sh) if sh else None
+            if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
+                continue
+            sides = (("W", abs(cx - x0), nx, pa[2], pb[2], pc[2]), ("E", abs(cx - x1), -nx, pa[2], pb[2], pc[2]),
+                     ("N", abs(cz - z0), nz, pa[0], pb[0], pc[0]), ("S", abs(cz - z1), -nz, pa[0], pb[0], pc[0]))
+            side, run = next(((s, (min(q), max(q))) for s, d, inward, *q in sides if d <= WALL_EDGE and inward / size > 0.7), (None, None))
+            if side is None and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) > near:
+                continue
+            thing = bool(own_room.words(named.get(j, set()), mat.get("name", "")) & thing_words())
+            out.append(room_shell.Face(t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), side, run, j, thing, f, cols))
     return out
+
+
+def side_lengths(model):
+    (x0, x1), (z0, z1) = room_box(model)
+    return {"W": z1 - z0, "E": z1 - z0, "N": x1 - x0, "S": x1 - x0}
 
 
 def wall_rates(faces):
     """(the picture's rates along the wall, its rates up it) over these faces (wall_faces), each {picture: [rate]}."""
     span, up, plumb = {}, {}, {}
-    for t, _, _, _, f, cols in faces:
+    for face in faces:
+        t, f, cols = face.picture, face.tri, face.cols
         uv = cols.get(3)
         if not uv:
             continue
@@ -2999,15 +3026,22 @@ def wall_rates(faces):
 
 
 def wall_measure(model, texdir):
-    """What wall_texture reads from the model's upright faces at its bounds, those of the storey one stands in (O2, room_shell.storey): the area of
-    each material, the picture's rate along an edge, the band each material's faces cover (lowest and highest vertex, in the model's units), and
-    the rates up the wall (the fourth), each face's own, read exactly (face_rates). (None when the model has no upright faces at its bounds.)"""
-    kept, top = room_shell.storey(wall_faces(model, texdir), FLOOR_Y, UNIT)
+    """What wall_texture reads of the model's wall: the area of each material, the picture's rate along an edge, the band each material's faces cover
+    (lowest and highest vertex, in the model's units), and the rates up the wall (the fourth), each face's own, read exactly (face_rates). O2: the wall
+    is what (a) is no thing, (b) lies along a side of the floor box facing the room, (c) runs along at least half of that side, of the storey one
+    stands in; with no such face, the faces at the bounds that reach four fifths of the tallest, as before. (None with no upright faces at its bounds.)"""
+    faces = wall_faces(model, texdir)
+    lengths = side_lengths(model) if faces else {}
+    low, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
+    kept = room_shell.along_the_side(low, lengths)
+    if not kept:
+        tallest = max((f.high for f in faces), default=0.0)
+        kept, top = [f for f in faces if f.high >= 0.8 * tallest], tallest
     area, band = {}, {}
-    for t, a, low, high, _, _ in kept:
-        area[t] = area.get(t, 0.0) + a
-        lo, hi = band.get(t, (1e30, -1e30))
-        band[t] = (min(lo, low), max(hi, min(high, top)))
+    for f in kept:
+        area[f.picture] = area.get(f.picture, 0.0) + f.area
+        lo, hi = band.get(f.picture, (1e30, -1e30))
+        band[f.picture] = (min(lo, f.low), max(hi, min(f.high, top)))
     span, up = wall_rates(kept)
     return (area, span, band, up) if area else None
 
@@ -3125,19 +3159,19 @@ def pillar_records(model):
 
 
 def wall_trim(model, texdir):
-    """O2: the wall's bands (a wainscot, a cornice, a cabin's wood frame): the pictures beside wall_texture's that go along half the room's sides or
-    more (room_shell.bands). [{texture, cells, share, band: [low, high] (cells above the floor), post: 0}], lowest first, or None."""
+    """O2: the wall's bands (a wainscot, a cornice, a cabin's wood frame): the pictures beside wall_texture's that run along a side of the room
+    (room_shell.bands). [{texture, cells, share, band: [low, high] (cells above the wall's foot), post: 0}], lowest first, or None."""
     faces = wall_faces(model, texdir)
     m = wall_measure(model, texdir)
     if m is None:
         return None
     wall = max(m[0], key=m[0].get)
-    _, top = room_shell.storey(faces, FLOOR_Y, UNIT)
-    (x0, x1), (z0, z1) = room_box(model)
-    base = min(lo for lo, _ in m[2].values())
-    span, _ = wall_rates([f for f in faces if f[2] < top])
+    _, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
+    found = room_shell.bands(faces, wall, FLOOR_Y, top, side_lengths(model))
+    base = min([lo for lo, _ in m[2].values()] + [lo for _, lo, _, _ in found])      # a wainscot may start under the wall over it
+    span, _ = wall_rates([f for f in faces if f.low < top])
     out = [{"texture": t, "cells": cells_per_repeat(span, t), "share": round(share, 2), "band": [round((lo - base) / UNIT, 3), round((hi - base) / UNIT, 3)], "post": 0}
-           for t, lo, hi, share in room_shell.bands([f[:4] for f in faces], wall, FLOOR_Y, top, 2 * ((x1 - x0) + (z1 - z0))) if t in span]
+           for t, lo, hi, share in found if t in span]
     return out or None
 
 

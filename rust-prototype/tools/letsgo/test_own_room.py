@@ -55,27 +55,56 @@ def test_the_floor_is_the_part_one_walks_on():
 
 
 def upright(x0, x1, y0, y1, z, mi):
+    """A face on the north edge line, facing the room."""
     return (mi, [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)])
 
 
-def storeys():
-    """The lab: a wainscot 0..0.83, the wall over it 0.81..2.96 and the gallery's wall 3.3..7.0, on the three sides one sees."""
-    faces = []
-    for y0, y1, mi in ((0.0, 0.83, 1), (0.81, 2.96, 0), (3.3, 7.0, 2)):
-        faces += [upright(0.0, 10.0, y0, y1, 0.0, mi)] + [(mi, [(x, y0, 0.0), (x, y0, 11.0), (x, y1, 11.0), (x, y1, 0.0)]) for x in (0.0, 10.0)]
-    return Made([("floor01", [flat(0.0, 10.0, 0.0, 11.0)]), ("wall", faces)], ("lower", "frame", "upper"))
+def west(x, z0, z1, y0, y1, mi):
+    return (mi, [(x, y0, z1), (x, y0, z0), (x, y1, z0), (x, y1, z1)])
 
 
-def test_the_wall_is_measured_on_the_storey_one_stands_in(tmp_path, monkeypatch):
-    for n in ("lower", "frame", "upper"):
+def east(x, z0, z1, y0, y1, mi):
+    return (mi, [(x, y0, z0), (x, y0, z1), (x, y1, z1), (x, y1, z0)])
+
+
+def shell(y0, y1, mi, back=0.0):
+    return [upright(0.0, 10.0, y0, y1, back, mi), west(0.0, 0.0, 11.0, y0, y1, mi), east(10.0, 0.0, 11.0, y0, y1, mi)]
+
+
+PICTURES = ("lower", "frame01", "upper", "shelf01", "tomb01", "elevator01", "paint")
+
+
+def measured(tmp_path, monkeypatch, parts):
+    for n in PICTURES:
         (tmp_path / (n + ".png")).write_bytes(b"")
     monkeypatch.setattr(R.gf2glb, "choose", lambda shader, mat, m, a, b: (shader, None))
     monkeypatch.setattr(R.gf2glb, "tex_name", lambda m, mat, shader: shader)
     monkeypatch.setattr(R, "see_through", lambda mat, model=None, texdir=None: False)
-    lab = storeys()
-    assert R.wall_texture(lab, str(tmp_path))[0] == "lower", "not the gallery's, though it is higher and larger"
-    trim = R.wall_trim(lab, str(tmp_path))
-    assert [(t["texture"], t["band"], t["post"]) for t in trim] == [("frame", [0.0, 0.83], 0)]
+    room = Made([("floor01", [flat(0.0, 10.0, 0.0, 11.0)])] + parts, PICTURES)
+    return R.wall_texture(room, str(tmp_path))[0], R.wall_trim(room, str(tmp_path))
+
+
+def test_the_wall_is_measured_on_the_storey_one_stands_in(tmp_path, monkeypatch):
+    # The lab: a wainscot 0..0.83, the wall over it 0.81..2.96, and the gallery's wall, higher up and set back beyond the floor box.
+    wall, trim = measured(tmp_path, monkeypatch, [("wall1_1", shell(0.81, 2.96, 0)), ("d90825", shell(0.0, 0.83, 1)), ("wall2", shell(3.3, 7.0, 2, back=-1.5))])
+    assert wall == "lower", "not the gallery's, though it is higher and larger"
+    assert [(t["texture"], t["band"], t["post"]) for t in trim] == [("frame01", [0.0, 0.83], 0)]
+
+
+def test_a_shelf_along_the_wall_is_no_wall(tmp_path, monkeypatch):
+    wall, _ = measured(tmp_path, monkeypatch, [("wall1", shell(0.0, 3.0, 6)), ("bm_shelf17", [upright(0.0, 10.0, 0.0, 2.9, 0.2, 3), upright(0.0, 10.0, 0.0, 2.9, 0.3, 3)])])
+    assert wall == "paint"
+
+
+def test_a_tomb_is_no_wall(tmp_path, monkeypatch):
+    wall, _ = measured(tmp_path, monkeypatch, [("wall1", shell(0.0, 3.0, 6)), ("a1b2c3", [upright(0.0, 9.0, 0.0, 3.0, 0.2, 4)] * 3)])
+    assert wall == "paint", "a hash-named part in a tomb's material is a thing"
+
+
+def test_an_elevators_door_is_no_wall(tmp_path, monkeypatch):
+    # not a word of any kind: its own picture, but it runs along under half of the side.
+    wall, trim = measured(tmp_path, monkeypatch, [("wall1", shell(0.0, 3.0, 6)), ("door01", [upright(4.0, 6.0, 0.0, 3.0, 0.1, 5)] * 4)])
+    assert wall == "paint" and trim is None
 
 
 def test_a_room_fits_its_model_by_both_scales():
@@ -110,3 +139,12 @@ def test_the_twin_is_by_word_place_and_size_over_the_whole_room():
     assert R.own_room.twins(runs, things, cost) == {0: 2, 1: 1, 2: 0, 3: 3}
     both = [run("plant", ["plant"], (0, 12)), run("plant", ["plant"], (12, 12)), run("statue", ["plant"], (6, 6))]
     assert R.own_room.twins(both, [thing({"plant"}, 0.0, 1.0, 12.0, 13.0)], cost) == {0: 0, 1: 0}, "one kind's runs share a thing; another kind does not get it"
+
+
+def test_a_frame_is_a_band_only_where_it_runs_along_a_side(tmp_path, monkeypatch):
+    # the old runner-up rule's room: a wall 8 wide with a second picture beside it. A fifth of the area made it the wall's trim; now it must run
+    # along half a side.
+    def second(width):
+        return measured(tmp_path, monkeypatch, [("wall1", [upright(0.0, 10.0, 0.0, 3.0, 0.0, 6)]), ("d1e2f3", [upright(0.0, width, 0.5, 1.5, 0.05, 0)])])[1]
+    assert second(2.0) is None
+    assert [(t["texture"], t["band"]) for t in second(10.0)] == [("lower", [0.5, 1.5])]
