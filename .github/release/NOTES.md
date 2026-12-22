@@ -184,6 +184,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Sound: The music does not sound as on the cartridge and is quiet, and some of FireRed's small sounds are missing.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
 - Maps: Past some maps' edges the sea ends in a hard straight line or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
+- Berry Forest: The pond's edge is a hard square line with no bank or foam.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.

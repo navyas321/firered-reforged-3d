@@ -6,6 +6,7 @@
     {"id": "music-and-small-sounds", "area": "Sound", "sees": "The music does not sound as on the cartridge and is quiet, and some of FireRed's small sounds are missing.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "pond-bank-smear", "area": "Pallet Town", "sees": "The pond's bank wall is two flat tones, with a flat lime slab at its foot.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "sea-past-the-edge", "area": "Maps", "sees": "Past some maps' edges the sea ends in a hard straight line or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.", "since": "1.3.0", "kind": "fault", "in_readme": false},
+    {"id": "berry-forest-pond-edge", "area": "Berry Forest", "sees": "The pond's edge is a hard square line with no bank or foam.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "cave-floor-slabs", "area": "Caves", "sees": "Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "cerulean-cave-water", "area": "Cerulean Cave", "sees": "1F's grey floor shows flat straight-edged sheets.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "frame-stutter", "area": "Game", "sees": "A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.", "since": "0.20.1", "kind": "fault", "in_readme": false},
