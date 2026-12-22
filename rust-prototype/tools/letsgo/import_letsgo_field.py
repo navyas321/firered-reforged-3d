@@ -2683,6 +2683,14 @@ def own_town_fit(models, town, entry, share, fm, ground):
     return next((p for p in (doorless_copy(models, c, dict(entry, doorless=share), fm, ground) for c in town) if p), None)
 
 
+def narrower_house(models, md_list, entry, box, fm, ground):
+    """A house of the town's own models sized onto `box` (tiles; rule B's bounds, doorless_copy), the narrowest first; None when none stands."""
+    share = (int(box[0] + 0.5), int(box[1] - 0.5), int(box[2] + 0.5), int(box[3] - 0.5))
+    town = [(md['rec'], d) for md in md_list for d in md['rec']['doors'] if d['kind'] == 'house']
+    town.sort(key=lambda c: building_area(models, c[0], c[1]))
+    return own_town_fit(models, town, entry, share, fm, ground)
+
+
 def of_its_kind(rec, door, entry):
     """Whether a building is of the entry's own kind (landmark-own-kind): the Game Corner's and the Tower's are LANDMARK_DOORS'; a Center, Mart or Gym is one
     whose walls are a Center's, Mart's or Gym's (Route 5's Day Care calls its door a shop's and stood as Fuchsia's Mart); any other entry takes its kind as before."""
@@ -5895,8 +5903,21 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         stepped = [dict(e_, step=block_fit.way_in(fm, e_, e_['cells'][0])) if e_.get('arrow') else e_ for e_ in all_entries]
         houses = block_houses(stepped, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d), turned=lambda e_, d_: turned_away(fm, e_, d_))
         housed = {tuple(e_['at']) for h_ in houses for e_ in h_['entries']}
+        def narrower(h_, box):
+            e_ = h_['entries'][0]
+            if e_['kind'] != 'house':
+                return False
+            pick = narrower_house(models, md_list, e_, box, fm, ground_final)
+            if pick is None:
+                return False
+            convert_pl(pick, pick['rec'], h_['path'])
+            at = tuple(e_['at'])
+            pl_of[at] = (pick, pick['rec'], pick['door'])
+            meet_jobs[:] = [(pick, pick['rec'], j[2], pick['door']) if tuple(j[2]['at']) == at else j for j in meet_jobs]
+            return True
         blocked, refitted = block_fit.run(mid, fm, houses, log=log, ours=_block_tiles(maps),
-                                          unhoused=[e_ for e_ in stepped if e_['kind'] != 'cave' and tuple(e_['at']) not in housed], ground=ground_final)
+                                          unhoused=[e_ for e_ in stepped if e_['kind'] != 'cave' and tuple(e_['at']) not in housed], ground=ground_final,
+                                          narrower=narrower)
         doorless |= blocked      # rule e: no cell of a block is a fill cell
         for h_ in refitted:
             own_at = tuple(h_['entries'][0]['at'])

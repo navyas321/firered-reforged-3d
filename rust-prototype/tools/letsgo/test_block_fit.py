@@ -450,3 +450,24 @@ def test_the_ground_and_the_cut_read_a_fitted_building_where_it_stands():
     got, left = F.fitted_jobs(jobs, cuts, refitted)
     assert got[0][0]['dst'] == (2.0, 3.5) and got[0][0]['axis'] == (0.5, 1.0) and got[1][0]['axis'] is None
     assert [c[1] for c in left] == ['/o/a_1.glb']
+
+
+def test_a_house_too_wide_for_its_box_gives_way_to_a_narrower_one_or_is_left(tmp_path):
+    """Three Island and Safari Zone, measured: walls 11.4 and 12.6 wide on blocks of 4 and 6 cells: at 0.66 they stood on walked cells."""
+    fm = _map(['............', '....XXXX....', '....XXXX....', '....XXXX....', '............'])
+    path = _glb(tmp_path / 'h.glb', _house(0.0, 11.4, 0.5, 3.5))
+    entry = _entry([(5, 3)])
+    entry['kind'] = 'house'
+    said = []
+    before = open(path, 'rb').read()
+    block_fit.run('m', fm, [dict(path=path, entries=[entry], doors=[])], log=said.append)
+    assert any('REPORT' in s and 'h.glb is wider than its box' in s for s in said), said
+    assert _walls(path)[1] - _walls(path)[0] > 11.0, 'left as placed, never squeezed over the walked cells'
+    open(path, 'wb').write(before)
+
+    def narrower(h, box):
+        _glb(h['path'], _house(3.5, 7.5, 0.5, 3.5))
+        return True
+    block_fit.run('m', fm, [dict(path=path, entries=[entry], doors=[])], log=lambda s: None, narrower=narrower)
+    x0, x1 = _walls(path)[:2]
+    assert 3.4 <= x0 and x1 <= 7.6, (x0, x1)

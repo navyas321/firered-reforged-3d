@@ -7,6 +7,7 @@ building's own end wall, and the doorway is cut at each entry's cells.
 
 Tiles throughout; a placed building's file carries them through its `letsgo_root` node (translation and one scale)."""
 import math
+import os
 import struct
 
 import doorless_houses
@@ -182,6 +183,19 @@ def target_box(block, ways):
         return None
     best = max(found, key=lambda b: (sum(_on_edge(b, f, s) for f, s, _ in ways), (b[1] - b[0]) * (b[3] - b[2])))
     return best if all(_on_edge(best, f, s) for f, s, _ in ways) else None
+
+
+OVER_BOX = 0.25      # a wall this far past its box stands on the walked cell beside it
+
+
+def too_wide(path, box):
+    """Whether no fit keeps the walls of the building of `path` inside `box`: at the narrowest the rule allows (SCALE_MIN) they still pass it. A row of bays is cut
+    to the box by `fit` and is not one."""
+    tris = read_tris(path)
+    x0, x1, z0, z1 = walls_box(tris)
+    over_x = (x1 - x0) * SCALE_MIN - (box[1] - box[0])
+    over_z = (z1 - z0) * SCALE_MIN - (box[3] - box[2])
+    return (over_x > OVER_BOX and not bay_of(tris)) or over_z > OVER_BOX
 
 
 def _normal(t):
@@ -587,7 +601,7 @@ def town_leaf(pl, face, floor):
     return dict(pl, src=tuple(face), dst=tuple(face), axis=None), door
 
 
-def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None):
+def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None, narrower=None):
     """The step over one map, after the doors are paired with entries and before the ground meets the buildings. `houses`: [dict(path=the placed building's glb,
     entries=[FireRed entries it stands for], doors=[(x, z) of the model's own doorways as placed])]. A block's buildings are all the model's or all fitted. Returns
     (the block cells of every block: none is a fill cell, rule e; the houses fitted anew)."""
@@ -638,8 +652,14 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None):
             name = f'{mid}: building of entry {h["entries"][0]["cells"][0]}'
             ways = [faces(fm, e) for e in h['entries']]
             floor = min(floor_at(w) for w in ways)
-            if target is None or target[1] - target[0] < 1 or target[3] - target[2] < 1:
-                log(f'{name}: no rectangle of its block has its way in on its edge: not fitted, it stands as placed, its way in is opened')
+            wide = target is not None and too_wide(h['path'], target)
+            if wide:      # no wall on a cell one walks on: a narrower house of the town takes the box, else this one is left where it is
+                log(f'{name}: REPORT: {os.path.basename(h["path"])} is wider than its box {target} at the narrowest the rule allows')
+                if narrower and narrower(h, target):
+                    wide = False
+                    log(f'{name}: a narrower house of the town takes its place')
+            if target is None or wide or target[1] - target[0] < 1 or target[3] - target[2] < 1:
+                log(f'{name}: no fit keeps it on its block with its way in on the edge: not fitted, it stands as placed, its way in is opened')
                 have = walls_box(read_tris(h['path']))
                 filled |= {(x, z) for x, z in cells if have[0] < x < have[1] and have[2] < z < have[3]}
             else:
