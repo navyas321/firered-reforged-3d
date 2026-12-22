@@ -41,13 +41,14 @@ import json
 import math
 from fractions import Fraction
 import os
+import pickle
 import re
 import shutil
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses  # noqa: E402
+import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -248,6 +249,10 @@ _AREA_GROUND = {}
 def area_ground_sums(area, models):
     """0.17.1: the ground faces of every model the table puts in `area` (caves apart), as world_fit.ground_sums adds them; made once per area."""
     if area not in _AREA_GROUND:
+        got = shared_things(('ground', area))
+        if got is not None:
+            _AREA_GROUND[area] = got
+            return got
         acc, total = [0.0, 0.0, 0.0], 0.0
         for rows in plan().values():
             for r in rows:
@@ -258,6 +263,7 @@ def area_ground_sums(area, models):
                 acc = [x + y for x, y in zip(acc, a)]
                 total += t
         _AREA_GROUND[area] = (acc, total)
+        share_things(('ground', area), _AREA_GROUND[area])
     return _AREA_GROUND[area]
 
 
@@ -2180,6 +2186,7 @@ def forget_buildings(rec):
         del _BUILDINGS[k]
 
 
+@step_clock.tally('split buildings')
 def join_split_buildings(models, pairs, fits, log=print):
     """BUG-268a6413 (D-1125): a building the node rule splits off (building_of: a building node of its own) that fits at its entry at no scale
     stays with the building that carried it before the node rule. `pairs`: [(entry, model record, door)], every entry of the map with a door
@@ -2455,11 +2462,28 @@ class Models:
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
         if not os.path.isdir(d):
+            # setup-speed: decoded once a run; each part takes a copy of its own (it writes derived pictures beside them)
+            run = os.environ.get(AREA_THINGS_ENV)
+            shared = os.path.join(run, 'tex', area) if run else None
+            if shared and os.path.isdir(shared):
+                try:
+                    shutil.copytree(shared, d)
+                    return d
+                except OSError:      # (shutil.Error too) a file held or gone: decoded here, from nothing
+                    shutil.rmtree(d, ignore_errors=True)
             for _, data in gfpak.read(os.path.join(self.field, area + '.gfpak')):
                 if data[:4] == b'BNTX':
                     bntx.export(data, d)
+            if shared and os.path.isdir(d):
+                mine = '%s.%d' % (shared, os.getpid())
+                try:
+                    shutil.copytree(d, mine)
+                    os.rename(mine, shared)      # whole or not at all
+                except OSError:      # another part was first, disk full, a held file: not shared, nothing left
+                    shutil.rmtree(mine, ignore_errors=True)
         return d
 
+    @step_clock.tally('model get')
     def get(self, area, name, root, lane=None, log=print):
         """`lane` (R17): the FireRed map a lane map's model is fitted to (lane_fit): the model is loaded as always, then moved onto that map's
         rails and rows (in `load`, so a model read again after it was lightened is fitted the same), and every reader of its positions sees the moved ones."""
@@ -3506,6 +3530,7 @@ def tree_fit_maps(maps, rows_by_map):
     return sorted(m for m, v in maps.items() if not v.get('released') and not v.get('north') and m in rows_by_map and not any(r['cave'] for r in rows_by_map[m]))
 
 
+@step_clock.tally('scene fits')
 def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None, maps=None):
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
@@ -3913,15 +3938,64 @@ def read_kept(out, mid, models):
 
 
 _AREA_THINGS = {}
+# setup-speed: the run's folder of area_things answers, shared by its part processes (run_parts). In the run of 1.3.2 the parts read the other models of their
+# areas 66 times over: 2450 of the fill step's 2456 seconds. Unset (one process, a lone map): nothing is written or read.
+AREA_THINGS_ENV = 'FR3D_AREA_THINGS_DIR'
 
 
-_SEA_ROCK = {}      # Let's Go's sea rock, cut once a process
+def area_things_folder(work):
+    """The run's folder, made empty: an answer of a run before (other code, other game files) is never read."""
+    folder = os.path.join(work, 'area-things')
+    shutil.rmtree(folder, ignore_errors=True)
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def _shared_things_path(key):
+    folder = os.environ.get(AREA_THINGS_ENV)
+    return os.path.join(folder, hashlib.sha256(repr(key).encode('utf-8')).hexdigest()[:32] + '.pickle') if folder else None
+
+
+def shared_things(key):
+    """What another process of this run read for `key`, or None: also when its file cannot be opened or read whole (a virus scanner holds it, a full disk
+    cut it short). The shared folder never stops a map: the process then reads the model itself."""
+    path = _shared_things_path(key)
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, 'rb') as f:
+            return pickle.load(f)
+    except MemoryError:
+        raise
+    except Exception:      # OSError, EOFError, and whatever a cut pickle raises
+        return None
+
+
+def share_things(key, got):
+    """Written whole under a name of this process's own, then moved in: a reader never sees a part of it."""
+    path = _shared_things_path(key)
+    if not path:
+        return
+    mine = '%s.%d' % (path, os.getpid())
+    try:
+        with open(mine, 'wb') as f:
+            pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(mine, path)
+    except OSError:      # disk full, a held file, another process's same answer being read: not shared, nothing left
+        try:
+            os.remove(mine)
+        except OSError:
+            pass
+
+
+_SEA_ROCK = {}      # Let's Go's sea rock, cut once a work folder (the cut file lies in it)
 
 
 def lets_go_sea_rock(models, work):
     """BUG-9f8873ae: Let's Go's own sea rock, cut from the dock town's model (Vermilion's town006_00) as one thing with its foot at height 0: (file, width, height), or
     None when the model read has no such part (the made rock is used then)."""
-    if 'rock' not in _SEA_ROCK:
+    cut = _SEA_ROCK.get(work)
+    if work not in _SEA_ROCK or (cut and not os.path.exists(cut[0])):
         row = next((r for rows_ in plan().values() for r in rows_ if r['model'] == 'town006_00'), None)
         got = None
         if row is not None:
@@ -3937,8 +4011,8 @@ def lets_go_sea_rock(models, work):
                 gf2glb.convert(rec['tmp'], rec['texdir'], out, root=froot, skip_parts=skip, lift=lambda x, z: -low / SCALE, stand=lambda x, z: 0.0,
                                soft=scenery_kinds.soft_of(False), authored=lambda x, z: low / SCALE)
                 got = (out, max(max(xs) - min(xs), max(zs) - min(zs)), max(ys) - low)
-        _SEA_ROCK['rock'] = got
-    return _SEA_ROCK['rock']
+        _SEA_ROCK[work] = got
+    return _SEA_ROCK[work]
 
 
 def area_things(models, row):
@@ -3947,6 +4021,10 @@ def area_things(models, row):
     from the game's file and the table alone, so it is the same whichever maps a run makes. Read once per process and model."""
     key = (row['area'], row['model'], (row['root'][0], row['root'][1]))
     if key not in _AREA_THINGS:
+        got = shared_things(key)
+        if got is not None:
+            _AREA_THINGS[key] = got
+            return got
         ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE), None)   # the cache key's last place is the lane (none here)
         fresh = ckey not in models.cache
         light = not fresh and models.light(models.cache[ckey])
@@ -3958,6 +4036,7 @@ def area_things(models, row):
             del models.cache[ckey]      # only its fill things are kept: a model read for this alone is not held (the run's memory)
         elif light:
             models.lighten(models.cache[ckey])      # a stand-in candidate's model (candidates) stays light
+        share_things(key, _AREA_THINGS[key])
     return _AREA_THINGS[key]
 
 
@@ -4533,6 +4612,7 @@ def map_seams(mid, fm, rows):
     return seams
 
 
+@step_clock.tally('paired doors')
 def paired_doors(models, maps, mid):
     """The own building of each entry of an outdoor map, from the world table, the plan and Let's Go's files alone: {entry tile: (the plan row, the node of the door
     Let's Go draws for it)}, by the fit import_map makes for that map (world_fit.fit_moves over each row's model, the entries of that row's band). No other
@@ -5197,6 +5277,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return None
         return second_copy(models, candidates(models, md_list, e, own, fm, owned_doors), e, fm, ground_final, occupied, north)
 
+    @step_clock.tally('place entry')
     def place_entry(e, final=False):
         if tuple(e['at']) in row_claimed:
             return None      # the row's own house is drawn here (row_claimed, above): no stand-in, nothing listed as left without a building
@@ -6547,10 +6628,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
-                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2])      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     if key[3]:
                         # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
                         fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
+                    glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
@@ -6726,6 +6808,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         f'of their kind to fill them')
     clock.finish()
     log(clock.line(mid))      # the step seconds of this map and its clock times (step_clock.py)
+    log(step_clock.calls_line(mid))
     return entry
 
 
@@ -6897,6 +6980,7 @@ def sevii_ceiling_lids(faces_out, pictures, rates, ceiling, donor_glb, faces, de
         rates['top'] = stand_in.picture_rate(faces, ceiling)
 
 
+@step_clock.tally('sevii ground')
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=None, plan=()):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -8217,11 +8301,26 @@ def water_pass(out, log=print, mids=None):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
             mid, _, entry, _ = got
             manifest[mid] = entry
-    same_town.apply(out, manifest, maps_, log=log)      # saffron-from-the-routes: after every map, so the town's houses are made
     path = os.path.join(out, 'scenery.json')
-    with open(path + '.part', 'w', encoding='utf-8') as fh:
-        json.dump(manifest, fh, indent=1)
-    os.replace(path + '.part', path)
+
+    def save():
+        with open(path + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(path + '.part', path)
+    save()      # ahead of the last step: its error never costs the list of the maps the run made
+
+    def towns(unit):
+        left = json.loads(json.dumps(manifest))
+        return {m: left[m] for m in same_town.apply(out, left, maps_, log=log)}
+    # saffron-from-the-routes: after every map, so the town's houses are made. The endings name copies, not links: the step writes the height file in place.
+    piece = next(iter(same_town.PIECE_OF))
+    if piece not in manifest:
+        return
+    with stopped.keeping(out):
+        got = stopped.Guard('same town', towns, whole=('.json', '.glb'), others=tuple(maps_))((out, piece))
+    if not stopped.note(got) and got:
+        manifest.update(got)
+        save()
 
 
 def water_pass_size(out, entry):
@@ -8290,6 +8389,9 @@ def wet_unit_made(unit):
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
         if not (MAPS.get(mid) or {}).get('released') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
+            with open(path, 'w', encoding='utf-8') as fh:
+                json.dump(left, fh, indent=1)
+        if not (MAPS.get(mid) or {}).get('released') and low_over_walked.apply(out, mid, maps_[mid], left[mid], log=lines.append, maps=maps_):      # BUG-2601b098
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
@@ -8713,8 +8815,10 @@ def main(romfs, out, work, only=None, log=print):
         write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)
         timeline.to('the parts')      # a named run's other maps keep the walls the folder holds
 
+        area_things_dir = area_things_folder(work)
+
         def launch(index, part, part_out, part_work, base):
-            env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work)
+            env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work, **{AREA_THINGS_ENV: area_things_dir})
             return subprocess.Popen([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, part_out] + part, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
         maps_ = world()
