@@ -2475,6 +2475,14 @@ def sea_rectangle(sea_path):
     return (min(v[0] for v in vs), max(v[0] for v in vs), min(v[2] for v in vs), max(v[2] for v in vs), vs[0][1], name)
 
 
+def sheet_carries_sea(rect, datum, edge_cells, tol=0.05):
+    """route20-horizon-wedges: whether the donor sheet `rect` (`sea_rectangle`'s box) is the sea the apron carries on: it lies at the sea's level `datum` (Route 25's lake at 8.46 and the
+    lakes of Routes 16 and 17 at 0.0 are no sea), and it reaches every water cell of the open edges `edge_cells` [(x, z)] (a strip of another water body that stops short of an open edge, as
+    Cinnabar's north channel or a strip of Route 18's south, is not the sheet that edge's sea is)."""
+    x0, x1, z0, z1, y = rect[:5]
+    return abs(y - datum) <= tol and bool(edge_cells) and all(x0 - 0.5 <= x <= x1 + 0.5 and z0 - 0.5 <= z <= z1 + 0.5 for x, z in edge_cells)
+
+
 def sea_holes(sea_path, cells):
     """BUG-2bb4ca64 (the sea bed seen through the sea at S.S. Anne's dock): the sorted `cells` (x, z) whose middle no triangle of the sea file's flat
     sheet lies over. The donor's sheet is a rectangle with rectangular holes where Let's Go drew something else on the water (the ship's berth and

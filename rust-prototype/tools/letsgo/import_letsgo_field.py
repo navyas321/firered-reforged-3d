@@ -5493,6 +5493,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
     forced_tree_cells = set()      # forest-crownless: the cells the bare tall trunks stood on (area_rules.bare_trunk); the fill's tree cells
+    water_seen = {}      # route20-horizon-wedges: the water sheets the map's models keep, so a second model's twin of one is dropped (area_rules.water_twin)
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -5779,6 +5780,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return False                                                 # CE-3: under a bridge; CE-5: a fountain's own water
             if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
+            if kind == 'water' and len(c) >= 4 and area_rules.water_twin(water_seen, id(md), [(p[0] * s + tx, p[1] * s + tz) for p in c[3]], c[2] * s + md['offset'] + map_offset):
+                return True                                                  # route20-horizon-wedges: another model of this map keeps this very sheet
             if gate_openings and terrain.is_ground(name, cave) and any(gate_opening.goes(op_, fl_, sx, c[2] * s + md['offset'] + map_offset, sz) for op_, fl_ in gate_openings):
                 return True                                                  # CAVE-GATE-OPEN-1221: no ground or cliff stands between a cave gate's posts above its floor
             if bank_caps and name.lower().startswith(CLIFF_MATERIAL) and any(cx0 - 0.01 <= sx <= cx1 + 0.01 and cz0 - 0.01 <= sz <= cz1 + 0.01 for cx0, cx1, cz0, cz1, *_ in bank_caps):
@@ -5994,6 +5997,25 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         + (f' (first {ramps[:8]})' if ramps else ''))
     if cave and MAPS.get(mid, {}).get('terraced'):
         cave_treads(mid, fm, grid, res, out, entries_out, log)      # CAVE-FALLS-STAIRS part S: before the walking height is read off the drawn floor (MC-10)
+    if not cave and not stand and mid not in HARBOUR_MAPS and area_rules.open_sea_sides(fm):
+        # route20-horizon-wedges: the sea of the models' own is a donor rectangle that ends inside the picture; on the sides that open on the sea (no connected map, a sea edge)
+        # it is carried on as the harbours' is (wet_rules.write_sea_apron), from the first scene file that holds a flat sea sheet
+        sides_ = area_rules.open_sea_sides(fm)
+        far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
+        for e_ in list(entries_out):
+            if e_.get('building'):
+                continue
+            path_ = os.path.join(out, os.path.basename(e_['path']))
+            rect_ = wet_rules.sea_rectangle(path_)
+            # the sheet that IS this map's sea: at the datum, reaching every water cell of the open edges (Route 25's lake, Routes 16 and 17's, a strip of Cinnabar's north channel are not)
+            if rect_ is None or not wet_rules.sheet_carries_sea(rect_, SEA_LEVEL, area_rules.open_edge_water(fm, sides_)):
+                continue
+            far = wet_rules.write_sea_apron(far_dst, path_, sides_)
+            if far:
+                entries_out.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the sea of the models' own carried on past the donor's rectangle on the map's open sides (BUG-18d92d0a, BUG-bb4a0f42)",
+                                        sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))
+                log(f'{mid}: the sea carried on past the donor rectangle on {sides_} (from {os.path.basename(e_["path"])})')
+                break
     if bent:
         # MC-10: the walking height of a cell one walks on is the floor as it is drawn there (the highest floor face of the bent scenes at
         # each sample), so the player never stands in the floor or above it; what steps remain are the drawn floor's own.

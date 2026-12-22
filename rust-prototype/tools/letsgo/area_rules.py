@@ -678,6 +678,34 @@ def stacked(props):
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
 
 
+def open_sea_sides(fm):
+    """route20-horizon-wedges (BUG-18d92d0a, BUG-bb4a0f42): the sides of a map the sea goes on past, FireRed's names (up = -z): a side that meets no connected map and whose
+    edge row (or column) is half water or more (a canyon's one pool is not a sea: the half rule of import_letsgo_field.sea_beyond_edge). The donor's sea sheet is a rectangle
+    that ends inside the picture; on these sides wet_rules.write_sea_apron carries it on to the horizon, as it does for the harbours."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    joined = {c['direction'] for c in fm['connections']}
+    edges = {'up': tiles[0], 'down': tiles[h - 1], 'left': [tiles[z][0] for z in range(h)], 'right': [tiles[z][w - 1] for z in range(h)]}
+    return [d for d in ('up', 'down', 'left', 'right') if d not in joined and 2 * sum(1 for c in edges[d] if c == 'W') >= len(edges[d])]
+
+
+def open_edge_water(fm, sides):
+    """The water cells (x, z) on the edge row or column of each of `sides` (`open_sea_sides`)."""
+    tiles = fm['tiles']
+    h, w = len(tiles), len(tiles[0])
+    on = {'up': lambda x, z: z == 0, 'down': lambda x, z: z == h - 1, 'left': lambda x, z: x == 0, 'right': lambda x, z: x == w - 1}
+    return sorted((x, z) for z in range(h) for x in range(w) if tiles[z][x] == 'W' and any(on[d](x, z) for d in sides))
+
+
+def water_twin(seen, who, corners, height):
+    """route20-horizon-wedges (BUG-18d92d0a item 3, two sheets of one file): whether a water triangle (its three corners (x, z) and its height, world units)
+    was already kept by another model of the map. Route 20's two area models (route20_4 and route20_5) each carry the donor's whole sea, the same
+    sheets at the same places, so every sheet was drawn twice, lying on itself. `seen` is {key: model}, filled here: the first model to keep a sheet owns it,
+    the same model meeting it again (one sheet cut in two draws) is no twin."""
+    key = (tuple(sorted((round(x, 2), round(z, 2)) for x, z in corners)), round(height, 2))
+    return seen.setdefault(key, who) != who
+
+
 def seam_cuts(kind, beyond_seam):
     """CE-10: whether a triangle past the seam between two models of one frame is left to the other model: a bridge's piece never is
     (Let's Go's Nugget Bridge is two models' pieces that join at 31.25, the seam between their bands is at 30: the deck had a gap)."""
