@@ -1,4 +1,5 @@
-"""ground-one-height (design family G): the one row of the change names every outdoor map with a model, by the rule."""
+"""ground-one-height (design family G): the one row of the change names every outdoor map with a model, by the rule. A released map (Pallet, Route 1)
+is made by the released importer, which none of this touches."""
 import json
 import os
 import sys
@@ -12,4 +13,4 @@ def test_the_ground_row_names_every_outdoor_map_with_a_model():
                         'the-ground-is-finished-before-it-is-cut.json')
     row = json.load(open(path, encoding='utf-8'))
     plan = ilf.plan()
-    assert row['areas'] == sorted(m for m in ilf.MAPS if m in plan and not any(r['cave'] for r in plan[m]))
+    assert row['areas'] == sorted(m for m in ilf.MAPS if m in plan and not ilf.MAPS[m].get('released') and not any(r['cave'] for r in plan[m]))
