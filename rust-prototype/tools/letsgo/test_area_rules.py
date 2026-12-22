@@ -180,7 +180,7 @@ def test_a_cave_fill_takes_no_crystal_that_stands_on_its_point():
         def ring(r, y):
             return [(x + r, y, 0.0), (x, y, r), (x - r, y, 0.0), (x, y, -r)]
         a, b = ring(foot, 0.0), ring(top, 1.0)
-        tris = [('crystal', t) for i in range(4) for t in ((a[i], a[(i + 1) % 4], b[i]), (a[(i + 1) % 4], b[(i + 1) % 4], b[i]))]
+        tris = [('crystal_t004d01_02', t) for i in range(4) for t in ((a[i], a[(i + 1) % 4], b[i]), (a[(i + 1) % 4], b[(i + 1) % 4], b[i]))]
         r = max(foot, top)
         return dict(kind='rock', key=(0, x), centre=(x, 0), bbox=(x - r, x + r, -r, r), tris=tris, low=0.0, path='')
     down, up = cone(0, 0.02, 0.3), cone(3, 0.3, 0.02)

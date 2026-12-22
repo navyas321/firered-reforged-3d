@@ -4450,8 +4450,10 @@ def late_stones(cave, late, rocks_by_model, own):
 
 
 def point_down(p):
-    """A piece that stands on its point: its lowest tenth is under 0.4 as wide as its upper half. A cave model's hanging crystals are such (Cerulean: rows of
+    """A crystal that stands on its point: its lowest tenth is under 0.4 as wide as its upper half. A cave model's hanging crystals are such (Cerulean: rows of
     them stood on the floor)."""
+    if not all((name or '').lower().startswith('crystal') for name, _ in p['tris']):
+        return False      # a boulder's foot is narrow too; only the crystals were seen turned over
     pts = [v for _, tri in p['tris'] for v in tri]
     low, high = min(v[1] for v in pts), max(v[1] for v in pts)
 
