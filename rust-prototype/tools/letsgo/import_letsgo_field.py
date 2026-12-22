@@ -6201,8 +6201,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
     pond_count = len(ponds)
     if on_sea:
-        ponds, beds = [], stand_in.sea_beds(mid, fm, lambda x, z: terrain.sample(res, grid, x, z), sea_levels)
-        log(f'{mid}: {len(beds)} group(s) of water cells lie on a bed under the sea at {min(sea_levels)} (SV-8)')
+        ponds, beds = stand_in.island_water(mid, fm, lambda x, z: terrain.sample(res, grid, x, z), sea_levels)
+        log(f'{mid}: {len(beds) - len(ponds)} group(s) of water cells lie on a bed under the sea at {min(sea_levels)} (SV-8), {len(ponds)} inland pond(s) under their shore')
     else:
         ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
     if has_sea and pond_count:

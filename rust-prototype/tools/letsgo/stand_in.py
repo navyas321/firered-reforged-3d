@@ -414,6 +414,23 @@ def sea_beds(mid, fm, ground, sea_levels):
     return beds
 
 
+POND_WATER = 0x10      # MB_POND_WATER (metatile_behaviors.h)
+
+
+def island_water(mid, fm, ground, sea_levels):
+    """An island's water in two: (ponds, beds). A group of water cells that touches no edge of the map and is all FireRed's pond water is a pond: it
+    stands just under its own shore (area_rules.ponds), as ponds do everywhere. Laid at the sea's level it lay in a pit up to two units under
+    the ground round it (BUG-5b7982dc, Berry Forest). Every other group lies under the sea (sea_beds). `beds`: what the ground goes down under,
+    both kinds."""
+    import area_rules
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    inland = {c for g in area_rules.ponds(fm, ground) if all(0 < x < w - 1 and 0 < z < h - 1 and fm['behaviors'][z * w + x] == POND_WATER for x, z in g['set'])
+              for c in g['set']}
+    ponds = area_rules.ponds(fm, ground, inland) if inland else []
+    beds = [b for b in sea_beds(mid, fm, ground, sea_levels) if not b['set'] <= inland]
+    return ponds, beds + ponds
+
+
 def sea_offset(wet, covered):
     """SV-8: where the map lies on its donor's sea: the offset (dx, dz), in whole tiles, that puts every water cell of the map
     (`wet`, (x, z) cells) on a tile the sea's own water faces cover (`covered`, the tiles of the donor's sea file at root 0 whose
