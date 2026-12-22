@@ -677,3 +677,15 @@ def test_a_sheet_in_the_air_is_not_left_floating_over_walked_floor(monkeypatch):
     R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
                     lambda tris, suffix, centre: suffix, extras, dropped)
     assert [e["source"].split(":")[1] for e in extras] == ["mat01"] and dropped == ["r000/made:glass01"], (extras, dropped)
+
+
+def test_what_stands_wholly_beyond_the_walls_is_not_made(monkeypatch):
+    """24 rooms (12-22): Let's Go's surroundings stood up to 30 cells outside FireRed's room, seen over its walls or costing loading only."""
+    boxes = {"in": ((-0.5, 0, -0.5), (0.5, 1, 0.5)), "wide": ((-20, 0, -15), (20, 1, 15))}
+    def extra(name, at, path="in", scale=1.0):
+        return {"path": path, "at": at, "scale": scale, "source": name}
+    extras = [extra("on the floor", [3, 3]), extra("on the wall's edge", [10.6, 3]), extra("east", [12, 3]), extra("north", [3, -30]),
+              extra("west", [-1.8, 3]), extra("south", [3, 9.8]), extra("a backdrop round the room", [5, 4], "wide"), extra("small far off", [-10, 3], "wide", 0.1)]
+    kept, gone = R.beyond_the_walls(extras, (10, 8), boxes.__getitem__)
+    assert [e["source"] for e in kept] == ["on the floor", "on the wall's edge", "a backdrop round the room"], kept
+    assert [e["source"] for e in gone] == ["east", "north", "west", "south", "small far off"], gone

@@ -1,0 +1,29 @@
+{
+  "id": "beyond-the-walls-nothing-is-made",
+  "areas": [
+    "CeladonCity_Condominiums_3F",
+    "CeladonCity_Gym",
+    "FiveIsland_RocketWarehouse",
+    "FuchsiaCity_Gym",
+    "PalletTown_ProfessorOaksLab",
+    "PokemonLeague_ChampionsRoom",
+    "PokemonTower_7F",
+    "SaffronCity_Gym",
+    "SilphCo_11F",
+    "SilphCo_2F",
+    "SilphCo_3F",
+    "SilphCo_4F",
+    "SilphCo_5F",
+    "SilphCo_6F",
+    "SilphCo_7F",
+    "SilphCo_8F",
+    "SilphCo_9F",
+    "UndergroundPath_EastEntrance",
+    "UndergroundPath_NorthEntrance",
+    "UndergroundPath_WestEntrance",
+    "ViridianCity_Gym"
+  ],
+  "changes": "Let's Go's surroundings that lay wholly outside a room's walls are no longer made",
+  "gains": "rooms end at their walls as FireRed's do, and load less",
+  "at": "1.4.0"
+}
