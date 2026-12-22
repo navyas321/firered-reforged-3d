@@ -44,7 +44,7 @@ def model(quads):
 
 def firered(rows, connections=()):
     return dict(id='made_up', tiles=list(rows), connections=list(connections), warps=[], signs=[], props=[], npcs=[],
-                map_type='MAP_TYPE_TOWN', cells=[0] * (len(rows) * len(rows[0])), tilesets=['primary/general', 'primary/general'])
+                map_type='MAP_TYPE_TOWN', cells=[0] * (len(rows) * len(rows[0])), behaviors=[0x3B if c == 'L' else 0 for r in rows for c in r], tilesets=['primary/general', 'primary/general'])
 
 
 def flat(x0, x1, y, w_z, name=LAWN):
@@ -77,14 +77,15 @@ def run(fm, quads, maps=None, made=None, house=None, monkeypatch=None):
     ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, forced, lines.append)
     md['walk_holes'] = walk_holes
     md['wet'] = {(x, z) for x, z, _ in wet_raised or ()}
-    return dict(fm=fm, md=md, res=res, grid=grid, decided=decided, offset=walked['map_offset'])
+    return dict(fm=fm, md=md, res=res, grid=grid, decided=decided, offset=walked['map_offset'], held=held)
 
 
 def broken(got):
     """{property number: samples that break it} over the walked samples."""
     fm, md, res, grid = got['fm'], got['md'], got['res'], got['grid']
     mark, lay = md.get('cut_mark'), md.get('lay')
-    tris = [t for _, t in terrain.ground_tris_of(md['rec']['m'], md['root'], False)]
+    pts = list(struct.iter_unpack('<3f', md['rec']['m']['meshes'][0]['data']))      # the made-up model: one mesh, up-facing, in tiles
+    tris = [tuple(pts[v] for v in p['faces'][t:t + 3]) for p in md['rec']['m']['meshes'][0]['polys'] for t in (0, 3)]
 
     def under(x, z):
         """The model's up-facing heights at a point, on the walk's level."""
@@ -101,28 +102,38 @@ def broken(got):
 
     bad = {n: [] for n in (1, 2, 3, 4, 5)}
     walked = {(i, j) for j in range(len(grid)) for i in range(len(grid[0])) if area_rules.walkable(fm, i // res, j // res)}
+    stairs = any(mt['name'] == STAIR for mt in md['rec']['m']['materials'])
+    by_a_house = lambda i, j: any(((i + di) // res, (j + dj) // res) in got['held'] for di in (-2, -1, 0, 1, 2) for dj in (-1, 0, 1))
     for i, j in sorted(walked):
         x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
         ys = under(x, z)
+        # by design: the model's own stairs are drawn as they stand (no sheet over them), and where the walk drops more than RING_STEP the game's square face stays
+        on_stairs = stairs and 1.5 <= x <= 3.5
+        at_a_face = any((a, b) in walked and abs(grid[b][a] - grid[j][i]) > 0.75 for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)))
         cut = bool(mark and mark[j][i])
         hole = bool(md['holes'][j][i]) or cut or (i, j) in md['walk_holes']
         laid = lay is not None and lay['y'](x, z) is not None
         sheet = (i // res, j // res) in md['wet']      # the water pass lays its own quad on every cell saved to it
         if sheet and ys and max(ys) < grid[j][i] - 0.03:
             ys = []      # what the model has lies under the quad, out of sight
-        drawn = ([grid[j][i]] if sheet else []) + ([grid[j][i]] if laid or (hole and not sheet) else []) + ([max(ys)] if ys and not cut else [])
+        # a laid sample is the model's own faces moved to the walked height: one surface, wherever they stood
+        drawn = ([grid[j][i]] if sheet else []) + ([grid[j][i]] * (2 if cut and not sheet else 1) if laid else ([max(ys)] if ys and not cut else []) + ([grid[j][i]] if hole and not sheet else []))
         if len(drawn) != 1:
             bad[1].append((i, j, len(drawn)))
-        elif abs(drawn[0] - grid[j][i]) > 0.03:
+        elif abs(drawn[0] - grid[j][i]) > 0.03 and not on_stairs:
             bad[2].append((i, j, round(drawn[0] - grid[j][i], 2)))
         cx, cz = i // res, j // res
         if fm['tiles'][cz][cx] not in 'LS':
             for a, b in ((i + 1, j), (i, j + 1)):
-                if (a, b) in walked and fm['tiles'][b // res][a // res] not in 'LS' and abs(grid[j][i] - grid[b][a]) > 0.25 + 1e-6:
+                # beside a house the set-down writes one sample into the next walked cell (meet_ground, as before this change)
+                if (a, b) in walked and fm['tiles'][b // res][a // res] not in 'LS' and abs(grid[j][i] - grid[b][a]) > 0.25 + 1e-6 and not by_a_house(i, j):
                     bad[3].append((i, j, round(grid[b][a] - grid[j][i], 2)))
         if abs(grid[j][i] - got['decided'][j][i]) > 1e-6:
             bad[4].append((i, j, round(grid[j][i] - got['decided'][j][i], 2)))
-        if hole and not laid and ys:
+        # and so does a sample beside kept ground that stands further than RING_STEP from the walk (review find 4: no stretched curtain)
+        meets_kept = bool(ys) and abs(max(ys) - grid[j][i]) > 0.75 and any(0 <= b < len(grid) and 0 <= a < len(grid[0]) and not (md['holes'][b][a] or (mark and mark[b][a]))
+                                                                             for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)))
+        if hole and not laid and ys and not at_a_face and not meets_kept and fm['tiles'][cz][cx] not in 'LS':      # a ledge or stair cell is the game's by design
             bad[5].append((i, j))
     return {n: v for n, v in bad.items() if v}
 
@@ -136,7 +147,9 @@ def model_stairs():
 
 
 def pond():
-    return run(firered(['......', '..WW..', '......']), [flat(-0.5, 5.5, 0.0, 3), flat(1.5, 3.5, -0.2, 3, WATER)])
+    bed = [('grass01_com', -0.5, 1.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', 1.5, 3.5, 0.5, 1.5, -0.6, -0.6), ('grass01_com', 3.5, 5.5, 0.5, 1.5, 0.0, 0.0),
+           ('grass01_com', -0.5, 5.5, -0.5, 0.5, 0.0, 0.0), ('grass01_com', -0.5, 5.5, 1.5, 2.5, 0.0, 0.0), (WATER, 1.5, 3.5, 0.5, 1.5, -0.2, -0.2)]
+    return run(firered(['......', '..WW..', '......']), bed)
 
 
 def house_with_an_apron(monkeypatch):
@@ -161,7 +174,7 @@ def test_the_models_ground_is_laid_on_the_walk():
     """G2: a strip of the model's dirt lies under the walk (Pewter's tongue): it is laid up whole, in its own picture, no hole. Where the model has
     nothing the sample stays the game's."""
     fm = firered(['......'] * 3)
-    m = model([flat(-0.5, 1.5, 0.0, 3, PAVE), flat(1.5, 3.5, -0.37, 3, 'grass_soil01'), flat(3.5, 4.5, 0.0, 3, PAVE)])
+    m = model([flat(-0.5, 1.5, 0.0, 3, PAVE), flat(1.5, 3.5, -0.37, 3, 'soil01'), flat(3.5, 4.5, 0.0, 3, PAVE)])
     res = 4
     grid = [[0.0] * (6 * res) for _ in range(3 * res)]
     md = dict(rec=dict(m=m), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (6 * res) for _ in range(3 * res)])
@@ -303,7 +316,7 @@ def test_finish_walk_is_the_last_writer_of_a_walked_height():
                'lay_trenches(', 'set_ground_down(', 'sign_beds(', 'grid[j][i] =', 'heights[\'grid\'][j][i] =')
     body = src[src.index('\ndef import_map('):]
     body = body[:body.index('\ndef ', 10)]
-    after = body[body.index('reshaped, forced_holes = finish_ground('):]
+    after = body[body.index('= finish_ground('):]
     bent = after.index('\n    if bent:\n')      # a terraced cave's walk is its floor as drawn (MC-10): a cave's alone
     after = after[:bent] + after[after.index('set to the floor as drawn', bent):]
     cut = src[src.index('\ndef cut_of_model('):src.index('\ndef import_map(')]

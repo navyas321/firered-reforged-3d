@@ -279,8 +279,11 @@ def level_from_models(fm, md_list, offset, grid, res, firered):
     laid on them)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates, kinds = model_layers(md_list, offset, w, h, res, firered)
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water, as `apply` reads them
+    if roofed:
+        fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
     got = plan_from(fm, layers, rates, kinds.get, grid, res)
-    for (x, z), lv, _ in got['raised']:
+    for (x, z), lv, _ in got['raised'] + [r for r in got.get('water', ()) if r[0] in roofed]:      # a roofed cell stands at the water's level
         for j, i in _cell_samples(x, z, res):
             grid[j][i] = lv
     sunk = [[x, z, lv] for (x, z), lv, _ in got['raised'] if (x, z) in got['sunk']]
@@ -3313,6 +3316,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     heights = json.load(open(hpath, encoding='utf-8'))
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']]
     res = heights['res']
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water to look at
+    if roofed:
+        fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
     unsaved = []
