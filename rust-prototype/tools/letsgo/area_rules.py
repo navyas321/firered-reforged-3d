@@ -207,6 +207,12 @@ def cave_holes(holes, res, standable):
     return [[bool(v) and standable(i // res, j // res) for i, v in enumerate(row)] for j, row in enumerate(holes)]
 
 
+def ladder_keep(ladders_kept, open_cells):
+    """The cells of a cave's floor no walk quad is laid on: each ladder's own cell (`ladders_kept`: its `warp`), where its shaft stays open, and the cells
+    an opening that moved with its ladder now covers. Every other walked cell has a floor of the model's own picture, the cells round a ladder too."""
+    return {tuple(l['warp']) for l in ladders_kept} | set(open_cells)
+
+
 def ladder_opening_holes(holes, res, ring, own):
     """MC-3 (diglett-black-pit): of the hole samples in the cells round the ladders (`ring`: each ladder's cell and the eight round it), only those of the
     ladders' own cells (`own`) stay Let's Go's opening, left undrawn by the game (the shaft the ladder goes down). The cells round the opening are floor like any

@@ -891,14 +891,14 @@ def seam_keep(fm, made, gw, gh):
     return lambda i, j: (i == 0 and 'left' in met) or (i == gw - 1 and 'right' in met) or (j == 0 and 'up' in met) or (j == gh - 1 and 'down' in met)
 
 
-def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, skip=(), keep=None, made=None):
+def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, skip=(), keep=None, made=None, every=False):
     """GRID-EDGES-1221 part 2: the walked cells the levelling moved (their centre stands more than `tol` from where the model's own ground `level` had it, so the game
     draws its own ground there) that still hold a step of more than `cap` between two samples side by side, both of walked cells FireRed puts on one level (the same
     cell, or a walked cell not `apart` from it): the cliff line of the model's old bank that the bilinear spread left in the cell. Not a cell on a border another map meets
     (the seam's rows are `settle_borders'`), not the cells beside a ledge or stairs, not `skip` (cells no walk reaches); samples `keep(i, j)` names are not looked at.
     `made` (the maps made before this one, as `settle_borders` has them): None keeps every cell on a border another map meets out. With it, a cell on a border whose
     neighbour is NOT made yet is judged whole (the neighbour will be levelled to it), and one whose neighbour is made is judged without its seam samples (`seam_keep`):
-    the neighbour's own ground, which the blend met there, stays as it is."""
+    the neighbour's own ground, which the blend met there, stays as it is. `every` (a cave): the cells the levelling did not move too (the model's crevices)."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
     touch = ledge_touch(tiles, stairs_cells(fm))
@@ -913,7 +913,7 @@ def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, sk
     for z in range(H):
         for x in range(W):
             c = (x, z)
-            if not on(x, z) or held(c) or abs(terrain.sample(res, grid, x, z) - terrain.sample(res, level, x, z)) <= tol:
+            if not on(x, z) or held(c) or (not every and abs(terrain.sample(res, grid, x, z) - terrain.sample(res, level, x, z)) <= tol):
                 continue
             hit = False
             for j in range(z * res, (z + 1) * res):
@@ -934,7 +934,7 @@ def riser_cells(fm, grid, level, res, cap=CENTRE_STEP, tol=terrain.STAND_TOL, sk
     return found
 
 
-def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(), keep=None, made=None):
+def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(), keep=None, made=None, every=False):
     """GRID-EDGES-1221 part 2: every sample of a `riser_cells` cell takes the straight line between the cell centres (MC-10's `terrace_ground`: a ramp between centres, toward a
     blocked cell the cell's own level), so a cell the levelling moved holds no step inside: no hump and dip across a cell one walks on. The centres stay (the line passes through
     them). A cell that the straightening leaves a step against is judged again (rounds, at most 8). Changes `grid` in place; returns the number of cells."""
@@ -944,7 +944,7 @@ def straighten_risers(fm, grid, level, res, cap=CENTRE_STEP, log=print, skip=(),
     if made is not None:
         keep = (lambda i, j, keep=keep: keep(i, j) or seam(i, j)) if keep is not None else seam
     for _ in range(8):
-        cells = riser_cells(fm, grid, level, res, cap=cap, skip=skip, keep=keep, made=made) - done
+        cells = riser_cells(fm, grid, level, res, cap=cap, skip=skip, keep=keep, made=made, every=every) - done
         if not cells:
             break
         for (x, z) in cells:
@@ -4722,6 +4722,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
             if settle_borders(fm, grid, res, maps, made, log=log, deck_skip=deck_skip)[0]:
                 level_walkable(fm, grid, res, log=log, skip=lost)      # the inner rows follow the eased border
+            if cave:
+                # cave-floor-slabs: a walked cell of a cave holds no step of the model's crevices or cliff lines inside, moved by the levelling or not
+                straighten_risers(fm, grid, level, res, log=log, skip=lost, made=made, every=True)
         if not cave:
             # GRID-EDGES-1221 part 2: a walked cell the levelling moved holds no step of the model's old bank inside it (a ramp, not a hump)
             straighten_risers(fm, grid, level, res, log=log, skip=lost, keep=(lambda i, j, decks=decks: (i, j) in decks) if decks else None, made=made)
@@ -6196,8 +6199,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
         # D-890: on a cave floor the cells a ladder left (its opening in the model's ground, once the ladder stands on its warp cell) are floor like any
-        # other hole; the opening round a ladder that stands on its warp cell, and its rim, stay the game's own fill on purpose.
-        keep = ({(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells) if cave else ()
+        # other hole, and so are the cells round a ladder (area_rules.ladder_keep: only its own cell and a moved opening are left out).
+        keep = area_rules.ladder_keep(ladders_kept, open_cells) if cave else ()
         decks = set()       # bank-loose-parts: the samples a model's own deck covers: the walk surface keeps off them (its edge on the deck's edge)
         walk_covered = {}      # BUG-ff9383fb: the samples of a laid cell the map's own ground covers (never a second layer over it)
         quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met, decks=decks, covered=walk_covered)
@@ -6285,9 +6288,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
-            # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
-            # and soil, never grass (presentation::ground_kind); it is the ladder's rim, not a floor that should have been Let's Go's.
-            rim = {(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells
+            # A ladder's own cell and a moved opening are not floor that should have been Let's Go's.
+            rim = area_rules.ladder_keep(ladders_kept, open_cells)
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
                                  and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in rim})
             heights['hole_cells'] = [list(c) for c in hole_cells]
