@@ -24,6 +24,8 @@
     {"match": "^look\\|hotel-floor-hole$", "entry": "hotel-floor-hole"},
     {"match": "^look\\|silph-7f-arrival-hidden$", "entry": "silph-7f-arrival-hidden"},
     {"match": "^look\\|people-height-on-furniture$", "entry": "people-height-on-furniture"},
+    {"match": "^look\\|ssanne-3f-portholes-missing$", "entry": "ssanne-3f-portholes-missing"},
+    {"match": "^look\\|room-back-wall-slot$", "entry": "room-back-wall-slot"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},

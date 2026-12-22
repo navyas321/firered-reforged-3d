@@ -116,9 +116,9 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Rooms**
 
 - The Day Cares, the Fan Clubs and the Lavender Volunteer house have their own tables, computers, windows and plants.
-- Furniture is made for its room, at its own size, and stands on floor you walk over too (armchairs and chairs, sofas, deck chairs, stools, telephones, beds, shop tills); every staircase up and the cabin door in the S.S. ANNE's 3F corridor are there.
-- Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room.
-- Counters are drawn once and whole, with flat tops and closed ends, the Indigo Plateau Center and Pewter Museum 1F among them.
+- Furniture is made for its room and stands on floor you walk over too (armchairs and chairs, sofas, deck chairs, stools, beds, shop tills).
+- Elevator doors in Silph Co., the Rocket Hideout and the Trainer Tower face into the room.
+- Pokémon Center counters have one flat top each, and the Indigo Plateau Center's is drawn once.
 - The glass cases in Pewter Museum 1F are no longer dark lumps.
 
 ### Known problems
@@ -151,6 +151,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: There is a black hole in the floor of the Celadon Hotel.
 - Maps: On arriving on Silph Co. 7F, machines hide RED's legs.
 - Maps: People on furniture stand at the wrong height: one sinks into a stool in the Pokémon Centers, one stands on the counter in Pewter's museum.
+- Maps: On the S.S. ANNE's third floor the portholes are missing from the corridor wall.
+- Maps: Some rooms have a black slot in the back wall, as in the Celadon Hotel and the volunteer house in Lavender Town.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
 
 **Not built yet:**
