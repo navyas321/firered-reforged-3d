@@ -6116,6 +6116,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 walk_holes.intersection_update(left)
                 if before != len(walk_holes):
                     log(f"{mid}: one drawer a sample: {before - len(walk_holes)} of {before} walk hole(s) are no hole: the model's own ground already stands at the walking height there")
+        if not firered:
+            # sheets over stairs: where the model draws stairs of its own, no sheet of ours is laid and the model is not cut
+            stairs_m = terrain.stair_cells(md['rec']['m'], md['root'], w, h, res)
+            if stairs_m:
+                if cut_mark is not None:
+                    cut_mark, left = ground_cut.leave_cells(cut_mark, walk_holes, stairs_m, res)
+                else:
+                    left = ground_cut.leave_cells([], walk_holes, stairs_m, res)[1]
+                walk_holes.intersection_update(left)
         if cut_mark is not None and not firered:
             # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
             # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
