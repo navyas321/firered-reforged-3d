@@ -72,7 +72,8 @@ def strips(tris):
                 a, b = t[i], t[(i + 1) % 3]
                 for cx in range(int(min(a[0], b[0]) // 1), int(max(a[0], b[0]) // 1) + 1):
                     for cz in range(int(min(a[2], b[2]) // 1), int(max(a[2], b[2]) // 1) + 1):
-                        tops[(cx, cz)].append((a, b, mat))
+                        for cy in range(int((min(a[1], b[1]) - REACH) // 1), int((max(a[1], b[1]) + REACH) // 1) + 1):      # and at every height it reaches: a tower's faces are not asked at its foot
+                            tops[(cx, cz, cy)].append((a, b, mat))
     out = []
     for k, n in edges.items():
         if n != 1:
@@ -80,8 +81,9 @@ def strips(tris):
         a, b = ends[k]
         feet = []
         for p in (a, b, tuple((a[i] + b[i]) / 2 for i in range(3))):
-            cx, cz = int(p[0] // 1), int(p[2] // 1)
-            under = [(y, mat) for dx in (-1, 0, 1) for dz in (-1, 0, 1) for q, r, mat in tops.get((cx + dx, cz + dz), ())
+            cy = int(p[1] // 1)      # only the cells within NEAR of the point: an edge that passes so near lies in one of them
+            under = [(y, mat) for cx in range(int((p[0] - NEAR) // 1), int((p[0] + NEAR) // 1) + 1)
+                     for cz in range(int((p[2] - NEAR) // 1), int((p[2] + NEAR) // 1) + 1) for q, r, mat in tops.get((cx, cz, cy), ())
                      for y in [_height_by(q, r, p)] if y is not None and -REACH < y - p[1] < REACH]
             if not under:
                 break

@@ -242,7 +242,9 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
 
 # 0.17.2: kinds that stay out of the fill, named: the Vermilion Gym's electric barrier is a puzzle object (it opens when both switches are
 # found), drawn by the game as its own thin beam between the posts; a solid block there would be wrong. Left to a later look pass.
-NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block"}
+NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block",
+              # trainer-tower-roof-block: FireRed's aerial is thin and its upper cell is its shaft against the sky; a block or a second post there was a grey block.
+              "lamp post": "a thin aerial: nothing stands over its shaft"}
 
 
 def kind_groups(plan_pieces, kind):
@@ -670,6 +672,9 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     if box:
         axis = 0
     mid = (lo[axis] + hi[axis]) / 2
+    # (BUG-0644938d: a bank of two halves with a gap mid-way, the Game Corner's slot machines: the bar is the middle of one half)
+    if not box and not any(min(v[axis] for v in t) < mid + half and max(v[axis] for v in t) > mid - half for *_, tris in tris_by_prim for t in tris):
+        mid = lo[axis] + (hi[axis] - lo[axis]) / 4
     cut = []
     xs, zs, ys = [], [], []
     for pr, names, comps, tris in tris_by_prim:
@@ -908,6 +913,33 @@ def open_backed(tris, whole=0.9):
     """loose-room-pieces (1.3.1): whether a piece made facing +z has an open back: its back plane (`back_cover`) is covered less than `whole`. `tris`: vertex tuples whose first
     three numbers are the position (tiles), as `back_cover` takes them."""
     return back_cover(tris) < whole
+
+
+def has_body(tris, whole=0.5, grid=12):
+    """A machine or a stove is a whole piece with a body (BUG-c0f42b3f: rings and loose panels; BUG-76f6efa9: hob plates with nothing under them): the lower half of
+    its height, seen from the front and from the side, is at least half filled (a cabinet with a wide deck or a sink on legs is, the two found are not). `tris`: vertex tuples whose first three numbers are the position."""
+    pts = [v[:3] for t in tris for v in t]
+    if not pts:
+        return False
+    lo, hi = [min(p[i] for p in pts) for i in range(3)], [max(p[i] for p in pts) for i in range(3)]
+    for across in (0, 2):
+        flat = [[(v[across], v[1]) for v in t] for t in tris]
+        hit = 0
+        for i in range(grid):
+            for k in range(grid):
+                px, py = lo[across] + (i + .5) * (hi[across] - lo[across]) / grid, lo[1] + (k + .5) * (hi[1] - lo[1]) / 2 / grid
+                for a, b, c in flat:
+                    d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+                    if abs(d) < 1e-12:
+                        continue
+                    l1 = ((b[1] - c[1]) * (px - c[0]) + (c[0] - b[0]) * (py - c[1])) / d
+                    l2 = ((c[1] - a[1]) * (px - c[0]) + (a[0] - c[0]) * (py - c[1])) / d
+                    if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6:
+                        hit += 1
+                        break
+        if hit < whole * grid * grid:
+            return False
+    return True
 
 
 def close_back(path, whole=0.9):

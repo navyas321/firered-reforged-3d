@@ -1,0 +1,11 @@
+{
+ "id": "the-game-corners-have-no-corner-post",
+ "areas": [
+  "CeladonCity_GameCorner",
+  "CeladonCity_GameCorner_PrizeRoom",
+  "TwoIsland_JoyfulGameCorner"
+ ],
+ "changes": "A thin wooden post stood at the corners of the Game Corners where FireRed has none: it is gone",
+ "gains": "the clear corner",
+ "at": "1.4.0"
+}

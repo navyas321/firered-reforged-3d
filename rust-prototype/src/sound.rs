@@ -780,6 +780,10 @@ impl Sounds {
     pub fn cry_no_ducking(&mut self, species: u16) {
         self.cry_with(species, CryMode::Normal, 0, Some(CRY_VOLUME_RS), false);
     }
+    /// The ambient cry of the field (PlayCry_NormalNoDucking, overworld.c 1152): from one side, at its own volume.
+    pub fn cry_ambient(&mut self, species: u16, pan: i32, volume: u32) {
+        self.cry_with(species, CryMode::Normal, pan, Some(volume), false);
+    }
     fn cry_with(&mut self, species: u16, mode: CryMode, pan: i32, volume: Option<u32>, ducks: bool) {
         self.note(Request::Cry { species, mode, pan });
         let Some(id) = cry_id(species) else { return };

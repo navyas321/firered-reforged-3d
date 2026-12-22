@@ -18,7 +18,7 @@ DRAWN = {
     **{("secondary/fuchsia_gym", i): "window" for i in (0x298, 0x299, 0x2A0, 0x2A1)},
     ("secondary/celadon_gym", 0x284): "window",
     **{("secondary/school", i): "window end" for i in (0x28D, 0x28F)},      # a kind of its own: the released school keeps the window it shipped
-    **{("secondary/pewter_gym", i): "window" for i in (0x2C6, 0x2CE)},      # the Fighting Dojo's round windows (were "statue")
+    **{("secondary/pewter_gym", i): "round window" for i in (0x2C6, 0x2CE)},      # the Fighting Dojo's round windows (were "statue")
     **{("secondary/museum", i): "framed panel" for i in (0x2BD, 0x2C5)},
     **{("secondary/silph_co", i): "button panel" for i in (0x2F3, 0x2FB)},
     **{("secondary/silph_co", i): "lamp rail" for i in (0x2F0, 0x2F8)},

@@ -76,6 +76,28 @@ def fit(model_box, firered_box, unit):
     return (sx, sz), lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
 
 
+def outlines(model_box, firered_box, unit):
+    """O3 and N3: (lay((x0, x1), (z0, z1)) -> a thing's outline in FireRed's cells, whether the room fits). A room that does not fit is laid by its
+    corners: the thing keeps its own size and its distance to the nearer wall each way, and in the middle third of a side its share along it."""
+    fitted = fit(model_box, firered_box, unit)
+    if fitted:
+        lay = fitted[1]
+        return (lambda xs, zs: tuple(zip(lay(xs[0], zs[0]), lay(xs[1], zs[1])))), True
+
+    def along(q, model, cells):
+        (m0, m1), (f0, f1) = model, cells
+        size, middle = (q[1] - q[0]) / unit, (q[0] + q[1]) / 2
+        share = (middle - m0) / (m1 - m0)
+        if share < 1 / 3:
+            at = f0 + (q[0] - m0) / unit
+        elif share > 2 / 3:
+            at = f1 - (m1 - q[1]) / unit - size
+        else:
+            at = f0 + share * (f1 - f0) - size / 2
+        return at, at + size
+    return (lambda xs, zs: (along(xs, model_box[0], firered_box[0]), along(zs, model_box[1], firered_box[1]))), False
+
+
 def words(name_words, material):
     """O4a: a thing's words: its name's (K1) and the first word of the material most of its triangles wear (a hash-named counter in `counter02_x`)."""
     first = next((w for w in material.lower().replace("-", "_").split("_") if w), "")
@@ -86,6 +108,37 @@ def at_place(box, cells):
     """O4c: whether a thing's laid outline ((x0, x1), (z0, z1), in cells) meets the run's cells grown by one cell."""
     (x0, x1), (z0, z1) = box
     return any(x0 < c + 2 and x1 > c - 1 and z0 < r + 2 and z1 > r - 1 for c, r in cells)
+
+
+def parts_named(names, rows):
+    """The parts a kind's row names for a thing with no word: {part: [its name, its materials']}, taken where one of them starts with one of `rows`."""
+    return [part for part, mine in names.items() if any(n.lower().startswith(r) for n in mine for r in rows)]
+
+
+def stands_in(cells, parts):
+    """O4a by place and size: the part that stands on a run's `cells` where none carries the run's word: {part: (laid outline ((x0, x1), (z0, z1)), height)},
+    in cells. A standing thing (a cell high or more), most of its outline on the cells; the one that covers the most of them. None: there is none."""
+    best, most = None, 0.0
+    for part, (((x0, x1), (z0, z1)), high) in parts.items():
+        area = max(x1 - x0, 1e-6) * max(z1 - z0, 1e-6)
+        over = sum(max(0.0, min(x1, c + 1) - max(x0, c)) * max(0.0, min(z1, r + 1) - max(z0, r)) for c, r in cells)
+        if high >= 1.0 and over >= area / 2 and over * high > most:
+            best, most = part, over * high
+    return best
+
+
+def reached(walk, ways):
+    """The cells of `walk` the player comes to from a way of the room (`ways`: its warps); all of `walk` where no way meets it. What stands on the
+    others (behind a counter) is seen and never walked into."""
+    seen = {c for c in ways if c in walk}
+    todo = list(seen)
+    while todo:
+        x, y = todo.pop()
+        for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if n in walk and n not in seen:
+                seen.add(n)
+                todo.append(n)
+    return seen or set(walk)
 
 
 def twins(runs, things, cost):
@@ -137,6 +190,44 @@ def fit_to_cells(size, cells, lumps):
     return ("whole", scale) if scale >= LOW - 1e-9 else ("made", None)
 
 
+def bar_on(cells, lumps, outline, others=()):
+    """The bar of a part that holds a room's counters standing on the run `cells`: the box ((x0, x1), (z0, z1), as the lumps are given) round the lumps whose
+    middle, laid by `outline(xs, zs)`, is within a cell of the run and no nearer to one of the `others` runs. None: no lump is."""
+    def away(run, x, z):
+        dx = max(min(c for c, _ in run) - x, x - max(c for c, _ in run) - 1, 0)
+        dz = max(min(r for _, r in run) - z, z - max(r for _, r in run) - 1, 0)
+        return (dx * dx + dz * dz) ** 0.5
+    mine = []
+    for a, b, c, d, _ in lumps:
+        (p, q), (r, s) = outline((a, b), (c, d))
+        at = away(cells, (p + q) / 2, (r + s) / 2)
+        if at <= 1 and all(at <= away(o, (p + q) / 2, (r + s) / 2) for o in others):
+            mine.append((a, b, c, d))
+    return ((min(m[0] for m in mine), max(m[1] for m in mine)), (min(m[2] for m in mine), max(m[3] for m in mine))) if mine else None
+
+
+def words_carried(bone, found, carried, under):
+    """O4b: the words of the thing `bone` with those of the things that ride on it: a TV's stand is a TV too. `found`: [(part, extent, words)];
+    `carried`: {part: its riders}; `under(part)`: the part and the parts under it."""
+    riding = set(carried.get(bone, []))
+    out = set(next(w for b, _, w in found if b == bone))
+    for b, _, w in found:
+        if b != bone and riding & set(under(b)):
+            out |= w
+    return out
+
+
+def from_door(field, model_box, firered_box, ways, unit):
+    """N1: the outline, in FireRed's cells, of a floor's field ((x0, x1), (z0, z1), model units) laid at true size from the door's axis: across from the
+    middle of the ways (FireRed's, else the floor's middle) as far as it is from the model's middle, and as far from the near wall as in the model."""
+    (x0, x1), (z0, z1) = field
+    (mx0, mx1), (_, mz1) = model_box
+    (fx0, fx1), (_, fz1) = firered_box
+    door = sum(x for x, _ in ways) / len(ways) + 0.5 if ways else (fx0 + fx1) / 2
+    across = (mx0 + mx1) / 2
+    return (door + (x0 - across) / unit, door + (x1 - across) / unit), (fz1 - (mz1 - z0) / unit, fz1 - (mz1 - z1) / unit)
+
+
 def pin_or_twin(pin, twin, twin_fits):
     """O8: what a released room's run takes: its own thing where it fits, else what it shipped with, else None (today's search, then the maker)."""
     return twin if twin is not None and twin_fits else pin
@@ -168,7 +259,96 @@ RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must
 
 def riders(e, others, unit):
     """O4b: of `others` ({part: extent}), the parts that ride with the thing of extent `e`: their outline inside the thing's and their foot no lower
-    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter)."""
+    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter), and what stands on the top of one that rides
+    (the ball stands on the lab's table top). Whatever the part tree says, and however wide: a top is as wide as its base."""
     slack = RIDE * unit
-    return [i for i, o in others.items() if o[0][0] >= e[0][0] - slack and o[0][1] <= e[0][1] + slack and o[2][0] >= e[2][0] - slack and o[2][1] <= e[2][1] + slack
-            and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+
+    def inside(o, b):
+        return o[0][0] >= b[0][0] - slack and o[0][1] <= b[0][1] + slack and o[2][0] >= b[2][0] - slack and o[2][1] <= b[2][1] + slack
+    got = [i for i, o in others.items() if inside(o, e) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+    for r in got:      # (grows as it goes: a thing on a thing on the thing)
+        got += [i for i, o in others.items() if i not in got and inside(o, others[r]) and abs(o[1][0] - others[r][1][1]) <= slack]
+    return got
+
+
+def on_surfaces(lumps, lay, surfaces):
+    """What rides on a made piece (a Center's two ball lamps on its counter): `lumps` [((x0, x1, z0, z1), triangles)] in model units, `lay` their
+    outline in FireRed's cells, `surfaces` {cell: height} of the made pieces' tops. [((x, z), height, triangles)], one a cell, in cells and metres;
+    None where any lump stands on no made piece."""
+    held = {}
+    for (x0, x1, z0, z1), tris in lumps:
+        (a, b), (c, d) = lay((x0, x1), (z0, z1))
+        cell = (int((a + b) / 2), int((c + d) / 2))
+        if cell not in surfaces:
+            return None
+        box, mine = held.get(cell, ((a, b, c, d), []))
+        held[cell] = ((min(box[0], a), max(box[1], b), min(box[2], c), max(box[3], d)), mine + list(tris))
+    return [((round((b[0] + b[1]) / 2, 3), round((b[2] + b[3]) / 2, 3)), surfaces[cell], tris) for cell, (b, tris) in sorted(held.items())]
+
+
+def nearest_model(size, kinds, models):
+    """Rule N4: the stand-in for a room of `size` (w, d) whose plan holds `kinds`, among `models` ({name: ((w, d), the kinds the model holds by word)}) of
+    its kind of building: of those holding the most of the plan's kinds, the nearest in floor size (first by name among equals). None with no model."""
+    if not models:
+        return None
+    return min(sorted(models), key=lambda n: (-len(set(kinds) & set(models[n][1])), abs(models[n][0][0] - size[0]) + abs(models[n][0][1] - size[1])))
+
+
+def stand_in(row, size, kinds, models):
+    """The model a room's rooms.json `row` is built from as a stand-in: the one it names when it says `why`, else the nearest (`nearest_model`)."""
+    return row['letsgo'] if row.get('why') else nearest_model(size, kinds, models)
+
+
+# D-1403: Let's Go's things on cells FireRed lets one walk on.
+FLAT_HIGH, APART = 0.1, 0.1      # cells: a thing no higher lies flat; lumps further apart than this are two things
+
+
+def things_apart(lumps, unit):
+    """`lumps` [((x0, x1, z0, z1), (low, high), triangles)] as things: lumps whose outlines meet, or lie nearer than APART, are one; a flat one (a rug)
+    stays itself. [{"box": (x0, x1, z0, z1), "y": (low, high), "tris": [...]}]."""
+    gap, flat = APART * unit, FLAT_HIGH * unit
+    got = [{"box": tuple(b), "y": tuple(y), "tris": list(t)} for b, y, t in lumps]
+    thin = lambda t: t["y"][1] - t["y"][0] <= flat
+    i = 0
+    while i < len(got):
+        a = got[i]
+        for j in range(len(got) - 1, i, -1):
+            b = got[j]
+            if thin(a) != thin(b):
+                continue
+            p, q = a["box"], b["box"]
+            if p[0] <= q[1] + gap and q[0] <= p[1] + gap and p[2] <= q[3] + gap and q[2] <= p[3] + gap:
+                a["box"] = (min(p[0], q[0]), max(p[1], q[1]), min(p[2], q[2]), max(p[3], q[3]))
+                a["y"] = (min(a["y"][0], b["y"][0]), max(a["y"][1], b["y"][1]))
+                a["tris"] += b["tris"]
+                del got[j]
+                i -= 1      # (grown: looked at again)
+                break
+        i += 1
+    return got
+
+
+def slide_to_blocked(box, blocked, held):
+    """(b): the least shift (dx, dz), at most a cell each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
+    blocked and hold nothing; None where there is none. (0, 0) where it stands so already."""
+    steps = [s / 4 for s in range(-4, 5)]
+    for dx, dz in sorted(((a, b) for a in steps for b in steps), key=lambda d: (d[0] ** 2 + d[1] ** 2, d)):
+        (x0, x1), (z0, z1) = box
+        if stands_on_blocked(((x0 + dx, x1 + dx), (z0 + dz, z1 + dz)), blocked, held):
+            return dx, dz
+    return None
+
+
+def takes(runs, things, words):
+    """(a): for each run of FireRed's cells, Let's Go's thing of one of `words`: the nearest on or beside it (`at_place`) that no run has yet; a run
+    with none gets a copy of the nearest another run of the kind took (Let's Go seats two where FireRed seats four). None where no run finds one."""
+    mid = lambda cells: (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5)
+    away = lambda t, c: ((t["box"][0][0] + t["box"][0][1]) / 2 - c[0]) ** 2 + ((t["box"][1][0] + t["box"][1][1]) / 2 - c[1]) ** 2
+    out = []
+    for cells in runs:
+        near = [(away(t, mid(cells)), i) for i, t in enumerate(things) if i not in out and t["words"] & words and at_place(t["box"], cells)]
+        out.append(min(near)[1] if near else None)
+    got = [i for i in out if i is not None]
+    if not got:
+        return None
+    return [i if i is not None else min(got, key=lambda j: (away(things[j], mid(cells)), j)) for i, cells in zip(out, runs)]
