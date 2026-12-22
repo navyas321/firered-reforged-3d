@@ -46,3 +46,13 @@ def test_a_sea_map_draws_no_open_sea_and_keeps_rocks_foam_inland_water_and_the_l
 def test_a_land_map_keeps_its_water():
     out, _, n = run(LAND)
     assert n == 0 and (SEA, True) in mats(os.path.join(out, 't_water.glb'))
+
+
+def test_a_wave_card_on_the_sea_goes_whole():
+    """A wave ring round a sea rock rises from the sea to 0.27 over it (Route 20's sea_rock wave cards): all of it goes, never its lower half only."""
+    out = tempfile.mkdtemp()
+    write(os.path.join(out, 't_0.glb'), [(FOAM, [(-0.4, 0.4, -0.5, -0.23, -0.4, 0.4)])])
+    entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
+    one_sea_files.apply(out, entry, ALL_WATER, {'t': ALL_WATER}, log=lambda s: None)
+    left = [tri for (mat, area), tris in mats(os.path.join(out, 't_0.glb')).items() if area for tri in tris]
+    assert not left, left
