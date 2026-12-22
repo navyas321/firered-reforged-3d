@@ -164,6 +164,31 @@ def _walls(files):
                 yield t
 
 
+def _grounds(files):
+    """(material, triangle) of the files' flat ground."""
+    for f in files:
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+            if wet_rules.GROUND((m or '').split('|')[0]) and max(p[1] for p in t) - min(p[1] for p in t) < 0.3:
+                yield m, t
+
+
+def _ground_at(grounds, x, z):
+    """The material of the highest of `grounds` over (x, z), else None."""
+    best = None
+    for m, ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) in grounds:
+        d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+        if abs(d) < 1e-9:
+            continue
+        u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+        v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+        if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
+            continue
+        y = u * ay + v * by + (1 - u - v) * cy
+        if best is None or y > best[0]:
+            best = (y, m)
+    return best and best[1]
+
+
 def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False):
     """`levels`: {water cell: its water's level}; `land`: {cell: the land's material name} (wet_rules.plan's `land`); `eased`: hole_outline.eased_corners;
     `decked(x, z)`: a pier's deck stands over the land there. Returns dict(edges, runs, beds): every edge with `source` ('model', 'made', 'none'), `tops` (at a, b)
@@ -175,11 +200,15 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
     drawn = wet_rules.GroundAt(files).at
     own = wet_rules.own_side_index([(m, t) for f in files for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True)])
     edges = _edges(fm, levels, eased)
+    grounds = list(_grounds(files))
     for e in edges:
         dx, dz = e['d']
         e['bottom'] = beds[e['water']]
         e['tops'] = [_top(p, e['land'], fm, heights, drawn, (dx, dz)) for p in (e['a'], e['b'])]
-        e['class'] = land_class(land.get(e['land']))
+        mid0 = ((e['a'][0] + e['b'][0]) / 2, (e['a'][1] + e['b'][1]) / 2)
+        # the ground at the line itself; the pass's `land` where nothing is drawn there
+        e['ground'] = _ground_at(grounds, mid0[0] + dx * 0.05, mid0[1] + dz * 0.05) or land.get(e['land'])
+        e['class'] = land_class(e['ground'])
         mid = ((e['a'][0] + e['b'][0]) / 2, (e['a'][1] + e['b'][1]) / 2)
         hidden = decked is not None and all(decked(x + dx * 0.05, z + dz * 0.05) for x, z in (e['a'], mid, e['b']))
         e['source'] = 'none' if hidden or max(e['tops']) <= levels[e['water']] + 0.05 else 'made'
@@ -228,7 +257,7 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
             groups.setdefault(('foot', e['d'], e['class']), []).append(e)
     for group in groups.values():
         cells = {e['water'] for e in group}
-        lands = [land.get(e['land']) for e in group if land.get(e['land'])]
+        lands = [e['ground'] for e in group if e['ground']]
         mat = max(sorted(set(lands)), key=lands.count) if lands else None
         runs.append(dict(source='made', edges=group, material=material_of(group[0]['class'], mat, cells, files, held, max(levels[c] for c in cells), island)))
     return dict(edges=edges, runs=runs, beds=beds)
