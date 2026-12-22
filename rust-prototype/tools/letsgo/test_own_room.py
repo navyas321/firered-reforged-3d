@@ -614,3 +614,29 @@ def test_a_heap_no_cell_takes_is_placed_part_by_part(monkeypatch):
     R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
                     lambda tris, suffix, centre: suffix, extras, dropped)
     assert sorted(e["source"].split(":")[1] for e in extras) == ["rail01", "rail02"] and not dropped, (extras, dropped)
+
+
+def test_a_thing_that_would_shrink_below_half_is_no_seat_or_table_to_take(monkeypatch):
+    """The Pokemon Centers (12-22): a lump of the room's own walls and seats was taken as FireRed's table and drawn at 3 to 24 hundredths, a speck, and the
+    table was gone."""
+    U = 100.0
+    def top(x0, x1, z0, z1, high):
+        a, b, c, d = x0 * U, x1 * U, z0 * U, z1 * U
+        return [(0, (0, 1, 2), {0: [(a, high, c), (b, high, c), (b, high, d)]}, None), (0, (0, 1, 2), {0: [(a, high, c), (b, high, d), (a, high, d)]}, None)]
+    class Room(Named):
+        def triangles(self, bones):
+            return top(0.0, 14.0, 2.0, 8.0, 0.4 * U)
+    mdl = Room([("table01", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"table"})
+    extras = []
+    got = R.walked_things(mdl, [(0, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 16), (2, 8)), set(), set(),
+                          {"table": [[(11, 6), (12, 6), (11, 7), (12, 7)]]}, lambda tris, suffix, centre: suffix, extras, [])
+    assert got == [], got
+    assert not [e for e in extras if e["scale"] < 0.5], extras
+
+
+def test_a_wall_thing_the_rooms_own_side_shows_is_accounted_for():
+    plan = [dict(kind='window', cells=[[3, 0]]), dict(kind='table', cells=[[1, 1]]), dict(kind='poster', cells=[[2, 0]])]
+    entry = dict(pieces={'table': {}}, shell_shows=['window'])
+    assert R.unaccounted(plan, entry) == [('poster', [[2, 0]])]

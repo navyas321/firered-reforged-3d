@@ -5950,7 +5950,8 @@ def shipped_with(pin, kind):
 
 def unaccounted(plan, entry):
     """walkable-furniture: the account of a room's furniture: every piece FireRed's plan lays, walked or blocked, that the room's entry has no art for: [(kind, cells)]."""
-    return [(p["kind"], p["cells"]) for p in plan if p["kind"] not in entry.get("pieces", {})]
+    shown = set(entry.get("shell_shows", []))      # a wall thing the room's own side shows has no piece of its own, and is not missing
+    return [(p["kind"], p["cells"]) for p in plan if p["kind"] not in entry.get("pieces", {}) and p["kind"] not in shown]
 
 
 def runs_of(want, wants):
@@ -6768,8 +6769,14 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         extras.append({"path": written(tris, f"extra_{len(extras)}", ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2)), "at": [round(at[0], 3), round(at[1], 3)],
                        "turn": 0, "scale": round(scale, 3), "source": mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"])})
     used, drawn, placed = set(), [], []
+    def shrunk(t, cells):      # the share its width or length keeps in the run
+        (a, b), (c, d) = t["box"]
+        wide, long = (max(v) - min(v) + 1 for v in zip(*cells))
+        return min(1.0, wide / max(b - a, 1e-6), long / max(d - c, 1e-6))
     for kind, runs in sorted(seats.items()):
-        got = own_room.takes(runs, [t if n not in used else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
+        # a thing that would have to shrink below half is no seat or table of FireRed's but a lump of the room (the Centers' walls, drawn as specks): never taken
+        small = min(runs, key=len)
+        got = own_room.takes(runs, [t if n not in used and shrunk(t, small) >= 0.5 else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
         if got is None:
             continue
         for cells, n in zip(runs, got):
@@ -7975,6 +7982,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     if cells and room_shell.shown_on(kind, cells, hung, fr_box):
                         log(f"rooms: {name}: {kind}: the room's own, on its side: none borrowed")
                         del entry["pieces"][kind]
+                        entry.setdefault("shell_shows", []).append(kind)
                 entry["shell"] = shell
                 log(f"rooms: {name}: its own {'floor, ' if 'floor' in shell else ''}sides {sorted(shell['sides'])}")
             if room.get("building") == "center" and entry.get("fill"):
