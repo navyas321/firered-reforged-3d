@@ -1988,6 +1988,24 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     }
     next_row
 }
+/// The quads of the water cells the model leaves bare (`wet`, not in the ground's `fill`), one a sample, just under the sea's level: positions, each corner's
+/// place in the map (the made sheet's picture coordinates) and the triangles.
+fn bare_water(wet: &[bool], fill: &[bool], cols: usize, step: f32, level: f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) {
+    let (mut pos, mut local, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    for (n, wet) in wet.iter().enumerate() {
+        if !*wet || fill[n] {
+            continue;
+        }
+        let (x, z) = (((n % cols.max(1)) as f32 + 0.5) * step - 0.5, ((n / cols.max(1)) as f32 + 0.5) * step - 0.5);
+        let first = pos.len() as u32;
+        for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
+            pos.push([x + dx * step, level - 0.03, z + dz * step]);
+            local.push([x + dx * step, z + dz * step]);
+        }
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    (pos, local, idx)
+}
 /// BL-3103: where the area's own model has no ground (past its edge, short of the map's), the ground is drawn
 /// from the height map, one sample round each hole so it tucks under the model's edge.
 fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, tint: &dyn Fn(f32, f32) -> [f32; 3], beyond: &dyn Fn(f32, f32) -> Option<f32>) {
@@ -2013,31 +2031,13 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
         super::world_fill::keep_standable(&mut fill, cols, 1. / g.res(), &dry);
         // A water cell the model's ground leaves bare is sea at the harbour's own level, never a hole one sees black through.
         if let Some(level) = g.water {
-            let step = 1. / g.res();
-            let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
-            for (n, wet) in all.iter().enumerate() {
-                if !*wet || fill[n] {
-                    continue;
-                }
-                let (x, z) = (((n % cols.max(1)) as f32 + 0.5) * step - 0.5, ((n / cols.max(1)) as f32 + 0.5) * step - 0.5);
-                let first = pos.len() as u32;
-                for (dx, dz) in [(-0.5f32, -0.5f32), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                    pos.push([x + dx * step, level - 0.03, z + dz * step]);
-                    nrm.push([0., 1., 0.]);
-                    uv.push([x + dx * step, z + dz * step]);
-                }
-                idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-            }
+            let (pos, local, idx) = bare_water(&all, &fill, cols, 1. / g.res(), level);
             if !idx.is_empty() {
                 if let Some(line) = plain_water_line(&m.id, idx.len() / 6, "bare water fill") {
                     info!("{line}");
                 }
-                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
-                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-                    .with_inserted_indices(Indices::U32(idx));
-                c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.colors[WATER].clone()), Transform::from_translation(origin()), NotShadowCaster));
+                // The map's own water look (`outer_water_look`), not the field's flat water colour: beside the made sea that was a pale torn sheet.
+                spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(pos, &local, idx), Transform::from_translation(origin()), None);
             }
         }
     }
@@ -7349,6 +7349,18 @@ mod tests {
     }
 
     /// The plain-water log line names the map, the count and the path, and is not written when the path laid none.
+    #[test]
+    fn the_water_under_a_models_gap_wears_the_maps_water_and_not_the_flat_colour() {
+        // Vermilion's gangway (26, 35..39): one bare water sample of two gets a quad at its place, just under the sea; a sample the ground covers gets none.
+        let (pos, local, idx) = bare_water(&[true, true, false], &[false, true, false], 3, 0.5, 1.0);
+        assert_eq!((pos.len(), local.len(), idx.len()), (4, 4, 6));
+        assert!(pos.iter().all(|p| (p[1] - 0.97).abs() < 1e-6), "{pos:?}");
+        assert_eq!((local[0], local[2]), ([-0.5, -0.5], [0., 0.]));
+        let src = include_str!("presentation.rs").replace("\r\n", "\n");
+        let body = src.split("\nfn spawn_hole_ground(").nth(1).and_then(|s| s.split("\n}\n").next()).expect("spawn_hole_ground");
+        assert!(body.contains("spawn_made_water(") && !body.contains("a.colors[WATER]"), "{body}");
+    }
+
     #[test]
     fn plain_water_is_logged_by_path_and_only_when_laid() {
         assert_eq!(plain_water_line("cerulean_gym", 2, "spawn_ponds").as_deref(), Some("plain water quads: cerulean_gym: 2 cells via spawn_ponds"));
