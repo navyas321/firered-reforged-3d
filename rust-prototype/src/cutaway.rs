@@ -18,6 +18,11 @@ pub const BUILDING_STRIP: f32 = 0.45;
 pub const SCENERY_MOST: f32 = 0.85;
 pub const BUILDING_MOST: f32 = 0.6;
 
+/// The building he has just come out of (`lens_building`) is taken whole where it stands between the eye and him: within this many cells of
+/// the line to him on the ground, at any height, up to 0.9 of the way (BUG-45096817: at Viridian Forest's gate the house near the eye was
+/// cleared and its dark doorway panel, 3.6 from the eye, stood loose before him as one black slab).
+pub const LENS_HALF_WIDTH: f32 = 2.0;
+
 /// The kinds of piece the fade never takes (the importer's material kinds, gf2glb.KIND_*; the shader's KIND_WATER, KIND_WAVE, KIND_SKY and
 /// KIND_CHAR, KIND_FIRE): water (5) and its waves (6), the sky (7), a person or Pokemon (8) and a fire Pokemon's flame (9: part of the Pokemon, it follows 8). BUG-3d7a0fff: RED surfs on the water and is drawn on
 /// the ground under it, with his carrier, so the water lay in the band above his waist (`amount`'s `above`): the dither cut a soft-edged
@@ -55,6 +60,25 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
+/// People and items within view that the fade also opens a line to, and how far from RED they may stand (tiles).
+pub const OTHERS_MOST: usize = 4;
+pub const OTHERS_WITHIN: f32 = 7.0;
+
+/// FireRed's camera looks down, so a house hides nobody; ours looks from the south. What stands between the camera and a person, a trainer or an item ball near RED
+/// gives way as it does for RED: of the points to look at (`heads`, one a person or item), the `OTHERS_MOST` nearest to `red` within `OTHERS_WITHIN` on the ground.
+pub fn others(red: [f32; 3], heads: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let far = |h: &[f32; 3]| (h[0] - red[0]).hypot(h[2] - red[2]);
+    let mut near: Vec<[f32; 3]> = heads.iter().copied().filter(|h| far(h) <= OTHERS_WITHIN).collect();
+    near.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    near.truncate(OTHERS_MOST);
+    near
+}
+
+/// `amount` with the lines to `others` beside RED's (the shader's loop): the most any line takes.
+pub fn amount_all(eye: [f32; 3], head: [f32; 3], others: &[[f32; 3]], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
+    others.iter().fold(amount(eye, head, p, strength, building, leaves), |most, o| most.max(amount(eye, *o, p, strength, building, false)))
+}
+
 /// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
 /// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building; `leaves`: it is a tree, hedge or plant (the importer's `foliage` mark, D-862).
 pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
@@ -82,6 +106,14 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
     if (p[1] > eye[1] - 0.5 || leaves) && (!building || lens_building) {
         let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
         amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
+    }
+    if building && lens_building {
+        let flat = line[0] * line[0] + line[2] * line[2];
+        let along = (rel[0] * line[0] + rel[2] * line[2]) / flat.max(1e-4);
+        let aside = (rel[0] * line[2] - rel[2] * line[0]).abs() / flat.max(1e-4).sqrt();
+        if along > 0. && along < 0.9 && aside <= LENS_HALF_WIDTH {
+            amount = amount.max(strength);
+        }
     }
     amount
 }
@@ -160,6 +192,25 @@ mod tests {
     /// is not touched; one in his way is seen through (never past 60 percent); the scenery's own tree in the way thins more; a house's
     /// piece level with the eye is not cleared whole as a bush is; indoors (strength 0) nothing is taken.
     #[test]
+    fn the_doorway_panel_of_the_house_he_just_left_goes_whole_with_the_rest_of_it() {
+        // BUG-45096817, door-viridian_forest-gate (the tour's camera): the gate's dark inside panel (x 27.6 to 30.4, y 0.3 to 2.0, z 63).
+        let (eye, head) = ([29., 3.0287, 66.2002], [29., 1.153, 62.]);
+        for x in [27.6, 29., 30.4] {
+            for y in [0.3, 1.15, 2.0] {
+                let a = amount_with(eye, head, [x, y, 63.], 1., true, false, true);
+                assert!(a >= 1., "the panel at ({x}, {y}) is taken whole: {a}");
+            }
+        }
+        // Only the house he has just left: a house he walks past is seen through as before; what stands behind him or far aside stays.
+        assert!(amount_with(eye, head, [30.4, 0.3, 63.], 1., true, false, false) < 0.01);
+        assert!(amount_with(eye, head, [29., 1., 61.], 1., true, false, true) < 0.01, "behind him");
+        assert!(amount_with(eye, head, [26., 1., 63.], 1., true, false, true) < 0.01, "the gate's side wall");
+        assert!(amount_with(eye, head, [29., 1., 63.], 0., true, false, true) < 0.01, "indoors the fade is off");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("aside <= 2.0") && shader.contains("along < 0.9"), "the shader takes the same strip");
+    }
+
+    #[test]
     fn a_building_thins_only_where_it_hides_red_and_never_opens() {
         let roof = |t: f32, side: f32| amount(EYE, HEAD, on_line(t, side, 2.6), 1., true, false);
         // In his way: thinned, but see-through, not open.
@@ -222,5 +273,47 @@ mod tests {
         let far = [EYE[0] + 4.0, EYE[1] - 1.2, EYE[2]];
         assert_eq!(amount(EYE, HEAD, far, 1., false, true), 0., "leaves 4 m from the eye stay");
         assert_eq!(amount(EYE, HEAD, hedge, 0., false, true), 0., "indoors the fade is off");
+    }
+
+    /// An object of an outdoor map as world.json holds it (the raw file: a load drops the ones FireRed hides behind a flag).
+    fn object(map: &str, script: &str) -> [f32; 3] {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
+        let m = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == map).unwrap().clone();
+        let npc = m["npcs"].as_array().unwrap().iter().find(|n| n["script"] == script).unwrap_or_else(|| panic!("{map}: no {script}")).clone();
+        [npc["at"][0].as_f64().unwrap() as f32, 1.15, npc["at"][1].as_f64().unwrap() as f32]
+    }
+
+    /// Cerulean's Rocket grunt stands behind the burgled house and Route 16's SNORLAX behind a tree of the row south: RED four tiles to the side of each, the game's
+    /// camera (4.6 long, 0.42 up, from the south). What stands on the line to them, one row south of them, is not on RED's line and stayed; now it gives way.
+    #[test]
+    fn what_hides_cerulean_s_grunt_and_route_16_s_snorlax_gives_way_as_for_red() {
+        for (map, script, building) in [("cerulean", "CeruleanCity_EventScript_Grunt", true), ("route16", "Route16_EventScript_Snorlax", false)] {
+            let them = object(map, script);
+            let red = [them[0] - 4., 1.15, them[2]];
+            let eye = [red[0], red[1] + 4.6 * 0.42f32.sin(), red[2] + 4.6 * 0.42f32.cos()];
+            // three quarters of the way from the eye to their head: a roof or a crown about a row south of them
+            let between = [0, 1, 2].map(|k| eye[k] + (them[k] - eye[k]) * 0.75);
+            assert!(between[2] > them[2] + 0.5, "{map}: it stands south of them: {between:?}");
+            assert!(amount(eye, red, between, 1., building, false) < 0.05, "{map}: RED's own line leaves it");
+            let near = others(red, &[them]);
+            assert_eq!(near, vec![them], "{map}");
+            let gone = amount_all(eye, red, &near, between, 1., building, false);
+            let most = if building { BUILDING_MOST } else { SCENERY_MOST };
+            assert!(gone > 0.3 && gone <= most + 1e-4, "{map}: it gives way as for RED, never past {most}: {gone}");
+            // a piece past them, to the north, is left, and indoors (strength 0) nothing is taken
+            let behind = [them[0], 1.6, them[2] - 1.5];
+            assert_eq!(amount_all(eye, red, &near, behind, 1., building, false), amount(eye, red, behind, 1., building, false), "{map}");
+            assert_eq!(amount_all(eye, red, &near, between, 0., building, false), 0., "{map}");
+        }
+    }
+
+    #[test]
+    fn only_the_nearest_few_in_view_are_looked_at_and_the_shader_looks_at_as_many() {
+        let red = [10., 1.15, 10.];
+        let heads: Vec<[f32; 3]> = [6., 1., 3., 2., 5., 20.].iter().map(|d| [10. + d, 1.15, 10.]).collect();
+        assert_eq!(others(red, &heads).iter().map(|h| h[0] - 10.).collect::<Vec<_>>(), vec![1., 2., 3., 5.]);
+        assert!(others(red, &[[10., 1.15, 18.]]).is_empty());
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains(&format!("others: array<vec4<f32>, {OTHERS_MOST}>")) && shader.contains(&format!("i < {OTHERS_MOST}u")));
     }
 }

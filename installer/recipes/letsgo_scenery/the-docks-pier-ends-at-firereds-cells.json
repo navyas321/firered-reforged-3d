@@ -1,0 +1,9 @@
+{
+  "id": "the-docks-pier-ends-at-firereds-cells",
+  "areas": [
+    "ssanne_exterior"
+  ],
+  "changes": "The S.S. Anne's jetty was torn halfway: the dock's pier was trimmed triangle by triangle by its middle, so a gap ran across the jetty, thin edge strips lay over the sea and a slot stood along one side, and the pier's arm and a crate stood past the walk. The pier is now cut at the cells' edges to where FireRed has no water",
+  "gains": "a whole jetty with nothing lying over the sea past it",
+  "at": "1.3.3"
+}

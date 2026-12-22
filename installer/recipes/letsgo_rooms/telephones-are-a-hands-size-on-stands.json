@@ -1,0 +1,12 @@
+{
+  "id": "telephones-are-a-hands-size-on-stands",
+  "areas": [
+    "CeladonCity_DepartmentStore_1F",
+    "RocketHideout_B2F",
+    "RocketHideout_B3F",
+    "RocketHideout_B4F"
+  ],
+  "changes": "The telephones of the Celadon Department Store and the Rocket Hideout are telephone-sized on stands, not as wide as a counter",
+  "gains": "telephones at their own size",
+  "at": "1.3.3"
+}

@@ -81,9 +81,11 @@ def test_every_walked_seat_of_every_room_has_a_piece_in_the_plan():
 
 
 def test_the_account_names_every_piece_of_the_plan_with_no_art():
-    plan = [{"kind": "walked chair", "cells": [[1, 1]]}, {"kind": "table", "cells": [[2, 1]]}]
-    assert rooms.unaccounted(plan, {"pieces": {"table": {"path": "t.glb"}}}) == [("walked chair", [[1, 1]])]
-    assert rooms.unaccounted(plan, {"pieces": {k: {"path": "x.glb"} for k in ("walked chair", "table")}}) == []
+    plan = load("room-plans.json")["rooms"]["CeladonCity_Hotel"]
+    kinds = {p["kind"] for p in plan}
+    gone = unaccounted = rooms.unaccounted(plan, {"pieces": {k: {"path": "x.glb"} for k in kinds - {"walked sofa"}}})
+    assert gone and {k for k, _ in unaccounted} == {"walked sofa"}
+    assert rooms.unaccounted(plan, {"pieces": {k: {"path": "x.glb"} for k in kinds}}) == []
 
 
 def test_a_seat_made_by_rule_is_low_in_its_cells(tmp_path):
@@ -122,9 +124,11 @@ def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up(
 
 def test_no_seat_cuts_through_red():
     """RED stands on the seat (the piece's `stand`: its highest point over its middle), and the camera looks from the south: a seat facing north has its back before him."""
-    plan = [{"kind": "walked chair", "cells": [[1, 1]], "side": "north"}]
-    assert rooms.cuts_red("walked chair", 1.2, plan) and not rooms.cuts_red("walked chair", 0.8, plan)
-    assert not rooms.cuts_red("walked chair", 1.2, [dict(plan[0], side="west")])
+    plans = load("room-plans.json")["rooms"]
+    north, other = plans["SSAnne_2F_Room1"], plans["CeladonCity_Hotel"]
+    assert any(p["kind"] == "walked chair" and p["side"] == "north" for p in north)
+    assert rooms.cuts_red("walked chair", 1.2, north) and not rooms.cuts_red("walked chair", 0.8, north)
+    assert not rooms.cuts_red("walked chair", 1.2, other)
     for how in ("armchair", "settee", "lounger"):      # the made ones: their backs stay under his waist, whichever way they face
         _, ys = rooms.MAKERS[how](os.devnull, 1, 1)
         assert ys[1] - 0.12 <= rooms.RED_WAIST, (how, ys)
@@ -156,7 +160,8 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
     """The property over every released room: each kind of its plan is pinned (shipped) or one the walked furniture added, so no room stops on "no piece for its kind"."""
     released = load("room-plans-released.json")["rooms"]
     plans = load("room-plans.json")["rooms"]
-    added = ("seat",) + WALK_ON + ("register",)
+    # indoor-wall-details added three wall kinds after release; a released room chooses a kind it did not ship with (the importer thaws it), so none stops.
+    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk")
     bad = sorted({(r, p["kind"]) for r, pin in released.items() for p in plans.get(r, []) if not rooms.shipped_with(pin, p["kind"])
                   and not (p["kind"].startswith("walked ") or p["kind"] in added)})
     assert not bad, bad

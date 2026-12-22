@@ -44,100 +44,52 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>
 
-**Setup**
-
-- Updates are faster: Setup remakes only what changed and reuses what it unpacked from your game files.
-- One map that cannot be made no longer stops Setup: every other map is made, and Update tries it again.
-- An update or a change of files no longer stands still on a file that does not answer: Setup names it, and Stop goes on without it.
-
 **Game**
 
-- The help system is in: press F (RT on a controller), or choose HELP in the START menu, for FireRed's own answers about the place you stand in.
-- TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, with its own music, from the bag or SELECT.
-- The GRAND MASTER title can be won: the eight Master Trainers missing from Route 23 and Victory Road stand there now.
-- Crashes are fixed: when crossing between maps, when the Cerulean gym fight began, and a rare graphics fault while the screen is covered.
-- Eggs hatch as they should: walking no longer sets them back.
-- FireRed's sounds are back in many places: ledge jumps, wall bumps, doors out, saving, menus, the Bag, the Summary, the POKéDEX, field moves, the Elite Four's and Champion's mugshots, the party balls, ball bounces, the escalator, the Trainer Card and OAK's welcome.
-- Songs are mixed as on the cartridge and are no longer quiet; more songs play, among them the title screen, the Hall of Fame and DEOXYS's battle.
-- Scientists wear Let's Go's researcher model; with Brilliant Diamond's files, eleven more trainer classes wear its own people (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more).
-- A trainer who walks up to talk to you stands in view beside RED.
-- Walking from one map into the next pauses for less, most of all at Route 7.
-- Pound, Double Slap, Mirror Move and Power Trip have their own look.
-- Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
-- Charmander's tail flame is a whole flame, not a shard.
-- Sevii dusk keeps its colour, with no black skylights on roofs.
+- A person or an item near you no longer stays hidden behind a building or a tree.
 
-**Maps: ground and paths**
+**Maps**
 
-- Dirt paths lose their torn wedges, holes and pits, and show fewer flat lime squares and square-step edges (Routes 3, 4, 9, 14, 22 and 24, Pewter City, Viridian City, Pallet Town, Nugget Bridge).
-- The corner of Pallet Town's pond is level.
-- The trench before Fuchsia City's Pokémon Center is gone, and trenches beside paths look the same on both sides.
-- Lawns right of Cerulean City's Pokémon Center are smooth grass, not stripes of lime and orange.
-- Ledge ends are square and every one-way ledge shows its drop face, with no torn wedges or flat tan slabs.
-- Grass hills are grass mounds (Fuchsia City, the Safari Zone); rock mounds no longer stand in front of doors.
-- Saffron City and its connection road lose their thin black lines.
-- Route 14's entrance paving is whole, with no torn pieces or cracks (and the like on other maps).
-- Signs stand on level ground: no square dirt pits at the north end of Route 23 or in Viridian City, and no brown block beside Celadon City's Gym sign.
-- The flower beds have their flowers.
-
-**Maps: edges, water and shores**
-
-- Route 18's halves meet at one height, and stairs and paving no longer float past a map's edge (22 maps).
-- Flat lawn hangs over paths in fewer places where two maps meet, Route 7 among them (Route 8's west entrance still does).
-- No sky or far world shows under cliff edges, and land past a map's edge has a wall down to the sea (Route 4 and 23 more maps).
-- The sea past a map's edge is one sheet running to the horizon, with no see-through layers (Routes 12, 13, 14, 19, 20, 21 and more).
-- Route 19's sea floor is rock, and Fuchsia City's Kangaskhan pen is level ground, not a black pit.
-- The Sevii Islands have foam where water meets lawn.
-- Berry Forest's pond and the Ember Spa's hot springs are water, not flat sheets.
-- Vermilion City's pier and quay, Route 12's pier and the S.S. ANNE's dock have no torn orange wedges, gaps or double paving.
-- Past a map's edge, a step in the land wears the cliff's picture, not green stripes (seen on Route 24).
-- Rocks stand in the sea where FireRed has them.
-
-**Maps: trees, fences, buildings and caves**
-
-- Viridian Forest has no bare trunks, and no lone fence post or grass tuft stands by itself.
-- Blocked cells hold one hedge, not loose green cubes.
-- Cinnabar's Pokémon Mansion is a whole building, not a plain box; Route 12's gate has both doors.
-- No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
-- Cave floors lie flatter, with fewer ragged plates and gaps; cave stairs wear the floor's picture, cave gates are dark inside, and cave walls have no black gaps at their foot.
-- No fences or walls to walk through, and no fence drawn across open ground.
-- The Copycat girl's house in Saffron City looks like the other houses of its row.
-- Houses FireRed draws with no door are houses, not rock mounds.
-- Seen from the routes beside it, Saffron City shows its own houses, not rock mounds.
-- The towns' rails, hedges and low stone walls are drawn as such, not as rock mounds.
-
-**Maps: Sevii Islands**
-
-- Landing pads and banks are rock, not planks or stripes; water holes in the lawns have round corners (28 maps).
-- The islands' stones, ports and caves wear matching walls.
-- Berry Forest and Pattern Bush are made like the other islands, with Let's Go's forest floor, cliff walls and trees.
-- The ferry harbours on the Sevii Islands are buildings.
+- The ponds inland on the Sevii Islands lie level with their banks, not down in square pits.
+- Vermilion City's two harbour posts stand beside the way to the S.S. ANNE.
+- The striped awnings on the way to the S.S. ANNE stand on their posts, and you walk under them.
+- Statues and short white pillars stand on Route 23 and at the Indigo Plateau, where rock mounds stood.
+- The Memorial Pillar, Ruin Valley's pillars and Two Island's stall stand as themselves, not as blocks of rock.
+- FireRed's wooden posts stand in the Safari Zone, Viridian Forest and on the routes.
+- White railings beside gates, ponds and roofs are railings, not rock mounds.
+- Saffron City has its handrails, its mailbox and the sign boards beside its roads, and Fuchsia City the placard by its pen.
+- Fuchsia City's Mart is a Mart, Two Island has its Game Corner and Seven Island's Trainer Tower is a tower.
+- Rock mounds no longer stand on buildings' walls, as in Pewter City, Viridian City and at the Indigo Plateau.
+- At a cave's way out no grey sheet lies over the floor and hides you, as in Cerulean Cave 1F.
+- Cliff tops and lawn lips no longer hang over part of a path and hide RED's legs.
 
 **Rooms**
 
-- The Day Cares, the Fan Clubs and the Lavender Volunteer house have their own tables, computers, windows and plants.
-- Furniture is made for its room and stands on floor you walk over too (armchairs and chairs, sofas, deck chairs, stools, beds, shop tills).
-- Elevator doors in Silph Co., the Rocket Hideout and the Trainer Tower face into the room.
-- Pokémon Center counters have one flat top each, and the Indigo Plateau Center's is drawn once.
-- The glass cases in Pewter Museum 1F are no longer dark lumps.
+- The small things on the walls are there: the harbors' windows, the lifts' buttons, lamps and rail, the Museum's panels and the Gyms' emblems.
+- Shutters in the Pokémon Mansion and the Rocket Hideout, and the sign in the Cinnabar lab's entrance, have their own shapes, not plain blocks.
+- Plants, binoculars, fallen rubble and food in rooms have their own shapes too, and a counter is one whole counter.
+- The S.S. ANNE's portholes and other things hung on a wall hang on its face, not inside it.
 
 ### Known problems
 
 **Faults we know of:**
 
-- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
-- Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
-- Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
-- Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
-- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
-- Maps: The ponds of Berry Forest, Cape Brink, Four Island and Ruin Valley sit in square pits; Ruin Valley's is the deepest.
-- Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
-- Maps: Route 20: grey wedge sheets stand at the sea's horizon.
-- Maps: Vermilion City's two harbour posts are not drawn.
-- Maps: Fuchsia City's POKé MART looks like a Day Care house and Seven Island's Trainer Tower like a cottage.
-- Maps: Rock mounds stand beside walls in Pewter City, Viridian City and at Indigo Plateau.
-- Rooms: A few plants, shutters, binoculars and other small things in rooms are plain blocks.
-- Maps: Some people and items stand hidden behind a building or a tree until you are beside them, as the Rocket grunt in Cerulean City.
+- Maps: In Icefall Cave and Altering Cave thin see-through slabs stand beside the walls.
+- Maps: Icefall Cave's waterfalls are flat panels with brown gaps between them.
+- Maps: At the Lost Cave's entrance a ladder is drawn over RED's legs.
+- Maps: On Route 8 short posts and loose rails stand on the ground.
+- Maps: On some Sevii islands torn pieces of cliff and lawn hang over the ground.
+- Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center, with torn strips of dirt beside it.
+- Maps: On the Sevii Islands brown plank-striped surfaces lie beside cliffs, on lawns and along the far sea.
+- Maps: On Route 20 the far sea lies in layers with straight edges, some of them see-through.
+- Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.
+- Maps: At the gate houses of Routes 12 and 15 the roof and walls hang over RED.
+- Maps: On Route 12 pier planks lie tilted at the border with Route 13, and a strip of lawn hangs past the pier's end.
+- Maps: In Fuchsia City's zoo pens the ground is a black pit.
+- Maps: At Route 14's west end torn sheets of dirt and holes lie in the path, on into Route 15.
+- Maps: In the middle of Route 18 torn pieces of dirt lie in the path.
+- Maps: On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.
+- Maps: On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.
 - Maps: In some places a ledge of grass or rock hides RED's feet.
 - Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
 - Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
@@ -158,7 +110,42 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Some large machines are drawn as loose panels, as in OAK's lab, on Silph Co. 2F and 9F and in the Rocket Warehouse.
 - Maps: On Silph Co. 1F the lobby's fountains are drawn as rows of white seats.
 - Maps: On Silph Co. 4F a row of potted plants is drawn as a strip of grass.
-- Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
+- Maps: In Saffron City some houses are drawn as bigger buildings with no door, Mr. Psychic's among them.
+- Maps: In Celadon City a tree by the north buildings hangs its leaves through RED.
+- Maps: In Celadon City the flower beds round the fountain are missing.
+- Maps: In Celadon City the fountain is a dry stone ring on a plain block.
+- Maps: On Route 7 the Underground Path hut stands over a dark pit, with broken ground beside it.
+- Maps: In Rock Tunnel parts of the walls hang in torn sheets, and a plain grey block stands on the sand.
+- Maps: On Route 10 the round bushes beside the Pokémon Center are drawn as flat green blocks.
+- Maps: In Diglett's Cave rocks with grass on top stand on the walls, and the floor is torn round the ladder.
+- Maps: In Mt. Moon B2F the stones wear grass tops.
+- Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, and the sea there lies in sheets with straight edges.
+- Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
+- Maps: At Vermilion City's pier a piece of walk stands out in the water on its own.
+- Maps: At Vermilion City's quay white and orange tile bars lie over the planks.
+- Maps: In Cerulean City an empty flower planter stands across the fence east of the Gym.
+- Maps: In Cerulean City a house with no door, near the north fence, is drawn as a block of rock mounds.
+- Maps: On Route 4 the sky shows through the floor in a gate's doorway.
+- Maps: In Cerulean City torn sheets of dirt lie over the steps by the water and beside the Pokémon Center.
+- Maps: On Route 4 a square dark pit and a torn slab of dirt lie in the path by a ledge row.
+- Maps: The ends of ledge rows are torn in Pewter City and on Routes 1 and 22.
+- Maps: On Two Island white gaps run along the foot of the canal's bank.
+- Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
+- Maps: In the east of the Safari Zone rows of lime rock lumps stand beside the paths.
+- Maps: On Route 19 the shore is flat dark-green plates with black slits.
+- Maps: In Seafoam Islands B3F the floor is torn into plates with black holes, and grass-topped rocks stand in the ice.
+- Maps: A thin grass kerb lies across the road between Routes 17 and 18.
+- Maps: On Route 21 flat sand-coloured wedges stick out of the grass slabs in the sea.
+- Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
+- Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
+- Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
+- Maps: Silph Co.'s desks on 2F to 8F and the two grey tables on 10F are drawn as plain white blocks.
+- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 16, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
+- Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
+- Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
+- Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
+- Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
+- Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 
 **Not built yet:**
 
@@ -173,6 +160,5 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's coming
 
-- **Fix releases** keep coming until every known problem above is fixed.
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
