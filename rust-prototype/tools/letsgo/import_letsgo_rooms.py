@@ -5427,7 +5427,8 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         cells = (r["size"][1], r["size"][0]) if q % 2 else r["size"]
         lumps = [(x0 / UNIT, x1 / UNIT, z0 / UNIT, z1 / UNIT, surface_area(tris) / UNIT ** 2) for bone in [t["bone"]] + carried.get(t["bone"], []) for (x0, x1, z0, z1), tris in mdl.lumps(bone)]
         if r["words"] == {"gatecounter"}:      # one part holds the room's counters: each run takes the lumps that stand on it
-            bar = own_room.bar_on(r["cells"], lumps, lambda xs, zs: lay(tuple(v * UNIT for v in xs), tuple(v * UNIT for v in zs)))
+            bar = own_room.bar_on(r["cells"], lumps, lambda xs, zs: lay(tuple(v * UNIT for v in xs), tuple(v * UNIT for v in zs)),
+                                  [o["cells"] for o in runs if o["words"] == {"gatecounter"} and o["cells"] != r["cells"]])
             if not bar:
                 return None
             (a, b), (c, d) = bar      # (turned where the run's box is given across the bar)

@@ -321,5 +321,7 @@ def test_one_part_of_three_counters_gives_each_run_its_bar():
     lumps = [(1.0, 4.0, 3.0, 3.5, 1), (4.0, 11.0, 3.0, 3.5, 1), (1.0, 6.0, 7.5, 8.0, 1), (6.5, 7.0, 10.0, 12.0, 1)]
     lay = lambda xs, zs: (xs, zs)
     assert R.own_room.bar_on([(x, 3) for x in range(2, 11)], lumps, lay) == ((1.0, 11.0), (3.0, 3.5))
+    south = [(x, 9) for x in range(1, 8)]
+    assert R.own_room.bar_on(south, [(1.0, 6.0, 9.0, 9.5, 1), (6.5, 7.0, 10.0, 12.0, 1)], lay, [[(7, 10), (7, 11)]]) == ((1.0, 6.0), (9.0, 9.5)), "the stub is the other run's"
     assert R.own_room.bar_on([(7, 10), (7, 11)], lumps, lay) == ((6.5, 7.0), (10.0, 12.0))
     assert R.own_room.bar_on([(2, 20)], lumps, lay) is None
