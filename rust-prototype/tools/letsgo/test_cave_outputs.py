@@ -20,15 +20,17 @@ WANT = (187, 201, 195)
 
 
 def donor_file(path, folder):
-    """A donor of one floor, one cliff of two tiles' height and the cliff's top, all dark blue-grey."""
+    """A donor of one floor, one cliff of two tiles' height, the cliff's top and a cave ceiling (the lids of blocked cells wear it), all dark
+    blue-grey."""
     faces, pictures = {}, {}
-    for n, mat in enumerate(('grd007_01_t004d01', 'cliff001_01_t004d01', 'cliff002_01_t004d01')):
+    for n, mat in enumerate(('grd007_01_t004d01', 'cliff001_01_t004d01', 'cliff002_01_t004d01', 'tenjo001_01_t004d01')):
         pictures[mat] = os.path.join(folder, mat + '.png')
         Image.new('RGB', (4, 4), (59, 64, 94 + n)).save(pictures[mat])
     flat = lambda x0, x1, y: [(x0, y, 0.0), (x0, y, 4.0), (x1, y, 4.0), (x1, y, 0.0)]
     faces['grd007_01_t004d01'] = [flat(0.0, 8.0, 0.0)]
     faces['cliff001_01_t004d01'] = [[(float(x), 0.0, 0.0), (x + 1.0, 0.0, 0.0), (x + 1.0, 2.0, 0.0), (float(x), 2.0, 0.0)] for x in range(8)]
     faces['cliff002_01_t004d01'] = [flat(0.0, 2.0, 2.0)]
+    faces['tenjo001_01_t004d01'] = [flat(0.0, 4.0, 3.0)]
     stand_in.write_faces(path, faces, pictures, {m: 1.0 for m in faces})
 
 
@@ -76,12 +78,16 @@ def test_every_picture_of_a_made_caves_files_has_fireireds_colour(tmp_path, monk
     rows = ['XXXXXXX', 'X.....X', 'X..X..X', 'X.....X', 'XXXXXXX']
     fm = dict(id='made_up_cave', tiles=rows, behaviors=[0] * 35, cells=[3 << 12] * 35, warps=[], map_type='MAP_TYPE_UNDERGROUND',
               tilesets=['primary/general', 'secondary/cave'])
+    # A second layout, as the Dunsparce Tunnel's dug-out one: its files are made after the first's.
+    dug = ['XXXXXXX', 'X.....X', 'X.....X', 'X.....X', 'XXXXXXX']
+    fm['alt_layouts'] = [dict(name='dug', tiles=dug, cells=fm['cells'], behaviors=fm['behaviors'])]
     F.make_sevii('made_up_cave', fm, Models(), str(out), log=lambda line: None)
     files = [p for p in glob.glob(str(out / '*.glb'))]
-    assert len(files) >= 2, files
-    seen = 0
+    assert (out / 'made_up_cave_1.glb').exists(), files      # the second layout's walls
+    seen, names = 0, set()
     for path in files:
         for material, colour in pictures_of(path).items():
             assert stand_in.colour_far(colour, WANT) <= stand_in.COLOUR_FAR, (os.path.basename(path), material, colour)
             seen += 1
-    assert seen >= 2
+            names.add(material)
+    assert seen >= 2 and {'sevii_wall', 'sevii_top'} <= names, names      # walls and lids were both looked at
