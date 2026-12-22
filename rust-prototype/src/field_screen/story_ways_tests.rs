@@ -183,6 +183,13 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
         }
     }
     let (field, game) = (app.world().resource::<Field>(), &app.world().resource::<Simulation>().game);
+    for i in 0..96u32 {
+        key(app, if i >= 48 && i % 4 == 0 { Some(KeyCode::Space) } else { None });
+        let (f, g) = (app.world().resource::<Field>(), &app.world().resource::<Simulation>().game);
+        if i < 40 || (48..72).contains(&i) {
+            eprintln!("DBG {:?} {i} {} {:?} motion {:?} entering {} locked {} vm {} line {} facing {:?} ticks {} held {} exit {}", std::thread::current().name(), g.map, g.position, g.motion.as_ref().map(|m| (m.from, m.to, m.ticks)), f.entering(), g.script_locked, f.active(), g.dialogue.is_some(), g.facing, g.ticks, g.screen_held, g.door_exit.is_some());
+        }
+    }
     panic!("the game never settled: {said:?} waiting on {}; at {:?}; active {} sighting {} entering {} dialogue {} locked {} pending {:?} motion {:?} door_exit {} door_warp {} screen_held {} fade_done {} label {}", field.waiting_on(), here(app), field.active(), field.sighting(), field.entering(), game.dialogue.is_some(), game.script_locked, game.pending_script, game.motion, game.door_exit.is_some(), game.door_warp.is_some(), game.screen_held, game.fade_done, field.script_label);
 }
 
@@ -341,6 +348,14 @@ fn walk_goal(app: &mut App, goal: &Goal) -> Result<bool, String> {
     if matches!(goal, Goal::At(t) if here(app).1 == *t) {
         return Ok(false);
     }
+    if let Err(e) = plan(app, goal) {
+        let (f, g) = (app.world().resource::<Field>(), &app.world().resource::<Simulation>().game);
+        eprintln!("PLAN {:?} at {} {:?} locked {} held {} fade_done {} exit {} door {} active {} entering {} waiting {} label {} goal {:?}: {}", std::thread::current().name(), g.map, g.position, g.script_locked, g.screen_held, g.fade_done, g.door_exit.is_some(), g.door_warp.is_some(), f.active(), f.entering(), f.waiting_on(), f.script_label, goal, &e[..e.len().min(160)]);
+    }
+    // A scene, a trainer's "!" or a switch's script that holds him is played out first: a way planned from a held player finds one cell, his own (Victory Road 1F).
+    if taken(app) || app.world().resource::<Simulation>().game.script_locked {
+        return Ok(true);
+    }
     let path = plan(app, goal)?;
     follow(app, path)
 }
@@ -475,6 +490,10 @@ fn read_facing(app: &mut App, target: Cell, fight: bool, said: &mut Vec<String>)
         let mut sim = app.world_mut().resource_mut::<Simulation>();
         let sim = &mut *sim;
         sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+    }
+    {
+        let g = &app.world().resource::<Simulation>().game;
+        eprintln!("TALK {:?} {} {:?} facing {:?} target {:?} busy {} held {} pending {:?} label {}", std::thread::current().name(), g.map, g.position, g.facing, target, g.busy(), g.screen_held, g.pending_script, app.world().resource::<Field>().script_label);
     }
     settle(app, said);
     if !(fight && battle_on(app)) {
@@ -687,6 +706,8 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
         }
         let now = (here(app).1, movable(app));
         if now.0 != *want_pos || now.1 != *want_boulders {
+            let g = &app.world().resource::<Simulation>().game;
+            eprintln!("PUSH {:?} {} {:?} facing {:?} strength {} busy {} locked {} pending {:?} surf {} npc_ahead {:?} ahead_behaviour {:?}", std::thread::current().name(), g.map, g.position, g.facing, g.strength, g.busy(), g.script_locked, g.pending_script, g.surf.is_some(), app.world().resource::<Simulation>().world.map(&g.map).npcs.iter().filter(|x| (x.at.0 - g.position.0).abs() + (x.at.1 - g.position.1).abs() <= 2).map(|x| (x.at, x.invisible, x.pushable(), x.elevation)).collect::<Vec<_>>(), (g.elevation, app.world().resource::<Simulation>().world.map(&g.map).elevation(g.position.offset(*d))));
             return Err(format!("{map}: boulder push {n} of {} ({d:?}) from {:?}: he is at {:?} with boulders {:?}; the search expected {want_pos:?} and {want_boulders:?}", keys.len(), before.0, now.0, now.1));
         }
     }
