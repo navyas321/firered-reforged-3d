@@ -300,3 +300,11 @@ def test_a_road_that_the_seam_eased_down_is_laid_on_the_walk_as_the_model_stands
     assert abs(laid['y'](-0.3, 0.0) + 1.27) < 1e-9, 'laid on the walk, not on the height without the seam'
     far = [[-3.0] * (4 * RES) for _ in range(RES)]
     assert lay(still=far)[0] == {0, 1, 2}, 'a model that stands off both heights is another thing (a deck, a cliff top) and is not pulled down'
+
+
+def test_a_road_far_under_the_walk_is_laid_up_and_one_far_over_it_is_not():
+    # BUG-3ef82d8b: Saffron's street at 2.72 under a walk that climbs to Route 8
+    mark, grid = [[True]], [[3.6]]
+    assert hole_lay.lay_holes(mark, [[(2.72, 2.72, True)]], grid, set(), under=hole_lay.ROAD_UNDER) == [[True]]
+    assert hole_lay.lay_holes(mark, [[(2.72, 2.72, True)]], grid, set()) == [[False]]
+    assert hole_lay.lay_holes(mark, [[(4.4, 4.4, True)]], grid, set(), under=hole_lay.ROAD_UNDER) == [[False]]
