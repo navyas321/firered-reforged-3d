@@ -354,7 +354,9 @@ def wave_file(folder, name, y=-0.47, x0=3.0):
 def test_9_the_donor_is_none_without_any_foam_of_pallet_and_island_ponds_are_the_water_cells():
     folder = tempfile.mkdtemp()
     assert wet_rules.sevii_foam_donor(folder) is None
-    assert wet_rules.freeze_sevii_donor(folder) is None
+    said = []
+    assert wet_rules.freeze_sevii_donor(folder, log=said.append) is None
+    assert said and 'none found' in said[0], 'the import log says there was no donor'
     assert wet_rules.island_ponds(['W.', '.W']) == frozenset({(0, 0), (1, 1)})
 
 
@@ -364,7 +366,9 @@ def test_10_the_donor_does_not_wait_on_pallets_own_wet_rules_a_frozen_one_outliv
     assert not os.path.exists(os.path.join(folder, 'pallet_foam.glb'))
     row = wet_rules.sevii_foam_donor(folder)
     assert row is not None and row[5].startswith('wave_com') and abs(row[2] + 0.47) < 1e-6, 'the row is Let\'s Go\'s own, read with no made foam'
-    frozen = wet_rules.freeze_sevii_donor(folder)
+    said = []
+    frozen = wet_rules.freeze_sevii_donor(folder, log=said.append)
+    assert len(said) == 1 and 'frozen from pallet_1.glb' in said[0], said
     assert frozen and os.path.exists(frozen)
     os.remove(os.path.join(folder, 'pallet_1.glb'))      # Pallet's worker has rewritten its files since: the frozen one still answers, the same
     again = wet_rules.sevii_foam_donor(folder)

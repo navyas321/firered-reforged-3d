@@ -2330,26 +2330,33 @@ SEVII_FOAM_SOURCES = ('pallet_1.glb', 'pallet_foam.glb')      # lawn-water-notch
 SEVII_FOAM_DONOR = '_donor-sevii-foam.glb'      # the donor frozen once before the wet pass: one strip of the first row, so no map's wet rules read Pallet's files while Pallet's own are being rewritten
 
 
-def _donor_row(out):
-    """The first (by position, so the pick never moves) foam row of the first of SEVII_FOAM_SOURCES in `out` that has one; None when none has."""
+def _donor_row(out, which=None):
+    """The first (by position, so the pick never moves) foam row of the first of SEVII_FOAM_SOURCES in `out` that has one; None when none has. `which`: a list
+    that receives the name of the file the row came from."""
     for name in SEVII_FOAM_SOURCES:
         rows = foam_triangles([os.path.join(out, name)])
         if rows:
+            if which is not None:
+                which.append(name)
             return min(rows, key=lambda t: (t[0], t[1]))
     return None
 
 
-def freeze_sevii_donor(out):
+def freeze_sevii_donor(out, log=print):
     """lawn-water-notches: called once by the parent before the wet rules run on any map (import_letsgo_field.water_pass), so the donor never depends on the order the
     maps are made in or on a worker reading Pallet's files while Pallet's own worker rewrites them. Freezes the first row of Pallet's sea as Let's Go's own model left it
     into `SEVII_FOAM_DONOR` (one strip, the row's picture, heights and depth). A file already frozen stays when Pallet's sea has no wave piece left (a run that makes
     only some maps). Returns the path, or None when there is no donor at all."""
     path = os.path.join(out, SEVII_FOAM_DONOR)
-    row = _donor_row(out)
+    which = []
+    row = _donor_row(out, which)
     if row is None:
-        return path if os.path.exists(path) else None
+        kept = os.path.exists(path)
+        log("sevii foam donor: no wave piece in %s: %s" % (' or '.join(SEVII_FOAM_SOURCES), 'the one frozen earlier stays' if kept else 'none found, the Sevii islands keep their bare water edges'))
+        return path if kept else None
     depth = min(max(row[4], 0.15), 0.5)
     write_foam(path, [(0.0, 0.0, 1.0, 0.0, depth, row[2], row[3], row[5], row[6], (0, 1))], {})
+    log("sevii foam donor: frozen from %s (heights %.2f to %.2f, depth %.2f)" % (which[0], row[2], row[3], depth))
     return path
 
 
