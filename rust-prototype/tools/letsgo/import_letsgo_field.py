@@ -556,17 +556,6 @@ def hole_never(md, fm, w, h, res, cut_mark, walk_holes):
     return never
 
 
-def uncut_near_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
-    """ground-holes-uncut: `cut_mark` less the holes `ground_cut.near_holes` frees (terrain.stand_off reads the model's ground under each sample)."""
-    off = terrain.stand_off(md['rec']['m'], md['root'], w, h, res, grid, offset)
-    md['stand_over'] = [[None if v is None else v[1] for v in row] for row in off]      # pits: how far the model's highest ground stands over the walked height (hole_rim reads it)
-    freed = ground_cut.near_holes(cut_mark, off, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
-    n = sum(map(sum, freed))
-    if n:
-        log(f"{mid}: ground-holes-uncut: {n} marked sample(s) are no hole: the model's own ground stands within {ground_cut.NEAR} of the walked height under the whole hole")
-    return ground_cut.without_freed(cut_mark, freed)
-
-
 def bridge_offset(md):
     """route24-deck-line: the move onto the map the bridge pieces of model `md` take. A bridge drawn by two models of one Let's Go frame (Nugget Bridge:
     road024_00 and town004_00, C37) is one bridge at one level: the later model's pieces take the lead model's offset (`md['bridge_lead']`), not the one

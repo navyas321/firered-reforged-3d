@@ -417,45 +417,6 @@ def fill_hole_soil(holes, rows):
     return [''.join(r) for r in grid]
 
 
-NEAR = 0.125      # ground-holes-uncut: half of the riser easing's CENTRE_STEP: a ramp laid through steps no higher than that stays this near them
-
-
-def near_holes(mark, off, never, near=NEAR):
-    """ground-holes-uncut (design GROUND-HOLES-1221): the samples of every hole (a group of marked samples touching by an edge or a corner) the model's own
-    ground already stands near enough under: a boolean grid like `mark`, True on every sample of a hole freed. A hole is freed whole or not at all: freed
-    when, under each of its samples, `off[j][i]` is `(off, over)` (terrain.stand_off) with off <= near and over <= near (no ground over the walked
-    height by more than `near`), and no sample is in `never` (a set of (i, j): walk holes, samples under the model's water, ledge and stairs cells).
-    `mark` is not changed."""
-    h = len(mark)
-    w = len(mark[0]) if h else 0
-    seen = [[False] * w for _ in range(h)]
-    freed = [[False] * w for _ in range(h)]
-    eps = 1e-9
-    for j0 in range(h):
-        for i0 in range(w):
-            if not mark[j0][i0] or seen[j0][i0]:
-                continue
-            seen[j0][i0] = True
-            stack, hole = [(i0, j0)], []
-            while stack:
-                i, j = stack.pop()
-                hole.append((i, j))
-                for dj in (-1, 0, 1):
-                    for di in (-1, 0, 1):
-                        a, b = i + di, j + dj
-                        if 0 <= b < h and 0 <= a < w and mark[b][a] and not seen[b][a]:
-                            seen[b][a] = True
-                            stack.append((a, b))
-            ok = True
-            for i, j in hole:
-                v = off[j][i] if j < len(off) and i < len(off[j]) else None
-                if (i, j) in never or v is None or v[0] > near + eps or v[1] > near + eps:
-                    ok = False
-                    break
-            if ok:
-                for i, j in hole:
-                    freed[j][i] = True
-    return freed
 
 
 def without_freed(mark, freed):

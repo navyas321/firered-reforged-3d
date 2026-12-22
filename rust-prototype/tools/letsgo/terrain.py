@@ -226,42 +226,6 @@ def rim_blockers(m, root, width, height, res, cave=False):
     return out
 
 
-def stand_off(m, root, width, height, res, grid, offset=0.0, cave=False):
-    """ground-holes-uncut: per sample (a grid of rows) `(off, over)` or None. `off`: how far the walked height `grid` stands from the nearest up-facing
-    ground face of the model (the faces `stood_on` reads: ground, paving, rock outside a cave; a prop's fill, a statue, a wall and a roof are none) at
-    the face's height + `offset`; `over`: how far the highest such face stands over the walked height (negative when all lie under it). None where no
-    face covers the sample."""
-    tx, tz, s = root
-    W, H = width * res, height * res
-    nearest = [[None] * W for _ in range(H)]
-    highest = [[None] * W for _ in range(H)]
-    fills = prop_fill_vertices(m, root, cave)
-    for gi, grp in enumerate(m['groups']):
-        mesh = m['meshes'][grp['mesh']]
-        n, cols = decode_vertices(mesh)
-        pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
-        fill = fills.get(gi, ())
-        for poly in mesh['polys']:
-            name = m['materials'][poly['material']]['name'] or ''
-            if not is_ground(name, cave) or _statue(m, grp, name):
-                continue
-            f = poly['faces']
-            for t in range(0, len(f) - 2, 3):
-                if f[t] in fill:
-                    continue
-                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
-                if signed_normal_y((a, b, c)) < STAND_NORMAL:
-                    continue
-                for j, i, y in cover(a, b, c, res, W, H):
-                    d = abs(grid[j][i] - (y + offset))
-                    if nearest[j][i] is None or d < nearest[j][i]:
-                        nearest[j][i] = d
-                    o = (y + offset) - grid[j][i]
-                    if highest[j][i] is None or o > highest[j][i]:
-                        highest[j][i] = o
-    return [[None if nearest[j][i] is None else (nearest[j][i], highest[j][i]) for i in range(W)] for j in range(H)]
-
-
 def wall_keys_that_go(m, root, cave, covered):
     """Rule D 2 (vp-ground-cut): the keys (`area_rules.tri_key` of a triangle's middle x, z and top, model units: what `drop` is told) of the ground
     model's walls that go because the top they hold up is cut away whole (`covered(tri)`: three (x, y, z) points, tile units). The triangles judged are
