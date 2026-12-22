@@ -331,6 +331,11 @@
      "fb2558fe88db4a06964ca92fd6"
     ]
    },
+   "in": {
+    "PokemonDayCare": {
+     "piece": "t007r05/t007r0503_00:r0503_counter#lumps10"
+    }
+   },
    "repeat": true
   },
   "table": {
@@ -487,7 +492,10 @@
    "letsgo": [],
    "in": {
     "PokemonCenter": {
-     "none": true
+     "made": "firstaid"
+    },
+    "TrainerTower": {
+     "made": "firstaid"
     }
    }
   },
@@ -4586,12 +4594,8 @@
     "28c",
     "286",
     "28e",
-    "29d",
     "29e",
     "2a6",
-    "29f",
-    "2a5",
-    "2a7",
     "2b2",
     "2b3",
     "2ba",
@@ -4622,6 +4626,17 @@
    ],
    "kind": "window",
    "note": "long window, 2x2 per pair"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "29d",
+    "29f",
+    "2a5",
+    "2a7"
+   ],
+   "kind": "table",
+   "note": "2x2 low table with its four cushions (the Day Cares, the Fan Clubs): FireRed's picture of these four metatiles, not the wall these ids name in other tilesets"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -4740,7 +4755,7 @@
    "ids": [
     "2e0"
    ],
-   "kind": "machine",
+   "kind": "PC",
    "note": "RC-28: white rounded object: a pillow, a bed or a sink"
   },
   {

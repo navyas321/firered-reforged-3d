@@ -1,0 +1,10 @@
+{
+ "id": "a-shadow-decal-lies-on-the-ground-the-passes-leave",
+ "areas": [
+  "saffron",
+  "saffron_connection"
+ ],
+ "changes": "A ground shadow's picture in a scene file is laid on the ground the model drew. The border and water passes then cut and level that ground, and parts of the shadow were left under it or hung over it: thin black lines and squares on the grass of Saffron City and its connection road. After the water pass each shadow vertex takes the nearest ground of its own map within 0.3 and lies 2 cm over it; a vertex on a roof or a floor farther off, and one over no ground, keeps its place.",
+ "gains": "shadows that lie on the grass of Saffron City and its connection road, with no black lines",
+ "at": "1.3.2"
+}
