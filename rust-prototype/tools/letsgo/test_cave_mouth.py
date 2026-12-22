@@ -100,3 +100,12 @@ def test_a_map_that_is_no_underground_room_and_a_scene_that_is_no_mouth_are_left
     out, fm = make_room(tmp_path, LEGS, mouth=False)
     assert cm.apply(out, 'room', fm, log=lambda s: None, maps=MAPS) is False
     assert open(tmp_path / 'room_0.glb', 'rb').read() == before
+
+
+def test_a_mouth_that_stands_back_in_the_cliff_is_narrowed_and_one_in_a_flat_face_is_not():
+    """BUG-02976d80: at Kindle Road's way to the Ember Spa the cliff stands two rows out on one side of the door and covered half the gate."""
+    flat = dict(tiles=['XXXXXXX', 'XXXXXXX', 'XXX.XXX', '.......', '.......'])
+    back = dict(tiles=['XXXXXXX', 'XXXXXXX', 'XXX.XXX', '....XXX', '....XXX'])
+    assert cm.recessed(flat, (3, 2)) is None
+    assert cm.recessed(back, (3, 2)) == (0, 3.0, cm.MOUTH_ACROSS)
+    assert cm.recessed(back, (11.5, 6)) is None, 'a way two cells wide'

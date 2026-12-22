@@ -1,0 +1,7 @@
+{
+ "id": "two-islands-stall-and-the-mailbox-as-the-original-draws-them",
+ "areas": ["two_island", "saffron", "saffron_connection"],
+ "changes": "The mailbox and Two Islands pots, baskets and poles had other shapes and colours",
+ "gains": "each as the original draws it",
+ "at": "1.4.0"
+}
