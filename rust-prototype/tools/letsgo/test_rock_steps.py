@@ -32,7 +32,7 @@ def test_on_a_climb_the_treads_follow_the_ground():
 def test_no_stairs_no_steps_and_the_islands_ground_lays_them():
     assert stand_in.rock_steps(dict(FM, behaviors=[0] * 9), lambda x, z: 0.0) == ([], [])
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
-        assert 'stand_in.rock_steps(fm, ground)' in f.read()
+        assert 'stand_in.step_faces(fm, ground,' in f.read()
 
 
 def test_firereds_white_edged_step_tiles_get_grey_treads_with_a_white_edge(tmp_path):

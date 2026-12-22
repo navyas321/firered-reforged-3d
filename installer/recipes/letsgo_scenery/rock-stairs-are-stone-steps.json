@@ -25,7 +25,7 @@
     "two_island",
     "water_path"
   ],
-  "changes": "FireRed's rock steps on the Sevii islands are stone treads with a low front edge, not a flat brown floor",
+  "changes": "FireRed's rock steps on the Sevii islands are stone treads with a low front edge, not a flat brown floor; the white-edged ones are grey with a white edge",
   "gains": "stairs that look like stairs",
   "at": "1.4.0"
 }

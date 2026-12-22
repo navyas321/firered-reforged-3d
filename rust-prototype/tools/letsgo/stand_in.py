@@ -1018,10 +1018,13 @@ def rock_faces(cells, open_sides, ground, height, least):
     return dict(wall=quads)
 
 
+WHITE_STEPS = frozenset((0x89, 0x91))      # FireRed's grey steps with white edges (Bond Bridge, Water Path, Navel Rock, the Sevii ledges)
+STEP_NOSE = 0.12                             # tiles: how wide a tread's white edge is
+STEP_GREY, STEP_WHITE = (123, 123, 131), (232, 238, 248)      # read from metatile 0x91 of general
 STEP_EDGE = 0.05      # tiles: how high a stone tread's front edge stands over the walked ground
 
 
-def rock_steps(fm, ground):
+def rock_steps(fm, ground, noses=None):
     """sevii-rock-steps (BUG-9f535b9a): (treads, fronts) for FireRed's rock stairs (MB_ROCK_STAIRS), two treads a cell across the way up, each flat at the
     ground of its middle and STEP_EDGE over it, with its front edge down to the ground there. The way down is the cell's lowest side; on level ground, south."""
     w = len(fm['tiles'][0])
@@ -1042,6 +1045,12 @@ def rock_steps(fm, ground):
             x0, x1 = min(c[0] for c in corners), max(c[0] for c in corners)
             z0, z1 = min(c[1] for c in corners), max(c[1] for c in corners)
             treads.append([(x0, top, z0), (x1, top, z0), (x1, top, z1), (x0, top, z1)])
+            if noses is not None:      # the white edge along the tread's lower side
+                edge = [at(sn, t) for sn in (s1 - STEP_NOSE, s1) for t in (-0.5, 0.5)]
+                x0, x1 = min(c[0] for c in edge), max(c[0] for c in edge)
+                z0, z1 = min(c[1] for c in edge), max(c[1] for c in edge)
+                y = top + 0.004
+                noses.append([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
             # the edge's two ends, so ordered that its face looks down the stairs
             a, c = at(s1, -0.5 * (dz - dx)), at(s1, 0.5 * (dz - dx))
             ya, yc = min(ground(*a), top), min(ground(*c), top)
@@ -1137,4 +1146,25 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
 
 
 def step_faces(fm, ground, rock, rate, work):
-    return {}, {}, {}
+    """(faces, pictures, rates) of a made island's stairs for write_faces: FireRed's white-edged step tiles (WHITE_STEPS) as grey treads with a white edge, its
+    other rock stairs in the island's rock picture `rock` (its rate `rate`); empty where the map has no stairs. kindle-road-steps (BUG-26a22704)."""
+    from PIL import Image
+    cells = fm.get('cells') or []
+    faces, pictures, rates = {}, {}, {}
+    for white in (True, False):
+        mine = dict(fm, behaviors=[b if (white == (i < len(cells) and cells[i] & 0x3ff in WHITE_STEPS)) else 0 for i, b in enumerate(fm.get('behaviors') or [])])
+        noses = [] if white else None
+        treads, fronts = rock_steps(mine, ground, noses)
+        if not treads:
+            continue
+        if not white:
+            faces.update(floor_step=treads, stepfront=fronts)
+            for kind in ('floor_step', 'stepfront'):
+                pictures[kind], rates[kind] = rock, rate
+            continue
+        faces.update(floor_greystep=treads, greyfront=fronts, floor_nose=noses)
+        for kind, rgb in (('floor_greystep', STEP_GREY), ('greyfront', STEP_GREY), ('floor_nose', STEP_WHITE)):
+            png = os.path.join(work, 'step_%s.png' % kind)
+            Image.new('RGB', (16, 16), rgb).save(png)
+            pictures[kind], rates[kind] = png, 1.0
+    return faces, pictures, rates
