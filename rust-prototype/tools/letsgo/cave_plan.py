@@ -593,7 +593,7 @@ def patch_picture(path, fm, floor):
     usual = lambda cs: statistics.mode([fm['cells'][z * w + x] & 0x3ff for x, z in cs])
     rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
     tint = [a / max(b, 1e-3) for a, b in zip(*rgb)] if all(rgb) else (0.75, 0.66, 0.5)
-    img = Image.open(floor).convert('RGB')
+    img = stand_in.picture_rgba(floor).convert('RGB')      # the donor's picture may be a KTX2, which PIL does not read
     Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]).save(path)
     return path
 
