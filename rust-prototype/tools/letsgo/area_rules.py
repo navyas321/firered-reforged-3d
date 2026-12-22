@@ -1694,7 +1694,8 @@ TRENCH = 0.18      # a walked cell this far under the ground on two opposite sid
 
 def lay_trenches(fm, mark, grid, res):
     """BUG-290053d1's path (Route 7, rows 9 and 15: a one-row trench of Let's Go's in FireRed's plain path): a walked plain cell lower by `TRENCH` than the two cells
-    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. Returns the samples."""
+    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. So does a pit or
+    channel up to two cells wide that lies anywhere across the cells (Route 15), where every cell from one side of it to the other is walked. Returns the samples."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     beh = fm.get('behaviors') or []
 
@@ -1716,6 +1717,39 @@ def lay_trenches(fm, mark, grid, res):
                     mark[j][i] = True
                     laid.add((i, j))
                 break
+    return laid | _lay_channels(mark, grid, res, lambda i, j: plain((i // res, j // res)) and not (len(beh) == w * h and beh[(j // res) * w + i // res]))
+
+
+def _lay_channels(mark, grid, res, walked):
+    """The runs of samples along a row or a column, two cells long at most, that lie more than TRENCH under the sample at each end, the two ends level with each
+    other and every sample from end to end `walked`: they take the lower end's level. Read from the heights as they came, so neither pass feeds the other."""
+    H, W = len(grid), len(grid[0])
+    was = [row[:] for row in grid]
+    laid = set()
+    lines = [[(i, j) for i in range(W)] for j in range(H)] + [[(i, j) for j in range(H)] for i in range(W)]
+    for line in lines:
+        ys = [was[j][i] for i, j in line]
+        on = [walked(i, j) for i, j in line]
+        a = 0
+        while a < len(line) - 2:
+            end = None
+            for b in range(a + 1, min(len(line), a + 2 * res + 2)):
+                if not (on[a] and on[b]):
+                    break
+                if ys[b] > ys[a] - 0.05:      # back up: the far side, or a rise over the near one
+                    end = b
+                    break
+            if end is not None and end > a + 1 and abs(ys[end] - ys[a]) < 0.1:
+                low = min(ys[a], ys[end])
+                if low - min(ys[a + 1:end]) > TRENCH:
+                    for i, j in line[a + 1:end]:
+                        if grid[j][i] < low:
+                            grid[j][i] = low
+                            mark[j][i] = True
+                            laid.add((i, j))
+                a = end
+            else:
+                a += 1
     return laid
 
 

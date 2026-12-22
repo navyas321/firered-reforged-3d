@@ -372,6 +372,7 @@ def bare_samples(fm, layers, holes, res):
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
 CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
+TEAR_STEP = 0.2      # the last levelling's bound: a step of 0.26 across a path showed as a tear (1.3.3, Routes 14 and 15); two cells of one level end under it
 
 
 def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=(), only=None):
@@ -5046,7 +5047,7 @@ def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
     if cave:
         return reshaped
     was = [row[:] for row in grid]
-    level_walkable(fm, grid, res, log=log, skip=held)
+    level_walkable(fm, grid, res, cap=TEAR_STEP, log=log, skip=held)
     if grid != was:
         straighten_risers(fm, grid, was, res, log=log, skip=held)
         stairs_slope(fm, grid, res, log)
@@ -6713,6 +6714,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # was empty on Lavender and nothing moved: every hole sample under a removed strip is settled, bare or not)
         under = terrain.samples_under(strip_boxes, res, w, h)
         moved = terrain.settle_bare_grid(grid, holes, sorted(s for s in under if holes[s[0]][s[1]]), skip=under)
+        if not firered and not (MAPS.get(mid) or {}).get('released'):
+            # Route 16's dark sheet: a laid lawn wears the model's lawn beside it, not the game's own
+            lawn_dst = os.path.join(out, '%s_walk.glb' % mid)
+            info, laid_cells = harbour_rules.lawn_beside(lawn_dst, fm, [os.path.join(out, os.path.basename(e['path'])) for e in entries_out], grid, holes, res)
+            if info:
+                entries_out.append(dict(path='letsgo/%s' % os.path.basename(lawn_dst), source="the model's own lawn beside it, on the walkable cells with no ground",
+                                        sha256=hashlib.sha256(open(lawn_dst, 'rb').read()).hexdigest(), **info))
+                log(f'{mid}: the lawn beside laid on {len(laid_cells)} walkable cell(s) with samples of no ground')
         if moved:
             log(f'{mid}: {len(moved)} sample(s) of the game ground the grid held at a removed piece\'s height take the ground beside them (BUG-65bc14c9)')
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
