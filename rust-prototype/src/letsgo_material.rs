@@ -1315,8 +1315,23 @@ pub(super) fn outer_water_look(
     mut c: Commands,
     laid: Query<(Entity, &super::presentation::OuterWater), Without<LgSeen>>,
     made: Res<MadeWater>,
+    field: Res<Assets<FieldMaterial>>,
+    images: Res<Assets<Image>>,
+    server: Res<AssetServer>,
+    mut said: Local<HashSet<(String, bool, bool)>>,
 ) {
     for (entity, water) in &laid {
+        // berry-pond-again probe: once per (map, sheet or bed, look found or not), the look's pictures and whether each is loaded.
+        let look = if water.bed { None } else { made.sea_of(&water.map) };
+        if said.insert((water.map.clone(), water.bed, look.is_some())) {
+            let pictures = look.and_then(|h| field.get(h)).map(|m| {
+                let e = &m.extension;
+                [&e.t0, &e.t1, &e.t2, &e.t3, &e.t4, &e.t5, &e.cloud].iter().enumerate()
+                    .map(|(k, t)| match t { None => format!("t{k}: none"), Some(h) => format!("t{k}: {:?} data {}", server.load_state(h.id()), images.get(h).is_some_and(|i| i.data.is_some())) })
+                    .collect::<Vec<_>>().join(", ")
+            });
+            info!("water look probe: donor {} {}: look {}, bed look {}; pictures: {}", water.map, if water.bed { "bed" } else { "sheet" }, look.is_some(), made.bed_of(&water.map).is_some(), pictures.unwrap_or_else(|| "none (no field look held)".into()));
+        }
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
                 c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
