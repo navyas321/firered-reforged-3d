@@ -491,8 +491,9 @@ def _has_pair_key(v):
 
 def test_every_row_of_the_real_table_has_sources_and_only_pair_keyed_text_is_new():
     """key-pair-stop (BUG: 1.3.2's install test stopped at Route 16): Route 17's row keys dicts by cell pairs, which json refuses; every map beside it stopped too."""
+    import game_data
     import import_letsgo_field as ilf
-    with open(os.path.join(HERE, '..', '..', 'data', 'world.json'), encoding='utf-8') as f:
+    with open(game_data.data_file('world.json', os.path.join(HERE, '..', '..')), encoding='utf-8') as f:
         maps = {m['id']: m for m in json.load(f)['maps']}
     paired = 0
     for mid in ilf.MAPS:
