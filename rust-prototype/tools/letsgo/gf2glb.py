@@ -1624,14 +1624,37 @@ def lay_skips(gi, own, gone, flagged, cuts, opened):
     return lambda pi, t, tri: gi in own or tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened
 
 
-def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip, redrawn=None):
+def height_on(corners, x, z):
+    """The height at (x, z) of the triangle with corners (x, y, z), its plane carried on beyond it; the mean for one that stands on edge."""
+    a, b, c = corners
+    d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+    if abs(d) < 1e-9:
+        return (a[1] + b[1] + c[1]) / 3
+    u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+    v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+    return u * a[1] + v * b[1] + (1 - u - v) * c[1]
+
+
+def holds(points, x, z):
+    """Whether the convex polygon with corners `points` ((x, z) each) holds the point, its edge included."""
+    signs = [(q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]) for p, q in zip(points, points[1:] + points[:1])]
+    return all(s >= -1e-6 for s in signs) or all(s <= 1e-6 for s in signs)
+
+
+def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip, redrawn=None, model_y=None, drawn=None):
     """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
     that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
     (`lay['y'](x, z)` a height, not None) takes that height, a vertex on the outline keeps its own (no slit against the ground beside it). Returns {(poly, first
     index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights).
 
     `redrawn` ({(poly, first index): [triangles]}): faces the importer re-dressed as ground (a rock's top, `flat`), ground whatever their material is
-    named: they are laid from these triangles, and what is returned under their key replaces them."""
+    named: they are laid from these triangles, and what is returned under their key replaces them.
+
+    `model_y`: the height of each of the mesh's own vertices as the model has it. `lay['layer']` speaks in those, and `pos` has been moved since (the
+    map's offset, a piece's own lift, the edge's blend): a face is compared where the model has it, whatever height it has been brought to.
+
+    `lay['covered']` gains every square whose middle a laid piece holds (`drawn(poly index, first index)` False: the face is not written, it covers
+    nothing): a laid sample left out of it has no ground of the model's and is the game's sheet's (import_letsgo_field.give_back)."""
     redrawn = redrawn or {}
     bounds = square_bounds(lay['squares'])
     ground_v, other_v = set(), set()
@@ -1646,6 +1669,8 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
             again = redrawn.get((pi, t))
             if (again is None and not named) or skip(pi, t, (f[t], f[t + 1], f[t + 2])):
                 continue
+            own = [(pos[v][0], model_y[v], pos[v][2]) for v in f[t:t + 3]] if model_y else None
+            shown = drawn is None or drawn(pi, t)
             got, changed = [], False
             for tri in again if again is not None else [(f[t], f[t + 1], f[t + 2])]:
                 near = None
@@ -1663,6 +1688,8 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
                     for piece in inside_p:
                         mid = [sum(ws[k] for ws in piece) / len(piece) for k in range(3)]
                         px, py, pz = (sum(mid[k] * pos[tri[k]][a] for k in range(3)) for a in range(3))
+                        if own:
+                            py = height_on(own, px, pz)
                         at = layer(px, pz)
                         if at is None or py < at - lay['tol']:
                             below.append(piece)      # hidden under the laid ground: left where it is
@@ -1670,6 +1697,12 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
                             laid_p.append(piece)
                     lay['pieces'] = lay.get('pieces', 0) + len(laid_p)
                     inside_p = laid_p
+                if shown:
+                    laid_xz = [[tuple(sum(ws[k] * pos[tri[k]][a] for k in range(3)) for a in (0, 2)) for ws in piece] for piece in inside_p]
+                    for sq in near:
+                        mx, mz = float(sq[0] + sq[1]) / 2, float(sq[2] + sq[3]) / 2
+                        if any(holds(pts, mx, mz) for pts in laid_xz):
+                            lay.setdefault('covered', set()).add(sq)
                 for k_p, piece in enumerate(inside_p + outside_p + below):
                     ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
                     if k_p < len(inside_p) + len(outside_p):
@@ -2340,7 +2373,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             # a face re-dressed as ground is laid with the rest (its triangles, as the open cut left them)
             redressed = {k: flag_cut.get(k, [v[0]]) for k, v in flagged.items() if scenery_kinds.standing_piece(m['materials'][mesh['polys'][k[0]]['material']]['name'] or '') is None}
             laid = lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
-                                    lay_skips(gi, own, gone, {}, cuts, opened), redressed)
+                                    lay_skips(gi, own, gone, {}, cuts, opened), redressed, [v[1] for v in cols[0]],
+                                    lambda pi, t: drop is None or not drop(m['materials'][mesh['polys'][pi]['material']]['name'] or '',
+                                                                           tri_info(cols, tuple(mesh['polys'][pi]['faces'][t:t + 3]), whole_at.get((pi, t)))))
             flag_cut.update((k, laid.pop(k)) for k in redressed.keys() & laid.keys())
             opened.update(laid)
         if stones is not None:
