@@ -4694,10 +4694,10 @@ mod tests {
         }
     }
 
-    /// One Island's harbour (rooms-sevii-harbours-rc): the water under the pier's end, (7..10, 7) (the pier kind's 0x2ac..0x2af, MB_OCEAN_WATER
-    /// in FireRed's data), is the sea's water with no floor; the pier's rail at (6,4) (MB_NORMAL, FireRed blocks it) is wall mass, no floor.
+    /// D-1389 (the harbours as docks): a quay's green railings are pieces on floor, never wall boxes; the sea at the pier's end (the rim cells and the
+    /// gangway's 0x2ad) is water with no floor. Every one of the island harbours.
     #[test]
-    fn one_islands_pier_end_is_water_and_its_rail_is_wall() {
+    fn a_harbours_rails_are_pieces_on_floor_and_no_wall_box() {
         let w = world();
         let m = w.maps.iter().find(|m| m.source == "OneIsland_Harbor").unwrap();
         let p = plan(m);
@@ -4706,7 +4706,10 @@ mod tests {
             assert!(m.water(c) && p.water.contains(&c) && !p.floor.contains(&c), "{c:?}: the water under the pier's end is water, no floor");
         }
         let rail = Cell(6, 4);
-        assert!(!m.terrain_walkable(rail) && !p.floor.contains(&rail) && !p.water.contains(&rail), "{rail:?}: the rail is wall mass");
+        assert!(!m.terrain_walkable(rail) && p.floor.contains(&rail) && !p.water.contains(&rail), "{rail:?}: the rail stands on floor");
+        assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&rail)), "{rail:?}: in a run of rail");
+        // the near railing along the bottom is a rail too
+        assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&Cell(0, 12))), "the near rail");
     }
 
     /// The gyms and the Elite Four's rooms: the map, the leader's place in FireRed's own map.json (x, y, MOVEMENT_TYPE_FACE_DOWN for all of
