@@ -534,7 +534,8 @@ def test_mc11_census_no_rock_of_victory_roads_floors_is_a_face_of_a_stone():
             rec = models.get(row['area'], row['model'], root)
             parts = area_rules.model_parts(rec['m'], root, True, gf2glb.decode_vertices, rec['placed'])
             rocks = area_rules.boulders(parts, cave=True)
-            assert rocks, mid
+            # BUG-0b7aa320: the floors' models hold no stone but their cliff columns, and those are no cell's rock
+            assert not any(area_rules.is_column(r) for r in rocks), mid
             small = [(r['key'], len(r['tris'])) for r in rocks if len(r['tris']) < 12]
             assert not small, (mid, small[:5])
             models.cache.clear()
