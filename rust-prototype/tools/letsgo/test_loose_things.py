@@ -1,0 +1,37 @@
+"""Batch 6 beside FireRed, L3 L5 L8 L9: a small rock or prop stands only where FireRed has a thing of its kind.
+usage: python -m pytest test_loose_things.py"""
+import gf2glb
+import loose_things
+
+FM = dict(tiles=['....X', 'XXXXX'], cells=[1, 1, 1, 1, 5, 9, 1, 1, 1, 1], fence_metatiles=[9])
+FREE = loose_things.free_cells(FM)
+
+
+def _box(x0, x1, z0, z1, top):
+    return [(x0, 0.0, z0), (x1, top, z0), (x1, top, z1)]
+
+
+def test_the_free_cells_are_the_walked_ones_and_the_fences():
+    assert FREE == {(0, 0), (1, 0), (2, 0), (3, 0), (0, 1)}
+
+
+def test_a_rock_on_open_ground_goes_and_one_on_a_blocked_cell_a_patch_and_a_cliff_stay():
+    pos = _box(0.8, 1.2, -0.2, 0.2, 1.0) + _box(3.8, 4.2, -0.2, 0.2, 1.0) + _box(1.8, 2.2, -0.2, 0.2, 0.1) + _box(-0.4, 3.4, -0.2, 0.2, 1.0)
+    gone = loose_things.loose(pos, list(range(12)), FREE)
+    assert gone == {0}
+
+
+def test_the_file_loses_the_loose_rock_and_keeps_the_rest(tmp_path):
+    g = gf2glb.GLB()
+    g.j['materials'].append(dict(name='rock01_com'))
+    pos = _box(80.0, 120.0, -20.0, 20.0, 100.0) + _box(380.0, 420.0, -20.0, 20.0, 100.0)
+    g.j['nodes'] += [dict(name='letsgo_root', scale=[0.01, 0.01, 0.01], children=[1]), dict(name='rock', mesh=0)]
+    g.j['meshes'].append(dict(name='rock', primitives=[dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True)), indices=g.acc(list(range(6)), 'SCALAR', 5125, 34963), material=0)]))
+    g.j['scenes'][0]['nodes'] = [0]
+    for k in ('textures', 'images'):
+        if not g.j[k]:
+            del g.j[k]
+    path = str(tmp_path / 's.glb')
+    g.save(path)
+    assert loose_things.drop_file(path, FREE) == 1
+    assert loose_things.drop_file(path, FREE) == 0, 'twice is once'

@@ -342,6 +342,17 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
     doors = set(doors)
     if maps is not None and fm.get('warps'):      # FireRed's ways in keep what stands on them (a door in its wall)
         doors |= {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
+    import loose_things      # (lazily: it reads this module's pieces)
+    free = loose_things.free_cells(fm, doors)
+    dropped = 0
+    for e, f in scenes:
+        n = loose_things.drop_file(f, free)
+        if n:
+            dropped += n
+            with open(f, 'rb') as fh:
+                e['sha256'] = wet_rules.hashlib.sha256(fh.read()).hexdigest()
+    if dropped:
+        log('%s: loose rocks and props where FireRed has nothing of their kind: %d triangle(s) not drawn' % (mid, dropped))
     cells = named([f for _, f in scenes], fm, ground, doors)
     surfed = open_cells(fm, doors)
     rocks = rock_cells(fm)
@@ -354,4 +365,4 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
                 e['sha256'] = wet_rules.hashlib.sha256(fh.read()).hexdigest()
     if total:
         log('%s: nothing under head height over a walked cell: %d triangle(s) cut, moved or taken over %d cell(s) %s (BUG-2601b098)' % (mid, total, len(cells), sorted(cells)[:12]))
-    return bool(total)
+    return bool(total or dropped)
