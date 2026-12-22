@@ -6016,15 +6016,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             gate_openings.append((op_o, floor_o))
             glb_g = glb_of.get(tuple(at_o))
             if glb_g and os.path.exists(glb_g):
-                # a gate reads as a way in with a black mouth between its posts: one without a dark piece gets a sheet (gate_opening.dark_sheet)
-                names_g = [m_.get('name') for m_ in scene_ground._read(glb_g)[0].get('materials', [])]
-                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), names_g)
-                if sheet_g is not None:
-                    scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
-                    for r_ in entries_out:
-                        if r_['path'].endswith(os.path.basename(glb_g)):
-                            r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
-                    log(f'{mid}: entry {list(at_o)} (cave): the gate has no dark piece: a dark sheet between its posts, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
+                # a gate reads as a way in with a black mouth between its posts, just behind the arch (gate_opening.dark_sheet)
+                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), at_o)
+                scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
+                for r_ in entries_out:
+                    if r_['path'].endswith(os.path.basename(glb_g)):
+                        r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
+                log(f'{mid}: entry {list(at_o)} (cave): a black doorway behind the arch, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
