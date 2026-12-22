@@ -503,6 +503,7 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
 
 
 ROCK_STEP = 0.5      # ruin-valley-step: a blocked border cell this far from the walked cell that ends its run stands on the model's ground, not FireRed's level
+ROCK_SHELF = 2.0      # the furthest a shared border's rock is lifted or sunk from the map's own ground behind it (Route 19 | Fuchsia is 1.26)
 
 
 def level_rock_borders(fm, grid, res, maps, made, log=print):
@@ -557,8 +558,11 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
 def level_shared_rock(fm, grid, res, maps, made, log=print):
     """kanto-steps: two neighbouring maps give their shared border one height. A blocked border cell whose neighbour across the border is blocked too,
     in a map already made, and stands more than ROCK_STEP from it takes its height (Fuchsia | Route 19 stood 1.26 apart, Route 14 | Route 15 1.13).
-    Rock within ROCK_STEP on both sides is not moved, however far from the walk. Returns the cells set."""
+    Rock within ROCK_STEP on both sides is not moved, however far from the walk. A neighbour more than ROCK_SHELF from this map's own ground behind
+    the cell is not followed: one cell lifted that far is a level sheet in the air over the map's trees and roofs (BUG-3ef82d8b: Saffron Connection's
+    north row, 4.3 over it), and the step stays at the seam (seam_blend.walk_residuals). Returns the cells set."""
     set_cells = 0
+    inward = dict(up=(0, 1), down=(0, -1), left=(1, 0), right=(-1, 0))
     for c in fm['connections']:
         nm, nb = maps.get(c['map']), made.get(c['map'])
         if nm is None or nb is None:
@@ -568,6 +572,9 @@ def level_shared_rock(fm, grid, res, maps, made, log=print):
                 continue
             theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
             if abs(terrain.sample(res, grid, a[0], a[1]) - theirs) <= ROCK_STEP:
+                continue
+            dx, dz = inward[c['direction']]
+            if abs(terrain.sample(res, grid, a[0] + dx, a[1] + dz) - theirs) > ROCK_SHELF:
                 continue
             for q in range(res):
                 for p in range(res):
