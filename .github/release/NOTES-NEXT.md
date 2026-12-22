@@ -70,6 +70,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - More of FireRed's sounds: the Elite Four's and the Champion's mugshot, the party balls, a foe's item, the ball's bounces, the escalator, the Trainer Card and OAK's welcome.
 - A crash when crossing between maps, or when the Cerulean gym fight began, is fixed.
 - Eggs hatch as they should: walking no longer sets them back.
+- The eight Master Trainers of Route 23 and Victory Road who stood nowhere are there now, so their titles and the GRAND MASTER title can be won.
 - Sevii dusk keeps its colour: a lilac and rose sky, warm light on the ground, and no black skylights on roofs.
 
 **Maps: ground and paths**
