@@ -24,8 +24,14 @@ fn at(world: &World, map: &str, cell: Cell) -> Game {
 
 /// How he stands on a cell: on foot (0), surfing (1), riding (2). A cell reached on foot is not the same state as the cell reached on the water (a master on Route 18 is fought from
 /// the water in front of him, which a walker on the shore never reaches), so the walks key what they have seen by the cell AND this.
-fn stance(_g: &Game) -> u8 {
-    0
+fn stance(g: &Game) -> u8 {
+    if g.surf.is_some() {
+        1
+    } else if g.mount.is_some() {
+        2
+    } else {
+        0
+    }
 }
 
 /// The state a walk has seen: the map, the cell and how he stands there.
