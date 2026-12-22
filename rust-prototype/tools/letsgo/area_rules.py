@@ -4449,16 +4449,17 @@ def late_stones(cave, late, rocks_by_model, own):
     return bare_stones(cave, late)
 
 
-def cliff_cells(fills):
-    """cliffs-as-boulders: the cells of `fills` where a model's own stone stands rock on rock in a full 2 x 2 square: a cliff, which is one face. A lone boulder
-    and a single row stay stones."""
-    cells = {tuple(f['cell']) for f in fills if f.get('kind') == 'rock' and f.get('source') and not f.get('low')}
-    out = set()
-    for x, z in cells:
-        square = {(x, z), (x + 1, z), (x, z + 1), (x + 1, z + 1)}
-        if square <= cells:
-            out |= square
-    return out
+# FireRed's mountain, the general tileset's metatiles of its wall and top (cliffs-as-boulders); 159 and 183 are the single round rocks, 116 is black, 137 and 145 stairs, 169 a cave's door.
+MOUNTAIN = (set(range(104, 116)) | set(range(117, 137)) | set(range(138, 145)) | set(range(146, 159)) | set(range(160, 164)) | {168, 170, 171, 178, 179, 186, 187, 271}
+            | set(range(176, 183)) | {184, 185} | set(range(497, 503)))
+
+
+def mountain_cells(fm):
+    """cliffs-as-boulders (BUG-74d4b493): the blocked cells outdoors on which FireRed draws its mountain: each is the cliff's, never a single boulder's."""
+    if fm.get('indoor') or not str((fm.get('tilesets') or ('',))[0]).endswith('general'):
+        return set()
+    w = len(fm['tiles'][0])
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in MOUNTAIN}
 
 
 def point_down(p):

@@ -6751,6 +6751,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['fill'] = area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
+    # cliffs-as-boulders: FireRed's mountain is one mass, never a boulder a cell (before the hill mounds and the fills, which then find no cell of it)
+    cliff_face = mountain_step(out, mid, fm, heights, lambda x, z: terrain.sample(res, grid, x, z), [t for _, m_, t in mat_tris if any(k in m_.lower() for k in ('cliff', 'rock', 'soil', 'grd', 'ground'))], md_list[0], models.work, maps, log) if not cave else None
     # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
     hill, _ = hill_mound.plan(hill_mound.grass_hill_cells(fm, {tuple(f['cell']) for f in heights['fill'] if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')})) if not cave and not fm.get('indoor') else (set(), set())
     if hill:
@@ -6869,18 +6871,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if made_walls:
         entries_out[floor_at] = cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work, made_walls)
         log(mid, 'bare wall cells that take a made wall in place of a fill (BUG-0b7aa320):', len(made_walls))
-    # cliffs-as-boulders: outdoors, rock on rock is a cliff: one face of the model's own cliff pieces, never a boulder a cell
-    cliff_face = None
-    cliffs = area_rules.cliff_cells(heights['fill']) if not cave and not fm.get('indoor') else set()
-    if cliffs:
-        cliff_face = cliff_wall_scene(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z), cliffs, md_list[0], models.work, maps, log)
-        if cliff_face:
-            made_walls |= cliffs
-            log(mid, 'cliff cells that take one cliff face in place of single stones:', len(cliffs))
-    if way_outs:
-        floor_y = lambda x, z: max(floor_plan['top'][(x, z)]) if floor_plan and (x, z) in floor_plan['top'] else terrain.sample(res, grid, x, z)
-        lit = cave_way_scene(out, mid, md_list[0]['rec'], models.aparts(md_list[0]['rec']), way_outs, floor_y, models.work, log)
-        entries_out += [lit] if lit else []
     sources = place_fills((kit_body - given) | made_walls)
     # pewter-ledge-corner (1.3.1): where two runs of the model's cliff stop short of each other, their cross-sections are carried to where they meet (ledge_corner)
     cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
@@ -7863,9 +7853,59 @@ def sevii_cave_ground(fm):
     return cave_plan.RES, cave_plan.filled(cave_plan.grid_of(fm, cave_plan.plan(fm, up=cave_plan.up_ladders(fm))))
 
 
-def cliff_wall_scene(out, mid, fm, ground, cells, md, work, maps, log):
-    """cliffs-as-boulders (BUG-74d4b493): one closed cliff face on `cells`, from the cliff pieces of the map's own model (`md`), in place of a boulder a cell.
-    Returns the manifest entry, or None where the model draws no cliff."""
+def mountain_ground(fm, cells, ground):
+    """The ground the made mountain stands on: round a mountain cell the ground of the nearest cell beside the mountain, so its top is at the wall's height over the
+    ground one walks on, not over the model's own rise under the cell; `ground` elsewhere."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    base, ring = {}, {}
+    for x, z in cells:
+        got = [ground(x + a, z + b) for a, b in steps if (x + a, z + b) not in cells and 0 <= x + a < w and 0 <= z + b < h]
+        if got:
+            ring[(x, z)] = min(got)
+    while ring:
+        base.update(ring)
+        nxt = {}
+        for (x, z), v in ring.items():
+            for a, b in steps:
+                c = (x + a, z + b)
+                if c in cells and c not in base:
+                    nxt[c] = min(v, nxt.get(c, v))
+        ring = nxt
+
+    def at(x, z):
+        near = [base[c] for c in {(math.floor(x + a), math.floor(z + b)) for a in (0.49, 0.51) for b in (0.49, 0.51)} if c in base]
+        return min(near) if near else ground(x, z)
+    return at
+
+
+def stands_at(tris, cells, level):
+    """The cells of `cells` over which `tris` lie at `level(x, z)` or higher: five of nine points of the cell."""
+    points = {(x, z): [] for x, z in cells}
+    for t in tris:
+        xs, zs = [v[0] for v in t], [v[2] for v in t]
+        d = (zs[1] - zs[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (zs[0] - zs[2])
+        if abs(d) < 1e-9:
+            continue
+        for x in range(math.floor(min(xs)), math.ceil(max(xs)) + 1):
+            for z in range(math.floor(min(zs)), math.ceil(max(zs)) + 1):
+                if (x, z) not in points:
+                    continue
+                for i, (px, pz) in enumerate((x + a, z + b) for a in (-0.3, 0.0, 0.3) for b in (-0.3, 0.0, 0.3)):
+                    u = ((zs[1] - zs[2]) * (px - xs[2]) + (xs[2] - xs[1]) * (pz - zs[2])) / d
+                    v = ((zs[2] - zs[0]) * (px - xs[2]) + (xs[0] - xs[2]) * (pz - zs[2])) / d
+                    if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 and u * t[0][1] + v * t[1][1] + (1 - u - v) * t[2][1] >= level(x, z):
+                        points[(x, z)].append(i)
+    return {c for c, got in points.items() if len(set(got)) >= 5}
+
+
+def mountain_step(out, mid, fm, heights, ground, tris, md, work, maps, log):
+    """cliffs-as-boulders (BUG-74d4b493): FireRed's mountain (area_rules.mountain_cells) takes no boulder a cell. A cell over which the model (`tris`) already stands at the
+    wall's height is covered; the rest are one mass in the cliff pieces and cliff-top picture of the map's own model (`md`), its top closed at the wall's height. The
+    cells' fills are dropped from `heights`, their cover is full. Returns the manifest entry of the made mass, or None (nothing made: with no cliff in the model the stones stay)."""
+    cells = area_rules.mountain_cells(fm)
+    if not cells:
+        return None
     area, name = md['area'], md['row']['model']
     own = os.path.join(work, 'cliffs_%s_%s.glb' % (area, name))
     if not os.path.exists(own):
@@ -7874,14 +7914,24 @@ def cliff_wall_scene(out, mid, fm, ground, cells, md, work, maps, log):
     try:
         looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces], cliffs=True)
     except stand_in.SeviiError as e:
-        log(f'{mid}: the cliff keeps its stones: {e}')
+        log(f'{mid}: the mountain keeps its stones: {e}')
         return None
     looks.update(stand_in.terrace_looks([(m_, t) for m_, t, _ in faces], looks))
-    made_, meshes_ = sevii_wall_faces(mid, fm, ground, looks, lambda x, z: (x, z) in cells, own, log, maps, floors=False)
+    at = mountain_ground(fm, cells, ground)
+    model = stands_at(tris, cells, lambda x, z: at(x, z) + looks['wall_height'] - 0.15)
+    make = cells - model
+    heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in cells]
+    for x, z in cells:
+        heights['cover'][z][x] = 1.0
+    heights['mountain'] = [list(c) for c in sorted(cells)]
+    log(f"{mid}: FireRed's mountain: {len(cells)} cell(s) take no single stone: {len(model)} under the model's own cliff, {len(make)} under one made mass")
+    if not make:
+        return None
+    made_, meshes_ = sevii_wall_faces(mid, fm, at, looks, lambda x, z: (x, z) in make, own, log, maps, floors=False)
     faces_out, pictures, rates = {}, {}, {}
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, own, faces, work, 'cliffs_%s_%s' % (area, name), faces_out, pictures, rates)
     dst = os.path.join(out, '%s_cliffs.glb' % mid)
-    stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures, foot=stand_in.foot_of(ground))
+    stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures, foot=stand_in.foot_of(at))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (cliffs-as-boulders) from bin/archive/field/%s/%s.gfpak' % (area, name),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
@@ -8056,7 +8106,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('mountain', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]

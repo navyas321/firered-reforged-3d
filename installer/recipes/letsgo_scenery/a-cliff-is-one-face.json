@@ -1,14 +1,14 @@
 {
  "id": "a-cliff-is-one-face",
  "areas": [
-  "celadon",
   "cerulean",
   "fuchsia",
+  "indigo_plateau",
   "lavender",
   "route10",
   "route11",
   "route12",
-  "route16",
+  "route14",
   "route19",
   "route2",
   "route20",
@@ -18,17 +18,17 @@
   "route25",
   "route3",
   "route4",
-  "route5",
+  "route7",
   "route8",
   "route9",
-  "safari_zone_center",
   "safari_zone_east",
   "safari_zone_north",
+  "safari_zone_west",
   "saffron",
   "vermilion",
   "viridian"
  ],
- "changes": "Where FireRed draws a cliff, one closed cliff face stands in the map's own cliff pieces, in place of single boulders with gaps.",
- "gains": "Cliffs that look like cliffs.",
+ "changes": "Where FireRed draws its mountain, one mass with a closed top stands in the map's own cliff pieces, in place of a boulder on every cell.",
+ "gains": "Mountains that look like mountains.",
  "at": "1.4.0"
 }
