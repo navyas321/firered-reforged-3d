@@ -7269,10 +7269,15 @@ def make_ship(mid, rows, models, out, work, wet=None):
     pier_tiles = world()[mid]['tiles']
     pier_shift, pier_gone, pier_trim = pier_props(mid, pier, root)      # rule P (OVER-WALKED-CELLS-1221): the pier's props over cells FireRed walks
     # BUG-1aadb31e: the block's side faces over FireRed water (a lime bar on the water) are not drawn.
+    # The dock's pier is cut to FireRed's cells after it is written (wet_rules.cut_pier_past_walk); a town's pier loses its walk surfaces near the walk here.
+    if mid in HARBOURS:
+        pier_far = lambda name, cell: False
     gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root, shift=pier_shift or None, skip_parts=pier_gone or None,
                    drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz))
                    or harbour_rules.skirt_over_water(n, [(k[0] * SCALE + tx, k[1] * SCALE + tz) for k in c[3]], pier_tiles)
                    or (scenery_kinds.kind(n) in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in pier_trim))
+    if mid in HARBOURS:
+        wet_rules.cut_pier_past_walk(pier_dst, world()[mid])
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
