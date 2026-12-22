@@ -391,5 +391,21 @@ class OneThingOfAGroup(unittest.TestCase):
         path = scene_with_group("table02", [((3, 4), (1.0, 1.0), 0.6, 0.7), ((3, 4), (0.2, 0.2), 0.0, 0.7)])
         self.assertEqual(sorted(n for n in P.node_boxes(path) if n != "letsgo_root"), ["table02"])
 
+class DeckBackdrop(unittest.TestCase):
+    def test_the_decks_backdrop_cards_are_left_out_and_its_sea_and_ship_stay(self):
+        """BUG-eb16ea34: `back_plane1..5` are light cards up to 100 cells tall, the backdrop of Let's Go's fixed camera; behind the player they stood as
+        a dark panel with straight edges in the sky, and threw a flat plate of shade on the sea."""
+        import import_letsgo_rooms as R
+        names = ["back_plane1", "back_plane4", "back_plane5", "umi_panel", "umi_side", "body_white"]
+        path = scene_with_parts([(n, (10 * i, 0), (2.0, 2.0)) for i, n in enumerate(names)])
+        self.assertEqual(sorted(R.leave_out_nodes(path)), ["back_plane1", "back_plane4", "back_plane5"])
+
+    def test_the_word_glass_takes_the_drinking_glasses_never_the_ships_windows(self):
+        """`glass2` (the superstructure's windows, 33 cells long) and `glassframe` (the hull's frames, 49 cells) were left out with the glasses on the
+        tables: FireRed's deck stood with holes where Let's Go's ship has its windows."""
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("glass5", (16, 1), (0.7, 0.7)), ("glass13", (11, 1), (0.3, 0.3)), ("glass2", (33, 5), (33.0, 16.0)), ("glassframe", (27, 5), (49.5, 16.2))])
+        self.assertEqual(sorted(R.leave_out_nodes(path)), ["glass13", "glass5"])
+
 if __name__ == "__main__":
     unittest.main()

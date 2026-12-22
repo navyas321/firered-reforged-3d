@@ -3895,7 +3895,25 @@ def glb_box(path):
 # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells. BUG-dea40d13: Let's Go names the deck's six chairs
 # t006r0301_00_ship_chair_001..006 (under t006r0301_00_ship_chair_group), with an underscore the pattern once lacked: they stayed in the
 # scene, over walkable cells (14, 11) and (13, 13) where FireRed's people stand and walk. FireRed's deck has no chair.
-LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass", re.I)
+# BUG-eb16ea34: `back_plane1..5` are the backdrop cards of Let's Go's fixed camera (light cards up to 100 cells tall): behind the player they stood
+# as a dark panel with straight edges in the sky.
+LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass|^back_plane", re.I)
+
+
+# "glass" means the drinking glasses on the tables. The ship's own windows (`glass2`, `glassframe`: tens of cells long) carry the word too; a
+# drinking glass is under this many units (a cell is 100).
+GLASS_MOST = 200.0
+
+
+def _the_ships_own(j, i):
+    """Whether node `i` matched only the word "glass" and draws something far bigger than a drinking glass."""
+    nd = j["nodes"][i]
+    name = nd.get("name", "")
+    if not LOOSE_DECK.search(name) or LOOSE_DECK.sub("", name) == name or re.search(r"table|ship_?chair|cafejuice|dish|^back_plane", name, re.I):
+        return False
+    spans = [a["max"][k] - a["min"][k] for m in scene_pieces.subtree_meshes(j, i) for pr in j["meshes"][j["nodes"][m]["mesh"]]["primitives"]
+             for a in [j["accessors"][pr["attributes"]["POSITION"]]] if "max" in a for k in (0, 2)]
+    return bool(spans) and max(spans) > GLASS_MOST
 
 
 def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
@@ -3915,7 +3933,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
         for c in nodes[i].get("children", []):
             mark(c)
     for i, nd in enumerate(nodes):
-        if pattern.search(nd.get("name", "")) or nd.get("name") in names:
+        if (pattern.search(nd.get("name", "")) and not (pattern is LOOSE_DECK and _the_ships_own(j, i))) or nd.get("name") in names:
             mark(i)
     for i in sorted(gone):
         if "mesh" in nodes[i]:
