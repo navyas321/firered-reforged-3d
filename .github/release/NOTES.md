@@ -173,6 +173,5 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's coming
 
-- **Fix releases** keep coming until every known problem above is fixed.
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
