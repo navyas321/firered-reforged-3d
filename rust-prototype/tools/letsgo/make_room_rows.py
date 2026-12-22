@@ -77,6 +77,8 @@ def generate(maps, hand_rows, rules):
             if donor is None:
                 raise SystemExit(f'make_room_rows: no rule for {src} ({tilesets}): add one to room_rules.json')
             made = row(src, donor['letsgo'], donor['building'], 'tileset:' + next(t for t in tilesets[1:] if t in rules['tilesets']), True)
+            if donor.get('quay'):
+                made['quay'] = donor['quay']      # D-1389: a harbour: the quay laid over this hall (quay_room)
         waits = rules['waits']
         why = waits['maps'].get(src) or next((waits['tilesets'][t] for t in tilesets if t in waits['tilesets']), '')
         if why:

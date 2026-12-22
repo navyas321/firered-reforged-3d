@@ -184,17 +184,19 @@ def add_ground(made, decomp, maps):
 
 def add_caves(made, decomp, maps):
     """cave-own-colours (BUG-227b642e, BUG-c9bb7c76): each underground map's own colours, under 'cave:<id>': the mean over the cells one walks on
-    (`floor`) and over its blocked cells (`wall`). Its own key, so no rule that asks a metatile of a map's tilesets sees a cave."""
+    (`floor`), over its blocked cells (`wall`) and, where it has ice (MB_ICE, MB_THIN_ICE), over those cells (`ice`). Its own key, so no rule that asks a metatile of a map's tilesets sees a cave."""
     pictures, seen = Pictures(decomp), {}
     for m in maps:
         if m.get('map_type') != 'MAP_TYPE_UNDERGROUND':
             continue
         row, wide = {}, len(m['tiles'][0])
-        for part, pick in (('floor', lambda c: c not in 'XW'), ('wall', lambda c: c == 'X')):
+        behaviours = m.get('behaviors') or []
+        icy = {i for i, v in enumerate(behaviours) if v in (0x23, 0x26)}
+        for part, pick in (('floor', lambda c, i: c not in 'XW'), ('wall', lambda c, i: c == 'X'), ('ice', lambda c, i: i in icy)):
             got = []
             for z, line in enumerate(m['tiles']):
                 for x, ch in enumerate(line):
-                    if not pick(ch):
+                    if not pick(ch, z * wide + x):
                         continue
                     key = (tuple(m['tilesets']), m['cells'][z * wide + x] & 0x3FF)
                     if key not in seen:

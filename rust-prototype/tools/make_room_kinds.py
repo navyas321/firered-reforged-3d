@@ -294,6 +294,8 @@ def make(names, root):
     kinds["office desk"] = {"class": "piece", "letsgo": [], "made": "office_desk"}
     # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
     kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
+    # D-1389: a harbour's rails stand on floor as pieces; quay_room lays the handrail on each run.
+    kinds["quay rail"] = {"class": "piece", "letsgo": [], "made": "quay_rail"}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     # the Fighting Dojo's two windows are round with a cross of bars (BUG-6804e1f8): Let's Go's window part is a square dark one.
     kinds["round window"] = {"class": "wall", "letsgo": [], "made": "porthole"}

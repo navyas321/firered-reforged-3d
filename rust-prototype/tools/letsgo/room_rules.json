@@ -36,7 +36,7 @@
   "secondary/silph_co": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
   "secondary/seafoam_islands": {"letsgo": "t004r06/t004r0601_00", "building": "house", "why": "one house with Room2, which FireRed draws as any house"},
   "secondary/trainer_tower": {"letsgo": "t011g01/t011g0101_00", "building": "other", "why": "no room of Let's Go is drawn with it; FireRed draws a yellow floor under a blue wall, as the gate has and Silph Co's marble entrance has not"},
-  "secondary/island_harbor": {"letsgo": "t011g01/t011g0101_00", "building": "gate", "why": "no room of Let's Go is drawn with it (a pier and a brick front); Let's Go's hall with a counter"}
+  "secondary/island_harbor": {"letsgo": "t011g01/t011g0101_00", "building": "gate", "why": "no room of Let's Go is drawn with it (a pier and a brick front); Let's Go's hall with a counter", "quay": "area09/t006r0301_00"}
  },
  "waits": {
   "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",

@@ -1397,6 +1397,13 @@ pub struct RoomWater {
     pub body: Handle<StandardMaterial>,
     pub net: Handle<StandardMaterial>,
     pub cells: f32,
+    /// D-1389: the picture of the water's bed, of the faces from the floor down to the water and of the walls that meet it (a harbour's quay block); None: the
+    /// floor's and the walls' own, as before.
+    pub bed: Option<Handle<StandardMaterial>>,
+}
+/// The `bed` picture a `water` record may name.
+pub fn water_bed(w: &serde_json::Value) -> Option<String> {
+    w["bed"].as_str().map(str::to_owned)
 }
 /// A room's `water` record: (body colour, net colour), both linear RGB as the importer reads them from the water material. A colour the record
 /// lacks is an error by name, never white.
@@ -1764,6 +1771,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 };
                 Some(RoomWater {
                     body: materials.add(StandardMaterial { base_color: body, perceptual_roughness: 0.05, reflectance: 0.9, ..default() }),
+                    bed: water_bed(w).map(|b| materials.add(StandardMaterial {
+                        base_color_texture: Some(server.load_with_settings(b, repeat)),
+                        perceptual_roughness: 1.,
+                        reflectance: 0.,
+                        ..default()
+                    })),
                     net: materials.add(StandardMaterial {
                         base_color: net,
                         base_color_texture: Some(server.load_with_settings(t, repeat)),
@@ -4824,6 +4837,9 @@ mod tests {
         assert_eq!(body, bevy::prelude::Color::linear_rgb(0.25, 0.5, 1.0));
         assert_eq!(net, bevy::prelude::Color::linear_rgb(0.9, 0.9, 0.9));
         assert_eq!((texture.as_str(), cells), ("t.png", 6.0));
+        // D-1389: a record may name the water's bed; an old one has none
+        assert_eq!(super::water_bed(&ok), None);
+        assert_eq!(super::water_bed(&serde_json::json!({"bed": "b.png"})).as_deref(), Some("b.png"));
         for (what, key, rec) in [
             ("no colour", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "net_color": [0.9, 0.9, 0.9]})),
             ("no net colour", "`net_color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0]})),

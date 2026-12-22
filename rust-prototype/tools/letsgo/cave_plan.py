@@ -556,19 +556,30 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     for k in made_faces_:
         picture = looks['floor'] if k.startswith('floor') else looks['cliff']
         pictures[k], rates[k] = picture
+        if k == 'floor_ice' or (k.startswith('floor_thin_') and not k.endswith('_crack')):
+            pictures[k] = ice_picture(os.path.join(out, '%s_floor_ice.png' % mid), fm, pictures[k])
         if k == 'floor_patch':
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
         if k.endswith('_crack'):
             pictures[k] = os.path.join(out, 'ice_crack.png')
-            Image.new('RGB', (4, 4), CRACK_DARK).save(pictures[k])
+            stand_in.save_picture(Image.new('RGB', (4, 4), CRACK_DARK), pictures[k])
         if k.endswith('_shaft'):
             pictures[k] = os.path.join(out, 'shaft_dark.png')
-            Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])
+            stand_in.save_picture(Image.new('RGB', (4, 4), SHAFT_DARK), pictures[k])
     path = os.path.join(out, '%s_floor.glb' % mid)
     grid = grid_of(fm, p)
     on = filled(grid)
     stand_in.write_faces(path, made_faces_, pictures, rates, foot=stand_in.foot_of(lambda x, z: terrain.sample(RES, on, x, z)))
     return grid, water, path
+
+
+def ice_picture(path, fm, floor):
+    """cave-ice (Icefall Cave): FireRed's ice cells wear the floor's picture in the colour FireRed draws its ice in (its light and shade kept);
+    the floor's own picture where the table holds no ice colour for this map."""
+    import import_letsgo_rooms as rooms
+    import tile_colour
+    want = tile_colour.cave_rgb(rooms.PROTO, fm.get('id', '')).get('ice')
+    return stand_in.tinted(floor, want, path) if want else floor
 
 
 def patch_picture(path, fm, floor):
@@ -582,8 +593,8 @@ def patch_picture(path, fm, floor):
     usual = lambda cs: statistics.mode([fm['cells'][z * w + x] & 0x3ff for x, z in cs])
     rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
     tint = [a / max(b, 1e-3) for a, b in zip(*rgb)] if all(rgb) else (0.75, 0.66, 0.5)
-    img = Image.open(floor).convert('RGB')
-    Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]).save(path)
+    img = stand_in.picture_rgba(floor).convert('RGB')
+    stand_in.save_picture(Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]), path)
     return path
 
 

@@ -1,5 +1,7 @@
 """A town tree the placed building covers is not drawn: its crown came out of Celadon's store front as a loose bush."""
 import area_rules
+import gf2glb
+import scenery_kinds
 import import_letsgo_field as F
 
 
@@ -57,3 +59,26 @@ def test_a_tree_under_a_placed_house_is_found_where_the_house_stands(tmp_path):
     assert F.under_placed([trunk], F.placed_roofs([path]), 0.0)
     assert not F.under_placed([trunk], F.placed_roofs([path]), 3.0), 'a trunk drawn above the roof is not under it'
     assert not F.under_placed([trunk], [], 0.0)
+
+
+def test_a_crown_is_cut_with_its_trunk_whatever_way_its_middle_rounds():
+    """Route 18's stop (TreeCrownOwner): a tree under a gate's roof was cut whole but for one card triangle whose middle lies on a half hundredth (12580.875): the key
+    made from the placed corners rounded one way, the key `drop` makes from the file's corners the other, so a crown stayed drawn with no trunk."""
+    root = (-83.0, -49.5)
+    raw = [  # model units, as the file has them: a trunk, then the card triangle of the stop and a second one that rounds apart
+        ('area02_tree2_tree_miki', 'FieldStandard', (12590.0, 150.0, 5420.0), (12600.0, 342.5, 5430.0), (12580.0, 342.5, 5440.0)),
+        ('tree001_newsha1', 'FieldTreeShader01', (12632.369140625, 297.0177917480469, 5379.302734375), (12567.7568359375, 321.951416015625, 5400.44482421875), (12542.4990234375, 261.2372131347656, 5367.517578125)),
+        ('tree001_newsha1', 'FieldTreeShader01', (12506.501953125, 349.1586608886719, 5579.66357421875), (12484.953125, 421.587890625, 5517.21533203125), (12431.669921875, 319.29571533203125, 5548.51513671875))]
+    place = lambda v: (v[0] * F.SCALE + root[0], v[1] * F.SCALE, v[2] * F.SCALE + root[1])
+    parts = [_part('t%d' % i, 'tree', name, [tuple(place(v) for v in (a, b, c))]) for i, (name, _, a, b, c) in enumerate(raw)]
+    roof = _part('house', 'building', 'house03', _quad(36.0, 50.0, 9.0, -2.0, 12.0))
+    fm = {'tiles': ['.' * 60] * 30, 'behaviors': [0] * 1800}
+    trim = set()
+    F.tree_fits({'shift': {}, 'root': list(root)}, parts + [roof], fm, lambda x, z: 0.0, lambda line: None, 'route18', lambda t: 0.0, trim)
+    cols = {0: [v for t in raw for v in t[2:]]}
+    told = [gf2glb.tri_info(cols, (3 * i, 3 * i + 1, 3 * i + 2))[:3] for i in range(len(raw))]      # what `drop` is told of each
+    drawn = [(raw[i][0], raw[i][1], (3 * i, 3 * i + 1, 3 * i + 2)) for i in range(len(raw)) if area_rules.tri_key(*told[i]) not in trim]
+    cols[0] += [(0.0, 0.0, 0.0), (10.0, 200.0, 0.0), (0.0, 200.0, 10.0)]      # another tree's trunk in the same mesh, clear of the roof
+    other = (raw[0][0], raw[0][1], (9, 10, 11))
+    scenery_kinds.standing_pieces(drawn + [other], lambda v: cols[0][v], {3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0})      # the step that stopped the import
+    assert drawn == [], 'the crown goes with its trunk'

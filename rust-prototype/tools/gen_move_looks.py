@@ -697,7 +697,7 @@ def main(argv):
     out = Path(argv[3] if len(argv) > 3 else 'move-looks.json')
     modern = json.loads(modern_path.read_text(encoding='utf-8'))
     showdown_rows = im.rows((src / 'data/moves.ts').read_text(encoding='utf-8'))
-    tasks_path = modern_path.parent / 'move-screen-tasks.json'
+    tasks_path = Path(__file__).resolve().parents[1] / 'data' / 'move-screen-tasks.json'      # a file of the tools' own, checked in: never the data folder's older copy
     screen_tasks = json.loads(tasks_path.read_text(encoding='utf-8')) if tasks_path.exists() else None
     import gen_move_o1
     root = Path(__file__).resolve().parents[1]
