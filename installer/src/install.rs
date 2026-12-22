@@ -1606,16 +1606,7 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
         return Err(format!("expected output missing: {}", from.display()));
     }
     let (new, old) = (beside(to, ".new"), beside(to, ".old"));
-    if new.exists() {
-        std::fs::remove_dir_all(&new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
-    }
-    if old.exists() {
-        if to.exists() {
-            std::fs::remove_dir_all(&old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
-        } else {
-            std::fs::rename(&old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
-        }
-    }
+    clear_earlier(to, &new, &old)?;
     let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
     if let Some(free) = free.filter(|free| *free < need) {
         return Err(format!(
@@ -1635,15 +1626,34 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
             "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again.{left}"
         ));
     }
+    swap_in(&new, to, &old)
+}
+
+fn clear_earlier(to: &Path, new: &Path, old: &Path) -> Result<(), String> {
+    if new.exists() {
+        std::fs::remove_dir_all(new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
+    }
+    if old.exists() {
+        if to.exists() {
+            std::fs::remove_dir_all(old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
+        } else {
+            std::fs::rename(old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The new files `new` (beside `to`) replace `to`: `to` is renamed to `old`, `new` renamed in, `old` deleted last (see replace_dir_with).
+fn swap_in(new: &Path, to: &Path, old: &Path) -> Result<(), String> {
     let had = to.exists();
     if had {
-        if let Err(e) = std::fs::rename(to, &old) {
-            let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+        if let Err(e) = std::fs::rename(to, old) {
+            let left = std::fs::remove_dir_all(new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
             return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.{left}", to.display()));
         }
     }
-    if let Err(e) = std::fs::rename(&new, to) {
-        let back = if had { std::fs::rename(&old, to).err() } else { None };
+    if let Err(e) = std::fs::rename(new, to) {
+        let back = if had { std::fs::rename(old, to).err() } else { None };
         return Err(match back {
             None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
             Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
@@ -1653,13 +1663,39 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
     // delete). A copy another program still holds is left for the next run, which deletes `<to>.old` before it does anything; it never fails
     // an import whose files are already in the game.
     if had {
-        let _ = std::fs::remove_dir_all(&old);
+        let _ = std::fs::remove_dir_all(old);
     }
     Ok(())
 }
 
+/// The made folder `from` goes in place of `to` by RENAME, not by copy (speed review rec 7: the copy of the made files took about 2.5 minutes of an update): the work folder is
+/// renamed to `<to>.new` (it works only on one drive, and when no program holds the folder) and swapped in as a copy would be. Returns None when the rename is not possible
+/// (another drive, a folder in use, `from` missing): nothing was changed, and the caller copies as before.
+fn move_into_place(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<Result<(), String>> {
+    if !from.is_dir() {
+        return None;
+    }
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    if let Err(e) = clear_earlier(to, &new, &old) {
+        return Some(Err(e));
+    }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);      // a first install has no assets folder yet (the copy makes it too)
+    }
+    // A folder that cannot be renamed (another drive, in use) is left exactly where it was: the copy takes over.
+    rename(from, &new).ok()?;
+    Some(swap_in(&new, to, &old))
+}
+
+fn replace_dir_using(from: &Path, to: &Path, free: Option<u64>, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
+    match move_into_place(from, to, rename) {
+        Some(done) => done,
+        None => replace_dir_with(from, to, free, copy_file),
+    }
+}
+
 fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
-    replace_dir_with(from, to, system::free_space(to), &|a, b| std::fs::copy(a, b))
+    replace_dir_using(from, to, system::free_space(to), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b))
 }
 
 /// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
@@ -1776,8 +1812,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     std::fs::create_dir_all(&switch).map_err(|e| e.to_string())?;
     let base_nca = lgdir.join("game.nca");
     let update_nca = lgdir.join("update.nca");
-    let romfs = lgdir.join("romfs");
+    let work_romfs = lgdir.join("romfs");
+    // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
+    let cache = crate::romfs_cache::Cache::new(dir);
+    let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
+    let fingerprint = crate::romfs_cache::fingerprint(&sources).ok();
+    let kept = fingerprint.as_deref().and_then(|f| cache.lookup(f));
     let result = (|| {
+      let romfs = if let Some(kept) = kept {
+        cx.mark("Let's Go: unpacked files kept from the last run are the same: reused");
+        kept
+      } else {
         cx.mark("Let's Go: copying the game's program out of your files");
         cx.activity("Opening your Let's Go game", Some(0.));
         let total = lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size);
@@ -1810,7 +1855,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         cmd.current_dir(&lgdir);
         let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _: &str| {
-            let written = system::folder_size(&romfs);
+            let written = system::folder_size(&work_romfs);
             cx.fraction((written as f32 / expected as f32).min(0.99));
         });
         let _ = std::fs::remove_dir_all(&switch);
@@ -1819,9 +1864,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if unpacked.as_ref().is_err_and(|e| e == CANCELLED) {
             return Err(CANCELLED.into());
         }
-        if unpacked.is_err() || !romfs.join("bin/archive").is_dir() {
+        if unpacked.is_err() || !work_romfs.join("bin/archive").is_dir() {
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
+        // Kept for the next run (about 6 GB in the install's .setup-cache); when it cannot be kept (a full drive) this run goes on with what it unpacked.
+        match fingerprint.as_deref().map(|f| cache.store(f, &work_romfs)) {
+            Some(Ok(path)) => path,
+            _ => work_romfs.clone(),
+        }
+      };
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
@@ -1841,7 +1892,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
-            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref()), made("letsgo_rooms") && plan.rooms.is_none())
+            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
                 .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
@@ -1900,8 +1951,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
 /// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
 /// some maps only (the field importer clears the files of the maps it makes itself).
-fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>) -> bool {
-    scenery_made && field_maps.is_none()
+/// setup-remake-named: and the field script runs: a scenery made only for a stage a row names (battle, kit, spawns) empties nothing of the maps.
+fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &[&str]) -> bool {
+    scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
@@ -2065,10 +2117,19 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    // setup-remake-named: a stage a row names (kit, battle, spawns) is made whole and its script runs; the maps it names are made by area; the field script runs only when a map is named.
+    let stage_script = |a: &str| match a {
+        "kit" => Some(LETSGO_SCRIPTS[1]),
+        "battle" => Some(LETSGO_SCRIPTS[3]),
+        "spawns" => Some(LETSGO_SCRIPTS[4]),
+        _ => None,
+    };
+    let maps: Vec<&String> = named.iter().filter(|a| stage_script(a).is_none()).collect();
+    let stages: Vec<&str> = named.iter().filter_map(|a| stage_script(a)).collect();
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
-    let scripts = scripts.into_iter().filter(|s| *s == LETSGO_SCRIPTS[0] || !scenery.iter().any(|x| x == s)).collect();
-    LetsGoPlan { scripts, field_maps: Some(maps), rooms }
+    let scripts = scripts.into_iter().filter(|s| if *s == LETSGO_SCRIPTS[0] { !maps.is_empty() } else { !scenery.iter().any(|x| x == s) || stages.contains(s) }).collect();
+    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2648,6 +2709,73 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were restored");
     }
 
+    /// Rec 7: on one drive the made folder is renamed into place, not copied: the files are the new ones, the work folder is gone (nothing was written twice), and
+    /// neither `.new` nor `.old` is left; the old folder's own files are gone.
+    #[test]
+    fn a_made_folder_on_the_games_drive_is_renamed_into_place_and_not_copied() {
+        let guard = crate::testdir::TestDir::new("replace-rename");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&to.join("gone.txt"), "old");
+        let copies = std::cell::Cell::new(0);
+        super::replace_dir_using(&from, &to, None, &|a, b| std::fs::rename(a, b), &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 0, "no file was copied");
+        assert_eq!(std::fs::read_to_string(to.join("sub/b.txt")).unwrap(), "new b");
+        assert!(!to.join("gone.txt").exists(), "the old folder is replaced whole");
+        assert!(!from.exists(), "the work folder was moved, not left beside a second copy");
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists());
+    }
+
+    /// A drive too short for a COPY is no reason to refuse a rename: nothing new is written.
+    #[test]
+    fn a_rename_needs_no_free_space() {
+        let guard = crate::testdir::TestDir::new("replace-rename-free");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/models"));
+        put(&from.join("big.bin"), &"x".repeat(3 << 20));
+        super::replace_dir_using(&from, &to, Some(1), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b)).unwrap();
+        assert!(to.join("big.bin").is_file());
+    }
+
+    /// Another drive (or a folder a program holds): the rename fails, nothing was changed, and the copy runs as it always did.
+    #[test]
+    fn a_rename_that_cannot_be_done_falls_back_to_the_copy_with_the_old_folder_untouched() {
+        let guard = crate::testdir::TestDir::new("replace-rename-fallback");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/items"));
+        put(&from.join("a.txt"), "new a");
+        put(&to.join("keep.txt"), "old keep");
+        let copies = std::cell::Cell::new(0);
+        let cross_drive = |_: &Path, _: &Path| Err(std::io::Error::other("not the same drive"));
+        super::replace_dir_using(&from, &to, Some(u64::MAX), &cross_drive, &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 1, "the copy ran");
+        assert_eq!(std::fs::read_to_string(to.join("a.txt")).unwrap(), "new a");
+        assert!(from.join("a.txt").is_file(), "a copy leaves the work folder as it was");
+        // and a copy that fails after a failed rename still leaves the old folder exactly as it was
+        let to2 = root.join("game/assets/music");
+        put(&to2.join("keep.txt"), "old keep 2");
+        let err = super::replace_dir_using(&from, &to2, None, &cross_drive, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to2.join("keep.txt")).unwrap(), "old keep 2");
+    }
+
+    /// An earlier run stopped between the two renames: `<to>.old` and no `<to>`; the rename path puts it back first, as the copy path does.
+    #[test]
+    fn an_earlier_stop_between_the_renames_is_put_back_before_a_rename_too() {
+        let guard = crate::testdir::TestDir::new("replace-rename-leftover");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
+        // the rename of the made folder into `.new` fails: the old folder must be back in place, not left as `.old`
+        let err_rename = |_: &Path, _: &Path| Err(std::io::Error::other("held"));
+        let err = super::replace_dir_using(&from, &to, None, &err_rename, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep");
+    }
+
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
     /// setup began; its other lines are not progress. A real helper prints six lines and ends; the log has the four progress lines in order.
     #[test]
@@ -2869,6 +2997,13 @@ mod tests {
         let plan = super::letsgo_plan(&whole);
         assert_eq!(plan.field_maps, None);
         assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
+        // setup-remake-named: a row that names a stage beside maps runs that stage whole and the maps by area; a stage alone runs no field script and empties no map.
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle", "pewter", "route24"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (Some("pewter,route24"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (None, vec!["import_letsgo_battle.py"]), "a stage alone: no field script");
+        assert!(!super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), "and the maps are not emptied for it");
+        assert!(super::clears_whole_scenery(true, None, &super::letsgo_plan(&[group("letsgo_scenery", None)]).scripts), "the whole scenery still empties them");
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
         assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
@@ -2898,7 +3033,7 @@ mod tests {
         let present = || (letsgo.join("route3_1.glb").is_file(), letsgo.join("rooms").join("a.json").is_file());
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (true, true), "an update of two maps empties nothing: the importer clears those maps itself");
         // D-1108: an update of two rooms empties no room either (import_letsgo's own rule: rooms made, and made whole).
         let plan = super::letsgo_plan(&[group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
@@ -2909,7 +3044,7 @@ mod tests {
         assert_eq!(present(), (true, false), "the rooms whole empty the rooms' folder");
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", None)]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (false, true), "a whole scenery empties its files and leaves the rooms'");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3017,6 +3152,7 @@ mod tests {
         }
         assert!(!marker.exists(), "removed when the work ends");
         assert!(system::is_setup_file(system::UPDATING));
+        assert!(system::is_setup_file(crate::romfs_cache::FOLDER), "uninstall takes the kept unpacked files with the rest");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

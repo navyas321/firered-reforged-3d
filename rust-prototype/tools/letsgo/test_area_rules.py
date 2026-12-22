@@ -749,6 +749,33 @@ def test_neighbouring_mounds_are_not_the_same_rock_and_a_second_call_gives_the_s
     assert run() == out, 'stable per cell: two imports give the same result'
 
 
+def test_a_run_of_mounds_is_turned_too_no_two_cells_that_share_an_edge_alike():
+    # D-1282 (stone-rows-turn): the owner asked for the rocks of a stone row to differ in source rock, size AND turn. One whole rock, 6 x 3 stone cells: every mound
+    # carries a quarter-turn in degrees (`turn`, 0 90 180 270), the cells that share an edge differ in it, all four turns are used, and a second call gives the same.
+    fm = stone_map(['XXXXXX'] * 3, [105] * 18)
+    rocks = [rock_slab((2.5, 1), 0.9, 0.3, depth=0.5, key=(1, 1))]
+    cells = {(x, z) for x in range(6) for z in range(3)}
+    run = lambda: area_rules.fill(fm, [[0.0] * 6] * 3, [], [('own', rocks)], ground=lambda x, z: 0.0, mound=cells)
+    out = run()
+    turn = {tuple(f['cell']): f['source']['turn'] for f in out}
+    assert len(turn) == 18 and set(turn.values()) == {0, 90, 180, 270}, turn
+    for (x, z), t_ in turn.items():
+        for a, b in ((1, 0), (0, 1)):
+            assert turn.get((x + a, z + b), -1) != t_, ((x, z), (x + a, z + b))
+    assert run() == out, 'stable per cell: two imports give the same result'
+
+
+def test_a_quarter_turn_swaps_a_rock_s_sides_about_its_middle_and_four_make_it_whole():
+    rock = dict(kind='rock', centre=(2.5, 1.0), parts=[rock_slab((2.5, 1), 1.0, 0.3, depth=0.5, key=(1, 1))])
+    one = area_rules.turn_thing(rock, 1)
+    x0, x1, z0, z1 = one['parts'][0]['bbox']
+    assert (round(x1 - x0, 3), round(z1 - z0, 3)) == (0.5, 1.0) and one['centre'] == rock['centre']
+    assert (round((x0 + x1) / 2, 3), round((z0 + z1) / 2, 3)) == (2.5, 1.0)
+    assert area_rules.turn_thing(rock, 0) is rock
+    four = area_rules.turn_thing(area_rules.turn_thing(area_rules.turn_thing(one, 1), 1), 1)
+    assert [[[round(c, 6) for c in v] for v in tri] for _, tri in four['parts'][0]['tris']] == [[[round(c, 6) for c in v] for v in tri] for _, tri in rock['parts'][0]['tris']]
+
+
 def test_with_two_rocks_the_cells_that_share_an_edge_still_differ():
     fm = stone_map(['XXXXXX'] * 3, [105] * 18)
     rocks = [rock_slab((0.5, 1), 1.0, 0.3, key=(1, 1)), rock_slab((4.5, 1), 1.0, 0.3, key=(1, 2))]

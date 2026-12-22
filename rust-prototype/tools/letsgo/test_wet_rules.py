@@ -1513,8 +1513,12 @@ class Wet(unittest.TestCase):
         json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, wall, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
         got = wet_rules.plan(fm_of(tiles), [dry, bed, wall, water], [[0.0] * 8], 1)
         self.assertEqual((got['water'], got['deep'], got['raised']), ([], {}, []), 'nothing to draw, no bed to keep: the case that stopped the step')
-        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        lines = []
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lines.append)
         bank = os.path.join(folder, 't_bank.glb')
+        # one-island-bank (BUG-0493bfb0): a shore edge that gets no bank because a steep face of the files already stands there is SAID, so an import names why a map has no bank
+        said = [l for l in lines if 'wet rules W8: no bank face laid' in l]
+        self.assertEqual(bool(said), not expect, 'the edge is named in the log when, and only when, its face is skipped: %r' % lines)
         if expect:
             self.assertTrue(os.path.exists(bank), "the bank's face is laid under the land edge")
             self.assertEqual(len(hr.triangles_uv(bank)), expect)
