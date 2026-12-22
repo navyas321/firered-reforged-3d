@@ -476,7 +476,6 @@ TrainerTower | 2fb 382 2fd | counter | 0.19.0 rooms-sevii-by-rule: the front edg
 TrainerTower | 31c 378 371 31e 31f 379 321 322 32a 331 332 339 33a 346 373 37c 343 37b 340 341 325 326 32d 335 336 33d 33e 347 329 32e | wall | 0.19.0 rooms-sevii-by-rule: the tower's sloped glass corners round the roof and its front below it, every cell blocked: wall (was unclear: diagonal blue and green glass panels)
 IslandHarbor | 291 299 | monitor | 0.19.0 rooms-sevii-by-rule: the grey box with a screen on the wall beside the harbour door, blocked: a screen hung on the wall (was unclear: a ticket machine or an intercom)
 IslandHarbor | 292 29a | window | indoor-wall-details: the small window in the harbour's red wall, 1x2
-IslandHarbor | 28d 2a5 | rail | the green railing along the quay (seen beside FireRed's drawing)
 FuchsiaGym | 298 299 2a0 2a1 | window | indoor-wall-details: the barred window, 2x2
 CeladonGym | 284 | window | indoor-wall-details: the arched window's top (its foot is 28c)
 School | 28d 28f | window end | indoor-wall-details: the two ends of the row of windows (a kind of their own: the window a released room shipped stays as it is)

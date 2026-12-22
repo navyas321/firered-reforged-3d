@@ -37,3 +37,22 @@ def test_a_face_that_reaches_the_lawn_and_a_high_ledge_are_left(tmp_path):
         path = os.path.join(str(tmp_path), name)
         step(path, top)
         assert lip_close.close(path) == 0, name
+
+
+def test_a_lip_on_a_cell_s_border_finds_its_face_and_a_tower_s_faces_are_not_asked(monkeypatch):
+    """The import's water step stood for minutes on Saffron: each rim edge asked every face edge of nine cells, a tower's forty storeys too."""
+    tris = []
+    for x in (0.99, 1.0, 1.01, -0.01):      # the lawn's rim at a cell's border, the face under it a little on the other side of it, at whole heights too
+        for y in (0.0, 0.04, 1.0, -0.02):
+            z = 10.0 * len(tris)
+            tris.append((0, [(x + 1.0, y, z), (x + 1.0, y, z + 2.0), (x, y, z)]))
+            tris.append((0, [(x + 1.0, y, z + 2.0), (x, y, z + 2.0), (x, y, z)]))
+            tris.append((1, [(x - 0.015, y - 0.03, z), (x - 0.015, y - 0.03, z + 2.0), (x - 0.015, y - 2.0, z)]))
+    lips = lip_close.strips(tris)
+    assert len(lips) == 16 and all(s[0] == 1 for s in lips)
+    storeys = [(2, [(1.5, 3.0 + n, z), (1.5, 4.0 + n, z), (1.5, 3.0 + n, z + 2.0)]) for n in range(40) for z in (0.0, 30.0, 60.0)]
+    asked = []
+    plain = lip_close._height_by
+    monkeypatch.setattr(lip_close, '_height_by', lambda q, r, p: asked.append(q) or plain(q, r, p))
+    assert lip_close.strips(tris + storeys) == lips
+    assert not [q for q in asked if q[1] >= 3.0], 'a storey three cells over the lawn is never asked'
