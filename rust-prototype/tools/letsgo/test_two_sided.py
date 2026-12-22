@@ -46,5 +46,6 @@ def test_a_free_case_has_a_front_on_each_face(tmp_path):
 def test_only_a_case_walked_behind_is_seen_from_behind():
     laid = [{"kind": "bookshelf", "cells": [[0, 8], [1, 8]]}, {"kind": "desk", "cells": [[5, 5]]}]
     assert rooms.seen_from_behind(laid, "bookshelf", {(0, 8), (1, 8)})
-    assert not rooms.seen_from_behind(laid, "bookshelf", {(0, 7), (0, 8), (1, 8)})
+    assert rooms.seen_from_behind(laid, "bookshelf", {(0, 7), (0, 8), (1, 8)}), "one cell walked behind shows the back"
+    assert not rooms.seen_from_behind(laid, "bookshelf", {(0, 7), (1, 7), (0, 8), (1, 8)})
     assert not rooms.seen_from_behind(laid, "shelf", set())

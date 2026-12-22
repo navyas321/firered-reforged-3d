@@ -262,9 +262,10 @@ class TheFile(unittest.TestCase):
             self.assertIn(self.moves[e['like']]['source'], ('script', 'task', 'override'), m)
             self.assertTrue(e['reason'], m)
 
-    def test_the_two_snow_moves_are_paired_with_hail(self):
-        for m in ('MOVE_SNOWSCAPE', 'MOVE_CHILLY_RECEPTION'):
-            self.assertEqual(self.moves[m]['like'], 'MOVE_HAIL', m)
+    def test_the_two_snow_moves_sound_as_the_move_whose_animation_they_play(self):
+        # Chilly Reception plays Baton Pass in ice colours (move_borrow.json: the user leaves the field), so it is heard as Baton Pass.
+        self.assertEqual(self.moves['MOVE_SNOWSCAPE']['like'], 'MOVE_HAIL')
+        self.assertEqual(self.moves['MOVE_CHILLY_RECEPTION']['like'], 'MOVE_BATON_PASS')
 
     def test_it_is_what_the_tool_makes_now(self):
         base = pathlib.Path(os.environ.get('FR3D_MS_BASE', ROOT))      # a folder holding reference/ and data/ (CI: the tree)

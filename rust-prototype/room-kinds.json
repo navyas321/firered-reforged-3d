@@ -238,9 +238,10 @@
   "town map": {
    "class": "wall",
    "letsgo": [
-    "map",
-    "picture",
-    "board"
+    "map"
+   ],
+   "named": [
+    "t002pc01/t002pc01_00:com_pc_map_01"
    ]
   },
   "notice": {
@@ -769,7 +770,12 @@
    "letsgo": [
     "machine",
     "machinery"
-   ]
+   ],
+   "in": {
+    "OneIsland_PokemonCenter_1F": {
+     "made": "network"
+    }
+   }
   },
   "generator": {
    "class": "piece",
@@ -921,7 +927,8 @@
     "rug",
     "mat"
    ],
-   "stand": true
+   "stand": true,
+   "made": "rug"
   },
   "seat": {
    "class": "cushion",
@@ -4910,8 +4917,8 @@
     "2ea",
     "2eb"
    ],
-   "kind": "floor",
-   "note": "pink carpet runner edges (walkable)"
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the pink rug's edges (walkable)"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -5654,6 +5661,7 @@
     "288",
     "2aa",
     "2ab",
+    "2d8",
     "2d9",
     "2e1",
     "2e2",
@@ -5662,7 +5670,7 @@
     "2e4"
    ],
    "kind": "counter",
-   "note": "hotel reception and restaurant counter (288 sign on it)"
+   "note": "hotel reception and restaurant counter (288 sign on it, 2d8 its far end)"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -5727,14 +5735,13 @@
   {
    "tileset": "secondary/restaurant_hotel",
    "ids": [
-    "2d8",
     "2ca",
     "2cb",
     "2d2",
     "2d3"
    ],
    "kind": "kitchen",
-   "note": "sink and stove (2d8 blue appliance beside them)"
+   "note": "sink and stove"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -8470,6 +8477,122 @@
    ],
    "kind": "flower vase",
    "note": "a white flower in its vase (seen beside FireRed's drawing)"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "123",
+    "124",
+    "125",
+    "12b",
+    "12c",
+    "12d",
+    "133",
+    "134",
+    "135"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the houses' blue rug with its border (walkable)"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "31b",
+    "2c2",
+    "29b",
+    "31e",
+    "2cb",
+    "2c4",
+    "323",
+    "2ca",
+    "2a3",
+    "2c3",
+    "317",
+    "31c",
+    "31d",
+    "326",
+    "327",
+    "328",
+    "329",
+    "32a",
+    "32b",
+    "32c",
+    "32d"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the gatehouses' blue runners, along and across (walkable)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
+    "2ec",
+    "2ed",
+    "2ee",
+    "2ef",
+    "2f3",
+    "2f4",
+    "2f5",
+    "2f6",
+    "2f7"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the blue rug round the lounge table (walkable)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "286"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the orange carpet (the Secret House, Lorelei's house; walkable)"
+  },
+  {
+   "tileset": "secondary/safari_zone_building",
+   "ids": [
+    "288",
+    "292",
+    "293",
+    "299",
+    "29a",
+    "29b",
+    "2a1",
+    "2bc",
+    "2be"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the Safari entrance's green runner with its ball (walkable)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "29a",
+    "29b",
+    "29c",
+    "2a2",
+    "2a3",
+    "2a4",
+    "2aa",
+    "2ab",
+    "2ac"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the pink rug under the table (walkable)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2c2",
+    "2c3",
+    "2c4",
+    "2ca",
+    "2cb",
+    "2cc",
+    "2d2",
+    "2d3",
+    "2d4"
+   ],
+   "kind": "rug",
+   "note": "ROOMS-WHOLE rule 3: the Dojo's green mat (walkable)"
   },
   {
    "tileset": "primary/building",
