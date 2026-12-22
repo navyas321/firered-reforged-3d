@@ -257,3 +257,25 @@ def lay(run, donor):
                 laid.append((x0 + ux * t * length - uz * pz, y0 + (y1 - y0) * t + py, z0 + uz * t * length + ux * pz))
             out.append(tuple(laid))
     return out
+
+
+def faces(found, solids):
+    """Rule f: {cell: across coordinate, or None} for the fence cells where another thing (a rock, a cliff, a building: `solids`, the plan boxes of what stands
+    higher than the fence) fills the run's line. The fence goes along the thing's face inside its own cell, on the side nearest the line; None where the cell has
+    no free ground."""
+    out = {}
+    half = POST / 2
+    for r in found:
+        a = r['axis']
+        for c in r['cells']:
+            if c in r.get('joined', ()):
+                continue
+            line = c[1 - a]
+            taken = sorted(_across(b, a) for b in solids
+                           if min(_span_of(b, a)[1], c[a] + 0.5) - max(_span_of(b, a)[0], c[a] - 0.5) > ROW)
+            holds = lambda v: any(lo < v + half - 1e-9 and hi > v - half + 1e-9 for lo, hi in taken)
+            if not holds(line):
+                continue
+            free = [v for lo, hi in taken for v in (lo - half, hi + half) if line - 0.5 + half <= v <= line + 0.5 - half and not holds(v)]
+            out[c] = round(min(free, key=lambda v: abs(v - line)), 3) if free else None
+    return out

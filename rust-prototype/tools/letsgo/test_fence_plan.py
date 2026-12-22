@@ -106,3 +106,11 @@ def test_a_made_run_is_laid_from_one_donor_posts_unscaled_and_rails_from_post_fo
     assert sorted({round(v[2], 3) for v in rail_tri}) == [1.0, 2.0], 'stretched onto the line between the two posts'
     assert sorted({round(v[1], 3) for v in rail_tri}) == [0.3, 0.8], 'its end on each post stands at that post\'s foot plus the rail height'
     assert all(abs(v[0] - 2.0) <= 0.021 for v in rail_tri)
+
+
+def test_the_face_of_a_thing_in_the_line_is_found_inside_the_cell_and_a_full_cell_has_none():
+    found = F.runs({(1, 1), (2, 1), (3, 1), (4, 1)})
+    half_cell = (1.5, 2.5, 0.0, 1.2)          # over cell (2, 1) from the north to 0.2 past its middle
+    whole_cell = (2.5, 3.5, 0.4, 1.6)         # over all of cell (3, 1)
+    beside = (3.5, 4.5, 1.2, 1.6)             # in cell (4, 1), clear of the line
+    assert F.faces(found, [half_cell, whole_cell, beside]) == {(2, 1): 1.3, (3, 1): None}
