@@ -62,3 +62,15 @@ def test_a_rail_is_made_low_and_along_its_cells(tmp_path):
     assert "rail" in R.MADE_KINDS and "rail" in R.APART_KINDS
     for w, d in ((4.0, 1.0), (1.0, 3.0)):
         R.MAKERS["rail"](str(tmp_path / ("rail%d.glb" % int(w))), w, d)
+
+
+def test_the_pieces_that_were_another_thing_are_made_as_firereds():
+    """pieces-another-thing: the rooms whose picked part read as another thing are made by rule, in FireRed's shape and colour."""
+    import import_letsgo_rooms as R
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rooms.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    pins = [("CeladonCity_Condominiums_1F", "machine", "table_computer"), ("CeladonCity_Condominiums_2F", "machine", "table_computer"), ("SilphCo_3F", "machine", "console"), ("SilphCo_4F", "machine", "console"), ("SilphCo_5F", "machine", "console"), ("SilphCo_6F", "machine", "console"), ("SilphCo_9F", "machine", "console"), ("RocketHideout_B4F", "machine", "console"), ("SaffronCity_CopycatsHouse_2F", "machine", "game_box"), ("SilphCo_11F", "counter", "table"), ("PokemonMansion_1F", "shelf", "rack"), ("PokemonMansion_B1F", "shelf", "rack"), ("CeruleanCity_BikeShop", "shelf", "rack"), ("CeladonCity_DepartmentStore_3F", "display case", "console"), ("Route12_NorthEntrance_1F", "counter", "counter"), ("Route5_SouthEntrance", "counter", "counter"), ("Route6_NorthEntrance", "counter", "counter"), ("CeladonCity_Hotel", "counter", "counter"), ("CeruleanCity_BikeShop", "counter", "counter"), ("CinnabarIsland_PokemonLab_Entrance", "counter", "counter"), ("PewterCity_Museum_2F", "counter", "counter")]
+    for name, kind, how in pins:
+        assert R.made_how(data, name, kind) == how and how in R.MAKERS, (name, kind, how)
+    assert R.made_how(data, "TrainerTower_Lobby", "statue") is None, "the Lobby takes a Pokemon statue"
+    assert R.made_colour(data, "ViridianCity_PokemonCenter_2F", "counter")[0] > 0.6

@@ -3846,6 +3846,66 @@ def shelf_piece(out, w, d):
                              ("green", (0.44, 0.72, 0.40, 1.0), goods["green"]), ("yellow", (0.93, 0.80, 0.34, 1.0), goods["yellow"])])
 
 
+def _cells_across(w):
+    """The middles (x) of the cells a made piece `w` wide covers, one a cell."""
+    n = max(int(round(w)), 1)
+    return [(i - (n - 1) / 2) * (w / n) for i in range(n)], w / n
+
+
+def console_piece(out, w, d, colour=None):
+    """pieces-another-thing: FireRed's computer cabinets (Silph Co., the Hideout): one to a cell, white-topped, a dark screen over two rows of buttons on its south face."""
+    xs, cw = _cells_across(w)
+    hx, hz = min(cw, 1.0) / 2 - 0.04, max(min(d, 1.0) - 0.15, 0.3) / 2
+    body = [((x - hx, 0.0, -hz), (x + hx, 1.3, hz)) for x in xs]
+    top = [((x - hx, 1.3, -hz), (x + hx, 1.38, hz)) for x in xs]
+    screen = [((x - hx * 0.75, 0.78, hz), (x + hx * 0.75, 1.18, hz + 0.02)) for x in xs]
+    red = [((x - hx * 0.6, 0.55, hz), (x - hx * 0.2, 0.66, hz + 0.02)) for x in xs]
+    blue = [((x + hx * 0.2, 0.55, hz), (x + hx * 0.6, 0.66, hz + 0.02)) for x in xs]
+    return _made_parts(out, [("body", tone(colour, (0.72, 0.70, 0.78, 1.0)), body), ("top", (0.95, 0.95, 0.97, 1.0), top), ("screen", (0.12, 0.16, 0.22, 1.0), screen),
+                             ("red", (0.86, 0.34, 0.32, 1.0), red), ("blue", (0.36, 0.56, 0.86, 1.0), blue)])
+
+
+def table_computer_piece(out, w, d, colour=None):
+    """pieces-another-thing (the Celadon Condominiums): FireRed's small computers on the yellow table: the table under them (`colour`) and one computer a cell."""
+    xs, cw = _cells_across(w)
+    hx, hz = w / 2, max(d, 0.3) / 2
+    top = [((-hx, 0.39, -hz), (hx, 0.45, hz))]
+    legs = [((s * (hx - 0.09) - 0.05, 0.0, t * (hz - 0.09) - 0.05), (s * (hx - 0.09) + 0.05, 0.39, t * (hz - 0.09) + 0.05)) for s in (-1, 1) for t in (-1, 1)]
+    case = [((x - 0.24, 0.45, -0.18), (x + 0.24, 0.85, 0.1)) for x in xs]
+    screen = [((x - 0.18, 0.52, 0.1), (x + 0.18, 0.79, 0.12)) for x in xs]
+    keys = [((x - 0.2, 0.45, 0.14), (x + 0.2, 0.48, 0.3)) for x in xs]
+    return _made_parts(out, [("top", tone(colour, (0.88, 0.78, 0.40, 1.0)), top), ("legs", tone(colour, (0.88, 0.78, 0.40, 1.0), 0.6), legs),
+                             ("case", (0.93, 0.93, 0.95, 1.0), case), ("screen", (0.36, 0.62, 0.90, 1.0), screen), ("keys", (0.80, 0.80, 0.78, 1.0), keys)])
+
+
+def game_box_piece(out, w, d, colour=None):
+    """pieces-another-thing (the Copycat's room): FireRed's small game console on the rug: a low white box, a dark slot and its pad on a cord."""
+    box = [((-0.24, 0.0, -0.2), (0.24, 0.16, 0.16))]
+    slot = [((-0.14, 0.16, -0.1), (0.14, 0.18, 0.02))]
+    pad = [((-0.3, 0.0, 0.3), (-0.02, 0.07, 0.44))]
+    cord = [((-0.17, 0.0, 0.16), (-0.15, 0.03, 0.3))]
+    return _made_parts(out, [("box", tone(colour, (0.90, 0.89, 0.94, 1.0)), box), ("slot", (0.30, 0.30, 0.38, 1.0), slot), ("pad", (0.84, 0.82, 0.90, 1.0), pad),
+                             ("cord", (0.25, 0.25, 0.30, 1.0), cord)])
+
+
+def rack_piece(out, w, d, colour=None):
+    """pieces-another-thing: FireRed's metal shelving (the Pokemon Mansion, the Bike Shop's racks): posts, four boards and a back, as wide as its run."""
+    hx, hz = max(w - 0.08, 0.6) / 2, max(min(d, 1.0) - 0.3, 0.3) / 2
+    posts = [((s * hx - 0.04, 0.0, t * hz - 0.04), (s * hx + 0.04, 1.55, t * hz + 0.04)) for s in (-1, 1) for t in (-1, 1)]
+    boards = [((-hx, y, -hz), (hx, y + 0.06, hz)) for y in (0.12, 0.57, 1.02, 1.47)]
+    back = [((-hx, 0.12, -hz), (hx, 1.5, -hz + 0.03))]
+    return _made_parts(out, [("posts", tone(colour, (0.55, 0.57, 0.62, 1.0), 0.7), posts), ("boards", tone(colour, (0.70, 0.72, 0.76, 1.0), 1.15), boards),
+                             ("back", tone(colour, (0.40, 0.42, 0.48, 1.0), 0.55), back)])
+
+
+def made_colour(rooms_data, name, kind):
+    """The colour a `made_by_rule` row gives this kind of this room, read off FireRed's drawing (where the cell's mean colour is the floor's or the trim's), or None."""
+    for r in rooms_data.get("made_by_rule", []):
+        if r.get("map") == name and r.get("kind") == kind and r.get("colour"):
+            return tuple(r["colour"])
+    return None
+
+
 def made_repeats(how):
     """Whether a piece made by this maker is laid as whole copies down its run (the maker makes one cell of its depth)."""
     return how == "shelf"
@@ -4395,7 +4455,7 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
+COLOURED = ("console", "table_computer", "game_box", "rack", "stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove", "rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
@@ -6776,7 +6836,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
             maker = MAKERS[how]
-            tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
+            tint = made_colour(rooms_data, name, kind) or cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             if how == "stool":
                 tint = seat_colour(kind, tint)
             worn = flight_picture(how, entry, copies, dest)
@@ -6787,6 +6847,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else
                                                f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
                                                "made by rule: Let's Go's ring is not FireRed's tall machine" if how == "network" else
+                                               "made by rule (pieces-another-thing): the part taken was another thing than FireRed draws" if how in ("console", "table_computer", "game_box", "rack") else
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
@@ -7022,7 +7083,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         # (A piece the game leaves out, RC-19 `unbound`, covers none of its cells: they are covered with blocks, as its own log says.)
-        counter_tone = cell_tone(proto, world.get(name), [c for p in laid if p["kind"] == "counter" for c in p["cells"]] or None)
+        counter_tone = made_colour(rooms_data, name, "counter") or cell_tone(proto, world.get(name), [c for p in laid if p["kind"] == "counter" for c in p["cells"]] or None)
         bars_for_crushed_counters(name, laid, entry, wants_of, dest, frozen(name), log, colour=counter_tone)
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
@@ -7383,7 +7444,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
