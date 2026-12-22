@@ -171,3 +171,11 @@ def test_a_made_file_carries_only_the_pictures_its_faces_draw():
     out, prims = D._only_used(j, [(2, ["POSITION"], [3], [1]), (0, ["POSITION"], [3], [])])
     assert out["images"] == [{"n": 2}] and [m["name"] for m in out["materials"]] == ["m2"]
     assert out["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0 and prims[0][0] == {"material": 0}
+
+
+def test_each_cargo_stack_is_its_own_box():
+    import import_letsgo_rooms as R
+    plan = [{"kind": "crates", "cells": [[15, 12], [15, 13]], "size": [0.92, 1.92], "side": "north"}, {"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}]
+    got = R._one_stack_a_cell(plan)
+    assert [(r["kind"], r["cells"], r["size"]) for r in got] == [("crates", [[15, 12]], [0.92, 0.92]), ("crates", [[15, 13]], [0.92, 0.92]), ("table", [[8, 7]], [0.92, 0.92])]
+    assert got[0]["side"] == "north"

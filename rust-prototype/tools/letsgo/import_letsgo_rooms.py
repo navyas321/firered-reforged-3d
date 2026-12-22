@@ -4775,7 +4775,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     w = len(fr["tiles"][0])
     h = len(fr["tiles"])
     turn = room.get("scene_turn") or 0
-    pieces = deck_pieces(whole, dest, room["map"], plan, kinds, log, turn, colour_of=(lambda cells: cell_tone(proto, fr, cells)) if proto else None)
+    pieces = deck_pieces(whole, dest, room["map"], _one_stack_a_cell(plan), kinds, log, turn, colour_of=(lambda cells: cell_tone(proto, fr, cells)) if proto else None)
     left += leave_out_nodes(dst, names={x["part"] for x in pieces})      # a part a piece was cut from is not drawn in the whole scene too
 
     def kind_at(c):
@@ -4839,6 +4839,17 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     if anim:
         entry["scene"]["anim"] = {"path": "letsgo/rooms/" + os.path.basename(anim), "sha256": hashlib.sha256(open(anim, "rb").read()).hexdigest()}
     return entry
+
+
+def _one_stack_a_cell(plan):
+    """The deck's cargo, one stack a cell: FireRed draws each of its six as its own, and the plan joins neighbours of a kind into one long piece."""
+    out = []
+    for row in plan or []:
+        if row["kind"] == "crates" and len(row["cells"]) > 1:
+            out += [dict(row, cells=[c], size=[min(row["size"])] * 2) for c in row["cells"]]
+        else:
+            out.append(row)
+    return out
 
 
 DECK_CABIN_HIGH = 3.0      # FireRed draws the cabin's south wall three rows tall
