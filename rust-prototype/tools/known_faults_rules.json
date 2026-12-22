@@ -6,6 +6,11 @@
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
+    {"match": "^build\\|sevii-made-by-rule$", "entry": "sevii-made-by-rule"},
+    {"match": "^build\\|help-quest-log-teachy-tv$", "entry": "quest-log"},
+    {"match": "^build\\|generic-move-looks$", "not_a_fault": "mended in 1.3.2"},
+    {"match": "^crash\\|reel-take-entity-despawned$", "not_a_fault": "a fault of the film take tool, mended"},
+    {"match": "^playtest\\|puzzles-handed-past$", "not_a_fault": "the play test walking its puzzles (no player sees it)"},
     {"match": "^look\\|trainer-talk-speaker-hidden-behind-red$", "entry": "trainer-hidden-behind-red"},
     {"match": "^look\\|berry-forest-pond-fix-did-not-hold$", "entry": "berry-forest-pond-edge"},
     {"match": "^sound\\|audio-not-firered$", "entry": "music-and-small-sounds"},

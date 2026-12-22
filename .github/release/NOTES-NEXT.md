@@ -95,7 +95,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Route 18's two halves meet at one height.
 - Stairs, paving and stone no longer float past a map's edge (22 maps, among them the way up to the Pokémon League and Route 5).
-- The ground where one map meets the next is blended on every map, so no flat lawn hangs over a path.
+- The ground where one map meets the next is blended on every map that had a gap there, so less flat lawn hangs over paths (Route 8's west entrance still does).
 - Land past a map's edge has a wall down to the sea where a sea cell is skipped, so no flat plain stands in the sky.
 - Route 4's shelves beside the Mt. Moon gate, and cliff edges like them on 23 other maps, show no sky or far world between a shelf's edge and the ground below.
 
