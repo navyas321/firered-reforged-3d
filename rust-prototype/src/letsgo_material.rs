@@ -1274,7 +1274,7 @@ pub(super) fn bed_takes_no_shadow(path: &str) -> bool {
 /// Notes the material of each made sea sheet and bed as `swap` gives it (first one of a map's file wins).
 pub(super) fn record_made_water(
     mut c: Commands,
-    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Added<LgSeen>>,
+    new: Query<(Entity, Option<&MeshMaterial3d<FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>), Or<(Added<LgSeen>, Added<MeshMaterial3d<StandardMaterial>>)>>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     mut made: ResMut<MadeWater>,
@@ -1298,16 +1298,27 @@ pub(super) fn record_made_water(
         if bed_takes_no_shadow(&path) {
             c.entity(entity).insert(bevy::light::NotShadowReceiver);
         }
-        match (water_file(&path), field, standard) {
-            (Some((map, false)), Some(h), _) => {
-                made.sea.entry(map.to_string()).or_insert_with(|| h.0.clone());
-            }
-            (Some((map, true)), _, Some(h)) => {
-                made.bed.entry(map.to_string()).or_insert_with(|| h.0.clone());
-            }
-            _ => {}
-        }
+        note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
     }
+}
+/// berry-pond-again: notes the material of a made water file's mesh: a sheet's field material, a bed's own material (a made bed has no Let's Go extras, so `swap` never
+/// marks it and it keeps the glTF's standard material: it is noted when it is spawned, not only when `swap` marks it). First one of a map wins.
+pub(super) fn note_made_water(made: &mut MadeWater, path: &str, field: Option<&Handle<FieldMaterial>>, standard: Option<&Handle<StandardMaterial>>) {
+    match (water_file(path), field, standard) {
+        (Some((map, false)), Some(h), _) => {
+            made.sea.entry(map.to_string()).or_insert_with(|| h.clone());
+        }
+        (Some((map, true)), _, Some(h)) => {
+            made.bed.entry(map.to_string()).or_insert_with(|| h.clone());
+        }
+        _ => {}
+    }
+}
+/// berry-pond-again: whether every picture a field look names (the five of a water, and its cloud) has been read: a sheet dressed in a look whose pictures are still
+/// loading drew long smeared pale blotches (the shader's own bands with no ripple pictures), so it keeps the plain colour until they are in.
+pub(super) fn look_pictures_loaded(m: &FieldMaterial, images: &Assets<Image>) -> bool {
+    let e = &m.extension;
+    [&e.t0, &e.t1, &e.t2, &e.t3, &e.t4, &e.t5, &e.cloud].into_iter().flatten().all(|h| images.get(h).is_some())
 }
 /// Gives the water laid past a map's edge its map's own made water once that is drawn: the sheet the sea's field material (as the map's own sea), the bed the map's
 /// sand and shown. Until then (and for good where the map has none) the plain colour stays.
@@ -1315,13 +1326,15 @@ pub(super) fn outer_water_look(
     mut c: Commands,
     laid: Query<(Entity, &super::presentation::OuterWater), Without<LgSeen>>,
     made: Res<MadeWater>,
+    field: Res<Assets<FieldMaterial>>,
+    images: Res<Assets<Image>>,
 ) {
     for (entity, water) in &laid {
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
                 c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
             }
-        } else if let Some(h) = made.sea_of(&water.map) {
+        } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
                 .insert((MeshMaterial3d(h.clone()), LgSeen, bevy::light::NotShadowReceiver));
@@ -4013,5 +4026,60 @@ mod despawned_mesh_tests {
         put_field_material(&mut commands, e, Handle::default());
         app.world_mut().flush();
         assert!(app.world().get_entity(e).is_err(), "still gone, and nothing was made of it");
+    }
+}
+
+#[cfg(test)]
+mod made_water_look_tests {
+    use super::*;
+
+    fn look(first: Option<Handle<Image>>) -> FieldMaterial {
+        let mut m = FieldMaterial { base: StandardMaterial::default(), extension: LgExt::default() };
+        m.extension.t0 = first;
+        m
+    }
+
+    /// berry-pond-again: a made bed has no Let's Go extras, so it keeps its standard material and is noted by it; a sheet by its field material.
+    #[test]
+    fn a_made_bed_is_noted_by_its_standard_material_and_a_sheet_by_its_field_one() {
+        let mut made = MadeWater::default();
+        let fields = Assets::<FieldMaterial>::default();
+        let standards = Assets::<StandardMaterial>::default();
+        let (f, s) = (fields.reserve_handle(), standards.reserve_handle());
+        note_made_water(&mut made, "letsgo/route22_bed.glb", None, Some(&s));
+        note_made_water(&mut made, "letsgo/route22_water.glb", Some(&f), None);
+        note_made_water(&mut made, "letsgo/route22_0.glb", Some(&f), Some(&s));
+        assert_eq!(made.bed_of("route22"), Some(&s), "the bed's plain material is its look");
+        assert_eq!(made.sea_of("route22"), Some(&f));
+        assert!(made.sea_of("route20").is_none() && made.bed_of("route20").is_none(), "the ground file of a map notes nothing");
+    }
+
+    #[test]
+    fn a_look_is_loaded_when_every_picture_it_names_is_in() {
+        let mut images = Assets::<Image>::default();
+        let h = images.reserve_handle();
+        assert!(look_pictures_loaded(&look(None), &images), "a look that names no picture has none to wait for");
+        assert!(!look_pictures_loaded(&look(Some(h.clone())), &images), "a picture still loading");
+        let _ = images.insert(h.id(), Image::default());
+        assert!(look_pictures_loaded(&look(Some(h)), &images));
+    }
+
+    /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.
+    #[test]
+    fn a_sheet_made_before_its_donors_look_wears_it_once_recorded_and_loaded() {
+        let mut app = App::new();
+        app.init_resource::<MadeWater>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Image>>().add_systems(Update, outer_water_look);
+        let sheet = app.world_mut().spawn(super::super::presentation::OuterWater { map: "route22".into(), bed: false }).id();
+        app.update();
+        assert!(app.world().get::<LgSeen>(sheet).is_none(), "no look recorded: the plain colour stays");
+        let picture = app.world_mut().resource::<Assets<Image>>().reserve_handle();
+        let handle = app.world_mut().resource_mut::<Assets<FieldMaterial>>().add(look(Some(picture.clone())));
+        app.world_mut().resource_mut::<MadeWater>().sea.insert("route22".into(), handle.clone());
+        app.update();
+        assert!(app.world().get::<LgSeen>(sheet).is_none(), "recorded, but its pictures are still loading: not dressed in blotches");
+        let _ = app.world_mut().resource_mut::<Assets<Image>>().insert(picture.id(), Image::default());
+        app.update();
+        assert!(app.world().get::<LgSeen>(sheet).is_some(), "recorded and loaded: dressed");
+        assert_eq!(app.world().get::<MeshMaterial3d<FieldMaterial>>(sheet).map(|m| m.0.clone()), Some(handle));
     }
 }
