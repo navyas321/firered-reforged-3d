@@ -873,7 +873,8 @@ fn use_strength(app: &mut App, said: &mut Vec<String>) {
     for boulder in boulder_cells(app) {
         if go_beside(app, &map, boulder, &none, false, said).is_ok() {
             talk(app, boulder, false, said);
-            assert!(has(app, "FLAG_SYS_USE_STRENGTH"), "A on the boulder at {boulder:?} of {map} turns STRENGTH on: {said:?}");
+            let (at, facing) = { let g = &app.world().resource::<Simulation>().game; (g.position, g.facing) };
+            assert!(has(app, "FLAG_SYS_USE_STRENGTH"), "A on the boulder at {boulder:?} of {map} turns STRENGTH on (he stands at {at:?} facing {facing:?}): {said:?}");
             return;
         }
     }
@@ -1230,6 +1231,11 @@ fn silph_co_leads_from_its_door_to_giovanni_and_the_president() {
     let (mut app, dir) = story("silph_co_1f", spawn_of("silph_co_1f"), &[]);
     let mut said = vec![];
     assert!(!holds(&app, "ITEM_CARD_KEY"), "the bag starts without it");
+    // The CARD KEY's end of 5F is shut off on foot (two grunts stand in its one-wide ways): the pad on 9F (22, 18) lands him at (10, 20), west of it.
+    go_beside(&mut app, "silph_co_9f", Cell(22, 18), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to 9F's pad: {e}"));
+    walk_to(&mut app, Cell(22, 18)).unwrap_or_else(|e| panic!("onto 9F's pad: {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "silph_co_5f", "the pad takes him to 5F: {said:?}");
     go_beside(&mut app, "silph_co_5f", Cell(22, 21), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the CARD KEY: {e}"));
     talk(&mut app, Cell(22, 21), false, &mut said);
     assert!(holds(&app, "ITEM_CARD_KEY"), "the CARD KEY is picked up on 5F: {said:?}");
@@ -1584,6 +1590,9 @@ fn the_pokemon_tower_leads_past_the_ghost_to_mr_fuji() {
     give(&mut app, "ITEM_SILPH_SCOPE");
     winning();
     let mut said = vec![];
+    // BLUE stops him beside 2F's stairs: the walk ends off their cell first, so the stairs take him when he steps onto them again.
+    go(&mut app, "pokemon_tower_2f", Cell(4, 11), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to 2F: {e}"));
+    settle_all(&mut app, &mut said);
     go_beside(&mut app, "pokemon_tower_7f", Cell(11, 5), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to MR. FUJI: {e}"));
     talk(&mut app, Cell(11, 5), false, &mut said);
     assert!(has(&app, "FLAG_RESCUED_MR_FUJI"), "MR. FUJI is rescued: {said:?}");
@@ -1672,6 +1681,12 @@ fn route_12_past_the_snorlax_leads_over_13_14_and_15_to_fuchsia() {
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
+    // Route 12's gate has a way out on each side: through it, and out by its south door, or he is back where he went in.
+    go(&mut app, "route12_north_entrance_1f", Cell(6, 9), &none, false, &mut said).unwrap_or_else(|e| panic!("into the gate: {e}"));
+    walk_to(&mut app, Cell(6, 10)).unwrap_or_else(|e| panic!("to the gate's south door: {e}"));
+    hold_key(&mut app, Cell(0, 1), 60);
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app), ("route12".to_string(), Cell(14, 21)), "out on the gate's south side: {said:?}");
     go_beside(&mut app, "route12", Cell(14, 70), &none, false, &mut said).unwrap_or_else(|e| panic!("to the SNORLAX: {e}"));
     talk(&mut app, Cell(14, 70), true, &mut said);
     assert!(battle_on(&app), "the SNORLAX wakes: {said:?}");
