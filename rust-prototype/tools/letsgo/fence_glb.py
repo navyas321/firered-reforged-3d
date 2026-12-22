@@ -51,6 +51,8 @@ def sources(plan_runs, donor_of):
         if run['source'] != 'made':
             continue
         post, span, length = donor_of(run)
+        if 'lines' in run:
+            run = fence_plan.relay(run, length, run.get('ground') or (lambda x, z, y=run['posts'][0][1]: y))
         posts, spans = fence_plan.placements(run, length)
         for path, points in ((post, posts), (span, spans)):
             if path and points:

@@ -80,4 +80,4 @@ def covered(plan, chosen):
 
 
 def seat(run, ground):
-    return dict(run, posts=[(x, ground(x, z), z) for x, _, z in run['posts']])
+    return dict(run, ground=ground, posts=[(x, ground(x, z), z) for x, _, z in run['posts']])

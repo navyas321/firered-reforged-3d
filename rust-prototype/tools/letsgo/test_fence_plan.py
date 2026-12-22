@@ -156,3 +156,39 @@ def test_the_models_triangles_are_read_as_joined_pieces_with_their_boxes():
     post = lambda x: [((x - 0.1, 0.0, 1.0), (x + 0.1, 0.0, 1.0), (x, 0.4, 1.1))]
     got = F.model_pieces(post(1.0) + post(2.0))
     assert [len(p['tris']) for p in got] == [1, 1] and [p['box'] for p in got] == [(0.9, 1.1, 1.0, 1.1), (1.9, 2.1, 1.0, 1.1)]
+
+
+def _box(x0, x1, y0, y1, z0, z1):
+    """A closed box as triangles (the two ends and the top and foot are enough to join its eight corners into one group)."""
+    p = [(x, y, z) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+    return [(p[0], p[1], p[3]), (p[0], p[3], p[2]), (p[4], p[5], p[7]), (p[4], p[7], p[6]), (p[0], p[4], p[5]), (p[0], p[5], p[1]), (p[2], p[6], p[7]), (p[2], p[7], p[3])]
+
+
+def test_a_posts_cap_is_not_the_second_post():
+    """Route 2's fence, measured: a post, its flat cap and a second shell of the post stand within 0.04 of one another (the span came out 0.021 long and the
+    fence was stretched by thousands); the next post is a span on."""
+    tris = (_box(1.50, 1.74, 5.44, 6.05, 49.95, 50.19) + _box(1.50, 1.78, 6.04, 6.05, 49.95, 50.23) + _box(1.54, 1.78, 5.39, 6.00, 49.99, 50.23)
+            + _box(1.64, 3.14, 5.91, 5.99, 50.05, 50.13) + _box(1.64, 3.14, 5.71, 5.79, 50.05, 50.13) + _box(3.00, 3.24, 5.44, 6.05, 49.95, 50.19))
+    d = F.donor_parts(tris)
+    assert d['axis'] == 0 and d['post'] is not None and abs(d['length'] - 1.5) < 0.05, d['length']
+
+
+def test_two_posts_on_two_lines_at_one_place_give_no_length_of_nothing():
+    """Route 25's fence, measured: two posts at x 40.65..40.85 on two rows, rails running east (the span's length was 0.0 and the import stopped)."""
+    tris = (_box(40.65, 40.85, 8.94, 9.63, 10.39, 10.49) + _box(40.65, 40.85, 8.94, 9.63, 14.95, 15.05)
+            + _box(40.75, 42.25, 9.04, 9.15, 10.41, 10.47) + _box(40.75, 60.75, 9.04, 9.15, 14.97, 15.03))
+    d = F.donor_parts(tris)
+    assert d['length'] >= 0.4, d['length']
+    run = dict(cells=[(1, 1)], posts=[(1.0, 0.0, 1.0), (2.0, 0.0, 1.0)], spans=[(0, 1, 1.0)])
+    F.placements(run, d['length'])
+    import pytest
+    with pytest.raises(ValueError):
+        F.placements(run, 0.0)
+
+
+def test_a_made_run_is_laid_again_by_the_donors_own_length():
+    lines = [[(0.6, 0.0), (6.6, 0.0)]]
+    made = F.relay(dict(axis=0, cells=[], source='made', lines=lines), 1.0, flat)
+    assert len(made['spans']) == 6
+    long = F.relay(made, 3.0, flat)
+    assert len(long['spans']) == 2 and all(F.STRETCH[0] <= k <= F.STRETCH[1] for *_, k in long['spans'])

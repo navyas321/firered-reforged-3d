@@ -200,6 +200,16 @@ def posts_and_spans(points, span_len, ground):
     return posts, spans
 
 
+def relay(run, span_len, ground):
+    """A made run's posts and spans along its `lines` for a donor whose own span is `span_len` long (the limits of STRETCH are the donor's, not 1.0's)."""
+    posts, spans = [], []
+    for part in run['lines']:
+        p, s = posts_and_spans(part, span_len, ground)
+        spans += [(a + len(posts), b + len(posts), k) for a, b, k in s]
+        posts += p
+    return dict(run, posts=posts, spans=spans)
+
+
 def fence_plan(fm, pieces, ground, faces=None, span_len=1.0, cells=None):
     """The one rule, once per map. Returns dict(
     cells={cell: 'model' | 'made' | 'none'}, runs=[{axis, cells, source, posts, spans}], taken={piece ids that go}, log=[lines])."""
@@ -221,12 +231,8 @@ def fence_plan(fm, pieces, ground, faces=None, span_len=1.0, cells=None):
                 out['cells'][c] = 'model'
             continue
         out['taken'] |= {p['id'] for p in mine}
-        posts, spans = [], []
-        for part in line_points(r, faces):
-            p, s = posts_and_spans(part, span_len, ground)
-            spans += [(a + len(posts), b + len(posts), k) for a, b, k in s]
-            posts += p
-        out['runs'].append(dict(axis=r['axis'], cells=r['cells'], source='made', posts=posts, spans=spans))
+        made = relay(dict(axis=r['axis'], cells=r['cells'], source='made', lines=line_points(r, faces)), span_len, ground)
+        out['runs'].append(made)
         for c in own:
             if c in faces and faces[c] is None:
                 out['cells'][c] = 'none'
@@ -323,14 +329,18 @@ def donor_parts(tris, post_max=area_rules.FENCE_RAIL_MIN):
     ext = lambda g, k: (min(v[k] for i in g for v in tris[i]), max(v[k] for i in g for v in tris[i]))
     size = lambda g: ext(g, a)[1] - ext(g, a)[0]
     mid = lambda g, k: sum(ext(g, k)) / 2
-    posts = sorted((g for g in groups.values() if size(g) < post_max), key=lambda g: ext(g, a)[0])
-    rails = [i for g in groups.values() if size(g) >= post_max for i in g]
     every = range(len(tris))
-    if len(posts) < 2:
-        return dict(axis=a, post=None, rails=list(every), start=ext(every, a)[0], across=mid(every, b), length=size(every))
-    first, second = mid(posts[0], a), mid(posts[1], a)
-    rails = sorted(rails)      # (cut at the post middles by whoever lays them)
-    return dict(axis=a, post=posts[0], rails=rails, start=first, across=mid(posts[0], b), length=second - first)
+    height = ext(every, 1)[1] - ext(every, 1)[0]
+    short = [g for g in groups.values() if size(g) < post_max]
+    rails = sorted(i for g in groups.values() if size(g) >= post_max for i in g)      # (cut at the post middles by whoever lays them)
+    # a post is told by its height (a cap, a knot or a picket is short too but low), and two posts count only when they stand a post's distance apart along the run
+    tall = sorted((g for g in short if ext(g, 1)[1] - ext(g, 1)[0] >= height / 2), key=lambda g: ext(g, a)[0])
+    second = next((g for g in tall[1:] if mid(g, a) - mid(tall[0], a) >= post_max), None)
+    if second is None:
+        return dict(axis=a, post=None, rails=list(every), start=ext(every, a)[0], across=mid(every, b), length=max(size(every), post_max))
+    first = tall[0]
+    post = sorted(i for g in short if abs(mid(g, a) - mid(first, a)) < post_max / 2 and abs(mid(g, b) - mid(first, b)) < post_max / 2 for i in g)      # its cap with it
+    return dict(axis=a, post=post, rails=rails, start=mid(first, a), across=mid(first, b), length=mid(second, a) - mid(first, a))
 
 
 def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
@@ -348,6 +358,8 @@ def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
 def placements(run, length):
     """A made run as glb_merge points: (the donor post's, the donor span's). The post stands unscaled on each planned post; the span (along +x from its post, `length`
     long) is stretched along, then tipped to the next post's foot height and turned onto its line: (x, y, z, (stretch, 1, 1), quaternion)."""
+    if not length >= area_rules.FENCE_RAIL_MIN - 1e-9:
+        raise ValueError(f'fence donor span {length!r} long: a span is at least {area_rules.FENCE_RAIL_MIN} (the run at {run.get("cells")})')
     posts = [(x, y, z) for x, y, z in run['posts']]
     spans = []
     for a, b, _ in run['spans']:
