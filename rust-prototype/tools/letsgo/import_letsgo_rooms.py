@@ -4565,12 +4565,15 @@ def cave_rock_piece(out, size, colour=None):
     base = tuple(colour) if colour else (0.55, 0.50, 0.46, 1.0)
     return _made_parts(out, [("cave_rock", base, low), ("cave_rock_top", tone(base, base, 1.15), high)])
 
+MAILBOX_FRONT = 0.62      # tiles south of its cell's middle (Saffron (40, 38): the house's wall pieces reach 0.47)
+
 
 def mailbox_piece(out, w, d, colour=None):
     """every-thing-has-maker: a mailbox: a thin post and a box on it, a third of a cell wide and 0.8 high, the box in the colour of FireRed's metatile."""
-    post = [((-0.05, 0.0, -0.05), (0.05, 0.45, 0.05))]
-    box = [((-0.18, 0.45, -0.14), (0.18, 0.75, 0.14))]
-    lid = [((-0.20, 0.75, -0.16), (0.20, 0.80, 0.16))]
+    f = MAILBOX_FRONT      # FireRed draws it before a house, and Let's Go's house may reach over the cell: it stands at the cell's front edge
+    post = [((-0.05, 0.0, f - 0.05), (0.05, 0.45, f + 0.05))]
+    box = [((-0.18, 0.45, f - 0.11), (0.18, 0.75, f + 0.11))]
+    lid = [((-0.20, 0.75, f - 0.13), (0.20, 0.80, f + 0.13))]
     return _made_parts(out, [("mailbox_post", (0.35, 0.36, 0.40, 1.0), post), ("mailbox", tone(colour, (0.78, 0.24, 0.20, 1.0)), box), ("mailbox_lid", tone(colour, (0.86, 0.30, 0.26, 1.0), 1.2), lid)])
 
 

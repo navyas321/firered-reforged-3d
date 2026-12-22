@@ -16,9 +16,13 @@ import world_fit
 HANG = 0.2       # tiles over the walked height: a layer higher than this hangs
 CARD_HANG = 0.1  # tiles: a rock's mask card laid on the ground (`rockmask`) already hangs from this height (Route 18's seam: 0.17 over the soil, pale wedges with shadows)
 UNDER = 0.08     # tiles: the ground under it stands this near the walked height
+SLOPED = 0.7   # a rounded lip leans this much and still hangs (183 walked cells kept one: the flat rule read only faces up by UP)
 UP = 0.85        # a face that looks up (its normal's y): a floor, never a wall
 IN_CELL = (-0.375, -0.125, 0.125, 0.375)      # walked-sheet: the places of a cell a layer is looked for at (an eighth of a tile in from its sides and more)
 ROUNDED = 0.5      # walked-sheet: in a cell the layer goes from, its rounded rim goes too (a face up by this much): left, it hung as a ring round nothing
+
+
+RIM = 0.2      # BUG-5b47c98b: and the steep bank under a layer that went goes down to this much (Route 3 (55,14): its lip went, its bank face hid RED's shoes)
 
 
 def _height_at(tri, x, z):
@@ -37,7 +41,7 @@ def hung_cells(files, fm, grid, res, holes=None):
     for path in files:
         for _, mat, tri in world_fit.glb_triangles(path, materials=True):
             name = (mat or '').split('|')[0]
-            if wet_rules.GROUND(name) and terrain.tri_normal_y(tri) > UP:
+            if wet_rules.GROUND(name) and terrain.tri_normal_y(tri) > SLOPED:
                 faces.append(tri)
                 if 'rockmask' in name:
                     cards.add(id(tri))
@@ -139,7 +143,7 @@ def apply(out, mid, fm, entry, log=print):
     with open(hpath, encoding='utf-8') as fh:
         heights = json.load(fh)
     scenes = [(e, os.path.join(out, os.path.basename(e['path']))) for e in entry['scenes']]
-    cut, over = 0, set()
+    cut, over, levels = 0, set(), {}
     for _ in range(4):      # what a cut leaves of a face that reached part way into the next cell has its middle there: read again until nothing hangs
         cells = hung_cells([f for _, f in scenes], fm, heights['grid'], heights['res'], heights.get('holes'))
         taken = 0
@@ -151,6 +155,12 @@ def apply(out, mid, fm, entry, log=print):
         if not taken:
             break
         cut, over = cut + taken, over | set(cells)
+        levels.update(cells)
+    for e, f in scenes if levels else []:      # the bank left under what went (BUG-5b47c98b): upright walls stay
+        n = wet_rules.cut_ground(f, levels, up=RIM)
+        if n:
+            cut += n
+            e['sha256'] = wet_rules.hashlib.sha256(open(f, 'rb').read()).hexdigest()
     boxes = lips([f for _, f in scenes], fm, heights['grid'], heights['res'])
     if boxes:
         taken = 0

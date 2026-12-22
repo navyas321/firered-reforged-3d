@@ -581,6 +581,8 @@ pub struct Game {
     pub done: bool,
     pub sounds: Vec<Sound>,
     /// How many times 7 7 7 paid (GAME_STAT_SLOT_JACKPOTS).
+    /// The reels were set spinning since this was last taken (SetQLPlayedTheSlots, slot_machine.c 1008).
+    pub played: bool,
     pub jackpots: u32,
 }
 
@@ -602,6 +604,7 @@ impl Game {
             done: false,
             sounds: Vec::new(),
             jackpots: 0,
+            played: false,
         }
     }
     fn set_task(&mut self, task: Task) {
@@ -672,6 +675,7 @@ impl Game {
             2 => {
                 m.calc_bias(state);
                 m.start_reels();
+                self.played = true;
                 m.current_reel = 0;
                 self.clefairy = Clefairy::Spinning;
                 self.d[0] = 3;
@@ -929,6 +933,18 @@ mod tests {
         assert!(test_icon(PAYOUT_NONE, ICON_7) && !test_icon(PAYOUT_NONE, ICON_CHERRIES));
         // The table.
         assert_eq!(PAYOUT_TABLE, [0, 2, 6, 8, 15, 100, 300]);
+    }
+
+    #[test]
+    fn a_spin_says_the_slots_were_played() {
+        let mut s = State::new(&crate::core::Data::source(), 3, 1234);
+        s.coins = 100;
+        let mut g = Game::new(0);
+        g.step(Keys { r: true, ..Default::default() }, &mut s);
+        for _ in 0..3 {
+            g.step(Keys::default(), &mut s);
+        }
+        assert!(g.played);
     }
 
     /// A whole play through the real loop: the bet comes out of the coins, A stops each reel, the win is paid coin by coin and

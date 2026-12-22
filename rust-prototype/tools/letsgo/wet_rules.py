@@ -273,12 +273,15 @@ def sink_pool_water(fm, files, grid, res, log=print):
     changed = set()
     for old, new in sorted(moves.items()):
         near = {(x + a, z + b) for g, _, _ in pools for x, z in g for a in range(-4, 5) for b in range(-4, 5)}
-        away = sorted(c for c, y in sheet.items() if abs(y - old) <= 0.3 and c not in near)
+        level_ = {c for c, y in sheet.items() if abs(y - old) <= 0.3}
+        bodies = joined(level_)      # each water at this height that is one sheet; one that no pool lies in stays where it is
+        own = set().union(*[b for b in bodies if any(b & g for g, _, _ in pools)] or [set()])
+        away = sorted(own - near)      # a pool's sheet that runs on out of the pens is one water: left whole
         if away:
             log('%s: pit-walls: a walled pool stands at %.2f above its land, but water at that level also lies at %s: left as it is' % (fm.get('id', '?'), old, away[:6]))
             continue
         for f in files:
-            if shift_water(f, old, new - old):
+            if shift_water(f, old, new - old, only=own if level_ - own else None):
                 changed.add(f)
         log('%s: pit-walls: the water of the walled pools brought from %.2f to %.2f, under the land round them' % (fm.get('id', '?'), old, new))
     return sorted(changed)
@@ -917,10 +920,11 @@ def drop_duplicate_sheets(files, level=None, lakes=()):
     return dropped
 
 
-def shift_water(path, old, dy, reach=0.3):
+def shift_water(path, old, dy, reach=0.3, only=None):
     """water-body (one level per body): moves the water of the file `path` that stands at `old` (the world height of a primitive's middle within `reach` of it: the
     sheet, its waves' foam, a rock named for the sea) up by `dy`, in place; every other primitive stays. A primitive whose positions another primitive of the file
-    that stays shares is not moved: it is named in the error (loud, never half moved). Returns the number of primitives moved."""
+    that stays shares is not moved: it is named in the error (loud, never half moved). `only`: cells; then no more than the vertices standing on or at the edge of
+    those cells move (another body at the same height stays). Returns the number of primitives moved."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -942,7 +946,7 @@ def shift_water(path, old, dy, reach=0.3):
                 water = scenery_kinds.is_water(own) or lg in (gf2glb.KIND_WATER, gf2glb.KIND_WAVE) or own.startswith('wave')
                 ys = [m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3] for x, y, z in harbour_rules._accessor(j, bytes(b), start, acc)]
                 if water and ys and abs(sum(ys) / len(ys) - old) <= reach:
-                    moves[acc] = dy / m[1][1]
+                    moves[acc] = (dy / m[1][1], m)
                 else:
                     stays.add(acc)
         for c in nd.get('children', []):
@@ -951,17 +955,22 @@ def shift_water(path, old, dy, reach=0.3):
         raise ValueError('%s: a water mesh several nodes draw cannot be moved by one number' % path)
     if moves.keys() & stays:
         raise ValueError('%s: positions shared by water that moves and a primitive that stays: accessors %s' % (path, sorted(moves.keys() & stays)))
-    for acc, d in moves.items():
+    for acc, (d, m) in moves.items():
         a = j['accessors'][acc]
         v = j['bufferViews'][a['bufferView']]
         off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
         stride = v.get('byteStride', 12)
         for k in range(a['count']):
             o = off + k * stride + 4
+            if only is not None:
+                x, y, z = struct.unpack_from('<3f', b, o - 4)
+                wx, wz = (m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in (0, 2))
+                if not any((round(wx + a_), round(wz + b_)) in only for a_ in (-0.01, 0.0, 0.01) for b_ in (-0.01, 0.0, 0.01)):
+                    continue
             b[o:o + 4] = struct.pack('<f', struct.unpack_from('<f', b, o)[0] + d)
         if 'min' in a:
-            a['min'][1] += d
-            a['max'][1] += d
+            ys = [struct.unpack_from('<f', b, off + k * stride + 4)[0] for k in range(a['count'])]      # as written: with `only`, some stayed
+            a['min'][1], a['max'][1] = min(ys), max(ys)
     if moves:
         js = json.dumps(j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
@@ -3210,6 +3219,8 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         os.replace(mpath + '.part', mpath)
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
+    # A height file with no `wet_raised` keeps the old order (cut first, level after): a made Sevii map (no cut, the game draws from the grid), and
+    # ssanne_exterior and any harbour map made outside import_map (make_exterior): those are NOT covered by G1.
     unsaved = []
     if levels_set is not None:
         planned = {c for c, _, _ in got['raised']}
@@ -3641,6 +3652,43 @@ def record_tops(out, mid, fm, log=print):
 FALL_FILE = '%s_fall.glb'
 
 
+FALL_FOOT_BAND = (0.35, 0.45)      # FireRed's white band at a fall's foot: this far up the sheet's foot and out on the lower water, cells
+FALL_CREST_BAND = (0.05, 0.25)     # and its bright edge at the crest: this far back on the upper water and down the sheet
+FALL_FOAM_OVER = 0.03              # the foam lies this far over the sheet and the water
+
+
+def _fall_foam(out, plans, src):
+    """Let's Go's own foam sheet (the wave material of the water file `src`, FieldWaterShader02: the game scrolls it) as a band at every fall's foot and a bright
+    edge at its crest (BUG-323b9b2b, FireRed's rows of the fall). Returns how many meshes were added (0: the file has no wave material)."""
+    j, b = glb_merge.read(src)
+    mi = next((k for k, m in enumerate(j['materials']) if (m.get('name') or '').startswith('wave')), None)
+    if mi is None:
+        return 0
+    material = _copy_material(out, j, b, mi)
+    pos, uvs, nrm, idx = [], [], [], []
+    for p in plans:
+        xs = [c[0] for c in p['cells']]
+        x0, x1 = min(xs) - 0.5, max(xs) + 0.5
+        slope = (p['foot'] - p['head']) / (p['south'] - p['north'])
+        line = lambda z: p['head'] + slope * (min(max(z, p['north']), p['south']) - p['north'])
+        foot, crest = p['south'], p['north']
+        # (where the band's middle edge is, its far edge): from the edge (FOAM_V_SHORE) out (FOAM_V_FAR)
+        for a, c in ((foot, foot - FALL_FOOT_BAND[0]), (foot, foot + FALL_FOOT_BAND[1]), (crest, crest - FALL_CREST_BAND[0]), (crest, crest + FALL_CREST_BAND[1])):
+            base = len(pos)
+            z0, z1 = min(a, c), max(a, c)
+            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+                pos.append((x, line(z) + area_rules.FALL_SHEET_OVER + FALL_FOAM_OVER, z))
+                nrm.append((0.0, 1.0, 0.0))
+                uvs.append((FOAM_U_PER_TILE * x, FOAM_V_SHORE if z == a else FOAM_V_FAR))
+            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+    out.j['meshes'].append(dict(name='wet_fall_foam', primitives=[dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, nrm, 'VEC3', 5126, 34962),
+                                                                                       TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+                                                                      indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4)]))
+    out.j['nodes'].append(dict(name='wet_fall_foam', mesh=len(out.j['meshes']) - 1))
+    out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
+    return 1
+
+
 def write_fall(path, plans, rates, name):
     """`<map>_fall.glb` (CAVE-FALLS-STAIRS part F): the sheets of a cave's falls, one strip a column from the fall's north edge (the head) to its south edge
     (the foot), FALL_SHEET_OVER over the line, cut on the cell lines, in the water material `name` of the file `rates[name]` = (rate, src) was taken from; its
@@ -3665,5 +3713,6 @@ def write_fall(path, plans, rates, name):
                                                                  indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4)]))
     out.j['nodes'].append(dict(name='wet_fall', mesh=0))
     out.j['scenes'][0]['nodes'].append(0)
+    meshes = 1 + _fall_foam(out, plans, src)
     out.save(path)
-    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
+    return dict(meshes=meshes, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])

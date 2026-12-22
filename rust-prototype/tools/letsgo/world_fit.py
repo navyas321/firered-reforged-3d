@@ -930,6 +930,19 @@ def mat_mul(a, b):
     return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
 
 
+def mesh_matrix(data):
+    """The matrix that places the first mesh of a binary glTF (its node's and every parent's): a thing's file has its meshes under one root."""
+    n = struct.unpack_from('<I', data, 12)[0]
+    nodes = json.loads(data[20:20 + n])['nodes']
+    parent = {c: i for i, nd in enumerate(nodes) for c in nd.get('children', [])}
+    i = next(i for i, nd in enumerate(nodes) if 'mesh' in nd)
+    out = node_matrix(nodes[i])
+    while i in parent:
+        i = parent[i]
+        out = mat_mul(node_matrix(nodes[i]), out)
+    return out
+
+
 def node_matrix(n):
     if 'matrix' in n:
         m = n['matrix']

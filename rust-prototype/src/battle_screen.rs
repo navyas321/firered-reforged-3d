@@ -694,6 +694,7 @@ impl Screen {
         if !iu::is_flute(data, item) {
             state.bag.remove(data, item, 1);
         }
+        state.quest_events.push((firered_native_prototype::quest_log::ev::USED_ITEM, firered_native_prototype::quest_log_events::used_item(item, Some(state.party[slot].species), None).to_vec()));
         let mon = &state.party[slot];
         let lines: Vec<String> = if kind == iu::Kind::XItem {
             iu::stat_booster_lines(data, item, &name, if self.battle.split { 2 } else { 1 })

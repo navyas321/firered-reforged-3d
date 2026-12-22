@@ -131,6 +131,8 @@ mod gpu_uploads;
 mod scenery_loaded;
 mod softlock;
 mod persistence;
+mod recap;
+mod quest_tell;
 #[cfg(test)]
 mod rules_parity_bin;
 mod presentation;
@@ -1706,6 +1708,7 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, models::ride_clock.after(models::update).after(models::ride_mount))
         .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
             // crash-log.txt says which map the player was on.
             if *last != sim.game.map {
@@ -1741,6 +1744,7 @@ fn main() {
         .add_plugins(cpu_copies::HandOver)
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, fade::tell_the_game.after(fade::update))
+        .add_systems(Update, recap::keys)
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
@@ -1894,6 +1898,12 @@ fn input(
             // An old save turned into a story save says so, in the field's text box, waiting for A.
             if let Some(pages) = session.converted_card() {
                 s.game.dialogue = Some((String::new(), pages, 0));
+            }
+            // The quest log (6d): a save with scenes plays its recap before the field; any other save goes straight to it.
+            if matches!(act, launcher::Act::Load(_)) {
+                let mut recap = std::mem::take(&mut session.recap);
+                recap.begin(&mut s, &mut session);
+                session.recap = recap;
             }
         }
         title_screen.open = false;
@@ -2479,15 +2489,28 @@ fn advance(
     let mut started = false;
     // The quest log (slice 5b): what each tick looked like from outside, fed to the recording hook once the frame's ticks have run.
     let mut seen: Vec<firered_native_prototype::quest_log_hook::Observed> = Vec::new();
+    // The quest log's recap (6d): while it is on, its recorded keys drive the player and none of the field's own events run (no trainer sees him, nothing is met).
+    let recap_on = session.recap.active();
+    if recap_on {
+        let mut recap = std::mem::take(&mut session.recap);
+        recap.drive(&mut s, &mut session);
+        session.recap = recap;
+    }
     run_ticks(&mut s, |s| {
+        if recap_on {
+            return false;
+        }
         started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
     }, |s| seen.push(quest_observed(s)));
     {
         let persistence::Session { quest, state, .. } = &mut *session;
-        for o in &seen {
+        for o in seen.iter().filter(|_| !recap_on) {
             quest.observe(&mut state.quest_log, o);
         }
+    }
+    for o in &seen {
+        quest_tell::map_moved(&mut session, |m| firered_native_prototype::quest_log_mapsec::id_of(&s.world.map(m).region_section).unwrap_or(0xFF), o);
     }
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
