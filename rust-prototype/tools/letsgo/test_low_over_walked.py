@@ -111,3 +111,17 @@ def test_the_wet_pass_runs_it_on_every_map():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
         src = f.read()
     assert 'low_over_walked.apply(out, mid, maps_[mid], ' in src
+
+
+def test_with_the_maps_as_the_wet_pass_hands_them_a_way_in_keeps_its_wall():
+    # apply(maps=...): the ways in are read by world_fit.entries from the map's warps, as the import does
+    out = tempfile.mkdtemp()
+    write(os.path.join(out, 't_0.glb'), [(WALL, [(0.6, 1.4, 0.0, 3.0, 0.6, 1.4)])])
+    with open(os.path.join(out, 't_height.json'), 'w') as f:
+        json.dump(dict(res=1, grid=[[0.0] * 6 for _ in range(3)]), f)
+    fm = dict(id='t', tiles=TILES, map_type='MAP_TYPE_TOWN', warps=[dict(at=[1, 1], map='h')], connections=[], behaviors=[0] * 18)
+    maps = dict(t=fm, h=dict(indoor=True, tilesets=[]))
+    entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
+    assert not low_over_walked.apply(out, 't', fm, entry, log=lambda s: None, maps=maps)
+    # the same wall with no way in there is cut
+    assert low_over_walked.apply(out, 't', dict(fm, warps=[]), entry, log=lambda s: None, maps=maps) and entry['scenes'][0]['sha256'] != 'old'

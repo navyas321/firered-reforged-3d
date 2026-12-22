@@ -2968,13 +2968,17 @@ def harbour_cells(fm, entry):
         out += [(c, row) for c in range(x0, x1 + 1)]
         if row == len(tiles) - 1:
             out += [(c, row + 1) for c in range(x0, x1 + 1)]
-    return out or [tuple(c) for c in entry['cells']]
+    if not out:
+        return [tuple(c) for c in entry['cells']]
+    widest = max(sum(1 for _, r in out if r == row) for _, row in out)      # Two Island's and Navel Rock's first row is narrower, walked cells at its ends: a box of
+    return [(c, r) for c, r in out if sum(1 for _, r2 in out if r2 == r) == widest]      # the rows of full width stands over no walked cell
 
 
 def harbour_copy(models, cands, entry, fm, ground):
     """harbour-buildings (1.3.2): a harbour no house of the map fits at a building's own scales takes the first house of the candidates whose door faces the way
     one comes out, else (every door of Let's Go's houses opens south and a harbour's way out is north) of one whose door faces the other way, standing on the
-    block with its back to the way in; smallest first, made the size of FireRed's harbour cells (each axis on its own, never larger than it is), its door at the entry; smaller by
+    block with its back to the way in; smallest first, made the size of FireRed's harbour cells (each axis on its own, never larger than it is), its door at the entry (a house turned
+    away shows no door to anyone: the middle of its box stands on the middle of the block, and its box, not its cells, is the block's size); smaller by
     tenths while it still stands on a cell one walks on. None when no candidate's door faces either way."""
     side = way_out_side(fm, entry)
     block = harbour_cells(fm, entry)
@@ -2989,14 +2993,24 @@ def harbour_copy(models, cands, entry, fm, ground):
         if not parts:
             continue
         src, dst = world_fit.door_face(d), world_fit.entry_face(entry, d['opening'])
-        if side and d.get('opening') == back:      # turned away from the way in: its front is the far face of the block
-            dst = world_fit.tile_face((int(entry['cells'][0][0]), max(zs)), d['opening'])
-        cover = area_rules.covered_cells(parts, src, dst, 1.0, ground, tall=True)
-        if not cover:
-            continue
-        have = (max(c[0] for c in cover) - min(c[0] for c in cover) + 1, max(c[1] for c in cover) - min(c[1] for c in cover) + 1)
-        kx, kz = (min(1.0, w / h) for w, h in zip(want, have))
+        turned = bool(side) and d.get('opening') == back
+        if turned:
+            vs = [v for p in parts for n, tri in p['tris'] if scenery_kinds.kind(n) != 'walk' for v in tri]
+            if not vs:
+                continue
+            ends = [(min(v[i] for v in vs), max(v[i] for v in vs)) for i in (0, 2)]
+            kx, kz = (min(1.0, w / max(hi - lo, 1e-6)) for w, (lo, hi) in zip(want, ends))
+            off = [(lo + hi) / 2 - src[i] for i, (lo, hi) in enumerate(ends)]      # the box's middle from the door
+            mid = ((min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2)
+        else:
+            cover = area_rules.covered_cells(parts, src, dst, 1.0, ground, tall=True)
+            if not cover:
+                continue
+            have = (max(c[0] for c in cover) - min(c[0] for c in cover) + 1, max(c[1] for c in cover) - min(c[1] for c in cover) + 1)
+            kx, kz = (min(1.0, w / h) for w, h in zip(want, have))
         for shrink in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
+            if turned:
+                dst = (mid[0] - kx * shrink * off[0], mid[1] - kz * shrink * off[1])
             cells, dy = area_rules.placed_cells(parts, src, dst, 1.0, ground, fm, entry['cells'], kx=kx * shrink, kz=kz * shrink, walked_only=True)
             if not cells:
                 return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(kx * shrink, kz * shrink))
