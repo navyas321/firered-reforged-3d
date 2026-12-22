@@ -3627,7 +3627,7 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
-def _made_parts(out, parts):
+def _made_parts(out, parts, tops_out=False):
     """The pieces of the rooms that Let's Go has no part for: one glb of flat-coloured solids. `parts` is a list of
     (material key, rgba, [(lo, hi) boxes] or [("disc", cx, cy, cz, radius, depth, sides)]) made facing south (+z front), centred on
     x and z, one cell to a metre. Returns the size and the y range, as `beam_piece` does."""
@@ -3636,6 +3636,7 @@ def _made_parts(out, parts):
     allpos = []
     for key, rgba, solids, *picture in parts:      # (a fourth entry: the picture laid over the solids, one to a cell; the colour then only tints it)
         pos, nr, idx = [], [], []
+        laid = {}      # a rounded body lays its picture round itself: {vertex: (u, v)}
         for solid in solids:
             if solid[0] == "disc":
                 _, cx, cy, cz, rad, depth, sides = solid
@@ -3693,6 +3694,38 @@ def _made_parts(out, parts):
                     nr += [tuple(a / ln for a in nn)] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
+            if solid[0] == "body":      # a smooth body of revolution about the cell's middle: `rings` of (y, radius) from the ground up, closed at the top (y apex)
+                _, rings, apex, sides = solid
+                first = len(pos)
+                for k, (y, r) in enumerate(rings):
+                    (ya, ra), (yb, rb) = rings[max(k - 1, 0)], rings[min(k + 1, len(rings) - 1)]
+                    ny, nx = ra - rb, yb - ya      # across the profile's slope, outwards
+                    ln = math.hypot(nx, ny) or 1.0
+                    for i in range(sides + 1):
+                        c, s = math.cos(2 * math.pi * i / sides), math.sin(2 * math.pi * i / sides)
+                        laid[len(pos)] = (2.0 * i / sides, y * 1.6)
+                        pos.append((r * c, y, r * s))
+                        nr.append((nx / ln * c, ny / ln, nx / ln * s))
+                for k in range(len(rings) - 1):
+                    for i in range(sides):
+                        a = first + k * (sides + 1) + i
+                        b = a + sides + 1
+                        idx += [a, b, a + 1, a + 1, b, b + 1]
+                top = first + (len(rings) - 1) * (sides + 1)
+                for i in range(sides):
+                    laid[len(pos)] = (2.0 * (i + 0.5) / sides, apex * 1.6)
+                    pos.append((0.0, apex, 0.0))
+                    nr.append((0.0, 1.0, 0.0))
+                    idx += [top + i, len(pos) - 1, top + i + 1]
+                continue
+            if solid[0] == "mesh":      # a surface already worked out: positions, normals, picture places, triangles
+                _, vs, ns, uvs, tris = solid
+                base = len(pos)
+                laid.update((base + k, u) for k, u in enumerate(uvs))
+                pos += vs
+                nr += ns
+                idx += [base + i for i in tris]
+                continue
             lo, hi = solid
             for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
                 n = [0.0, 0.0, 0.0]
@@ -3707,12 +3740,13 @@ def _made_parts(out, parts):
                 base = len(pos)
                 pos += corners
                 nr += [tuple(n)] * 4
-                order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
+                # (a box's y faces come out wound the other way round; `tops_out` winds them outwards. The rooms' pieces stand as they are.)
+                order = (0, 1, 2, 0, 2, 3) if (sign > 0) != (tops_out and axis == 1) else (0, 2, 1, 0, 3, 2)
                 idx += [base + i for i in order]
         mid = g.material(key, picture[0] if picture else None, False, True, rgba)
         attributes = dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3"))
         if picture:      # laid flat on each face: the two axes the face does not look along
-            attributes["TEXCOORD_0"] = g.acc([tuple(q[i] for i in range(3) if i != max(range(3), key=lambda a: abs(m[a]))) for q, m in zip(pos, nr)], "VEC2")
+            attributes["TEXCOORD_0"] = g.acc([laid.get(k) or tuple(q[i] for i in range(3) if i != max(range(3), key=lambda a: abs(m[a]))) for k, (q, m) in enumerate(zip(pos, nr))], "VEC2")
         g.j["meshes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, primitives=[dict(
             attributes=attributes, indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
         g.j["nodes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, mesh=len(g.j["meshes"]) - 1))
@@ -4069,7 +4103,7 @@ ESCALATOR_RISE = 2.6      # an escalator reaches what it leads to: 0.9 of the wa
 ESCALATOR_TREADS = 13
 
 
-def _escalator(out, w, d, colour, up, treads=None, rise=None):
+def _escalator(out, w, d, colour, up, treads=None, rise=None, picture=None):
     """borrowed-furn-b (the Pokemon Centers' escalators): Let's Go's Center is one floor and no model draws a way between floors, so none is taken from a house or a gate (a flight of
     stairs is another kind of thing): a belt of 13 treads made on FireRed's cells (`w` wide, `d` long, a hand's width less across), rising (up) from the front (+z, y = 0) to the back
     to ESCALATOR_RISE, or (down) sinking from y = 0 to -ESCALATOR_RISE; a rail on each side stepped with the treads. Facing south."""
@@ -4088,8 +4122,11 @@ def _escalator(out, w, d, colour, up, treads=None, rise=None):
         rails = [("prism", x - 0.06, x + 0.06, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, front - 0.05, hz - 0.08), (x + 0.03, front + 0.56, hz - 0.02)) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, back - 0.05, -hz + 0.02), (x + 0.03, back + 0.56, -hz + 0.08)) for x in (-hx * 0.9, hx * 0.9)]
-        return _made_parts(out, [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
-                                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)])
+        parts = [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
+        if picture:      # BUG-1f1cbd9d: the room's own picture on the flight; the colour only shades it
+            parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (1.0, 0.7, 0.5))]
+        return _made_parts(out, parts)
     treads, rails = [], []
     for i in range(n):
         z1 = hz - i * dz
@@ -4170,12 +4207,20 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
 
-def stairs_up_piece(out, w, d, colour=None):
+def stairs_up_piece(out, w, d, colour=None, picture=None):
     """borrowed-furn-b (the Route gates' stairs, 1F): the gate's own model draws no flight that fits and a house's stairs are another kind of building's, so none is taken: a flight made
     over FireRed's cells (`w` wide, `d` long), a step to every 0.45 of its run, rising from the front (+z, where one steps on, y = 0) to the height it leads to (ESCALATOR_RISE), a
     banister each side stepped with the treads. Facing south. A flight rises no more than its run (BUG-d147ac5c: 2.6 in the one cell of the
     Celadon Hotel's flight stood as a ladder, taller than the wall)."""
-    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d))
+    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d), picture=picture)
+
+
+def flight_picture(how, entry, copies, dest):
+    """room-stairs-grey (BUG-1f1cbd9d): the picture a made flight of stairs wears, the room's own wall picture (the file `copies` puts there for `entry["wall"]`), or None."""
+    if how != "stairs_up" or not entry.get("wall"):
+        return None
+    worn = os.path.join(dest, os.path.basename(entry["wall"]["texture"]))
+    return next((src for src, dst, *_ in copies if dst == worn), None)
 
 
 APART_KINDS = ("plant",)      # things that stand one by one: never one piece over a group's box
@@ -4296,23 +4341,26 @@ HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's he
 LEAF_GREENS = ((52, 108, 40), (84, 148, 52), (118, 182, 66), (150, 206, 84))      # the leaf picture's greens, dark gaps to lit leaf
 
 
-def leaf_picture(folder, side=64):
+HEDGE_LEAF_GREENS = ((84, 140, 56), (120, 186, 76), (156, 216, 96), (188, 236, 120))      # FireRed's clipped hedge is a light green
+
+
+def leaf_picture(folder, side=64, greens=LEAF_GREENS, name="made_leaves.png"):
     """BUG-b8ba6bc4: a picture of small leaves that tiles, the same every run, written into `folder`: the made hedge and bush were flat dark blocks."""
     import random
     from PIL import Image
     rng = random.Random(5)
-    px = [[LEAF_GREENS[0]] * side for _ in range(side)]
+    px = [[greens[0]] * side for _ in range(side)]
     for shade, count in ((1, 90), (2, 70), (3, 30)):
         for _ in range(count):
             cx, cy, turn = rng.randrange(side), rng.randrange(side), rng.choice((-1, 1))
             for dy in range(-4, 5):
                 for dx in range(-4, 5):
                     if (dx + turn * dy) ** 2 / 32.0 + (dx - turn * dy) ** 2 / 10.0 <= 1.0:      # a pointed oval, on one slant or the other
-                        px[(cy + dy) % side][(cx + dx) % side] = LEAF_GREENS[shade]
+                        px[(cy + dy) % side][(cx + dx) % side] = greens[shade]
     im = Image.new("RGB", (side, side))
     im.putdata([c for row in px for c in row])
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "made_leaves.png")
+    path = os.path.join(folder, name)
     im.save(path)
     return path
 
@@ -4323,12 +4371,53 @@ def leaves(out, key, colour, boxes):
     return (key, tint, boxes, leaf_picture(os.path.dirname(os.path.abspath(out))))
 
 
-def hedge_piece(out, w, d, colour=None):
-    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge a single blocked cell takes where the map's own bush would have to shrink to a toy: one block the
-    cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
-    lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
-    top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
-    return _made_parts(out, [leaves(out, "hedge", colour, [(lo, hi), (top_lo, top_hi)])])
+def hedge_piece(out, w, d, colour=None, joined=""):
+    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge of one blocked cell: a rounded clipped roll, 0.45 high, in light leaves. A side named in
+    `joined` (n, e, s, w: a hedge cell lies beyond it) runs on at full height into the neighbour; an open side rounds down (BUG-b8ba6bc4, seen 12-22: blocks
+    with steps read as flat dark slabs)."""
+    high, skirt, turn, steps = 0.45, 0.2, 0.3, 10
+    open_ = [s for s in "nesw" if s not in joined]
+    edge = dict(n=lambda x, z: z + 0.5, s=lambda x, z: 0.5 - z, w=lambda x, z: x + 0.5, e=lambda x, z: 0.5 - x)
+
+    def height(x, z):
+        y = high
+        for side in open_:
+            t = max(0.0, min(edge[side](x, z), turn)) / turn
+            y = min(y, skirt + (high - skirt) * math.sqrt(1.0 - (1.0 - t) ** 2))
+        return y
+
+    at = [-0.5 + k / steps for k in range(steps + 1)]
+    pos, nr, uv, idx = [], [], [], []
+    for z in at:
+        for x in at:
+            gx, gz = (height(x + 0.01, z) - height(x - 0.01, z)) / 0.02, (height(x, z + 0.01) - height(x, z - 0.01)) / 0.02
+            ln = math.sqrt(gx * gx + 1.0 + gz * gz)
+            pos.append((x, height(x, z), z))
+            nr.append((-gx / ln, 1.0 / ln, -gz / ln))
+            uv.append((x, z))
+    row = steps + 1
+    for j in range(steps):
+        for i in range(steps):
+            a = j * row + i
+            idx += [a, a + row, a + 1, a + 1, a + row, a + row + 1]
+    for side in open_:
+        out_n = dict(n=(0.0, 0.0, -1.0), s=(0.0, 0.0, 1.0), w=(-1.0, 0.0, 0.0), e=(1.0, 0.0, 0.0))[side]
+        line = [dict(n=(t, -0.5), s=(t, 0.5), w=(-0.5, t), e=(0.5, t))[side] for t in at]
+        first = len(pos)
+        for x, z in line:
+            for y in (0.0, height(x, z)):
+                pos.append((x, y, z))
+                nr.append(out_n)
+                uv.append((x + z, y))
+        for k in range(steps):
+            a = first + 2 * k
+            quad = (a, a + 2, a + 3, a + 1)
+            if side in "ne":      # (wound to face outwards)
+                quad = quad[::-1]
+            idx += [quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]]
+    tint = tuple(min(1.0, c / g) for c, g in zip(colour, HEDGE_GREEN)) if colour else (1.0, 1.0, 1.0, 1.0)
+    picture = leaf_picture(os.path.dirname(os.path.abspath(out)), greens=HEDGE_LEAF_GREENS, name="made_hedge_leaves.png")
+    return _made_parts(out, [("hedge", tint, [("mesh", pos, nr, uv, idx)], picture)])
 
 
 def sea_rock_piece(out, w, d, colour=None):
@@ -4368,11 +4457,12 @@ def kerb_piece(out, w, d, colour=None):
 
 
 def post_piece(out, w, d, colour=None):
-    """outdoor-things: FireRed's short white round pillar (the road to the League): an eight-sided post of two crossed blocks, knee high, with a paler cap."""
-    def round_block(r, lo, hi):
-        return [((-r, lo, -r * 0.6), (r, hi, r * 0.6)), ((-r * 0.6, lo, -r), (r * 0.6, hi, r))]
-    return _made_parts(out, [("post", tone(colour, (0.74, 0.76, 0.80, 1.0)), round_block(0.34, 0.0, 0.45)),
-                             ("cap", tone(colour, (0.86, 0.88, 0.92, 1.0), 1.2), round_block(0.26, 0.45, 0.58))])
+    """outdoor-things: FireRed's short white round pillar (the road to the League): one smooth round post, knee high, with a paler rounded cap (two crossed
+    blocks read as grey faceted steps, seen 12-22)."""
+    shaft = ((0.0, 0.26), (0.02, 0.26), (0.43, 0.26), (0.45, 0.26))
+    cap = ((0.45, 0.30), (0.49, 0.30), (0.54, 0.27), (0.57, 0.18))
+    return _made_parts(out, [("post", tone(colour, (0.88, 0.89, 0.92, 1.0)), [("body", shaft, 0.45, 16)]),
+                             ("cap", tone(colour, (0.95, 0.96, 0.98, 1.0), 1.2), [("body", cap, 0.59, 16)])])
 
 
 def posts_piece(out, w, d, colour=None, down=False):
@@ -4479,12 +4569,27 @@ def letsgo_statue(out, models, unit=None):
     return True
 
 
+def hedge_sides(fm, cell):
+    """The sides (n, e, s, w) of a made hedge's cell with another cell of a flat hedge beyond them."""
+    import area_rules  # (lazily: area_rules imports this module the same way)
+    x, z = cell
+    got = ""
+    for side, (dx, dz) in (("n", (0, -1)), ("e", (1, 0)), ("s", (0, 1)), ("w", (-1, 0))):
+        a, b = x + dx, z + dz
+        if 0 <= b < len(fm["tiles"]) and 0 <= a < len(fm["tiles"][0]) and fm["tiles"][b][a] == "X" and area_rules.line_kind(fm, a, b) == "hedge" \
+                and not area_rules.round_bush(fm, a, b):
+            got += side
+    return got
+
+
 def made_fill(made, out, fm, cell, models=None):
     """One cell of a made fill (`made`, area_rules.MADE_LINES) written to `out`: a hedge in its green; a kerb or a statue in the colour of FireRed's metatile
     on `cell` (tile-colours.json). A statue is Let's Go's own where the models can be read."""
     if made == 'hedge':
         import area_rules  # (lazily: area_rules imports this module the same way)
-        return (bush_piece if area_rules.round_bush(fm, *cell) else hedge_piece)(out, 1.0, 1.0)
+        x, z = cell
+        bush = area_rules.round_bush(fm, x, z) or (not area_rules.line_kind(fm, x, z) and fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff in (fm.get('bush_metatiles') or ()))
+        return bush_piece(out, 1.0, 1.0) if bush else hedge_piece(out, 1.0, 1.0, joined=hedge_sides(fm, cell))
     if made == 'memorial':
         return memorial_piece(out, 1.0, 1.0, sand=memorial_sand(fm, cell))
     if made == 'statue' and letsgo_statue(out, models):
@@ -4500,10 +4605,10 @@ def made_fill(made, out, fm, cell, models=None):
 
 
 def bush_piece(out, w, d, colour=None):
-    """BUG-a03647f9: FireRed's round bush made by rule: a clipped dome, 0.64 high, in four eight-cornered layers (two crossed boxes each), in the hedge's green."""
-    layers = ((0.0, 0.14, 0.38), (0.14, 0.40, 0.47), (0.40, 0.54, 0.38), (0.54, 0.64, 0.24))
-    boxes = [box for y0, y1, r in layers for box in (((-r, y0, -r * 0.55), (r, y1, r * 0.55)), ((-r * 0.55, y0, -r), (r * 0.55, y1, r)), ((-r * 0.82, y0, -r * 0.82), (r * 0.82, y1 - 0.005, r * 0.82)))]
-    return _made_parts(out, [leaves(out, "bush", colour, boxes)])
+    """BUG-a03647f9: FireRed's round bush made by rule: one smooth rounded body 0.9 wide and 0.64 high, in the leaf picture (four layers of boxes read as a
+    stack of cubes, seen 12-22)."""
+    rings = ((0.0, 0.33), (0.07, 0.42), (0.18, 0.45), (0.31, 0.435), (0.43, 0.375), (0.53, 0.275), (0.59, 0.17))
+    return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.64, 16)])])
 
 
 def glb_box(path):
@@ -4641,7 +4746,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
     shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
-    scene_ground.sea_to_horizon(dst)      # BUG-eb16ea34: the sea reaches the horizon
+    sea = scene_ground.sea_to_horizon(dst)      # BUG-eb16ea34: the sea reaches the horizon
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
@@ -4671,22 +4776,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     floored = set()
     low = {}
     if ground and walk:
-        parts = scene_fit.ground_parts(dst)
         # The ground the file holds NOW: the parts the pieces were cut from are left out above, so a cell only such a part covered has none and is filled.
         slid = (round(at[0]), round(at[2]))
-
-        def laid():
-            # a cell has ground when the scene covers half of it, not when a plank's corner touches it (the sailor who walked on air beside the deck)
-            mine = {scene_ground.unturned(c, turn, slid): c for c in walk}
-            return {mine[c] for c in scene_fit.well_covered(dst, mine)}
-        held = laid()
-        runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
-        filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
-        # BUG-eb16ea34: where planks were laid past the model's deck, its edge moves out to them.
-        over = [c for c, _, _ in filled]
-        beside = {scene_ground.unturned((c[0] + dx, c[1] + dz), turn, slid): (c[0] + dx, c[1] + dz) for c in over for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
-        floored = {beside[c] for c in scene_fit.well_covered(dst, beside)} - set(over)
-        log(f"rooms: {room['map']}: {scene_ground.deck_edge(dst, over, walk, floored, turn, slid, floor_y)} side(s) of the filled planks got the deck's edge board")
+        filled, floored, laid = scene_ground.lay_deck(dst, walk, turn, slid, floor_y, sea, log=lambda t: log(f"rooms: {room['map']}: {t}"))
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
         # The census is read back from the written glb: its ground now, not the fill's own list.
@@ -6383,7 +6475,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             if how == "stool":
                 tint = seat_colour(kind, tint)
-            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
+            worn = flight_picture(how, entry, copies, dest)
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else

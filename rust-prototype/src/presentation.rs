@@ -3970,6 +3970,12 @@ impl Quads {
         self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
         self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
         self.floor(r, h, per);
+        // hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall wears one texel of its picture, one plain colour: laid over it, a panel's pale stripe was thin
+        // orange lines along the top.
+        if h >= firered_native_prototype::rooms::WALL_HIGH - 0.01 {
+            let lid = self.uv.len() - 4;
+            self.uv[lid..].fill([0., 0.]);
+        }
     }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
@@ -7534,6 +7540,20 @@ mod tests {
     fn plain_water_is_logged_by_path_and_only_when_laid() {
         assert_eq!(plain_water_line("cerulean_gym", 2, "spawn_ponds").as_deref(), Some("plain water quads: cerulean_gym: 2 cells via spawn_ponds"));
         assert_eq!(plain_water_line("cerulean_gym", 0, "bare water fill"), None);
+    }
+
+    /// hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall carries nothing of the wall's picture (its pale stripe lay on the lid as thin orange lines): one
+    /// texel, one plain colour. A low block's top keeps its picture.
+    #[test]
+    fn a_full_walls_lid_is_one_plain_colour() {
+        let rect = firered_native_prototype::rooms::Rect { lo: [2., 0.], hi: [2.2, 5.] };
+        for (h, plain) in [(firered_native_prototype::rooms::WALL_HIGH, true), (0.6, false)] {
+            let mut q = super::Quads { rows: 2.485, ..Default::default() };
+            q.block(rect, h, 1.235);
+            let top: Vec<[f32; 2]> = q.pos.iter().zip(&q.nrm).zip(&q.uv).filter(|((_, n), _)| n[1] > 0.5).map(|(_, uv)| *uv).collect();
+            assert_eq!(top.len(), 4);
+            assert_eq!(top.iter().all(|uv| *uv == top[0]), plain, "{h}: {top:?}");
+        }
     }
 
     /// The gatehouse counters: a counter the game leaves out (RC-19) is drawn over its cells with its own straight bar

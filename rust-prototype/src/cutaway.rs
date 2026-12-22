@@ -6,7 +6,8 @@
 //!   strip round that line (`radius`), and above the ground line 1.2 under his head (`above`);
 //! - a building's piece (the importer's `building` extra) uses a strip 0.45 of the scenery's and never thins past 60 percent: it is seen
 //!   through, never opened, and a house beside him (off the line) is not touched at all;
-//! - the camera-lens clearing of a bush or a crown (level with the eye) does not apply to a building: a house is never cleared whole.
+//! - the camera-lens clearing of a bush or a crown (level with the eye) does not apply to a building: a house is never cleared whole, but for the eave
+//!   under a raised camera (BUG-d9bee3db), which is cleared at the lens.
 //! Indoors the fade is off (letsgo_material::fade: strength 0), so a house RED is inside is never opened by it.
 //! - BUG-3d7a0fff: a person or Pokemon, the sky, and water and its waves are never faded (`fades`).
 
@@ -22,6 +23,9 @@ pub const BUILDING_MOST: f32 = 0.6;
 /// the line to him on the ground, at any height, up to 0.9 of the way (BUG-45096817: at Viridian Forest's gate the house near the eye was
 /// cleared and its dark doorway panel, 3.6 from the eye, stood loose before him as one black slab).
 pub const LENS_HALF_WIDTH: f32 = 2.0;
+
+/// How far aside of the line to him an eave under a raised camera is cleared (the shader's 2.5).
+pub const EAVE_ASIDE: f32 = 2.5;
 
 /// The kinds of piece the fade never takes (the importer's material kinds, gf2glb.KIND_*; the shader's KIND_WATER, KIND_WAVE, KIND_SKY and
 /// KIND_CHAR, KIND_FIRE): water (5) and its waves (6), the sky (7), a person or Pokemon (8) and a fire Pokemon's flame (9: part of the Pokemon, it follows 8). BUG-3d7a0fff: RED surfs on the water and is drawn on
@@ -39,6 +43,13 @@ pub fn fades(kind: u32) -> bool {
 /// kinds `ground` and `paving`, the shader's `F_FLAT`).
 pub fn fades_piece(kind: u32, flat: bool) -> bool {
     fades(kind) && !flat
+}
+
+/// A made roof one walks under (vermilion-awning-hides-red, BUG-1dde2cdc: FireRed's covered way to the S.S. ANNE; the importer names its materials `roof` or
+/// `roof_*`). It is a plain glTF material, which the fade never reached: the striped awning stood whole between the camera and RED. It takes the made rock's
+/// field material (letsgo_material::fade_made_rock) and thins as any other thing on the line to his head.
+pub fn made_roof(material: &str) -> bool {
+    material == "roof" || material.starts_with("roof_") || material.starts_with("hall_")      // hall_*: the made harbour hall (BUG-28d7231e)
 }
 
 /// Whether a flat ground or paving piece at height `piece_y` is spared by the fade: only while it lies at or under RED's head. A road or a lawn he walks on is
@@ -115,6 +126,17 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
         let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
         amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
     }
+    // BUG-d9bee3db: a roof's eave under a raised camera (above his head, a metre or more below the eye, on his side of him): cleared at the lens, within
+    // EAVE_ASIDE of the line. At the camera's usual height there is no such piece.
+    if building && p[1] > head[1] + 1.2 && p[1] < eye[1] - 1.0 {
+        let flat = (line[0] * line[0] + line[2] * line[2]).max(1e-4);
+        let along = (rel[0] * line[0] + rel[2] * line[2]) / flat;
+        let aside = (rel[0] * line[2] - rel[2] * line[0]).abs() / flat.sqrt();
+        if along > 0. && along < 1.05 && aside <= EAVE_ASIDE {
+            let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+            amount = amount.max(strength * (1. - smoothstep(3.0, 3.8, from_eye)));
+        }
+    }
     if building && lens_building {
         let flat = line[0] * line[0] + line[2] * line[2];
         let along = (rel[0] * line[0] + rel[2] * line[2]) / flat.max(1e-4);
@@ -128,6 +150,19 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_roof_one_walks_under_is_one_the_fade_reaches() {
+        for roof in ["roof", "roof_white", "roof_blue", "roof_front_white", "hall_wall", "hall_steel"] {
+            assert!(made_roof(roof), "{roof}");
+        }
+        for other in ["post", "white", "blue", "counter", "house_roof", ""] {
+            assert!(!made_roof(other), "{other:?}");
+        }
+        // Vermilion (23, 33): the awning two rows south of RED, on the line from the camera to his head, gives way.
+        let (eye, head) = ([23.0, 4.06, 36.6], [23.0, 1.4, 33.0]);
+        assert!(amount(eye, head, [23.0, 2.4, 34.5], 1., false, false) > 0.3);
+    }
+
     #[test]
     fn on_a_ladders_cell_what_stands_between_him_and_the_camera_gives_way() {
         // RED on (5, 5), head 1.15 over the floor; the camera north of him looking south; the ladder's rails on the north half of his cell.
@@ -252,6 +287,22 @@ mod tests {
         assert!(amount_with(eye, head, [29., 1., 63.], 0., true, false, true) < 0.01, "indoors the fade is off");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("aside <= 2.0") && shader.contains("along < 0.9"), "the shader takes the same strip");
+    }
+
+    /// BUG-d9bee3db: Saffron (43, 40), the camera raised over the roof behind him (eye 5.3): saffron_32's eave (y 3.2 to 3.5, z 40.0 to 41.9) lay across the
+    /// picture as a yellow beam, only a soft circle of it thinned.
+    #[test]
+    fn a_roofs_eave_under_a_raised_camera_is_cleared_at_the_lens() {
+        let (eye, head) = ([43.0, 5.3, 42.0], [43.0, 1.15, 40.0]);
+        let at = |x: f32, y: f32, z: f32| amount(eye, head, [x, y, z], 1., true, false);
+        for p in [(43.0, 3.4, 41.0), (44.5, 3.4, 41.2), (41.5, 3.5, 41.0), (43.0, 3.2, 40.8), (43.0, 3.2, 40.1)] {
+            assert!(at(p.0, p.1, p.2) > 0.9, "the eave at {p:?} is cleared: {}", at(p.0, p.1, p.2));
+        }
+        assert!(at(47.0, 3.4, 41.0) < 0.01, "a roof four cells aside stays");
+        assert!(at(43.0, 3.4, 38.0) <= BUILDING_MOST, "behind him the house is not opened");
+        assert!(at(43.0, 0.5, 41.0) < 0.05, "the wall's foot stays");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("under < eye.y - 1.0"), "the shader holds the same rule");
     }
 
     #[test]

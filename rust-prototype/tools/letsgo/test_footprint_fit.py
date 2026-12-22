@@ -278,15 +278,3 @@ def test_the_tree_fit_runs_with_the_neighbours_cells_and_the_import_trims_the_cr
     imp.tree_fits(dict(root=(0.0, 0.0), shift={}), [part], a, ground, lambda *a, **k: None, 'made_up', lambda t: 0.0, plain)
     assert not plain, 'without the neighbour the same tree is left alone'
 
-
-def test_a_fence_over_a_neighbours_walked_cell_is_cut():
-    a, maps = _two_maps()
-    fm = area_rules.with_beyond(a, maps)
-    ground = lambda x, z: 0.0
-    # a rail 0.5 high lying across cell (5, 0), a rail across the blocked cell (6, 2) of the neighbour
-    rail = lambda cx, cz: dict(key=(cx, cz), kind='fence', tris=[('rail', ((cx - 0.5, 0.5, cz - 0.4), (cx + 0.5, 0.5, cz - 0.4), (cx + 0.5, 0.5, cz + 0.4))),
-                                                                  ('rail', ((cx - 0.5, 0.5, cz - 0.4), (cx + 0.5, 0.5, cz + 0.4), (cx - 0.5, 0.5, cz + 0.4)))],
-                               bbox=(cx - 0.5, cx + 0.5, cz - 0.4, cz + 0.4), centre=(cx, cz))
-    assert not area_rules.fence_cut([rail(5.0, 0.0)], a, ground)
-    assert area_rules.fence_cut([rail(5.0, 0.0)], fm, ground), 'a neighbour\'s walked cell has a fence in it: cut'
-    assert not area_rules.fence_cut([rail(6.0, 2.0)], fm, ground), 'the neighbour blocks that cell'

@@ -25,6 +25,26 @@ def _normal_y(tri):
     return abs(ny) / length if length else 1.0
 
 
+def covered_cells(tris, tiles):
+    """stones-before-door (BUG-39d0632d): the blocked cells under a gate's own posts and walls: those whose middle lies within the placed gate's triangles (seen from
+    above). `tiles`: FireRed's rows of the map. The gate covers them: no filler, no stone and no made rock mass stands there."""
+    xs = [v[0] for t in tris for v in t]
+    zs = [v[2] for t in tris for v in t]
+    if not xs:
+        return set()
+    return {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'X' and min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)}
+
+
+def cover_gate_cells(heights, cells):
+    """The gate covers `cells`: full cover, no fill on them, listed as `gate_cells` (write_walls leaves them out of <map>_walls.json)."""
+    if not cells:
+        return
+    for x, z in cells:
+        heights['cover'][z][x] = 1.0
+    heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in cells]
+    heights['gate_cells'] = [list(c) for c in sorted(cells)]
+
+
 def placed(tris, src, dst, k, dy, kx=1.0, kz=1.0):
     """The triangles of a gate's parts where the gate is placed, height and all: `dy` is the placement's lift. (BUG-566bf2ad: without it a gate high on its hill had
     its triangles at the model's own height, so its black mouth was stood under the floor and the sky showed through the doorway.)"""

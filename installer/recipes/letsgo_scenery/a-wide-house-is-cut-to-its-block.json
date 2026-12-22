@@ -1,0 +1,16 @@
+{
+ "id": "a-wide-house-is-cut-to-its-block",
+ "areas": [
+  "cerulean",
+  "cinnabar_island",
+  "route10",
+  "route15",
+  "route16",
+  "route2",
+  "route8",
+  "saffron"
+ ],
+ "changes": "A house or gate building too wide or deep for its square of ground hung over the path beside it. It is cut to fit now, with all four walls",
+ "gains": "paths clear of walls",
+ "at": "1.4.0"
+}
