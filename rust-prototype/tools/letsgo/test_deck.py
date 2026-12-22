@@ -3,7 +3,10 @@ water round them, and touching deck cells are one deck. Made-up map: a jetty 3 w
 and a sand bar."""
 import os
 
+import json
+
 import deck
+import world_fit
 
 PLANK, RIM, SIDE, SAND, LAWN, UNKNOWN = 0x1C5, 0x303, 0x1CD, 0x115, 0x008, 0x3FE
 
@@ -175,3 +178,31 @@ def test_no_fill_thing_stands_on_a_deck_but_a_fence():
     m = dict(tiles=['W.W', 'W.W'], behaviors=[0] * 6, cells=[LAWN, PLANK, LAWN] * 2, tilesets=['primary/general'])
     fills = [dict(cell=[1, 0], kind='tree'), dict(cell=[1, 1], kind='fence'), dict(cell=[0, 0], kind='rock')]
     assert deck.fills_off(fills, m) == {(1, 0)}
+
+
+LAND_NECK = 0x8
+
+
+def test_a_walked_neck_of_land_has_a_ground_of_its_own_where_the_sea_was(tmp_path):
+    """The crossings listed as land take no planks: the wet rules give every such cell its own ground at the walked height, no hole."""
+    import tempfile
+    import wet_rules
+    from test_wet_rules import fm_of, water_scene
+    folder = tempfile.mkdtemp()
+    grid = [[0.0] * 3 for _ in range(3)]
+    import stand_in
+    from PIL import Image
+    pic = os.path.join(folder, 'grass.png')
+    Image.new('RGB', (8, 8), (40, 160, 60)).save(pic)
+    north = [[(x - 0.5, 0.0, -0.5), (x + 0.5, 0.0, -0.5), (x + 0.5, 0.0, 0.5), (x - 0.5, 0.0, 0.5)] for x in range(3)]
+    ground = stand_in.write_faces(os.path.join(folder, 'ground.glb'), dict(floor_grass01_com=north), dict(floor_grass01_com=pic), dict(floor_grass01_com=1.0))
+    water = water_scene(folder, [0, 2], -0.5)
+    m = dict(fm_of(['...', 'W.W', '...']), tilesets=['primary/general'], cells=[1] * 4 + [LAND_NECK] + [1] * 4, behaviors=[0] * 9)
+    json.dump(dict(res=1, width=3, height=3, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+    json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(q)) for q in (ground, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+    wet_rules.apply(folder, 't', m, log=lambda s: None)
+    heights = json.load(open(os.path.join(folder, 't_height.json')))
+    files = [os.path.join(folder, os.path.basename(e['path'])) for e in json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes']]
+    up = [t for f in files for _, mat, t in world_fit.glb_triangles(f, materials=True) if 'water' not in mat and 'sea' not in mat]
+    at_neck = [t for t in up if min(v[0] for v in t) <= 1 <= max(v[0] for v in t) and min(v[2] for v in t) <= 1 <= max(v[2] for v in t) and all(abs(v[1] - heights['grid'][1][1]) < 0.2 for v in t)]
+    assert at_neck, 'the neck cell (1, 1) has a ground at its walked height'

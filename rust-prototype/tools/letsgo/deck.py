@@ -2,6 +2,7 @@
 import os
 import math
 
+import scenery_kinds
 import tile_clip
 
 import wet_rules
@@ -155,7 +156,7 @@ def deck_piece(material):
     return any(word in (material or '').split('|')[0] for word in DECK_PIECES)
 
 
-def lay(files, fm, height, sea_y, pictures, rates, dst, log=print):
+def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
     """Rules c and d, run once a map: each deck takes one source. A deck Let's Go's pieces fit is left alone; every other is made: the pieces on its cells,
     the cells beside it and the water (outside a fitting deck) are cut off `files`, and its top, kerbs and sides are written to `dst`. Returns
     {made, model: the number of decks of each source}."""
@@ -169,6 +170,7 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print):
     for run in wanted:
         near = [t for t in tris if any(abs(v[0] - x) <= 1.5 and abs(v[2] - z) <= 1.5 for v in t for x, z in run)]
         (fits if source(run, near, height) == 'model' else made_runs).append(run)
+    keep = faces
     faces = dict(floor_deck=[], deck_side=[], deck_kerb=[])
     if made_runs:
         kept = set().union(*fits) if fits else set()
@@ -180,7 +182,10 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print):
             faces['floor_deck'] += got['top']
             faces['deck_side'] += got['side']
             faces['deck_kerb'] += got['kerb']
-        stand_in.write_faces(dst, faces, pictures, rates)
+        if keep is None:
+            stand_in.write_faces(dst, faces, pictures, rates)
+        else:
+            keep.update(faces)
         log('%s: decks: %d made, %d as Let\'s Go has them' % (fm.get('id'), len(made_runs), len(fits)))
     return dict(made=len(made_runs), model=len(fits))
 
@@ -213,23 +218,61 @@ def pictures(files, work):
     return png, {k: 0.25 for k in png}
 
 
+def bare_necks(fm, files, height):
+    """The walked land crossings (the cells sea_cells leaves out because FireRed draws land there) no written file has a ground under at the walked height."""
+    import world_fit
+    land = set().union(*(LAND_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    got, w = fm.get('cells') or [], len(fm['tiles'][0])
+    necks = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if got and got[z * w + x] & 0x3FF in land]
+    if not necks:
+        return [], None, None
+    ground = [(f, mat, t) for f in files for _, mat, t in world_fit.glb_triangles(f, materials=True)
+              if mat and (mat.startswith('sevii_floor') or scenery_kinds.is_ground(mat.split('|')[0]))]      # (a made island's own floor)
+
+    def covered(x, z):
+        return any(min(v[0] for v in t) - 0.01 <= x <= max(v[0] for v in t) + 0.01 and min(v[2] for v in t) - 0.01 <= z <= max(v[2] for v in t) + 0.01
+                   and all(abs(v[1] - height(x, z)) < 0.2 for v in t) for _, _, t in ground)
+    bare = [c for c in necks if not covered(*c)]
+    if not bare or not ground:
+        return bare, None, None
+    f, mat, _ = min(ground, key=lambda g: math.hypot(g[2][0][0] - bare[0][0], g[2][0][2] - bare[0][1]))
+    return bare, f, mat
+
+
 def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
-    """Rules c and d on one map's written files: the scene entry of its deck file, or None when the map has no deck to make. `files` are cut in place."""
+    """Rules c and d on one map's written files, and the ground of its bare land crossings: the scene entry of its deck file, or None when the map has
+    neither. `files` are cut in place."""
     import hashlib
     import tempfile
-    if not cells(fm):
+
+    import stand_in
+    at = lambda x, z: grid[min(max(int((z + 0.5) * res), 0), len(grid) - 1)][min(max(int((x + 0.5) * res), 0), len(grid[0]) - 1)]
+    bare, donor, material = bare_necks(fm, files, at)
+    if not cells(fm) and not material:
         return None
+    dst = os.path.join(out, DECK_FILE % mid)
     with tempfile.TemporaryDirectory() as work:
-        png, rates = pictures(files, work)
-        if png is None:
-            log('%s: decks: the map\'s models wear no deck picture: none made' % mid)
+        faces, png, rates, made_decks = {}, {}, {}, 0
+        if cells(fm):
+            deck_png, deck_rates = pictures(files, work)
+            if deck_png is None:
+                log('%s: decks: the map\'s models wear no deck picture: none made' % mid)
+            else:
+                got = lay(files, dict(fm, id=mid), at, sea_y, deck_png, deck_rates, dst, log=log, faces=faces)
+                made_decks = got['made']
+                if made_decks:
+                    png.update(deck_png)
+                    rates.update(deck_rates)
+        if material:
+            picture = stand_in.material_picture(donor, material.split('|')[0], os.path.join(work, 'neck.png'))
+            if picture:
+                faces['floor_neck'] = [[(x + dx, at(x, z), z + dz) for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))] for x, z in bare]
+                png['floor_neck'], rates['floor_neck'] = picture, 0.25
+                log('%s: decks: %d walked land crossing(s) had no ground of their own: laid in %s' % (mid, len(bare), material))
+        if not any(faces.get(k) for k in png):
             return None
-        at = lambda x, z: grid[min(max(int((z + 0.5) * res), 0), len(grid) - 1)][min(max(int((x + 0.5) * res), 0), len(grid[0]) - 1)]
-        dst = os.path.join(out, DECK_FILE % mid)
-        got = lay(files, dict(fm, id=mid), at, sea_y, png, rates, dst, log=log)
-    if not got['made']:
-        return None
-    return dict(path='letsgo/%s' % (DECK_FILE % mid), source="the decks FireRed has where Let's Go's own pieces do not fit them: top, kerbs and sides in the pier's own pictures",
+        stand_in.write_faces(dst, {k: v for k, v in faces.items() if k in png}, png, rates)
+    return dict(path='letsgo/%s' % (DECK_FILE % mid), source="the decks FireRed has where Let's Go's own pieces do not fit them, and the ground of a walked land crossing that had none",
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
