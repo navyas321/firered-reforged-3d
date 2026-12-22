@@ -1626,7 +1626,7 @@ fn the_lost_cave_leads_through_its_rooms_to_selphy_who_is_taken_home() {
 /// to the Sapphire Room; the SAPPHIRE at (7,7) taken, the thief drops in, takes it and goes (the password's hint: FLAG_LEARNED_YES_NAH_CHANSEY).
 #[test]
 fn the_dotted_hole_leads_down_the_brailles_exits_to_the_sapphire_and_the_thief() {
-    let (mut app, dir) = story("dotted_hole_1f", spawn_of("dotted_hole_1f"), &BADGES[..7]);
+    let (mut app, dir) = story("dotted_hole_1f", spawn_of("dotted_hole_1f"), &[&BADGES[..7][..], &["FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE"][..]].concat());
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
