@@ -30,7 +30,7 @@ def test_lets_go_s_own_post_fills_its_two_by_two_and_stands_from_the_bed():
     romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
     if not os.path.isdir(romfs):
         pytest.skip("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-    fm = world()["vermilion"]
+    fm = field.world()["vermilion"]      # the map as the importer reads it
     with tempfile.TemporaryDirectory() as work:
         out = os.path.join(work, "out")
         os.makedirs(out)

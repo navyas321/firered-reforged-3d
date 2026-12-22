@@ -6,7 +6,7 @@ import pytest
 
 import harbour_rules
 import import_letsgo_field as field
-import import_letsgo_rooms as rooms
+import terrain
 
 
 def world():
@@ -24,12 +24,16 @@ def test_every_awning_firered_draws_is_found():
 
 
 def test_one_walks_under_an_awning_between_its_posts(tmp_path):
-    fm = {"tiles": ["....."] * 4, "tilesets": ["primary/general", "secondary/vermilion_city"], "cells": [0] * 20}
-    fm["cells"][6:9] = harbour_rules.AWNING
-    scenes = field.awning_scenes(str(tmp_path), "m", fm, lambda x, z: 0.5)
-    assert [s["path"] for s in scenes] == ["letsgo/m_awning_0.glb"]
-    size, ys = field.awning_piece(str(tmp_path / "a.glb"))
-    assert ys == (0.0, 2.2) or list(ys) == [0.0, 2.2]
-    assert size[0] <= 3.01
-    lo, _ = rooms.glb_box(str(tmp_path / "a.glb"))
-    assert lo[1] == 0.0
+    """As the importer calls it: the map as the importer reads it, its own ground, one scene an awning at its cell."""
+    fm = field.world()["vermilion"]
+    res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+    scenes = field.awning_scenes(str(tmp_path), "vermilion", fm, lambda x, z: terrain.sample(res, grid, x, z))
+    assert [s["path"] for s in scenes] == ["letsgo/vermilion_awning_0.glb", "letsgo/vermilion_awning_1.glb"]
+    for n, (x, z) in enumerate(harbour_rules.awnings(fm)):
+        pts = [v for _, t, _ in harbour_rules.triangles_uv(str(tmp_path / ("vermilion_awning_%d.glb" % n))) for v in t]
+        xs, ys, zs = ([v[i] for v in pts] for i in (0, 1, 2))
+        ground = terrain.sample(res, grid, x + 1, z + 1)
+        assert x - 0.52 <= min(xs) and max(xs) <= x + 2.52, (min(xs), max(xs))
+        assert abs(min(ys) - ground) < 0.01 and max(ys) - ground > 2.0, (min(ys), max(ys), ground)
+        low = [v for v in pts if ground + 0.05 < v[1] < ground + 1.7]
+        assert not low, "nothing but the posts stands between the foot and a walker's head: %s" % low[:3]
