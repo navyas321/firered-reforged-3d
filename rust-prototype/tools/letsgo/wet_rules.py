@@ -2336,7 +2336,7 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
     line (the strip is on the water side of it, `depth` out from it).
     `donor` (lawn-water-notches): a foam row (foam_triangles') to take the picture, depth and heights from where a pond edge has no foam of its own near it: a made
-    Sevii island has none of Let's Go's, so its water edges take Kanto's (`sevii_foam_donor`)."""
+    Sevii map's water edges take Kanto's (`sevii_foam_donor`). A pond's edge is served by the foam `after` W5 only (sevii-foam-nine)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
@@ -2351,10 +2351,12 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
                 mx, mz = x + dx * 0.5, z + dz * 0.5
                 if (x, z) in ponds:
                     # BANK-RING K4: a pond's edge Let's Go's foam does not serve gets a strip on its line whether or not W5 took foam there; a served edge keeps the model's foam
-                    pool = [t for t in before if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
+                    # whether the edge is served is judged by the foam W5 left (a piece taken off as open water serves nothing); whether the pond had foam at all, and
+                    # the picture to lay, by the foam there was (with a donor, a made Sevii map: by what is left, else the donor's)
+                    pool = [t for t in (after if donor is not None else before) if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
                     if not pool and donor is not None:
                         pool = [donor]
-                    if not pool or edge_served((x, z), (dx, dz), before):
+                    if not pool or edge_served((x, z), (dx, dz), after):
                         continue
                     near = min(pool, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
                     depth = min(max(near[4], 0.15), 0.5)
@@ -3121,9 +3123,16 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
     foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
-    # lawn-water-notches: a made Sevii island has no foam of Let's Go's: its water edges take Kanto's (the donor), as a Kanto pond's edge does.
-    donor = sevii_foam_donor(out) if entry.get('sevii') and not foam_before else None
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), island_ponds(fm['tiles']) if donor else pond_cells, donor)
+    # lawn-water-notches, sevii-foam-nine: a made Sevii map's water edges take Kanto's foam (the donor), as a Kanto pond's edge does, wherever Let's Go's own foam
+    # does not stand once W5 has taken off what floats in open water: an edge is judged by the foam that is left.
+    donor = sevii_foam_donor(out) if entry.get('sevii') else None
+    strip_ponds = island_ponds(fm['tiles']) if donor else pond_cells
+    # an edge the foam left does not serve gets a strip on its line: what is left of the model's beside it goes too, so the two never lie over each other
+    if strip_ponds and foam_before:
+        more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files))
+        if more - bare:
+            foam = [n + take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare | more, level)[0] for n, f in zip(foam, files)]
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:
