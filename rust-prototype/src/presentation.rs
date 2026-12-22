@@ -3959,6 +3959,18 @@ impl Quads {
         self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
         self.floor(r, h, per);
     }
+    /// The part of a wall block from `y0` up to `y1`: its four sides and its top, the picture running on from the block under it.
+    fn upper(&mut self, r: firered_native_prototype::rooms::Rect, y0: f32, y1: f32, per: f32) {
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, y0, a.y), Vec3::new(b.x, y0, b.y), Vec3::new(b.x, y1, b.y), Vec3::new(a.x, y1, a.y)];
+        let up = if self.rows > 0. { self.rows } else { per };
+        let uv = |along0: f32, along1: f32| [[along0 / per, -y0 / up], [along1 / per, -y0 / up], [along1 / per, -y1 / up], [along0 / per, -y1 / up]];
+        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
+        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
+        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
+        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
+        self.floor(r, y1, per);
+    }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
     /// proud of the wall so it is drawn over the paint. The picture runs along the side, once per `per` cells.
@@ -4317,6 +4329,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             own.block(cap.rect, cap.height, look.wall.1);
         }
         if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
+            c.entity(e).insert(CutWall { rect: in_world(run) });
+        }
+    }
+    // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
+    for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
+        let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
+        upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
+        if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
             c.entity(e).insert(CutWall { rect: in_world(run) });
         }
     }
@@ -8754,6 +8774,7 @@ mod tests {
         rooms::cut_runs(&drawn)
             .into_iter()
             .map(|(r, _)| (r, rooms::WALL_HIGH))
+            .chain(rooms::near_wall_runs(m, plan, &drawn).into_iter().map(|r| (r, rooms::WALL_HIGH)))
             .chain(exit_panes(plan).into_iter().filter(|(o, _, _)| rooms::in_full_height_wall(plan, *o)).map(|(_, at, size)| (footprint(at, size), at.y + size.y / 2.)))
             .collect()
     }

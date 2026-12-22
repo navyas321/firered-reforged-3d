@@ -717,6 +717,23 @@ pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
     }
 }
 
+/// near-wall-seen-from-inside (S.S. Anne's cabins, batch 3-5): the near wall is cut low for the camera south of it. From a camera turned south (a
+/// cabin's door is in its back wall) it is the wall behind the room, and whoever stood there stood against the black. These are the runs of the near
+/// wall's own cells (floor north of them in their column, none south): the game stands them on up to full height, cut away as any full-height wall
+/// while they stand between the camera and RED. Not under an open roof.
+pub fn near_wall_runs(map: &Map, plan: &Plan, drawn: &[WallBox]) -> Vec<Rect> {
+    if room(map).is_some_and(|r| r.roof) {
+        return Vec::new();
+    }
+    let outer = |b: &&WallBox| {
+        let [x, z] = b.rect.centre();
+        let c = Cell(x.round() as i32, z.round() as i32);
+        let column = || plan.floor.iter().filter(move |f| f.0 == c.0);
+        b.height == WALL_LOW && column().any(|f| f.1 < c.1) && !column().any(|f| f.1 >= c.1)
+    };
+    wall_runs(&drawn.iter().filter(outer).cloned().collect::<Vec<_>>()).into_iter().map(|b| b.rect).collect()
+}
+
 /// The full-height walls the camera cuts away (D-861), a whole run at a time: each run of `drawn`'s full-height boxes (`wall_runs`) with the
 /// boxes that make it, every full-height box in exactly one run. The game draws each run as one piece over those very boxes and hides it
 /// while it stands between the eye and RED (presentation.rs `CutWall`, `cut_walls`). Cut a cell at a time, a camera turned to a side wall
@@ -2498,6 +2515,19 @@ mod tests {
     // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310), less Cinnabar's Gym, now a room (rooms-cinnabar-gym-gate-rule): its 313 fixture cells (piece rule 36, structure 277) = 2,997.
     // BUG-a75f8d23: less Five Island's Rocket Warehouse, now a room (its orange tables' front row is the table's, no railing): its 479 fixture cells (piece rule 131, structure 348) = 2,518.
     // D-1122: less LORELEI's house on Four Island, now a room (her dolls rest on her furniture, Npc::is_doll): its 43 fixture cells (piece rule 22, structure 21) = 2,475.
+
+    #[test]
+    fn the_wall_behind_a_cabin_seen_from_its_door_stands_full_height() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SSAnne_1F_Room2").expect("the cabin");
+        let p = plan(m);
+        let runs = near_wall_runs(m, &p, &drawn_walls(m, &p));
+        let south = p.floor.iter().map(|c| c.1).max().unwrap() + 1;
+        for x in p.floor.iter().filter(|c| c.1 == south - 1).map(|c| c.0 as f32) {
+            assert!(runs.iter().any(|r| r.lo[0] <= x && r.hi[0] >= x && (r.centre()[1] - south as f32).abs() <= 0.5), "no wall behind column {x}");
+        }
+        assert!(runs.iter().all(|r| r.centre()[1] > south as f32 - 0.51), "only the near wall: {runs:?}");
+    }
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
