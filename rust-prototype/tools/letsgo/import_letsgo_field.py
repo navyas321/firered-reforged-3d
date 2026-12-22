@@ -6693,6 +6693,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if mid in SHIPS:
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
+    entries_out.extend(harbour_post_scenes(out, mid, fm, models))
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     if stand:
         # SV-8: past an edge that meets no map lies the sea, to the horizon (as ssanne_exterior's)
@@ -7148,14 +7149,57 @@ def _sea_level(path, mid):
         return None
     return max(flat) * SCALE
 
-def wrap_glb(src, dst, translation, yaw):
+def harbour_post_parts(wparts):
+    """harbour-posts: the parts of ONE of Let's Go's two harbour posts in the dock town's model (town006_00): its lamp's windows (window01_com_lighthouse) and
+    the stone round them (obj02_area09) within its 2x2 cells. Both posts are alike; the western one is taken. [] when the model has none."""
+    names = lambda p: {m.split('|')[0] for m in p['mats']}
+    mid = lambda p, i: (min(v[i] for v in p['verts']) + max(v[i] for v in p['verts'])) / 2
+    lamps = [p for p in wparts if 'window01_com_lighthouse' in names(p)]
+    if not lamps:
+        return []
+    west = min(mid(p, 0) for p in lamps)
+    mine = [p for p in lamps if mid(p, 0) < west + 2.0]
+    cx, cz = (sum(mid(p, i) for p in mine) / len(mine) for i in (0, 2))
+    return [p for p in wparts if names(p) <= {'window01_com_lighthouse', 'obj02_area09'}
+            and all(abs(v[0] - cx) <= 1.3 and abs(v[2] - cz) <= 1.3 for v in p['verts'])]
+
+
+def harbour_post_scenes(out, mid, fm, models):
+    """harbour-posts (BUG-cc58659f): Let's Go's own post on each base FireRed draws (harbour_rules.harbour_posts), at its own heights: it stands on the bed.
+    Let's Go's own stand three rows south and wider apart, over FireRed's open water, so the town's map never drew them."""
+    bases = harbour_rules.harbour_posts(fm)
+    if not bases:
+        return []
+    row = next((r for rows_ in plan().values() for r in rows_ if r['model'] == 'town006_00'), None)
+    if row is None:
+        return []
+    rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+    parts = harbour_post_parts(rec['wparts'])
+    if not parts:
+        return []
+    xs, zs = ([v[i] for p in parts for v in p['verts']] for i in (0, 2))
+    skip = {(q['group'], q['first']) for q in rec['wparts']} - {(p['group'], p['first']) for p in parts}
+    froot = (rec['root'][0] - (min(xs) + max(xs)) / 2, rec['root'][1] - (min(zs) + max(zs)) / 2, SCALE)
+    raw = os.path.join(out, '%s_post_raw.glb' % mid)
+    gf2glb.convert(rec['tmp'], rec['texdir'], raw, root=froot, skip_parts=skip)
+    scenes = []
+    for n, (x, z) in enumerate(bases):
+        dst = os.path.join(out, '%s_post_%d.glb' % (mid, n))
+        wrap_glb(raw, dst, (x + 0.5, 0.0, z + 0.5), 0.0, name='harbour_post')
+        scenes.append(dict(path='letsgo/%s' % os.path.basename(dst), source="town006_00's own harbour post on FireRed's base at (%d, %d)" % (x, z),
+                           sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()))
+    os.remove(raw)
+    return scenes
+
+
+def wrap_glb(src, dst, translation, yaw, name='dock_door'):
     """The glb at `src` with a node over its scene that turns it by `yaw` about the vertical and moves it to `translation` (cells)."""
     import struct
     data = open(src, 'rb').read()
     n = struct.unpack_from('<I', data, 12)[0]
     j = json.loads(data[20:20 + n])
     rest = data[20 + n:]
-    j['nodes'].append(dict(name='dock_door', translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+    j['nodes'].append(dict(name=name, translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
                            children=list(j['scenes'][0]['nodes'])))
     j['scenes'][0]['nodes'] = [len(j['nodes']) - 1]
     body = json.dumps(j, separators=(',', ':')).encode()
