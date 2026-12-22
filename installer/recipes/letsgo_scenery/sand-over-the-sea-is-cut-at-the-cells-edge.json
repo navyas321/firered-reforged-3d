@@ -6,6 +6,6 @@
     "route21_south"
   ],
   "changes": "The model's flat sand that lies partly over the sea is cut at the cells' edge, like its grass: no sand wedge sticks out over the water or lies across the edge of a grass slab",
-  "gains": "Sea slabs with a sand wedge at their edge",
+  "gains": "better shores and seas",
   "at": "1.3.2"
 }

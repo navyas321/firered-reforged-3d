@@ -4,6 +4,6 @@
     "celadon"
   ],
   "changes": "Celadon's fountain basin is an oval over the block of cells FireRed blocks for it, so its corner cells were under half covered and the game stood a stone on each of them: plain blocks stood in the basin. Every cell of the block a fountain is fitted onto now counts as covered by it, and no stone stands there.",
-  "gains": "a fountain basin with no stone in it",
+  "gains": "better shores and seas",
   "at": "1.3.2"
 }
