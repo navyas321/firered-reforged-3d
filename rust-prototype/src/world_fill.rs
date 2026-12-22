@@ -29,8 +29,7 @@ pub const SHOWN: f32 = 0.5;
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filler {
-    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell, and for a cave's
-    /// blocked cell (its released look, CAVE_BUSH_SCALE).
+    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell. Never in a cave.
     Bush,
     /// FireRed's round bush or hedge (`Map::bush_metatiles`): the kit's bush standing on its own cell, at full size, as FireRed's bush fills
     /// its cell (D-716; lead 12-08: never shoved off it or made smaller, M1's shove is for the undergrowth of tree cells).
@@ -161,8 +160,8 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
                 let fence = |x, z| tile(m, x, z) == b'X' && is_fence(m, metatile(m, x, z));
                 Filler::Fence { along_x: fence(x - 1, z) || fence(x + 1, z) || !(fence(x, z - 1) || fence(x, z + 1)) }
             } else if is_cave(m) {
-                // A cave keeps its released look: every blocked cell of its rock is the cave's undergrowth (CAVE_BUSH_SCALE).
-                Filler::Bush
+                // BUG-29bccbe5 (Rock Tunnel 1F (20, 38): a leaf bush on a rock): a cave's blocked cell is rock, never a bush or a tree.
+                Filler::Stone
             } else if m.stone_metatiles.contains(&mid) {
                 Filler::Stone
             } else if m.bush_metatiles.contains(&mid) {
@@ -1732,7 +1731,7 @@ mod tests {
 
     /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is the kit's bush on
     /// its own cell, a post a fence, a signpost's cell a sign (whatever the sign table says), a wall or rock face the block; a cell of no kind draws nothing (the
-    /// census lists it), and in a cave every blocked cell of its rock keeps the cave's undergrowth.
+    /// census lists it), and in a cave every blocked cell of its rock is the block (BUG-29bccbe5: never a bush or a tree).
     #[test]
     fn each_blocked_cell_draws_its_kind_and_a_cell_of_no_kind_draws_nothing() {
         let mut m = map(&["XXXXXX"], vec![5, 1, 2, 7, 9, 238]);
@@ -1748,22 +1747,33 @@ mod tests {
         assert_eq!(at(3), Some(Filler::Stone), "a wall panel is the block, at any size");
         assert_eq!(at(4), None);
         assert_eq!(at(5), Some(Filler::Fence { along_x: true }), "a post is the fence");
-        // In a cave a blocked cell of no listed kind is the cave's undergrowth (its released look).
+        // In a cave a blocked cell of any kind but a sign or a post is rock.
         m.map_type = "MAP_TYPE_UNDERGROUND".into();
         let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
         let kinds: Vec<_> = f.iter().map(|c| (c.0, c.1)).collect();
         assert_eq!(
             kinds,
             vec![
-                (Cell(0, 0), Filler::Bush),
-                (Cell(1, 0), Filler::Bush),
+                (Cell(0, 0), Filler::Stone),
+                (Cell(1, 0), Filler::Stone),
                 (Cell(2, 0), Filler::Sign),
-                (Cell(3, 0), Filler::Bush),
-                (Cell(4, 0), Filler::Bush),
+                (Cell(3, 0), Filler::Stone),
+                (Cell(4, 0), Filler::Stone),
                 (Cell(5, 0), Filler::Fence { along_x: true }),
             ],
-            "in a cave the signpost and the post keep their kind, every other blocked cell is the cave's undergrowth"
+            "in a cave the signpost and the post keep their kind, every other blocked cell is rock"
         );
+    }
+
+    #[test]
+    fn a_blocked_cave_cell_is_rock_never_a_bush_or_a_tree() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for m in world.maps.iter().filter(|m| is_cave(m)) {
+            let f = fillers(m, &|_, _| 0.0, false, &[], false, 3);
+            assert!(!f.iter().any(|(_, k)| matches!(k, Filler::Bush | Filler::RoundBush)), "{}", m.id);
+        }
+        let f = fillers(world.map("rock_tunnel_1f"), &|_, _| 0.0, false, &[], false, 3);
+        assert_eq!(f.iter().find(|c| c.0 == Cell(20, 38)).map(|c| c.1), Some(Filler::Stone));
     }
 
     /// The lead's ruling on #660 (12-08, M1 gives way): Cerulean's two round bushes the census found bare, (21, 6) and (34, 12), are FireRed's
