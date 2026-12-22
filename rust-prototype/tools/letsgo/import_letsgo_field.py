@@ -6583,6 +6583,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if harbour_rules.drop_gate_foot(path, b['tile'], float(foot)):
                     e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
                     log(f"{mid}: the cave gate at {b['tile']} stands on the way's ground")
+    if cave:      # BUG-f9134e5a: the flat top of a cave's gate over the walked cells
+        for e in entries_out:
+            path = os.path.join(out, os.path.basename(e['path']))
+            gone = path.endswith('.glb') and harbour_rules.drop_gate_lid(path, fm)
+            if gone:
+                e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+                log(f"{mid}: {gone} triangle(s) of a cave gate's flat top over walked cells closed (BUG-f9134e5a)")
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     if wet_raised is not None:
         heights['wet_raised'] = wet_raised
