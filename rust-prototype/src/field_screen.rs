@@ -3256,6 +3256,11 @@ impl Field {
             _ => None,
         }
     }
+    /// The part of a lesson where the host moves and no words are up (for the rig's tests).
+    #[cfg(test)]
+    pub(super) fn tv_moving(&self) -> Option<&'static str> {
+        self.tv.as_ref().and_then(|tv| if tv.arriving { Some("arriving") } else if tv.walking { Some("walking") } else if tv.leaving { Some("leaving") } else { None })
+    }
     /// How black the fade over the TV and the BAG is now (0 clear, 1 black), while a demonstration's curtain is up.
     pub(super) fn tv_fade(&self) -> Option<f32> {
         self.tv.as_ref().and_then(|tv| tv.curtain.as_ref()).map(|c| c.black()).filter(|b| *b > 0.)

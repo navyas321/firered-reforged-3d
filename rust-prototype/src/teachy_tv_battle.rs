@@ -215,7 +215,7 @@ mod tests {
     }
 
     /// What one lesson showed, played through the field's own list, the battle screen and the director frame by frame with no window.
-    struct Played { saw_battle: bool, voice: Vec<String>, ended: bool, diffs: Vec<String>, said: Vec<Vec<String>>, fades: Vec<f32> }
+    struct Played { saw_battle: bool, voice: Vec<String>, ended: bool, diffs: Vec<String>, said: Vec<Vec<String>>, fades: Vec<f32>, b_pressed: bool, moving_after_b: Option<&'static str> }
 
     fn json_diff(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
         if out.len() >= 10 || a == b {
@@ -234,6 +234,11 @@ mod tests {
     /// The TEACHY TV is opened as the BAG opens it (`tv_open`), the lesson at `row` of the list is chosen, A passes the lines, and when the list
     /// is back CANCEL leaves. A save with the TM CASE in the BAG, so the list has seven rows.
     fn play(row: u16) -> Played {
+        play_with_b(row, None)
+    }
+
+    /// `play`, with B pressed once at the moment `b_at` names ("words", or a part where the host moves).
+    fn play_with_b(row: u16, b_at: Option<&'static str>) -> Played {
         use super::super::{field_screen, battle_screen::Screen, Preferences, Simulation};
         use firered_native_prototype::Input;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -296,7 +301,8 @@ mod tests {
         .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::models::Catalog::empty(server))
         .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, field_screen::send_in, drive, super::super::battle_director::run).chain());
-        let mut played = Played { saw_battle: false, voice: Vec::new(), ended: false, diffs: Vec::new(), said: Vec::new(), fades: Vec::new() };
+        let mut played = Played { saw_battle: false, voice: Vec::new(), ended: false, diffs: Vec::new(), said: Vec::new(), fades: Vec::new(), b_pressed: false, moving_after_b: None };
+        let mut b_frame = None;
         let mut lists = 0;
         let mut was_list = false;
         for frame in 0..60_000u32 {
@@ -306,6 +312,19 @@ mod tests {
                 keys.release(KeyCode::Space);
                 if frame % 9 == 0 {
                     keys.press(KeyCode::Space);
+                }
+                keys.release(KeyCode::Escape);
+            }
+            if let (Some(at), false) = (b_at, played.b_pressed) {
+                let field = app.world().resource::<field_screen::Field>();
+                let now = match at {
+                    "words" => app.world().resource::<Simulation>().game.dialogue.as_ref().is_some_and(|(who, ..)| who == "POK\u{e9} DUDE"),
+                    phase => field.tv_moving() == Some(phase),
+                };
+                if now {
+                    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+                    played.b_pressed = true;
+                    b_frame = Some(frame);
                 }
             }
             // The list is answered as choice_screen::controls would leave the answer: the lesson first, then CANCEL.
@@ -332,6 +351,9 @@ mod tests {
                 }
             }
             let field = app.world().resource::<field_screen::Field>();
+            if b_frame == Some(frame) {
+                played.moving_after_b = field.tv_moving();
+            }
             if let Some(level) = field.tv_fade() {
                 played.fades.push(level);
             }
@@ -350,6 +372,26 @@ mod tests {
         }
         json_diff("state", &b, &after, &mut played.diffs);
         played
+    }
+
+    /// teachy_tv.c TeachyTvRenderMsgAndSwitchClusterFuncs reads B on every frame of a lesson's script: while he walks in, speaks, walks into the grass or walks
+    /// home, B ends the lesson; the list comes back and nothing more of the lesson is said or fought.
+    #[test]
+    fn b_ends_a_lesson_at_any_moment_of_its_script() {
+        for at in ["arriving", "words", "walking", "leaving"] {
+            let p = play_with_b(0, Some(at));
+            assert!(p.b_pressed, "{at}: the moment came");
+            assert_eq!(p.moving_after_b, None, "{at}: he is put away at once");
+            assert!(p.ended, "{at}: the list comes back and is left");
+            assert!(p.diffs.is_empty(), "{at}: {:?}", p.diffs);
+            let outro = teachy_tv::pages(teachy_tv::texts(Lesson::Battle).1);
+            match at {
+                "arriving" => assert!(p.said.is_empty() && !p.saw_battle, "{at}: nothing said, nothing fought: {:?}", p.said),
+                "words" => assert!(p.said.len() == 1 && !p.saw_battle, "{at}: the words are not said again: {:?}", p.said),
+                "walking" => assert!(!p.saw_battle && p.said.last() != Some(&outro), "{at}: no battle: {:?}", p.said),
+                _ => assert_eq!(p.said.last(), Some(&outro), "{at}: the lesson was over already"),
+            }
+        }
     }
 
     /// The first lesson, from the list to the list: the battle is the lesson's (the POKe DUDE's voice-over is shown), it ends by itself, and RED's

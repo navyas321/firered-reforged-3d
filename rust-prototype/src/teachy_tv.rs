@@ -455,6 +455,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn b_in_a_lessons_words_leaves_to_the_list_at_that_lesson() {
+        for said in [0, 2] {
+            let mut f = Flow::new(true);
+            f.answer(Some(2));
+            for _ in 0..said {
+                f.said();
+            }
+            assert!(matches!(f.out(), Out::Say(_)), "{said}: {:?}", f.out());
+            f.interrupted();
+            assert!(matches!(f.out(), Out::List { cursor: 2, .. }), "{said}: {:?}", f.out());
+        }
+    }
+
+    #[test]
     fn the_list_has_seven_rows_with_the_tm_case_and_five_without() {
         let with: Vec<_> = rows(true).iter().map(|r| r.lesson).collect();
         assert_eq!(with, vec![Some(Lesson::Battle), Some(Lesson::Status), Some(Lesson::Matchups), Some(Lesson::Catching), Some(Lesson::Tms), Some(Lesson::Register), None]);
