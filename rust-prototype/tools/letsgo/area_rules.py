@@ -4699,19 +4699,20 @@ def cave_wet(fm):
 def cave_pools(fm, model_levels, ground):
     """The cave's pools: each group of joined water cells without the falls is ONE pool with ONE level: Let's Go's own water level where the model's water
     (`model_levels`: {cell: level}) covers half or more of the pool's cells, else one rim under the lowest ground (`ground(x, z)`) of the cells round it.
-    [{set, level}]."""
+    [{set, level, drawn}] (`drawn`: the level is Let's Go's own water's)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     falls = {c for g in cave_falls(fm) for c in g}
     out = []
     for group in sorted(patches(cave_water(fm) - falls), key=min):
         seen = [model_levels[c] for c in group if c in model_levels]
-        if len(seen) * 2 >= len(group):
+        drawn = len(seen) * 2 >= len(group)
+        if drawn:
             level = round(min(seen), 3)
         else:
             banks = {(x + dx, z + dz) for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
                      if 0 <= x + dx < w and 0 <= z + dz < h and (x + dx, z + dz) not in group}
             level = round(min(ground(*c) for c in (banks or group)) - CAVE_POND_RIM, 3)
-        out.append(dict(set=group, level=level))
+        out.append(dict(set=group, level=level, drawn=drawn))
     return out
 
 
@@ -4734,7 +4735,9 @@ FALL_SHEET_OVER = 0.05      # the fall sheet lies this far over the fall's line
 def cave_fall_plan(fm, pools, tops, ground):
     """CAVE-FALLS-STAIRS part F: for each fall (cave_falls) the foot pool (the pool that touches its south row: the fall's foot level), the head (the pool
     that touches its north row: its level; else the drawn top of the blocked cells north of it, `tops` {cell: top}, held between foot + 1.0 and foot +
-    FALL_RISE x rows). [{cells, north, south, head, foot, rows}]; a head under the foot raises ValueError naming the map."""
+    FALL_RISE x rows). A head pool whose level is one rim under its banks and lies under the foot is lifted, in `pools`, to one level over the foot (Seafoam
+    B3F: its banks are rock the model draws low); a head under the foot from Let's Go's own water raises ValueError naming the map.
+    [{cells, north, south, head, foot, rows}]."""
     out = []
     for group in sorted(cave_falls(fm), key=min):
         zs = [z for _, z in group]
@@ -4745,6 +4748,9 @@ def cave_fall_plan(fm, pools, tops, ground):
         foot = level_at([(x, z1 + 1) for x in xs])
         if foot is None:
             foot = round(min(ground(x, z1 + 1.0) for x in xs), 3)
+        upper = next((p for p in pools if any((x, z0 - 1) in p['set'] for x in xs)), None)
+        if upper and not upper['drawn'] and upper['level'] < foot:
+            upper['level'] = round(foot + FALL_RISE, 3)
         head = level_at([(x, z0 - 1) for x in xs])
         if head is None:
             seen = [tops[(x, z0 - 1)] for x in xs if (x, z0 - 1) in tops]
