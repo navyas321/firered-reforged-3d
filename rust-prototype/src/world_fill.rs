@@ -472,6 +472,13 @@ pub fn ledge_end_dir(m: &Map, cx: f32, cz: f32, step: f32) -> Option<Cell> {
     })
 }
 
+/// ledge-ends-torn (BUG-3b2498a7): the end direction the ground drawing uses for a quad: on every map, `ledge_end_dir`. On a map drawn by FireRed's cells (`walked_ground`: Route 1,
+/// Pewter) it was left out, so the corners on the gap side read the ramp that eases down in the gap and the end of the ledge was a wedge torn along that ramp; the ledge cell now ends
+/// square in a face at its own edge (its gap-side corners read one quad inward) and the ramp keeps its grass top.
+pub fn ledge_end_dir_drawn(m: &Map, _walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<Cell> {
+    ledge_end_dir(m, cx, cz, step)
+}
+
 /// battle-lawn-slab: whether a quad corner (`x`, `z`) of the ledge cell (`ex`, `ez`) whose end wall faces `end_dir` lies on that end's cell edge: its height is read one quad inward.
 pub fn on_end_edge(end_dir: Option<Cell>, ex: f32, ez: f32, x: f32, z: f32) -> Option<Cell> {
     end_dir.filter(|d| (x - ex) * d.0 as f32 + (z - ez) * d.1 as f32 > 0.5 - 1e-3)
@@ -745,6 +752,37 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
             }
         } else if let Some((_, step)) = ARROW_WARPS.iter().find(|(a, _)| *a == b) {
             out.push(CaveWay { kind: CaveWayKind::Mouth(*step), warp: w.at, cell: w.at.offset(*step) });
+        }
+    }
+    out
+}
+
+/// sevii-pad-planks: whether the game's own face quads (the ground it draws on a blocked or steep cell) wear the made rock rather than the cliff picture. True on a map the
+/// Sevii rule made (the importer lists the cells its made cliff stands on, `made_rock`): the brown striped plank strips beside the banks of Sevii pads were those faces.
+pub fn game_face_is_made_rock(made_rock: &std::collections::HashSet<(i32, i32)>) -> bool {
+    !made_rock.is_empty()
+}
+
+/// gate-arch-planks: how deep behind a cave door (MB_CAVE_DOOR) on a map that is no cave the rock cells that show through the arch are dark, tiles.
+pub const DOOR_INSIDE_DEPTH: i32 = 3;
+/// gate-arch-planks (Route 23's and Route 10's cave gates): the rock cells inside the arch of a cave door on a map that is no cave. FireRed shows the inside of a
+/// cave door black; the game's ground drew those blocked cells with the cliff picture, the brown planks one saw through the arch. The cells of the door's own
+/// column and the column either side, `DOOR_INSIDE_DEPTH` deep, that one cannot walk on (the way `doors::way_of` reads).
+pub fn door_inside_cells(m: &Map) -> Vec<Cell> {
+    let mut out: Vec<Cell> = Vec::new();
+    if is_cave(m) || m.indoor {
+        return out;
+    }
+    for w in m.warps.iter().filter(|w| m.behavior(w.at) == MB_CAVE_DOOR) {
+        let Some(into) = way_of(m, w.at) else { continue };
+        let side = Cell(into.1.abs(), into.0.abs());
+        for k in 1..=DOOR_INSIDE_DEPTH {
+            for l in -1..=1 {
+                let c = Cell(w.at.0 + into.0 * k + side.0 * l, w.at.1 + into.1 * k + side.1 * l);
+                if m.in_bounds(c) && m.tiles[c.1 as usize].as_bytes()[c.0 as usize] == b'X' && !out.contains(&c) {
+                    out.push(c);
+                }
+            }
         }
     }
     out
@@ -1131,6 +1169,29 @@ mod tests {
     /// The border fill of one map alone: its fill cells, all owned by it.
     fn fill_of(world: &firered_native_prototype::World, id: &str) -> Vec<FillCell> {
         border_cells(world, &[id.to_string()], &[(id.to_string(), bevy::math::Vec3::ZERO)], &|_| false, 3)
+    }
+
+    /// sevii-pad-planks: a map with a made Sevii cliff draws the game's face quads in the made rock; a map with none keeps the cliff picture.
+    #[test]
+    fn the_games_face_quads_wear_the_made_rock_on_a_sevii_made_map_only() {
+        let mut rock = std::collections::HashSet::new();
+        assert!(!game_face_is_made_rock(&rock), "no made rock: the cliff picture stays");
+        rock.insert((3, 4));
+        assert!(game_face_is_made_rock(&rock), "a made cliff stands on the map");
+    }
+
+    /// gate-arch-planks: Route 23's and Route 10's cave gates showed brown planks in the arch (the cliff picture on the blocked cells behind the door).
+    /// Those cells are the door's inside, dark; a cell one walks on, or one beside the gate, is not.
+    #[test]
+    fn the_rock_cells_behind_a_cave_door_are_its_dark_inside() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let r23 = door_inside_cells(world.map("route23"));
+        assert!(r23.contains(&Cell(5, 27)), "the cell straight behind Route 23's cave door: {r23:?}");
+        assert!(!r23.contains(&Cell(5, 28)), "the door's own cell is walked on");
+        assert!(r23.iter().all(|c| world.map("route23").behavior(*c) != MB_CAVE_DOOR));
+        let r10 = door_inside_cells(world.map("route10"));
+        assert!(!r10.is_empty(), "Route 10's cave gate has an inside");
+        assert!(door_inside_cells(world.map("viridian")).is_empty(), "a map with no cave door has none");
     }
 
     /// BUG-5d7e1a40: where FireRed's border block is the sea (0x1d9: Route 19, Route 20, Vermilion and the other sea routes) the fill past an open edge
@@ -2286,6 +2347,19 @@ mod tests {
         let d = ledge_end_dir(&m, 2.375, 0.875, step);
         assert_eq!(on_end_edge(d, 2.0, 1.0, 2.5, 0.75), Some(Cell(1, 0)));
         assert_eq!(on_end_edge(d, 2.0, 1.0, 2.25, 0.75), None);
+    }
+
+    #[test]
+    fn a_ledge_run_ends_square_on_a_map_drawn_by_firereds_cells_too() {
+        // ledge-ends-torn: Route 1's gap (two cells with a ramp) beside a run: on a `walked_ground` map the end still reads its corners one quad inward.
+        let mut m = map(&["XXXXXXXX", "XLL..LLX", "........"], vec![1; 24]);
+        for x in [1usize, 2, 5, 6] {
+            m.behaviors[8 + x] = MB_JUMP_SOUTH;
+        }
+        let step = 0.25;
+        assert_eq!(ledge_end_dir_drawn(&m, true, 2.375, 0.875, step), Some(Cell(1, 0)), "the end faces the gap on a walked-ground map");
+        assert_eq!(ledge_end_dir_drawn(&m, false, 2.375, 0.875, step), Some(Cell(1, 0)));
+        assert_eq!(ledge_end_dir_drawn(&m, true, 1.0, 0.875, step), None, "a quad inside the run has no end");
     }
 
     #[test]

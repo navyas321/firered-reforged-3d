@@ -33,7 +33,7 @@ DOOR_TABLE_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 RELEASED_DATA = ('letsgo_roots.json', 'letsgo_kinds.json')
 # (c) Bump a version when you cannot tell whether a change reaches the step (dynamic code, a file the lists do not name, a changed pinned input):
 DOOR_TABLE_CACHE_VERSION = 1
-RELEASED_CACHE_VERSION = 5      # 5: the released maps tree cut decides on the file own triangles (1.3.1). 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files; 4: a room machine's glass is written blend (G18)
+RELEASED_CACHE_VERSION = 6      # 5: the released maps tree cut decides on the file own triangles (1.3.1). 2: released_tree_cut cut nothing (c7f94c15); a result cached before is made again. 3: the door panels' leaves and their motion files; 4: a room machine's glass is written blend (G18)
 # (b) The door table: import_letsgo_field.door_table and plan, and what they call.
 DOOR_TABLE_FUNCTIONS = (
     # pictures written whole and renamed (door pictures once per run, 12-21)
@@ -120,6 +120,7 @@ DOOR_TABLE_FUNCTIONS = (
     ('scenery_kinds', 'table'),
     # step_clock
     ('step_clock', 'startup'),
+    ('step_clock', 'tally'),
     # tree_crowns
     ('tree_crowns', 'Report.__init__'),
     ('tree_crowns', 'Report.note'),
@@ -156,6 +157,11 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    # the Pallet bank's end piece squared on copies (pallet-bank-end)
+    ('bank_end', 'square_toe'),
+    ('bank_end', 'square_glb'),
+    ('bank_end', '_inverse'),
+    ('import_letsgo_field', 'released_bank_end'),
     # pictures written whole and renamed; the parent's door folder; the numpy reader (speed-ups of 12-21)
     ('bntx', 'put_whole'),
     ('gf2glb', 'save_picture'),
@@ -363,6 +369,7 @@ RELEASED_FUNCTIONS = (
     ('scenery_kinds', 'table'),
     # step_clock
     ('step_clock', 'startup'),
+    ('step_clock', 'tally'),
     # tree_crowns
     ('tree_crowns', 'Report.__init__'),
     ('tree_crowns', 'Report.note'),
@@ -452,8 +459,13 @@ def romfs_identity(romfs):
     h = hashlib.sha256()
     field = os.path.join(romfs, 'bin', 'archive', 'field')
     for name in sorted(os.listdir(field)):
-        st = os.stat(os.path.join(field, name))
+        path = os.path.join(field, name)
+        st = os.stat(path)
         h.update(('field:%s:%d:%d\n' % (name, st.st_size, st.st_mtime_ns)).encode())
+        if os.path.isdir(path):      # the files inside an area's folder are the game's too (the folder's own time does not move when one changes)
+            for sub in sorted(os.listdir(path)):
+                st = os.stat(os.path.join(path, sub))
+                h.update(('field:%s/%s:%d:%d\n' % (name, sub, st.st_size, st.st_mtime_ns)).encode())
     z = os.path.join(romfs, ZONE_NAMES)
     if os.path.exists(z):
         st = os.stat(z)

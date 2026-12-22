@@ -16,7 +16,7 @@ import test_script_coverage as cov  # noqa: E402
 # Songs a script asks for that Setup does not render yet: Seven Island's (267). The Champion's room's scene song (312) was named here until Setup began
 # to render it (import_music.py, row "boss-battle-songs": MUS_VICTORY_GYM_LEADER is also the song after a Gym Leader's and the Champion's battle), so it
 # leaves this list. Render one (import_music.py: MAP_SONGS, recipe up) before its script is walked.
-NOT_RENDERED_YET = {267}
+NOT_RENDERED_YET = set()      # 267 (MUS_SCHOOL) is rendered since 1.3.2 (import_music.py, row "every-song-firered-can-reach")
 
 
 class ScriptSongs(unittest.TestCase):
@@ -33,6 +33,11 @@ class ScriptSongs(unittest.TestCase):
         missing = {n: v['asks'] for n, v in self.asked.items() if n not in self.rendered}
         self.assertEqual(sorted(missing), sorted(NOT_RENDERED_YET),
                          f'songs scripts ask for that no file is rendered for, and are not named in NOT_RENDERED_YET: {missing}')
+
+    def test_the_songs_the_game_reaches_without_a_script_are_rendered_too(self):
+        """AUDIO-CENSUS rule 2: every song FireRed can reach is rendered: the title (278), the Hall of Fame (286), DEOXYS's battle (339) and the Sevault Canyon school (267)."""
+        for n, why in ((267, 'MUS_SCHOOL'), (278, 'MUS_TITLE'), (286, 'MUS_HALL_OF_FAME'), (339, 'MUS_VS_DEOXYS')):
+            self.assertIn(n, self.rendered, f'{why} ({n}) is not rendered by import_music.py')
 
     def test_a_song_of_a_walked_map_is_always_rendered(self):
         walked = [p for p in (cov.FIRST_PART, cov.STRETCH)]

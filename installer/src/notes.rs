@@ -23,6 +23,9 @@ pub struct Row {
     pub changes: Option<String>,
     /// What adding the files again gets ("all 151 Pokémon").
     pub gains: Option<String>,
+    /// SETUP-MAP-CACHE: the change is in a function that already ran for the maps it names (every row written from 1.3.2 on, by the recipe join): a map
+    /// whose key stands is not made again for it. A row before that is a floor: its maps are made again.
+    pub keyed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,6 +45,8 @@ pub struct Recipe {
     /// Set by `to_make` for a group it makes only because the table has rows its note lacks, every one of them naming the areas
     /// it touches: the areas to make again (maps, sorted, no repeats). None: the whole group is made.
     pub areas: Option<Vec<String>>,
+    /// Set with `areas`: of those maps, the ones named only by keyed rows (SETUP-MAP-CACHE). The importer may skip them when their key stands.
+    pub keyed_areas: Vec<String>,
 }
 
 impl Recipe {
@@ -95,10 +100,12 @@ pub fn recipes_of(text: &str) -> Vec<Recipe> {
                         areas: words(&row["areas"]),
                         changes: row["changes"].as_str().map(String::from),
                         gains: row["gains"].as_str().map(String::from),
+                        keyed: row["keyed"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect(),
             areas: None,
+            keyed_areas: Vec::new(),
         })
         .collect()
 }
@@ -137,22 +144,30 @@ pub struct Note {
     pub date: String,
     pub sources: Vec<Source>,
     pub counts: String,
+    /// The areas (maps, or rooms) the import could not finish: each one's own rule stopped (stop-named-not-fatal). The note does not say them up to date: the next
+    /// update makes them again, alone, and the group is `Damaged` until then.
+    pub stopped: Vec<String>,
 }
 
 /// SHA-1 of the size and the first and last MiB: tells "the same file" from "a different file"
 /// without reading a 4 GB game.
 pub fn fingerprint(path: &Path) -> std::io::Result<Source> {
-    use std::io::{Read, Seek, SeekFrom};
+    fingerprint_counted(path, &std::sync::atomic::AtomicU64::new(0))
+}
+
+/// `fingerprint`, with the bytes counted in `come` as they arrive.
+pub fn fingerprint_counted(path: &Path, come: &std::sync::atomic::AtomicU64) -> std::io::Result<Source> {
+    use std::io::{Seek, SeekFrom};
     let mut f = std::fs::File::open(path)?;
     let size = f.metadata()?.len();
     let mut h = sha1_smol::Sha1::new();
     h.update(&size.to_le_bytes());
     let mut buf = vec![0u8; 1 << 20];
-    let n = f.read(&mut buf)?;
+    let n = crate::watched::fill(&mut f, &mut buf, come)?;
     h.update(&buf[..n]);
     if size > (2 << 20) {
         f.seek(SeekFrom::End(-(1 << 20)))?;
-        let n = f.read(&mut buf)?;
+        let n = crate::watched::fill(&mut f, &mut buf, come)?;
         h.update(&buf[..n]);
     }
     Ok(Source {
@@ -171,7 +186,7 @@ impl Note {
     /// A note that says a recipe number alone, as the versions before the rows wrote it (and as an install without
     /// notes is read from its files).
     pub fn numbered(group: &str, recipe: u32) -> Note {
-        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new() }
+        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new(), stopped: Vec::new() }
     }
 
     /// This note as a version before the rows wrote it at `recipe`: the number alone, the rest kept.
@@ -185,7 +200,7 @@ impl Note {
 
 fn note_json(n: &Note) -> serde_json::Value {
     serde_json::json!({
-        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts,
+        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts, "stopped": n.stopped,
         "sources": n.sources.iter().map(|s| serde_json::json!({"name": s.name, "size": s.size, "fingerprint": s.fingerprint})).collect::<Vec<_>>(),
     })
 }
@@ -200,6 +215,7 @@ fn note_from(v: &serde_json::Value) -> Option<Note> {
         version: v["version"].as_str().unwrap_or_default().into(),
         date: v["date"].as_str().unwrap_or_default().into(),
         counts: v["counts"].as_str().unwrap_or_default().into(),
+        stopped: v["stopped"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
         sources: v["sources"]
             .as_array()
             .into_iter()
@@ -275,7 +291,22 @@ pub fn note(group: &str, sources: Vec<Source>, counts: &str) -> Note {
         date: today(),
         sources,
         counts: counts.into(),
+        stopped: Vec::new(),
     }
+}
+
+/// `n` with the areas that stopped in this import (`now`) and those an earlier note left stopped that this import did not make again (`areas`: the areas
+/// it was made for; None: the whole group, so an earlier note's are all made again). The next update makes the areas of the note's `stopped` again.
+pub fn with_stopped(mut n: Note, old: &[Note], areas: Option<&[String]>, now: Vec<String>) -> Note {
+    let mut stopped: Vec<String> = match (old.iter().find(|o| o.group == n.group), areas) {
+        (Some(o), Some(made)) => o.stopped.iter().filter(|a| !made.contains(a)).cloned().collect(),
+        _ => Vec::new(),
+    };
+    stopped.extend(now);
+    stopped.sort();
+    stopped.dedup();
+    n.stopped = stopped;
+    n
 }
 
 /// Today's date as YYYY-MM-DD (UTC), from the system clock.
@@ -461,7 +492,7 @@ fn status_of(table: Vec<Recipe>, dir: &Path) -> Vec<(Recipe, State, u32)> {
                 None => State::NotAdded,
                 Some(n) if r.lacks_a_row_of(n) => State::MadeByNewer,
                 Some(n) => match r.missing(n) {
-                    rows if rows.is_empty() && files_missing(dir, &r) => State::Damaged,
+                    rows if rows.is_empty() && (files_missing(dir, &r) || !n.stopped.is_empty()) => State::Damaged,      // areas that stopped are not up to date
                     rows if rows.is_empty() => State::UpToDate,
                     rows => State::CanBeImproved(rows),
                 },
@@ -494,12 +525,15 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     let all: Vec<Recipe> = table.into_iter().filter(|r| r.from == from).collect();
     let mut make: Vec<bool> = all
         .iter()
-        .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
+        .map(|r| again || files_missing(dir, r) || notes.iter().any(|n| n.group == r.group && !n.stopped.is_empty() && !n.sources.is_empty() && key(&n.sources) == given) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
-    // A group that reads what another makes is made with it (`needs`), however long the chain.
+    // A group that reads what another makes is made with it (`needs`), however long the chain: unless the other is made for some of its areas
+    // only (SETUP-BY-AREA), whose files change in those areas alone. The people read only the kit's piece list, so a scenery row that names maps
+    // does not make them (SETUP-SPEED-REVIEW 10); a row that names the kit, or all, makes the scenery whole and the people with it.
+    let by_area: Vec<bool> = all.iter().zip(&make).map(|(r, m)| *m && areas_to_make(r, &notes, dir, &given, again, &key).is_some_and(|areas| !areas.iter().any(|a| a == "kit"))).collect();
     loop {
         let more: Vec<usize> = (0..all.len())
-            .filter(|&i| !make[i] && all[i].needs.iter().any(|n| all.iter().zip(&make).any(|(r, made)| *made && &r.group == n)))
+            .filter(|&i| !make[i] && all[i].needs.iter().any(|n| all.iter().zip(&make).zip(&by_area).any(|((r, made), by)| *made && !*by && &r.group == n)))
             .collect();
         if more.is_empty() {
             break;
@@ -514,6 +548,9 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     for (mut r, m) in all.into_iter().zip(make) {
         if m {
             r.areas = areas_to_make(&r, &notes, dir, &given, again, &key);
+            if r.areas.is_some() {
+                r.keyed_areas = keyed_areas_of(&r, &notes, &given, &key);
+            }
             made.push(r);
         }
     }
@@ -533,11 +570,23 @@ pub const NO_AREAS: &str = "none";
 /// Setup runs the refresh for it and makes no kind again. Kept in the areas `to_make` returns, after the kinds.
 pub const REFRESH_AREAS: &str = "numbers";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
-const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
+pub const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
+
+/// SETUP-MAP-CACHE: of the areas the rows the note lacks name, the ones every such row that names them wrote keyed (sorted, no repeats). A map named by
+/// a row that is not keyed is not here: that row is a floor, and the map is made again.
+fn keyed_areas_of(r: &Recipe, notes: &[Note], given: &[(u64, String)], key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Vec<String> {
+    let Some(note) = notes.iter().find(|n| n.group == r.group && !n.sources.is_empty() && key(&n.sources) == given) else { return Vec::new() };
+    let missing = r.missing(note);
+    let mut keyed: Vec<String> = missing.iter().filter(|row| row.keyed).flat_map(|row| row.areas.iter().cloned()).collect();
+    keyed.retain(|a| !missing.iter().any(|row| !row.keyed && row.areas.contains(a)));
+    keyed.sort();
+    keyed.dedup();
+    keyed
+}
 
 /// The areas a group is made for, or None for the whole group: the note exists, was made from these same files, no file of it is missing,
 /// the player did not ask for it all again, the note holds no row the table lacks, and every row the note lacks names its areas (never "all",
-/// never a stage of the group).
+/// never a stage of another group; the scenery's own stages are named in its areas and made whole beside its maps).
 fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)], again: bool, key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Option<Vec<String>> {
     let Some(&(_, listing)) = AREA_GROUPS.iter().find(|(group, _)| *group == r.group) else { return None };
     if again || files_missing(dir, r) {
@@ -554,10 +603,11 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         return None;
     }
     let missing = r.missing(note);
-    if missing.is_empty() {
+    if missing.is_empty() && note.stopped.is_empty() {
         return None;
     }
-    let mut areas: Vec<String> = Vec::new();
+    // The areas a past run could not finish are made again with the rows' (alone, when no row is lacking).
+    let mut areas: Vec<String> = note.stopped.clone();
     for row in &missing {
         if row.areas.len() == 1 && row.areas[0] == NO_AREAS {
             continue;
@@ -570,7 +620,10 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         if r.group == "bdsp_pokemon" && row.areas.iter().any(|a| a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit())) {
             return None;
         }
-        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || STAGE_AREAS.contains(&a.as_str())) {
+        // setup-remake-named: the scenery's stages a row names (kit, battle, spawns) are made whole beside the maps it names, never the whole scenery for them
+        // (1.3.1's tufts row named "battle" and remade all 156 maps): the stage names stay in the areas, `letsgo_plan` runs their scripts.
+        let stages_ok = r.group == "letsgo_scenery";
+        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || (!stages_ok && STAGE_AREAS.contains(&a.as_str()))) {
             return None;
         }
         areas.extend(row.areas.iter().cloned());
@@ -609,7 +662,13 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             _ => None,
         })
         .flatten()
-        .collect();
+        // Many rows name the same gain; a player reads it once, where it first comes.
+        .fold(Vec::new(), |mut said, gain| {
+            if !said.contains(&gain) {
+                said.push(gain);
+            }
+            said
+        });
     let joined = match gains.as_slice() {
         [] => return None,
         [one] => one.clone(),
@@ -632,8 +691,9 @@ mod tests {
             recipe,
             stages: Vec::new(),
             needs: Vec::new(),
-            rows: vec![Row { id: format!("{group}-{recipe}"), was: Some(recipe), areas: vec!["all".into()], changes: Some(gain.into()), gains: Some(gain.into()) }],
+            rows: vec![Row { id: format!("{group}-{recipe}"), was: Some(recipe), areas: vec!["all".into()], changes: Some(gain.into()), gains: Some(gain.into()), keyed: false }],
             areas: None,
+            keyed_areas: Vec::new(),
         };
         let pokemon = r("letsgo_pokemon", "Let's Go", 2, "all 151 Pokémon");
         let music = r("firered_music", "FireRed", 2, "the missing music");
@@ -665,6 +725,17 @@ mod tests {
     }
 
     #[test]
+    fn a_gain_many_rows_name_is_said_once() {
+        let row = |id: &str, gain: &str| Row { id: id.into(), was: None, areas: vec!["all".into()], changes: Some(id.into()), gains: Some(gain.into()), keyed: false };
+        let rows = vec![row("a", "smoother ground"), row("b", "cleaner caves"), row("c", "smoother ground")];
+        let scenery = Recipe { rows: rows.clone(), ..recipes().iter().find(|r| r.group == "letsgo_scenery").unwrap().clone() };
+        assert_eq!(
+            stale_line(&[(scenery, State::CanBeImproved(rows), 1)], "Let's Go").as_deref(),
+            Some("Added by an older version. Choose your files again to get smoother ground and cleaner caves.")
+        );
+    }
+
+    #[test]
     fn notes_round_trip_and_status_follows_the_recipe_table() {
         let dir = std::env::temp_dir().join(format!("fr3d-notes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -680,11 +751,12 @@ mod tests {
         }
         let st = status(&dir);
         let of = |g: &str| st.iter().find(|(r, _, _)| r.group == g).map(|(_, s, _)| s.adds()).unwrap();
-        assert_eq!(of("letsgo_pokemon"), Vec::<String>::from(["All 151 Pokémon, not 5".into(), "Bulbasaur's eyes".into(), "The other Pokémon's eyes".into(), "GASTLY's and MEOWTH's eyes, and the right animations for nineteen Pokémon".into(), "MEOWTH's eyes both open, as they should be".into(), "Pokémon that walk with their feet on the ground, one step after another, instead of gliding".into(), "Pokémon in their true shape (Pikachu is no longer squashed) with all their own attack motions and the riding motions of every Pokémon Let's Go lets you ride".into(), "Flames drawn whole, not in holes: Charmander's, Charmeleon's and Charizard's tails, Ponyta's and Rapidash's manes, Magmar and Moltres".into(), "The 15 Mega Evolutions Let's Go has (Venusaur, Charizard X and Y, Blastoise, Beedrill, Pidgeot, Alakazam, Slowbro, Gengar, Kangaskhan, Pinsir, Gyarados, Aerodactyl, Mewtwo X and Y) with their battle motions, their shiny colours and the stats, types, height and weight Let's Go lists for them, and the 18 Alolan forms (Rattata to Marowak) the same way, each beside its Kanto form".into(), "The gas of GASTLY, KOFFING and WEEZING, drawn as a see-through haze round them".into(), "Every Pokémon's shiny colours, for the rare ones you meet".into(), "Pokémon walk with their feet planted only while they are on the ground going back, so they slide less".into(), "Pokémon eyes drawn whole in the shade too, not a dark hole (NIDORAN♂'s eye)".into(), "sleeping Pokémon in battle that look asleep".into(), "Pokémon models no longer hold a second, unused copy of most of their pictures".into(), "Every Pokémon picture comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "Setup now measures, for each Let's Go Pokémon, the lowest of FireRed's two paces (walking and running) at which the clip the game plays for it is held below its true speed and its feet slide over six centimetres a step, and writes it down. A Pokémon that follows you hops on its standing pose at that pace and above, as the ones with no walking clip already do; below it, it plays its clip as before.".into(), "A Mega Pokémon whose feet never come near the ground (PIDGEOT's Mega flies 1.6 metres up, AERODACTYL's Mega 1.25) was given a walking stride from a foot in the air, so its wings beat at three times speed as it walked. Setup now gives such a model no stride, so it keeps its recorded speed like the other fliers.".into(), "Flames in their real shape: Charmander's tail and the other fire Pokémon (Charmeleon, Charizard and its Megas, Ponyta, Rapidash, Alolan Marowak, Magmar, Moltres). Let's Go draws a flame through a mask mesh and fills it with the core's pictures; Setup used to draw the bare core shell, a flat shard, and now makes the flame as Let's Go draws it.".into()]));
-        assert_eq!(of("firered_music"), Vec::<String>::from(["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into(), "The songs of the fights with a Gym Leader, an Elite Four member and the Champion, and the song after beating a Gym Leader or the Champion".into()]));
-        // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
-        // everyone (BL-3109, PM-11).
-        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into()]));
+        // What each group adds is its rows' own words, read from the table: a row another branch adds or rewords does not break this.
+        let words = |g: &str, after: u32| recipes().into_iter().find(|r| r.group == g).unwrap().rows.into_iter().filter(|r| r.was.map_or(true, |was| was > after)).filter_map(|r| r.changes).collect::<Vec<_>>();
+        assert_eq!(of("letsgo_pokemon"), words("letsgo_pokemon", 0));
+        assert_eq!(of("firered_music"), words("firered_music", 0));
+        // Its people are recipe 1's: the update offers the rows after it, recipe 2's eyes (MR-8) and recipe 3's Let's Go model of everyone (BL-3109, PM-11).
+        assert_eq!(of("letsgo_people"), words("letsgo_people", 1));
         // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
         // both item groups, every row.
         for g in ["letsgo_items", "firered_items"] {
@@ -1016,6 +1088,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// SETUP-MAP-CACHE: of the maps the missing scenery rows name, the ones named only by keyed rows are the keyed areas; a map any row that is not keyed names is a floor.
+    #[test]
+    fn the_scenery_keyed_areas_are_the_maps_only_keyed_rows_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-keyed-areas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
+        std::fs::write(dir.join("assets/letsgo/scenery.json"), r#"{"pewter":{"scenes":[],"ground":"letsgo"}}"#).unwrap();
+        let src = [Source { name: "lg.rom".into(), size: 8, fingerprint: "abc".into() }];
+        let table = |extra: &[serde_json::Value]| {
+            let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+            let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_scenery").unwrap();
+            for row in extra {
+                g["rows"].as_array_mut().unwrap().push(row.clone());
+            }
+            recipes_of(&v.to_string())
+        };
+        write(&dir, &[note("letsgo_scenery", src.to_vec(), "")]).unwrap();
+        let keyed = |extra: &[serde_json::Value]| to_make_of(table(extra), &dir, "Let's Go", &src, false).into_iter().find(|r| r.group == "letsgo_scenery").map(|r| (r.areas, r.keyed_areas));
+        let row = |id: &str, areas: &[&str], keyed: Option<bool>| {
+            let mut r = serde_json::json!({"id": id, "areas": areas, "changes": id, "gains": id});
+            if let Some(k) = keyed {
+                r["keyed"] = serde_json::json!(k);
+            }
+            r
+        };
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(keyed(&[row("a", &["route24", "pewter"], Some(true))]), Some((Some(names(&["pewter", "route24"])), names(&["pewter", "route24"]))), "keyed rows: every map they name is keyed");
+        assert_eq!(keyed(&[row("a", &["route24", "pewter"], None)]), Some((Some(names(&["pewter", "route24"])), vec![])), "a row with no word is a floor");
+        assert_eq!(
+            keyed(&[row("old", &["pewter"], Some(false)), row("new", &["pewter", "route24"], Some(true))]),
+            Some((Some(names(&["pewter", "route24"])), names(&["route24"]))),
+            "pewter is named by a row that is not keyed too: made again; route24 only by a keyed one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The shipped table with one more row at the end of `group`'s rows, as a pull request adds one.
     /// Brilliant Diamond's Pokémon by kind (review of D-1291, proposals 4 and 8): a row that names kinds makes those kinds only; the row that says the import
     /// no longer makes what nothing uses ("none") makes nothing for an install that lacks it, yet the note then holds it; Let's Go's Pokémon being
@@ -1060,7 +1168,7 @@ mod tests {
         assert_eq!(areas(table(&[row("fix-two", serde_json::json!(["351", "282"])), row("fix-three", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "351".to_string()])));
         // A row for all, a word that is no kind, or no areas: the whole group. The player asked for it again: the whole group.
         assert_eq!(areas(table(&[row("fix-all", serde_json::json!("all"))]), false), Some(None));
-        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None));
+        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None), "Brilliant Diamond: a stage word is no kind, the whole group");
         assert_eq!(areas(table(&[row("fix-none-named", serde_json::json!([]))]), false), Some(None));
         assert_eq!(areas(current.clone(), true), Some(None));
         // The models list gone, or a model file gone: the whole group.
@@ -1152,8 +1260,11 @@ mod tests {
         std::fs::write(&manifest, b"{}").unwrap();
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "route24"])), ("row-b", serde_json::json!(["pewter", "route24"]))]), "letsgo_scenery"), Some(Some(vec!["pewter".to_string(), "route24".to_string(), "route3".to_string()])), "the areas of every missing row, sorted, once each");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
-        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(None), "a row that names a stage of the group: the whole group");
-        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), Some(None), "the people pulled in by the scenery: whole");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(Some(vec!["kit".to_string(), "route3".to_string()])), "setup-remake-named: a row that names a stage of the scenery makes that stage whole and its maps by area, not the whole scenery");
+        // SETUP-SPEED-REVIEW 10: the people read only the kit's piece list, so a scenery made for some maps pulls them in no more; a scenery made whole (a row that names the kit, all) still does.
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), None, "a scenery row that names maps does not make the people");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_people"), Some(None), "a scenery row that names the kit makes the people whole");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!("all"))]), "letsgo_people"), Some(None), "a scenery row for all areas makes the people whole");
         // D-1108: the rooms the same way, over their own manifest (rooms/rooms.json): none, or one that cannot be read, makes them whole.
         assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "no rooms.json: the rooms whole");
         let rooms_manifest = dir.join("assets/letsgo/rooms/rooms.json");
@@ -1243,6 +1354,32 @@ mod tests {
                 assert!(row["areas"] == "all" || row["areas"] == NO_AREAS || row["areas"] == REFRESH_AREAS || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\", \"none\", \"numbers\" or a list of names");
             }
         }
+    }
+
+    /// stop-named-not-fatal: a note that names stopped areas is not up to date: its group is made again, for those areas alone, until they are made whole.
+    #[test]
+    fn areas_that_stopped_are_made_again_alone_and_the_note_is_not_up_to_date() {
+        let dir = std::env::temp_dir().join(format!("fr3d-stopped-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = vec![Source { name: "a".into(), size: 1, fingerprint: "f".into() }];
+        let whole = note("letsgo_scenery", src.clone(), "");
+        let stopped = with_stopped(whole.clone(), &[], None, vec!["route12".into(), "pewter".into(), "route12".into()]);
+        assert_eq!(stopped.stopped, vec!["pewter".to_string(), "route12".to_string()]);
+        write(&dir, &[stopped.clone()]).unwrap();
+        assert_eq!(read(&dir).into_iter().find(|n| n.group == "letsgo_scenery").unwrap().stopped, stopped.stopped, "the note keeps them");
+        let table = recipes();
+        let r = table.iter().find(|r| r.group == "letsgo_scenery").unwrap();
+        assert!(r.missing(&stopped).is_empty(), "no row is lacking: only the stopped areas make the group again");
+        let again = to_make_of(table.clone(), &dir, "Let's Go", &src, false);
+        let g = again.iter().find(|g| g.group == "letsgo_scenery").expect("a group with stopped areas is made again");
+        assert_eq!(status_of(table.clone(), &dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").unwrap().1, State::Damaged);
+        // whole when it cannot be made by area (its manifest is not there): the areas are only a narrowing of what is made
+        assert!(g.areas.is_none() || g.areas == Some(vec!["pewter".to_string(), "route12".to_string()]));
+        // a later run that made pewter again leaves route12 stopped; a whole run starts the list over
+        let next = with_stopped(whole.clone(), &[stopped.clone()], Some(&["pewter".to_string()]), vec![]);
+        assert_eq!(next.stopped, vec!["route12".to_string()]);
+        assert!(with_stopped(whole, &[stopped], None, vec![]).stopped.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The note an older version wrote for `group`: the number before the last, and no rows.

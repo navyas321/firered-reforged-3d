@@ -122,6 +122,11 @@ pub struct Status {
     /// Counts only the new lines a helper printed. A helper that spins the processor or writes in a loop but prints
     /// nothing for ever moves `pulse` and not this; `watch`'s second, longer limit reads it.
     pub lines: u64,
+    /// One of the player's files is being read: the window's button is Stop, which goes on without that file (`skip`).
+    pub reading: bool,
+    pub skip: bool,
+    /// What an update could not add again from the remembered files, for the window's last page (`start_remembering`).
+    pub not_added: Vec<String>,
 }
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -212,21 +217,50 @@ fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// Starts the work on a background thread. `repaint` wakes the window.
 pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
-    let status = Arc::new(Mutex::new(Status {
-        parts: plan
-            .part_titles()
-            .into_iter()
-            .map(|title| Part { title, state: State::Waiting, message: String::new(), cause: String::new() })
-            .collect(),
-        ..Default::default()
-    }));
+    start_job(plan, false, repaint)
+}
+
+/// The window's update: what was added before is added again from the remembered files (choices::add_remembered). Their reading is the job's, not the
+/// window's: a file that does not answer is named, and Stop goes on without it.
+pub fn start_remembering(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
+    start_job(plan, true, repaint)
+}
+
+fn waiting_parts(plan: &Plan) -> Vec<Part> {
+    plan.part_titles().into_iter().map(|title| Part { title, state: State::Waiting, message: String::new(), cause: String::new() }).collect()
+}
+
+/// A player's file read as the job reads it: named in the trail and the window, ended by Stop, with no time limit.
+struct Watching<'a, 'b>(&'a mut Ctx<'b>);
+
+impl crate::choices::Reader for Watching<'_, '_> {
+    fn read<T: Send + 'static>(&mut self, path: &Path, read: impl FnOnce(&Path, &std::sync::atomic::AtomicU64) -> Result<T, String> + Send + 'static) -> Option<T> {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.0.mark(&format!("reading {name}, used before"));
+        let file = path.to_path_buf();
+        let watched = crate::watched::Watched::start(move |come| read(&file, come));
+        follow(self.0, &name, watched, crate::watched::QUIET).ok()?.ok()
+    }
+}
+
+fn start_job(mut plan: Plan, remember: bool, repaint: impl Fn() + Send + 'static) -> Job {
+    let status = Arc::new(Mutex::new(Status { parts: waiting_parts(&plan), ..Default::default() }));
     let cancel = Arc::new(AtomicBool::new(false));
     let (st, stop) = (status.clone(), cancel.clone());
     std::thread::spawn(move || {
         // A panic here used to leave the job unfinished for ever: the window stuck on its step, and a
         // window-less run waiting at no CPU with nothing in any log (BL-2936). Now the running part
         // fails with a plain message, the rest are skipped, and the job finishes.
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&plan, &st, &stop, &repaint)));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if remember {
+                let mut cx = Ctx { st: &st, cancel: &stop, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+                cx.activity("Looking for the files used before", None);
+                let missing = crate::choices::add_remembered(&mut plan, &mut Watching(&mut cx));
+                let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                (s.parts, s.not_added) = (waiting_parts(&plan), missing);
+            }
+            run(&plan, &st, &stop, &repaint)
+        }));
         let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(panic) = outcome {
             let detail = panic_text(&*panic);
@@ -270,6 +304,9 @@ struct Ctx<'a> {
     began: std::time::Instant,
     /// What the last helper program that ended with a failure printed last (`Stop`); `finish_part` reads it into the failed part.
     stop: Option<Stop>,
+    /// The maps (and rooms) the last helper program ended without making whole, as (name, step): it finished with exit code 3 and named each in a "STOPPED MAP" line
+    /// (stop-named-not-fatal). Setup goes on with the others made; `stopped_groups` puts these into the import notes.
+    stopped: Vec<(String, String)>,
 }
 
 impl Ctx<'_> {
@@ -343,14 +380,79 @@ impl Updating {
     }
 }
 
+/// How many times, and how far apart, the marker's removal is tried: a scanner or a backup program may hold the file for a moment, and a marker left behind
+/// keeps the game saying it is being updated for an hour.
+const MARKER_TRIES: u32 = 25;
+const MARKER_GAP: Duration = Duration::from_millis(200);
+
 impl Drop for Updating {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        for attempt in 1..=MARKER_TRIES {
+            match std::fs::remove_file(&self.0) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    if attempt == MARKER_TRIES {
+                        trail(&format!("the updating marker could not be removed ({e}); the game takes it as gone after an hour: {}", self.0.display()));
+                    } else {
+                        std::thread::sleep(MARKER_GAP);
+                    }
+                }
+                _ => break,
+            }
+        }
     }
 }
 
+/// Waits for a read of one of the player's files, saying in the window how it goes. No time limit: it ends when the read does, when the player stops
+/// it (Setup goes on without that file) or when the whole run is cancelled.
+fn follow<T: Send + 'static>(cx: &mut Ctx, name: &str, mut read: crate::watched::Watched<T>, quiet: Duration) -> Result<T, String> {
+    {
+        let mut s = cx.st.lock().unwrap();
+        (s.reading, s.skip) = (true, false);
+    }
+    let out = loop {
+        match read.done(Duration::from_millis(100)) {
+            Ok(Some(value)) => break Ok(value),
+            Err(()) => break Err(format!("The read of {name} broke off. Run Setup again.")),
+            Ok(None) => {}
+        }
+        if cx.st.lock().unwrap().skip {
+            break Err(format!("Setup went on without {name}: you stopped the reading of it. Choose it again, or run Setup again when it can be read."));
+        }
+        if cx.cancelled() {
+            break Err(CANCELLED.into());
+        }
+        let line = read.line(name, quiet);
+        cx.activity(&line, None);
+    };
+    let mut s = cx.st.lock().unwrap();
+    (s.reading, s.skip) = (false, false);
+    drop(s);
+    out
+}
+
+/// The notes' records of the player's files a part reads (name, size, fingerprint), each named in the log before it is read. A file that cannot be read
+/// is left out, as before; one the player stops the reading of ends the part with a message.
+fn sources_of(cx: &mut Ctx, what: &str, paths: &[PathBuf]) -> Result<Vec<crate::notes::Source>, String> {
+    let mut sources = Vec::new();
+    for path in paths {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        cx.mark(&format!("{what}: reading {name} to see whether it changed"));
+        let file = path.clone();
+        let read = crate::watched::Watched::start(move |come| crate::notes::fingerprint_counted(&file, come));
+        match follow(cx, &name, read, crate::watched::QUIET) {
+            Ok(Ok(source)) => sources.push(source),
+            Ok(Err(_)) => {}
+            Err(e) => {
+                cx.log(&format!("{what}: {e}"));
+                return Err(e);
+            }
+        }
+    }
+    Ok(sources)
+}
+
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
-    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None };
+    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
@@ -390,30 +492,36 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     // same files is left alone, so an import handed the files it already used makes nothing, and one raised recipe
     // makes its own group, not the whole source again. (BL-2928: a note says what an import made and from which
     // file: name, size, fingerprint; never the file. The keys file is never fingerprinted or named.)
-    let rom_sources: Vec<_> = plan.rom.iter().filter_map(|rom| crate::notes::fingerprint(&rom.path).ok()).collect();
-    let rom_groups = plan.rom.as_ref().map(|_| crate::notes::to_make(&plan.dir, "FireRed", &rom_sources, plan.again.firered)).unwrap_or_default();
-    let lg_sources: Vec<_> = plan
+    let rom_paths: Vec<_> = plan.rom.iter().map(|rom| rom.path.clone()).collect();
+    let rom_read = sources_of(&mut cx, "FireRed", &rom_paths);
+    let rom_sources = rom_read.clone().unwrap_or_default();
+    let rom_groups = plan.rom.as_ref().filter(|_| rom_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "FireRed", &rom_sources, plan.again.firered)).unwrap_or_default();
+    let lg_paths: Vec<_> = plan
         .letsgo
         .iter()
         .flat_map(|lg| std::iter::once(&lg.game.path).chain(lg.update.as_ref().map(|u| &u.path)))
-        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .cloned()
         .collect();
-    let lg_groups = plan.letsgo.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    let lg_read = sources_of(&mut cx, "Let's Go", &lg_paths);
+    let lg_sources = lg_read.clone().unwrap_or_default();
+    let lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
     // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, and the Let's Go import carries the ones the game has over
     // either way (keep_bdsp_models, #823), so they are not made again because Let's Go's are (review of D-1291, proposal 8). Their size is Let's Go's
     // rule on their own height (bdsp_import make_variant, drawn_height) and their stride is Let's Go's measure (stride_speed): when Let's Go's Pokémon
     // were made and Brilliant Diamond's were not, those two numbers are written again from the models already made (refresh_bdsp_numbers: no game file,
     // no model made).
-    let bd_sources: Vec<_> = plan
+    let bd_paths: Vec<_> = plan
         .bdsp
         .iter()
         .flat_map(|bd| std::iter::once(&bd.game.path).chain(bd.update.as_ref().map(|u| &u.path)))
-        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .cloned()
         .collect();
+    let bd_read = sources_of(&mut cx, "Brilliant Diamond", &bd_paths);
+    let bd_sources = bd_read.clone().unwrap_or_default();
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
     let mut bd_row_refreshed = false;
-    let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
+    let bd_groups = plan.bdsp.as_ref().filter(|_| bd_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp)).unwrap_or_default();
     // Brilliant Diamond's reading beside the Let's Go importer: only when both are made in this run and Brilliant Diamond makes models (a row that
     // only writes numbers, or none, opens no game file).
     let bd_beside_wanted = plan.letsgo.is_some()
@@ -430,7 +538,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         cx.part(index, State::Running, "");
         let nothing = rom_groups.is_empty();
         cx.mark(&if nothing { "FireRed: already made from this file by this version; nothing to make".to_string() } else { format!("FireRed: making {}", names(&rom_groups)) });
-        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx, &rom_groups)) };
+        let result = if nothing { rom_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_firered(rom, &plan.dir, &work, &mut cx, &rom_groups)) };
         if result.is_ok() {
             let made: Vec<_> = rom_groups.iter().map(|g| crate::notes::note(&g.group, rom_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
@@ -454,11 +562,15 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         }
         let nothing = lg_groups.is_empty();
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
-        let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
+        let result = if nothing { lg_read.clone().map(|_| String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
         if let Ok(added) = &result {
+            let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
                 .iter()
-                .map(|g| crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" }))
+                .map(|g| {
+                    let n = crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" });
+                    crate::notes::with_stopped(n, &old, g.areas.as_deref(), stopped_of(&g.group, &cx.stopped))
+                })
                 .collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -472,6 +584,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ if nothing => ALREADY_ADDED.to_string(),
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
+        };
+        let ok = if cx.stopped.is_empty() || result.is_err() {
+            ok
+        } else {
+            format!("{ok} {} area(s) could not be finished; the next update makes them again (the log names them).", cx.stopped.len())
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
         index += 1;
@@ -493,7 +610,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
         bd_remade = !nothing;
-        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
+        let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
@@ -776,21 +893,71 @@ pub fn letsgo_space(lg: &LetsGo) -> u64 {
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
 /// can't be cancelled: stopping halfway would leave new and old game files mixed.
-fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
-    let dir = &plan.dir;
-    trail("checking the install folder");
-    if system::in_use(&dir.join(GAME_EXE)) {
-        return Err(format!("{APP_NAME} is running. Close the game and try again."));
+/// How many times, and how far apart, Setup tries to open the game's exe for writing before it says the game is running (a program that just ran it, or a scanner, may hold it
+/// for a moment; C11 12-21: an update waited with no line in its log between writing its marker and recreating the log).
+const IN_USE_TRIES: u32 = 5;
+const IN_USE_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One line, in the log when it is open and kept for it when it is not yet (and always in the trail).
+fn say(cx: &mut Ctx, early: &mut Vec<String>, text: &str) {
+    if cx.log.is_some() {
+        cx.log(text);
+    } else {
+        trail(text);
+        early.push(text.to_string());
     }
+}
+
+/// Everything `install_game` does before its log is recreated, each step with a line in the setup log first: the check of the game's exe (tried `tries` times, `gap` apart, each
+/// failure saying what the system answered), the check of the folder, the folder's creation. An install folder that is already ours (it holds the game or Setup's marker) gets its log
+/// before the first step, so a step that waits is the last line of a log that exists; any other folder gets it once its checks have passed (Setup writes nothing into a
+/// folder that is someone else's). `setup-log.txt` is the log; the lines said before it exists are written to its head.
+fn prepare_folder(dir: &Path, cx: &mut Ctx, tries: u32, gap: std::time::Duration) -> Result<(), String> {
+    let log_path = dir.join("setup-log.txt");
+    let mut early: Vec<String> = Vec::new();
+    if dir.join(GAME_EXE).exists() || dir.join(system::MARKER).exists() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path.clone());
+    }
+    say(cx, &mut early, "checking the install folder");
+    say(cx, &mut early, "checking that the game's exe is not running");
+    let exe = dir.join(GAME_EXE);
+    for attempt in 1..=tries {
+        match system::exe_held(&exe) {
+            None => break,
+            Some(why) if attempt < tries => {
+                say(cx, &mut early, &format!("the game's exe cannot be opened for writing ({why}); a program that ran it a moment ago or a scanner may still hold it; trying again (try {attempt} of {tries})"));
+                std::thread::sleep(gap);
+            }
+            Some(why) => {
+                say(cx, &mut early, &format!("the game's exe still cannot be opened for writing after {tries} tries ({why})"));
+                return Err(format!("{APP_NAME} is running. Close the game and try again."));
+            }
+        }
+    }
+    say(cx, &mut early, "checking that the folder holds only this game's or Setup's files");
     // The same check the window makes before Next, so an unattended run can't fill someone
     // else's folder either.
     if !system::folder_is_ours_or_empty(dir) {
         return Err(format!("{} already has other files in it. Choose an empty or new folder.", dir.display()));
     }
+    say(cx, &mut early, "making the install folder if it is not there");
     std::fs::create_dir_all(dir).map_err(|_| format!("Setup can't create the folder {}. Choose another folder.", dir.display()))?;
-    let log_path = dir.join("setup-log.txt");
-    cx.log = File::create(&log_path).ok();
-    cx.st.lock().unwrap().log_path = Some(log_path);
+    if cx.log.is_none() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path);
+        for line in &early {
+            if let Some(f) = cx.log.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
+    let dir = &plan.dir;
+    prepare_folder(dir, cx, IN_USE_TRIES, IN_USE_GAP)?;
     cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
     // What the update could not add again from remembered files (BUG-6d8abaac): in the log, not only in the window.
     for line in crate::choices::not_added_log(&plan.not_added_again) {
@@ -1023,6 +1190,17 @@ impl Tool {
         if status.success() {
             return Ok(lines);
         }
+        // A helper that ended with exit code 3 and named the maps that stopped made all the others: Setup goes on, says each in its log, and the notes do not
+        // call those maps up to date (the next update makes them again). A failure that is no map's own ends as it did.
+        let stopped: Vec<String> = std::mem::take(&mut self.out.lock().unwrap().stopped);
+        if status.code() == Some(EXIT_STOPPED) && !stopped.is_empty() {
+            for line in &stopped {
+                cx.log(line);
+            }
+            cx.stopped = stopped.iter().filter_map(|l| stopped_map(l)).collect();
+            cx.log(&format!("{} map(s) not whole: made again by the next update", cx.stopped.len()));
+            return Ok(lines);
+        }
         // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
         // with no line in the result or the log that said why).
         let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: self.out.lock().unwrap().stages.join("\n") };
@@ -1047,6 +1225,7 @@ impl Drop for Tool {
 /// its own part). The second is left running when the main one ends well: its own part takes it up (`BdBeside::finish`).
 fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str), beside: &mut BdBeside) -> Result<Vec<String>, String> {
     cx.stop = None;
+    cx.stopped.clear();
     let mut tool = Tool::start(cmd, cx, scrub_keys)?;
     let mut polls = 0u32;
     let status = loop {
@@ -1294,6 +1473,23 @@ fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
     }
 }
 
+/// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
+const STOPPED_MAP: &str = "STOPPED MAP ";
+const EXIT_STOPPED: i32 = 3;
+
+/// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
+fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
+    stopped.iter().filter(|(_, step)| (step == "rooms") == (group == "letsgo_rooms")).filter(|_| group == "letsgo_rooms" || group == "letsgo_scenery").map(|(name, _)| name.clone()).collect()
+}
+
+/// The (map, step) a "STOPPED MAP <map>: step <step>: <error>" line names.
+fn stopped_map(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix(STOPPED_MAP)?;
+    let (name, rest) = rest.split_once(": step ")?;
+    let step = rest.split_once(": ").map_or(rest, |(s, _)| s);
+    Some((name.trim().to_string(), step.trim().to_string()))
+}
+
 /// What a helper printed, already scrubbed: the last 400 lines (where failures are reported), every "== <stage>"
 /// line import_all.py prints, and the last "field: <area> (n of N)" and "pokemon <n>/<total> <key>: ..." lines, for
 /// progress.
@@ -1301,6 +1497,8 @@ fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
 struct ToolOutput {
     tail: std::collections::VecDeque<String>,
     stages: Vec<String>,
+    /// Every "STOPPED MAP <map>: step <step>: <error>" line printed (the tail keeps only the last 400).
+    stopped: Vec<String>,
     /// Every line printed so far (the tail keeps only the last 400).
     lines: u64,
     /// The progress lines printed since the last look, for `log_progress` to write to the setup log as they come.
@@ -1330,6 +1528,9 @@ impl ToolOutput {
         }
         if line.starts_with("== ") {
             self.stages.push(line.clone());
+        }
+        if line.starts_with(STOPPED_MAP) {
+            self.stopped.push(line.clone());
         }
         // Only a line that carries a count is the importer's place: "field: wet rules x took 26 s", "field: x is made again" and the like
         // changed the bar's place to the start of the stage (setup-map-count).
@@ -1606,16 +1807,7 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
         return Err(format!("expected output missing: {}", from.display()));
     }
     let (new, old) = (beside(to, ".new"), beside(to, ".old"));
-    if new.exists() {
-        std::fs::remove_dir_all(&new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
-    }
-    if old.exists() {
-        if to.exists() {
-            std::fs::remove_dir_all(&old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
-        } else {
-            std::fs::rename(&old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
-        }
-    }
+    clear_earlier(to, &new, &old)?;
     let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
     if let Some(free) = free.filter(|free| *free < need) {
         return Err(format!(
@@ -1635,15 +1827,34 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
             "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again.{left}"
         ));
     }
+    swap_in(&new, to, &old)
+}
+
+fn clear_earlier(to: &Path, new: &Path, old: &Path) -> Result<(), String> {
+    if new.exists() {
+        std::fs::remove_dir_all(new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
+    }
+    if old.exists() {
+        if to.exists() {
+            std::fs::remove_dir_all(old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
+        } else {
+            std::fs::rename(old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The new files `new` (beside `to`) replace `to`: `to` is renamed to `old`, `new` renamed in, `old` deleted last (see replace_dir_with).
+fn swap_in(new: &Path, to: &Path, old: &Path) -> Result<(), String> {
     let had = to.exists();
     if had {
-        if let Err(e) = std::fs::rename(to, &old) {
-            let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+        if let Err(e) = std::fs::rename(to, old) {
+            let left = std::fs::remove_dir_all(new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
             return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.{left}", to.display()));
         }
     }
-    if let Err(e) = std::fs::rename(&new, to) {
-        let back = if had { std::fs::rename(&old, to).err() } else { None };
+    if let Err(e) = std::fs::rename(new, to) {
+        let back = if had { std::fs::rename(old, to).err() } else { None };
         return Err(match back {
             None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
             Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
@@ -1653,13 +1864,39 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
     // delete). A copy another program still holds is left for the next run, which deletes `<to>.old` before it does anything; it never fails
     // an import whose files are already in the game.
     if had {
-        let _ = std::fs::remove_dir_all(&old);
+        let _ = std::fs::remove_dir_all(old);
     }
     Ok(())
 }
 
+/// The made folder `from` goes in place of `to` by RENAME, not by copy (speed review rec 7: the copy of the made files took about 2.5 minutes of an update): the work folder is
+/// renamed to `<to>.new` (it works only on one drive, and when no program holds the folder) and swapped in as a copy would be. Returns None when the rename is not possible
+/// (another drive, a folder in use, `from` missing): nothing was changed, and the caller copies as before.
+fn move_into_place(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<Result<(), String>> {
+    if !from.is_dir() {
+        return None;
+    }
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    if let Err(e) = clear_earlier(to, &new, &old) {
+        return Some(Err(e));
+    }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);      // a first install has no assets folder yet (the copy makes it too)
+    }
+    // A folder that cannot be renamed (another drive, in use) is left exactly where it was: the copy takes over.
+    rename(from, &new).ok()?;
+    Some(swap_in(&new, to, &old))
+}
+
+fn replace_dir_using(from: &Path, to: &Path, free: Option<u64>, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
+    match move_into_place(from, to, rename) {
+        Some(done) => done,
+        None => replace_dir_with(from, to, free, copy_file),
+    }
+}
+
 fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
-    replace_dir_with(from, to, system::free_space(to), &|a, b| std::fs::copy(a, b))
+    replace_dir_using(from, to, system::free_space(to), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b))
 }
 
 /// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
@@ -1776,8 +2013,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     std::fs::create_dir_all(&switch).map_err(|e| e.to_string())?;
     let base_nca = lgdir.join("game.nca");
     let update_nca = lgdir.join("update.nca");
-    let romfs = lgdir.join("romfs");
+    let work_romfs = lgdir.join("romfs");
+    // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
+    let cache = crate::romfs_cache::Cache::new(dir);
+    let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
+    let fingerprint = crate::romfs_cache::fingerprint(&sources).ok();
+    let kept = fingerprint.as_deref().and_then(|f| cache.lookup(f));
     let result = (|| {
+      let romfs = if let Some(kept) = kept {
+        cx.mark("Let's Go: unpacked files kept from the last run are the same: reused");
+        kept
+      } else {
         cx.mark("Let's Go: copying the game's program out of your files");
         cx.activity("Opening your Let's Go game", Some(0.));
         let total = lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size);
@@ -1810,7 +2056,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         cmd.current_dir(&lgdir);
         let unpacked = run_tool_with(&mut cmd, cx, true, |cx, _: &str| {
-            let written = system::folder_size(&romfs);
+            let written = system::folder_size(&work_romfs);
             cx.fraction((written as f32 / expected as f32).min(0.99));
         });
         let _ = std::fs::remove_dir_all(&switch);
@@ -1819,9 +2065,15 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if unpacked.as_ref().is_err_and(|e| e == CANCELLED) {
             return Err(CANCELLED.into());
         }
-        if unpacked.is_err() || !romfs.join("bin/archive").is_dir() {
+        if unpacked.is_err() || !work_romfs.join("bin/archive").is_dir() {
             return Err("Setup couldn't open your Let's Go game. Check that the keys file comes from a Switch whose system version is at least as new as the game and its update, and that the game files are complete.".into());
         }
+        // Kept for the next run (about 6 GB in the install's .setup-cache); when it cannot be kept (a full drive) this run goes on with what it unpacked.
+        match fingerprint.as_deref().map(|f| cache.store(f, &work_romfs)) {
+            Some(Ok(path)) => path,
+            _ => work_romfs.clone(),
+        }
+      };
 
         cx.mark("Let's Go: unpacked");
         let assets = repo(work).join("rust-prototype/assets");
@@ -1841,7 +2093,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
-            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref()), made("letsgo_rooms") && plan.rooms.is_none())
+            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
                 .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
@@ -1900,8 +2152,9 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
 
 /// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
 /// some maps only (the field importer clears the files of the maps it makes itself).
-fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>) -> bool {
-    scenery_made && field_maps.is_none()
+/// setup-remake-named: and the field script runs: a scenery made only for a stage a row names (battle, kit, spawns) empties nothing of the maps.
+fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &[&str]) -> bool {
+    scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
@@ -2039,6 +2292,10 @@ fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, p
         Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
         None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
     };
+    match plan.keyed_maps.as_deref() {
+        Some(maps) => cmd.env("FR3D_LETSGO_KEYED_MAPS", maps),
+        None => cmd.env_remove("FR3D_LETSGO_KEYED_MAPS"),
+    };
     // The rooms the same way (D-1108): the rooms importer makes these over the rooms the game has and keeps every other room as it is.
     match plan.rooms.as_deref() {
         Some(rooms) => cmd.env("FR3D_LETSGO_ROOMS", rooms),
@@ -2055,6 +2312,8 @@ struct LetsGoPlan {
     field_maps: Option<String>,
     /// The rooms made for some rooms only (`FR3D_LETSGO_ROOMS`, rooms.json's room names, comma between), D-1108.
     rooms: Option<String>,
+    /// Of `field_maps`, the maps named only by keyed rows (`FR3D_LETSGO_KEYED_MAPS`): the importer skips one whose key stands (SETUP-MAP-CACHE).
+    keyed_maps: Option<String>,
 }
 
 /// The scripts to run for these groups and, when the scenery is made for some maps only (`Recipe::areas`), the maps the field importer
@@ -2065,10 +2324,22 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms, keyed_maps: None } };
+    // setup-remake-named: a stage a row names (kit, battle, spawns) is made whole and its script runs; the maps it names are made by area; the field script runs only when a map is named.
+    let stage_script = |a: &str| match a {
+        "kit" => Some(LETSGO_SCRIPTS[1]),
+        "battle" => Some(LETSGO_SCRIPTS[3]),
+        "spawns" => Some(LETSGO_SCRIPTS[4]),
+        _ => None,
+    };
+    let maps: Vec<&String> = named.iter().filter(|a| stage_script(a).is_none()).collect();
+    let stages: Vec<&str> = named.iter().filter_map(|a| stage_script(a)).collect();
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
-    let scripts = scripts.into_iter().filter(|s| *s == LETSGO_SCRIPTS[0] || !scenery.iter().any(|x| x == s)).collect();
-    LetsGoPlan { scripts, field_maps: Some(maps), rooms }
+    let scripts = scripts.into_iter().filter(|s| if *s == LETSGO_SCRIPTS[0] { !maps.is_empty() } else { !scenery.iter().any(|x| x == s) || stages.contains(s) }).collect();
+    // The maps named only by keyed rows (SETUP-MAP-CACHE): those of the maps made by area; a stage name is never a map.
+    let keyed_all = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").keyed_areas;
+    let keyed = maps.iter().filter(|m| keyed_all.contains(**m)).map(|m| m.as_str()).collect::<Vec<_>>().join(",");
+    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms, keyed_maps: Some(keyed).filter(|k| !k.is_empty()) }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2297,7 +2568,7 @@ mod tests {
         let st: super::Shared = Default::default();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
         let mut ticks_saw_count = false;
@@ -2368,7 +2639,7 @@ mod tests {
         let keys = dir.join("prod.keys");
         std::fs::write(&keys, "header_key = 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n").unwrap();
         let bd = bd_for_test(&keys);
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut commands: Vec<String> = Vec::new();
         let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
             let line = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
@@ -2648,6 +2919,73 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were restored");
     }
 
+    /// Rec 7: on one drive the made folder is renamed into place, not copied: the files are the new ones, the work folder is gone (nothing was written twice), and
+    /// neither `.new` nor `.old` is left; the old folder's own files are gone.
+    #[test]
+    fn a_made_folder_on_the_games_drive_is_renamed_into_place_and_not_copied() {
+        let guard = crate::testdir::TestDir::new("replace-rename");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&to.join("gone.txt"), "old");
+        let copies = std::cell::Cell::new(0);
+        super::replace_dir_using(&from, &to, None, &|a, b| std::fs::rename(a, b), &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 0, "no file was copied");
+        assert_eq!(std::fs::read_to_string(to.join("sub/b.txt")).unwrap(), "new b");
+        assert!(!to.join("gone.txt").exists(), "the old folder is replaced whole");
+        assert!(!from.exists(), "the work folder was moved, not left beside a second copy");
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists());
+    }
+
+    /// A drive too short for a COPY is no reason to refuse a rename: nothing new is written.
+    #[test]
+    fn a_rename_needs_no_free_space() {
+        let guard = crate::testdir::TestDir::new("replace-rename-free");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/models"));
+        put(&from.join("big.bin"), &"x".repeat(3 << 20));
+        super::replace_dir_using(&from, &to, Some(1), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b)).unwrap();
+        assert!(to.join("big.bin").is_file());
+    }
+
+    /// Another drive (or a folder a program holds): the rename fails, nothing was changed, and the copy runs as it always did.
+    #[test]
+    fn a_rename_that_cannot_be_done_falls_back_to_the_copy_with_the_old_folder_untouched() {
+        let guard = crate::testdir::TestDir::new("replace-rename-fallback");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/items"));
+        put(&from.join("a.txt"), "new a");
+        put(&to.join("keep.txt"), "old keep");
+        let copies = std::cell::Cell::new(0);
+        let cross_drive = |_: &Path, _: &Path| Err(std::io::Error::other("not the same drive"));
+        super::replace_dir_using(&from, &to, Some(u64::MAX), &cross_drive, &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 1, "the copy ran");
+        assert_eq!(std::fs::read_to_string(to.join("a.txt")).unwrap(), "new a");
+        assert!(from.join("a.txt").is_file(), "a copy leaves the work folder as it was");
+        // and a copy that fails after a failed rename still leaves the old folder exactly as it was
+        let to2 = root.join("game/assets/music");
+        put(&to2.join("keep.txt"), "old keep 2");
+        let err = super::replace_dir_using(&from, &to2, None, &cross_drive, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to2.join("keep.txt")).unwrap(), "old keep 2");
+    }
+
+    /// An earlier run stopped between the two renames: `<to>.old` and no `<to>`; the rename path puts it back first, as the copy path does.
+    #[test]
+    fn an_earlier_stop_between_the_renames_is_put_back_before_a_rename_too() {
+        let guard = crate::testdir::TestDir::new("replace-rename-leftover");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
+        // the rename of the made folder into `.new` fails: the old folder must be back in place, not left as `.old`
+        let err_rename = |_: &Path, _: &Path| Err(std::io::Error::other("held"));
+        let err = super::replace_dir_using(&from, &to, None, &err_rename, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep");
+    }
+
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
     /// setup began; its other lines are not progress. A real helper prints six lines and ends; the log has the four progress lines in order.
     #[test]
@@ -2658,7 +2996,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-progress-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
@@ -2797,7 +3135,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-stop-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_rooms.py & echo rooms: Route25_SeaCottage: a piece has no cell & exit 1"]);
         let e = run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap_err();
@@ -2813,6 +3151,38 @@ mod tests {
         let log = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(log.contains("STOPPED: rooms: Route25_SeaCottage: a piece has no cell"), "{log}");
+    }
+
+    /// stop-named-not-fatal: a helper that ends with exit code 3 after naming the maps that stopped is no failure: its lines are in the log, `cx.stopped` holds
+    /// each (map, step) for the notes, and the part is not stopped; exit code 3 with no such line, and any other code, still fail as before.
+    #[test]
+    fn a_helper_that_names_stopped_maps_and_ends_with_exit_3_is_not_a_failure() {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-stopped-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-log.txt");
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_field.py & echo STOPPED MAP route12: step wet rules: ValueError: a crown & echo STOPPED MAP Room_B: step rooms: SystemExit: rooms: Room_B & exit 3"]);
+        run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).expect("the other maps were made: Setup goes on");
+        assert_eq!(cx.stopped, vec![("route12".to_string(), "wet rules".to_string()), ("Room_B".to_string(), "rooms".to_string())]);
+        assert!(cx.stop.is_none());
+        assert_eq!(stopped_of("letsgo_scenery", &cx.stopped), vec!["route12".to_string()]);
+        assert_eq!(stopped_of("letsgo_rooms", &cx.stopped), vec!["Room_B".to_string()]);
+        assert!(stopped_of("letsgo_people", &cx.stopped).is_empty());
+        let mut none = crate::system::hidden("cmd");
+        none.args(["/C", "echo == import_letsgo_field.py & echo boom & exit 3"]);
+        assert_eq!(run_tool_with(&mut none, &mut cx, false, |_, _| {}).unwrap_err(), "helper exit code 3", "exit 3 with no map named is a failure");
+        assert!(cx.stopped.is_empty());
+        let mut other = crate::system::hidden("cmd");
+        other.args(["/C", "echo STOPPED MAP route12: step wet rules: x & exit 1"]);
+        assert_eq!(run_tool_with(&mut other, &mut cx, false, |_, _| {}).unwrap_err(), "helper exit code 1");
+        drop(cx);
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(log.contains("STOPPED MAP route12: step wet rules: ValueError: a crown") && log.contains("2 map(s) not whole"), "{log}");
     }
 
     /// Proposal 8 (the coordinator's C): Brilliant Diamond is not made again because Let's Go's Pokémon were; its sizes and strides are written again
@@ -2869,9 +3239,16 @@ mod tests {
         let plan = super::letsgo_plan(&whole);
         assert_eq!(plan.field_maps, None);
         assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
+        // setup-remake-named: a row that names a stage beside maps runs that stage whole and the maps by area; a stage alone runs no field script and empties no map.
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle", "pewter", "route24"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (Some("pewter,route24"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["battle"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.scripts.clone()), (None, vec!["import_letsgo_battle.py"]), "a stage alone: no field script");
+        assert!(!super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), "and the maps are not emptied for it");
+        assert!(super::clears_whole_scenery(true, None, &super::letsgo_plan(&[group("letsgo_scenery", None)]).scripts), "the whole scenery still empties them");
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
-        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
+        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None, keyed_maps: None });
         // D-1108: the rooms for two rooms, with the scenery for one map: each list goes to its own importer.
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter"])), group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
         assert_eq!((plan.field_maps.as_deref(), plan.rooms.as_deref()), (Some("pewter"), Some("SSAnne_2F_Corridor,SilphCo_3F")));
@@ -2898,7 +3275,7 @@ mod tests {
         let present = || (letsgo.join("route3_1.glb").is_file(), letsgo.join("rooms").join("a.json").is_file());
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (true, true), "an update of two maps empties nothing: the importer clears those maps itself");
         // D-1108: an update of two rooms empties no room either (import_letsgo's own rule: rooms made, and made whole).
         let plan = super::letsgo_plan(&[group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
@@ -2909,7 +3286,7 @@ mod tests {
         assert_eq!(present(), (true, false), "the rooms whole empty the rooms' folder");
         fill();
         let plan = super::letsgo_plan(&[group("letsgo_scenery", None)]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref(), &plan.scripts), false).unwrap();
         assert_eq!(present(), (false, true), "a whole scenery empties its files and leaves the rooms'");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2922,7 +3299,7 @@ mod tests {
         let env = |cmd: &std::process::Command, name: &str| cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
         let env_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_FIELD_MAPS");
         let rooms_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_ROOMS");
-        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from) };
+        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from), keyed_maps: None };
         let work = Path::new("work");
         let romfs = Path::new("romfs");
         let all = &LETSGO_SCRIPTS[..];
@@ -2935,6 +3312,35 @@ mod tests {
         assert_eq!(env_of(&other), Some(None), "an update of other groups removes it too");
         let rooms = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, &plan(None, Some("SSAnne_2F_Corridor,SilphCo_3F")));
         assert_eq!(rooms_of(&rooms), Some(Some("SSAnne_2F_Corridor,SilphCo_3F".to_string())), "D-1108: an update of named rooms passes exactly those rooms");
+        // SETUP-MAP-CACHE: the maps named only by keyed rows are passed too, and removed from every other run.
+        let keyed_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_KEYED_MAPS");
+        let with_keys = super::LetsGoPlan { scripts: vec![], field_maps: Some("pewter,route24".into()), rooms: None, keyed_maps: Some("route24".into()) };
+        let keyed = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, &with_keys);
+        assert_eq!(keyed_of(&keyed), Some(Some("route24".to_string())), "the keyed maps of an update are passed");
+        assert_eq!(keyed_of(&some), Some(None), "an update with no keyed rows removes the variable");
+        assert_eq!(keyed_of(&whole), Some(None), "a whole import removes it too");
+    }
+
+    /// SETUP-MAP-CACHE: the maps passed as keyed are the ones every named row wrote keyed; a map a row that is not keyed names is a floor.
+    #[test]
+    fn the_scenery_plan_passes_the_maps_only_keyed_rows_name() {
+        let row = |id: &str, areas: &[&str], keyed: bool| crate::notes::Row { id: id.into(), was: None, areas: areas.iter().map(|a| a.to_string()).collect(), changes: None, gains: None, keyed };
+        let mut scenery = crate::notes::Recipe { group: "letsgo_scenery".into(), folder: String::new(), from: String::new(), recipe: 1, stages: vec![], needs: vec![], rows: vec![
+            row("old", &["pewter", "route24"], false), row("new", &["route24", "cerulean"], true)], areas: Some(vec!["cerulean".into(), "pewter".into(), "route24".into()]), keyed_areas: vec!["cerulean".into()] };
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps.as_deref(), Some("cerulean"), "route24 is named by an old row too: a floor");
+        scenery.keyed_areas.clear();
+        // With a stage a row names beside the maps: the stage runs whole, the maps by area, and only a map (never the stage name) goes to the key.
+        scenery.stages = [0, 1, 3, 4].iter().map(|i| super::LETSGO_SCRIPTS[*i].to_string()).collect();
+        scenery.areas = Some(vec!["battle".into(), "cerulean".into(), "pewter".into()]);
+        scenery.keyed_areas = vec!["battle".into(), "cerulean".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps.as_deref(), plan.keyed_maps.as_deref(), plan.scripts.clone()), (Some("cerulean,pewter"), Some("cerulean"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        scenery.areas = Some(vec!["battle".into()]);
+        scenery.keyed_areas = vec!["battle".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps, plan.keyed_maps, plan.scripts), (None, None, vec!["import_letsgo_battle.py"]), "a stage alone: no maps, no key");
+        scenery.keyed_areas.clear();
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps, None, "no keyed map: nothing is passed");
     }
 
     #[test]
@@ -3001,6 +3407,108 @@ mod tests {
         assert_eq!(theirs, super::LETSGO_SCRIPTS);
     }
 
+    /// C11 12-21 (an update that waited with no line in its log): every step before the log is recreated says so in the log first, in order; an install folder that is already ours has
+    /// its log before the first step, a new folder gets the lines at the head of the log it makes once its checks pass.
+    #[test]
+    fn each_step_before_the_log_is_recreated_has_its_line_in_the_log() {
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let steps = ["checking the install folder", "checking that the game's exe is not running", "checking that the folder holds only this game's or Setup's files", "making the install folder if it is not there"];
+        for (name, ours) in [("ours", true), ("fresh", false)] {
+            let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("prepare-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            if ours {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(super::GAME_EXE), b"exe").unwrap();
+                std::fs::write(dir.join("setup-log.txt"), "the older log").unwrap();
+            }
+            let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+            super::prepare_folder(&dir, &mut cx, 2, std::time::Duration::from_millis(5)).unwrap();
+            drop(cx);
+            let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+            let mut at = 0;
+            for step in steps {
+                let found = log[at..].find(step).unwrap_or_else(|| panic!("{name}: no line '{step}' (in order) in the log: {log}"));
+                at += found + step.len();
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The check of the game's exe tries again and says what the system answered each time instead of waiting silently; a held exe ends as "running" after the last try.
+    #[test]
+    fn a_held_game_exe_is_tried_again_with_a_line_each_time_and_then_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(super::GAME_EXE);
+        std::fs::write(&exe, b"exe").unwrap();
+        let _holder = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&exe).unwrap();
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let err = super::prepare_folder(&dir, &mut cx, 3, std::time::Duration::from_millis(5)).unwrap_err();
+        drop(cx);
+        assert!(err.contains("is running"), "{err}");
+        let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+        assert!(log.contains("trying again (try 1 of 3)") && log.contains("trying again (try 2 of 3)"), "a line for each try: {log}");
+        assert!(log.contains("still cannot be opened for writing after 3 tries"), "{log}");
+        drop(_holder);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A scanner holds the marker for a moment as Setup ends: it is still removed, not left to say "being updated" for an hour.
+    #[test]
+    fn a_marker_held_for_a_moment_is_removed_all_the_same() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("fr3d-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = Updating::begin(&dir).unwrap();
+        let path = dir.join(system::UPDATING);
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();      // read shared only: no delete while it is open
+        let free = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            drop(held);
+        });
+        drop(marker);
+        free.join().unwrap();
+        assert!(!path.exists(), "the marker stayed behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file that never delivers is waited for, named, and ended by Stop with the message; nothing ends it before.
+    #[test]
+    fn a_file_that_never_delivers_ends_on_stop_with_the_message() {
+        let st: Shared = Arc::new(Mutex::new(Status::default()));
+        let cancel = AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let (release, never) = std::sync::mpsc::channel::<()>();
+        let read = crate::watched::Watched::start(move |_| never.recv().is_ok());
+        let st2 = st.clone();
+        let player = std::thread::spawn(move || {
+            let began = std::time::Instant::now();
+            while began.elapsed() < Duration::from_secs(3) && !st2.lock().unwrap().activity.starts_with("Waiting for gone.nsp") {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let seen = st2.lock().unwrap().clone();
+            st2.lock().unwrap().skip = true;
+            std::thread::sleep(Duration::from_secs(3));
+            drop(release);      // the read is let go only long after Stop, so a Stop that is not heard fails the test instead of hanging it
+            seen
+        });
+        let began = std::time::Instant::now();
+        let out = follow(&mut cx, "gone.nsp", read, Duration::from_millis(300));
+        assert!(began.elapsed() < Duration::from_secs(3), "Stop ends it at once: {:?}", began.elapsed());
+        let seen = player.join().unwrap();
+        assert!(seen.reading && seen.activity.starts_with("Waiting for gone.nsp") && seen.activity.ends_with("Stop goes on without it."), "{}", seen.activity);
+        assert!(out.clone().is_err_and(|e| e.starts_with("Setup went on without gone.nsp")), "{out:?}");
+        assert!(!st.lock().unwrap().reading && !cancel.load(Ordering::Relaxed), "the rest of the run is not cancelled");
+    }
+
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see
     /// a_panic_in_the_work_finishes_the_job_with_a_message); it holds the time it began; it is one of setup's files.
     #[test]
@@ -3017,6 +3525,7 @@ mod tests {
         }
         assert!(!marker.exists(), "removed when the work ends");
         assert!(system::is_setup_file(system::UPDATING));
+        assert!(system::is_setup_file(crate::romfs_cache::FOLDER), "uninstall takes the kept unpacked files with the rest");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3131,7 +3640,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
@@ -3252,8 +3761,14 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).contains(pid.trim())
     }
 
+    /// A helper's own wait for another's file, in its script: what happens next is ordered by the file, never by how long PowerShell takes to start on a busy PC.
+    /// Bounded (two minutes) so a helper that never gets the file ends and the test fails instead of hanging.
+    fn awaits(file: &str) -> String {
+        format!("for ($i = 0; $i -lt 1200 -and -not (Test-Path '{file}'); $i++) {{ Start-Sleep -Milliseconds 100 }}")
+    }
+
     fn wait_for(file: &Path) {
-        for _ in 0..200 {
+        for _ in 0..1200 {
             if file.exists() {
                 return;
             }
@@ -3265,7 +3780,7 @@ mod tests {
     fn with_cx<R>(cancel: &AtomicBool, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let st: Shared = Default::default();
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         f(&mut cx)
     }
 
@@ -3275,9 +3790,9 @@ mod tests {
     fn the_reading_starts_when_the_importer_has_begun_and_the_part_takes_it_up() {
         let dir = crate::testdir::TestDir::new("beside-order");
         let d = dir.path().to_string_lossy().replace('\'', "''");
-        let main = format!("Start-Sleep -Milliseconds 300; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 4; Set-Content '{d}\\main-ended' x");
-        // The reading is slow to start, as PowerShell is on a PC under load (a reading that waited for the whole of the main run's four seconds failed that way).
-        let side = format!("Start-Sleep -Seconds 6; Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
+        // The importer ends only once the reading has written its first file: the two ran beside each other, whatever a busy PC made each start cost.
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; Set-Content '{d}\\main-ended' x", awaits(&format!("{d}\\side-started")));
+        let side = format!("Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
             let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
@@ -3318,12 +3833,13 @@ mod tests {
     fn an_importer_that_fails_ends_the_reading_and_shows_its_own_cause() {
         let dir = crate::testdir::TestDir::new("beside-main-fails");
         let d = dir.path().to_string_lossy().replace('\'', "''");
-        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 3; [Console]::Out.WriteLine('the field importer broke'); exit 3";
+        // The importer fails only once the reading has said its process id (on a busy PC it had been ended before it could).
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; [Console]::Out.WriteLine('the field importer broke'); exit 3", awaits(&format!("{d}\\side.pid")));
         let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
             let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
-            let out = run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside);
+            let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
             assert!(out.is_err());
             assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("the field importer broke"));
             wait_for(&dir.path().join("side.pid"));
@@ -3424,7 +3940,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = system::hidden("cmd.exe");
         cmd.args(["/C", "start /B ping -n 40 127.0.0.1 > nul & echo the last line"]);
         let began = std::time::Instant::now();
@@ -3469,7 +3985,7 @@ mod tests {
         let (st2, cancel2, script) = (st.clone(), cancel.clone(), script.to_string());
         let handle = std::thread::spawn(move || {
             let repaint = || {};
-            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
             let mut cmd = system::hidden("powershell.exe");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
             let _ = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});

@@ -1,0 +1,32 @@
+{
+  "id": "the-corners-of-a-water-hole-in-a-sevii-lawn-are-eased",
+  "areas": [
+    "bond_bridge",
+    "cape_brink",
+    "kindle_road",
+    "navel_rock_exterior",
+    "one_island",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "memorial_pillar",
+    "resort_gorgeous",
+    "water_labyrinth",
+    "birth_island_exterior",
+    "green_path",
+    "outcast_island",
+    "ruin_valley",
+    "sevault_canyon_entrance",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "water_path"
+  ],
+  "changes": "Where a pond or a stretch of water is cut into a Sevii island's lawn, the lawn's edge, the bank face under it and the bed below it each had the water cells' sharp square corners and did not meet at them; each outer corner of a water hole, also where rock walls it, is now cut across, and the lawn, the bank face and the bed all end at the same cut points",
+  "gains": "better shores and seas",
+  "at": "1.3.2"
+}

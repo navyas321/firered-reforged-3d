@@ -137,7 +137,11 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let data = &session.data;
-    let list = bag_screen::items(&session, bag.pocket);
+    let list = match &bag.demo {
+        // the TEACHY TV's demonstration bag, not the player's
+        Some(rows) => rows.get(bag.pocket).cloned().unwrap_or_default(),
+        None => bag_screen::items(&session, bag.pocket),
+    };
     let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
     let current = list.get(cursor).copied();
     let actions = bag_screen::actions_for(bag.pocket, bag.registered_here);
@@ -168,7 +172,7 @@ pub(super) fn draw(
     let rows_at_once = super::list_window::rows_shown(height, list.len(), t::ROW_H, t::GAP_CARDS);
     let panel_at = panel_layout(height);
     let sort_name = firered_native_prototype::core::BAG_SORTS[usize::from(session.state.bag.meta.sort[bag.pocket.min(4)]) % firered_native_prototype::core::BAG_SORTS.len()];
-    let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once} {:?} {sort_name}", bag.mode, bag.give, bag.moving);
+    let state = format!("{shown:?} {:?} {cursor} {:?} {rows_at_once} {:?} {sort_name} {}", bag.mode, bag.give, bag.moving, bag.demo_shade);
     if draw.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -242,6 +246,10 @@ pub(super) fn draw(
                                 }
                             });
                         });
+                        // The TM CASE demonstration darkens the description window while the POKe DUDE speaks over it (tm_case.c SetDescriptionWindowShade).
+                        if bag.demo_shade {
+                            p.spawn((Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100.), height: percent(100.), ..default() }, BackgroundColor(Color::srgba(0., 0., 0., 0.35)), GlobalZIndex(1)));
+                        }
                         // The description takes what is left, never more (a long one is clipped, the buttons stay at the bottom).
                         p.spawn(Node { flex_grow: 1., flex_shrink: 1., min_height: px(0.), overflow: Overflow::clip(), ..default() }).with_child(kit.text(t::BODY, shown.description.clone(), t::INK));
                         // Picking for a GIVE (a card's or the boxes'), A gives at once and the BAG has no item menu (Task_ItemContext_PcBoxGive,

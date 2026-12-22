@@ -316,6 +316,27 @@ def source_of(module, qual, folder=HERE):
     return _segment(mod, node), node, mod
 
 
+def constants_digest(roots, folder=HERE):
+    """sha256 of every top-level statement that is not a function (constants, tables, loops, `if`s, and a class's own non-method statements) of every
+    module the roots reach. The traced functions hash the constants of their own module they name; a constant of ANOTHER module, one built from another
+    and a top-level statement are in no function's text, so a change in any of them moves this (coarse on purpose: it moves every map, never a stale one)."""
+    h = hashlib.sha256()
+    for m in modules(roots, folder):
+        M = _mod_once(folder, m)
+        for node in M.tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if isinstance(node, ast.ClassDef):
+                for sub in node.body:
+                    if not isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        h.update(('%s.%s:%s\n' % (m, node.name, _segment(M, sub))).encode())
+                continue
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+                continue
+            h.update(('%s:%s\n' % (m, _segment(M, node))).encode())
+    return h.hexdigest()
+
+
 def named_digest(names, folder=HERE):
     """sha256 of the source of each (module, name) of `names`, plus the top-level constants of its module that the function mentions by name."""
     h = hashlib.sha256()

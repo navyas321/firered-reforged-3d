@@ -1,0 +1,9 @@
+{
+  "id": "a-row-of-houses-in-a-big-group-is-a-building-for-the-entry-in-it",
+  "areas": [
+    "saffron"
+  ],
+  "changes": "Houses side by side that Let's Go draws as parts of one big group (a town's houses are three groups) are told apart by their parts: a cluster of parts that no door an entry took holds is a building for the nearest entry that has none, up to 30 tiles long, with its door at the entry's own house.",
+  "gains": "more of Let's Go's own houses and gates",
+  "at": "1.3.2"
+}

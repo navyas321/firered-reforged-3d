@@ -52,7 +52,7 @@ def test_no_leftover_cut_on_a_cave_a_lane_map_route_17_or_a_fence_off_the_fence_
     assert f.fence_leftover_trim(MD, [thing(posts)], dict(fm, rails={(1, 1)}), 'route2') == set()
     assert f.fence_leftover_trim(MD, [thing(posts)], fm, 'route17') == set()
     far = post(5.0, 5.2)
-    assert f.fence_leftover_trim(MD, [thing(far)], fm, 'route2') == set(), 'a post that borders no fence cell is no business of this rule'
+    assert f.fence_leftover_trim(MD, [thing(far + rail(5.3, 6.0))], fm, 'route2') == set(), 'a post with its rail beside it is a fence post wherever it stands'
 
 
 def test_the_cut_keys_are_not_asked_twice():
@@ -74,3 +74,15 @@ def test_the_row_names_the_maps_the_rule_reached_on_the_1_3_0_files():
     row = json.load(open(os.path.join(root, 'a-fence-cell-with-no-rail-keeps-the-fills-fence.json'), encoding='utf-8'))
     assert row['at'] == '1.3.0'
     assert sorted(row['areas']) == ['route14', 'route18', 'route2', 'route21_north', 'route22', 'route8', 'saffron', 'vermilion']
+
+
+def test_a_post_with_no_rail_beside_it_goes_wherever_it_stands_and_a_post_with_its_rail_stays():
+    # fence-doubles: Route 8's six posts at z 8.75, 1 m apart, their rails taken by the cut: nothing of them stays; a row with its rail keeps its posts
+    fm = fm_row()
+    lone = post(5.0, 5.2) + post(6.0, 6.2) + post(7.0, 7.2)
+    got = f.fence_leftover_trim(MD, [thing(lone)], fm, 'route8')
+    assert len(got) == 6, got
+    held = f.fence_leftover_trim(MD, [thing(lone + rail(5.2, 6.0) + rail(6.2, 7.0))], fm, 'route8')
+    assert held == set(), 'posts joined by their rails stay'
+    assert f.fence_leftover_trim(MD, [thing(lone)], fm, 'route17') == set(), 'route 17 keeps its fence line (the owner\'s call)'
+    assert f.fence_leftover_trim(dict(MD, cave=True), [thing(lone)], fm, 'route8') == set()

@@ -1,0 +1,40 @@
+"""furn-made-by-rule (owner pick 12-21 16:29): a piece made by rule takes FireRed's own colour, the mean colour of the metatile picture on its cell.
+
+The colours are read from tile-colours.json alone (tools/make_tile_colours.py makes it where the decomp is; a player's PC has no decomp). A metatile the
+table lacks leaves the maker its own default colour, with one line in the log, and never stops a room."""
+import json
+import os
+
+TABLE = 'tile-colours.json'
+_tables = {}
+_told = set()
+
+
+def _table(proto):
+    if proto not in _tables:
+        try:
+            with open(os.path.join(proto, TABLE), encoding='utf-8') as f:
+                _tables[proto] = json.load(f)
+        except (OSError, ValueError) as error:
+            print(f'rooms: {TABLE} cannot be read ({type(error).__name__}): the made pieces take their own default colours', flush=True)
+            _tables[proto] = {}
+    return _tables[proto]
+
+
+def metatile_rgb(proto, tilesets, mid):
+    """(r, g, b) in 0..1 of metatile `mid` of a map whose tilesets are `tilesets` [primary, secondary] (as world.json holds them), or None where the picture is
+    all clear or the table does not hold it."""
+    row = _table(proto).get('|'.join(tilesets), {})
+    if str(mid) not in row:
+        key = (proto, tuple(tilesets), mid)
+        if _table(proto) and key not in _told:
+            _told.add(key)
+            print(f'rooms: no FireRed colour for metatile {mid} of {"|".join(tilesets)}: the maker\'s own default', flush=True)
+        return None
+    got = row[str(mid)]
+    return tuple(got) if got else None
+
+
+def cell_rgb(proto, fr, cell):
+    w = len(fr['tiles'][0])
+    return metatile_rgb(proto, fr['tilesets'], fr['cells'][cell[1] * w + cell[0]] & 0x3FF)

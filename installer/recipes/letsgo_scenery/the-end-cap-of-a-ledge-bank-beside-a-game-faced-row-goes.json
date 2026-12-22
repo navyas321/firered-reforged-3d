@@ -1,0 +1,13 @@
+{
+  "id": "the-end-cap-of-a-ledge-bank-beside-a-game-faced-row-goes",
+  "areas": [
+    "pewter",
+    "route22",
+    "route4",
+    "route7",
+    "route9"
+  ],
+  "changes": "Where a jump ledge row has the game's own face alone (Let's Go's bank gives the drop on half of its cells or fewer), the end cap of the model's bank that stood beside the row's end, a low piece that lies wholly in the row's cells and the one cell past its end, is left out whole. A short piece (4 tiles or less) along the row's end with no corner of another piece within 0.3 of its far end and its top running down to the ground there goes the same way. A wall that runs on past that cell, or stands higher than the ledge's upper ground, or meets another piece, stays",
+  "gains": "better hills and ledges",
+  "at": "1.3.2"
+}

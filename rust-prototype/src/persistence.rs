@@ -34,6 +34,10 @@ use std::path::{Path, PathBuf};
 /// How long the line of a save's success stays after it has been printed: SetSaveDialogDelayTo60Frames (start_menu.c 668, called at 813 by SaveDialogCB_PrintSaveResult)
 /// and SaveDialog_Wait60FramesOrAButtonHeld (671-687) count 60 game frames. Not counted here: the jingle (SE_SAVE, 829) and the A button that ends it early.
 pub const SAVE_LINE_FRAMES: f32 = 60.;
+/// The hook of a save's result line: `SE_SAVE` when it is saved, `SE_BOO` when it could not be.
+pub fn save_hook(saved: bool) -> &'static str {
+    if saved { "save" } else { "save.fail" }
+}
 /// A note that is no save's success (a save's error, which FireRed holds for 60 frames and then for A: SaveDialog_Wait60FramesThenCheckAButtonHeld, 849; a
 /// rules change; a notice): 240 game frames, as long as the 4 seconds it was.
 pub const NOTE_FRAMES: f32 = 240.;
@@ -116,6 +120,8 @@ pub(super) struct Session {
     /// One line for the text box and the game frames it still shows ("RED saved the game."): counted by `count_notice_down` in the game's own frames
     /// (59.7 a second at game speed 1), not in the seconds of the clock on the wall.
     pub notice: Option<(String, f32)>,
+    /// The sounds a save asked for since the sound system last took them (`say_saved`): hooks of sound_hooks.rs.
+    pub sounds: Vec<&'static str>,
     /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
     pub autosave: bool,
     /// What the last good save held (a mark of the game's content, see `content_mark`) and when it was written: quitting
@@ -383,6 +389,7 @@ fn to_story(saved: &mut Save, data: &Data, world: &World) -> Result<bool, String
 }
 
 fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
+    finish_writing(path)?;
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut saved: Save = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if saved.save_format > SAVE_FORMAT {
@@ -544,6 +551,7 @@ impl Session {
             self.actor_initialized = old_initialized;
             return Err(e);
         }
+        let _ = finish_writing(&self.recovery_path());
         let _ = std::fs::remove_file(self.recovery_path());
         *game = fresh;
         self.active = enabled;
@@ -569,6 +577,7 @@ impl Session {
             loaded_from: None,
             error: String::new(),
             notice: None,
+            sounds: Vec::new(),
             autosave: false,
             saved: None,
             save_failed: false,
@@ -751,6 +760,12 @@ impl Session {
         }
     }
     fn store(&mut self, path: &Path, game: &Game) -> Result<(), String> {
+        finish_writing(path)?;
+        let bytes = self.save_bytes(game)?;
+        self.write_save(path, bytes)
+    }
+    /// The save of the game as it is now.
+    fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
         self.absorb_fixture_items(game);
         let position = Position::capture(game);
         self.state.play = Some(Play::Story);
@@ -768,7 +783,9 @@ impl Session {
             actor_initialized: self.actor_initialized,
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
         };
-        let bytes = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
+        serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
+    }
+    fn write_save(&mut self, path: &Path, bytes: Vec<u8>) -> Result<(), String> {
         // V3-5: write a temporary file, keep the save it replaces as the one previous file, then move the new one
         // in. A save that could not be read does not replace its previous file (the last good one). The AUTOSAVE
         // keeps none (V3-13).
@@ -899,6 +916,14 @@ impl Session {
     /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
     /// Over another game's save (asked first, V3-3 / V3-10) nothing of that game is left: once this save is
     /// whole, the previous file holding it is deleted too.
+    /// The line a save the player asked for leaves in the text box, and its sound: "saved the game" plays `SE_SAVE` and a failure `SE_BOO` as the line is
+    /// printed (start_menu.c 821 and 841). An autosave is the game's own and is silent: it does not come through here.
+    pub fn say_saved(&mut self, saved: &Result<String, String>) {
+        let ok = saved.is_ok();
+        let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
+        self.notice = Some((line, if ok { SAVE_LINE_FRAMES } else { NOTE_FRAMES }));
+        self.sounds.push(save_hook(ok));
+    }
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
         if !self.active {
             return Err("Saving is off for this run".into());
@@ -929,6 +954,22 @@ impl Session {
         // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
         Ok(format!("{} saved the game.", self.state.player_name()))
     }
+    /// The same, its file work on a thread of its own (BUG-24511ded: a map change makes one due, and the write held that frame). The bytes are made here, from the
+    /// game as it is now.
+    pub fn save_recovery_behind(&mut self, game: &Game) -> Result<(), String> {
+        if !self.active || !self.autosave {
+            return Ok(());
+        }
+        let (path, bytes) = (self.recovery_path(), self.save_bytes(game)?);
+        finish_writing(&path)?;
+        let file = path.clone();
+        let write = std::thread::spawn(move || {
+            let pending = path.with_extension("pending");
+            std::fs::write(&pending, bytes).and_then(|()| std::fs::rename(&pending, &path)).map_err(|e| e.to_string())
+        });
+        WRITING.lock().unwrap_or_else(|e| e.into_inner()).push((file, write));
+        Ok(())
+    }
     /// The quiet recovery point (never asked for; see the module notes).
     pub fn save_recovery(&mut self, game: &Game) -> Result<(), String> {
         if !self.active || !self.autosave {
@@ -936,6 +977,22 @@ impl Session {
         }
         self.store(&self.recovery_path(), game)
     }
+}
+
+/// The autosaves on their way to the disk, by file: every other write, read or removal of that file waits for its own (`finish_writing`).
+static WRITING: std::sync::Mutex<Vec<(PathBuf, std::thread::JoinHandle<Result<(), String>>)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn writing(path: &Path) -> bool {
+    WRITING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(p, _)| p == path)
+}
+
+pub(super) fn finish_writing(path: &Path) -> Result<(), String> {
+    let mut all = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(i) = all.iter().position(|(p, _)| p == path) else { return Ok(()) };
+    let (_, write) = all.remove(i);
+    drop(all);
+    write.join().unwrap_or_else(|_| Err("the write did not finish".to_string()))
 }
 
 /// A quiet moment for a recovery point: no battle, no script, no dialogue, no step under way (BL-2948).
@@ -1020,7 +1077,7 @@ pub(super) fn update(
     *last = Some(now);
     if *due && !session.party_lent && super::field_screen::may_save(&field, game, battle.active, director.returning()) {
         *due = false;
-        if let Err(e) = session.save_recovery(game) {
+        if let Err(e) = session.save_recovery_behind(game) {
             session.error = format!("The autosave could not be written: {e}");
         }
     }
@@ -1181,6 +1238,27 @@ pub(crate) mod tests {
         }
         count_notice_down(&mut replayed, &mut carry, game_time_of(true, 0.5, 2.), false);
         assert!(replayed.is_none(), "after the 60th replay update");
+    }
+
+    /// AUDIO-CENSUS must-fix 10: a save the player asked for plays SE_SAVE with its line, a failed one SE_BOO and its reason; the line is the same.
+    #[test]
+    fn a_save_the_player_asked_for_has_its_sound_and_a_failed_one_its_own() {
+        use firered_native_prototype::sound_hooks::{Sound, lookup};
+        let world = world();
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-savesound-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(base.join("s.json"), true, &mut game, &world, 5);
+        let saved = session.save_now(&game);
+        session.say_saved(&saved);
+        assert_eq!(session.sounds, ["save"]);
+        assert_eq!(session.notice.as_ref().map(|n| n.1), Some(SAVE_LINE_FRAMES));
+        session.sounds.clear();
+        session.say_saved(&Err("disk full".into()));
+        assert_eq!(session.sounds, ["save.fail"]);
+        assert_eq!(session.notice, Some(("Could not save: disk full".to_string(), NOTE_FRAMES)));
+        assert_eq!(lookup("save"), Some(Sound::Effect("SE_SAVE")));
+        assert_eq!(lookup("save.fail"), Some(Sound::Effect("SE_BOO")));
     }
 
     /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last
@@ -2081,6 +2159,24 @@ pub(crate) mod tests {
             }
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// BUG-24511ded: the autosave a crossing makes due is written off the game's thread; what lands is what a write on it would have written.
+    #[test]
+    fn the_autosave_on_the_way_is_written_off_the_games_thread() {
+        let world = world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-behind-{}-{:?}", firered_native_prototype::test_run_id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(path.clone(), true, &mut game, &world, 5);
+        session.save_recovery_behind(&game).unwrap();
+        assert!(writing(&recovery_path(&path)), "the write is another thread's");
+        finish_writing(&recovery_path(&path)).unwrap();
+        let written = read_save(&recovery_path(&path), &session.data, &world).unwrap();
+        assert_eq!(written.exploration_fixture.map, "pallet");
+        assert!(!recovery_path(&path).with_extension("pending").exists());
     }
 
     /// H-16: AUTOSAVE is a rule. A new game (Modern) autosaves; FireRed original writes nothing; a save from

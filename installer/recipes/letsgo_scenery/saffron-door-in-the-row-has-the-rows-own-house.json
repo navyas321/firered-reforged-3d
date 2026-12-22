@@ -1,0 +1,9 @@
+{
+  "id": "saffron-door-in-the-row-has-the-rows-own-house",
+  "areas": [
+    "saffron"
+  ],
+  "changes": "The door in Saffron City's row of houses south of the road that no building of the Let's Go town belongs to was drawn with a plain stand-in house; the row's own house over it stays now and no stand-in is drawn there",
+  "gains": "more of Let's Go's own houses and gates",
+  "at": "1.3.2"
+}

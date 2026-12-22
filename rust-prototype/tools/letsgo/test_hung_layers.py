@@ -1,0 +1,72 @@
+"""BUG-d6780992: a flat lawn half a tile over the walked ground (Celadon) is taken off; the ground under it, a raised ground with nothing under it and a layer over
+blocked cells stay. Made-up map, the pass run to its end over written files. No game files."""
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hung_layers  # noqa: E402
+import world_fit  # noqa: E402
+import gf2glb  # noqa: E402
+
+TILES = ['.....', '...XX', '.....']
+
+
+def floor(path, quads):
+    g = gf2glb.GLB()
+    mi = g.material('grass01_com_soil01_com', None, False, False, color=(0.4, 0.7, 0.3, 1.0), extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
+    pos, idx = [], []
+    for x0, x1, z0, z1, y in quads:
+        base = len(pos)
+        pos += [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]
+        idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+    prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc([(p[0], p[2]) for p in pos], 'VEC2')),
+                indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+    g.j['meshes'].append(dict(primitives=[prim]))
+    g.j['nodes'].append(dict(name='ground', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    g.save(path)
+
+
+def made(quads, grid_y=0.0):
+    out = tempfile.mkdtemp()
+    floor(os.path.join(out, 't_0.glb'), quads)
+    with open(os.path.join(out, 't_height.json'), 'w') as f:
+        json.dump(dict(res=1, grid=[[grid_y] * 5 for _ in range(3)]), f)
+    entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
+    changed = hung_layers.apply(out, 't', dict(tiles=TILES, map_type='MAP_TYPE_TOWN'), entry, log=lambda s: None)
+    tris = [t for _, _, t in world_fit.glb_triangles(os.path.join(out, 't_0.glb'), materials=True)]
+    return changed, tris, entry
+
+
+def over(tris, y):
+    return [t for t in tris if all(abs(v[1] - y) < 1e-6 for v in t)]
+
+
+def test_a_lawn_hanging_over_walked_cells_goes_and_the_ground_stays():
+    changed, tris, entry = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (-0.5, 4.5, -0.5, 0.5, 0.5)])
+    assert changed and over(tris, 0.5) == [], over(tris, 0.5)
+    assert len(over(tris, 0.0)) == 2 and entry['scenes'][0]['sha256'] != 'old'
+
+
+def test_a_layer_over_blocked_cells_stays():
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (2.5, 4.5, 0.5, 1.5, 0.5)])
+    assert not changed and len(over(tris, 0.5)) == 2
+
+
+def test_raised_ground_with_nothing_under_it_stays():
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)])
+    assert not changed and len(over(tris, 0.5)) == 2
+
+
+def test_a_lawn_reaching_part_way_into_a_cell_goes_whole():
+    # Celadon's real files: one pass left the hung lawn over 2 walked cells, where a face covered neither the cell's middle nor had its own middle there
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (-0.5, 0.9, -0.5, 0.5, 0.5)])
+    assert changed and not [t for t in tris if max(v[1] for v in t) > 0.4], [t for t in tris if max(v[1] for v in t) > 0.4]
+
+
+def test_the_wet_pass_runs_it_on_every_map():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
+        src = f.read()
+    assert 'hung_layers.apply(out, mid, maps_[mid], ' in src

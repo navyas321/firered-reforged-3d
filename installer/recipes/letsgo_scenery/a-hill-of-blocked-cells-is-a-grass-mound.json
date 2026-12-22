@@ -1,0 +1,13 @@
+{
+  "id": "a-hill-of-blocked-cells-is-a-grass-mound",
+  "areas": [
+    "fuchsia",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west"
+  ],
+  "changes": "A grass hill FireRed itself draws (its bush tiles that are blocked; rock, cliff and boulder tiles keep their rocks) (twelve or more blocked cells together with a top of whole cells) is one grass mound in the ground picture beside it: the top cells raised a tile, the edge cells sloping down to the ground, instead of rows of rock lumps standing on a flat sheet. The cells under the mound keep no rock and no grey stone block",
+  "gains": "better hills and ledges",
+  "at": "1.3.2"
+}

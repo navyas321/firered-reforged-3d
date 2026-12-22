@@ -15,8 +15,10 @@
 mod choices;
 mod notes;
 mod files;
+mod watched;
 mod install;
 mod payload;
+mod romfs_cache;
 mod pictures;
 mod system;
 mod ui;

@@ -17,11 +17,20 @@ pub struct Rom {
 
 /// Checks that `path` is an unmodified Pokémon FireRed (USA) dump. Errors are plain-language.
 pub fn identify_rom(path: &Path) -> Result<Rom, String> {
+    identify_rom_counted(path, &std::sync::atomic::AtomicU64::new(0))
+}
+
+/// `identify_rom`, with the bytes counted in `come` as they arrive.
+pub fn identify_rom_counted(path: &Path, come: &std::sync::atomic::AtomicU64) -> Result<Rom, String> {
     let meta = std::fs::metadata(path).map_err(|_| "This file can't be opened.".to_string())?;
     if meta.len() > 64 << 20 {
         return Err("This file is too big to be a Game Boy Advance game.".into());
     }
-    let bytes = std::fs::read(path).map_err(|_| "This file can't be read.".to_string())?;
+    let mut bytes = vec![0u8; meta.len() as usize];
+    let got = std::fs::File::open(path)
+        .and_then(|mut f| crate::watched::fill(&mut f, &mut bytes, come))
+        .map_err(|_| "This file can't be read.".to_string())?;
+    bytes.truncate(got);
     let code = bytes.get(0xAC..0xB0).unwrap_or_default();
     let sha = sha1_smol::Sha1::from(&bytes).digest().to_string();
     match (code, sha.as_str()) {
@@ -32,6 +41,15 @@ pub fn identify_rom(path: &Path) -> Result<Rom, String> {
         ([b'B', b'P', b'G', _], _) => Err("This is LeafGreen. Choose Pokémon FireRed (USA) instead.".into()),
         _ => Err("This isn't a Pokémon FireRed game file.".into()),
     }
+}
+
+/// `identify_nsp` and `identify_keys` for a watched read: they read a few pieces of the file, which are not counted.
+pub fn identify_nsp_counted(path: &Path, _come: &std::sync::atomic::AtomicU64) -> Result<Nsp, String> {
+    identify_nsp(path)
+}
+
+pub fn identify_keys_counted(path: &Path, _come: &std::sync::atomic::AtomicU64) -> Result<Keys, String> {
+    identify_keys(path)
 }
 
 /// The two Let's Go titles (base game title IDs; updates add 0x800).
@@ -250,6 +268,17 @@ pub fn identify_keys(path: &Path) -> Result<Keys, String> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// A file on a dead drive holds whoever opens it. The window hands every reading of a player's file to another thread (a watched read, or the job's),
+    /// so the window's own source calls none of the readers itself.
+    #[test]
+    fn the_window_opens_no_game_file_on_its_own_thread() {
+        let window = include_str!("ui.rs");
+        for call in ["identify_rom(", "identify_rom_counted(", "identify_nsp(", "identify_nsp_counted(", "identify_keys(", "identify_keys_counted(",
+                     "with_remembered(", "choices::ready", "fingerprint(", "File::open", "fs::read("] {
+            assert!(!window.contains(call), "ui.rs reads a player's file on the window's thread: {call}");
+        }
+    }
 
     fn temp(dir: &crate::testdir::TestDir, name: &str, bytes: &[u8]) -> PathBuf {
         let path = dir.path().join(name);

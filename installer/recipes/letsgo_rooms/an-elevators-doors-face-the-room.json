@@ -1,0 +1,29 @@
+{
+  "id": "an-elevators-doors-face-the-room",
+  "areas": [
+    "SilphCo_1F",
+    "SilphCo_2F",
+    "SilphCo_3F",
+    "SilphCo_4F",
+    "SilphCo_5F",
+    "SilphCo_6F",
+    "SilphCo_7F",
+    "SilphCo_8F",
+    "SilphCo_9F",
+    "SilphCo_10F",
+    "SilphCo_11F",
+    "CeladonCity_DepartmentStore_1F",
+    "CeladonCity_DepartmentStore_2F",
+    "CeladonCity_DepartmentStore_3F",
+    "CeladonCity_DepartmentStore_4F",
+    "CeladonCity_DepartmentStore_5F",
+    "RocketHideout_B1F",
+    "RocketHideout_B2F",
+    "RocketHideout_B4F",
+    "TrainerTower_Lobby",
+    "TrainerTower_Roof"
+  ],
+  "changes": "A thing on a wall is judged by what looks into the room, wherever it stands in the slice behind its front face. An elevator's two sliding leaves stand a little behind their frame, so the old test, which counted only faces lying on the front plane, turned every elevator door down.",
+  "gains": "elevator doors that face the room",
+  "at": "1.3.2"
+}

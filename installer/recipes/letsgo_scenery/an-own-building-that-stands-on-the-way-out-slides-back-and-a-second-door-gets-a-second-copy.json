@@ -1,0 +1,13 @@
+{
+  "id": "an-own-building-that-stands-on-the-way-out-slides-back-and-a-second-door-gets-a-second-copy",
+  "areas": [
+    "route12",
+    "route16",
+    "route23",
+    "pewter",
+    "viridian_forest"
+  ],
+  "changes": "A building of the map's own model that stands on a cell one walks on at every scale slides back along its door's axis, by the least quarter cells (two at most), when it then still stands at its entry, off the way out and off the buildings placed, whatever parts it is (before, only a porch or deck in front of the door was slid). A door of a building whose first copy stands at another entry and stops short of this one (Route 12's gate has two doors and two warps) draws the model's own building once more from its door when that copy stands clear, instead of the stand-in of another place.",
+  "gains": "more of Let's Go's own houses and gates",
+  "at": "1.3.2"
+}

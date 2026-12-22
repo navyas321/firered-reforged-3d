@@ -60,6 +60,21 @@ def test_every_map_gets_its_own_result_in_the_one_manifest(folder):
     assert wet_rules.MANIFEST == 'scenery.json'
 
 
+def test_the_islands_foam_is_frozen_only_in_a_run_that_makes_an_island_or_pallet(folder, monkeypatch):
+    out, _, _, _ = folder
+    frozen = []
+    monkeypatch.setattr(wet_rules, 'freeze_sevii_donor', lambda out_, log=print: frozen.append(out_))
+    imp.water_pass(out, log=lambda s: None)
+    assert not frozen, 'no island and no Pallet: nothing is frozen and nothing is said'
+    m = manifest(out)
+    m['b']['sevii'] = dict(donor='x/y')
+    json.dump(m, open(os.path.join(out, 'scenery.json'), 'w'))
+    imp.water_pass(out, log=lambda s: None, mids=['a'])
+    assert not frozen, 'the island is not in this run'
+    imp.water_pass(out, log=lambda s: None)
+    assert frozen == [out]
+
+
 def test_two_maps_never_write_one_file(folder):
     out, touched, seen, _ = folder
     imp.water_pass(out, log=lambda s: None)
@@ -78,14 +93,20 @@ def test_the_result_does_not_depend_on_the_order_the_maps_run_in(folder):
     assert {k: v for k, v in one.items()} == {k: v for k, v in two.items()}
 
 
-def test_a_map_that_fails_ends_the_pass_and_leaves_the_manifest_as_it_was(folder):
+def test_a_map_that_fails_stops_only_itself_and_the_pass_goes_on(folder):
+    # changed by stop-named-not-fatal: a map whose own wet rule raises used to end the pass (ValueError raised here, the manifest as it was);
+    # it is now named at the end, keeps its entry and files, and the other maps are made (test_stopped.py has the files side)
+    import stopped
+    stopped.STOPPED.clear()
     out, touched, seen, fail_on = folder
     fail_on[0] = 'b'
-    before = open(os.path.join(out, 'scenery.json')).read()
-    with pytest.raises(ValueError, match='boom b'):
-        imp.water_pass(out, log=lambda s: None)
-    assert open(os.path.join(out, 'scenery.json')).read() == before
+    before = json.load(open(os.path.join(out, 'scenery.json')))
+    imp.water_pass(out, log=lambda s: None)
+    after = json.load(open(os.path.join(out, 'scenery.json')))
+    assert after['b'] == before['b'], 'the stopped map keeps its entry'
+    assert [m for m, _, _ in stopped.STOPPED] == ['b'] and 'boom b' in stopped.STOPPED[0][2]
     assert wet_rules.MANIFEST == 'scenery.json', 'a failed map does not leave a worker pointed at a private manifest'
+    stopped.STOPPED.clear()
 
 
 def test_the_progress_lines_count_to_n_of_n(folder, capsys):

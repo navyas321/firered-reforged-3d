@@ -44,6 +44,16 @@ class TakePieces(unittest.TestCase):
         self.assertEqual([(t["cells"], t["part"]) for t in taken], [([[8, 7]], "table02"), ([[12, 7]], "table_big")], "each table cell takes the table part nearest its own size")
         self.assertEqual(listed, [])
 
+    def test_a_part_inside_the_scale_bound_comes_before_a_nearer_one_outside_it(self):
+        """furn-fill-true-size (C iv): a piece 0.92 wide takes the part it is laid on at 0.5 to 1.25, not a nearer one that would be stretched or crushed."""
+        path = scene_with_parts([("table_small", (30, 4), (0.7, 0.7)), ("table_long", (40, 4), (1.8, 1.8))])
+        taken, _ = P.take([{"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}], KINDS, P.node_boxes(path))
+        self.assertEqual(taken[0]["part"], "table_long")
+        # with none inside the bound, the nearest in size as before
+        path = scene_with_parts([("table_a", (30, 4), (0.5, 0.5)), ("table_b", (40, 4), (6.0, 6.0))])
+        taken, _ = P.take([{"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}], KINDS, P.node_boxes(path))
+        self.assertEqual(taken[0]["part"], "table_a")
+
     def test_a_piece_with_no_part_of_its_kind_in_the_scene_is_listed_not_guessed(self):
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
         plan = [{"kind": "barrel", "cells": [[14, 5]], "size": [0.92, 0.92]}, {"kind": "porthole", "cells": [[18, 12]], "size": [1, 1]},
@@ -193,6 +203,39 @@ class CutPieces(unittest.TestCase):
             P.cut_part(path, "table02", os.path.join(tempfile.mkdtemp(), "x.glb"))
 
 
+class MadeDeckPieces(unittest.TestCase):
+    def test_every_listed_piece_of_the_decks_plan_is_made_and_turned_to_its_side(self):
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        dest = tempfile.mkdtemp()
+        kinds = dict(KINDS, **{"cabin door": {"class": "wall", "letsgo": [], "made": "door"}, "crates": {"class": "piece", "letsgo": ["box"]}})
+        plan = [{"kind": "porthole", "cells": [[18, 12]], "size": [1, 1], "side": "east"}, {"kind": "cabin door", "cells": [[2, 3]], "size": [1, 1], "side": "north"},
+                {"kind": "crates", "cells": [[15, 12], [15, 13]], "size": [0.92, 1.92], "side": "north"}]
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, kinds, lambda *a: None)
+        self.assertEqual([(e["kind"], e["part"], e["turn"], e["scale"]) for e in out],
+                         [("porthole", "made:porthole", 90, 1.0), ("cabin door", "made:door", 180, 1.0), ("crates", "made:crate", 180, 1.0)])
+        self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
+        self.assertEqual(out[2]["at"], [15.0, 12.5])
+
+    def test_a_kind_found_nowhere_is_made_by_the_name_its_kind_gives(self):
+        import import_letsgo_rooms as R
+        self.assertEqual([R.made_how_for(k) for k in ("first-aid box", "barrel", "crates", "boxes", "records machine", "statue", "cupboard")],
+                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "block"])
+        self.assertEqual(R.made_how_for("elevator door"), "elevator")
+        out = os.path.join(tempfile.mkdtemp(), "lift.glb")
+        size, ys = R.elevator_door_piece(out, 3.0, 1.0)
+        lo, hi = R.glb_box(out)
+        self.assertTrue(2.5 < hi[0] - lo[0] <= 3.0 + 1e-6 and 2.0 < ys[1] < 2.3, (lo, hi))
+        for how in ("barrel", "crate", "block"):
+            out = os.path.join(tempfile.mkdtemp(), how + ".glb")
+            size, ys = {"barrel": R.barrel_piece, "crate": R.crate_piece, "block": R.block_piece}[how](out, 1.0, 2.0)
+            lo, hi = R.glb_box(out)
+            self.assertLessEqual(hi[0] - lo[0], 1.0 + 1e-6, how)
+            self.assertLessEqual(hi[2] - lo[2], 2.0 + 1e-6, how)
+            self.assertAlmostEqual(ys[0], 0.0, places=6)
+            self.assertTrue(0.8 < ys[1] < 1.2, (how, ys))
+
+
 class DeckPiecesThroughTheImporter(unittest.TestCase):
     def test_the_importers_deck_pieces_cut_what_the_scene_has_and_list_what_it_has_not(self):
         import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
@@ -204,14 +247,30 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lines.append)
         self.assertEqual([(e["kind"], e["cells"], e["part"], e["at"], e["path"]) for e in out],
                          [("table", [[8, 7]], "table02", [8.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"),
-                          ("table", [[12, 7]], "table_big", [12.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_01_table.glb")])
+                          ("table", [[12, 7]], "table_big", [12.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_01_table.glb"),
+                          ("barrel", [[14, 5]], "made:barrel", [14.0, 5.0], "letsgo/rooms/SSAnne_Deck_made_00_barrel.glb")],
+                         "furn-made-by-rule: the barrel the scene has no part for is made by rule on its cell, never left out")
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
-        self.assertTrue(any("NO PART for barrel at [[14, 5]]" in x for x in lines))
-        self.assertIn("rooms: SSAnne_Deck: census: FireRed pieces drawn 2 of 3", lines)
-        self.assertEqual([e["turn"] for e in out], [0, 0])
+        self.assertTrue(any("barrel at [[14, 5]]" in x and "made by rule (barrel)" in x for x in lines))
+        self.assertIn("rooms: SSAnne_Deck: census: FireRed pieces drawn 3 of 3 (1 made by rule)", lines)
+        self.assertEqual([e["turn"] for e in out], [0, 0, 0])
+        self.assertEqual([e["scale"] for e in out if e["part"].startswith("made:")], [1.0], "a made piece is in cells already")
         turned = R.deck_pieces(path, dest, "SSAnne_Deck", [{"kind": "table", "cells": [[8, 7], [9, 7]], "size": [2.0, 3.0]}], KINDS, lines.append, 90)
         self.assertEqual([(e["part"], e["turn"], e["scale"]) for e in turned], [("table_big", 90, 1.0)],
                          "the 3 x 2 part, turned a quarter, is 2 x 3 in FireRed's frame: it fits the 2 x 3 piece at full size")
+
+    def test_a_porthole_and_a_crate_the_scene_has_no_part_for_are_made_on_their_cells(self):
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        dest = tempfile.mkdtemp()
+        plan = [{"kind": "porthole", "cells": [[3, 2]], "size": [1.0, 1.0], "side": "north"}, {"kind": "crates", "cells": [[5, 6], [6, 6]], "size": [2.0, 1.0], "side": "east"}]
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lambda x: None, 90)
+        self.assertEqual([(e["kind"], e["part"], e["at"], e["turn"], e["scale"], e["source"]) for e in out],
+                         [("porthole", "made:porthole", [3.0, 2.0], 180, 1, "made:porthole"), ("crates", "made:crate", [5.5, 6.0], 90, 1.0, "made:crate")],
+                         "a made piece turns to its row's side and not by the scene's turn (90 here): a porthole on a north wall faces north")
+        j, _ = P._read_glb(os.path.join(dest, "SSAnne_Deck_made_01_crates.glb"))
+        acc = [a for a in j["accessors"] if "min" in a and len(a["min"]) == 3]
+        self.assertTrue(acc and max(a["max"][0] for a in acc) - min(a["min"][0] for a in acc) > 1.5, "the crate fills its two cells, not one")
 
     def test_every_part_a_piece_was_taken_from_is_left_out_of_the_whole_scene_whatever_its_kind(self):
         import json

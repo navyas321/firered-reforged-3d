@@ -194,6 +194,18 @@ def read_catalog(romfs):
     raise SystemExit('Dpr/masterdatas has no PokemonInfo table: not a Brilliant Diamond RomFS, or an update this reader was not made for')
 
 
+def read_trainer_types(romfs):
+    """TrainerTable.TrainerType of Dpr/masterdatas: the game's own table of each trainer class (its label and the model that draws it, 108 rows)."""
+    UnityPy, _ = _unitypy()
+    env = UnityPy.load(os.path.join(romfs, *MASTERDATAS))
+    for o in env.objects:
+        if o.type.name == 'MonoBehaviour':
+            tt = o.read_typetree()
+            if tt.get('m_Name') == 'TrainerTable':
+                return tt['TrainerType']
+    raise SystemExit('Dpr/masterdatas has no TrainerTable: not a Brilliant Diamond RomFS, or an update this reader was not made for')
+
+
 def read_motion_timing(romfs):
     """MotionTimingData: an array inside the BattleDataTable MonoBehaviour of Battle/battle_masterdatas (bdsp-m0b-facts.md: 1,008 rows, the
     hit frame per kind and form in each attack motion). Raises SystemExit naming what it found when the array is not there."""
@@ -608,7 +620,7 @@ def _geometry(B, mo, rname, bones, sk, MeshHandler):
     return mesh, h, bi, bw, pos, nrm, uv, joints, weights, ib
 
 
-def read_meshes(B, cab, sk, ctx, report, geometry=None):
+def read_meshes(B, cab, sk, ctx, report, geometry=None, material_reader=None):
     """The skinned meshes of the prefab in bundle `cab` and their materials, as bdsp_reader.write_model takes them: (meshes, materials).
     A Pokemon's (read_kind) and a ball's (bdsp_balls.read_ball) are read alike. ctx: cn (custom node materials), idle0 (the idle's first
     frame), shaders (shader_table), hidden (the renderers the idle hides). report: materials and undrawn_submeshes lists, added to.
@@ -647,7 +659,7 @@ def read_meshes(B, cab, sk, ctx, report, geometry=None):
             first = sm.firstByte // step
             idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
             raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
-            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
+            got = (material_reader or _material)(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
             if got is None:
                 continue
             m, own = got
@@ -718,13 +730,16 @@ def read_kind(romfs, row, shared=None):
         chosen, missing, idle0, sk = hit['chosen'], hit['missing'], hit['idle0'], hit['sk']
         geometry = shared.setdefault('geometry', {})
     else:
+        # The names first, then only the clips a role picks are decoded (about nine of a kind's many): the names come from the type tree, which
+        # the reader holds already; the last clip of a code wins, as when all were decoded.
         codes = {}
         owners = set()
         for o in B.of_type('AnimationClip'):
-            clip = bc.Clip(B.typetree(o))
-            codes[bc.clip_code(clip.name)] = clip
-            owners.add(bc.clip_owner(clip.name))
-        chosen, missing = bc.pick_roles(codes)
+            name = B.typetree(o)['m_Name']
+            codes[bc.clip_code(name)] = o
+            owners.add(bc.clip_owner(name))
+        picked, missing = bc.pick_roles(codes)
+        chosen = {role: (code, bc.Clip(B.typetree(o))) for role, (code, o) in picked.items()}
         # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
         # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
         elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)

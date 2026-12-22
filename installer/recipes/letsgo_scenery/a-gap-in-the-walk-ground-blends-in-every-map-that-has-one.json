@@ -1,0 +1,19 @@
+{
+  "id": "a-gap-in-the-walk-ground-blends-in-every-map-that-has-one",
+  "areas": [
+    "indigo_plateau",
+    "lavender",
+    "pallet",
+    "pewter",
+    "route25",
+    "route3",
+    "route4",
+    "route6",
+    "route7",
+    "saffron",
+    "saffron_connection"
+  ],
+  "changes": "A walked cell with no ground of Let's Go's under it takes a blend of the ground that borders its gap (nearer ground weighs more, never above the highest nor below the lowest), not one flat height, on every map that has such a gap, as the first row did for the maps it named. Flat sheets of path or lawn no longer stand a step over or under the ground beside them",
+  "gains": "smoother ground",
+  "at": "1.3.2"
+}

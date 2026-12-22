@@ -1,0 +1,11 @@
+{
+  "id": "a-walk-and-bank-end-at-the-deck",
+  "areas": [
+    "route12",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "Where a model's own deck (a pier's or bridge's planks) carries a walked cell, the made walk surface is no longer drawn over it: it ends on the deck's edge, which lies on a whole tile number, not on the cell boundary half a tile off, at the same walking height. The bank face under a deck, with the deck over both its sides, is no longer drawn, also where the deck has ground of its own (the torn wedges under a pier's front)",
+  "gains": "better shores and seas",
+  "at": "1.3.2"
+}

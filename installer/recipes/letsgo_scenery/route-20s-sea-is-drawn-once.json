@@ -1,0 +1,15 @@
+{
+  "id": "route-20s-sea-is-drawn-once",
+  "areas": [
+    "cinnabar_island",
+    "route12",
+    "route13",
+    "route19",
+    "route20",
+    "route21_north",
+    "route21_south"
+  ],
+  "changes": "Route 20's two Let's Go models each carried the same sea, sheet for sheet, so the sheets out beyond the map lay on one another; the second model's copy of a sheet the first keeps is left out now. The donor's sea sheet ends in a straight edge inside the picture; on a map's sides that open on the sea (no map joined there, a sea edge) it is carried on to the horizon as the harbours' sea is, where one sheet at the sea's level reaches all the water of the open edges",
+  "gains": "better shores and seas",
+  "at": "1.3.2"
+}

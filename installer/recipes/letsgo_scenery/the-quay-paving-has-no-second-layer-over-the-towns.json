@@ -1,0 +1,10 @@
+{
+  "id": "the-quay-paving-has-no-second-layer-over-the-towns",
+  "areas": [
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "A harbour cell that kept part of the town's own paving was laid whole with a second layer of the same paving a step over it, so white-and-orange slabs lay over the quay with a lip at their edge. Such a cell is now laid only over the part with no ground of the town's",
+  "gains": "better shores and seas",
+  "at": "1.3.2"
+}

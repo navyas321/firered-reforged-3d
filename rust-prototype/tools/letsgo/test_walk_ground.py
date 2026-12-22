@@ -271,3 +271,39 @@ def test_the_made_route_22_has_no_hole_quad_a_hand_over_or_under_the_ground_besi
     h = json.load(open(path))
     holes = [[c == '1' for c in row] for row in h['holes']]
     assert not gap_steps(h['grid'], holes, 0.3)
+
+
+def walk_gap_maps(base):
+    import walk_ground
+    """The maps whose made height file has a walk hole on a walked cell, where Rule W runs (not a cave, not a harbour): the plan of the blend."""
+    import json
+    import area_rules
+    import import_letsgo_field as importer
+    world = importer.world()
+    out = []
+    for mid in sorted(world):
+        path = os.path.join(base, mid + '_height.json')
+        fm = world[mid]
+        if not os.path.exists(path) or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' or area_rules.harbour(fm) or mid in importer.HARBOURS:
+            continue
+        h = json.load(open(path))
+        res, rows = h['res'], h.get('holes') or []
+        cells = walk_ground.walk_cells(fm)
+        if any(c == '1' and walk_ground.sample_cell(i, j, res) in cells for j, row in enumerate(rows) for i, c in enumerate(row)):
+            out.append(mid)
+    return out
+
+
+def test_every_map_with_a_walk_gap_is_named_by_a_setup_row_of_the_blend():
+    """The blend runs on every map with a gap (Route 7, Route 3 and the rest as much as Route 22); Setup remakes only the maps a row names."""
+    import glob
+    import json
+    base = os.environ.get('FIRERED_MADE_LETSGO')
+    if not base or not os.path.exists(os.path.join(base, 'route22_height.json')):
+        import pytest
+        pytest.skip('no made height files (FIRERED_MADE_LETSGO)')
+    named = set()
+    recipes = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery')
+    for path in glob.glob(os.path.join(recipes, 'a-gap-in-the-walk-ground-*.json')):
+        named |= set(json.load(open(path))['areas'])
+    assert [m for m in walk_gap_maps(base) if m not in named] == []

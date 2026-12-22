@@ -53,12 +53,20 @@ pub const FANFARES: [(&str, u32); 14] = [
     ("MUS_OBTAIN_KEY_ITEM", 170),
     ("MUS_DEX_RATING", 196),
 ];
+/// MUS_OBTAIN_BADGE's song number (260): the fanfare of the certificate (diploma.c 158). Not its length, 340, which is the table's other column (sound.c 56).
+pub fn obtain_badge_song() -> u16 {
+    song_number("MUS_OBTAIN_BADGE").unwrap_or(260)
+}
+
 /// The fanfare a song is, as `PlayFanfare` finds it: by the song's number; one that is not in the table plays the
 /// first (sound.c 243 to 245).
 pub fn fanfare_of(song: u16) -> (u16, u32) {
     let found = FANFARES.iter().find(|(n, _)| song_number(n) == Some(song)).unwrap_or(&FANFARES[0]);
     (song_number(found.0).unwrap_or(0), found.1)
 }
+
+/// CRY_VOLUME_RS (include/constants/sound.h): the volume of the POKeDEX's cry (CRY_VOLUME, the others', is 120).
+pub const CRY_VOLUME_RS: u32 = 125;
 
 /// `CRY_MODE_*` (include/constants/sound.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -564,6 +572,8 @@ pub struct Sounds {
     /// Sixtieths of a second since the player began.
     pub frames60: u64,
     fanfare_left: u32,
+    /// Sixtieths of a second a one-shot effect still has to sound (what `waitse` waits for: IsSEPlaying).
+    effect_left: u32,
     fanfare_song: u16,
     fanfare_started: u64,
     /// Every fanfare wait that has ended, in order.
@@ -596,6 +606,7 @@ impl Sounds {
             carry: 0.0,
             frames60: 0,
             fanfare_left: 0,
+            effect_left: 0,
             fanfare_song: 0,
             fanfare_started: 0,
             waits: Vec::new(),
@@ -660,6 +671,10 @@ impl Sounds {
             self.pans.push((number, pan));
         }
         if let Some(clip) = self.bank.effect(number) {
+            if clip.repeat.is_none() && clip.rate > 0 {
+                let frames = (clip.frames() as u64 * u64::from(FRAMES_PER_SECOND)).div_ceil(u64::from(clip.rate)) as u32;
+                self.effect_left = self.effect_left.max(frames);
+            }
             let gain = volume_gain(self.sound_volume);
             self.mixer.play(Play { key: u32::from(number), kind: Kind::Effect, clip, gain, pan, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
         } else if self.bank.has_files() && self.missing.insert(number) {
@@ -734,6 +749,10 @@ impl Sounds {
         self.heal_active.then(|| self.frames60 - self.heal_started)
     }
     /// `waitfanfare`: a script waits while this is true.
+    /// An effect is still sounding (FireRed's IsSEPlaying, what `waitse` waits for). A looping effect is not waited for.
+    pub fn effect_waiting(&self) -> bool {
+        self.effect_left > 0
+    }
     pub fn fanfare_waiting(&self) -> bool {
         self.fanfare_left > 0
     }
@@ -755,6 +774,13 @@ impl Sounds {
     }
     /// A cry by internal species number and occasion. The music is turned down while it plays (not for DOUBLES).
     pub fn cry(&mut self, species: u16, mode: CryMode, pan: i32) {
+        self.cry_with(species, mode, pan, None, mode.ducks());
+    }
+    /// The POKeDEX's cry (PlayCry_NormalNoDucking, pokedex_screen.c 1758: CRY_VOLUME_RS, the music not turned down).
+    pub fn cry_no_ducking(&mut self, species: u16) {
+        self.cry_with(species, CryMode::Normal, 0, Some(CRY_VOLUME_RS), false);
+    }
+    fn cry_with(&mut self, species: u16, mode: CryMode, pan: i32, volume: Option<u32>, ducks: bool) {
         self.note(Request::Cry { species, mode, pan });
         let Some(id) = cry_id(species) else { return };
         let Some(clip) = self.bank.cry(id) else { return };
@@ -767,8 +793,8 @@ impl Sounds {
         let fade_frames60 = if n.release == 0 { 0.0 } else { (1024f64.ln() / (256.0 / f64::from(n.release)).ln()).ceil() };
         let total = (sample_frames60.min(f64::from(n.length) + fade_frames60)).ceil() as u32;
         self.cry_left = total;
-        self.ducking = mode.ducks();
-        let gain = volume_gain(self.sound_volume) * n.volume as f32 / 127.0;
+        self.ducking = ducks;
+        let gain = volume_gain(self.sound_volume) * volume.unwrap_or(n.volume) as f32 / 127.0;
         self.mixer.play(Play {
             key: 10_000 + u32::from(id),
             kind: Kind::Cry,
@@ -812,6 +838,7 @@ impl Sounds {
                 self.waits.push(FanfareWait { song: self.fanfare_song, started: self.fanfare_started, ended: self.frames60 });
             }
         }
+        self.effect_left = self.effect_left.saturating_sub(1);
         if self.cry_left > 0 {
             self.cry_left -= 1;
             if self.cry_left == 0 {
@@ -850,6 +877,15 @@ impl Sounds {
 
 #[cfg(test)]
 mod tests {
+    /// Audio census must-fix 16: the certificate's fanfare is MUS_OBTAIN_BADGE by its number (260), never its length in the table (340), which is the level-up
+    /// fanfare's number.
+    #[test]
+    fn the_certificates_fanfare_is_the_badge_fanfare_by_number_not_by_length() {
+        assert_eq!(obtain_badge_song(), 260);
+        assert_eq!(fanfare_of(obtain_badge_song()), (260, 340), "the badge fanfare, waiting its 340 sixtieths");
+        assert_ne!(fanfare_of(340).0, 260, "the length as a number plays another song");
+    }
+
     use super::*;
 
     fn clip(frames: usize, rate: u32) -> Arc<Clip> {
@@ -1360,6 +1396,25 @@ mod tests {
 
     /// WS-8: an effect whose song loops (its `se-N.loop.json`) sounds until it is stopped, going back to its repeat's start; one without a mark
     /// plays once; a mark that does not fit its file is ignored.
+    /// `waitse` waits for the effect (scrcmd.c ScrCmd_waitse: IsSEPlaying), for exactly the effect's length on the sound clock; a silent install has nothing to wait for.
+    #[test]
+    fn an_effect_is_waited_for_for_its_length_and_a_missing_one_is_not() {
+        let samples: Vec<i16> = (0..OUT_RATE as usize / 2).map(|i| (i % 100) as i16).collect();
+        let (mut s, dir) = sounds_with(&[("se-5.wav", samples, OUT_RATE)]);
+        assert!(!s.effect_waiting());
+        s.effect_number(5);
+        assert!(s.effect_waiting(), "the effect has just begun");
+        for _ in 0..29 {
+            s.step();
+        }
+        assert!(s.effect_waiting(), "half a second is 30 sixtieths: still sounding at 29");
+        s.step();
+        assert!(!s.effect_waiting(), "over at its length");
+        s.effect_number(6);
+        assert!(!s.effect_waiting(), "no file for it: nothing to wait for");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn an_effect_with_a_repeat_sounds_until_it_is_stopped() {
         let samples: Vec<i16> = (0..100).map(|i| (i * 100) as i16).collect();

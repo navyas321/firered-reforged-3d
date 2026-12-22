@@ -81,6 +81,23 @@ def test_every_table_an_importer_opens_beside_the_tools_is_staged():
                             f'{folder or "tools"}/{name} opens rust-prototype/{node.value}, which Setup does not stage'
 
 
+def decomp_paths(path):
+    """The strings of a script's code (not its docstrings) that name the decomp: what would build a path into reference/pokefirered."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.FunctionDef, ast.ClassDef, ast.AsyncFunctionDef))
+            and n.body and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+    return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs
+            and (n.value == 'pokefirered' or 'reference/pokefirered' in n.value.replace(chr(92), '/'))]
+
+
+def test_no_staged_module_opens_the_decomp():
+    """A player's PC has no reference/pokefirered: tile_colour.py read FireRed's tile pictures there while Setup ran, and every room with a made piece would
+    have stopped. No module Setup stages may name it in its code."""
+    found = {f'{folder or "tools"}/{name}': decomp_paths(PROTO / 'tools' / folder / name)
+             for folder, names in staged_layout().items() for name in sorted(names) if name.endswith('.py') and not name.startswith('test_')}
+    assert not {k: v for k, v in found.items() if v}, {k: v for k, v in found.items() if v}
+
+
 def test_an_empty_worktree_toolchain_falls_back_to_the_shared_one():
     """A fresh worktree's tools/cargo and tools/rustup hold no toolchain: the payload must use the shared checkout's, not those empty folders."""
     import tempfile
@@ -128,5 +145,6 @@ if __name__ == '__main__':
     test_an_empty_worktree_toolchain_falls_back_to_the_shared_one()
     test_every_staged_importer_finds_what_it_imports_and_runs()
     test_every_script_setup_runs_is_staged()
+    test_no_staged_module_opens_the_decomp()
     print('ok')
     test_every_table_an_importer_opens_beside_the_tools_is_staged()

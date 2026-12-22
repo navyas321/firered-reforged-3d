@@ -23,6 +23,8 @@ use firered_native_prototype::intro::Intro;
 
 /// NIDORAN F, the Pokémon Oak shows (CreateNidoranFSprite), by its model key.
 const NIDORAN_F: &str = "nidoran_f";
+/// NIDORAN F's species number (SPECIES_NIDORAN_F, the intro's species).
+const NIDORAN_F_SPECIES: u16 = 29;
 /// PIKACHU, the Pokémon the adventure pages show in place of FireRed's sprite (oak_speech.c PikachuIntro), by its model key.
 const PIKACHU: &str = "pikachu";
 /// The longest the controls page holds A while the figures' pictures are drawn (s): a model that never draws does not
@@ -159,6 +161,7 @@ pub(super) fn controls(
     mut session: ResMut<Session>,
     time: Res<Time>,
     mut frames: Local<f32>,
+    mut sound: ResMut<super::sound_device::SoundPlayer>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
     let screen = &mut *screen;
@@ -194,6 +197,14 @@ pub(super) fn controls(
             // A text the import lacks: logged; the welcome goes on as FireRed's would without it.
             error!("welcome: {e}");
         }
+    }
+    if welcome.take_warp() {
+        // PlaySE(SE_WARP_IN) at the 40th frame of the shrink.
+        sound.sounds.effect("SE_WARP_IN");
+    }
+    if welcome.take_cry() {
+        // PlayCry_Normal(INTRO_SPECIES = SPECIES_NIDORAN_F, 0).
+        sound.sounds.cry(NIDORAN_F_SPECIES, firered_native_prototype::sound::CryMode::Normal, 0);
     }
     if welcome.done() {
         if !welcome.guide_only {
@@ -258,7 +269,8 @@ pub(super) fn draw(
     s.stage_ready = s.ready && person_model != Some(Model::Coming) && mon_model != Some(Model::Coming);
     let view = (window.width() / ui_scale.0, window.height() / ui_scale.0);
     let device = super::controls_screen::device(&pad);
-    let state = format!("{:?} {device:?} {:?} {:?} {} {:?} {pad_ui} {:?} {} {} {:?}", w.guide_page(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some(), (view.0 as i32, view.1 as i32));
+    let shrink = w.shrink_scale();
+    let state = format!("{:?} {device:?} {:?} {:?} {} {:?} {pad_ui} {:?} {} {} {:?} {shrink:?}", w.guide_page(), w.line, w.answers(), w.cursor, w.entry, w.figure(), oak.is_some(), nidoran.is_some(), (view.0 as i32, view.1 as i32));
     if s.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -289,7 +301,7 @@ pub(super) fn draw(
             } else if let Some(entry) = &w.entry {
                 name_entry(root, &kit, w.entry_title().unwrap_or_default(), entry);
             } else {
-                stage(root, &kit, view, (person_model, oak.clone()), (mon_model, nidoran.clone()));
+                stage(root, &kit, view, (person_model, oak.clone()), (mon_model, nidoran.clone()), shrink);
                 root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), bottom: px(t::TEXT_BOX_BOTTOM), justify_content: JustifyContent::Center, ..default() })
                     .with_children(|b| parts::text_box(b, &kit, None, &w.line, t::TEXT_BOX_W, w.answers().is_empty().then_some(ok)));
                 let answers = w.answers();
@@ -356,7 +368,7 @@ fn area(view: (f32, f32)) -> stage_scale::Area {
 }
 
 /// Draws the welcome's stage (Y-13 to Y-15): the figures from the shared layout, one ground shadow line under them.
-fn stage(root: &mut ChildSpawnerCommands, kit: &Kit, view: (f32, f32), person: (Option<Model>, Option<Portrait>), mon: (Option<Model>, Option<Portrait>)) {
+fn stage(root: &mut ChildSpawnerCommands, kit: &Kit, view: (f32, f32), person: (Option<Model>, Option<Portrait>), mon: (Option<Model>, Option<Portrait>), shrink: Option<(f32, f32)>) {
     let slots = slots(person.0, mon.0);
     if person.0.is_none() {
         // No person on the stage: the Pokémon alone fills its frame, as the choosing scene shows it (Y-15).
@@ -389,18 +401,19 @@ fn stage(root: &mut ChildSpawnerCommands, kit: &Kit, view: (f32, f32), person: (
         let (st, picture) = (&layout.standing[next], &pictures[i]);
         next += 1;
         if let (true, Some(picture)) = (st.shown, picture) {
-            figure(root, kit, picture, st, layout.ground);
+            figure(root, kit, picture, st, layout.ground, if i == 0 { shrink } else { None });
         }
     }
 }
 
 /// One figure standing where the layout says: its model's picture in its placed square; a stand-in (its other picture,
 /// or its letter) as high as the figure.
-fn figure(root: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, st: &stage_scale::Standing, ground: f32) {
+fn figure(root: &mut ChildSpawnerCommands, kit: &Kit, picture: &Portrait, st: &stage_scale::Standing, ground: f32, shrink: Option<(f32, f32)>) {
     let height = st.height_px;
     match (picture, st.square) {
         (Portrait::Model(img), Some(at)) => {
-            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(at.left), top: px(at.top), width: px(at.side), height: px(at.side), ..default() }, StageFigure));
+            let (sx, sy) = shrink.unwrap_or((1., 1.));      // the player's picture shrinks about its middle (SetBgAffine's centre)
+            root.spawn((ImageNode::new(img.clone()), Node { position_type: PositionType::Absolute, left: px(at.left + at.side * (1. - sx) / 2.), top: px(at.top + at.side * (1. - sy) / 2.), width: px(at.side * sx), height: px(at.side * sy), ..default() }, StageFigure));
         }
         (Portrait::Letter(ch), _) => {
             root.spawn((

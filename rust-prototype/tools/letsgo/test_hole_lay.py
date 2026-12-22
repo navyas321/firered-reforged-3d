@@ -125,7 +125,7 @@ def test_two_laid_holes_sharing_a_vertex_leave_no_slit():
 def test_the_importer_lays_after_the_uncut_rule_and_before_the_ledge_runs_and_gives_the_convert_its_lay():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     a = src.index('cut_mark = uncut_near_holes(md, fm')
-    b = src.index("cut_mark, md['lay'] = lay_paving_holes(md, fm")
+    b = src.index("cut_mark, lay_p = lay_paving_holes(md, fm")
     c = src.index('ground_cut.close_ledge_runs(cut_mark')
     assert a < b < c
     assert "lay=md.get('lay')" in src
@@ -141,3 +141,137 @@ def test_the_setup_row_names_seven_table_maps_with_no_cave_row():
     rows = ilf.plan()
     for m in j['areas']:
         assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m
+
+
+LAWN = 'grass01_com_soil01_com|grass01_com'
+
+
+def test_lawn_and_soil_are_a_lawn_kind_paving_is_not_and_the_lay_of_either_reads_its_own_kind():
+    # lawn-holes-laid: Cerulean's terrace hole wore a stair of one dirt weight a sample; its lawn is laid on the walked height like paving
+    assert hole_lay.lawn_kind(LAWN) and hole_lay.lawn_kind('grass01_com_soil01_com|soil01_com_soil') and not hole_lay.lawn_kind(PAVING)
+    assert hole_lay.paving_kind(PAVING) and not hole_lay.paving_kind(LAWN)
+    assert hole_lay.either_kind(LAWN) and hole_lay.either_kind(PAVING)
+    from test_stood_on_ground import model
+    m = model([(LAWN, -0.5, 0.5, 0.3, 0.3, True)])
+    paved = hole_lay.layers(m, ROOT, 1, 1, RES)
+    lawn = hole_lay.layers(m, ROOT, 1, 1, RES, kind=hole_lay.lawn_kind)
+    assert all(v is not None and v[2] is False for row in paved for v in row if v), 'under the default kind a lawn sample is not paving: nothing lays it'
+    assert all(v is not None and v[2] is True for row in lawn for v in row if v), 'under the lawn kind the same samples are laid'
+
+
+def test_a_lawn_hole_in_one_layer_within_half_a_level_is_laid_whole_by_the_lawn_info():
+    cells = {(2, 1), (3, 1), (2, 2), (3, 2)}
+    assert laid_cells(mark_of(cells), info_of(0.3, pav=True)) == cells
+
+
+def test_the_two_lays_merge_into_one_that_takes_a_face_of_either_kind_at_the_walked_height():
+    laid_a = [[(2 <= i <= 3 and 1 <= j <= 2) for i in range(W)] for j in range(H)]
+    laid_b = [[(5 <= i <= 6 and 1 <= j <= 2) for i in range(W)] for j in range(H)]
+    a = dict(squares=hole_lay.lay_squares(laid_a, RES, ROOT), ground=hole_lay.paving_kind, up=0.5, y=lambda x, z: 0.05 if hole_lay.inside(laid_a, RES, x, z) else None)
+    b = dict(squares=hole_lay.lay_squares(laid_b, RES, ROOT), ground=hole_lay.lawn_kind, up=0.5, y=lambda x, z: 0.07 if hole_lay.inside(laid_b, RES, x, z) else None)
+    assert hole_lay.merge_lays(None, None) is None and hole_lay.merge_lays(a, None) is a
+    both = hole_lay.merge_lays(a, b)
+    assert both['ground'](PAVING) and both['ground'](LAWN) and not both['ground']('wall01_com')
+    assert len(both['squares']) == len(a['squares']) + len(b['squares'])
+    pos, opened = lay_one([LAWN], laid_b, walked=0.07)
+    assert opened == {}, 'the paving lay alone leaves a lawn face as it is'
+    assert both['ground'](LAWN)
+
+
+def test_the_importer_lays_lawn_after_paving_and_merges_both_into_the_convert_lay():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    a = src.index("cut_mark, lay_p = lay_paving_holes(md, fm")
+    b = src.index("cut_mark, lay_l = lay_paving_holes(md, fm")
+    c = src.index("md['lay'] = hole_lay.merge_lays(lay_p, lay_l)")
+    d = src.index('ground_cut.close_ledge_runs(cut_mark')
+    assert a < b < c < d
+
+
+# route14-entrance-again: a hole that holds a cell the rules cannot lay (a ledge, a walk hole, a lipped slab) is laid cell by cell: the cells that pass are laid, the others stay
+# the game's sheet, and a vertex between a laid cell and that sheet takes the walked height so the two meet flush.
+def cells_of(laid, res=RES):
+    return {(i // res, j // res) for j, row in enumerate(laid) for i, on in enumerate(row) if on}
+
+
+def test_a_hole_with_one_cell_the_rules_cannot_lay_is_laid_cell_by_cell():
+    wide, high = 12, 8
+    cells = {(i, j) for i in range(4, 12) for j in range(0, 8)}                     # cells (1,0) (2,0) (1,1) (2,1) of RES 4 ... all one hole
+    mark = [[(i, j) in cells for i in range(wide)] for j in range(high)]
+    info = [[(0.1, 0.1, True)] * wide for _ in range(high)]
+    info[0][8] = (0.1, 0.1, False)                                                  # one sample of cell (2, 0) has lawn under it
+    grid = [[0.0] * wide for _ in range(high)]
+    whole = hole_lay.lay_holes(mark, info, grid, set())
+    assert not any(map(any, whole)), 'without a resolution the hole is whole or nothing, as before'
+    laid = hole_lay.lay_holes(mark, info, grid, set(), res=RES)
+    assert cells_of(laid) == {(1, 0), (1, 1), (2, 1)}, 'every cell that passes is laid, the one that does not is not'
+    never = hole_lay.lay_holes(mark, [[(0.1, 0.1, True)] * wide for _ in range(high)], grid, {(9, 5)}, res=RES)
+    assert cells_of(never) == {(1, 0), (2, 0), (1, 1)}, 'a ledge or walk-hole sample keeps its own cell out and no other'
+    far = hole_lay.lay_holes(mark, [[(0.7, 0.7, True)] * wide for _ in range(high)], grid, set(), res=RES)
+    assert not any(map(any, far)), 'more than REACH off: no cell is laid'
+
+
+def test_a_vertex_between_a_laid_cell_and_a_hole_that_stays_takes_the_walked_height_and_one_beside_real_ground_does_not():
+    laid = [[(2 <= i <= 3 and 1 <= j <= 2) for i in range(W)] for j in range(H)]
+    stays = [[(4 <= i <= 5 and 1 <= j <= 2) for i in range(W)] for j in range(H)]
+    node = lambda i, j: (i / RES - 0.5, j / RES - 0.5)
+    assert not hole_lay.inside(laid, RES, *node(4, 2)), 'no hole given: the outline keeps its own height'
+    assert hole_lay.inside(laid, RES, *node(4, 2), hole=stays), 'on the edge it shares with a sample of a hole that stays: the walked height'
+    assert not hole_lay.inside(laid, RES, *node(4, 3), hole=stays), 'a corner that also touches real ground keeps its own height'
+    assert not hole_lay.inside(stays, RES, *node(4, 2), hole=stays), 'no laid sample at the vertex: nothing to ease'
+
+
+def test_the_importer_lays_by_cell_and_eases_the_edge_against_the_hole_that_stays():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    a = src.index('def lay_paving_holes')
+    body = src[a:src.index('def stairs_cells')]
+    assert 'lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res)' in body
+    assert 'hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying)' in body
+
+
+def test_the_importers_step_lays_the_good_cell_and_leaves_the_failing_and_the_lip_cell_on_a_made_up_map():
+    # to the end of the step, as the importer runs it: the paving lay, the lawn lay, the merge, the faces laid. Cell 0 is paving a tenth over the walked height, cell 1 has a lip
+    # (a second layer a quarter up), cell 2 stands more than a level off.
+    import import_letsgo_field as ilf
+    from test_stood_on_ground import model
+    m = model([(PAVING, -0.5, 0.5, 0.1, 0.1, True), (PAVING, 0.5, 1.5, 0.1, 0.1, True), (PAVING, 0.5, 1.5, 0.25, 0.25, True), (PAVING, 1.5, 2.5, 0.8, 0.8, True)])
+    md = dict(rec=dict(m=m), root=ROOT)
+    fm = dict(tiles=['...'])
+    grid = [[0.0] * 12 for _ in range(4)]
+    mark = [[True] * 12 for _ in range(4)]
+    mark_1, lay_p = ilf.lay_paving_holes(md, fm, 3, 1, RES, grid, 0.0, mark, set(), lambda *_: None, 'm')
+    mark_2, lay_l = ilf.lay_paving_holes(md, fm, 3, 1, RES, grid, 0.0, mark_1, set(), lambda *_: None, 'm', kind=hole_lay.lawn_kind, what='lawn or soil ground')
+    stays = {(i // RES, j // RES) for j, row in enumerate(mark_2) for i, on in enumerate(row) if on}
+    assert stays == {(1, 0), (2, 0)}, 'the game keeps its sheet on the lip cell and on the far one, and only there'
+    lay = hole_lay.merge_lays(lay_p, lay_l)
+    pos = [(-0.5, 0.1, -0.5), (0.5, 0.1, -0.5), (-0.5, 0.1, 0.5)]
+    nrm, colr, uv, col = [(0.0, 1.0, 0.0)] * 3, [0.0] * 3, {}, []
+    opened = gf2glb.lay_ground_faces([dict(material=0, faces=[0, 1, 2])], [PAVING], pos, nrm, colr, uv, col, {7: None, 3: None}, 3, lay, lambda pi, t, tri: False)
+    assert opened, 'the good cell\'s face is laid'
+    assert any(abs(p[1]) < 1e-9 for p in pos[3:]), 'on the walked height inside the laid ground'
+    assert all(p[0] <= 0.5 + 1e-9 for p in pos[3:])
+
+
+def test_the_cell_by_cell_row_names_only_table_maps_that_are_not_caves_and_includes_route_14():
+    import json
+    import import_letsgo_field as ilf
+    row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                       'a-hole-with-a-cell-the-rules-cannot-lay-is-laid-cell-by-cell.json')
+    j = json.load(open(row, encoding='utf-8'))
+    assert j['at'] == '1.3.2' and 'route14' in j['areas'] and j['areas'] == sorted(j['areas'])
+    rows = ilf.plan()
+    for m in j['areas']:
+        assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m
+
+
+def test_a_cut_card_of_grass_is_never_the_ground_a_hole_is_laid_with():
+    """lawn-card-is-no-ground (Pewter (31,26)): a hung card goes whole in the pass that writes the scene, so a mark freed for it left nothing drawn under one."""
+    def laid(card):
+        m = model([('grass01_com', -0.5, 2.5, 0.25, 0.25, True)])
+        if card:
+            m['materials'][0].update(shader='FieldGrassShader02', switches={'DiscardEnable': True}, values={'UVSet01': 1})
+        info = hole_lay.layers(m, ROOT, W // RES, 1, RES, kind=hole_lay.lawn_kind)
+        mark = [[2 <= i <= 3 for i in range(W)] for _ in range(RES)]
+        return sum(map(sum, hole_lay.lay_holes(mark, info, [[0.0] * W for _ in range(RES)], set(), res=RES)))
+
+    assert laid(False) == 2 * RES        # the model's lawn a quarter over the walk: laid, as before
+    assert laid(True) == 0               # the same picture as a card: the hole stays, the game draws its ground

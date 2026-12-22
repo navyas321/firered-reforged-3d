@@ -63,6 +63,8 @@ pub mod seagallop;
 pub mod easy_chat;
 pub mod easy_chat_flow;
 pub mod braille;
+pub mod teachy_tv_art;
+pub mod teachy_tv_host;
 pub mod easy_chat_gfx;
 pub mod joypad;
 pub mod palette_fade;
@@ -1313,6 +1315,23 @@ fn directional_block(b: u16, d: Cell) -> bool {
         _ => true,
     }
 }
+/// Whether a warp taken from a cell of this behaviour plays `SE_EXIT` as its fade begins: DoWarp does (field_fadetransition.c 535-544), and
+/// the stair warps do (Task_StairWarp, 818). The others make their own sequence without it: the animated door (DoDoorWarp), the escalators,
+/// the Lavaridge floor warp, the warp pad (DoTeleportWarp, its own SE_WARP_IN), the fall (DoFallWarp) and the Union Room's.
+pub fn warp_plays_exit(behavior: u16) -> bool {
+    !matches!(behavior, 0x66 | 0x67 | 0x68 | 0x69 | 0x6A | 0x6B | 0x71)
+}
+/// GetWalkInPlaceSlowMovementAction: the frames a walk in place after a collision lasts.
+pub const BUMP_FRAMES: u8 = 16;
+/// PlayCollisionSoundIfNotFacingWarp: whether a step into something is heard. `here` is the behaviour of the cell he stands on and `ahead` the
+/// one he pushes toward (None past the world): no sound on a stairs or an arrow warp of that way (its own warp is what the key asks for) or
+/// pushing north at a warp door (the door is what he walks into).
+pub fn bump_is_heard(here: u16, ahead: Option<u16>, d: Cell) -> bool {
+    if arrow_way(here) == Some(d) || stair_way(here) == Some(d) {
+        return false;
+    }
+    !(d == NORTH && ahead == Some(0x69))
+}
 /// Whether a tile of this behaviour is a ledge that is jumped in direction `d` (the jump lands two cells on).
 pub fn ledge_jump(b: u16, d: Cell) -> bool {
     ledge(b, d)
@@ -1545,6 +1564,14 @@ pub struct Game {
     slip: bool,
     /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
     pub spun: bool,
+    /// A warp taken from an escalator's tile this tick (field_effect.c EscalatorWarpEffect_2: `PlaySE(SE_ESCALATOR)` as the ride starts); the field plays the sound and clears it.
+    pub escalator: bool,
+    /// The hooks the walk asked for since the field last took them (`sound_hooks`): the ledge's jump (PlayerJumpLedge, SE_LEDGE) and
+    /// a step into a wall (PlayCollisionSoundIfNotFacingWarp, SE_WALL_HIT). Both the grid's step and free movement push here.
+    pub step_sounds: Vec<&'static str>,
+    /// The tick from which a wall is heard again: FireRed's walk in place after a collision (GetWalkInPlaceSlowMovementAction, 16 frames)
+    /// holds the next try, so a key held against a wall bumps once in 16 ticks, not on every one.
+    bump_after: u64,
     /// WATERFALL is carrying him up (waterfall.rs, Task_UseWaterfall): he walks north, a tile at a time, while he stands on a waterfall.
     pub climbing: bool,
     turn_ticks: u8,
@@ -1607,6 +1634,7 @@ impl Game {
             spin: None,
             slip: false,
             spun: false,
+            escalator: false,
             climbing: false,
             map: id.into(),
             position,
@@ -1642,6 +1670,8 @@ impl Game {
             door_hidden: false,
             door_exit: None,
             door_sounds: Vec::new(),
+            step_sounds: Vec::new(),
+            bump_after: 0,
             screen_held: false,
             fade_done: true,
             pushing: 0,
@@ -1903,6 +1933,7 @@ impl Game {
         };
         if ![Collision::None, Collision::Ledge].contains(&self.last_collision) {
             self.continuous = false;
+            self.bump(world, d);
             return;
         }
         let Some((target, to)) = world.destination(
@@ -1926,6 +1957,10 @@ impl Game {
         // Riding moves at the mount's own speed (PlayerWalkFast at the bicycle's, the run's below the line), whatever the B button
         // says; a ledge is jumped as on foot.
         let ridden = self.surf.map(|_| surf::TICKS_PER_TILE).or_else(|| self.mount.map(riding::Mount::ticks_per_tile));
+        // PlayerJumpLedge: SE_LEDGE as the jump begins.
+        if distance == 2 {
+            self.step_sounds.push("ledge");
+        }
         self.motion = Some(Motion {
             from: self.position,
             to,
@@ -1945,6 +1980,20 @@ impl Game {
             jump: distance == 2,
         });
         self.continuous = true;
+    }
+    /// A step the walk could not take, heard as FireRed hears it (PlayCollisionSoundIfNotFacingWarp, field_player_avatar.c 1005-1031):
+    /// `SE_WALL_HIT` unless he stands on a stairs or an arrow warp of the way he pushes, or pushes north at a warp door. One sound
+    /// then waits out the walk in place that FireRed plays after a collision (`BUMP_FRAMES`).
+    pub fn bump(&mut self, world: &World, d: Cell) {
+        if self.ticks < self.bump_after {
+            return;
+        }
+        let m = world.map(&self.map);
+        let ahead = world.destination(&self.map, self.position.offset(d)).map(|(id, c)| world.map(&id).behavior(c));
+        if bump_is_heard(m.behavior(self.position), ahead, d) {
+            self.step_sounds.push("bump");
+            self.bump_after = self.ticks + u64::from(BUMP_FRAMES);
+        }
     }
     /// He was put on this cell (a warp, a spawn): previousCoords are the current ones too (FireRed sets both), then `apply_elevation`.
     pub(crate) fn update_elevation(&mut self, world: &World) {
@@ -2003,6 +2052,11 @@ impl Game {
             }
             self.update_escape_warp(world, &to_map);
             self.fell = here.behavior(self.position) == MB_FALL_WARP;
+            self.escalator = matches!(here.behavior(self.position), 0x6A | 0x6B);      // MB_UP_ESCALATOR, MB_DOWN_ESCALATOR
+            // DoWarp's PlaySE(SE_EXIT): a mat, a cave's mouth, a ladder, a stairs.
+            if warp_plays_exit(here.behavior(self.position)) {
+                self.step_sounds.push("exit");
+            }
             // A warp to a tile of the same map is a pad (the Saffron Gym's, Silph Co.'s): FireRed sets him on the tile (SetUpWarpExitTask moves him only
             // out of a door or down a directional stair), and the arrow-warp and stair rules below are for arrivals from another map.
             let pad = to_map == self.map;
@@ -2301,6 +2355,102 @@ mod tests {
     }
     fn world() -> World {
         World::load(&game_data("world.json")).unwrap()
+    }
+
+    /// AUDIO-CENSUS must-fix 7 (PlayCollisionSoundIfNotFacingWarp): a step into something is heard, except on a stairs or an arrow warp of the
+    /// way he pushes, or pushing north at a warp door.
+    #[test]
+    fn a_step_into_a_wall_is_heard_unless_it_faces_a_warp() {
+        assert!(bump_is_heard(0x00, Some(0x00), NORTH));
+        assert!(bump_is_heard(0x00, None, WEST), "the world's edge is a wall");
+        assert!(!bump_is_heard(0x65, Some(0x00), SOUTH), "a south arrow warp, pushing south");
+        assert!(bump_is_heard(0x65, Some(0x00), NORTH), "a south arrow warp, pushing north");
+        assert!(!bump_is_heard(0x6D, Some(0x00), WEST), "a left stairs, pushing west");
+        assert!(bump_is_heard(0x6D, Some(0x00), EAST));
+        assert!(!bump_is_heard(0x00, Some(0x69), NORTH), "north at a warp door");
+        assert!(bump_is_heard(0x00, Some(0x69), EAST), "a warp door seen from the side is a wall");
+    }
+
+    /// The same press held against a wall on the grid: one sound as it is met, then one more each walk in place (16 ticks) and not one a tick.
+    #[test]
+    fn a_key_held_against_a_wall_bumps_once_in_sixteen_ticks_on_the_grid() {
+        let w = world();
+        let m = w.map("route1");
+        let (start, d) = (0..m.height() as i32)
+            .flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y)))
+            .find_map(|p| {
+                if !m.walkable(p) || m.behavior(p) != 0x00 {
+                    return None;
+                }
+                [NORTH, SOUTH, EAST, WEST].into_iter().find(|d| collision(&w, "route1", p, m.elevation(p), *d) == Collision::Impassable && w.destination("route1", p.offset(*d)).is_some_and(|(id, q)| bump_is_heard(m.behavior(p), Some(w.map(&id).behavior(q)), *d))).map(|d| (p, d))
+            })
+            .expect("a wall beside a plain cell of Route 1");
+        let mut g = Game::new(&w, "route1");
+        g.position = start;
+        g.facing = d;
+        g.elevation = m.elevation(start);
+        let mut heard = Vec::new();
+        for t in 0..60u32 {
+            g.tick(&w, Input { direction: Some(d), run: false, interact: false });
+            if std::mem::take(&mut g.step_sounds).contains(&"bump") {
+                heard.push(t);
+            }
+        }
+        assert!(heard.len() >= 3 && heard.len() <= 4, "60 ticks against a wall: {heard:?}");
+        assert!(heard.windows(2).all(|p| p[1] - p[0] >= u32::from(BUMP_FRAMES)), "one sound a walk in place: {heard:?}");
+        assert_eq!(g.position, start);
+    }
+
+    /// AUDIO-CENSUS must-fix 6 (PlayerJumpLedge): the ledge's sound is asked for as the jump begins, once.
+    #[test]
+    fn a_ledge_jump_asks_for_its_sound_as_it_begins_once() {
+        let w = world();
+        let m = w.map("route1");
+        let start = (0..m.height() as i32 - 2)
+            .flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y)))
+            .find(|p| m.walkable(*p) && collision(&w, "route1", *p, 3, SOUTH) == Collision::Ledge && m.walkable(p.offset(Cell(0, 2))))
+            .expect("a ledge on Route 1");
+        let mut g = Game::new(&w, "route1");
+        g.position = start;
+        g.facing = SOUTH;
+        g.elevation = m.elevation(start);
+        let mut all = Vec::new();
+        for _ in 0..80 {
+            g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+            all.extend(std::mem::take(&mut g.step_sounds));
+            if g.position == start.offset(Cell(0, 2)) && g.motion.is_none() {
+                break;
+            }
+        }
+        assert_eq!(g.position, start.offset(Cell(0, 2)), "he jumped");
+        assert_eq!(all, ["ledge"]);
+    }
+
+    /// AUDIO-CENSUS must-fix 5 (DoWarp, Task_StairWarp): a way out that is not a door, a pad, an escalator or a fall plays SE_EXIT as the
+    /// warp is taken.
+    #[test]
+    fn a_plain_way_out_asks_for_exit_and_a_door_a_pad_or_a_fall_does_not() {
+        for (b, plays) in [(0x60, true), (0x61, true), (0x62, true), (0x65, true), (0x6C, true), (0x6F, true), (0x00, true), (0x66, false), (0x67, false), (0x68, false), (0x69, false), (0x6A, false), (0x6B, false), (0x71, false)] {
+            assert_eq!(warp_plays_exit(b), plays, "behaviour {b:#x}");
+        }
+        let w = world();
+        let mut seen = std::collections::BTreeMap::new();
+        for map in &w.maps {
+            for warp in &map.warps {
+                let b = map.behavior(warp.at);
+                if warp.map != map.id && map.fires(warp) && [0x60, 0x69].contains(&b) {
+                    seen.entry(b).or_insert((map.id.clone(), warp.at));
+                }
+            }
+        }
+        for (b, plays) in [(0x60, true), (0x69, false)] {
+            let (id, at) = seen.get(&b).cloned().unwrap_or_else(|| panic!("no warp on behaviour {b:#x} in the world"));
+            let mut g = Game::new(&w, &id);
+            g.position = at;
+            g.facing = w.map(&id).warp_way(w.map(&id).warp_taken_at(at).unwrap()).unwrap_or(NORTH);
+            g.arrive_at(&w, b == 0x69);
+            assert_eq!(g.step_sounds.contains(&"exit"), plays, "{id} {at:?} behaviour {b:#x}");
+        }
     }
     /// D-956: the world carries each map's floor number as FireRed's own map.json gives it: the reader keeps it (not ignored as an unknown field).
     #[test]
@@ -3656,6 +3806,36 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 2)), "north onto the stairs is no warp");
         complete(&mut g, &w, WEST, false);
         assert_eq!((&*g.map, g.position, g.facing), ("home", Cell(10, 2), WEST));
+    }
+    /// field_effect.c EscalatorWarpEffect_2: the ride begins with `PlaySE(SE_ESCALATOR)`, so a warp taken from an escalator's tile (a Pokemon Center's, MB_UP/DOWN_ESCALATOR)
+    /// is marked for the sound, and a warp from any other tile is not.
+    #[test]
+    fn a_warp_from_an_escalator_s_tile_is_marked_for_its_sound() {
+        let w = world();
+        let at = Cell(1, 6);
+        assert_eq!(w.map("viridian_center").behavior(at), 0x6A);
+        let mut hit = false;
+        for d in [NORTH, SOUTH, EAST, WEST] {
+            let from = at.offset(Cell(-d.0, -d.1));
+            if !w.map("viridian_center").walkable(from) {
+                continue;
+            }
+            let mut g = Game::new(&w, "viridian_center");
+            g.position = from;
+            g.update_elevation(&w); // the escalator's floor has its own elevation, which a new game's does not
+            complete(&mut g, &w, d, false);
+            if &*g.map == "viridian_center_2f" {
+                assert!(g.escalator, "the ride's sound is asked for");
+                hit = true;
+            }
+        }
+        assert!(hit, "an escalator warp was taken");
+        let mut g = Game::new(&w, "bedroom");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        complete(&mut g, &w, WEST, false);
+        assert_eq!(&*g.map, "home");
+        assert!(!g.escalator, "a stairs is no escalator");
     }
     #[test]
     fn source_ledges() {

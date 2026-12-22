@@ -54,7 +54,11 @@ mod trade_scene;
 mod hatch_screen;
 mod after_catch;
 mod closing_card;
+mod ui_cries;
 mod scripted_battle;
+mod teachy_tv;
+mod teachy_tv_bag;
+mod teachy_tv_battle;
 mod heal_screen;
 mod pc_screen;
 mod exhibit;
@@ -84,6 +88,8 @@ mod report_smoke;
 mod party_balls;
 mod title_gate;
 mod battle_blur;
+mod battle_wipes;
+mod teachy_tv_screen;
 mod story_smoke;
 mod story_order;
 mod state_maker;
@@ -173,6 +179,13 @@ mod pokemon_screen;
 mod team_screen;
 mod level_up_panel;
 mod hall_of_fame_screen;
+mod help_filter;
+mod help_maps;
+mod help_flow;
+mod help_screen;
+mod help_system;
+mod help_tables;
+mod help_texts;
 mod league_light;
 mod town_map_screen;
 mod diploma_screen;
@@ -204,7 +217,7 @@ use bevy::{
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
 use std::path::PathBuf;
-use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
+use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, DARK_ASSET_BYTES_PER_FRAME, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
 
 /// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
 /// `--no-gpu-preprocessing` switch (BL-3081's measurements) turns it off for this run.
@@ -1424,6 +1437,7 @@ fn main() {
         .init_resource::<fame_screen::FameScreen>()
         .init_resource::<town_map_screen::TownMapScreen>()
         .init_resource::<diploma_screen::DiplomaScreen>()
+        .init_resource::<help_screen::HelpScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
         .add_systems(Update, party_balls::draw.after(battle_screen::cards))
@@ -1437,6 +1451,7 @@ fn main() {
         .init_resource::<evolution_screen::ClockHeld>()
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, closing_card::draw)
+        .add_systems(Update, (ui_cries::summary, ui_cries::dex, ui_cries::learned_fanfare))
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()
@@ -1453,7 +1468,7 @@ fn main() {
         .init_resource::<ride_field::SelectPicker>()
         // The party screen draws after the keys that change HP (the use frame shows the old HP, the next one the first step: party_menu.c
         // 1674-1717), never before them by the scheduler's chance.
-        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
+        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, help_screen::open_from_menu, help_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -1461,6 +1476,12 @@ fn main() {
         .add_systems(Update, fade::update_after_every_warp())
         .add_systems(Update, (field_screen::sweet_tint, field_screen::sweet_tint_plain, field_screen::sweet_keep_player))
         .add_systems(Update, battle_blur::update)
+        // The white bars and the slice a TEACHY TV lesson's battle begins with (battle_wipes.rs).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_wipes::SliceMaterial>::default())
+        .add_systems(Startup, battle_wipes::setup)
+        .add_systems(Update, battle_wipes::update)
+        // The TEACHY TV's frame behind its list (teachy_tv_screen.rs).
+        .add_systems(Update, teachy_tv_screen::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1634,6 +1655,7 @@ fn main() {
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
+        .init_resource::<battle_wipes::Wipe>()
 
         .init_resource::<easy_chat_draw::EasyChatDraw>()
         .add_systems(Update, easy_chat_draw::draw)
@@ -1728,9 +1750,9 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                (menu_sounds::update, hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, launcher::controls, welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                ((help_screen::input, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, (bag_screen::controls, bag_screen::demo_sync).chain(), (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
-                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
+                (battle_screen::controls, field_screen::send_in, scripted_battle::drive, teachy_tv_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),
                 field_screen::update,
                 roaming::update,
@@ -1864,6 +1886,13 @@ fn input(
         p.menu = !p.menu;
         p.reset_pending = false;
     }
+    // F (RT on a controller; FireRed's R button) opens the HELP SYSTEM in the field, in the context of the map (help_screen::open_from_menu reads the request).
+    // The help is off where FireRed turns it off (help_system::enabled_at): the title, a battle and its transition, a hatching or evolution, a script. The other screens
+    // never reach here (they hold the field above).
+    let moment = help_system::Moment { title: p.title, battle_or_transition: battle.active || director.opening(), hatching_or_evolving: evo.blocks_field(), scripted: help_system::script_keeps_help_off(field_free(&p, &s, &session, &field), s.game.dialogue.is_some()) };
+    if keys.just_pressed(team_screen::NICKNAME_KEY) && !p.menu && help_system::enabled_at(moment) {
+        menu.help_request = true;
+    }
     // F1 (View on a controller) hides or shows the text box while exploring. It has no effect
     // while the box is needed (a dialogue, a choice, settings), which always show it.
     if keys.just_pressed(KeyCode::F1) && field_free(&p, &s, &session, &field) {
@@ -1940,8 +1969,7 @@ fn input(
     if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
             let saved = session.save_now(&s.game);
-            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
-            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
+            session.say_saved(&saved);
         } else if !menu.open {
             menu.open = true;
             menu.just_changed = true;

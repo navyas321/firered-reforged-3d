@@ -434,8 +434,8 @@ pub(super) struct ModelCache {
     lru: Lru,
     /// Waiting to be warmed, one per frame.
     queue: VecDeque<String>,
-    /// The map whose wild kinds were last queued.
-    map: String,
+    /// The maps whose wild kinds were last queued (`maps_to_warm`).
+    near: Vec<String>,
     /// Model key per species id, from the core data.
     species: HashMap<u16, String>,
     /// The current map's wild kinds, in table order without repeats.
@@ -495,6 +495,29 @@ impl ModelCache {
     }
 }
 
+/// The maps whose wild kinds are warmed from `map` with the player at `at`: the map, and across each border within `AHEAD_FAR` tiles the map walked into there, so
+/// its kinds are read and drawn once before the crossing (BUG-24511ded).
+fn maps_to_warm(world: &firered_native_prototype::World, map: &str, at: (i32, i32)) -> Vec<String> {
+    let mut out = vec![map.to_string()];
+    if !world.map(map).indoor {
+        out.extend(super::presentation::borders_near(world, map, at, super::presentation::AHEAD_FAR));
+    }
+    out
+}
+
+/// Whether the change of map from `from` to `to` cuts to a new picture: no when the player walked over a border into a connected map outdoors. A cut is a moment a
+/// hitch cannot be seen; a walk is not (BUG-24511ded).
+fn map_cut(world: &firered_native_prototype::World, from: &str, to: &str, went_through: bool) -> bool {
+    if from == to {
+        return false;
+    }
+    if from.is_empty() || went_through {
+        return true;
+    }
+    let a = world.map(from);
+    a.indoor || world.map(to).indoor || !a.connections.iter().any(|c| c.map == to)
+}
+
 pub(super) fn cache(
     mut cache: ResMut<ModelCache>,
     catalog: Res<Catalog>,
@@ -514,27 +537,30 @@ pub(super) fn cache(
     // Team: always.
     let team: Vec<String> = session.state.party.iter().filter_map(|m| cache.species.get(&m.species).cloned()).collect();
     // On entering a map: every kind in its wild table, warmed one per frame.
-    if cache.map != s.game.map {
-        cache.map = s.game.map.clone();
+    let near = maps_to_warm(&s.world, &s.game.map, (s.game.position.0, s.game.position.1));
+    if cache.near != near {
+        cache.near = near.clone();
         cache.wild.clear();
-        if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, &s.game.map)).and_then(|m| m.land.as_ref()) {
-            for slot in &land.slots {
-                // PX-1: a slot's LeafGreen kind can be met here too, so it is warmed with the rest.
-                if let Some(lg) = &slot.lg {
-                    let key = firered_native_prototype::battle::kind_key_of(&lg.species);
+        for map in &near {
+            if let Some(land) = field.encounter_data.encounters.get(&firered_native_prototype::fishing::table_key(&s.world, map)).and_then(|m| m.land.as_ref()) {
+                for slot in &land.slots {
+                    // PX-1: a slot's LeafGreen kind can be met here too, so it is warmed with the rest.
+                    if let Some(lg) = &slot.lg {
+                        let key = firered_native_prototype::battle::kind_key_of(&lg.species);
+                        if !cache.queue.contains(&key) {
+                            cache.queue.push_back(key.clone());
+                        }
+                        if !cache.wild.contains(&key) {
+                            cache.wild.push(key);
+                        }
+                    }
+                    let key = firered_native_prototype::battle::kind_key_of(&slot.species);
                     if !cache.queue.contains(&key) {
                         cache.queue.push_back(key.clone());
                     }
                     if !cache.wild.contains(&key) {
                         cache.wild.push(key);
                     }
-                }
-                let key = firered_native_prototype::battle::kind_key_of(&slot.species);
-                if !cache.queue.contains(&key) {
-                    cache.queue.push_back(key.clone());
-                }
-                if !cache.wild.contains(&key) {
-                    cache.wild.push(key);
                 }
             }
         }
@@ -626,8 +652,10 @@ pub(super) fn warm(
     w.cooldown -= dt;
     w.since_cut += dt;
     if w.map != s.game.map {
+        if map_cut(&s.world, &w.map, &s.game.map, s.went_through) {
+            w.since_cut = 0.;
+        }
         w.map = s.game.map.clone();
-        w.since_cut = 0.;
     }
     let now = time.elapsed_secs();
     // In a world battle the calm moments are the buttons and a line of text (D-35); not a flash, a fade
@@ -765,6 +793,9 @@ pub(super) struct Scenery {
     pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
+    /// sea-edge-overlap: the cells past an edge that the map's own sea sheet covers (the manifest's `sea_reach`: side, first and last cell along the edge, tiles of reach),
+    /// by map id. The border fill leaves them to the sheet (`Scenery::sea_covers`).
+    pub sea_reach: HashMap<String, Vec<(char, i32, i32, i32)>>,
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
     /// its bow to the west, as long as FireRed's picture of it.
     pub leaving_ships: std::collections::HashSet<String>,
@@ -789,6 +820,9 @@ pub(super) struct Heights {
     /// hole-picture: for each sample (as `grid`) the soil weight 0 to 9 that the model's own ground had at a hole sample, 255 where it had none (or the sample is no hole);
     /// empty when the import gave none. The game draws a hole's picture from it, so the hole wears what the model's ground showed there (presentation.rs `hole_soil_weights`).
     pub hole_soil: Vec<u8>,
+    /// pits: for each sample (as `grid`) how far over the walked height the drawn ground of a hole sample stands, in hundredths of a tile (a hole's rim meets the model's own
+    /// edge and eases down, ground_cut.hole_rim_rows), 255 where the sample is drawn at the walked height; empty when the import gave none. Drawn height only.
+    pub hole_rim: Vec<u8>,
     /// How much of each FireRed cell (row by row) the area's models cover with things more than a quarter of a
     /// tile high (WR-2); empty for an older import.
     pub cover: Vec<f32>,
@@ -841,7 +875,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1131,6 +1165,33 @@ impl Scenery {
         map.water(firered_native_prototype::Cell(x.round() as i32, z.round() as i32)).then(|| self.afloat(enabled, &map.id, x, z)).flatten()
     }
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
+    /// sea-edge-overlap: whether the border fill's cell at map-local (`lx`, `lz`) past the edge of a `w` x `h` map lies under the map's own sea sheet (`sea_reach`).
+    pub fn sea_covers(&self, map: &str, (lx, lz): (i32, i32), (w, h): (i32, i32)) -> bool {
+        let Some(runs) = self.sea_reach.get(map) else { return false };
+        // past a corner (outside on both axes) the sheet is taken as the rectangle it is
+        let (out_x, out_z) = (lx < 0 || lx >= w, lz < 0 || lz >= h);
+        if out_x && out_z {
+            let most = |c: char| runs.iter().filter(|r| r.0 == c).map(|r| r.3).max().unwrap_or(0);
+            return (if lx < 0 { -lx <= most('l') } else { lx - w < most('r') }) && (if lz < 0 { -lz <= most('u') } else { lz - h < most('d') });
+        }
+        runs.iter().any(|&(side, a, b, r)| match side {
+            'r' => lx >= w && lx - w < r && (a..=b).contains(&lz),
+            'l' => lx < 0 && -lx <= r && (a..=b).contains(&lz),
+            'd' => lz >= h && lz - h < r && (a..=b).contains(&lx),
+            _ => lz < 0 && -lz <= r && (a..=b).contains(&lx),
+        })
+    }
+    /// How many tiles past the edge `side` ("left", "right", "up", "down") of `map` its own sea sheet covers at the cell `cell` along that edge (`sea_reach`; 0 where it does not).
+    /// Past the map's corners (`cell` outside the side's own cells) the sheet is taken as the rectangle it is: its widest reach, as far out as it reaches on the side across.
+    pub fn sea_sheet_reach(&self, map: &str, side: &str, cell: i32, (w, h): (i32, i32)) -> f32 {
+        let c = side.chars().next().unwrap_or(' ');
+        let most = |c: char| self.sea_reach.get(map).into_iter().flatten().filter(|r| r.0 == c).map(|r| r.3).max().unwrap_or(0);
+        let (before, after, len) = if c == 'l' || c == 'r' { (most('u'), most('d'), h) } else { (most('l'), most('r'), w) };
+        if cell < 0 || cell >= len {
+            return if cell >= -before && cell < len + after { most(c) as f32 } else { 0. };
+        }
+        self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
+    }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
         let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
@@ -1332,12 +1393,18 @@ pub(super) struct RoomLook {
     /// with its own bar laid along them, as a counter's run is lengthened, not with blocks (presentation.rs spawn_fill).
     pub left_out_bars: HashMap<String, (Handle<Scene>, Vec3)>,
 }
+/// furn-never-left-out: whether the game leaves a piece of a room's manifest out. Never (the owner's rule of 12-21: no furniture is left undrawn): a piece scaled whole below the bound
+/// (`unbound`, still listed in the manifest as a fault) is drawn like any other, released room or not.
+pub(super) fn leaves_out(p: &serde_json::Value, released: bool) -> bool {
+    let _ = (p, released);
+    false
+}
 /// The bar of a piece of a room's manifest that the game leaves out (RC-19: `unbound`, the room not released) and that the import cut a
 /// straight bar for (`run`, tools/letsgo/import_letsgo_rooms.py counter_bars): the bar's file and size. The gatehouse counters: the Route
 /// 12 gate's counter, below the squeeze bound, showed its cells as blocks of the wall's picture; they are drawn with its bar. None for a piece
 /// the game draws, or one with no bar.
 pub(super) fn left_out_bar(p: &serde_json::Value, released: bool) -> Option<(String, [f32; 3])> {
-    if !p["unbound"].is_number() || released {
+    if !leaves_out(p, released) {
         return None;
     }
     let path = p["run"]["path"].as_str()?;
@@ -1651,7 +1718,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|(kind, p)| {
                 let scene_of = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let scene = |k: &str| p[k].as_str().map(scene_of);
-                if p["unbound"].is_number() && !released {
+                if leaves_out(p, released) {
                     return None;
                 }
                 if p["joined_into"].is_string() {
@@ -2327,6 +2394,8 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
             .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
         let hole_soil: Vec<u8> = h["hole_soil"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| if b.is_ascii_digit() { b - b'0' } else { 255 }).collect::<Vec<_>>()).collect();
+        let hole_rim: Vec<u8> = h["hole_rim"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| if b >= b'0' { b - b'0' } else { 255 }).collect::<Vec<_>>()).collect();
         let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
             .flat_map(|row| row.as_array().cloned().unwrap_or_default())
             .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
@@ -2384,6 +2453,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 res: res as f32, width: num("width"), height: num("height"), grid, trees,
                 holes: if holes.len() == n { holes } else { vec![] },
                 hole_soil: if hole_soil.len() == n { hole_soil } else { vec![] },
+                hole_rim: if hole_rim.len() == n { hole_rim } else { vec![] },
                 cover: if cover.len() == cells { cover } else { vec![] },
                 edge_tints,
                 floor_tint,
@@ -2499,6 +2569,17 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         let sea: Vec<String> = entry["sea_edges"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
         if !sea.is_empty() {
             out.sea_edges.insert(map.clone(), sea);
+        }
+        let mut reach: Vec<(char, i32, i32, i32)> = Vec::new();
+        for (side, c) in [("up", 'u'), ("down", 'd'), ("left", 'l'), ("right", 'r')] {
+            for run in entry["sea_reach"][side].as_array().into_iter().flatten() {
+                if let (Some(a), Some(b), Some(r)) = (run[0].as_i64(), run[1].as_i64(), run[2].as_i64()) {
+                    reach.push((c, a as i32, b as i32, r as i32));
+                }
+            }
+        }
+        if !reach.is_empty() {
+            out.sea_reach.insert(map.clone(), reach);
         }
         if entry["overlay"].as_bool() == Some(true) {
             out.overlay.insert(map.clone());
@@ -2691,6 +2772,7 @@ pub(super) fn setup(
         }
     }
     let _ = HELD_KEYS.set(catalog.0.keys().cloned().collect());
+    firered_native_prototype::people_models::hold_bd_models(catalog.0.keys());      // the trainer classes Brilliant Diamond's people draw (bd-trainer-classes)
     let key = args.iter().position(|a| a == "--model-key").and_then(|i| args.get(i + 1)).map_or("red", String::as_str);
     assert!(catalog.0.contains_key(key), "Unknown preview model {key}");
     spawn(&mut c, &catalog, key, Role::Player, Vec3::ZERO);
@@ -4444,6 +4526,36 @@ pub(super) fn sleep_zzz(
 }
 
 #[cfg(test)]
+mod crossing_tests {
+    use super::{map_cut, maps_to_warm};
+
+    fn world() -> firered_native_prototype::World {
+        firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// BUG-24511ded: a walk over a border is no cut (the warmer's one-a-frame moment is for a moment a hitch cannot be seen).
+    #[test]
+    fn a_walk_over_a_border_is_no_cut() {
+        let w = world();
+        assert!(!map_cut(&w, "pallet", "route1", false), "walked into");
+        assert!(map_cut(&w, "pallet", "route1", true), "gone through a way (a fade)");
+        assert!(map_cut(&w, "pallet", "viridian", false), "not a connection: flown or warped");
+        assert!(map_cut(&w, "route1", "home", false));
+        assert!(map_cut(&w, "", "pallet", false), "the first map of a run");
+    }
+
+    /// BUG-24511ded: the kinds of the map across a near border are warmed before the crossing, not after it.
+    #[test]
+    fn the_kinds_across_a_near_border_are_warmed_before_the_crossing() {
+        let w = world();
+        let h = w.map("route1").height() as i32;
+        assert_eq!(maps_to_warm(&w, "route1", (10, 3)), ["route1", "viridian"]);
+        assert_eq!(maps_to_warm(&w, "route1", (10, h - 3)), ["route1", "pallet"]);
+        assert_eq!(maps_to_warm(&w, "route1", (10, h / 2)), ["route1"], "far from both");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     /// D-1272: a battle stops the clips of the field's people and followers and the player, never the battle's own models, and never the wild
     /// Pokemon that roam beside it: their idle and walk clips play on.
@@ -4477,16 +4589,21 @@ mod tests {
     }
     /// The gatehouse counters: the bar a left-out counter (RC-19: `unbound`, the room not released) is drawn with is the one the import cut
     /// for it (`run`); a drawn piece, a released room's and a left-out piece with no bar have none.
+    /// furn-never-left-out (this test changed on purpose: the owner's rule of 12-21, no furniture is left undrawn): a piece scaled whole below the bound (`unbound`) is
+    /// DRAWN in every room, released or not, so the game has no left-out piece and no bar standing in for one; a kind's bar still lengthens a drawn piece's run (RoomPiece::run).
     #[test]
-    fn a_left_out_counter_keeps_the_bar_the_import_cut_for_it() {
+    fn a_piece_below_the_bound_is_drawn_never_left_out() {
         let run = serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter_run.glb", "size": [0.8, 0.65, 0.571]});
-        let left_out = serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter.glb", "unbound": 0.107, "run": run});
-        assert_eq!(super::left_out_bar(&left_out, false), Some(("letsgo/rooms/route12_northentrance_1f_counter_run.glb".to_string(), [0.8, 0.65, 0.571])));
-        assert_eq!(super::left_out_bar(&left_out, true), None, "a released room keeps its own piece");
-        let drawn = serde_json::json!({"path": "letsgo/rooms/route7_eastentrance_counter.glb", "run": run});
-        assert_eq!(super::left_out_bar(&drawn, false), None, "a drawn counter lengthens its own run (RoomPiece::run)");
-        let barless = serde_json::json!({"path": "letsgo/rooms/x_counter.glb", "unbound": 0.2});
-        assert_eq!(super::left_out_bar(&barless, false), None, "no bar: its cells show blocks");
+        for p in [
+            serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter.glb", "unbound": 0.107, "run": run}),
+            serde_json::json!({"path": "letsgo/rooms/x_rubble.glb", "unbound": 0.2}),
+            serde_json::json!({"path": "letsgo/rooms/x_machine.glb", "unbound": 0.31}),
+        ] {
+            for released in [false, true] {
+                assert!(!super::leaves_out(&p, released), "{p} released {released}");
+                assert_eq!(super::left_out_bar(&p, released), None, "a drawn piece needs no stand-in bar");
+            }
+        }
     }
 
     #[test]
@@ -5317,6 +5434,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// sea-edge-overlap: the manifest's `sea_reach` (the cells past an edge the map's own sea sheet covers) is read, and `sea_covers` says yes only inside a run's
+    /// cells along the edge and within its reach past it; a map with no key covers none.
+    #[test]
+    fn the_seas_reach_past_an_edge_is_read_and_covers_only_its_own_cells() {
+        use super::scenery_from;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-reach-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({
+            "route14": {"scenes": [{"path": "letsgo/a.glb"}], "sea_reach": {"right": [[22, 59, 1]], "down": [[19, 23, 2]]}},
+            "town": {"scenes": [{"path": "letsgo/a.glb"}]}
+        });
+        std::fs::write(dir.join("letsgo/a.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let wh = (24, 60);
+        assert!(sc.sea_covers("route14", (24, 30), wh), "the first cell past the right edge, along the run");
+        assert!(!sc.sea_covers("route14", (25, 30), wh), "past its reach of one");
+        assert!(!sc.sea_covers("route14", (24, 10), wh), "beside the run");
+        assert!(sc.sea_covers("route14", (20, 61), wh) && sc.sea_covers("route14", (20, 60), wh), "two cells past the bottom");
+        assert!(!sc.sea_covers("route14", (20, 62), wh));
+        assert!(!sc.sea_covers("town", (24, 30), wh) && !sc.sea_covers("nowhere", (24, 30), wh), "no key, no cover");
+    }
     /// V-1: the manifest's `sea_edges` (the sides of a map that open on the sea) is read when it names sides, and a map without the
     /// key, or with an empty list, has none; the leaving scene's ship is held only when a scene names it, else the plain hull draws.
     #[test]

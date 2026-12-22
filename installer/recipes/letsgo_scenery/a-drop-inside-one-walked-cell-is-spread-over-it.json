@@ -1,0 +1,7 @@
+{
+  "id": "a-drop-inside-one-walked-cell-is-spread-over-it",
+  "areas": ["pallet", "route3", "pewter", "route4", "cerulean", "route7", "fuchsia", "route9", "saffron", "ssanne_exterior"],
+  "changes": "Where the ground drops more than a third of a step inside one cell you walk on, between a higher and a lower stretch of walkable ground, the cell is brought to the level halfway between, so the drop is two small steps instead of one lip. Slopes, stairs, ledges and drops that are walls are left as they are.",
+  "gains": "smoother ground",
+  "at": "1.3.2"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "two-cave-rock-lids-at-different-heights-have-a-face-between",
+  "areas": ["cerulean_cave_1f", "cerulean_cave_2f", "mt_moon_b2f", "seafoam_islands_b3f"],
+  "changes": "The rock a cave draws on its bare blocked cells is a box with a lid to each cell; two boxes side by side whose lids stood at different heights left an open step between them, so the lids read as loose tan sheets. The higher box now has a face on that side down to the lower lid.",
+  "gains": "cleaner caves",
+  "at": "1.3.2"
+}

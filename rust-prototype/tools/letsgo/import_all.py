@@ -16,7 +16,7 @@ Then copy those folders into the assets/ folder next to the game exe (see README
 Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
-import importlib.util, json, os, subprocess, sys, threading, time
+import importlib.util, json, os, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -77,6 +77,10 @@ def say(*words):
         print(*words, flush=True)
 
 
+EXIT_STOPPED = 3      # stopped.EXIT_STOPPED: a stage that ends with some maps not whole
+STOPPED_STAGES = []   # the stages that ended so; the run ends with the same code after the last stage (main)
+
+
 def run(script, *args, started=None, env=None):
     """One stage. Setup reads the "== <script>" lines: the first says the stage began (its progress), the second how
     long it took (its log). `started` (a list) is given the process, so a failed run can end the others."""
@@ -87,7 +91,9 @@ def run(script, *args, started=None, env=None):
     if started is not None:
         started.append(proc)
     code = proc.wait()
-    if code:
+    if code == EXIT_STOPPED:      # stop-named-not-fatal: the stage went on to its end and named the maps that stopped ("STOPPED MAP <map>: step <step>: <error>")
+        STOPPED_STAGES.append(script)
+    elif code:
         raise subprocess.CalledProcessError(code, [script, *args])
     say('==', script, 'took', round(time.time() - began), 's')
 
@@ -134,6 +140,20 @@ def share_of(script, scripts):
     if script in MEMORY_SHARE and len(heavy) == 1:
         return max(MEMORY_SHARE[script], ALONE_SHARE)
     return MEMORY_SHARE.get(script, 0.25)
+
+
+def write_shares(folder, free, running):
+    """Speed review rec 3: one budget for the stages that run together. Writes, for each stage of `running`, the bytes it may hold now in its own file
+    in `folder` (par.MemoryGate.current_share reads it at every start): the share_of the stages still running, so when the scenery ends the rooms
+    take its share, and the other way round, instead of a figure fixed at the start. Returns the files by stage."""
+    files = {}
+    for script in running:
+        path = os.path.join(folder, 'share-%s.txt' % script[:-len('.py')])
+        with open(path + '.part', 'w', encoding='ascii') as f:
+            f.write(str(int(free * share_of(script, running))))
+        os.replace(path + '.part', path)
+        files[script] = path
+    return files
 
 
 def figure_file(script, arguments):
@@ -239,6 +259,9 @@ def main(romfs, only=None):
     else:
         run_together([s for s, _ in stages], arguments)
     print('done: copy', out, ',', MODELS, 'and', effects, 'into the assets folder next to the game exe')
+    if STOPPED_STAGES:
+        print('done with maps stopped (see the STOPPED MAP lines of', ', '.join(STOPPED_STAGES) + ')')
+        sys.exit(EXIT_STOPPED)
 
 
 def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
@@ -258,11 +281,16 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
             print(note, flush=True)
     finished = {s: threading.Event() for s in scripts}
     processes, failures = [], []
+    share_dir = tempfile.mkdtemp(prefix='fr3d-shares-') if free else None
+    share_lock = threading.Lock()
+    alive = set(scripts)
+    share_files = write_shares(share_dir, free, alive) if share_dir else {}
 
     def work(script):
         env = dict(os.environ)
         if free:
             env['FR3D_IMPORT_MEMORY'] = str(int(free * share_of(script, scripts)))
+            env['FR3D_IMPORT_MEMORY_FILE'] = share_files[script]
         kept = figure_file(script, arguments[script])
         if kept:
             env[par.FIGURE_FILE_ENV] = kept
@@ -280,6 +308,11 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
             for proc in list(processes):
                 end_tree(proc)
         finished[script].set()
+        if share_dir:
+            with share_lock:      # its share is let go: the stages still running take it (rec 3)
+                alive.discard(script)
+                if alive:
+                    write_shares(share_dir, free, alive)
 
     threads = [threading.Thread(target=work, args=(s,)) for s in scripts]
     for t in threads:

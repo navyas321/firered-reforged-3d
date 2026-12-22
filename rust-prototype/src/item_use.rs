@@ -576,15 +576,11 @@ pub fn would_do_nothing(data: &Data, item: u16, mon: &Pokemon, slot: usize, batt
 pub const FLAG_SYS_WHITE_FLUTE_ACTIVE: u16 = 0x803;
 pub const FLAG_SYS_BLACK_FLUTE_ACTIVE: u16 = 0x804;
 
-/// What TEACHY TV says in the BAG: the item is left out of this game (docs/known-faults.json, help-quest-log-teachy-tv), so the one
-/// honest line, in place of FireRed's lessons (FieldUseFunc_TeachyTv, item_use.c 518).
-pub const TEACHY_TV_LINE: &str = "The TEACHY TV is not part of this game.";
-
 /// The field uses FireRed's item_use.c gives to the items that need no screen of their own, each said in the BAG which stays open:
 /// the BLACK FLUTE and the WHITE FLUTE (FieldUseFunc_BlackWhiteFlute, 582-603: one flag set and the other cleared, "{PLAYER} used the
 /// {STR_VAR_2}. Wild POKeMON will be lured/repelled." and never used up), the POWDER JAR (FieldUseFunc_PowderJar, 348: "POWDER QTY: n"),
-/// the ENIGMA BERRY (ItemUseOutOfBattle_EnigmaBerry, 833: without the e-Reader its effect type is none, so OakStopsYou's refusal), and
-/// the TEACHY TV. None for any other item. `flute` is true when a flute's flag was set (the BAG plays the glass flute then).
+/// the ENIGMA BERRY (ItemUseOutOfBattle_EnigmaBerry, 833: without the e-Reader its effect type is none, so OakStopsYou's refusal).
+/// None for any other item, the TEACHY TV among them: it opens its lessons (bag_screen.rs from the BAG, ride_field.rs from SELECT). `flute` is true when a flute's flag was set (the BAG plays the glass flute then).
 pub fn use_rest(data: &Data, state: &mut crate::core::State, item: u16) -> Option<(String, bool)> {
     let player = state.player_name().to_string();
     let name = data.items.get(&item).and_then(|i| i.fields.get("english")).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -604,7 +600,6 @@ pub fn use_rest(data: &Data, state: &mut crate::core::State, item: u16) -> Optio
         }
         "FieldUseFunc_PowderJar" => Some((expand(word(data, "gText_PowderQty"), &state.berry_powder.to_string(), ""), false)),
         "ItemUseOutOfBattle_EnigmaBerry" => Some((format!("OAK: {player}! This isn't the time to use that!"), false)),
-        "FieldUseFunc_TeachyTv" => Some((TEACHY_TV_LINE.to_string(), false)),
         _ => None,
     }
 }
@@ -860,6 +855,22 @@ pub fn kinds(data: &Data) -> HashMap<u16, Kind> {
 mod tests {
     use super::*;
 
+    /// No item changes an egg, its cycles (its friendship) included: the vitamins, the berries and the rest all find "no effect" (party_menu.c, an egg's species).
+    #[test]
+    fn no_item_changes_an_eggs_cycles() {
+        let d = Data::source();
+        let mut rng = crate::core::Rng { state: 9, calls: 0 };
+        let items: Vec<u16> = d.ids.iter().filter(|(k, _)| k.starts_with("ITEM_")).map(|(_, v)| *v).collect();
+        assert!(items.len() > 300);
+        for item in items {
+            let mut egg = Pokemon::create(&d, &mut rng, d.ids["SPECIES_PIDGEY"], 5, 15, Some(0x2222), crate::core::OtId::Player, 1).unwrap();
+            egg.is_egg = true;
+            egg.set_friendship(7);
+            let out = apply(&d, item, &mut egg, 0, None);
+            assert!(out.no_effect && egg.friendship == 7, "item {item}");
+        }
+    }
+
     /// G-5: every stone and every kind FireRed's table lets it evolve (src/data/pokemon/evolution.h, its 21 EVO_ITEM
     /// rows over all 386 kinds), and no other: stone_target gives each, and nothing else gives a stone's evolution.
     #[test]
@@ -941,7 +952,7 @@ mod tests {
         state.berry_powder = 1234;
         assert_eq!(use_rest(&data, &mut state, id(&data, "ITEM_POWDER_JAR")).unwrap().0, "POWDER QTY: 1234");
         assert_eq!(use_rest(&data, &mut state, id(&data, "ITEM_ENIGMA_BERRY")).unwrap().0, format!("OAK: {name}! This isn't the time to use that!"));
-        assert_eq!(use_rest(&data, &mut state, id(&data, "ITEM_TEACHY_TV")).unwrap().0, TEACHY_TV_LINE);
+        assert!(use_rest(&data, &mut state, id(&data, "ITEM_TEACHY_TV")).is_none(), "the TEACHY TV says no line: the BAG and SELECT open its lessons");
         assert!(use_rest(&data, &mut state, id(&data, "ITEM_POTION")).is_none());
     }
 
