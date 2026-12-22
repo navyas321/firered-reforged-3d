@@ -206,7 +206,7 @@ def test_a_mountain_of_4_by_3_cells_has_no_single_rock_and_a_closed_top(tmp_path
     md = dict(area='area01', row=dict(model='road'), rec=dict(tmp='t', texdir='x'))
     # the model's own rise under one cell is not the wall's height: the made mass stands there too
     rise = [((0.6, 0.5, 0.6), (1.4, 0.5, 0.6), (1.0, 0.5, 1.4))]
-    got = field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, rise, md, str(tmp_path), None, lambda *a: None)
+    got = field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, rise, [md], str(tmp_path), None, lambda *a: None)
     assert got['path'] == 'letsgo/made_cliffs.glb'
     assert heights['fill'] == [] and all(heights['cover'][z][x] == 1.0 for x, z in cells), 'no single rock on it'
     tops = {(round(sum(v[0] for v in q) / 4), round(sum(v[2] for v in q) / 4)) for name, quads in written.items() for q in quads
@@ -217,7 +217,7 @@ def test_a_mountain_of_4_by_3_cells_has_no_single_rock_and_a_closed_top(tmp_path
     # and where the model's own cliff stands at that height, nothing is made over it
     high = [((-1.0, 5.0, -1.0), (20.0, 5.0, -1.0), (-1.0, 5.0, 20.0))]
     heights['fill'] = [dict(cell=list(c), kind='rock', source=dict(model='m')) for c in sorted(cells)]
-    assert field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, high, md, str(tmp_path), None, lambda *a: None) is None and heights['fill'] == []
+    assert field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, high, [md], str(tmp_path), None, lambda *a: None) is None and heights['fill'] == []
 
 
 def test_a_low_crystal_is_no_stone_of_a_cell():
@@ -1320,3 +1320,44 @@ def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_
     assert (4, 0) in spared and (4, 0) not in walls
     assert (4, 0) in area_rules.mound_cells(fm)
     assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
+
+
+def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=()):
+    """mountain_step run to its end on a mountain of 4 by 3 cells; (its answer, the cells that take the made mass)."""
+    import import_letsgo_field as field
+    import stand_in
+    uv = ((0.0, 0.0),) * 3
+    faces = [('ground01', ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)), uv), ('cliff01_com', ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 2.0, 0.0)), uv)]
+    made = set()
+
+    def wall_faces(mid, fm, at, looks, rock, own, log, maps, floors=True):
+        made.update((x, z) for z in range(5) for x in range(6) if rock(x, z))
+        return [], []
+    monkeypatch.setattr(field.gf2glb, 'convert', lambda tmp, texdir, dst, **kw: open(dst, 'wb').write(b'model'))
+    monkeypatch.setattr(stand_in, 'glb_faces', lambda path, detail=False: faces)
+    monkeypatch.setattr(stand_in, 'donor_looks', lambda f, cliffs=False: dict(wall_height=2.0))
+    monkeypatch.setattr(stand_in, 'terrace_looks', lambda f, looks: {})
+    monkeypatch.setattr(field, 'sevii_wall_faces', wall_faces)
+    monkeypatch.setattr(field, 'sevii_wall_pictures', lambda *a: None)
+    monkeypatch.setattr(stand_in, 'write_faces', lambda dst, *a, **kw: open(dst, 'wb').write(b'mountain'))
+    fm = made_map(['......', '.XXXX.', '.XXXX.', '.XXXX.', '......'])
+    fm['tilesets'] = ['primary/general', 'secondary/x']
+    fm['cells'] = [113 if ch == 'X' else 0 for row in fm['tiles'] for ch in row]
+    heights = dict(fill=[], cover=[[0.0] * 6 for _ in range(5)])
+    got = field.mountain_step(str(tmp_path), 'made_up', fm, heights, lambda x, z: 0.0, [], md_list, str(tmp_path), {}, lambda s: None, gates=gates, trees=trees)
+    return got, made
+
+
+MD = [dict(area='a', row=dict(model='m'), rec=dict(tmp='', texdir=''))]
+
+
+def test_a_map_with_no_model_of_its_own_takes_no_made_mountain(tmp_path, monkeypatch):
+    """The 30 Sevii maps under the open sky (rows=[] and a donor): the call read md_list[0] and stopped every one."""
+    assert mountain_made(tmp_path, monkeypatch, []) == (None, set())
+
+
+def test_the_made_mountain_stays_off_a_gate_and_off_the_models_trees(tmp_path, monkeypatch):
+    gate = (0.6, 2.4, 0.6, 1.4, 2.4)      # over cells (1,1) and (2,1)
+    tree = [((3.4, 1.5, 2.4), (4.6, 1.5, 2.4), (4.6, 1.5, 3.6)), ((3.4, 1.5, 2.4), (4.6, 1.5, 3.6), (3.4, 1.5, 3.6))]      # over cell (4,3)
+    got, made = mountain_made(tmp_path, monkeypatch, MD, gates=[gate], trees=tree)
+    assert got and made == {(x, z) for x in range(1, 5) for z in range(1, 4)} - {(1, 1), (2, 1), (4, 3)}, sorted(made)

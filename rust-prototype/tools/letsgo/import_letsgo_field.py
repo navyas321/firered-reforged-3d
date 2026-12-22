@@ -6779,7 +6779,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
     # cliffs-as-boulders: FireRed's mountain is one mass, never a boulder a cell (before the hill mounds and the fills, which then find no cell of it)
-    cliff_face = mountain_step(out, mid, fm, heights, lambda x, z: terrain.sample(res, grid, x, z), [t for _, m_, t in mat_tris if any(k in m_.lower() for k in ('cliff', 'rock', 'soil', 'grd', 'ground'))], md_list[0], models.work, maps, log) if not cave else None
+    cliff_face = mountain_step(out, mid, fm, heights, lambda x, z: terrain.sample(res, grid, x, z), [t for _, m_, t in mat_tris if any(k in m_.lower() for k in ('cliff', 'rock', 'soil', 'grd', 'ground'))], md_list, models.work, maps, log,
+                               gates=world_fit.building_boxes([t for s_, ts in mats_by_scene if s_.get('mouth') for t in ts]),
+                               trees=[t for _, m_, t in mat_tris if scenery_kinds.kind(m_) == 'tree']) if not cave else None
     # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
     hill, _ = hill_mound.plan(hill_mound.grass_hill_cells(fm, {tuple(f['cell']) for f in heights['fill'] if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')})) if not cave and not fm.get('indoor') else (set(), set())
     if hill:
@@ -8056,13 +8058,14 @@ def stands_at(tris, cells, level):
     return {c for c, got in points.items() if len(set(got)) >= 5}
 
 
-def mountain_step(out, mid, fm, heights, ground, tris, md, work, maps, log):
+def mountain_step(out, mid, fm, heights, ground, tris, md_list, work, maps, log, gates=(), trees=()):
     """cliffs-as-boulders (BUG-74d4b493): FireRed's mountain (area_rules.mountain_cells) takes no boulder a cell. A cell over which the model (`tris`) already stands at the
     wall's height is covered; the rest are one mass in the cliff pieces and cliff-top picture of the map's own model (`md`), its top closed at the wall's height. The
     cells' fills are dropped from `heights`, their cover is full. Returns the manifest entry of the made mass, or None (nothing made: with no cliff in the model the stones stay)."""
     cells = area_rules.mountain_cells(fm)
-    if not cells:
+    if not cells or not md_list:      # a Sevii island has no model of its own (md_list empty): it keeps its own made cliff (sevii_ground)
         return None
+    md = md_list[0]
     area, name = md['area'], md['row']['model']
     own = os.path.join(work, 'cliffs_%s_%s.glb' % (area, name))
     if not os.path.exists(own):
@@ -8076,12 +8079,17 @@ def mountain_step(out, mid, fm, heights, ground, tris, md, work, maps, log):
     looks.update(stand_in.terrace_looks([(m_, t) for m_, t, _ in faces], looks))
     at = mountain_ground(fm, cells, ground)
     model = stands_at(tris, cells, lambda x, z: at(x, z) + looks['wall_height'] - 0.15)
-    make = cells - model
+    # no mass over a cave gate or a building (`gates` and heights['buildings']: (x0, x1, z0, z1, top)), nor over a cell the model's own trees cover
+    boxes = list(gates) + list(heights.get('buildings', []))
+    kept = {(x, z) for x, z in cells for x0, x1, z0, z1, *_ in boxes
+            if min(x1, x + 0.5) - max(x0, x - 0.5) > world_fit.MOUTH_REACH and min(z1, z + 0.5) - max(z0, z - 0.5) > world_fit.MOUTH_REACH}
+    treed = stands_at(trees, cells - model, lambda x, z: at(x, z) + 1.0)      # (grass cards are lower)
+    make = cells - model - kept - treed
     heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in cells]
     for x, z in cells:
         heights['cover'][z][x] = 1.0
     heights['mountain'] = [list(c) for c in sorted(cells)]
-    log(f"{mid}: FireRed's mountain: {len(cells)} cell(s) take no single stone: {len(model)} under the model's own cliff, {len(make)} under one made mass")
+    log(f"{mid}: FireRed's mountain: {len(cells)} cell(s) take no single stone: {len(model)} under the model's own cliff, {len(kept)} a gate or building's, {len(treed)} under its trees, {len(make)} under one made mass")
     if not make:
         return None
     made_, meshes_ = sevii_wall_faces(mid, fm, at, looks, lambda x, z: (x, z) in make, own, log, maps, floors=False)
