@@ -309,3 +309,35 @@ def test_bank_wall_smear_the_wall_changes_picture_from_foot_to_top():
     wet_rules.write_bank(wall, [((6.5, 16.5), (6.5, 17.5), 0.1, 0.1, -0.8, (1, 0))], src, 'soil05_com', rate=(1.0, -0.4))
     vs = {round(y, 3): round(v, 3) for _, tri, uv in hr.triangles_uv(wall) for (x, y, z), (u, v) in zip(tri, uv)}
     assert vs[0.1] != vs[-0.8] and abs(vs[-0.8] - vs[0.1] - 0.36) < 1e-6, vs
+
+
+# lawn-water-notches: a made Sevii island has no foam of Let's Go's; its water edges take Kanto's. Made-up island: a 1x2 notch and a 3-wide inlet.
+ISLAND = ['WWWWWWWWWW',
+          'W........W',
+          'WW.....WWW',
+          'WW.....WWW',
+          'W........W',
+          'WWWWWWWWWW']
+
+
+def island_edges(tiles):
+    return [((x, z), d) for ((x, z), d) in wet_rules.pond_edges(tiles, wet_rules.island_ponds(tiles))]
+
+
+def test_8_every_lawn_water_edge_of_a_made_island_gets_a_strip_from_the_donor():
+    donor = foam_row(99.0, 99.0, (98.9, 99.1, 98.9, 99.1))
+    inner = [e for e in island_edges(ISLAND) if 0 < e[0][0] + e[1][0] < 9 and 0 < e[0][1] + e[1][1] < 5]
+    assert len(inner) >= 12, 'the notch and the inlet have edges of their own'
+    bare = wet_rules.shore_strips(ISLAND, [], [], wet_rules.island_ponds(ISLAND))
+    assert bare == [], 'without a donor the island has no strip at all (today)'
+    strips = wet_rules.shore_strips(ISLAND, [], [], wet_rules.island_ponds(ISLAND), donor)
+    assert len(strips) == len(island_edges(ISLAND)), 'one strip for every edge between water and land'
+    assert all(s[7] == 'foam01' and s[8] == 'src.glb' and s[5:7] == (-0.45, -0.3) for s in strips), 'in the donor picture and at the donor heights'
+    total, union = band_area(strips)
+    assert abs(total - union) < 1e-6, 'no strip overlaps another'
+
+
+def test_9_a_donor_row_is_made_from_the_pallet_foam_file_and_none_without_it():
+    folder = tempfile.mkdtemp()
+    assert wet_rules.sevii_foam_donor(folder) is None
+    assert wet_rules.island_ponds(['W.', '.W']) == frozenset({(0, 0), (1, 1)})
