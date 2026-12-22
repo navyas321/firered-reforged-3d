@@ -2249,7 +2249,7 @@ pub(super) fn drive(
                 }
             } else {
                 let blocked: std::collections::HashSet<(String, Cell)> = ["route16", "route17", "route18"].iter()
-                    .flat_map(|m| field.actor_data.maps.get(*m).into_iter().flat_map(|d| d.objects.iter().filter(|o| o.here(&session.state)).map(move |o| (m.to_string(), o.at)))).collect();
+                    .flat_map(|m| field.actor_data.maps.get(*m).into_iter().flat_map(|d| d.objects.iter()).filter(|o| o.here(&session.state)).map(move |o| (m.to_string(), o.at))).collect();
                 if let Some(d) = road_way(&s.world, (s.game.map.as_str(), s.game.position), s.game.collision_elevation(&s.world), (map, Cell(x, y)), &blocked) {
                     keys.press(arrow(d));
                 }
