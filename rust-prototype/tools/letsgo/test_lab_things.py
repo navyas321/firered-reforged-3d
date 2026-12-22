@@ -55,3 +55,11 @@ def bounds(path):
     j = json.loads(raw[20:20 + struct.unpack_from('<I', raw, 12)[0]])
     ends = [j['accessors'][p['attributes']['POSITION']] for m in j['meshes'] for p in m['primitives']]
     return min(a['min'][1] for a in ends), max(a['max'][1] for a in ends)
+
+
+def test_setup_makes_every_room_the_rule_reads_again():
+    """The rule runs over every room made from a Let's Go model (the walked things of its plan and model), so the row names each of them."""
+    with open(os.path.join(PROTO, 'rooms.json'), encoding='utf-8') as f:
+        made = [r['map'] for r in json.load(f)['rooms'] if r.get('letsgo')]
+    with open(os.path.join(PROTO, '..', 'installer', 'recipes', 'letsgo_rooms', 'rooms-keep-their-small-things.json'), encoding='utf-8') as f:
+        assert sorted(json.load(f)['areas']) == sorted(made)
