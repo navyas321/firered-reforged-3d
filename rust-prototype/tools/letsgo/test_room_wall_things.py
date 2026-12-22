@@ -140,3 +140,27 @@ def test_a_lump_hanging_over_the_piece_in_another_material_is_left_off():
     assert not R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in crate], other_material=False)
     same = body + box_tris(0, 10.0, 60.0, 190.0, 215.0, 10.0, 60.0)       # the wedge's material is the body's own (Cinnabar machine01): left off all the same
     assert R.floating_lumps([(t[0], [t[2][0][v] for v in t[1]]) for t in same], other_material=False)
+
+
+def facing_quad(mat, x0, x1, y0, y1, z, nz):
+    """One flat quad at depth z whose normal is (0, 0, nz): two triangles with their own per-vertex normals (what the game's files carry)."""
+    c = [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]
+    n = [(0.0, 0.0, nz)] * 4
+    cols = {0: c}
+    return [(mat, (0, 1, 2), cols, n), (mat, (0, 2, 3), cols, n)]
+
+
+def test_an_elevator_door_whose_leaves_sit_behind_its_frame_is_a_wall_thing():
+    # FURNITURE-NOT-DROPPED D: a steel frame on the front plane (a thin ring) with two sliding leaves 0.05 cell behind it, a back plate at the far wall; the leaves face the room
+    frame = []
+    for x0, x1, y0, y1 in ((0, 250, 0, 20), (0, 250, 300, 320), (0, 20, 0, 320), (230, 250, 0, 320)):
+        frame += facing_quad(0, x0, x1, y0, y1, 230.0, 1.0)
+    leaves = facing_quad(0, 20, 125, 20, 300, 225.0, 1.0) + facing_quad(0, 125, 230, 20, 300, 225.0, 1.0)
+    back = facing_quad(0, 0, 250, 0, 320, 0.0, -1.0)
+    door = model([("bm_elevator01", 0, frame + leaves + back)], ["steel01"])
+    got = R.front_slice(door, 1, door.extent([1]), BOX)
+    assert got is not None and got[0] != 1, 'the leaves face the room: the slice is a candidate'
+    assert not door.turned_down
+    # the same door with its leaves turned to face the wall (a back face) is still no candidate
+    hollow = model([("bm_elevator01", 0, frame + facing_quad(0, 20, 230, 20, 300, 225.0, -1.0) + back)], ["steel01"])
+    assert R.front_slice(hollow, 1, hollow.extent([1]), BOX) is None

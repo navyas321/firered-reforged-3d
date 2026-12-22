@@ -776,21 +776,71 @@ pub fn letsgo_space(lg: &LetsGo) -> u64 {
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
 /// can't be cancelled: stopping halfway would leave new and old game files mixed.
-fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
-    let dir = &plan.dir;
-    trail("checking the install folder");
-    if system::in_use(&dir.join(GAME_EXE)) {
-        return Err(format!("{APP_NAME} is running. Close the game and try again."));
+/// How many times, and how far apart, Setup tries to open the game's exe for writing before it says the game is running (a program that just ran it, or a scanner, may hold it
+/// for a moment; C11 12-21: an update waited with no line in its log between writing its marker and recreating the log).
+const IN_USE_TRIES: u32 = 5;
+const IN_USE_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One line, in the log when it is open and kept for it when it is not yet (and always in the trail).
+fn say(cx: &mut Ctx, early: &mut Vec<String>, text: &str) {
+    if cx.log.is_some() {
+        cx.log(text);
+    } else {
+        trail(text);
+        early.push(text.to_string());
     }
+}
+
+/// Everything `install_game` does before its log is recreated, each step with a line in the setup log first: the check of the game's exe (tried `tries` times, `gap` apart, each
+/// failure saying what the system answered), the check of the folder, the folder's creation. An install folder that is already ours (it holds the game or Setup's marker) gets its log
+/// before the first step, so a step that waits is the last line of a log that exists; any other folder gets it once its checks have passed (Setup writes nothing into a
+/// folder that is someone else's). `setup-log.txt` is the log; the lines said before it exists are written to its head.
+fn prepare_folder(dir: &Path, cx: &mut Ctx, tries: u32, gap: std::time::Duration) -> Result<(), String> {
+    let log_path = dir.join("setup-log.txt");
+    let mut early: Vec<String> = Vec::new();
+    if dir.join(GAME_EXE).exists() || dir.join(system::MARKER).exists() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path.clone());
+    }
+    say(cx, &mut early, "checking the install folder");
+    say(cx, &mut early, "checking that the game's exe is not running");
+    let exe = dir.join(GAME_EXE);
+    for attempt in 1..=tries {
+        match system::exe_held(&exe) {
+            None => break,
+            Some(why) if attempt < tries => {
+                say(cx, &mut early, &format!("the game's exe cannot be opened for writing ({why}); a program that ran it a moment ago or a scanner may still hold it; trying again (try {attempt} of {tries})"));
+                std::thread::sleep(gap);
+            }
+            Some(why) => {
+                say(cx, &mut early, &format!("the game's exe still cannot be opened for writing after {tries} tries ({why})"));
+                return Err(format!("{APP_NAME} is running. Close the game and try again."));
+            }
+        }
+    }
+    say(cx, &mut early, "checking that the folder holds only this game's or Setup's files");
     // The same check the window makes before Next, so an unattended run can't fill someone
     // else's folder either.
     if !system::folder_is_ours_or_empty(dir) {
         return Err(format!("{} already has other files in it. Choose an empty or new folder.", dir.display()));
     }
+    say(cx, &mut early, "making the install folder if it is not there");
     std::fs::create_dir_all(dir).map_err(|_| format!("Setup can't create the folder {}. Choose another folder.", dir.display()))?;
-    let log_path = dir.join("setup-log.txt");
-    cx.log = File::create(&log_path).ok();
-    cx.st.lock().unwrap().log_path = Some(log_path);
+    if cx.log.is_none() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path);
+        for line in &early {
+            if let Some(f) = cx.log.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
+    let dir = &plan.dir;
+    prepare_folder(dir, cx, IN_USE_TRIES, IN_USE_GAP)?;
     cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
     // What the update could not add again from remembered files (BUG-6d8abaac): in the log, not only in the window.
     for line in crate::choices::not_added_log(&plan.not_added_again) {
@@ -3134,6 +3184,59 @@ mod tests {
         let table = &table[..table.find("\n]").expect("the table's end")];
         let theirs: Vec<&str> = table.lines().filter_map(|l| l.trim().strip_prefix("('")?.split('\'').next()).collect();
         assert_eq!(theirs, super::LETSGO_SCRIPTS);
+    }
+
+    /// C11 12-21 (an update that waited with no line in its log): every step before the log is recreated says so in the log first, in order; an install folder that is already ours has
+    /// its log before the first step, a new folder gets the lines at the head of the log it makes once its checks pass.
+    #[test]
+    fn each_step_before_the_log_is_recreated_has_its_line_in_the_log() {
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let steps = ["checking the install folder", "checking that the game's exe is not running", "checking that the folder holds only this game's or Setup's files", "making the install folder if it is not there"];
+        for (name, ours) in [("ours", true), ("fresh", false)] {
+            let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("prepare-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            if ours {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(super::GAME_EXE), b"exe").unwrap();
+                std::fs::write(dir.join("setup-log.txt"), "the older log").unwrap();
+            }
+            let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+            super::prepare_folder(&dir, &mut cx, 2, std::time::Duration::from_millis(5)).unwrap();
+            drop(cx);
+            let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+            let mut at = 0;
+            for step in steps {
+                let found = log[at..].find(step).unwrap_or_else(|| panic!("{name}: no line '{step}' (in order) in the log: {log}"));
+                at += found + step.len();
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The check of the game's exe tries again and says what the system answered each time instead of waiting silently; a held exe ends as "running" after the last try.
+    #[test]
+    fn a_held_game_exe_is_tried_again_with_a_line_each_time_and_then_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(super::GAME_EXE);
+        std::fs::write(&exe, b"exe").unwrap();
+        let _holder = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&exe).unwrap();
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let err = super::prepare_folder(&dir, &mut cx, 3, std::time::Duration::from_millis(5)).unwrap_err();
+        drop(cx);
+        assert!(err.contains("is running"), "{err}");
+        let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+        assert!(log.contains("trying again (try 1 of 3)") && log.contains("trying again (try 2 of 3)"), "a line for each try: {log}");
+        assert!(log.contains("still cannot be opened for writing after 3 tries"), "{log}");
+        drop(_holder);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see

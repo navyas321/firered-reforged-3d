@@ -359,6 +359,8 @@ fn use_plain(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnabl
     let mon = &state.party[slot];
     let mut lines = Vec::new();
     if kind == iu::Kind::RaiseLevel {
+        // ItemUseCB_RareCandyStep (party_menu.c 5055): PlayFanfareByFanfareNum(FANFARE_LEVEL_UP) as the level is gained.
+        super::sound_device::ask("level.up");
         lines.push(iu::level_line(data, &name, mon.level));
         let from = before_level;
         let mut mon = state.party[slot].clone();
@@ -500,6 +502,8 @@ fn forget(team: &mut Team, state: &mut State, data: &Data, runnable: &Runnable, 
         Ok(Some(old)) => {
             let old = learn::move_label(data, old);
             lines.extend([format!("1, 2, and... ... ... Poof!"), format!("{name} forgot {old}."), "And...".to_string(), format!("{name} learned {new}!")]);
+            // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): MUS_LEVEL_UP once the learned line is up (ui_cries::learned_fanfare).
+            team.fanfare_pending = true;
         }
         Ok(None) => lines.push(format!("{name} did not learn {new}.")),
         Err(e) => lines.push(e),
@@ -629,6 +633,8 @@ fn finish_teach(team: &mut Team, state: &mut State, data: &Data, replace: Option
     lines.push(iu::expand(iu::word(data, "gText_PkmnLearnedMove3"), &name, &move_name));
     team.mode = Mode::UseItem;
     say(team, lines);
+    // Task_DoLearnedMoveFanfareAfterText (party_menu.c 4827): MUS_LEVEL_UP once the learned line is up (ui_cries::learned_fanfare).
+    team.fanfare_pending = true;
 }
 
 fn step(c: usize, n: usize, back: bool) -> usize {
@@ -1209,6 +1215,36 @@ forgotten now.".to_string()]);
         assert!(state.bag.has(&data, tm, 1) && !state.bag.has(&data, tm, 2), "one TM39 left");
         dismiss(&mut team, &mut state, &data, &run);
         assert!(!team.open);
+    }
+
+    /// AUDIO-CENSUS must-fix 15: from the Bag, a RARE CANDY's level plays the level-up fanfare as the item is used (party_menu.c 5055, PlayFanfareByFanfareNum(FANFARE_LEVEL_UP)),
+    /// and a move learned (a TM into a free slot, or in place of another) plays it when the line is up (Task_DoLearnedMoveFanfareAfterText, 4827). A refusal plays nothing.
+    #[test]
+    fn a_level_and_a_learned_move_from_the_bag_play_the_level_up_fanfare() {
+        use super::super::sound_device::take_asked_here;
+        let (data, mut state, run) = setup();
+        state.rules = Some(firered_native_prototype::core::Rules::firered());
+        let candy = give(&mut state, &data, "ITEM_RARE_CANDY", 3);
+        let mut team = Team::default();
+        let _ = take_asked_here();
+        begin(&mut team, &mut state, &data, candy);
+        press(&mut team, Press::Confirm, &mut state, &data, &run);
+        assert_eq!(state.party[0].level, 9);
+        assert!(take_asked_here().contains(&"level.up"), "the candy's level: the fanfare");
+        let tm = give(&mut state, &data, "ITEM_TM39", 2);
+        let slot = geodude(&data, &mut state);
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, slot);
+        assert!(lines(&team)[0].contains("learned"));
+        // The fanfare is for after the line is up (ui_cries::learned_fanfare): the flow only marks it pending, and plays nothing itself.
+        assert!(team.fanfare_pending && !take_asked_here().contains(&"level.up"), "a TM learned: the fanfare waits for its line");
+        // A pokemon that cannot learn it: the refusal, no fanfare.
+        let mut team = Team::default();
+        teach(&mut team, &mut state, &data, &run, tm, 0);
+        let said = lines(&team);
+        if !said.iter().any(|l| l.contains("learned")) {
+            assert!(!take_asked_here().contains(&"level.up"), "a refusal plays no fanfare: {said:?}");
+        }
     }
 
     /// TMS NOT USED UP (the Modern rows): under Modern's rule the same lesson leaves both TM39 in the bag; the row OFF alone uses it up; an HM

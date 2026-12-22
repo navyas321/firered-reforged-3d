@@ -570,3 +570,38 @@ class WalkFloorKeepsToItsOwnCell(unittest.TestCase):
         grid[2][2] = grid[3][2] = grid[2][3] = grid[3][3] = -0.5
         ys = self.heights(grid, tiles, [(1, 1)], 'WX')
         self.assertLessEqual(max(ys) - min(ys), 0.5, ys)
+
+
+class WalkQuadNotOverTheTownsOwnGround(unittest.TestCase):
+    """Vermilion's quay (1.3.1, BUG-ff9383fb): row 29 of the quay keeps half of its cells' samples under the town's own tile03 paving (8 of 16), and R2
+    laid the whole cell: a second layer of white-and-orange paving at 0.05, over the town's paving (a slab with a lip at its edge, the tour's pictures of
+    the quay). A cell that kept some of the town's ground is laid only over the samples with none."""
+
+    RES = 2
+
+    def test_plan_walk_tells_which_samples_of_a_cell_the_towns_own_ground_covers(self):
+        res = self.RES
+        layers = {}
+        for i in range(res):
+            layers[(0, i)] = [(0.0, 'land', 'tile03_01_area09')]       # cell (0, 0): its first row of samples keeps the town's paving, the second has none
+        orig = hr.classes
+        hr.classes = lambda files, w, h, r: (layers, {})
+        try:
+            covered = {}
+            quads, _, _ = hr.plan_walk(fm_of(['.W']), [], [[0.0] * (2 * res + 1)] * (res + 1), [[False] * (2 * res)] * res, res, covered=covered)
+        finally:
+            hr.classes = orig
+        self.assertEqual(sorted(c for c, _ in quads), [(0, 0)], 'the cell still has bare samples: it is laid')
+        self.assertEqual(covered, {(0, 0): {(0, 0), (0, 1)}}, 'but the samples (row 0) the paving covers are named')
+
+    def test_write_walk_lays_no_triangle_over_a_covered_sample(self):
+        import world_fit
+        res = self.RES
+        grid = [[0.0] * (3 * res) for _ in range(3 * res)]
+        path = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+        covered = {(1, 1): {(0, 0), (0, 1)}}                       # the cell's first row of samples (z side low) is the town's
+        hr.write_walk(path, [((1, 1), 'tile03_01_area09')], {}, [], grid, res, covered=covered)
+        zs = [v[2] for _, _, tri in world_fit.glb_triangles(path, materials=True) for v in tri]
+        # cell (1, 1) spans z 0.5 to 1.5; its first row of samples is centred at 0.75 and the second at 1.25
+        self.assertGreaterEqual(min(zs), 0.75 - 1e-6, 'nothing is laid on the edge side of the covered row: the town\'s paving stands there')
+        self.assertAlmostEqual(max(zs), 1.5, msg='the bare row is laid to the cell\'s edge')
