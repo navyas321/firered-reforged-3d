@@ -162,3 +162,12 @@ def test_the_room_step_runs_to_its_end_and_builds_the_deck_on_the_cells(tmp_path
 def on_poly(p, poly):
     s = [(b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) for a, b in zip(poly, poly[1:] + poly[:1])]
     return all(x >= -1e-6 for x in s) or all(x <= 1e-6 for x in s)
+
+
+def test_a_made_file_carries_only_the_pictures_its_faces_draw():
+    import ship_deck_glb as D
+    j = {"materials": [{"name": "m%d" % i, "pbrMetallicRoughness": {"baseColorTexture": {"index": i}}} for i in range(3)],
+         "textures": [{"source": i, "sampler": 0} for i in range(3)], "images": [{"n": i} for i in range(3)], "samplers": [{}]}
+    out, prims = D._only_used(j, [(2, ["POSITION"], [3], [1]), (0, ["POSITION"], [3], [])])
+    assert out["images"] == [{"n": 2}] and [m["name"] for m in out["materials"]] == ["m2"]
+    assert out["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"] == 0 and prims[0][0] == {"material": 0}
