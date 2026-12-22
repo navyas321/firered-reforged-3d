@@ -6693,6 +6693,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if mid in SHIPS:
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
+    entries_out.extend(awning_scenes(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z)))
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     if stand:
         # SV-8: past an edge that meets no map lies the sea, to the horizon (as ssanne_exterior's)
@@ -7148,14 +7149,44 @@ def _sea_level(path, mid):
         return None
     return max(flat) * SCALE
 
-def wrap_glb(src, dst, translation, yaw):
+def awning_piece(out):
+    """gangway-awning: FireRed's striped awning, made by rule (Let's Go's town has none there): a roof three cells wide and one deep in white and pale blue
+    stripes a quarter cell wide, a darker hanging front, and an orange post at each front corner. A person walks under it. Centred, foot at 0, one cell to a metre."""
+    import import_letsgo_rooms as rooms
+
+    def stripes(y0, y1, z0, z1, first):
+        return [((-1.5 + 0.125 * n, y0, z0), (-1.5 + 0.125 * (n + 1), y1, z1)) for n in range(24) if (n + 1) // 2 % 2 == first]
+
+    def rgb(r, g, b):
+        return (r / 255, g / 255, b / 255, 1.0)
+    # (the colours are the picture's own, metatiles 0x2d4..0x2d6 and 0x2dc)
+    posts = [((x - 0.05, 0.0, 0.5), (x + 0.05, 2.05, 0.6)) for x in (-1.42, 1.42)]
+    return rooms._made_parts(out, [("white", rgb(246, 246, 255), stripes(2.05, 2.2, -0.5, 0.5, 0)), ("blue", rgb(205, 222, 238), stripes(2.05, 2.2, -0.5, 0.5, 1)),
+                                   ("white_front", rgb(172, 189, 205), stripes(1.8, 2.2, 0.5, 0.56, 0)), ("blue_front", rgb(148, 164, 180), stripes(1.8, 2.2, 0.5, 0.56, 1)),
+                                   ("post", rgb(238, 180, 82), posts)])
+
+
+def awning_scenes(out, mid, fm, ground_y):
+    """gangway-awning: one scene for each awning FireRed draws on `mid` (harbour_rules.awnings), standing at the walking height before it (`ground_y(x, z)`)."""
+    scenes = []
+    for n, (x, z) in enumerate(harbour_rules.awnings(fm)):
+        raw, dst = os.path.join(out, '%s_awning_%d_raw.glb' % (mid, n)), os.path.join(out, '%s_awning_%d.glb' % (mid, n))
+        awning_piece(raw)
+        wrap_glb(raw, dst, (x + 1.0, float(ground_y(x + 1, z + 1)), float(z)), 0.0, name='awning')
+        os.remove(raw)
+        scenes.append(dict(path='letsgo/%s' % os.path.basename(dst), source="made by rule: FireRed's striped awning at (%d, %d)" % (x, z),
+                           sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()))
+    return scenes
+
+
+def wrap_glb(src, dst, translation, yaw, name='dock_door'):
     """The glb at `src` with a node over its scene that turns it by `yaw` about the vertical and moves it to `translation` (cells)."""
     import struct
     data = open(src, 'rb').read()
     n = struct.unpack_from('<I', data, 12)[0]
     j = json.loads(data[20:20 + n])
     rest = data[20 + n:]
-    j['nodes'].append(dict(name='dock_door', translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
+    j['nodes'].append(dict(name=name, translation=list(translation), rotation=[0.0, math.sin(yaw / 2), 0.0, math.cos(yaw / 2)],
                            children=list(j['scenes'][0]['nodes'])))
     j['scenes'][0]['nodes'] = [len(j['nodes']) - 1]
     body = json.dumps(j, separators=(',', ':')).encode()
@@ -7363,6 +7394,7 @@ def make_exterior(mid, models, out):
     if door:
         door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
         extra.append(door)
+    extra.extend(awning_scenes(out, mid, fm, lambda x, z: grid[sample_of(x, z)[0]][sample_of(x, z)[1]]))
     print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea rock triangles kept {census['rocks']}, rock pieces over the pier left out {len(rocks_off)}; sea edges 4", flush=True)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
