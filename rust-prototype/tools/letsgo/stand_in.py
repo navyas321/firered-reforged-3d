@@ -1050,6 +1050,20 @@ def rock_steps(fm, ground):
     return treads, fronts
 
 
+def picture_size(path):
+    """(width, height) of a picture file: a PNG, or the KTX2 a glb holds (material_picture writes a donor's picture out as it lies there)."""
+    import struct
+
+    import mips
+    with open(path, 'rb') as f:
+        head = f.read(28)
+    if mips.is_ktx2(head):
+        return struct.unpack_from('<II', head, 20)
+    from PIL import Image
+    with Image.open(path) as im:
+        return im.size
+
+
 def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
     own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
@@ -1060,9 +1074,7 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         if not quads:
             continue
         if (kind.startswith('floor') or kind in ('top', 'ledge')) and pictures[kind] and os.path.exists(pictures[kind]):      # rule P: a strip cannot reach a face that looks up, whatever chose it
-            from PIL import Image
-            with Image.open(pictures[kind]) as im:
-                wide, high = im.size
+            wide, high = picture_size(pictures[kind])
             if wide >= 3 * high:
                 raise SeviiError(f'{os.path.basename(path)}: the kind {kind} looks up and its picture {os.path.basename(pictures[kind])} is a strip ({wide} by {high})')
         pos, nrm, uv, idx = [], [], [], []
