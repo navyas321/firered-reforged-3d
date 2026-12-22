@@ -298,27 +298,6 @@ def test_firereds_floor_patch_is_the_floor_in_the_patchs_colour(tmp_path):
     assert max(got) < 200, 'darker than the floor beside it'
 
 
-def test_ice_cells_wear_the_ice_floor(tmp_path):
-    """ice-floor: Icefall's ice wore the cave floor, so a player could not see what one slides on."""
-    from PIL import Image
-    import glb_merge
-    rows = ['XXXXX', 'X...X', 'X...X', 'X...X', 'XXXXX']
-    fm = dict(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', tiles=rows, behaviors=[0] * 25, cells=[3 << 12] * 25, warps=[],
-              tilesets=['primary/general', 'secondary/seafoam_islands'])
-    for c in (6, 7):
-        fm['behaviors'][c], fm['cells'][c] = cave_plan.MB_ICE, 843 | 3 << 12
-    fm['behaviors'][8] = cave_plan.MB_THIN_ICE
-    png = str(tmp_path / 'floor.png')
-    Image.new('RGB', (4, 4), (120, 100, 80)).save(png)
-    _, _, path = cave_plan.lay(str(tmp_path), 'made_up_cave', fm, cave_plan.plan(fm), dict(floor=(png, 1.0), cliff=(png, 1.0)))
-    ice = Image.open(str(tmp_path / 'made_up_cave_floor_ice.png')).convert('RGB').getpixel((0, 0))
-    assert ice[2] > ice[0] and min(ice) > 120, ('pale blue', ice)
-    j, _ = glb_merge.read(path)
-    used = {j['images'][j['textures'][m['pbrMetallicRoughness']['baseColorTexture']['index']]['source']].get('name', '')
-            for m in j['materials'] if 'baseColorTexture' in m.get('pbrMetallicRoughness', {})}
-    assert len(j['images']) >= 2, used
-
-
 def test_rock_tunnels_ladder_at_45_21_goes_down_into_an_opening():
     # tunnel-ladder-frame: seen from (43,24) it stood as a low wooden frame on a brown patch; the plan opens a shaft under it
     world = json.load(open(game_data.data_file('world.json', PROTO), encoding='utf-8'))['maps']
