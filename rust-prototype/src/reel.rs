@@ -436,7 +436,78 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 16] = [
+pub(super) const TAKES: [Shot; 19] = [
+    // The road to BILL (reports/reel-cut.md, bill-132 take 1): from twelve steps out east along Route 25 to the cell below the Sea Cottage's door.
+    Shot {
+        name: "bill-road",
+        start: ("route25", Cell(40, 6)),
+        waypoints: &[("route25", Cell(51, 5))],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 60,
+        cut_seconds: 4,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        camera: None,
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
+    },
+    // reports/moves-140.md: the seven moves a player sees up to the third badge, one a turn (runs/tour-next/move-scenes-140.json). Not of the reel: for
+    // the pictures agent. A foe that lasts several turns, so each move is played.
+    Shot {
+        name: "moves-grass-bug",
+        start: ("route1", Cell(15, 14)),
+        waypoints: &[],
+        hour: 12.,
+        follower: None,
+        roaming: true,
+        turn: None,
+        tail: 45,
+        cut_seconds: 8,
+        sound: Sound::Effects,
+        event: Event::Chase { species: "Snorlax", level: 30, at: Cell(15, 10) },
+        party_extra: None,
+        moves: &["MOVE_SWEET_SCENT", "MOVE_BULLET_SEED", "MOVE_LEAFAGE", "MOVE_WORRY_SEED"],
+        lead: Some(("BULBASAUR", 30)),
+        end: End::Faint,
+        camera: None,
+        event_frames: 12000,
+        battle: true,
+        hold: 0,
+        max_frames: 15000,
+    },
+    // reports/moves-140.md: the seven moves a player sees up to the third badge, one a turn (runs/tour-next/move-scenes-140.json). Not of the reel: for
+    // the pictures agent. A foe that lasts several turns, so each move is played.
+    Shot {
+        name: "moves-face-cut",
+        start: ("route1", Cell(15, 14)),
+        waypoints: &[],
+        hour: 12.,
+        follower: None,
+        roaming: true,
+        turn: None,
+        tail: 45,
+        cut_seconds: 8,
+        sound: Sound::Effects,
+        event: Event::Chase { species: "Snorlax", level: 30, at: Cell(15, 10) },
+        party_extra: None,
+        moves: &["MOVE_SCARY_FACE", "MOVE_BUG_BITE", "MOVE_FURY_CUTTER"],
+        lead: Some(("BULBASAUR", 30)),
+        end: End::Faint,
+        camera: None,
+        event_frames: 12000,
+        battle: true,
+        hold: 0,
+        max_frames: 15000,
+    },
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -1170,6 +1241,12 @@ pub(super) fn drive(
                 })
             })
             .and_then(|()| {
+                // The road to BILL: Route 25's trainers are beaten, so none stops him (as BILL's own take has it).
+                if shot.name == "bill-road" {
+                    for (_, flag) in super::bill_smoke::route25_trainers(&field.actor_data, &field.data)? {
+                        state.events.flag_set(flag);
+                    }
+                }
                 // The trade's ABRA, after the follower; the lead's only move, where the shot says.
                 if let Some(name) = shot.party_extra {
                     let mon = firered_native_prototype::encounter::create_land_mon(data, state, name, 8)?;
@@ -2430,7 +2507,7 @@ mod tests {
         let looks = firered_native_prototype::move_looks::looks();
         let status = ["aura", "heal", "protect", "screen", "stat_up", "stat_down", "charge", "weather"];
         let mut seen = 0;
-        for shot in SHOTS.iter().chain(TAKES.iter()).filter(|s| s.battle && s.name != "battle-wild-freeze" && s.name != "route1-battle" && s.name != "gym-move" && s.name != "nugget-bridge") {
+        for shot in SHOTS.iter().chain(TAKES.iter()).filter(|s| s.battle && s.name != "battle-wild-freeze" && s.name != "route1-battle" && s.name != "gym-move" && s.name != "nugget-bridge" && !s.name.starts_with("moves-")) {
             assert!(!shot.moves.is_empty(), "{}: a battle take of the second reel names its moves", shot.name);
             for mv in shot.moves {
                 let row = looks.row(mv).unwrap_or_else(|| panic!("{}: no row for {mv}", shot.name));
@@ -2440,6 +2517,19 @@ mod tests {
             assert!(shot.lead.is_none() || shot.follower.is_none(), "{}: the lead is put first and no follower walks behind it", shot.name);
         }
         assert!(seen >= 7, "{seen} moves read");
+    }
+
+    /// The takes the pictures agent asked for (12-22): the road to BILL has a way, and the move takes name the seven moves once each.
+    #[test]
+    fn the_road_to_bill_has_a_way_and_the_move_takes_play_the_seven_moves() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let road = shot_named("bill-road").unwrap();
+        let steps = walk_steps(&world, road).0.expect("a way to BILL's door");
+        assert!(steps >= 10, "{steps} steps");
+        assert!(road.cut_seconds * REEL_FPS <= steps as u32 * REEL_FPS / 3 + road.tail + REEL_FPS);
+        let played: Vec<&str> = ["moves-grass-bug", "moves-face-cut"].iter().flat_map(|n| shot_named(n).unwrap().moves.iter().copied()).collect();
+        assert_eq!(played.len(), 7);
+        assert_eq!(played.iter().collect::<std::collections::HashSet<_>>().len(), 7);
     }
 
     /// REEL-2-PLAN section 2: each new take's hour.
