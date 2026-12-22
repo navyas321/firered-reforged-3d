@@ -5367,7 +5367,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                     log(f"rooms: {name}: {kind} run {r[0]:.2f} x {r[1]:.2f} <- {mdl2.key}:{mdl2.name(bone2)} ({t['place']})")
                 item["fitted"] = made_runs
                 item["worst"] = round(min(min(squeeze(t["e"], t["q"], r)[:2]) for r, t in alts_of[(name, kind)].items()), 3)
-            if kind in fitted:
+            if kind == "rubble" and not item.get("joins"):
+                # mansion-rubble (BUG-05ef721b): the one tall rock, repeated, stood as rows of slabs; each run (grouped ones too: the game lays each piece) is a heap instead.
+                room_cover.heap_runs(item, os.path.join(dest, file), dest, file[:-4], [p["size"] for p in laid if p["kind"] == kind])
+                log(f"rooms: {name}: {kind} made as a heap on each run: " + ", ".join(f"{v['want']} -> {v['size']}" for v in item["fitted"]))
+            elif kind in fitted:
                 # BUG-cf3f1557: one file a run, made from the piece as written; the largest run's is the kind's own (path, size), the source file goes.
                 src_file = os.path.join(dest, file)
                 runs_made = []
