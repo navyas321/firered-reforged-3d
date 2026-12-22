@@ -187,6 +187,42 @@ def pocket_cells(fm, level, walk):
     return out
 
 
+STEP_LIMIT = 0.3      # walked-steps-one-level: a step inside one walked cell's own ground, over this, is a fault where FireRed has no ledge or stair
+STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a pit FireRed built, kept
+STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
+
+
+def drop_cells(fm, samples, level, walk):
+    """walked-steps-one-level (Fuchsia's trench in front of the Center): a walked cell of plain ground whose own samples split in two groups with a gap of more than STEP_LIMIT
+    (and at most STEP_LONGEST) between them, with a walked neighbour on the high group's level and another on the low group's, takes the level halfway between them: the drop
+    is spread over the cell and the two borders it makes with its neighbours, each half as big (under STEP_LIMIT), where it was one step of the whole gap inside the cell.
+    A cave has none, and a cell with a behaviour of its own (stairs, a slope, a ledge) is kept. `samples` is {cell: its ground samples}, `level` {cell: their mean}.
+    -> {cell: (the halfway level, the walked neighbour on the high side)}"""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beh = fm.get('behaviors') or []
+    near = lambda c: ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    out = {}
+    for c in sorted(walk):
+        if c not in samples or (len(beh) == w * h and beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS):
+            continue
+        q = sorted(samples[c])
+        if len(q) < 2:      # a cell with one ground sample has no drop inside it
+            continue
+        gap, at = max((b - a, i) for i, (a, b) in enumerate(zip(q, q[1:])))
+        if not STEP_LIMIT < gap <= STEP_LONGEST:
+            continue
+        low, high = q[:at + 1], q[at + 1:]
+        lo, hi = sum(low) / len(low), sum(high) / len(high)
+        side = [n for n in near(c) if n in walk and n in level]
+        up = [n for n in side if abs(level[n] - hi) <= STEP_SIDE]
+        down = [n for n in side if abs(level[n] - lo) <= STEP_SIDE]
+        if up and down:
+            out[c] = ((lo + hi) / 2, up[0])
+    return out
+
+
 def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -216,6 +252,8 @@ def plan(fm, files, grid, res, lakes=()):
     dug = dug_cells(fm, ground_of, walkable, wet)
     wet |= dug
     pocket = pocket_cells(fm, ground_of, walkable - wet)
+    wet |= set(pocket)
+    pocket.update(drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
