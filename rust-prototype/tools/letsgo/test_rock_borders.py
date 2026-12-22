@@ -44,9 +44,17 @@ def test_the_blocked_border_cells_take_the_level_of_the_walked_cell_that_ends_th
 
 
 def test_a_map_that_is_not_sevii_keeps_its_own_ground():
-    maps, made, grid = pair(sevii=False)
+    # kanto-steps: rock equally high on both sides of the border is not moved, though the walk stands far over it
+    maps, made, grid = pair(sevii=False, theirs_rock=0.27)
     imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
     assert abs(rock(grid, 1) - 0.27) < 0.01
+
+
+def test_a_map_that_is_not_sevii_takes_the_made_neighbours_height_where_they_differ():
+    # kanto-steps: two neighbouring maps give their shared border one height
+    maps, made, grid = pair(sevii=False, theirs_rock=1.6)
+    imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
+    assert all(abs(rock(grid, z) - 1.6) < 0.01 for z in (0, 1, 3, 4, 6, 8, 11))
 
 
 def test_a_neighbour_whose_rock_is_not_at_that_level_either_leaves_it():
