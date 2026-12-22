@@ -79,6 +79,22 @@ def walkable(fm, x, z):
     return (x, z) in fm.get('beyond', ())
 
 
+def sign_cells(fm):
+    """The cells FireRed has a sign on (its sign events). Each takes no tree of the model and no fill, as a walked cell takes none (R4)."""
+    return {tuple(s['at']) for s in fm.get('signs', ()) if s.get('at')}
+
+
+def signs_kept(fm):
+    """`fm` as a tree is measured against it: each sign's cell open as a walked one is, so no tree stands on a sign or hangs low over it."""
+    at = [(x, z) for x, z in sign_cells(fm) if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][0])]
+    if not at:
+        return fm
+    tiles = [list(row) for row in fm['tiles']]
+    for x, z in at:
+        tiles[z][x] = '.'
+    return dict(fm, tiles=[''.join(row) for row in tiles])
+
+
 BEYOND_DEPTH = 8    # cells: how far past a map's border a neighbour's walked cells are kept (a crown reaches a few cells)
 
 
@@ -1299,6 +1315,8 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
         if p.get('raised') and not walkable(fm, *cell_of(*p['centre'])):
             p['kind'], p['raised'] = 'ground', False
     runs = world_fit.fence_runs(fm)
+    signs, open_signs = sign_cells(fm), signs_kept(fm)
+    clear = lambda t: open_signs if t['kind'] == 'tree' else fm     # a sign's cell takes no tree
     keep = set(keep)
     all_things = [t for t in things(parts, by_cell) if not any(p['key'] in keep for p in t['parts'])]
     gone = []
@@ -1318,7 +1336,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
             (gone if no_run and walkable(fm, x, z) else rest).append(t)   # a fence on a cell FireRed blocks stays
         elif t['kind'] == 'ladder':
             gone.append(t)      # MC-3: a ladder not in `keep` (kept ones were moved onto a warp) has no FireRed place
-        elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(fm, x, z):
+        elif t['kind'] in ('tree', 'prop', 'building', 'door') and walkable(clear(t), x, z):
             gone.append(t)
         elif lamp_on_water(t, fm, x, z):
             gone.append(t)      # BUG-18d92d0a step 7: a street lamp whose base stands on a water cell has no FireRed place (Vermilion's harbour)
@@ -1336,11 +1354,13 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
                     share.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), []).append((sx, sz, k))
         worst = None
         for (x, z), hits in share.items():
-            if walkable(fm, x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
+            if (x, z) in signs:
+                hits = [h for h in hits if rest[h[2]]['kind'] == 'tree']
+            if walkable(open_signs, x, z) and len({(a, b) for a, b, _ in hits}) >= world_fit.SUB * world_fit.SUB / 2:
                 by = {}
                 for _, _, k in hits:
                     by[k] = by.get(k, 0) + 1
-                taken = {k: n for k, n in by.items() if walkable(fm, *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
+                taken = {k: n for k, n in by.items() if walkable(clear(rest[k]), *cell_of(*rest[k]['centre']))}   # only a thing standing on a cell one walks on is taken; one on a cell FireRed blocks stays
                 if max(by, key=by.get) not in taken:
                     spared.add(id(rest[max(by, key=by.get)]))      # (the census: the cull's first choice here was a thing on a cell FireRed blocks)
                 by = taken
@@ -1362,7 +1382,7 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     # The census (the run stops if it fails): a fence or tree is taken only where FireRed's cell is walkable, so none of those taken has its middle on a
     # cell FireRed blocks. The line says how many of each kind went, all of them on walkable cells.
     cell_rule = [t for t in gone if t['kind'] in ('fence', 'tree')]
-    on_blocked = [t for t in cell_rule if not walkable(fm, *cell_of(*t['centre']))]
+    on_blocked = [t for t in cell_rule if not walkable(clear(t), *cell_of(*t['centre']))]
     kinds = {}
     for t in cell_rule:
         kinds[t['kind']] = kinds.get(t['kind'], 0) + 1
@@ -4007,14 +4027,17 @@ def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=No
     foot = ground(x, z)
     half = world_fit.SUB * world_fit.SUB / 2 if min_hit is None else min_hit      # min_hit: a fence rail, which stands on NO cell one walks on
     out = []
+    signs = sign_cells(fm) if t.get('kind') != 'sign' else ()
     for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
-        if not walkable(fm, cx, cz):
+        sign = (cx, cz) in signs
+        if not (sign or walkable(fm, cx, cz)):
             continue
         g = ground(cx, cz)
         top = float('inf') if (cx, cz) in ways else world_fit.WALK_TOP
         hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if _hits(y, foot, g, top)}
-        if len(hit | (taken or {}).get((cx, cz), set())) >= half:
+        # a sign's cell is stood ON at half of it, whatever `min_hit`: a fence's rail passing its edge is the fence's
+        if len(hit | (taken or {}).get((cx, cz), set())) >= (world_fit.SUB * world_fit.SUB / 2 if sign else half):
             out.append((cx, cz))
     return out
 
@@ -4023,9 +4046,10 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=(), ky=1.0):
     """Records where a placed fill stands on cells one walks on (its samples there, in the map's sample grid)."""
     ground = ground or (lambda x, z: 0.0)
     foot = ground(x, z)
+    signs = sign_cells(fm) if t.get('kind') != 'sign' else ()
     for (dx, dz), pts in footprint(t, k, ky).items():
         cx, cz = x + dx, z + dz
-        if walkable(fm, cx, cz):
+        if (cx, cz) in signs or walkable(fm, cx, cz):
             g = ground(cx, cz)
             top = float('inf') if (cx, cz) in ways else world_fit.WALK_TOP
             taken.setdefault((cx, cz), set()).update((sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts

@@ -3986,7 +3986,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
     # neighbour-crowns: a tree or a fence is measured against the cells the neighbours let one walk on past this map's border too (FireRed's tiles only)
-    tfm = area_rules.with_beyond(fm, maps) if maps else fm
+    tfm = area_rules.signs_kept(area_rules.with_beyond(fm, maps) if maps else fm)
     if wants_footprint_fits(cave, north):
         aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)
     if wants_tree_fits(cave, north):
@@ -4888,6 +4888,7 @@ def released_tree_decide(fm, ground, root):
     (a vertex-joined group of at most CARD_TRIANGLES) whole when any of its triangles is. `root` (tx, tz, scale) puts the file's units in tiles; `ground(x, z)`
     is the map's drawn ground. The trunk is another material (FieldObjectShader): it is not in the primitive."""
     tx, tz, s = root
+    fm = area_rules.signs_kept(fm)      # a sign's cell takes no tree: the crown low over it goes as over a walked cell
 
     def decide(tris):
         world = [tuple((v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in t) for t in tris]
