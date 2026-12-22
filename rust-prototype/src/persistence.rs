@@ -134,6 +134,8 @@ pub(super) struct Session {
     pub(super) party_lent: bool,
     /// The quest log's recording hook (quest_log_hook.rs): fed each game tick, cut by every save.
     pub(super) quest: firered_native_prototype::quest_log_hook::Hook,
+    /// The quest log's recap on Continue (recap.rs): on while the saved scenes play before the field.
+    pub(super) recap: crate::recap::Recap,
     /// ChangeBoxPokemonNickname (field_specials.c 1629): the party kept aside (and the box and place) while the naming screen has the boxed
     /// Pokemon in the party's place; `team_screen::end_box_naming` puts it back and the name on the boxed one.
     pub(super) box_naming: Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>,
@@ -584,7 +586,8 @@ impl Session {
             saved: None,
             save_failed: false,
             party_lent: false,
-            quest: Default::default(),
+            quest: firered_native_prototype::quest_log_hook::Hook::by_events(),
+            recap: Default::default(),
             box_naming: None,
             converted: false,
         };

@@ -4359,6 +4359,10 @@ pub(super) fn update(
     mut boxes: ResMut<super::boxes_screen::BoxesScreen>,
     (scenery, up, mut start_menu, printer): (Option<Res<super::models::Scenery>>, Option<Res<super::screens_up::ScreensUp>>, Option<ResMut<super::start_menu::StartMenu>>, Res<super::field_hud::BoxPrinter>),
 ) {
+    // The quest log's recap is on: the field's own events wait for it (recap.rs).
+    if session.recap.active() {
+        return;
+    }
     simulation.game.field_scripts = prefs.field_scripts;
     // The trainer's song ends where FireRed's does: the battle's own song takes over as it starts; a script that ended with no
     // battle (a trainer who could not battle) leaves none playing.
@@ -5209,6 +5213,8 @@ pub(super) fn update(
                     if shop.shop.open {
                         return Ok(());
                     }
+                    // The quest log (6c): what the visit bought and sold is told as the door closes.
+                    super::quest_tell::shop_closed(&mut session, &simulation, &shop.shop);
                 }
                 Host::Lock(all) => {
                     if !all && field.actors.stepping(field.selected) {
