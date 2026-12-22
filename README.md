@@ -129,7 +129,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 - **One world, no loading screens outdoors.** Walk from Pallet Town up Route 1 into Viridian City without a break. Past a route's edge the land goes on, with FireRed's border of trees.
 - **A world that holds together.** One sea level along every coast, rivers at their banks, foam at the shore, grass in its own tufts, real cliff pieces, and swimmers lying along the surface.
 - **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
-- **Real rooms.** Built from Let's Go's furniture on FireRed's floor plans, with Let's Go's thin walls. The table below says how many of each area's are done.
+- **Real rooms.** Built from Let's Go's furniture on FireRed's floor plans, with Let's Go's thin walls; where Let's Go has no such piece, one is made to size. The table below says how many of each area's are done.
 - **Doors, lights and tickets.** Let's Go's doors open as RED walks in, at every FireRed door of a drawn building: two leaves at a Center or a Gym, a sliding panel at a Mart. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's).
 - **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you, fades a tree so you still see yourself, and keeps behind RED when he comes out of a door.
 
@@ -161,7 +161,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 ## How far you can go today
 
-**Done:** the play test has played the story there, the outdoors wear Let's Go's scenery, and every room is built from Let's Go's furniture. **Partly done:** some of that. **Not done:** none yet.
+**Done:** the play test has played the story there, the outdoors wear Let's Go's scenery, and every room is furnished. **Partly done:** some of that. **Not done:** none yet.
 
 | Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
@@ -186,7 +186,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 
 - **Scenery:** fitted to every outdoor place and cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which are FireRed's map in simple 3D blocks. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
 - **Sevii Islands:** Let's Go has none, so they are made from its pieces by rule.
-- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture (the deck is Let's Go's own). Pokémon Centers heal your team and their PCs hold your boxes.
+- **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture, with pieces made to size where Let's Go has none (the deck is Let's Go's own). Pokémon Centers heal your team and their PCs hold your boxes.
 - **On foot:** every place from Pallet Town to Vermilion City is reached from your bedroom through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, done or not.
 - **By SURF:** the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave.
 - **Past Route 23's badge guards:** Victory Road and the Indigo Plateau. **By ferry from Vermilion City:** the Sevii Islands.
