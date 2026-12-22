@@ -305,3 +305,21 @@ def test_a_thing_keeps_its_corner_in_a_room_twice_as_wide():
 def test_a_room_that_fits_is_laid_by_its_fit():
     lay, fits = R.own_room.outlines(((0, 6 * U), (0, 6 * U)), ((0, 6), (0, 6)), U)
     assert fits and lay((1 * U, 2 * U), (3 * U, 4 * U)) == ((1, 2), (3, 4))
+
+
+def test_a_gates_counter_is_the_gates_own():
+    # Every gate's model has its own counter (counter01_com_gate); elsewhere a counter is laid by the furniture rule.
+    assert R.own_counter("Route11_EastEntrance_1F") and R.own_counter("Route2_ViridianForest_SouthEntrance")
+    assert not R.own_counter("ViridianCity_Mart") and not R.own_counter("UndergroundPath_Route5Entrance")
+
+
+def test_an_own_window_on_the_side_stands_for_firereds():
+    assert R.room_shell.hangs({"c8cd", "window"}) and R.room_shell.hangs({"poster"}) and not R.room_shell.hangs({"bookshelf"})
+
+
+def test_one_part_of_three_counters_gives_each_run_its_bar():
+    lumps = [(1.0, 4.0, 3.0, 3.5, 1), (4.0, 11.0, 3.0, 3.5, 1), (1.0, 6.0, 7.5, 8.0, 1), (6.5, 7.0, 10.0, 12.0, 1)]
+    lay = lambda xs, zs: (xs, zs)
+    assert R.own_room.bar_on([(x, 3) for x in range(2, 11)], lumps, lay) == ((1.0, 11.0), (3.0, 3.5))
+    assert R.own_room.bar_on([(7, 10), (7, 11)], lumps, lay) == ((6.5, 7.0), (10.0, 12.0))
+    assert R.own_room.bar_on([(2, 20)], lumps, lay) is None

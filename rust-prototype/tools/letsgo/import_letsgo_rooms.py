@@ -5378,8 +5378,10 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     runs = []
     for p in plan:
         info = scoped(kinds.get(p["kind"], {}), name)
-        if info.get("class") == "piece" and p["kind"] != "counter" and not info.get("piece") and not info.get("kit") and info.get("letsgo") and not p.get("group"):
+        if info.get("class") == "piece" and (p["kind"] != "counter" or own_counter(name)) and not info.get("piece") and not info.get("kit") and info.get("letsgo") and (not p.get("group") or p["kind"] == "counter"):
             runs.append({"kind": p["kind"], "words": set(info["letsgo"]), "class": "piece", "cells": [tuple(c) for c in p["cells"]], "size": tuple(p["size"][:2]), "parts": info.get("own_parts")})
+            if p["kind"] == "counter":      # the gate's own, the one long part round its desks, and no other counter of the model
+                runs[-1].update(words={"gatecounter"}, parts=["counter01"])
     if not runs:
         return {}
     wanted = set().union(*(r["words"] for r in runs))
@@ -5424,6 +5426,12 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         size = ((e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT)
         cells = (r["size"][1], r["size"][0]) if q % 2 else r["size"]
         lumps = [(x0 / UNIT, x1 / UNIT, z0 / UNIT, z1 / UNIT, surface_area(tris) / UNIT ** 2) for bone in [t["bone"]] + carried.get(t["bone"], []) for (x0, x1, z0, z1), tris in mdl.lumps(bone)]
+        if r["words"] == {"gatecounter"}:      # one part holds the room's counters: each run takes the lumps that stand on it
+            bar = own_room.bar_on(r["cells"], lumps, lambda xs, zs: lay(tuple(v * UNIT for v in xs), tuple(v * UNIT for v in zs)))
+            if not bar:
+                return None
+            (a, b), (c, d) = bar      # (turned where the run's box is given across the bar)
+            return int((r["size"][0] < r["size"][1]) != (b - a < d - c)), tuple((u * UNIT, v * UNIT) for u, v in bar), 0.1
         how, what = own_room.fit_to_cells(size, cells, lumps)
         if how == "made":
             return None
@@ -5457,6 +5465,11 @@ def fit_box(model, texdir):
     box = room_box(model)
     model.inner = box if box[0][0] <= -1e8 else room_shell.inner_box(box, wall_faces(model, texdir))
     return model.inner
+
+
+def own_counter(name):
+    """The gates' counters are their own models' (counter01_com_gate), taken as the other things are; elsewhere the furniture rule lays a counter."""
+    return name.startswith("Route") and "Entrance" in name
 
 
 def own_room_named(name):
@@ -5535,6 +5548,9 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 if abs(sum(q[axis] for q in p) / 3 - edge) <= on_wall and min(q[1] for q in p) < top:
                     tris.append(t)
                     mine.add(i)
+                    if i not in walls and room_shell.hangs(material_words(mdl, i, tokens(mdl.name(i)))):
+                        along = [q[2 - axis] for q in p]
+                        spans.setdefault(side, []).append((min(along), max(along)))
         for i in tops:
             if i in taken or i in mine or i in walls:
                 continue

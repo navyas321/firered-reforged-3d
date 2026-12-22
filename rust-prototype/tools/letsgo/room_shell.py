@@ -121,6 +121,15 @@ def flat_on_wall(tris, axis, edge, floor, top, unit):
     return out
 
 
+# The things that hang: where the own room shows one on a side, FireRed's thing there is not borrowed too.
+HUNG_WORDS = {"window", "poster", "picture", "clock", "calendar"}
+
+
+def hangs(words):
+    """Whether a part of these words is a thing that hangs."""
+    return bool(set(words) & HUNG_WORDS)
+
+
 def shown_on(cells, spans, box):
     """Whether FireRed's wall thing on `cells` is one the shell's sides already show: `spans` {side: [(from, to)] along the side, in cells} of what
     hangs on each, `box` FireRed's floor box."""

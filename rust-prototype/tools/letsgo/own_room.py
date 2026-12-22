@@ -169,6 +169,19 @@ def fit_to_cells(size, cells, lumps):
     return ("whole", scale) if scale >= LOW - 1e-9 else ("made", None)
 
 
+def bar_on(cells, lumps, outline):
+    """The bar of a part that holds a room's counters standing on the run `cells`: the box ((x0, x1), (z0, z1), as the lumps are given) round the lumps whose
+    middle, laid by `outline(xs, zs)`, is on the run or within half a cell of it. None: no lump is."""
+    x0, x1 = min(c for c, _ in cells) - 0.5, max(c for c, _ in cells) + 1.5
+    z0, z1 = min(r for _, r in cells) - 0.5, max(r for _, r in cells) + 1.5
+    mine = []
+    for a, b, c, d, _ in lumps:
+        (p, q), (r, s) = outline((a, b), (c, d))
+        if x0 <= (p + q) / 2 <= x1 and z0 <= (r + s) / 2 <= z1:
+            mine.append((a, b, c, d))
+    return ((min(m[0] for m in mine), max(m[1] for m in mine)), (min(m[2] for m in mine), max(m[3] for m in mine))) if mine else None
+
+
 def pin_or_twin(pin, twin, twin_fits):
     """O8: what a released room's run takes: its own thing where it fits, else what it shipped with, else None (today's search, then the maker)."""
     return twin if twin is not None and twin_fits else pin
