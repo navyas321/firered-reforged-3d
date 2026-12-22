@@ -99,6 +99,26 @@ def _edges(fm, levels, eased):
     return out
 
 
+def eased_foam(strips, tiles):
+    """Rule g: the foam follows the outline round an eased corner too. `strips` (wet_rules.shore_strips' rows) with the two strips of each eased corner of
+    their cell ended where the corner is cut, and one laid on the diagonal in the first one's picture."""
+    cell_of = lambda s: (int(math.floor((s[0] + s[2]) / 2 + s[9][0] * 0.5 + 0.5)), int(math.floor((s[1] + s[3]) / 2 + s[9][1] * 0.5 + 0.5)))
+    eased = hole_outline.eased_corners(tiles, {cell_of(s) for s in strips})
+    out, corners = [], {}
+    for s in strips:
+        cell = cell_of(s)
+        mid = ((s[0] + s[2]) / 2, (s[1] + s[3]) / 2)
+        ends = [hole_outline.eased_end(e, mid, cell, eased.get(cell, ())) for e in ((s[0], s[1]), (s[2], s[3]))]
+        out.append((ends[0][0], ends[0][1], ends[1][0], ends[1][1]) + tuple(s[4:]))
+        for sx, sz in eased.get(cell, ()):
+            if s[9] in ((-sx, 0), (0, -sz)):
+                corners.setdefault((cell, (sx, sz)), s)
+    for (cell, (sx, sz)), s in sorted(corners.items()):
+        _, p, q = hole_outline.cut_points(cell, (sx, sz))
+        out.append((p[0], p[1], q[0], q[1]) + tuple(s[4:9]) + ((-sx / math.sqrt(2), -sz / math.sqrt(2)),))
+    return out
+
+
 def _sides(edges):
     """The straight sides of the outline between two corners: lists of edges with one direction on one line, end to end. A diagonal is a side of its own."""
     lines = {}

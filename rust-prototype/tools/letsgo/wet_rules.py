@@ -3126,6 +3126,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         if more - bare:
             foam = [n + take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare | more, level)[0] for n, f in zip(foam, files)]
     strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut)
+    if eased_of(entry, fm['tiles'], ()) is not None:
+        import shore
+        strips = shore.eased_foam(strips, fm['tiles'])
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:

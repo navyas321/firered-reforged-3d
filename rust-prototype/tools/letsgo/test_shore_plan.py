@@ -130,3 +130,14 @@ def test_a_face_under_a_deck_on_both_sides_is_not_made_though_ground_is_drawn_th
     got = shore.plan(fm_of(rows), scene('h', tops=[('soil05_com', (0, 0))]), heights_of(rows), {(x, 1): LEVEL for x in (1, 2, 3)}, land_of(rows, 'soil05_com'),
                      deck_over=lambda x, z: z < 1.0)
     assert {e['source'] for e in got['edges'] if e['d'] == (0, -1)} == {'none'}
+
+
+def test_the_foam_goes_round_an_eased_corner():
+    tiles = fm_of(['...', '.W.', '...'])['tiles']
+    row = lambda x0, z0, x1, z1, n: (x0, z0, x1, z1, 0.3, 0.0, 0.0, 'foam', 'f.glb', n)
+    got = shore.eased_foam([row(0.5, 0.5, 1.5, 0.5, (0, 1)), row(0.5, 0.5, 0.5, 1.5, (1, 0))], tiles)
+    corner = [s for s in got if s[9][0] and s[9][1]]
+    assert corner and len(got) == 2 + len(corner)
+    for s in corner:
+        ends = {(round(a[i], 3), round(a[i + 1], 3)) for a in got if not (a[9][0] and a[9][1]) for i in (0, 2)}
+        assert (round(s[0], 3), round(s[1], 3)) in ends or (round(s[2], 3), round(s[3], 3)) in ends
