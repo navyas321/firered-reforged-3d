@@ -259,10 +259,31 @@ RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must
 
 def riders(e, others, unit):
     """O4b: of `others` ({part: extent}), the parts that ride with the thing of extent `e`: their outline inside the thing's and their foot no lower
-    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter)."""
+    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter), and what stands on the top of one that rides
+    (the ball stands on the lab's table top). Whatever the part tree says, and however wide: a top is as wide as its base."""
     slack = RIDE * unit
-    return [i for i, o in others.items() if o[0][0] >= e[0][0] - slack and o[0][1] <= e[0][1] + slack and o[2][0] >= e[2][0] - slack and o[2][1] <= e[2][1] + slack
-            and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+
+    def inside(o, b):
+        return o[0][0] >= b[0][0] - slack and o[0][1] <= b[0][1] + slack and o[2][0] >= b[2][0] - slack and o[2][1] <= b[2][1] + slack
+    got = [i for i, o in others.items() if inside(o, e) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+    for r in got:      # (grows as it goes: a thing on a thing on the thing)
+        got += [i for i, o in others.items() if i not in got and inside(o, others[r]) and abs(o[1][0] - others[r][1][1]) <= slack]
+    return got
+
+
+def on_surfaces(lumps, lay, surfaces):
+    """What rides on a made piece (a Center's two ball lamps on its counter): `lumps` [((x0, x1, z0, z1), triangles)] in model units, `lay` their
+    outline in FireRed's cells, `surfaces` {cell: height} of the made pieces' tops. [((x, z), height, triangles)], one a cell, in cells and metres;
+    None where any lump stands on no made piece."""
+    held = {}
+    for (x0, x1, z0, z1), tris in lumps:
+        (a, b), (c, d) = lay((x0, x1), (z0, z1))
+        cell = (int((a + b) / 2), int((c + d) / 2))
+        if cell not in surfaces:
+            return None
+        box, mine = held.get(cell, ((a, b, c, d), []))
+        held[cell] = ((min(box[0], a), max(box[1], b), min(box[2], c), max(box[3], d)), mine + list(tris))
+    return [((round((b[0] + b[1]) / 2, 3), round((b[2] + b[3]) / 2, 3)), surfaces[cell], tris) for cell, (b, tris) in sorted(held.items())]
 
 
 def nearest_model(size, kinds, models):

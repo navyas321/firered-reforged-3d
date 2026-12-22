@@ -5828,7 +5828,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     for bone, e, words in sorted(found, key=lambda t: -area(t[1])):
         if bone not in carried and not any(bone in r for r in carried.values()):
             within = set(mdl.under(bone))      # its own parts are in it already
-            carried[bone] = own_room.riders(e, {k: o for k, o in extents.items() if k not in within and area(o) < 0.8 * area(e)}, UNIT)
+            carried[bone] = own_room.riders(e, {k: o for k, o in extents.items() if k not in within}, UNIT)
     ridden = {k for r in carried.values() for k in r}
     for bone, e, words in found:
         mine = [k for k in mdl.under(bone) if k in extents]
@@ -5913,7 +5913,7 @@ def laid_tris(tris, move):
     return out
 
 
-def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem, people=()):
+def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem, people=(), surfaces=None):
     """O6, O7: ({"floor": {path, box}, "sides": {side: {path}}}, [{path, at, turn, scale}]) of a room that fits its model, written beside its pieces;
     (None, []) for a room that does not. Boxes and places are in FireRed's cells, edge to edge (cell x spans x..x+1). `taken`: parts the pieces are cut
     from. `walkable`: FireRed's open cells; `cell_kinds`: the kinds of its cells."""
@@ -6046,6 +6046,15 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             continue          # outside the room
         side = next((k for k, (axis, edge, _) in edges.items() if abs((e[axis][0] + e[axis][1]) / 2 - edge) <= on_wall and e[axis][1] - e[axis][0] <= 0.25 * UNIT), None)
         at = [(x0 + x1) / 2, (z0 + z1) / 2]
+        if surfaces and not side and e[1][0] >= FLOOR_Y + 0.3 * UNIT and e[1][1] - e[1][0] <= 1.0 * UNIT:
+            # what stands on a counter made by rule is drawn on that counter's top
+            riding = own_room.on_surfaces(mdl.lumps(i), outline, surfaces)
+            if riding:
+                for (ax, az), high, tris in riding:
+                    corners = [t[2][0][v] for t in tris for v in t[1]]
+                    centre = ((min(q[0] for q in corners) + max(q[0] for q in corners)) / 2, e[1][0] - high * UNIT, (min(q[2] for q in corners) + max(q[2] for q in corners)) / 2)
+                    extras.append({"path": written(tris, f"extra_{len(extras)}", centre), "at": [ax, az], "turn": 0, "scale": 1.0, "source": mdl.key + ":" + mdl.name(i)})
+                continue
         if side and e[1][0] >= FLOOR_Y + 0.5 * UNIT:      # hung: slid onto wall no FireRed wall thing holds
             k, origin, length, width = (0, fx0, fx1 - fx0, x1 - x0) if side == "N" else (1, fz0, fz1 - fz0, z1 - z0)
             to = own_room.slide_onto(length, width, at[k] - origin, held[side])
@@ -7152,9 +7161,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                             taken |= set(t.get("bones", [t["item"][2]]))
             taken = {own.objects[b][0] if b in own.objects else b for b in taken}
             cell_kinds = {fr_kind_at(fr, table, [x, z], rooms_data["corrections"], name) for x, z in walked}
+            surfaces = {tuple(c): entry["pieces"]["counter"]["size"][1] for p in plans[name] if p["kind"] == "counter" for c in p["cells"]
+                        } if str(entry["pieces"].get("counter", {}).get("source", "")).startswith("made:") else {}
             shell, extras = shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
                                              taken, cell_kinds, dest, stem,
-                                             people={tuple(n["at"]) for n in fr.get("npcs", [])})
+                                             people={tuple(n["at"]) for n in fr.get("npcs", [])}, surfaces=surfaces)
             if shell:
                 hung = shell.pop("hung")
                 for kind in [k for k in entry["pieces"] if scoped(table["kinds"].get(k, {}), name).get("class") == "wall"]:
