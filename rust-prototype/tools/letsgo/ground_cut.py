@@ -40,12 +40,6 @@ def holes_of_mark(mark):
     return [[bool(on) for on in row] for row in mark]
 
 
-def keep_covered(mark, covered):
-    """holes-paving: the mark with every sample `covered` (terrain.stood_on: the model's own ground surface already stands at the height the game walks on
-    there) taken out: paving, stone steps and the like stay, the game draws no ground over them. A copy."""
-    return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
-
-
 def leave_cells(mark, walk_holes, cells, res):
     """Sheets over stairs (BUG-028f73a1, Cerulean's steps by the water): in a cell where the model has its own stairs the model is the one drawer: none of its samples is
     cut out of the model or drawn by the game. A hole the model itself has there stays one (it is not the mark's). -> (a copy of `mark`, the walk holes left)."""

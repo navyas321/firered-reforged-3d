@@ -96,11 +96,3 @@ def test_grass_and_a_slope_the_game_follows_cover_too():
     assert all(all(r) for r in cov)
 
 
-def test_covered_samples_are_taken_out_of_the_mark_and_no_other():
-    mark = [[True, True, False, True], [True, False, False, True]]
-    cov = [[True, False, False, False], [False, False, True, True]]
-    out = ground_cut.keep_covered(mark, cov)
-    assert out == [[False, True, False, True], [True, False, False, False]]
-    assert out is not mark and mark == [[True, True, False, True], [True, False, False, True]]
-
-
