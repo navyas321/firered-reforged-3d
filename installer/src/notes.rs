@@ -506,7 +506,7 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     // A group that reads what another makes is made with it (`needs`), however long the chain: unless the other is made for some of its areas
     // only (SETUP-BY-AREA), whose files change in those areas alone. The people read only the kit's piece list, so a scenery row that names maps
     // does not make them (SETUP-SPEED-REVIEW 10); a row that names the kit, or all, makes the scenery whole and the people with it.
-    let by_area: Vec<bool> = all.iter().zip(&make).map(|(r, m)| *m && areas_to_make(r, &notes, dir, &given, again, &key).is_some()).collect();
+    let by_area: Vec<bool> = all.iter().zip(&make).map(|(r, m)| *m && areas_to_make(r, &notes, dir, &given, again, &key).is_some_and(|areas| !areas.iter().any(|a| a == "kit"))).collect();
     loop {
         let more: Vec<usize> = (0..all.len())
             .filter(|&i| !make[i] && all[i].needs.iter().any(|n| all.iter().zip(&make).zip(&by_area).any(|((r, made), by)| *made && !*by && &r.group == n)))
