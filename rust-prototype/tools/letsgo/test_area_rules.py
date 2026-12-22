@@ -1401,6 +1401,21 @@ def test_a_prop_with_its_middle_on_a_walked_cell_is_seated_on_the_nearest_blocke
     assert lamp['key'] not in gone and len(kept) == 1
 
 
+def test_a_bench_on_a_walked_cell_goes_and_one_on_a_blocked_cell_stays():
+    fm = made_map(['......', 'XXXXXX', '......', '......', '......'])
+    ground = lambda x, z: 0.0
+    on_walk = part('prop', (3.0, 2.2), ('roadbench02_area07',), size=0.2)
+    res = area_rules.reseat([on_walk], fm, ground)
+    assert not res['moved'] and [r['thing'] for r in res['left_out']] == ['roadbench'], res
+    gone, kept, n = area_rules.cull([on_walk], fm, ground)
+    assert on_walk['key'] in gone
+    on_block = part('prop', (3.0, 1.0), ('roadbench02_area07_2',), size=0.2)
+    res = area_rules.reseat([on_block], fm, ground)
+    assert not res['moved'] and not res['left_out'], res
+    gone, kept, n = area_rules.cull([on_block], fm, ground)
+    assert on_block['key'] not in gone
+
+
 def test_a_prop_with_no_place_is_named_not_lost():
     fm = made_map(['......'] * 5)
     lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)

@@ -181,22 +181,41 @@ def soil_weights(m, root, width, height, res, cave=False, channel=0):
     return out
 
 
+FLIGHT_TREADS = 3      # levels of tread in one cell that make a flight (a kerb has two)
+FLIGHT_RISE = 0.45     # tiles: the tallest riser of one step
+
+
 def stair_cells(m, root, width, height, res=4):
-    """The cells (x, z) a model draws stairs of its own on (a material named stair): a set."""
+    """The cells (x, z) a model draws stairs of its own on: a set. A material named stair, and any paving that makes a flight there (BUG-16feee5f: Indigo
+    Plateau's steps are `stone01`, Pewter's `tile01`): treads at FLIGHT_TREADS heights or more in one cell, with risers of the same material between them."""
     tx, tz, s = root
     W, H = width * res, height * res
     out = set()
+    treads, risers = {}, set()      # (cell, material) -> the heights of its level faces; (cell, material) with an upright face a step high
     for grp in m['groups']:
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
         pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
         for poly in mesh['polys']:
-            if 'stair' not in (m['materials'][poly['material']]['name'] or '').split('|')[0].lower():
+            name = (m['materials'][poly['material']]['name'] or '').split('|')[0].lower()
+            named, paved = 'stair' in name, scenery_kinds.kind(name) == 'paving'
+            if not (named or paved):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
-                for j, i, _ in cover(pts[f[t]], pts[f[t + 1]], pts[f[t + 2]], res, W, H):
-                    out.add((i // res, j // res))
+                tri = pts[[f[t], f[t + 1], f[t + 2]]]
+                if named:
+                    for j, i, _ in cover(tri[0], tri[1], tri[2], res, W, H):
+                        out.add((i // res, j // res))
+                    continue
+                middle, normal = tri.mean(axis=0), np.cross(tri[1] - tri[0], tri[2] - tri[0])
+                up = abs(float(normal[1])) / (float(np.linalg.norm(normal)) or 1.0)
+                key = ((int(math.floor(middle[0] + 0.5)), int(math.floor(middle[2] + 0.5))), name)
+                if up > 0.9:
+                    treads.setdefault(key, set()).add(round(float(middle[1]) * 20))
+                elif up < 0.3 and 0.03 <= float(tri[:, 1].max() - tri[:, 1].min()) <= FLIGHT_RISE:
+                    risers.add(key)
+    out |= {cell for (cell, name), heights in treads.items() if len(heights) >= FLIGHT_TREADS and (cell, name) in risers and 0 <= cell[0] < width and 0 <= cell[1] < height}
     return out
 
 
