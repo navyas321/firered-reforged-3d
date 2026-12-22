@@ -3921,6 +3921,8 @@ pub(super) struct PoolWater;
 /// How high a fountain pool's rim stands and where its water lies, in cells above the room's floor.
 const BASIN_RIM_UP: f32 = 0.27;
 const BASIN_WATER_UP: f32 = 0.18;
+/// How high a jet of the pool spouts, in cells.
+const JET_UP: f32 = 1.2;
 
 /// silph-fountains: the water over a fountain pool's cells and the rim round the whole of it.
 fn basin_quads(cells: &[firered_native_prototype::rooms::Cell]) -> (Quads, Quads) {
@@ -4284,6 +4286,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             c.entity(e).insert(PoolWater);
         }
         rim.spawn(c, meshes, a.colors[WHITE].clone());
+        // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
+        let mut jets = Quads::default();
+        for foot in firered_native_prototype::rooms::basin_jets(m, &basin) {
+            let at = firered_native_prototype::rooms::Rect::of_cell(foot);
+            let mid = [(at.lo[0] + at.hi[0]) / 2., (at.lo[1] + at.hi[1]) / 2.];
+            for (half, top) in [(0.12, JET_UP), (0.22, BASIN_WATER_UP + 0.08)] {
+                jets.block(firered_native_prototype::rooms::Rect { lo: [mid[0] - half, mid[1] - half], hi: [mid[0] + half, mid[1] + half] }, top, 1.);
+            }
+        }
+        jets.spawn(c, meshes, a.colors[WHITE].clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow

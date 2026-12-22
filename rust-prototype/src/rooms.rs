@@ -566,8 +566,10 @@ pub fn basin_rim(cells: &[Cell]) -> Vec<Rect> {
 }
 
 /// The cells of a fountain pool where FireRed draws a spouting jet's foot (Silph Co's metatile 0x3DF).
-pub fn basin_jets(_map: &Map, _cells: &[Cell]) -> Vec<Cell> {
-    Vec::new()
+pub fn basin_jets(map: &Map, cells: &[Cell]) -> Vec<Cell> {
+    let mut feet: Vec<Cell> = cells.iter().copied().filter(|&c| metatile(map, c) == ("secondary/silph_co".to_string(), 991)).collect();
+    feet.sort_by_key(|c| (c.0, c.1));
+    feet
 }
 
 /// harbor-rooms (2): where a room's water meets a wall. The water's sheet lies below the floor and the floor's cells step down to it
