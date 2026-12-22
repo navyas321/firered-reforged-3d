@@ -143,12 +143,37 @@ def add_ground(made, decomp, maps):
                     made.setdefault('|'.join(m['tilesets']), {})[str(mid)] = list(got) if got else None
 
 
+def add_caves(made, decomp, maps):
+    """cave-own-colours (BUG-227b642e, BUG-c9bb7c76): each underground map's own colours, under 'cave:<id>': the mean over the cells one walks on
+    (`floor`) and over its blocked cells (`wall`). Its own key, so no rule that asks a metatile of a map's tilesets sees a cave."""
+    pictures, seen = Pictures(decomp), {}
+    for m in maps:
+        if m.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+            continue
+        row, wide = {}, len(m['tiles'][0])
+        for part, pick in (('floor', lambda c: c not in 'XW'), ('wall', lambda c: c == 'X')):
+            got = []
+            for z, line in enumerate(m['tiles']):
+                for x, ch in enumerate(line):
+                    if not pick(ch):
+                        continue
+                    key = (tuple(m['tilesets']), m['cells'][z * wide + x] & 0x3FF)
+                    if key not in seen:
+                        seen[key] = pictures.rgb(m['tilesets'], key[1])
+                    if seen[key]:
+                        got.append(seen[key])
+            if got:
+                row[part] = [round(sum(c[i] for c in got) / len(got), 4) for i in range(3)]
+        made['cave:' + m['id']] = row
+
+
 def main():
     import game_data
     world = json.loads(pathlib.Path(game_data.data_file('world.json', str(PROTO))).read_text(encoding='utf-8'))
     made = table(str(PROTO / 'reference' / 'pokefirered'), maps_with_rooms(world))
     add_kerbs(made, str(PROTO / 'reference' / 'pokefirered'), world['maps'])
     add_ground(made, str(PROTO / 'reference' / 'pokefirered'), world['maps'])
+    add_caves(made, str(PROTO / 'reference' / 'pokefirered'), world['maps'])
     rows = ',\n'.join('%s:%s' % (json.dumps(k), json.dumps(v, separators=(',', ':'), sort_keys=True)) for k, v in sorted(made.items()))
     (PROTO / 'tile-colours.json').write_text('{\n%s\n}\n' % rows, encoding='utf-8', newline='\n')
     print('tile-colours.json: %d tileset pairs, %d metatiles' % (len(made), sum(map(len, made.values()))))
