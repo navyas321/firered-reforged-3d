@@ -1,0 +1,9 @@
+{
+ "id": "route10-pylons-stand",
+ "areas": [
+  "route10"
+ ],
+ "changes": "The two red pylons beside the Power Plant were missing",
+ "gains": "both pylons stand where the original has them",
+ "at": "1.4.0"
+}

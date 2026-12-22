@@ -49,7 +49,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back, flat_caps, tile_colour  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
 import stand_in  # noqa: E402
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
@@ -5680,6 +5680,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     halls, hall_cells = harbour_halls(out, mid, fm, harbours, ground_final)
     entries_out.extend(halls)
     occupied |= hall_cells
+    # FireRed's pylons, which Let's Go has no part for, are made in their cells (R15)
+    masts = os.path.join(out, '%s_pylons.glb' % mid)
+    mast_cells = pylons.write(masts, fm, ground_final)
+    if mast_cells:
+        entries_out.append(dict(path='letsgo/%s' % os.path.basename(masts), source="made by rule: FireRed's pylons", sha256=hashlib.sha256(open(masts, 'rb').read()).hexdigest()))
+        occupied |= set(mast_cells)
+        hall_cells |= set(mast_cells)
+        log(f'{mid}: {len(mast_cells)} pylon(s) made in their cells: {mast_cells}')
     # the doorless houses are built round what the fit will leave of the others (block_fit.cells_kept), not round the models as they stand now
     stood = set(occupied)
     if not fm.get('indoor'):

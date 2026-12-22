@@ -7,6 +7,7 @@ import pytest
 
 import area_rules
 import game_data
+import pylons
 import thing_census
 import world_fit
 
@@ -42,3 +43,14 @@ def test_every_thing_of_every_map_of_the_made_files():
         if got and (got[0] or got[1]):
             bad[mid] = (sorted(got[0].items())[:6], got[1])
     assert not bad, '\n'.join(f'{m}: missing {a}; {n} loose triangle(s)' for m, (a, n) in sorted(bad.items()))
+
+
+def test_a_pylon_of_firereds_stands_as_a_red_mast_on_its_own_cell(tmp_path):
+    fm = dict(tilesets=['primary/general', 'secondary/lavender_town'], tiles=['X.X', '.X.'], cells=[0x350, 1, 0x2de, 1, 0x751, 1])
+    assert pylons.cells(fm) == [(1, 1)] and pylons.cells(dict(fm, tilesets=['primary/general'])) == []
+    out = str(tmp_path / 'm_pylons.glb')
+    assert pylons.write(out, fm, lambda x, z: 2.0) == [(1, 1)]
+    got = [(m, v) for _, m, t in world_fit.glb_triangles(out, materials=True) for v in t]
+    xs, ys, zs = ([v[i] for _, v in got] for i in range(3))
+    assert {str(m) for m, _ in got} == {'hall_steel', 'hall_base'}
+    assert 0.5 <= min(xs) and max(xs) <= 1.5 and 0.5 <= min(zs) and max(zs) <= 1.5 and max(ys) > 4.0 and min(ys) < 2.0
