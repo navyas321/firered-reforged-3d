@@ -2,6 +2,7 @@
 height file gains `land_reach` ({side: [[tiles past the edge, height there]] for each row (west, east) or column (north, south)}, only the sides with land past them)
 and `lawn` ({file, material}: the grass picture the map's own ground wears most). The game's far ground starts where the model's land ends and wears that lawn."""
 import json
+import math
 import os
 import struct
 
@@ -68,12 +69,19 @@ def measure(files, w, h):
             if min(v[0] for v in t) < -0.5 or max(v[0] for v in t) > w - 0.5 or min(v[2] for v in t) < -0.5 or max(v[2] for v in t) > h - 0.5:
                 past.append((t, top))
 
+    # each triangle under the whole tiles its box touches, so a sample asks only those near it (every triangle for every sample took minutes a map)
+    near = {}
+    for t, top in past:
+        for i in range(math.floor(min(v[0] for v in t)), math.floor(max(v[0] for v in t)) + 1):
+            for k in range(math.floor(min(v[2] for v in t)), math.floor(max(v[2] for v in t)) + 1):
+                near.setdefault((i, k), []).append((t, top))
+
     def along(x0, z0, dx, dz):
         reach, height = 0.0, None
         for k in range(int(FAR / STEP)):
             d = (k + 0.5) * STEP
             x, z = x0 + dx * d, z0 + dz * d
-            got = [top(x, z) for t, top in past if _inside(t, x, z)]
+            got = [top(x, z) for t, top in near.get((math.floor(x), math.floor(z)), ()) if _inside(t, x, z)]
             if not got:
                 break
             reach, height = (k + 1) * STEP, max(got)
