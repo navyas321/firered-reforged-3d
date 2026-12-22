@@ -1747,6 +1747,16 @@ ISLAND_SOIL = 0.9         # ... over this, dirt
 ISLAND_RING = 0.6         # ... the share of the ring of cells round an island that must be dirt
 
 
+def soil_said(colr, pos, say):
+    """lawn-drawn-bare: the soil weights with FireRed's word over them. `say(x, z)` (tiles): 0, 1 or None (the model's own weight stays)."""
+    out = list(colr)
+    for v, p in enumerate(pos[:len(out)]):
+        said = say(p[0], p[2])
+        if said is not None:
+            out[v] = said
+    return out
+
+
 def lawn_islands(xz, colours, ground_v, tuft_v, soil_channel=0, cell=ISLAND_CELL):
     """lawn-islands-read-as-soil (Viridian, Routes 3, 4, 14, 22 and 24: grass in flat squares on dirt): the model paints a few cells lawn inside dirt (weights under
     ISLAND_LAWN among weights over ISLAND_SOIL), and with no grass tuft on them the ground's grass picture shows there as a flat lime square with straight edges. A group of
@@ -1808,9 +1818,9 @@ def two_sided(mat, mask):
 
 @step_clock.tally('convert')
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, stones=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None, kept_only=False,
-            card_over=None):
+            card_over=None, say=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -2084,6 +2094,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 cols = dict(cols)
                 cols[7] = painted
                 colr = [c[soil_channel] / 255.0 for c in cols[7]]
+        if say and 7 in cols:      # lawn-drawn-bare: the last word on each ground vertex is FireRed's cell's
+            colr = soil_said(colr, pos, say)
         tree_v = [i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader') for i in poly['faces']]
         if tree_v and source is not None:
             nrm = kept_canopy_normals(pos, nrm, sorted(set(tree_v)), source, keep, full_cols, lift, stand)
@@ -2298,6 +2310,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if lay is not None and lay['squares']:
             # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
             opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
+                                           lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
+        if stones is not None:
+            # maps-one-by-one-ground (hole_lay.stone_lay): the road's stepping stones stay over the ground the game redraws
+            opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, stones,
                                            lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
