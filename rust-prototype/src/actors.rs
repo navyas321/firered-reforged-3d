@@ -849,6 +849,10 @@ impl Actors {
     pub fn emote_of(&self, id: u16) -> u16 {
         self.actors.iter().find(|a| a.object.local_id == id && a.present).map_or(0, |a| a.emote)
     }
+    /// A pushed boulder has not come to rest yet: it is on its new cell and still on its old one (`push_boulder`), or it is sinking down a hole.
+    pub fn boulders_moving(&self) -> bool {
+        self.actors.iter().any(|a| a.present && (a.walk.stepping() || a.fall.is_some()) && crate::mew_truck::is_pushable_script(&a.object.script))
+    }
     /// The person is walking a script's or the game's walk.
     pub fn moving(&self, id: u16) -> bool {
         self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.is_some())
@@ -1736,6 +1740,7 @@ mod tests {
         assert_eq!(actors.boulders_through_holes(&world, &mut state), vec![u16::from(object.trainer_type)]);
         let id = object.local_id;
         assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
+        assert!(actors.boulders_moving(), "a sinking boulder is not at rest yet");
         assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "and falls once");
         for _ in 0..BOULDER_FALL_FRAMES - 1 {
             actors.advance_falls();
@@ -2893,12 +2898,15 @@ mod tests {
         let mut game = Game::new(&world, "victory_road_3f");
         let b = actors.actors.iter().position(|a| a.object.script == "EventScript_StrengthBoulder" && a.present).expect("a boulder");
         let from = actors.actors[b].at;
+        assert!(!actors.boulders_moving(), "they all stand");
         assert!(actors.push_boulder(from, WEST));
+        assert!(actors.boulders_moving(), "the one pushed is on its way");
         for _ in 0..200 {
             let around = Around { world: &world, frozen: true, selected: 0 };
             actors.tick(&scripts, &mut game, &around).unwrap();
         }
         actors.sync_fixture(&mut world);
+        assert!(!actors.boulders_moving(), "and stands again");
         let a = &actors.actors[b];
         assert_eq!(a.at, from.offset(WEST));
         assert!(!a.walk.stepping() && a.also().is_none(), "the push never ended: still leaving {:?}", a.also());

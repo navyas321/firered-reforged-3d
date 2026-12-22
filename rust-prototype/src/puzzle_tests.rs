@@ -351,6 +351,35 @@ mod boulder_tests {
         }
     }
 
+    /// The way down Mt. Ember to the RUBY: Kindle Road to the Ruby Path's mouth, then 1F, B1F, B2F (three boulders), B3F (four), B4F and B5F, where the RUBY lies at (7, 7).
+    /// Each floor's exit is reached from its way in, each exit is the next floor's way in (the map's own warps), and the last floor reaches a cell beside the ball.
+    #[test]
+    fn the_way_down_mt_ember_to_the_ruby_is_open_floor_by_floor() {
+        let world = world();
+        let legs = [
+            ("mt_ember_exterior", Cell(28, 48), Cell(42, 39)),
+            ("mt_ember_ruby_path_1f", Cell(22, 17), Cell(1, 1)),
+            ("mt_ember_ruby_path_b1f", Cell(9, 21), Cell(6, 1)),
+            ("mt_ember_ruby_path_b2f", Cell(1, 7), Cell(13, 9)),
+            ("mt_ember_ruby_path_b3f", Cell(1, 4), Cell(5, 19)),
+            ("mt_ember_ruby_path_b4f", Cell(4, 2), Cell(14, 14)),
+        ];
+        for (i, (floor, way_in, exit)) in legs.iter().enumerate() {
+            let f = Floor::new(&world, floor);
+            assert!(pushes_to_exit(&world, &f, floor, *way_in, *exit).is_some(), "{floor}: the warp at {exit:?} cannot be reached from the way in {way_in:?}");
+            let warp = f.map().warps.iter().find(|w| w.at == *exit).unwrap_or_else(|| panic!("{floor}: no warp at {exit:?}"));
+            match legs.get(i + 1) {
+                Some((next, next_in, _)) => assert_eq!((warp.map.as_str(), warp.to), (*next, *next_in), "{floor}: the warp at {exit:?} leads on"),
+                None => assert_eq!((warp.map.as_str(), warp.to), ("mt_ember_ruby_path_b5f", Cell(11, 7)), "{floor}: the last warp is B5F's"),
+            }
+        }
+        let f = Floor::new(&world, "mt_ember_ruby_path_b5f");
+        // (World::load leaves out what a flag hides, the RUBY's ball among them: its cell is pret's MtEmber_RubyPath_B5F object.)
+        let ball = Cell(7, 7);
+        let first = entrance(&world, "mt_ember_ruby_path_b5f", Cell(11, 7));
+        assert!(f.solve(first, &|_, _, reach| reach.iter().any(|(c, _)| [NORTH, SOUTH, EAST, WEST].iter().any(|d| ball.offset(*d) == *c))).is_some(), "B5F: no way from the stairs to a cell beside the RUBY at {ball:?}");
+    }
+
     /// Seafoam Islands through the real path (#674 only proves a plan exists): for each hole of each floor the solver's pushes are made by the player,
     /// each as the keys the game reads (`Game::tick`, STRENGTH on, the walk to the cell behind the boulder and the key into it: `Game::push_boulder`),
     /// and at the end the boulder that the last push put on that hole is gone (every boulder was there before that push).
