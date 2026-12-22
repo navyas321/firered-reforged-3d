@@ -1,0 +1,20 @@
+{
+  "id": "papers-are-papers-and-a-computer-to-each-cell",
+  "areas": [
+    "FiveIsland_RocketWarehouse",
+    "PalletTown_ProfessorOaksLab",
+    "PokemonMansion_2F",
+    "PokemonMansion_3F",
+    "RocketHideout_B1F",
+    "RocketHideout_B4F",
+    "SilphCo_3F",
+    "SilphCo_4F",
+    "SilphCo_5F",
+    "SilphCo_6F",
+    "SilphCo_8F",
+    "ViridianCity_PokemonCenter_1F"
+  ],
+  "changes": "Papers on Silph Co.'s, the Rocket Hideout's and the Warehouse's tables are papers; a computer stands on each cell that has one; Oak's Lab has its ball machine; the Viridian Center has its escalator",
+  "gains": "tables with papers, not computers",
+  "at": "1.4.0"
+}

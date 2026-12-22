@@ -98,6 +98,11 @@ def close(path):
     """The strips laid into the file, both sides of each drawn; the number of edges."""
     j, b, start = harbour_rules._read(path)
     got = strips(list(_triangles(j, b, start)))
+    return lay(path, j, b, start, got, 'lip_close')
+
+
+def lay(path, j, b, start, got, name):
+    """The strips `got` ([(material, a, b, foot under a, foot under b)]) as one more node `name` of the file read as (j, b, start); their number."""
     if not got:
         return 0
     b = bytearray(b)
@@ -123,7 +128,7 @@ def close(path):
             prim['material'] = mat
         prims.append(prim)
     j['meshes'].append(dict(primitives=prims))
-    j['nodes'].append(dict(name='lip_close', mesh=len(j['meshes']) - 1))
+    j['nodes'].append(dict(name=name, mesh=len(j['meshes']) - 1))
     j['scenes'][j.get('scene', 0)]['nodes'].append(len(j['nodes']) - 1)
     b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
     j['buffers'][0]['byteLength'] = len(b) - start

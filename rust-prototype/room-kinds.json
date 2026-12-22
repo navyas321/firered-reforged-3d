@@ -920,6 +920,11 @@
    "letsgo": [],
    "made": "rail"
   },
+  "papers": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "papers"
+  },
   "rug": {
    "class": "cover",
    "letsgo": [
@@ -3069,13 +3074,20 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "2bb",
-    "2c3",
     "2c4",
     "391"
    ],
    "kind": "computer",
    "note": "computer on a desk"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2bb",
+    "2c3"
+   ],
+   "kind": "papers",
+   "note": "rooms-next: a stack of papers on a table (2bb its top, 2c3 its foot), no computer"
   },
   {
    "tileset": "secondary/silph_co",

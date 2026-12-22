@@ -260,6 +260,16 @@ def slide_onto(length, width, at, held):
     return min(spots, key=lambda s: abs(s + width / 2 - at)) + width / 2 if spots else None
 
 
+def under_a_sheet(model, foot, bodies):
+    """rooms-sheets: what became of the thing under a flat top of outline `model` (x0, x1, z0, z1) and height `foot`: (its shift,), (None,) where it is not
+    drawn, or None where no standing thing is under at least half of the top. `bodies`: (outline, foot, shift or None)."""
+    x0, x1, z0, z1 = model
+    area = max(x1 - x0, 1e-6) * max(z1 - z0, 1e-6)
+    over = [(max(min(x1, b) - max(x0, a), 0) * max(min(z1, d) - max(z0, c), 0), shift) for (a, b, c, d), low, shift in bodies if low < foot]
+    best = max(over, key=lambda o: (o[0], o[1] is not None), default=(0, None))
+    return (best[1],) if best[0] >= 0.5 * area else None
+
+
 def stands_on_blocked(box, blocked, held):
     """O7: whether a standing thing of laid outline `box` ((x0, x1), (z0, z1), in cells) may be drawn: every cell under it is blocked
     (`blocked(x, z)`) and holds no piece (`held`: cells)."""
