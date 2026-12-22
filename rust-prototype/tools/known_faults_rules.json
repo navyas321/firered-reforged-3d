@@ -6,6 +6,8 @@
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
+    {"match": "^look\\|flower-beds-without-flowers$", "entry": "flower-beds-bare"},
+    {"match": "^look\\|sea-rocks-not-drawn$", "entry": "sea-rocks-missing"},
     {"match": "^look\\|low-nontree-pieces\\|1\\.1\\.0$", "entry": "low-pieces-over-paths"},
     {"match": "^look\\|lawn-sheets-hanging-over-path$", "not_a_fault": "fixed by the hung-lawn mend (BUG-d6780992)"},
     {"match": "^build\\|sevii-made-by-rule$", "entry": "sevii-made-by-rule"},
