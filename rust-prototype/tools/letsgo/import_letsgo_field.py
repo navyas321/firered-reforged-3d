@@ -609,10 +609,10 @@ def card_over_test(md, fm, grid, tx, tz):
     res = len(grid[0]) // w      # the grid's own samples: a map on FireRed's ground is levelled on 8 a cell, its models on 4
     grass = area_rules.cells_of(fm, 'g')
 
-    def over(x, y, z):
+    def over(x, y, z, blade=False):      # `blade`: a grass plane's card (BUG-0f3e1708), which floats over blocked ground as well
         wx, wz = x * SCALE + tx, z * SCALE + tz
         c = (int((wx + 0.5) // 1), int((wz + 0.5) // 1))
-        if not (0 <= c[0] < w and 0 <= c[1] < h) or c in grass or not area_rules.walkable(fm, *c):
+        if not (0 <= c[0] < w and 0 <= c[1] < h) or c in grass or not (blade or area_rules.walkable(fm, *c)):
             return False
         return KNEES[0] < y * SCALE - terrain.sample(res, grid, wx, wz) <= KNEES[1]
     return over
