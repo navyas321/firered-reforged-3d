@@ -138,7 +138,7 @@ def apply(out, mid, entry, log=print):
     n = 0
     for e in entry['scenes']:
         f = os.path.join(out, e['path'].split('/')[-1])
-        got = close(f)
+        got = close(f) if glb_stage.read(f)[:4] == b'glTF' else 0
         if got:
             with open(f, 'rb') as fh:
                 e['sha256'] = hashlib.sha256(fh.read()).hexdigest()

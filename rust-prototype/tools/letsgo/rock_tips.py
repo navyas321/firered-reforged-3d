@@ -120,10 +120,12 @@ def rocks_of(path, fm, levels):
 
 def apply(out, mid, fm, entry, log=print):
     """The rule on every scenery file of the map's manifest `entry`; the rewritten files' hashes are set in it. True when a file changed."""
-    files = [os.path.join(out, e['path'].split('/')[-1]) for e in entry['scenes']]
+    held = [(e, os.path.join(out, e['path'].split('/')[-1])) for e in entry['scenes']]
+    held = [(e, f) for e, f in held if glb_stage.read(f)[:4] == b'glTF']
+    files = [f for _, f in held]
     levels = _levels(files)
     taken = raised = 0
-    for e, f in zip(entry['scenes'], files):
+    for e, f in held:
         t, r = rocks_of(f, fm, levels)
         if t or r:
             with open(f, 'rb') as fh:
