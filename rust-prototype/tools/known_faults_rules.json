@@ -21,7 +21,7 @@
     {"match": "^build\\|generic-move-looks$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^crash\\|reel-take-entity-despawned$", "not_a_fault": "a fault of the film take tool, mended"},
     {"match": "^playtest\\|puzzles-handed-past$", "not_a_fault": "the play test walking its puzzles (no player sees it)"},
-    {"match": "^look\\|berry-forest-pond-fix-did-not-hold$", "not_a_fault": "mended in 1.3.2"},
+    {"match": "^look\\|berry-forest-pond-fix-did-not-hold$", "entry": "berry-forest-pond-pits"},
     {"match": "^sound\\|audio-not-firered$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^check\\|C11\\|", "not_a_fault": "mended in 1.3.2"},
     {"match": "^look\\|route14-entrance-fix-did-not-hold$", "not_a_fault": "mended in 1.3.2"},

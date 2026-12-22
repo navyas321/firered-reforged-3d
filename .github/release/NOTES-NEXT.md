@@ -92,7 +92,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Route 19's sea floor is rock, and Fuchsia City's Kangaskhan pen is level ground, not a black pit.
 - The Sevii Islands have foam where water meets lawn.
 - Berry Forest's pond and the Ember Spa's hot springs are water, not flat sheets, and Pallet Town's pond bank loses its lime strip.
-- Berry Forest's pond lies sunk in its ground, with a bank, a bed and foam at its shore.
 - Vermilion City's pier and quay, Route 12's pier and the S.S. ANNE's dock have no torn orange wedges, gaps or double paving.
 - Past a map's edge, a step in the land wears the cliff's picture, not green stripes (seen on Route 24).
 - Rocks stand in the sea where FireRed has them.
@@ -136,6 +135,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
+- Maps: Parts of Berry Forest's pond sit in deep square pits.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Maps: Vermilion City's two harbour posts are not drawn.
