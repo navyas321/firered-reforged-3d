@@ -294,3 +294,17 @@ def test_a_fountains_basin_and_its_water_take_the_block_by_themselves():
     assert wet[0] >= after[0] and wet[1] <= after[1] and wet[2] >= after[2] and wet[3] <= after[3], wet
     assert [round(v, 1) for v in was] == [2.4, 5.8, 2.5, 5.9]
     assert area_rules.fountain_fit([bench], [bench], fm) is None, 'no basin, no fit'
+
+
+def test_a_wall_a_quarter_cell_over_a_walked_cell_slides_off_it():
+    """Route 15 (9,10): the gate building stood 0.23 into the walked cell beside it, under half of it, so nothing moved. A building stands on its own block."""
+    tiles = ['.......'] * 6
+    for z in range(1, 4):
+        tiles[z] = '..XXXX.'
+    fm = dict(tiles=tiles)                                                   # block x 2..5: its west face at x 1.5
+    body = box((0, 0), 1.27, 5.2, 0.6, 3.45, y1=2.0, kind='building', name='wall01')
+    assert not area_rules.over_walked([body], fm, FLAT), 'under half a cell: the census does not name it'
+    res = area_rules.building_over_walked([body], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False)
+    assert res['off'] == set() and res['slide'] == (0.25, 0.0) and res['left'] == []
+    res = area_rules.building_over_walked([body], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False, allow=lambda s: s[0] == 0.0)
+    assert res['slide'] is None and res['left'] == [], 'a slide the door does not allow: it stands where it is, nothing reported'

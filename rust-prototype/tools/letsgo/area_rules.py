@@ -2314,7 +2314,7 @@ def _vertex_groups(tris):
 OVER_MIN = world_fit.SUB ** 2 / 2      # the census: a cell is named at 8 of its 16 samples
 
 
-def _over_cells(sample_sets, fm, free=()):
+def _over_cells(sample_sets, fm, free=(), least=None):
     """The cell census over sets of samples (one set per piece): {cell: {index of the piece: its samples there}} for each cell one walks on (not a
     door's, `free`) where the pieces together hold OVER_MIN samples between world_fit.HIGH and head height."""
     free = set(free)
@@ -2323,10 +2323,10 @@ def _over_cells(sample_sets, fm, free=()):
         for sx, sz in ss:
             by_cell.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), {}).setdefault(i, set()).add((sx, sz))
     return {c: {i: len(s) for i, s in by.items()} for c, by in by_cell.items()
-            if walkable(fm, *c) and c not in free and len(set().union(*by.values())) >= OVER_MIN}
+            if walkable(fm, *c) and c not in free and len(set().union(*by.values())) >= (least or OVER_MIN)}
 
 
-def over_walked(parts, fm, ground, free=(), lift=None):
+def over_walked(parts, fm, ground, free=(), lift=None, least=None):
     """BUG-2601b098 (OVER-WALKED-CELLS-1221), the one measure: {cell: {part key: its samples there}} for each cell one walks on (not a door's, `free`) under at
     least half of its 16 samples of the `parts` together between 0.25 (world_fit.HIGH) and head height over `ground(x, z)` (where the part is drawn;
     `lift(x, z)`: how far the importer moves a part up whose middle is there, none: not moved), as the census counts. Parts of one key are one piece."""
@@ -2334,7 +2334,7 @@ def over_walked(parts, fm, ground, free=(), lift=None):
     for p in parts:
         by_key.setdefault(p['key'], set()).update(standing_samples(p, ground, lift(*p['centre']) if lift else 0.0))
     keys = list(by_key)
-    named = _over_cells([by_key[k] for k in keys], fm, free)
+    named = _over_cells([by_key[k] for k in keys], fm, free, least)
     return {c: {keys[i]: n for i, n in by.items()} for c, by in named.items()}
 
 
@@ -2868,17 +2868,22 @@ def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):
     stands beyond. 3. SLIDE IN: the whole building moves into its block along the door's axis in steps of SLIDE_STEP up to SLIDE_IN, then across it by
     SLIDE_STEP either way; the first slide that names no cell and that `allow((dx, dz))` (the importer: the door stays on its warp cell) lets. Returns dict(off={part keys}, slide=(dx, dz) or None, left=[cells still named])."""
     named = over_walked(parts, fm, ground, free)
+    sliver = not named
+    if sliver:
+        # A building stands on its own block: a wall a quarter cell (one row of samples) over a walked cell, which the half-cell census does not name, slides off too
+        # (Route 15's gate). Nothing is dropped for it and nothing is reported when no slide clears it.
+        named = over_walked(parts, fm, ground, free, least=world_fit.SUB)
     if not named:
         return dict(off=set(), slide=None, left=[])
     hit = {k for by in named.values() for k in by}
-    off = {p['key'] for p in parts if p['key'] in hit and beyond(p)}
+    off = set() if sliver else {p['key'] for p in parts if p['key'] in hit and beyond(p)}
     first = lambda p: sorted({n for n, _ in p['tris']})[0] if p['tris'] else None
     for m in {first(p) for p in parts if p['key'] in off}:
         group = [p for p in parts if first(p) == m]
         if group and all(beyond(p) for p in group):
             off |= {p['key'] for p in group}
     rest = [p for p in parts if p['key'] not in off]
-    named = over_walked(rest, fm, ground, free)
+    named = over_walked(rest, fm, ground, free, least=world_fit.SUB if sliver else None)
     if not named:
         return dict(off=off, slide=None, left=[])
     ox, oz = out
@@ -2891,9 +2896,9 @@ def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):
         if allow is not None and not allow((dx, dz)):
             continue
         fit = dict(cx=0.0, cz=0.0, kx=1.0, kz=1.0, dx=dx, dz=dz)
-        if not over_walked([moved_part(p, fit) for p in rest], fm, ground, free):
+        if not over_walked([moved_part(p, fit) for p in rest], fm, ground, free, least=world_fit.SUB if sliver else None):
             return dict(off=off, slide=(dx, dz), left=[])
-    return dict(off=off, slide=None, left=sorted(named))
+    return dict(off=off, slide=None, left=[] if sliver else sorted(named))
 
 
 def orphan_on_walkable(t, fm):
