@@ -3649,6 +3649,26 @@ def office_desk_piece(out, w, d, colour=None):
                              ("ends", tone(colour, (0.62, 0.63, 0.68, 1.0), 0.75), ends + base), ("screen", (0.25, 0.42, 0.55, 1.0), screen)])
 
 
+def pool_piece(out, w, d, colour=None):
+    """silph-fountains (BUG-2969836b): one run of a fountain's pool (`w` x `d` cells): a low white basin with its water on top, to its very edges, so that the runs side
+    by side read as one pool."""
+    hx, hz = w / 2, d / 2
+    return _made_parts(out, [("basin", (0.90, 0.91, 0.92, 1.0), [((-hx, 0.0, -hz), (hx, 0.24, hz))]),
+                             ("water", (0.38, 0.62, 0.82, 1.0), [((-hx, 0.24, -hz), (hx, 0.27, hz))])])
+
+
+def made_runs_of(entry, plan, kind, maker, dest, stem):
+    """A made kind laid as runs of several sizes takes a file for each (`fitted`, the game lays the one of the run), in place of its one file."""
+    runs = sorted({(round(p["size"][0], 3), round(p["size"][1], 3)) for p in plan if p["kind"] == kind}, key=lambda r: (-r[0] * r[1], r))
+    os.remove(os.path.join(dest, os.path.basename(entry["path"])))
+    fitted = []
+    for r in runs:
+        file = f"{stem}_run_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+        size, _ = maker(os.path.join(dest, file), r[0], r[1])
+        fitted.append({"want": [r[0], r[1]], "path": "letsgo/rooms/" + file, "size": size})
+    entry.update(path=fitted[0]["path"], size=fitted[0]["size"], want=fitted[0]["want"], fitted=fitted)
+
+
 def fridge_piece(out, w, d, colour=None):
     """borrowed-furn-b (the Marts' drinks fridge): a cooler made over its cells (`w` x `d`, a hand's width less) where the Mart's own model has none, so none is taken from a
     house: a tall case 1.7 high, a glass door panel on its south face with a handle bar, a cap on top. Floor at y = 0. FireRed's tile colour, as the other makers."""
@@ -4002,7 +4022,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "office_desk": office_desk_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "office_desk": office_desk_piece, "pool": pool_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -4344,7 +4364,7 @@ def low_bed_piece(out, w, d, colour=None):
 
 
 WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
-MADE_KINDS = ("beam", "door", "porthole", "firstaid", "stool", "office_desk")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+MADE_KINDS = ("beam", "door", "porthole", "firstaid", "stool", "office_desk", "pool")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
 
 
 def shipped_with(pin, kind):
@@ -5237,6 +5257,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
+            if how == "pool":
+                made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4])
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
@@ -5740,7 +5762,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
 MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "office_desk": office_desk_piece})
+               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "office_desk": office_desk_piece, "pool": pool_piece})
 
 
 def made_how(rooms_data, name, kind):

@@ -287,6 +287,8 @@ def make(names, root):
     # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
     # silph-desks-blocks: no room of Let's Go's Silph has a desk to fill FireRed's tables: one maker makes them on every floor.
     kinds["office desk"] = {"class": "piece", "letsgo": [], "made": "office_desk"}
+    # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
+    kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     kinds["cabin door"] = {"class": "wall", "letsgo": [], "made": "door"}
     # indoor-wall-details: a wall thing no model holds is made flat on the wall in its tile's colour; Let's Go's own comes first where a model has one.
