@@ -224,7 +224,7 @@ pub(super) fn settle(app: &mut App, said: &mut Vec<String>) {
             if field.wants_choice() {
                 let list = field.choice().unwrap();
                 let answer = if said.last().is_some_and(|l| l.contains("nickname")) { "no" } else { "yes" };
-                let picked = DESTINATION.with(|d| d.borrow().clone()).and_then(|name| list.rows.iter().position(|r| r.left.to_lowercase().contains(&name.to_lowercase())));
+                let picked = DESTINATION.with(|d| d.borrow().clone()).and_then(|name| picked_row(&list.rows.iter().map(|r| r.left.as_str()).collect::<Vec<_>>(), &name));
                 let row = picked.or_else(|| list.rows.iter().position(|r| r.left.eq_ignore_ascii_case(answer))).unwrap_or(0);
                 // The list asked and the row taken go in `said`, once per list, so a ferry that sails to the wrong place names the rows it was offered.
                 let note = format!("[list {:?}: row {row}]", list.rows.iter().map(|r| r.left.clone()).collect::<Vec<_>>());
@@ -484,6 +484,38 @@ thread_local! {
 
 thread_local! {
     static DESTINATION: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The row of a list that names `name`: the one that reads exactly so (any case), else the first that holds it. A lift's list has both "1F" and "11F".
+fn picked_row(rows: &[&str], name: &str) -> Option<usize> {
+    let name = name.to_lowercase();
+    rows.iter().position(|r| r.to_lowercase() == name).or_else(|| rows.iter().position(|r| r.to_lowercase().contains(&name)))
+}
+
+#[test]
+fn a_lifts_list_is_answered_by_the_floors_own_row() {
+    assert_eq!(picked_row(&["11F", "10F", "1F", "Exit"], "1F"), Some(2));
+    assert_eq!(picked_row(&["B1F", "B2F", "B4F", "Exit"], "B4F"), Some(2));
+    assert_eq!(picked_row(&["Vermilion City", "One Island"], "one"), Some(1));
+    assert_eq!(picked_row(&["B1F"], "5F"), None);
+}
+
+/// A lift ridden as a player rides it: in by the floor's door at `door`, the panel at (0, 2) read, `floor` picked from its list, the ride waited out, and out by the doors.
+fn take_lift(app: &mut App, door: Cell, floor: &str, to: &str, said: &mut Vec<String>) {
+    let none = |_: &str| false;
+    walk_through(app, door, said).unwrap_or_else(|e| panic!("into the lift by {door:?}: {e}"));
+    settle_all(app, said);
+    let lift = here(app).0;
+    assert!(lift.ends_with("_elevator"), "in the lift: {lift} {said:?}");
+    destination(Some(floor));
+    go_beside(app, &lift, Cell(0, 2), &none, false, said).unwrap_or_else(|e| panic!("to the lift's panel: {e}"));
+    talk(app, Cell(0, 2), false, said);
+    settle_all(app, said);
+    destination(None);
+    walk_to(app, Cell(2, 4)).unwrap_or_else(|e| panic!("to the lift's doors: {e}"));
+    hold_key(app, Cell(0, 1), 40);
+    settle_all(app, said);
+    assert_eq!(here(app).0, to, "out of the lift on {floor}: {said:?}");
 }
 
 /// The row a list of places (the ferry's counter) is answered with from here on: the first whose text holds `name`, any case; `None` goes back to YES / the first row.
@@ -1808,6 +1840,9 @@ fn the_rocket_hideout_leads_from_the_game_corner_to_the_lift_key_and_giovanni() 
     talk(&mut app, Cell(3, 2), false, &mut said);
     assert!(holds(&app, "ITEM_LIFT_KEY"), "the LIFT KEY: {said:?}");
     unbeat(&mut app, "RocketHideout_B4F_EventScript_Giovanni");
+    // GIOVANNI's part of B4F is reached only by the lift: up to B2F, in by its door at (28, 16), the LIFT KEY's floor B4F picked.
+    go(&mut app, "rocket_hideout_b2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("back up to B2F: {e}"));
+    take_lift(&mut app, Cell(28, 16), "B4F", "rocket_hideout_b4f", &mut said);
     go_beside(&mut app, "rocket_hideout_b4f", Cell(19, 5), &opens, true, &mut said).unwrap_or_else(|e| panic!("to GIOVANNI: {e}"));
     if !battle_on(&app) {
         talk(&mut app, Cell(19, 5), true, &mut said);
@@ -2029,9 +2064,11 @@ fn the_ferry_runs_from_vermilion_to_one_island_and_back() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The Seafoam Islands through their boulders to the current on B4F, with STRENGTH and a SURF carrier: on each floor the boulders that stand there are let fall down the holes
-/// (`drop_boulders`, found by the boulder search; each fall shows the boulders of the floor below), but on B3F the two that stand at (23, 8) and (24, 8), which stop that
-/// floor's current when he enters it; B4F is entered with both of its boulders in, its current is stopped, and ARTICUNO at (9, 2) is reached from the cell below it: a battle.
+/// The Seafoam Islands through their boulders to the current on B4F, with STRENGTH and a SURF carrier, as FireRed's scripts set it up: coming onto Route 20 with a current
+/// still running puts the boulders back (Route20_OnTransition: only 1F's two and B3F's four others stand). On each floor the boulders that stand there are let fall down the
+/// holes (`drop_boulders`, found by the boulder search; each fall shows one of the floor below), but on B3F the two that came down from B2F to (23, 8) and (24, 8): that
+/// floor's current stops when he enters with both there (SeafoamIslands_B3F_OnTransition), B4F's when both of B3F's that fell are down there (B4F_OnTransition); then
+/// ARTICUNO at (9, 2) is reached from the cell below it: a battle.
 #[test]
 fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_articuno() {
     let _walked = Walked("the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_articuno");
@@ -2041,6 +2078,13 @@ fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_arti
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
+    // In from Route 20, as a player comes: its OnTransition puts the boulders back.
+    go(&mut app, "route20", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out to Route 20 first: {e}"));
+    go(&mut app, "seafoam_islands_1f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("in from Route 20: {e}"));
+    let hidden = |app: &App, floor: &str| [1, 2].map(|n| has(app, &format!("FLAG_HIDE_SEAFOAM_{floor}_BOULDER_{n}")));
+    for (floor, stands) in [("1F", true), ("B1F", false), ("B2F", false), ("B3F", false), ("B4F", false)] {
+        assert_eq!(hidden(&app, floor), [!stands; 2], "Route20_OnTransition: {floor}'s boulders");
+    }
     for (floor, keep) in [("seafoam_islands_1f", vec![]), ("seafoam_islands_b1f", vec![]), ("seafoam_islands_b2f", vec![]), ("seafoam_islands_b3f", vec![Cell(23, 8), Cell(24, 8)])] {
         if here(&app).0 != floor {
             go(&mut app, floor, ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("down to {floor}: {e}"));
@@ -2051,6 +2095,8 @@ fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_arti
         assert!(fell >= 1, "{floor}: boulders are let fall (the floor below shows theirs)");
     }
     go(&mut app, "seafoam_islands_b3f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to B3F: {e}"));
+    assert_eq!(hidden(&app, "B3F"), [false; 2], "B2F's two came down to B3F");
+    assert_eq!(hidden(&app, "B4F"), [false; 2], "B3F's two came down to B4F");
     assert!(has(&app, "FLAG_STOPPED_SEAFOAM_B3F_CURRENT"), "B3F's current is stopped: both its boulders stood when he came in");
     go_beside(&mut app, "seafoam_islands_b4f", Cell(9, 3), &none, true, &mut said).unwrap_or_else(|e| panic!("to ARTICUNO: {e}"));
     assert!(has(&app, "FLAG_STOPPED_SEAFOAM_B4F_CURRENT"), "B4F's current is stopped");
