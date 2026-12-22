@@ -7,6 +7,7 @@ west wall `pewter_6.glb`: the north-south run at x 25.8, z up to 30.5, turns eas
 the corner is a MITRE (the two runs' same-height points meet on the line of the corner), a straight gap is closed from both rings to the middle.
 The triangles are written as one more source of the map's `<map>_fills.glb` (glb_merge), in the file's own units, with the material of the profile segment they
 carry on and its picture mapping carried along. Nothing is named by map. Standard library only."""
+import glb_stage
 import copy
 import json
 import math
@@ -354,7 +355,7 @@ def write(src_path, out_path):
     js = json.dumps(w, separators=(',', ':')).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     data = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(blob), 0x004E4942) + bytes(blob)
-    open(out_path, 'wb').write(data)
+    glb_stage.put(out_path, data)
     return len(new)
 
 

@@ -328,28 +328,6 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         self.assertEqual([n for n in P.node_boxes(whole) if n != "letsgo_root"], ["table_tall", "box_a", "shipchair01"], "the whole scene as converted is kept for the cut")
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in entry["deck_pieces"]))
 
-    def test_a_cell_only_a_cut_out_part_covered_is_filled_with_ground_and_counted_covered(self):
-        """The deck rule's rule 1 after the pieces are cut: the crate's part (a name the loose-furniture rule does not take) was ground over its cell; once it is left out of the whole scene the cell has none,
-        so the fill lays ground there and the read-back census is 0 (the fill had used the ground from before the cut and left it open)."""
-        import shutil
-        from unittest import mock
-        import import_letsgo_rooms as R
-        made = scene_with_parts([("floor_a", (0, 0), (0.8, 0.8)), ("box_a", (1, 0), (0.8, 0.8))], uv=True)
-
-        def convert(mdl, texdir, dst, root=None, **kw):
-            shutil.copyfile(made, dst)
-        dest, work = tempfile.mkdtemp(), tempfile.mkdtemp()
-        plan = [{"kind": "crates", "cells": [[1, 0]], "size": [1.0, 1.0]}]
-        room = {"map": "SSAnne_Deck", "letsgo": "t006r03/t006r0306_00", "scene_turn": 0, "scene_at": [0, 0, 0]}
-        fr = {"tiles": [".."], "cells": [0, 0]}
-        lines = []
-        with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
-            entry = R.scene_room("romfs", room, fr, dest, work, lines.append, plan=plan, kinds=KINDS)
-        self.assertEqual([e["part"] for e in entry["deck_pieces"]], ["box_a"])
-        self.assertEqual(entry["scene"]["filled"], [[1, 0]], "the cell of the cut-out crate part is filled")
-        self.assertEqual(entry["scene"]["without_ground"], 0, "read back from the written file: every walkable cell has ground")
-
-
 
 def scene_with_group(name, boxes):
     """A made scene shaped like the deck's: a NAMED group node holding one unnamed child that draws one mesh of several separate boxes

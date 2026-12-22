@@ -1,0 +1,10 @@
+{
+  "id": "a-lip-that-runs-off-the-map-goes-too",
+  "areas": [
+    "vermilion",
+    "ssanne_exterior"
+  ],
+  "changes": "A grass lip on the side of the quay stayed over the sea where it runs on past the map's edge",
+  "gains": "No green strip on the water by Vermilion's far gangway",
+  "at": "1.4.0"
+}

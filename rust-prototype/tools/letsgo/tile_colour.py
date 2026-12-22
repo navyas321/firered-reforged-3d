@@ -27,6 +27,12 @@ def cave_rgb(proto, map_id):
     return {k: tuple(round(v * 255) for v in c) for k, c in _table(proto).get('cave:' + map_id, {}).items()}
 
 
+def patch_rgb(proto, map_id):
+    """{'patch': (r, g, b), 'plain': (r, g, b)} in 0..1: the colours of a made cave's floor patch and of the floor round it (make_tile_colours.add_patch); {} where the
+    map has none."""
+    return _table(proto).get('patch:' + map_id, {})
+
+
 def metatile_rgb(proto, tilesets, mid):
     """(r, g, b) in 0..1 of metatile `mid` of a map whose tilesets are `tilesets` [primary, secondary] (as world.json holds them), or None where the picture is
     all clear or the table does not hold it."""
