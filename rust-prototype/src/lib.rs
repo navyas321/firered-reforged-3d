@@ -12,7 +12,6 @@ macro_rules! eprintln {
         $crate::log_out::line(::std::format!($($t)*))
     };
 }
-pub mod far_land;
 pub mod log_out;
 
 /// T3: a file of the imported game data, from the ONE data set the build was made with (`FR3D_GAME_DATA`, see build.rs; the tree's own `data`

@@ -1079,6 +1079,12 @@ pub struct FillCell {
 /// current. The pattern, and the kind and jitter of a tree on it, go by the owner's own cells (its border pattern
 /// repeats from its corner, as in FireRed), never by the frame the maps happen to be placed in.
 pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], around: &[(String, bevy::math::Vec3)], modelled: &dyn Fn(&str) -> bool, kinds: usize) -> Vec<FillCell> {
+    border_cells_to(world, drawn, around, modelled, kinds, FILL)
+}
+
+/// `border_cells` out to `reach` past the maps drawn: past `FILL` every cell of the rectangle round them all (the far ground has no notch), with trees only
+/// within `FILL` as before.
+pub fn border_cells_to(world: &firered_native_prototype::World, drawn: &[String], around: &[(String, bevy::math::Vec3)], modelled: &dyn Fn(&str) -> bool, kinds: usize, reach: i32) -> Vec<FillCell> {
     type Rect<'a> = (usize, &'a Map, i32, i32, i32, i32);
     let rects: Vec<Rect> = around
         .iter()
@@ -1094,8 +1100,8 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
     if shown.is_empty() {
         return out;
     }
-    let lo = (shown.iter().map(|r| r.2).min().unwrap() - FILL, shown.iter().map(|r| r.3).min().unwrap() - FILL);
-    let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, shown.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
+    let lo = (shown.iter().map(|r| r.2).min().unwrap() - reach, shown.iter().map(|r| r.3).min().unwrap() - reach);
+    let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + reach, shown.iter().map(|r| r.3 + r.5).max().unwrap() + reach);
     // The drawn maps' rectangles, found once (not a map lookup per cell: #746, the fill is made ahead a slice a frame).
     let drawn_rects: Vec<(i32, i32, i32, i32)> = around
         .iter()
@@ -1117,8 +1123,8 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             }
             // How far the cell is past a map's edge, along each axis (0 inside it).
             let gap = |r: &Rect| ((r.2 - x).max(x - (r.2 + r.4 - 1)).max(0), (r.3 - z).max(z - (r.3 + r.5 - 1)).max(0));
-            // The fill reaches as far as it did: `FILL` past the nearest map drawn.
-            if shown.iter().all(|r| gap(r).0.max(gap(r).1) > FILL) {
+            let close = shown.iter().any(|r| gap(r).0.max(gap(r).1) <= FILL);
+            if !close && reach <= FILL {
                 continue;
             }
             let Some(r) = rects.iter().min_by_key(|r| {
@@ -1131,7 +1137,7 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
             let (lx, lz) = (x - ox, z - oz);
             let block = m.border[(lx.rem_euclid(2) + 2 * lz.rem_euclid(2)) as usize] & 0x3ff;
             let sea = *water.entry((i, block)).or_insert_with(|| block_is_water(world, m, block)) || runs_on_water(m, lx, lz);
-            let tree = (!sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
+            let tree = (close && !sea && !modelled(&m.id) && is_tree(m, block) && lx.rem_euclid(2) == 0 && lz.rem_euclid(2) == 0).then(|| kit_tree(lx, lz, kinds));
             out.push(FillCell { at: (x, z), owner: i, local: (lx, lz), tree, sea });
         }
     }

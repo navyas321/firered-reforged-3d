@@ -156,6 +156,7 @@ mod dense_smoke;
 mod walk_check;
 mod long_run;
 mod world_shots;
+mod far_land;
 mod world_fill;
 mod portraits;
 mod start_menu;
