@@ -304,7 +304,7 @@ def make(names, root):
     for name, how in (("window", "panel"), ("window end", "panel"), ("framed panel", "panel"), ("button panel", "panel"), ("gym crest", "panel"), ("lamp rail", "lamp_rail")):
         kinds[name]["made"] = how
     # D-1397 (R15): a standing thing on cells one walks on is drawn too, at the back edge: RED never stands inside it.
-    for name, how in (("orb lamp", "orb_lamp"), ("glass screen", "glass_screen")):
+    for name, how in (("orb lamp", "orb_lamp"), ("glass screen", "glass_screen"), ("flower vase", "flower_vase")):
         kinds[name] = {"class": "cushion", "letsgo": [], "made": how, "stand": True}
     kinds["gym crest"]["made"] = "crest"      # a gym's badge sign is round (BUG-6804e1f8)
     # the galley's sinks: a kitchen unit of the room's own; where no model holds one, the worktop made by rule.

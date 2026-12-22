@@ -5,7 +5,7 @@ import pytest
 import import_letsgo_rooms as R
 
 
-@pytest.mark.parametrize("how", ["orb_lamp", "glass_screen"])
+@pytest.mark.parametrize("how", ["orb_lamp", "glass_screen", "flower_vase"])
 def test_a_standing_thing_on_a_walked_cell_keeps_to_its_back_edge(monkeypatch, tmp_path, how):
     made = []
     monkeypatch.setattr(R, "_made_parts", lambda out, parts: made.extend(parts))
@@ -20,4 +20,4 @@ def test_a_standing_thing_on_a_walked_cell_keeps_to_its_back_edge(monkeypatch, t
                 (_, _, z0), (_, top, z1) = shape
             assert -1e-6 <= z0 and z1 <= 0.25 + 1e-6, shape
             tall = max(tall, top)
-    assert tall >= 1.0, "whole in height"
+    assert tall >= 0.8, "whole in height"

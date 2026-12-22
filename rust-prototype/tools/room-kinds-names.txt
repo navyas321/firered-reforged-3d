@@ -462,7 +462,7 @@ PokemonCenter | 360 355 356 | network machine | 0.19.0 rooms-sevii-by-rule: the 
 PokemonCenter | 36e | cable | 0.19.0 rooms-sevii-by-rule: the grey bars on the wall at the right of One Island's machine, where its cables run into the wall (as the Sea Cottage's cable) (was unclear: grey vertical bars)
 Lab | 29f | unclear | blue and red box with a green tick on the side wall: a machine or a cabinet
 Lab | 312 | machine | 0.17.3 rooms-near: named machine (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)
-Lab | 2e0 2e1 2e2 2e8 2e9 2f0 2f1 2f2 2ea | crates | 0.17.3 rooms-near: named crates (was unclear: yellow slatted panels: blinds, benches or crates (Cinnabar lab lounge and experiment room))
+Lab | 2e0 2e1 2e2 2e8 2e9 2f0 2f1 2f2 2ea | table | the yellow slatted tables of the lounge and the experiment room
 Lab | 304 | lamp | 0.17.3 rooms-near: named lamp (was unclear: white rounded shape on the wall)
 Lab | 311 | table | 0.17.3 rooms-near: named table (was unclear: orange book or box on a yellow top)
 Lab | 31f 326 | table | 0.17.3 rooms-near: named table (was unclear: brown box with a grey object on it: a fossil or a bowl on a stand)
@@ -596,3 +596,9 @@ PewterGym | 28c | window | the small windows of the back wall
 CeruleanGym | 2cb | round window | the round lamps on the back wall
 DepartmentStore | 312 316 31a 31e | sofa | the benches at the sides
 DepartmentStore | 2de | stool | the stools before the counters
+PokemonTower | 299 29a 29b 2a1 2a2 2a3 2a9 2aa 2ab | floor mark | the purified zone
+SeaCottage | 2a9 2aa 2ab 2ac | floor mark | blueprints lying on the floor
+BurgledHouse | 298 29c 29d 2a0 2a1 2a6 2a8 2a9 2ac 2ad | floor mark | the tracks and what was thrown about
+BikeShop | 28c | floor mark | spanners lying on the floor
+DepartmentStore | 290 291 292 293 295 | floor mark | the floor numbers
+PewterGym | 2e4 | flower vase | the Dojo flower
