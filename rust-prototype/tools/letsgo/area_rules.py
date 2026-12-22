@@ -3211,6 +3211,26 @@ def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
             if c == 'X' and cover[z][x] < 0.5 and touched[z][x] and fill_kind(fm, x, z) == 'fence']
 
 
+# kerb-mounds (12-22): the metatiles of the towns' line things, read from FireRed's own pictures; the kind table and FireRed's lists named none of them, or called them
+# "stone", so their cells took grassy rock mounds along the streets. (tileset, metatile) -> what FireRed draws there.
+_LINES = {
+    ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D),      # the blue rail
+    ('secondary/fuchsia_city', 'fence'): (0x33F,),                                        # white posts round a pond
+    ('secondary/fuchsia_city', 'hedge'): (0x293, 0x294, 0x295, 0x29B, 0x29C),             # the pens' hedge walls
+    ('secondary/fuchsia_city', 'kerb'): (0x338,),                                         # a low grey stone wall
+    ('primary/general', 'hedge'): (0x005, 0x13D, 0x13E, 0x13F),                           # round clipped bushes and the flat hedge rows
+}
+LINE_METATILES = {(tileset, m): kind for (tileset, kind), ids in _LINES.items() for m in ids}
+
+
+def line_kind(fm, x, z):
+    """'fence', 'hedge' or 'kerb' for a blocked cell of `_LINES`, else None."""
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    tilesets = fm.get('tilesets') or []
+    index = 0 if metatile < 640 else 1
+    return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
@@ -3223,7 +3243,7 @@ def fill_kind(fm, x, z):
     if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
-    if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()):
+    if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()) or line_kind(fm, x, z) == 'fence':
         return 'fence'      # R17: and a lane map's rail; D-716: and any metatile that draws a post or railing (the map's `fence_metatiles`, as world_fill.rs is_fence reads it)
     for p in fm.get('props', []):
         if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
@@ -3291,7 +3311,7 @@ def mound_cells(fm, lowered=()):
     stone = set(fm.get('stone_metatiles') or [])
     cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
              if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
-    return cells | kindless_beside_walk(fm)
+    return {c for c in cells | kindless_beside_walk(fm) if not line_kind(fm, *c)}      # kerb-mounds: a line is never a mound
 
 
 def turn_thing(t, quarters):
@@ -3682,6 +3702,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if ch != 'X' or cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
+            made = line_kind(fm, x, z)
+            if made in ('hedge', 'kerb'):
+                out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
+                    model='made:' + made, made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
+                continue
             if (x, z) in ways:
                 # stills10-diglett-entrances-sealed: a blocked cell that is a way in is the cell an arrow warp leads into (FireRed's way out, drawn
                 # open in its wall); no fill stands on it, whatever the models cover (Victory Road's two ways out had a rock on them).

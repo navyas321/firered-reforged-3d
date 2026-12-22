@@ -3718,6 +3718,13 @@ def hedge_piece(out, w, d, colour=None):
     return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
 
 
+def kerb_piece(out, w, d, colour=None):
+    """kerb-mounds: one cell of a low stone wall: a grey run the cell's width, 0.4 high with a paler cap."""
+    wall = [((-0.5, 0.0, -0.25), (0.5, 0.32, 0.25))]
+    cap = [((-0.5, 0.32, -0.28), (0.5, 0.40, 0.28))]
+    return _made_parts(out, [("kerb", tuple(colour) if colour else (0.62, 0.64, 0.68, 1.0), wall), ("cap", (0.78, 0.80, 0.84, 1.0), cap)])
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct

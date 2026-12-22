@@ -6372,11 +6372,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 continue
             key = (src['model'], tuple(tuple(k) for k in src['parts']), bool(f.get('mound')) and src['model'] not in mine, bool(src.get('slice')), src.get('turn', 0))
             if key not in placed_at:
-                if key not in made_things and src.get('made') == 'hedge':
-                    # R15 (D-1313): the made-by-rule hedge of a cell whose bush would be a toy (import_letsgo_rooms.hedge_piece)
+                if key not in made_things and src.get('made') in ('hedge', 'kerb'):
+                    # R15 (D-1313): the made-by-rule hedge of a cell whose bush would be a toy (import_letsgo_rooms.hedge_piece); kerb-mounds: a town's hedges and low stone walls
                     import import_letsgo_rooms as rooms_made
-                    tmp = os.path.join(models.work, 'fill_%s_made_hedge.glb' % mid)
-                    rooms_made.hedge_piece(tmp, 1.0, 1.0)
+                    tmp = os.path.join(models.work, 'fill_%s_made_%s.glb' % (mid, src['made']))
+                    getattr(rooms_made, src['made'] + '_piece')(tmp, 1.0, 1.0)
                     made_things[key] = tmp
                 if key not in made_things:
                     row = rows_by_model[src['model']]
