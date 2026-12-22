@@ -36,4 +36,5 @@ def test_a_faulty_room_is_named_and_the_others_stand():
     assert [r for r, _ in rooms.end_checks(manifest)] == ["A"]
     assert list(manifest["rooms"]) == ["A", "B", "C"]
     src = inspect.getsource(rooms.import_rooms)
-    assert src.index('"rooms.json"), "w"') < src.index("end_checks(manifest)") and "raise SystemExit(f\"rooms: a base" not in src
+    # (the check reads the rooms this run made, not the whole manifest: a kept room is as the game has it)
+    assert src.index('"rooms.json"), "w"') < src.index("in end_checks({") and "raise SystemExit(f\"rooms: a base" not in src

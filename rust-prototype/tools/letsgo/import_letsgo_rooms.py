@@ -156,6 +156,23 @@ def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
 MB_COUNTER = 0x80
 
 
+def walked_kinds_from_plan(kinds, groups, with_tops, laid):
+    """walkable-furniture (owner 12-21): furniture on a cell one walks on is named by rooms.rs (walked_kind: "walked sofa", ...) and laid in the plan; room_kinds
+    reads FireRed's cells for itself and passes a walked cell over, so those pieces had no art. Each walked kind of the plan becomes a kind here, its groups and
+    size the plan's own; the plain kind room_kinds read on the same cells (the Rocket warehouse's sofa on a cell with a behaviour) goes. Changed in place."""
+    for k in sorted({p["kind"] for p in laid if p["kind"].startswith(WALKED) and p["kind"] not in kinds}):
+        mine = [p for p in laid if p["kind"] == k]
+        groups[k] = [{tuple(c) for c in p["cells"]} for p in mine]
+        cells = set().union(*groups[k])
+        with_tops[k] = cells
+        w, d = max((p["size"] for p in mine), key=lambda z: z[0] * z[1])
+        kinds[k] = (w, d, False)
+        plain = k[len(WALKED):]
+        if plain in kinds and not any(p["kind"] == plain for p in laid) and set().union(*groups.get(plain, [set()])) <= cells:
+            del kinds[plain]
+            groups.pop(plain, None)
+
+
 def room_kinds(world_map, table, corrections):
     """{kind: (largest piece's width, depth in cells, tall)} of the fixture kinds of one map, and the cells with no row
     or not named. Pieces are counted as touching cells of one kind (the room builder's rule); a piece is tall when
@@ -4335,6 +4352,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         if name not in plans:
             raise ValueError(f"rooms: {name}: no plan in room-plans.json (rooms.rs plans_json lays every room of rooms.json)")
         stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
+        walked_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
         laid = plans[name]
@@ -4962,7 +4980,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
                 # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
                 lowered = lowest
-            if not frozen(name) and draws_a_part_twice(mdl, under, chosen) and made_how_for(kind):
+            # (a kind that IS one named piece, D-1288: the Centers' two 2F machines are the PC on its desk whatever stands before them)
+            if not frozen(name) and not info.get("piece") and draws_a_part_twice(mdl, under, chosen) and made_how_for(kind):
                 log(f"rooms: {name}: {kind}: its base is a part the room already draws (RC-13a): made by rule on FireRed's cells")
                 made_here[kind], made_by_how[kind] = want, made_how_for(kind)
                 continue
@@ -5423,7 +5442,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
-    for room, why in end_checks(manifest):
+    for room, why in end_checks({"rooms": {r["map"]: manifest["rooms"][r["map"]] for r in rows if r["map"] in manifest["rooms"]}}):      # the rooms this run made: a kept one is as the game has it
         log(f"STOP {room}: {why}")
         ROOM_STOPS.append((room, why))
     log(f"rooms: pieces squeezed past a half on an axis (width, depth; height kept): {len(scaled)} {scaled}")

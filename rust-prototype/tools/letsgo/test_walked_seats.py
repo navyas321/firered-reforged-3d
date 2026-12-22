@@ -1,6 +1,7 @@
 """A cell whose picture is a seat gets its piece whether one walks on it or not (1.3.2: the Celadon Hotel's armchairs and sofa, the S.S. Anne's deck chairs).
 usage: python -m pytest test_walked_seats.py"""
 import json
+import pytest
 import os
 import re
 import struct
@@ -38,6 +39,11 @@ def seat_tiles():
     return out
 
 
+def tops():
+    """(tileset folder, metatile) of the upper half of a thing two cells high."""
+    return {(t["tileset"], int(i, 16)) for t in load("room-kinds.json")["things"] if len(t["ids"]) == 2 and t["kind"] == "chair" for i in t["ids"][0]}
+
+
 def walked_seats():
     """(room, cell) for every cell one walks on whose picture is a seat, over every room of the plan file."""
     tiles, plans = seat_tiles(), load("room-plans.json")["rooms"]
@@ -54,7 +60,11 @@ def walked_seats():
         for i, v in enumerate(struct.unpack("<%dH" % (len(raw) // 2), raw)):
             key = (folders[(v & 1023) >= 640], v & 1023)
             if key in tiles and not (v >> 10) & 3:
-                out.append((room, (i % lay["width"], i // lay["width"])))
+                cell = (i % lay["width"], i // lay["width"])
+                # The top of a chair two cells high ("things", the Fan Clubs') belongs to the piece under it: the piece is held to the cell below.
+                if key in tops():
+                    cell = (cell[0], cell[1] + 1)
+                out.append((room, cell))
     return out
 
 
@@ -139,3 +149,25 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
     bad = sorted({(r, p["kind"]) for r, pin in released.items() for p in plans.get(r, []) if not rooms.shipped_with(pin, p["kind"])
                   and not (p["kind"].startswith("walked ") or p["kind"] in added)})
     assert not bad, bad
+
+
+def test_the_importer_makes_every_walked_kind_the_plan_lays():
+    """The plan and the importer read FireRed's cells each for itself: a walked piece in the plan the importer did not make stood nowhere (the Hotel's sofa)."""
+    base = os.environ.get("FR3D_GAME_DATA", "")
+    path = next((p for p in (os.path.join(base, "data", "world.json"), os.path.join(base, "world.json")) if os.path.isfile(p)), None)
+    if path is None:
+        pytest.skip("FR3D_GAME_DATA is not set")
+    with open(path, encoding="utf-8") as f:
+        world = {m["source"]: m for m in json.load(f)["maps"]}
+    plans, table = load("room-plans.json")["rooms"], load("room-kinds.json")
+    fixes = load("rooms.json")["corrections"]
+    bad = []
+    for room in load("rooms.json")["rooms"]:
+        name = room["map"]
+        if room.get("scene") or room.get("status") or name not in plans or name not in world:
+            continue
+        kinds, _ = rooms.room_kinds(world[name], table, fixes)
+        rooms.stairs_kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
+        rooms.walked_kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
+        bad += [(name, k) for k in sorted({p["kind"] for p in plans[name] if p["kind"].startswith(rooms.WALKED)}) if k not in kinds]
+    assert not bad, (len(bad), bad[:30])
