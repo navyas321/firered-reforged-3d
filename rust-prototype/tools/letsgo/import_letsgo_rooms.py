@@ -3120,7 +3120,7 @@ def wall_trim(model, texdir, trim_share=0.2):
     ranked = sorted(area, key=area.get, reverse=True)
     t, total = ranked[1], sum(area.values())
     share = area[t] / total
-    if share < trim_share:
+    if share < trim_share or "pillar" in t:      # (gamecorner-corner-post: a pillar's picture is no wall frame: its strips stood as posts FireRed has not)
         return None
     base = min(lo for lo, _ in band.values())
     lo, hi = band[t]
