@@ -1,0 +1,10 @@
+{
+  "id": "a-cut-flight-keeps-no-door-frame",
+  "areas": [
+    "PokemonTower_2F",
+    "PokemonTower_4F"
+  ],
+  "changes": "A tall empty door frame stood behind the stairs on two floors of the Pokemon Tower",
+  "gains": "The stairs in the Pokemon Tower stand clear",
+  "at": "1.4.0"
+}

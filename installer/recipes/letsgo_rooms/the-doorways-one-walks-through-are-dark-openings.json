@@ -1,0 +1,12 @@
+{
+ "id": "the-doorways-one-walks-through-are-dark-openings",
+ "areas": [
+  "Route22_NorthEntrance", "Route2_ViridianForest_SouthEntrance", "Route2_ViridianForest_NorthEntrance", "Route2_EastBuilding", "CeruleanCity_House1",
+  "CeruleanCity_House2", "Route5_SouthEntrance", "Route6_NorthEntrance", "CeladonCity_Condominiums_1F", "CeladonCity_Condominiums_Roof",
+  "Route12_NorthEntrance_1F", "FuchsiaCity_House2", "FuchsiaCity_SafariZone_Entrance", "CinnabarIsland_PokemonLab_Entrance",
+  "IndigoPlateau_PokemonCenter_1F", "SevenIsland_House_Room2"
+ ],
+ "changes": "The doorways one walks through in a back wall show FireRed's dark opening; they were a gap with two small mats",
+ "gains": "the doorways at the back of the gates",
+ "at": "1.4.0"
+}
