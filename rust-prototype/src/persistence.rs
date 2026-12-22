@@ -134,6 +134,13 @@ pub(super) struct Session {
     pub(super) party_lent: bool,
     /// The quest log's recording hook (quest_log_hook.rs): fed each game tick, cut by every save.
     pub(super) quest: firered_native_prototype::quest_log_hook::Hook,
+    /// VAR_QL_ENTRANCE and FLAG_SYS_QL_DEPARTED, and the map the last frame ended in (empty before the first).
+    pub(super) departure: firered_native_prototype::quest_log_uses::Departure,
+    pub(super) last_map: String,
+    /// The wild battles of the open quest-log record (RecordEvent_DefeatedWildMon's counts): closed by any other event told.
+    pub(super) wild_run: firered_native_prototype::quest_log_events::WildRun,
+    /// The quest log's recap on Continue (recap.rs): on while the saved scenes play before the field.
+    pub(super) recap: crate::recap::Recap,
     /// ChangeBoxPokemonNickname (field_specials.c 1629): the party kept aside (and the box and place) while the naming screen has the boxed
     /// Pokemon in the party's place; `team_screen::end_box_naming` puts it back and the name on the boxed one.
     pub(super) box_naming: Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>,
@@ -584,7 +591,11 @@ impl Session {
             saved: None,
             save_failed: false,
             party_lent: false,
-            quest: Default::default(),
+            quest: firered_native_prototype::quest_log_hook::Hook::by_events(),
+            departure: Default::default(),
+            last_map: String::new(),
+            wild_run: Default::default(),
+            recap: Default::default(),
             box_naming: None,
             converted: false,
         };

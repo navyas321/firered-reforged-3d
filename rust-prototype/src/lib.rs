@@ -206,6 +206,8 @@ pub mod quest_log_continue;
 pub mod quest_log_screen;
 pub mod quest_log_events;
 pub mod quest_log_stage;
+pub mod quest_log_mapsec;
+pub mod quest_log_uses;
 pub mod quest_log_play;
 pub mod rules_rows;
 pub mod ma0;
