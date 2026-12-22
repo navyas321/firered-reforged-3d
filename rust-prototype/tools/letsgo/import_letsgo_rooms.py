@@ -4173,6 +4173,19 @@ def fish_tank_piece(out, w, d, colour=None):
                              ("weed", (0.45, 0.78, 0.32, 1.0), weed)])
 
 
+def network_machine_piece(out, w, d, colour=None):
+    """Celio's Network Machine (One Island), made by rule: Let's Go's ring is a flat grey platform. FireRed draws a tall blue machine over its cells: a console
+    along the front, a big pale screen standing at the back and a bank at each side."""
+    hx, hz = max(w - 0.2, 1.0) / 2, max(d - 0.2, 1.0) / 2
+    base = [((-hx, 0.0, -hz * 0.4), (hx, 0.7, hz))]
+    keys = [((-hx * 0.2, 0.7, hz * 0.55), (hx * 0.2, 0.76, hz * 0.85))]
+    frame = [((-hx * 0.8, 0.0, -hz), (hx * 0.8, 2.6, -hz * 0.6))]
+    screen = [((-hx * 0.7, 0.9, -hz * 0.6), (hx * 0.7, 2.4, -hz * 0.55))]
+    banks = [((x0, 0.0, -hz), (x1, 1.5, hz * 0.3)) for x0, x1 in ((-hx, -hx * 0.8), (hx * 0.8, hx))]
+    return _made_parts(out, [("base", (0.24, 0.45, 0.55, 1.0), base), ("frame", (0.45, 0.65, 0.75, 1.0), frame + banks), ("screen", (0.72, 0.85, 0.92, 1.0), screen),
+                             ("keys", (0.80, 0.80, 0.78, 1.0), keys)])
+
+
 def rail_piece(out, w, d, colour=None):
     """FireRed's fences and railings: posts every half cell under a top bar and a middle bar, along the longer side of FireRed's cells."""
     along_x = w >= d
@@ -6762,6 +6775,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else
                                                "made by rule (RC-28): Let's Go's Gym has no beam part" if how == "beam" else
                                                f"made by rule (kp-room-furniture): the room's own model has no {how} part, and none is taken from another room" if how in ("machine", "statue") else
+                                               "made by rule: Let's Go's ring is not FireRed's tall machine" if how == "network" else
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
@@ -7354,7 +7368,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})

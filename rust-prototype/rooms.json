@@ -259,6 +259,7 @@
   {"map": "SevenIsland_PokemonCenter_2F", "letsgo": "t009pc01/t009pc01_00", "building": "center", "rule": "center-up"}
  ],
  "corrections": [
+    {"map": "CeladonCity_Gym", "at": [4, 16], "piece": "t006gym/t006gym01_00:statue_set#lumps0", "over_pin": true, "why": "FireRed draws the Gym's statue with its Pokemon, as in every Gym; the part taken was the bare plinth."},
   {"map": "CeladonCity_Hotel", "at": [8, 5], "kind": "register", "why": "walkable-furniture (owner 12-21): FireRed draws a till at the end of the reception counter; MB_COUNTER made it one more cell of counter"},
   {"map": "PalletTown_ProfessorOaksLab", "at": [8, 0], "piece": "t001r03/t001r0301_00:window#outline1", "over_pin": true, "why": "D-1290: the Lab's own east-wall window (one of the two things of its `window` part), not the Champion room's shutter (pinned as released): the hand row takes it over the pin"},
   {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:r025r0101_ma01", "half": "left", "door_part": "machine_door", "lamp_material": "machine01_r025r01_ball", "leave_materials": ["machine01_r025r01_ball"], "include_support": false, "why": "RC-27: both pods are one part (r025r0101_ma01: two mirror twins, 358..645 and 817..1083 across); one twin is the pod for each. Its own door (machine_door, both doors in one part) and its lamp (the machine01_r025r01_ball dome) are cut at the same x as their own parts: the door slides in the scene, the lamp takes the scene's colour"},
@@ -525,6 +526,10 @@
   {"map": "Route12_NorthEntrance_1F", "kind": "stairs up", "how": "stairs_up", "why": "borrowed-furn-b: the gate's own model draws a flight that fits no run and the search took a house's stairs (found anywhere), another kind of building's; the flight is made by rule on FireRed's cells, in FireRed's tile colour"},
   {"map": "Route15_WestEntrance_1F", "kind": "stairs up", "how": "stairs_up", "why": "borrowed-furn-b: the gate's own model draws a flight that fits no run and the search took a house's stairs (found anywhere), another kind of building's; the flight is made by rule on FireRed's cells, in FireRed's tile colour"},
   {"map": "Route16_NorthEntrance_1F", "kind": "stairs up", "how": "stairs_up", "why": "borrowed-furn-b: the gate's own model draws a flight that fits no run and the search took a house's stairs (found anywhere), another kind of building's; the flight is made by rule on FireRed's cells, in FireRed's tile colour"},
-  {"map": "Route18_EastEntrance_1F", "kind": "stairs up", "how": "stairs_up", "why": "borrowed-furn-b: the gate's own model draws a flight that fits no run and the search took a house's stairs (found anywhere), another kind of building's; the flight is made by rule on FireRed's cells, in FireRed's tile colour"}
+  {"map": "Route18_EastEntrance_1F", "kind": "stairs up", "how": "stairs_up", "why": "borrowed-furn-b: the gate's own model draws a flight that fits no run and the search took a house's stairs (found anywhere), another kind of building's; the flight is made by rule on FireRed's cells, in FireRed's tile colour"},
+    {"map": "OneIsland_PokemonCenter_1F", "kind": "network machine", "how": "network", "why": "FireRed draws a tall blue machine with a big screen; the part taken was a flat grey ring 0.8 high."},
+    {"map": "SilphCo_8F", "kind": "machine", "how": "machine", "why": "FireRed draws wall computers, one to a cell; the part taken was one teal machine over three cells."},
+    {"map": "CeladonCity_DepartmentStore_5F", "kind": "counter", "how": "counter", "why": "FireRed's counter is white; the part taken was dark brown."},
+    {"map": "CeladonCity_GameCorner", "kind": "shelf", "how": "shelf", "why": "FireRed draws white shelves with coloured goods; the part taken was a dark metal rack."}
  ]
 }
