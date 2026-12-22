@@ -317,6 +317,8 @@ def make(names, root):
         kinds[name] = {"class": "piece", "letsgo": [], "made": how}
     # a fence or a railing that stands across cells (the quay's, the roof's, the pen's): low, made by rule, never a full wall.
     kinds["rail"] = {"class": "piece", "letsgo": [], "made": "rail"}
+    # rooms-next: the table with a stack of papers of Silph's and the Hideout's floors (it was read as a computer).
+    kinds["papers"] = {"class": "piece", "letsgo": [], "made": "papers"}
     # the galley's sinks: a kitchen unit of the room's own; where no model holds one, the worktop made by rule.
     if "sink" in kinds:
         kinds["sink"]["made"] = "counter"

@@ -164,7 +164,8 @@ SilphCo | 2a0 2a1 2a8 2a9 | spin arrow | floor arrow that slides the player (wal
 SilphCo | 2a2 2a3 2a4 2aa 2ab 2ac 340 341 342 348 349 2e2 | elevator door | 3x2 orange double door
 SilphCo | 2ad 2af 2b5 2b6 2b7 2bd 2be | machine | 3x3 grey machine with a white tank
 SilphCo | 2b8 2b9 2ba 397 398 | office desk | silph-desks-blocks (BUG-0d2e0eb3): the striped white tops of the work tables, the clipboards on them; named blinds and a wall notice before
-SilphCo | 2bb 2c3 2c4 391 | computer | computer on a desk
+SilphCo | 2c4 391 | computer | computer on a desk
+SilphCo | 2bb 2c3 | papers | rooms-next: a stack of papers on a table (2bb its top, 2c3 its foot), no computer
 SilphCo | 2c5 2cb 2cc 2cd 2d3 2d4 2d5 2dc 2dd 350 351 3b3 358 359 360 361 | stairs up | 3x3
 SilphCo | 354 352 353 3b2 35a 35b | stairs down | 3x3
 SilphCo | 2fe 3e1 | exit mat | red mat
