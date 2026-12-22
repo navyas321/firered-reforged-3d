@@ -22,6 +22,30 @@ fn at(world: &World, map: &str, cell: Cell) -> Game {
     g
 }
 
+/// How he stands on a cell: on foot (0), surfing (1), riding (2). A cell reached on foot is not the same state as the cell reached on the water (a master on Route 18 is fought from
+/// the water in front of him, which a walker on the shore never reaches), so the walks key what they have seen by the cell AND this.
+fn stance(_g: &Game) -> u8 {
+    0
+}
+
+/// The state a walk has seen: the map, the cell and how he stands there.
+fn state_key(g: &Game) -> (String, i32, i32, u8) {
+    (g.map.clone(), g.position.0, g.position.1, stance(g))
+}
+
+#[test]
+fn a_cell_on_foot_surfing_and_riding_is_three_states_and_the_same_stance_is_one() {
+    let world = world();
+    let on_foot = at(&world, "route18", Cell(40, 9));
+    let mut surfing = on_foot.clone();
+    surfing.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+    let mut riding = on_foot.clone();
+    riding.mount = Some(crate::riding::Mount::bicycle());
+    let keys = [state_key(&on_foot), state_key(&surfing), state_key(&riding)];
+    assert!(keys[0] != keys[1] && keys[0] != keys[2] && keys[1] != keys[2], "one cell, three ways to stand on it: {keys:?}");
+    assert_eq!(state_key(&surfing), state_key(&surfing.clone()));
+}
+
 /// One key press, settled: the step the game takes, and until his motion is over.
 fn press(world: &World, game: &Game, d: Cell) -> Game {
     let mut g = game.clone();
@@ -100,10 +124,9 @@ fn walk(world: &World, from: Game, goal: &dyn Fn(&Game) -> bool) -> Option<(Game
 }
 
 /// Every (map, cell) the game's step reaches from `from` on foot, warps included, up to `cap` states (a flood that does not end is cut there).
-fn explore(world: &World, from: Game, cap: usize) -> std::collections::HashSet<(String, i32, i32)> {
-    let key = |g: &Game| (g.map.clone(), g.position.0, g.position.1);
+fn explore(world: &World, from: Game, cap: usize) -> std::collections::HashSet<(String, i32, i32, u8)> {
     let mut seen = std::collections::HashSet::new();
-    seen.insert(key(&from));
+    seen.insert(state_key(&from));
     let mut queue = VecDeque::from([from]);
     while let Some(g) = queue.pop_front() {
         if seen.len() >= cap {
@@ -111,7 +134,7 @@ fn explore(world: &World, from: Game, cap: usize) -> std::collections::HashSet<(
         }
         for d in [NORTH, SOUTH, EAST, WEST] {
             let next = press_or_surf(world, &g, d);
-            if seen.insert(key(&next)) {
+            if seen.insert(state_key(&next)) {
                 queue.push_back(next);
             }
         }
@@ -395,17 +418,20 @@ fn every_master_trainer_can_be_walked_up_to() {
     let mut stuck = vec![];
     for (map, people) in by_map {
         let spawn = world.map(&map).spawn;
-        let mut dist: HashMap<(i32, i32), ()> = HashMap::new();
+        let mut dist: HashMap<(i32, i32), ()> = HashMap::new();   // the cells reached, in any stance
+        let mut states: std::collections::HashSet<(String, i32, i32, u8)> = Default::default();   // what has been seen: cell AND how he stands there
         let mut queue = VecDeque::new();
         dist.insert((spawn.0, spawn.1), ());
-        queue.push_back(at(&world, &map, spawn));
+        let start = at(&world, &map, spawn);
+        states.insert(state_key(&start));
+        queue.push_back(start);
         let blocked: Vec<(i32, i32)> = people.iter().map(|(_, a, _)| (a[0], a[1])).collect();
-        let mut flooded: Option<std::collections::HashSet<(String, i32, i32)>> = None;
+        let mut flooded: Option<std::collections::HashSet<(String, i32, i32, u8)>> = None;
         while let Some(g) = queue.pop_front() {
             for d in [NORTH, SOUTH, EAST, WEST] {
                 let next = press_or_surf(&world, &g, d);
                 let k = (next.position.0, next.position.1);
-                if next.map != map || blocked.contains(&k) || dist.contains_key(&k) {
+                if next.map != map || blocked.contains(&k) || !states.insert(state_key(&next)) {
                     continue;
                 }
                 dist.insert(k, ());
@@ -423,7 +449,7 @@ fn every_master_trainer_can_be_walked_up_to() {
             if !dist.contains_key(&front) {
                 // Not on this map's own ground: the way may go through other maps (a house, a cave, a gate) and come back: the flood over every map's step from the start.
                 let flood = flooded.get_or_insert_with(|| explore(&world, at(&world, &map, spawn), 400_000));
-                if flood.contains(&(map.clone(), front.0, front.1)) {
+                if [0u8, 1, 2].iter().any(|st| flood.contains(&(map.clone(), front.0, front.1, *st))) {
                     continue;
                 }
                 if GATED.iter().any(|(m, _)| *m == map) {
