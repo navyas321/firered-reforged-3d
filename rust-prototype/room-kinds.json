@@ -707,9 +707,8 @@
   },
   "fountain": {
    "class": "piece",
-   "letsgo": [
-    "fountain"
-   ]
+   "letsgo": [],
+   "made": "pool"
   },
   "bicycle": {
    "class": "piece",
@@ -819,6 +818,11 @@
   },
   "unclear": {
    "class": "unclear"
+  },
+  "office desk": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "office_desk"
   },
   "cabin door": {
    "class": "wall",
@@ -2900,6 +2904,22 @@
     "2ec",
     "2f4",
     "2fc",
+    "330",
+    "338",
+    "33e",
+    "33f",
+    "346",
+    "347",
+    "364",
+    "3a2",
+    "3a4"
+   ],
+   "kind": "wall",
+   "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
     "313",
     "314",
     "315",
@@ -2909,21 +2929,12 @@
     "323",
     "324",
     "325",
-    "330",
-    "338",
-    "33e",
-    "33f",
-    "346",
-    "347",
     "36d",
     "36e",
-    "36f",
-    "364",
-    "3a2",
-    "3a4"
+    "36f"
    ],
-   "kind": "wall",
-   "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
+   "kind": "office desk",
+   "note": "silph-desks-blocks (BUG-0d2e0eb3): the grey work tables of Silph Co. and the Rocket floors, named wall before and drawn as white blocks"
   },
   {
    "tileset": "secondary/silph_co",
