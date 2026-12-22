@@ -6527,6 +6527,23 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid}: {len(moved)} sample(s) of the game ground the grid held at a removed piece\'s height take the ground beside them (BUG-65bc14c9)')
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
             + (f': cells {sorted({(i // res, j // res) for j, i in bare})[:12]}' if bare else ''))
+    # BUG-7641b5a8: a route's walkable cells before a cave's gate that the model lays no ground on get the walk's ground, as a harbour's do (R2)
+    mouths = set() if cave or mid in HARBOUR_MAPS or holes is None else harbour_rules.cave_mouths(report['buildings'])
+    if mouths:
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
+        mouth_covered = {}
+        quads, _, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, covered=mouth_covered)
+        quads = [q for q in quads if q[0] in mouths]
+        walk_dst = os.path.join(out, '%s_walk.glb' % mid)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, covered=mouth_covered)
+        if info:
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the cells before a cave's gate with no ground (R2)",
+                                    sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
+            for (cx, cz), _ in quads:
+                for dj in range(res):
+                    for di in range(res):
+                        holes[cz * res + dj][cx * res + di] = False
+        log(f'{mid}: ground laid before the cave gate on {sorted(c for c, _ in quads)}')
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     if rock_cells:
         heights['made_rock'] = rock_cells

@@ -542,6 +542,12 @@ def cave_floor(layers):
     return min(seen, key=lambda name: (-seen[name], name)) if seen else None
 
 
+def cave_mouths(buildings):
+    """BUG-7641b5a8 (route10-mouth-torn): the cells before a cave's gate (its door's row and the row south of it, a cell each side), where the model's ground
+    stops short of the gate: they were left to the game's own ground, which showed there in torn brown wedges."""
+    return {(int(b['tile'][0]) + dx, int(b['tile'][1]) + dz) for b in buildings if b.get('kind') == 'cave' for dx in (-1, 0, 1) for dz in (0, 1)}
+
+
 def wall_tongues(fm, quads, layers, res):
     """BUG-deb40427 (gaps at a cave wall's foot): {cell: directions} where a laid floor cell goes on half a cell under the blocked cell beside it. The model's floor
     stops short there and its wall's face stands back inside the blocked cell, so the strip between the laid floor's edge and the wall's foot showed nothing.

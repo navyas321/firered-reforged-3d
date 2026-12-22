@@ -63,3 +63,8 @@ def test_a_caves_laid_floor_goes_on_half_a_cell_under_the_wall_beside_it():
     strip = hr.tongue_quads(1, 1, [(0, -1)], [(0.5, 0.0, 0.5), (1.5, 0.2, 0.5), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5)])[0]
     assert sorted({z for _, _, z in strip}) == [0.0, 0.5] and max(y for _, y, _ in strip) < 0.2
 
+
+def test_the_cells_before_a_cave_gate_are_the_two_rows_in_front_of_its_door():
+    got = hr.cave_mouths([{'tile': [8.0, 19.0], 'kind': 'cave'}, {'tile': [13.0, 20.0], 'kind': 'pc'}])
+    assert got == {(x, z) for x in (7, 8, 9) for z in (19, 20)}
+
