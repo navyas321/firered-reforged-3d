@@ -10,6 +10,7 @@
 Only names are read (MO-36 to MO-40). Written into move-looks.json by tools/gen_move_looks.py, never by hand.
 """
 import json
+import pathlib
 
 # The user's striking part (MO-7). A word of the move's name decides; the flags (bite, punch, slicing) already ruled in gen_move_looks.
 STRIKE_WORDS = (
@@ -65,6 +66,11 @@ def answer_of(mid, fact, recipe, typ):
     if recipe == 'bind':
         return 'stiff'
     return BY_TYPE.get(typ, 'pushed')
+
+
+def borrowed(root=pathlib.Path(__file__).resolve().parents[1]):
+    """tools/move_borrow.json's rows, the table move_sounds.py pairs by."""
+    return json.loads((root / 'tools/move_borrow.json').read_text(encoding='utf-8'))['moves']
 
 
 def pairs(root):
