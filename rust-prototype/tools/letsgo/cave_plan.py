@@ -393,6 +393,8 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
         pictures[k], rates[k] = picture
         if k == 'floor_patch':
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
+        if k == 'floor_ice' or k.startswith('floor_thin'):
+            pictures[k] = ice_picture(os.path.join(out, '%s_floor_ice.png' % mid), fm, pictures[k])
         if k.endswith('_shaft'):
             pictures[k] = os.path.join(out, 'shaft_dark.png')
             Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])
@@ -401,6 +403,21 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     on = filled(grid)
     stand_in.write_faces(path, made_faces_, pictures, rates, foot=stand_in.foot_of(lambda x, z: terrain.sample(RES, on, x, z)))
     return grid, water, path
+
+
+def ice_picture(path, fm, floor):
+    """ice-floor: the floor's picture `floor` as ice: FireRed's ice colour, a little of the floor's grain left in it (Let's Go has no ice)."""
+    import import_letsgo_rooms as rooms
+    import tile_colour
+    w = len(fm['tiles'][0])
+    ice = [fm['cells'][i] & 0x3ff for i, mb in enumerate(fm['behaviors']) if mb == MB_ICE and fm['tiles'][i // w][i % w] != 'X']
+    rgb = tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], statistics.mode(ice)) if ice else None
+    rgb = [min(1.0, v * 0.25 + d * 0.75) for v, d in zip(rgb or (0.74, 0.87, 0.97), (0.74, 0.87, 0.97))]
+    grain = Image.open(floor).convert('L')
+    pixels = grain.tobytes()
+    mean = max(1.0, sum(pixels) / len(pixels))
+    Image.merge('RGB', [grain.point(lambda v, c=c: min(255, round(255 * c * (0.88 + 0.12 * v / mean)))) for c in rgb]).save(path)
+    return path
 
 
 def patch_picture(path, fm, floor):
