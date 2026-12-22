@@ -193,7 +193,7 @@ def _local(m, d):
 def _top(ground, cell):
     """The height a part over `cell` must stand above to stay: head height over the highest ground in or beside it (the census measures a piece against the ground
     under the piece's own middle, which on a slope is not the cell's)."""
-    return max(ground(cell[0] + dx / 4, cell[1] + dz / 4) for dx in range(-4, 5) for dz in range(-4, 5)) + world_fit.HEAD + EDGE
+    return max(ground(cell[0] + dx / 4, cell[1] + dz / 4) for dx in range(-4, 5) for dz in range(-4, 5)) + world_fit.WALK_TOP + EDGE
 
 
 def _under(tri, cells):

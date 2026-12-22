@@ -668,7 +668,7 @@ def standing_samples(p, ground, dy=0.0):
         T = np.array([tri for _, tri in p['tris']], dtype=float).reshape(-1, 3, 3)
         g = many((T[:, 0, 0] + T[:, 1, 0] + T[:, 2, 0]) / 3, (T[:, 0, 2] + T[:, 1, 2] + T[:, 2, 2]) / 3) - dy
         ys = T[:, :, 1] - g[:, None]
-        band = np.nonzero(~((ys.max(axis=1) <= world_fit.HIGH) | (ys.min(axis=1) >= world_fit.HEAD)))[0]
+        band = np.nonzero(~((ys.max(axis=1) <= world_fit.HIGH) | (ys.min(axis=1) >= world_fit.WALK_TOP)))[0]
         if not len(band):
             return set()
         sx, sz = world_fit.low_samples_many(T[band], g[band])
@@ -862,7 +862,7 @@ def _walls_box(cl, box):
     ys = [v[1] for p in cl for _, tri in (p.get('tris') or ()) for v in tri]
     if not ys:
         return box
-    limit = min(ys) + world_fit.HEAD
+    limit = min(ys) + world_fit.WALK_TOP
     pts = [v for p in cl for _, tri in (p.get('tris') or ()) if min(v[1] for v in tri) <= limit for v in tri]
     if not pts:
         return box
@@ -882,7 +882,7 @@ def standing_cells(cl, box):
     # every triangle's points in arrays at once (world_fit.low_samples_many: the same points as low_samples one by one; the triangles low_samples passes over are dropped here)
     import numpy as np
     arr = np.array([[tuple(float(x) for x in v) for v in tri] for tri in tris], dtype=float)
-    keep = (arr[:, :, 1].max(axis=1) - low > world_fit.HIGH) & (arr[:, :, 1].min(axis=1) - low < world_fit.HEAD)
+    keep = (arr[:, :, 1].max(axis=1) - low > world_fit.HIGH) & (arr[:, :, 1].min(axis=1) - low < world_fit.WALK_TOP)
     if not keep.any():
         return []
     sx, sz = world_fit.low_samples_many(arr[keep], np.full(int(keep.sum()), float(low)))
@@ -1456,7 +1456,6 @@ def in_the_sky(kind, top, ground_max, reach=SKY_REACH):
 
 
 SILL_BAND = 0.35      # R-15: the lowest vertices of a building (within this of its lowest point, model units) are its foundation
-EAVE_BAND = 0.3       # BUG-85342e11: an eave this close under head height over a cell one walks on is raised clear of it (sill_dy)
 SILL_LIFT_MAX = 0.6   # R-15: a building is lifted at most this (after scaling) above the ground at its door, so it never floats away from a steep hill
 
 
@@ -1470,7 +1469,6 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
     their doorstep (Saffron's east gate stand-in, the cave mouths of Mt. Moon, Rock Tunnel, Diglett's Cave and Victory Road)."""
     at_door = ground(dst_face[0], dst_face[1]) - k * low
     top = at_door
-    every = at_door      # R-15's lift (every foundation vertex), the most the eaves below may raise it back to
     many = getattr(ground, 'many', None)
     for p in parts:
         a = _tri_arrays(p['tris']) if many is not None else None
@@ -1486,7 +1484,6 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
             xs = dst_face[0] + k * (V[:, 0] - src_face[0])
             zs = dst_face[1] + k * (V[:, 2] - src_face[1])
             gs = many(xs, zs) - k * low
-            every = max(every, float(gs.max()))
             if walk is None:
                 top = max(top, float(gs.max()))
             else:
@@ -1503,45 +1500,9 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
             for v in tri:
                 if v[1] - low <= SILL_BAND:
                     x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
-                    every = max(every, ground(x, z) - k * low)
                     if walk is None or walk(x, z):
                         top = max(top, ground(x, z) - k * low)
     top = min(top, at_door + SILL_LIFT_MAX)
-    if walk is not None and top < min(every, at_door + SILL_LIFT_MAX):
-        # BUG-85342e11 (Fuchsia's shop): R-15a's lower lift must not take an eave that overhangs a cell one walks on under head height: a vertex
-        # over such a cell that R-15a's lift leaves within EAVE_BAND under head height raises the lift, only as far as clears it by a hair, and
-        # never past R-15's lift (the ground behind it still does not float the building).
-        need = top
-        arrays = [_tri_arrays(p['tris']) for p in parts] if many is not None else [None]
-        if all(a is not None for a in arrays):
-            # setup-speed: the same vertices judged in arrays; `walk` is asked only of those whose height over the ground is in the eave's band
-            import numpy as np
-            for a in arrays:
-                if not len(a[2]):
-                    continue
-                V = a[2][~a[3]].reshape(-1, 3)
-                if not len(V):
-                    continue
-                xs = dst_face[0] + k * (V[:, 0] - src_face[0])
-                zs = dst_face[1] + k * (V[:, 2] - src_face[1])
-                gs = many(xs, zs)
-                h = k * V[:, 1] + top - gs
-                for i in np.nonzero((world_fit.HEAD - EAVE_BAND < h) & (h < world_fit.HEAD))[0].tolist():
-                    if walk(float(xs[i]), float(zs[i])):
-                        need = max(need, world_fit.HEAD + 0.02 - (k * float(V[i, 1]) - float(gs[i])))
-            return min(need, every, at_door + SILL_LIFT_MAX)
-        for p in parts:
-            for n, tri in p['tris']:
-                if scenery_kinds.kind(n) == 'walk':
-                    continue
-                for v in tri:
-                    x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
-                    if not walk(x, z):
-                        continue
-                    h = k * v[1] + top - ground(x, z)
-                    if world_fit.HEAD - EAVE_BAND < h < world_fit.HEAD:
-                        need = max(need, world_fit.HEAD + 0.02 - (k * v[1] - ground(x, z)))
-        top = min(need, every, at_door + SILL_LIFT_MAX)
     return top
 
 
@@ -2618,7 +2579,7 @@ def _thing_box(t):
 
 
 BODY_HALF = 0.25       # props-left (1.3.1): RED's body takes the middle half of a cell (0.25 to 0.75 each way) ...
-BODY_LOW, BODY_HIGH = 0.25, 1.6      # ... from 0.25 to 1.6 above the ground (this list only: HEAD stays 1.5 everywhere else)
+BODY_LOW, BODY_HIGH = 0.25, 1.6      # ... from 0.25 to 1.6 above the ground (this list only)
 
 
 def _body_box_cells_py(tris, ground, dy=0.0, fm=None, free=()):
@@ -3792,7 +3753,7 @@ def reaches(fm, t, x, z, k, ground=None, taken=None, ways=(), ky=1.0, min_hit=No
         if not walkable(fm, cx, cz):
             continue
         g = ground(cx, cz)
-        top = float('inf') if (cx, cz) in ways else world_fit.HEAD
+        top = float('inf') if (cx, cz) in ways else world_fit.WALK_TOP
         hit = {(sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts if _hits(y, foot, g, top)}
         if len(hit | (taken or {}).get((cx, cz), set())) >= half:
             out.append((cx, cz))
@@ -3807,7 +3768,7 @@ def add_taken(fm, t, x, z, k, ground, taken, ways=(), ky=1.0):
         cx, cz = x + dx, z + dz
         if walkable(fm, cx, cz):
             g = ground(cx, cz)
-            top = float('inf') if (cx, cz) in ways else world_fit.HEAD
+            top = float('inf') if (cx, cz) in ways else world_fit.WALK_TOP
             taken.setdefault((cx, cz), set()).update((sx + x * world_fit.SUB, sz + z * world_fit.SUB) for sx, sz, y in pts
                                                      if _hits(y, foot, g, top))
 

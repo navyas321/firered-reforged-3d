@@ -1921,7 +1921,7 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     def add(tri, who):
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         g = ground(cx, cz)
-        for table, head in ((low, world_fit.HEAD), (far, 1e9)):
+        for table, head in ((low, world_fit.WALK_TOP), (far, 1e9)):
             for sx, sz in world_fit.low_samples(tri, g, head):
                 c = (sx // SUB, sz // SUB)
                 if area_rules.walkable(fm, *c) and c not in doors and (table is low or c in ways):
@@ -1940,7 +1940,7 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
         ys = T[:, :, 1] - g[:, None]
         top, bottom = ys.max(axis=1), ys.min(axis=1)
         keep = {}
-        for table, head in ((low, world_fit.HEAD), (far, 1e9)):
+        for table, head in ((low, world_fit.WALK_TOP), (far, 1e9)):
             pick = np.nonzero(~((top <= world_fit.HIGH) | (bottom >= head)))[0]
             for i, (sx, sz) in zip(pick.tolist(), world_fit.low_samples_split(T[pick], g[pick], head)):
                 for s in set(zip(sx.tolist(), sz.tolist())):
