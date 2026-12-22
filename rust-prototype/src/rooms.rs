@@ -135,6 +135,8 @@ pub struct Room {
     pub scene: bool,
     /// room-low-blocks (c): a room with no ceiling and no back wall (a roof): every wall cell is a parapet, never a full-height wall.
     pub roof: bool,
+    /// trainer-tower-roof-block (BUG-2f7c85f3): what the walls' picture is multiplied by (linear), where FireRed draws them another colour than Let's Go's.
+    pub wall_tint: Option<[f32; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -160,7 +162,7 @@ fn parse_rooms(text: &str) -> Rooms {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
+        .map(|r| Room { map: s(&r["map"]), letsgo: s(&r["letsgo"]), building: s(&r["building"]), status: s(&r["status"]), released: r["released"].as_bool().unwrap_or(false), turned: r["turned"].as_bool().unwrap_or(false), scene: r["scene"].as_bool().unwrap_or(false), roof: r["roof"].as_bool().unwrap_or(false), wall_tint: r["wall_tint"].as_array().map(|c| [0, 1, 2].map(|i| c.get(i).and_then(|v| v.as_f64()).unwrap_or(1.) as f32)), bare: r["bare"].as_array().into_iter().flatten().map(|c| Cell(c[0].as_i64().unwrap_or(-1) as i32, c[1].as_i64().unwrap_or(-1) as i32)).collect() })
         .collect();
     let corrections = v["corrections"]
         .as_array()
@@ -2886,6 +2888,8 @@ mod tests {
 
     #[test]
     fn a_roof_stands_on_its_tower() {
+        let tinted: Vec<&str> = rooms().rooms.iter().filter(|r| r.wall_tint.is_some()).map(|r| r.map.as_str()).collect();
+        assert_eq!(tinted, ["TrainerTower_Roof"], "FireRed's roof walls are olive");
         let w = world();
         let m = w.maps.iter().find(|m| m.source == "TrainerTower_Roof").expect("the roof");
         let p = plan(m);

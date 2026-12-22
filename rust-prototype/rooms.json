@@ -239,7 +239,7 @@
   {"map": "TrainerTower_7F", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "tileset:secondary/trainer_tower"},
   {"map": "TrainerTower_8F", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "tileset:secondary/trainer_tower"},
   {"map": "TrainerTower_Elevator", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "lift"},
-  {"map": "TrainerTower_Roof", "letsgo": "t007r05/t007r0506_00", "building": "other", "turned": true, "rule": "named", "roof": true},
+  {"map": "TrainerTower_Roof", "letsgo": "t007r05/t007r0506_00", "building": "other", "turned": true, "rule": "named", "roof": true, "wall_tint": [0.58, 0.8, 1.0]},
   {"map": "NavelRock_Harbor", "letsgo": "t011g01/t011g0101_00", "building": "gate", "turned": true, "rule": "tileset:secondary/island_harbor"},
   {"map": "BirthIsland_Harbor", "letsgo": "t011g01/t011g0101_00", "building": "gate", "turned": true, "rule": "tileset:secondary/island_harbor"},
   {"map": "CeruleanCity_PokemonCenter_2F", "letsgo": "t004pc01/t004pc01_00", "building": "center", "rule": "center-up"},
