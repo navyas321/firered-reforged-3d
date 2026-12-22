@@ -291,7 +291,7 @@ def apply(out, entry, fm, maps, log=print, mid=''):
             heights.pop('sea', None)
         with open(hpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(heights, fh)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
     if not got:
         return 0
     total = 0

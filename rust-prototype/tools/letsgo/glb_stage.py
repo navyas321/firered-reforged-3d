@@ -6,6 +6,7 @@ once the file has been written, and a write is held; leaving the block writes ea
 The bytes are the ones the separate writes would have left. A block that ends in an error writes nothing."""
 import contextlib
 import os
+import time
 
 _held = None
 
@@ -26,12 +27,24 @@ def read(path):
         return f.read()
 
 
+def again(act, *args, tries=8):
+    """`act(*args)`, tried again with a short wait while Windows says PermissionError: a virus scanner or an indexer holds a file just written or about to be replaced
+    for a moment (a map run stopped on it, WinError 32). A file that stays held raises after some 3 s."""
+    for n in range(tries):
+        try:
+            return act(*args)
+        except PermissionError:
+            if n + 1 == tries:
+                raise
+            time.sleep(0.1 * (n + 1))
+
+
 def put(path, data):
     """Write a file as a NEW file put in the old one's place (a `.part` file, then os.replace): a hard link to the old file (stopped.Guard's copy of it
     to put back) keeps the old bytes. Never `open(path, 'wb')` on a scene file a guarded step may write."""
     with open(path + '.part', 'wb') as f:
         f.write(data)
-    os.replace(path + '.part', path)
+    again(os.replace, path + '.part', path)
 
 
 def write(path, data):

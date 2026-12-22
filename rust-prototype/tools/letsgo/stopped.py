@@ -5,6 +5,7 @@ raises, the files the map had before the step are put back (a step writes a map'
 its result, and the run goes on with the other maps. The parent notes each stopped map with `note` and says them all at the end (`report`); the run's exit is
 `EXIT_STOPPED` (3) when any stopped. A failure that is no map's own stops the run as before: no memory (MemoryError, par.WorkerDied), no disk (ENOSPC), the run being stopped.
 Standard library only."""
+import glb_stage
 import contextlib
 import errno
 import os
@@ -132,7 +133,7 @@ def hold(path, keep, link):
             return True, stamp(path)
         except OSError:
             pass
-    shutil.copy2(path, keep)
+    glb_stage.again(shutil.copy2, path, keep)
     return False, None
 
 
@@ -142,7 +143,7 @@ def give_back(keep, path, held):
         if stamp(path) != was:
             raise RuntimeError('a step wrote %s in place; the file it had cannot be put back' % os.path.basename(path))      # no map's own failure: the run stops
         return      # not written at all
-    os.replace(keep, path) if linked else shutil.copy2(keep, path)
+    glb_stage.again(os.replace, keep, path) if linked else glb_stage.again(shutil.copy2, keep, path)
 
 
 def note(result):

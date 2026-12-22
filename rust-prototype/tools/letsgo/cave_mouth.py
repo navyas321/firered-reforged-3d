@@ -7,6 +7,7 @@ walk reaches the cell, a door's cells and the importer's own floor apart), the f
 of MOUTH_DEPTHS at which no cell one walks on has anything of the mouth over it. The door's face does not move, the mouth keeps its width and height: the hero
 comes out of it as before, the room's floor is free. A mouth that covers no such cell (every other cave's) is not touched. Same result twice: after the squash
 nothing of the mouth is over a walked cell, so the second run finds nothing to do."""
+import glb_stage
 import hashlib
 import json
 import math
@@ -166,7 +167,7 @@ def write_squashed(path, axis, pivot, k):
     tmp = path + '.part'
     with open(tmp, 'wb') as f:
         f.write(data)
-    os.replace(tmp, path)
+    glb_stage.again(os.replace, tmp, path)
 
 
 def _tile_of(entry, path, fm):
@@ -207,7 +208,7 @@ def _narrow_recessed(out, mid, fm, manifest, mpath, log):
         return False
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     return True
 
 
@@ -247,5 +248,5 @@ def apply(out, mid, fm, log=print, maps=None):
         return False
     with open(mpath + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)
-    os.replace(mpath + '.part', mpath)
+    glb_stage.again(os.replace, mpath + '.part', mpath)
     return True

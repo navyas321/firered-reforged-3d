@@ -1,6 +1,7 @@
 """F4 of the far land design (BUG-7ea60fd9, reports/design-piers-farland-1222.md): a late pass, after every pass that changes a map's files. Each outdoor map's
 height file gains `land_reach` ({side: [[tiles past the edge, height there]] for each row (west, east) or column (north, south)}, only the sides with land past them)
 and `lawn` ({file, material}: the grass picture the map's own ground wears most). The game's far ground starts where the model's land ends and wears that lawn."""
+import glb_stage
 import json
 import math
 import os
@@ -118,5 +119,5 @@ def run(out, mids, maps_, log=print):
             heights['lawn'] = lawn
         with open(hpath + '.part', 'w', encoding='utf-8') as f:
             json.dump(heights, f)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
         log('%s: far reach: land past %s' % (mid, ', '.join(sorted(reach))))
