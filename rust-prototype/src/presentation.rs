@@ -3299,7 +3299,7 @@ struct FillJob {
 #[derive(Component)]
 pub(super) struct FillAhead;
 /// The outdoor maps across a border the player is within `limit` tiles of (`plan_for`'s rule): the maps a crossing can take him to.
-fn borders_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32) -> Vec<String> {
+pub(super) fn borders_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32) -> Vec<String> {
     let cur = world.map(map);
     let (px, pz) = at;
     let (w, h) = (cur.width() as i32, cur.height() as i32);
@@ -4586,7 +4586,7 @@ const AHEAD_NEAR: i32 = 8;
 const AHEAD_DROP: i32 = 12;
 /// How far from a border (tiles) the player has to be for the Let's Go scene FILES of the maps across it to be asked for (crossing-ahead):
 /// twice `AHEAD_NEAR`, so they have landed by the time the pieces are made at `AHEAD_NEAR`; let go beyond `AHEAD_FAR_DROP` (no thrash at the line).
-const AHEAD_FAR: i32 = 2 * AHEAD_NEAR;
+pub(super) const AHEAD_FAR: i32 = 2 * AHEAD_NEAR;
 const AHEAD_FAR_DROP: i32 = AHEAD_FAR + 4;
 /// How much nearer another border has to be (tiles) before the held border is given up for it: on a small map with two borders in reach the
 /// pick would otherwise flip at the middle, letting one set go and reading the other each time the player walks over the line.
