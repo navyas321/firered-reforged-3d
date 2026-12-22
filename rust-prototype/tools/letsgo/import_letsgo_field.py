@@ -1259,13 +1259,16 @@ def ledge_ground(fm, grid, res, log=print, covered=()):
         high = terrain.sample(res, old, x - d[0], z - d[1])
         i0, i1 = max(0, int((x - 1.0) * res)), min(w * res - 1, int((x + 2.0) * res))
         j0, j1 = max(0, int((z - 1.0) * res)), min(hh * res - 1, int((z + 2.0) * res))
+        # route17-18-kerb-133: a jump that lands in the last cell before a connected map has no far edge to blend back to: the low side runs to the border
+        out = {(0, 1): 'down', (0, -1): 'up', (1, 0): 'right', (-1, 0): 'left'}[d]
+        at_border = not (0 <= x + 2 * d[0] < w and 0 <= z + 2 * d[1] < hh) and any(c['direction'] == out for c in fm.get('connections') or ())
         for j in range(j0, j1 + 1):
             pz = (j + 0.5) / res - 0.5
             for i in range(i0, i1 + 1):
                 px = (i + 0.5) / res - 0.5
                 along = (px - x) * d[0] + (pz - z) * d[1]
                 side = abs((px - x) * d[1]) + abs((pz - z) * d[0])
-                wt = max(0.0, min(1.0, 3.0 - 2 * abs(along))) * max(0.0, min(1.0, 3.0 - 2 * side))
+                wt = (1.0 if at_border and along > 0 else max(0.0, min(1.0, 3.0 - 2 * abs(along)))) * max(0.0, min(1.0, 3.0 - 2 * side))
                 if wt > best.get((j, i), (0.0, 0.0))[0]:
                     best[(j, i)] = (wt, high if along <= 0.5 else high - LEDGE_STEP)
     for (j, i), (wt, target) in best.items():

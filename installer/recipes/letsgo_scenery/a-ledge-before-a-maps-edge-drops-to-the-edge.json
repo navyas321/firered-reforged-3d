@@ -1,0 +1,10 @@
+{
+  "id": "a-ledge-before-a-maps-edge-drops-to-the-edge",
+  "areas": [
+    "route17",
+    "route4"
+  ],
+  "changes": "Where a ledge stands one step before the next map (Route 17 into Route 18), the ground past it climbed back up at the border as a thin grass kerb across the road; it runs low to the border",
+  "gains": "No kerb across the road where Route 17 meets Route 18",
+  "at": "1.3.3"
+}
