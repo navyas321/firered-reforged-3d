@@ -306,6 +306,29 @@ def test_finish_walk_is_the_last_writer_of_a_walked_height():
     assert [w for w in writers if w in after or w in cut] == []
 
 
+def test_a_cliff_top_over_a_walk_hole_is_not_pulled_down_to_the_walk():
+    """Review find 3: rule W found no walk ground there; the only face over the sample is a terrace two tiles up. The sample stays the game's."""
+    md, left = lay_on(firered(['...']), [flat(-0.5, 0.75, 0.0, 1), flat(0.75, 2.5, 2.0, 1)], [[0.0] * 12 for _ in range(4)], {(6, 1)})
+    assert left == {(6, 1)} and md['cut_mark'][1][6]
+    near, left = lay_on(firered(['...']), [flat(-0.5, 2.5, -0.8, 1)], [[0.0] * 12 for _ in range(4)], {(6, 1)})
+    assert left == {(6, 1)}, 'and a walk hole keeps the short reach'
+    assert not near['cut_mark'][1][2], 'where a sample that is no walk hole is laid up from as far'
+
+
+def test_saffrons_ramp_is_not_stretched_down_to_the_paving_it_leaves():
+    """Review find 4: the walk rises gently along the ramp and the rows beside it keep the model's paving 1.2 below. Where the laid ground would meet
+    that paving it stays a hole, the game's square face; it is laid away from the line."""
+    res = 4
+    fm = firered(['....'] * 3)
+    md = dict(rec=dict(m=model([flat(-0.5, 3.5, 0.0, 3, PAVE)])), root=ROOT, cave=False, res=res, offset=0.0,
+              holes=[[False] * 16 for _ in range(12)])
+    grid = [[1.2 if j // res != 1 else 0.0 for i in range(16)] for j in range(12)]
+    reshaped = [[j // res != 1 for i in range(16)] for j in range(12)]      # the middle row is kept paving
+    ilf.cut_of_model(dict(fm, tiles=['....', 'XXXX', '....']), fm['id'], md, 4, 3, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
+    assert all(md['cut_mark'][res - 1]) and all(md['cut_mark'][2 * res]), 'the rows that meet the kept paving stay the game\'s'
+    assert not any(md['cut_mark'][0]) and not any(md['cut_mark'][11]), 'and the rest of the ramp is laid'
+
+
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
 
 
