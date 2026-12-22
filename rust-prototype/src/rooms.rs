@@ -266,7 +266,8 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
         let walk_on = kinds()
             .by_metatile
             .get(&metatile(map, c))
-            .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
+            // (and what hangs on a cell no one can step on: the Celadon and Cinnabar Gyms' crests are on open, sealed cells)
+            .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion) || i.class == Class::Wall && sealed(map, c)));
         if let Some(k) = walk_on {
             return CellKind::Kind(k.clone());
         }
@@ -2892,8 +2893,10 @@ mod tests {
         let w = world();
         let of = |source: &str| plan(w.maps.iter().find(|m| m.source == source).expect(source));
         let held = |p: &Plan, kind: &str, x: i32, z: i32| p.pieces.iter().any(|q| q.kind == kind && q.cells.contains(&Cell(x, z)));
-        for (source, x, z) in [("SilphCo_8F", 18, 9), ("SilphCo_8F", 20, 9), ("SilphCo_9F", 0, 17), ("SilphCo_9F", 2, 17)] {
-            assert!(held(&of(source), "bed", x, z), "{source}: no bed at ({x}, {z})");
+        // (the half of a bed one can step on is its `walked bed`)
+        for (source, x, z) in [("SilphCo_8F", 19, 9), ("SilphCo_8F", 20, 9), ("SilphCo_9F", 0, 17), ("SilphCo_9F", 2, 17)] {
+            let p = of(source);
+            assert!(held(&p, "bed", x, z) || held(&p, "walked bed", x, z), "{source}: no bed at ({x}, {z})");
         }
         let top = of("SilphCo_11F");
         for (x, z) in [(7, 11), (11, 12), (7, 13), (11, 13)] {
@@ -2913,7 +2916,7 @@ mod tests {
         for (source, x, z) in [("CeladonCity_DepartmentStore_1F", 0, 9), ("CeladonCity_DepartmentStore_1F", 12, 9), ("CeladonCity_DepartmentStore_4F", 12, 12)] {
             assert!(held(&of(source), "walked sofa", x, z), "{source}: no bench at ({x}, {z})");
         }
-        assert!(held(&of("CeladonCity_DepartmentStore_3F"), "walked stool", 1, 9), "no stool before the counter");
+        assert!(held(&of("CeladonCity_DepartmentStore_3F"), "stool", 1, 9), "no stool before the counter");
     }
 
     /// D-1397 (R15): what FireRed has on cells one walks on is drawn too: the standing things as pieces one stands behind, the floor's own pictures as marks.
@@ -2967,7 +2970,9 @@ mod tests {
                     if !kinds().kinds.get(&k).is_some_and(|i| matches!(i.class, Class::Piece | Class::Wall | Class::Cover | Class::Cushion)) {
                         continue;
                     }
-                    let held = p.pieces.iter().any(|q| q.cells.contains(&c) || q.class != Class::Wall && q.rect.covers(c) > 0.) || p.openings.contains(&c) || p.water.contains(&c) || p.unseen.contains(&c);
+                    let holds = |c: Cell| p.pieces.iter().any(|q| q.cells.contains(&c) || q.class != Class::Wall && q.rect.covers(c) > 0.) || p.openings.contains(&c) || p.water.contains(&c) || p.unseen.contains(&c);
+                    // The upper row of a tall thing (a counter's top, a palm's leaves) is held by the piece that stands under it.
+                    let held = std::iter::successors(Some(c), |c| Some(Cell(c.0, c.1 + 1))).take_while(|o| m.in_bounds(*o) && cell_kind(m, *o) == CellKind::Kind(k.clone())).any(holds);
                     if !held && !crate::gym_gates::draws(m, c) {
                         bare.entry((m.source.clone(), k)).or_default().push(c);
                     }
@@ -4441,7 +4446,9 @@ mod tests {
                         continue;
                     }
                     // 0.19.0: an open cell no one can step on, under the wall, is that wall (`sealed`, every Center's (1,0)).
-                    if sealed(m, c) && p.walls.iter().any(|b| b.rect == Rect::of_cell(c)) {
+                    // (a cell with a behaviour of its own and nothing open beside it, the Cerulean Gym's lamp at (5, 1), is the same wall)
+                    let shut = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.terrain_walkable(c.offset(*d)));
+                    if (sealed(m, c) || shut) && p.walls.iter().any(|b| b.rect.covers(c) > 0.5) {
                         assert!(!p.floor.contains(&c), "{} {:?}: sealed wall but floor", m.source, c);
                         continue;
                     }
