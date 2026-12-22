@@ -3308,6 +3308,29 @@ mod tests {
         assert_eq!(on_wall_face(&[wall(2.9, 3.1)], Side::West, west).lo, [2.9, 0.5], "from the west side too");
     }
 
+    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell is on a wall: the line it hangs on (`on_wall_face`) is the face of a
+    /// full-height wall. No wall moves for it: the camera's case (the S.S. Anne's stairs seen from the west) stands as it is.
+    #[test]
+    fn a_thing_hung_on_one_wall_cell_is_on_a_wall() {
+        let w = world();
+        let mut off = Vec::new();
+        for m in w.maps.iter().filter(|m| thin_walls(m)) {
+            let p = plan(m);
+            let drawn = drawn_walls(m, &p);
+            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
+                let r = on_wall_face(&drawn, piece.front, piece.rect);
+                let step = piece.front.step();
+                let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
+                let face = |b: &Rect| if way > 0. { b.hi[axis] } else { b.lo[axis] };
+                let along = 1 - axis;
+                if !drawn.iter().any(|b| b.height == WALL_HIGH && b.rect.lo[along] < r.hi[along] - 0.01 && b.rect.hi[along] > r.lo[along] + 0.01 && (face(&b.rect) - r.lo[axis]).abs() < 0.05) {
+                    off.push(format!("{} {} {:?} {:?}", m.source, piece.kind, piece.cells[0], piece.front));
+                }
+            }
+        }
+        assert!(off.is_empty(), "{} hung things on no wall: {off:?}", off.len());
+    }
+
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
     #[test]
     fn the_outer_wall_goes_on_past_a_thick_wall_that_ends_on_the_maps_edge() {
