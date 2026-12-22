@@ -123,3 +123,10 @@ def test_the_import_runs_the_step_and_puts_nothing_on_its_cells():
         src = f.read()
     assert 'doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log)' in src
     assert 'mound_cells -= doorless' in src and "heights['cover'][z][x] = 1.0      # doorless-houses" in src
+
+
+def test_a_house_that_leads_nowhere_is_no_landmark_and_asks_no_room_its_name():
+    """The made door leads into no room (map None): the first import of 1.3.2 stopped Celadon and Saffron on a question about that room's name."""
+    import import_letsgo_field as field
+    assert not field.landmark(doorless_houses.entry_of((8, 11, 5, 7)))
+    assert field.landmark(dict(kind='house', map='pallet_town_lab')) and not field.landmark(DOOR)

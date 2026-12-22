@@ -2867,7 +2867,7 @@ def door_host(fm, e, own, entries, own_tiles, drawn, placed=None, final=False):
 
 def landmark(entry):
     """A building that must be itself (a gym, a Pokemon Center, a Mart, the museum, the lab): it keeps its own model."""
-    return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in entry['map']
+    return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in (entry['map'] or '')      # (a house with no door leads into no room)
 
 
 def beyond_door(part, door, slack=0.05):
@@ -4003,7 +4003,7 @@ def lets_go_sea_rock(models, work):
             parts = models.aparts(rec)
             p = area_rules.sea_rock_part(parts)
             if p is not None:
-                xs, ys, zs = ([v[i] for v in p['verts']] for i in (0, 1, 2))
+                xs, ys, zs = zip(*area_rules.rock_verts(p))
                 skip = {(q['group'], q['first']) for q in rec['wparts']} - {tuple(p['key'])}
                 froot = (rec['root'][0] - (min(xs) + max(xs)) / 2, rec['root'][1] - (min(zs) + max(zs)) / 2, SCALE)
                 out = os.path.join(work, 'sea_rock_letsgo.glb')

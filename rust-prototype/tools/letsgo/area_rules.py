@@ -3332,14 +3332,18 @@ SEA_ROCK_SIZE = 2.0      # cells: FireRed's sea rock is pictured over two cells 
 SEA_ROCK_SUNK = 0.45     # the share of its height that stands under the water
 
 
+def rock_verts(p):
+    """The places of a part's triangles (`model_parts`), in tiles."""
+    return [v for _, tri in p['tris'] for v in tri]
+
+
 def sea_rock_part(parts):
     """Let's Go's own sea rock: of a model's parts wearing `searock02_com`, the one nearest in shape to two cells by two (the least out of square, then the nearest in
-    size), or None. Each part is one connected thing."""
+    size), or None. Each part is one connected thing, as `model_parts` gives it."""
     def shape(p):
-        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
-        ys = [v[1] for v in p['verts']]
+        xs, ys, zs = zip(*rock_verts(p))
         return max(xs) - min(xs), max(zs) - min(zs), max(ys) - min(ys)
-    rocks = [p for p in parts if any(m.split('|')[0].split('/')[-1].startswith('searock02') for m in p['mats'])]
+    rocks = [p for p in parts if any((m or '').split('|')[0].split('/')[-1].startswith('searock02') for m, _ in p['tris'])]
     rocks = [p for p in rocks if min(shape(p)) > 0.05]
     if not rocks:
         return None

@@ -62,7 +62,22 @@ def test_the_row_names_every_map_with_a_sea_rock():
 
 
 def part(mat, key, w, d, h=0.8):
-    return dict(mats=[mat], key=key, verts=[(0.0, 0.0, 0.0), (w, h, d), (w, 0.0, 0.0), (0.0, 0.0, d)])
+    """A part as the model read gives it (area_rules.model_parts): its triangles with their materials, no list of vertices or materials of its own."""
+    a, b, c, e = (0.0, 0.0, 0.0), (w, h, d), (w, 0.0, 0.0), (0.0, 0.0, d)
+    return dict(tris=[(mat, (a, c, b)), (mat, (a, b, e))], key=key)
+
+
+def test_the_rock_is_found_among_the_parts_of_a_model_as_it_is_read():
+    """The parts come from area_rules.model_parts itself: the first import of 1.3.2 stopped all 25 maps with a rock on a test that made its parts in another shape."""
+    ring = [(0.0, 0.0, 0.0), (160.0, 0.0, 0.0), (160.0, 80.0, 150.0), (0.0, 0.0, 150.0)]
+    faces = [0, 1, 2, 0, 2, 3]
+    m = dict(groups=[dict(mesh=0, bone=0), dict(mesh=1, bone=0)], bones=[dict(name="town", parent=-1)], materials=[dict(name="sea_com"), dict(name="area04/searock02_com")],
+             meshes=[dict(polys=[dict(material=0, faces=faces)]), dict(polys=[dict(material=1, faces=faces)])])
+    parts = area_rules.model_parts(m, (5.0, 7.0, 0.01), False, lambda mesh: (4, {0: ring}))
+    assert area_rules.sea_rock_part(parts)["key"] == (1, 0)
+    assert area_rules.sea_rock_part(parts[:1]) is None
+    xs, ys, zs = zip(*area_rules.rock_verts(area_rules.sea_rock_part(parts)))
+    assert (min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)) == pytest.approx((5.0, 6.6, 0.0, 0.8, 7.0, 8.5))
 
 
 def test_lets_go_s_own_rock_is_the_part_nearest_two_cells_by_two_and_scaled_to_it():
@@ -150,7 +165,7 @@ def test_the_cut_rock_is_the_one_of_the_folder_it_lies_in(tmp_path, monkeypatch)
             return []
 
     monkeypatch.setattr(field, "plan", lambda: {"m": [dict(model="town006_00", area="a", root=(0, 0))]})
-    monkeypatch.setattr(area_rules, "sea_rock_part", lambda parts: dict(key=(0, 0), verts=[(0.0, 0.0, 0.0), (1.6, 0.8, 1.5)]))
+    monkeypatch.setattr(area_rules, "sea_rock_part", lambda parts: dict(key=(0, 0), tris=[("searock02_com", ((0.0, 0.0, 0.0), (1.6, 0.8, 1.5), (1.6, 0.0, 0.0)))]))
     monkeypatch.setattr(field.gf2glb, "convert", lambda src, tex, out, **k: open(out, "wb").write(b"rock"))
     monkeypatch.setattr(field, "_SEA_ROCK", {})
     one, two = tmp_path / "part0", tmp_path / "part1"
