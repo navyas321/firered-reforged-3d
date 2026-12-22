@@ -213,17 +213,25 @@ def too_wide(path, box):
 KEEP_END = 1.0       # what a split house keeps at each end along x, and behind its back wall and before its front along z (half of it)
 
 
+SLICED = ('house', 'hut', 'gate')      # the buildings a slice may come out of
+SIGN_SHEETS = ('sign', 'kanban')
+
+
 def split(path, axis, much, doors=()):
     """A house no other fits takes its box by losing a slice out of its middle, along x (axis 0) or z (2): both outer walls stay, so it has its four sides, and what
-    lay past the slice moves up against what lay before it. The slice keeps clear of the model's own doorways (`doors`: (x, z)) where it can."""
+    lay past the slice moves up against what lay before it. The slice never takes a doorway of the model's (`doors`: (x, z)) or a sign: where no place
+    in the house is clear of them, nothing is cut."""
     x0, x1, z0, z1 = walls_box(read_tris(path))
     lo, hi = (x0 + KEEP_END, x1 - KEEP_END) if axis == 0 else (z0 + KEEP_END / 2, z1 - KEEP_END)
     much = min(much, hi - lo)
     if much <= 0:
         return 0.0
     ats = [d[0 if axis == 0 else 1] for d in doors]
+    ats += [sum(v[axis] for v in tri) / 3 for _, mat, tri in world_fit.glb_triangles(path, materials=True) if any(k in mat.lower() for k in SIGN_SHEETS)]
     steps = [lo + i * 0.25 for i in range(int((hi - lo - much) / 0.25) + 1)]
     a = min(steps, key=lambda s: (sum(s - 0.6 < d < s + much + 0.6 for d in ats), abs(s + much / 2 - (lo + hi) / 2)))
+    if any(a - 0.6 < d < a + much + 0.6 for d in ats):
+        return 0.0
     b = a + much
 
     def cut(tri):
@@ -723,7 +731,7 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None, narrowe
                 if narrower and narrower(h, target):
                     wide = False
                     log(f'{name}: a narrower house of the town takes its place')
-                else:
+                elif all(e['kind'] in SLICED for e in h['entries']):      # never a Center, Mart or Gym: their sign and badge hang over the middle
                     have = walls_box(read_tris(h['path']))
                     for axis, size, room in ((0, have[1] - have[0], target[1] - target[0]), (2, have[3] - have[2], target[3] - target[2])):
                         if size * SCALE_MIN - room > OVER_BOX:

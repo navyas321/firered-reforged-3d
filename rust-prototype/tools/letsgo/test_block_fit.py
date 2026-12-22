@@ -539,7 +539,7 @@ def test_every_houses_scale_on_every_map_lies_between_the_floor_and_the_ceiling(
                 got = imp.doorless_copy(None, ({}, dict(opening='down')), dict(cells=[(0, 0)], doorless=share), fm, None)
                 for k in (*got['axis'], *block_fit.scales((0.0, w, 0.0, d), box)):
                     assert block_fit.SCALE_MIN <= k <= block_fit.SCALE_MAX, (mid, box, w, d, k)
-                assert (w * got['axis'][0] - got.get('cut', (0, 0))[0]) <= share[1] - share[0] + 1 + 1e-6, (mid, box, got)
+                assert (w * got['axis'][0] - got.get('slice', (0, 0))[0]) <= share[1] - share[0] + 1 + 1e-6, (mid, box, got)
                 seen += 1
     assert seen > 100 and (block_fit.SCALE_MIN, block_fit.SCALE_MAX) == (0.7, 1.4)
 
@@ -547,6 +547,6 @@ def test_every_houses_scale_on_every_map_lies_between_the_floor_and_the_ceiling(
 def test_a_placement_too_big_for_its_block_loses_a_slice_and_keeps_its_front(tmp_path):
     import import_letsgo_field as imp
     path = _glb(tmp_path / 'c.glb', _house(0.0, 8.0, 0.0, 4.0))
-    imp.cut_to_block(path, dict(cut=(2.0, 1.0), dst=(4.0, 4.0)))
+    imp.cut_to_block(path, dict(slice=(2.0, 1.0), dst=(4.0, 4.0)))
     x0, x1, z0, z1 = _walls(path)
     assert abs(x0 - 1.0) < 0.05 and abs(x1 - 7.0) < 0.05 and abs(z1 - 4.0) < 0.05 and abs(z0 - 1.0) < 0.05, (x0, x1, z0, z1)

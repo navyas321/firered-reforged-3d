@@ -27,4 +27,4 @@ def test_the_landmarks_own_building_is_sized_to_the_share(monkeypatch):
     got = imp.landmark_copy(None, [house, corner], e, {}, None, (37, 41, 7, 9))
     assert got['rec'] is corner[0]
     # nothing is squeezed under 0.7: the ten cell wide front at 0.7 is two cells too wide, which come out of its middle
-    assert got['axis'] == (0.7, 0.7) and abs(got['cut'][0] - 2.0) < 0.01 and abs(got['cut'][1] - 0.08) < 0.01
+    assert got['axis'] == (0.7, 0.7) and abs(got['slice'][0] - 2.0) < 0.01 and abs(got['slice'][1] - 0.08) < 0.01
