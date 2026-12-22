@@ -3543,6 +3543,22 @@ def _made_parts(out, parts):
                     nr += [nn] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
+            if solid[0] == "taper":      # a four-sided body narrowing upward: centre cx, half widths (hx0, hz0) at y0 and (hx1, hz1) at y1, its top closed
+                _, cx, y0, hx0, hz0, y1, hx1, hz1 = solid
+                c = [(cx + sx * hx, y, sz * hz) for y, hx, hz in ((y0, hx0, hz0), (y1, hx1, hz1)) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                for face in ((0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7)):
+                    q = [c[i] for i in face]
+                    u, v = [q[2][k] - q[0][k] for k in range(3)], [q[3][k] - q[1][k] for k in range(3)]
+                    nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    mid = [sum(p[k] for p in q) / 4 - sum(p[k] for p in c) / 8 for k in range(3)]
+                    if sum(a * b for a, b in zip(nn, mid)) < 0:
+                        q, nn = q[::-1], [-a for a in nn]
+                    ln = math.hypot(*nn) or 1.0
+                    base = len(pos)
+                    pos += q
+                    nr += [tuple(a / ln for a in nn)] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
             if solid[0] == "prism":      # a box sheared in y: from z `za` (bottom ya0, top ya1) to z `zb` (bottom yb0, top yb1), x0 to x1
                 _, x0, x1, za, ya0, ya1, zb, yb0, yb1 = solid
                 c = [(x, y, z) for x in (x0, x1) for z, ys in ((za, (ya0, ya1)), (zb, (yb0, yb1))) for y in ys]      # index 4*x + 2*z + y
@@ -4205,11 +4221,51 @@ def obelisk_piece(out, w, d, colour=None):
                              ("ends", tone(colour, (0.60, 0.62, 0.68, 1.0), 0.85), [((-0.4, 0.0, -0.4), (0.4, 0.15, 0.4)), ((-0.26, 2.0, -0.26), (0.26, 2.15, 0.26))])])
 
 
-def memorial_piece(out, w, d, colour=None):
-    """outdoor-things: the Memorial Pillar of Five Isle: a stepped stone cone over two cells by three, its origin the middle left cell's middle."""
-    steps = [(0.95, 1.45, 0.0, 0.5), (0.75, 1.15, 0.5, 1.1), (0.55, 0.85, 1.1, 1.7), (0.38, 0.55, 1.7, 2.3), (0.2, 0.3, 2.3, 2.9)]
-    solids = [((0.5 - hx, lo, -hz), (0.5 + hx, hi, hz)) for hx, hz, lo, hi in steps]
-    return _made_parts(out, [("stone", tone(colour, (0.62, 0.64, 0.70, 1.0)), solids[::2]), ("band", tone(colour, (0.54, 0.56, 0.62, 1.0), 0.85), solids[1::2])])
+STONE_TONES = ((128, 130, 140), (152, 154, 164), (168, 170, 180), (112, 114, 124))
+SAND_TONES = ((214, 192, 132), (226, 206, 146), (236, 218, 160), (200, 178, 120))
+# FireRed's patch of sand round the Memorial Pillar (primary/general's edges and the Sevii set's two), beside the stone's own six cells
+MEMORIAL_SAND = (0xD0, 0xD2, 0xD8, 0xDA, 0xE1, 0xE2, 0x2C2, 0x2CA, 0x30A, 0x2C8, 0x2C9, 0x2D0, 0x2D1, 0x2D8, 0x2D9)
+
+
+def speckle_picture(folder, name, tones, side=64):
+    """A picture of fine grain that tiles, the same every run: `tones[0]` with specks of the others."""
+    import random
+    from PIL import Image
+    rng = random.Random(7)
+    px = [[tones[0]] * side for _ in range(side)]
+    for k in range(700):
+        cx, cy, shade, r = rng.randrange(side), rng.randrange(side), tones[1 + k % (len(tones) - 1)], rng.choice((0, 1, 1, 2))
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy <= r * r:
+                    px[(cy + dy) % side][(cx + dx) % side] = shade
+    im = Image.new("RGB", (side, side))
+    im.putdata([c for row in px for c in row])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "made_%s.png" % name)
+    im.save(path)
+    return path
+
+
+def memorial_piece(out, w, d, colour=None, sand=()):
+    """outdoor-things, BUG-11fe8806: the Memorial Pillar of Five Isle: one tall tapering stone over two cells by three, its origin the middle left cell's
+    middle, on FireRed's patch of sand (`sand`: the patch's cells, from the origin)."""
+    folder = os.path.dirname(os.path.abspath(out))
+    stone = [("taper", 0.5, 0.0, 0.95, 1.45, 0.45, 0.8, 1.2), ("taper", 0.5, 0.45, 0.8, 1.2, 2.6, 0.42, 0.55), ("taper", 0.5, 2.6, 0.42, 0.55, 3.0, 0.1, 0.14)]
+    parts = [("stone", (1.0, 1.0, 1.0, 1.0), stone, speckle_picture(folder, "stone", STONE_TONES))]
+    if sand:
+        cells = set(sand)
+        edge = lambda x, z, dx, dz: 0.45 if (x + dx, z + dz) not in cells else 0.5      # a finger inside the patch's edge
+        slabs = [((x - edge(x, z, -1, 0), 0.0, z - edge(x, z, 0, -1)), (x + edge(x, z, 1, 0), 0.03, z + edge(x, z, 0, 1))) for x, z in sorted(cells)]
+        parts.append(("sand", (1.0, 1.0, 1.0, 1.0), slabs, speckle_picture(folder, "sand", SAND_TONES)))
+    return _made_parts(out, parts)
+
+
+def memorial_sand(fm, cell):
+    """The cells of FireRed's sand round the memorial whose middle left cell is `cell`, from that cell."""
+    w = len(fm["tiles"][0])
+    return [(x - cell[0], z - cell[1]) for z in range(max(0, cell[1] - 2), min(len(fm["tiles"]), cell[1] + 3))
+            for x in range(max(0, cell[0] - 1), min(w, cell[0] + 3)) if fm["cells"][z * w + x] & 0x3ff in MEMORIAL_SAND]
 
 
 def awning_piece(out, w, d, colour=None):
@@ -4262,6 +4318,8 @@ def made_fill(made, out, fm, cell, models=None):
     if made == 'hedge':
         import area_rules  # (lazily: area_rules imports this module the same way)
         return (bush_piece if area_rules.round_bush(fm, *cell) else hedge_piece)(out, 1.0, 1.0)
+    if made == 'memorial':
+        return memorial_piece(out, 1.0, 1.0, sand=memorial_sand(fm, cell))
     if made == 'statue' and letsgo_statue(out, models):
         return None
     maker = {'kerb': kerb_piece, 'statue': statue_piece, 'pillar': post_piece, 'obelisk': obelisk_piece, 'mailbox': mailbox_piece, 'memorial': memorial_piece, 'awning': awning_piece,

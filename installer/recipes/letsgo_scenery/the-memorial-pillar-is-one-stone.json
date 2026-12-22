@@ -1,0 +1,9 @@
+{
+ "id": "the-memorial-pillar-is-one-stone",
+ "areas": [
+  "memorial_pillar"
+ ],
+ "changes": "The Memorial Pillar on Five Isle was a stack of bare grey blocks on lawn. It is now one tall stone that narrows from foot to top, on the patch of sand FireRed draws round it",
+ "gains": "the Memorial Pillar as one stone on sand",
+ "at": "1.3.3"
+}
