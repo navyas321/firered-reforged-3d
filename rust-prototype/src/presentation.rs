@@ -10581,7 +10581,7 @@ mod exit_light_tests {
         use bevy::ecs::system::RunSystemOnce;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let map = world.map("route1").clone();
-        let ground = models::Heights::new(2, map.tiles[0].len() * 2 + 1, map.tiles.len() * 2 + 1, vec![0.; (map.tiles[0].len() * 2 + 1) * (map.tiles.len() * 2 + 1)]);
+        let ground = models::Heights::new(2, map.tiles[0].len(), map.tiles.len(), vec![0.; map.tiles[0].len() * map.tiles.len() * 4]);
         let rows = ground_row_count(&map, &ground);
         assert!(rows > 40, "{rows}");
         let mut bevy_world = bevy::ecs::world::World::new();
