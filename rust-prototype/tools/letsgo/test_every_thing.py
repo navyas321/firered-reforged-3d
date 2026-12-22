@@ -5,6 +5,7 @@ import os
 
 import pytest
 
+import area_rules
 import game_data
 import thing_census
 import world_fit
@@ -16,6 +17,14 @@ def test_a_thing_something_else_holds_covered_is_named_and_one_with_its_piece_is
     fm = dict(tiles=['XXXX.'], cells=[20, 20, 20, 20, 1], tree_metatiles=[20])
     heights = dict(cover=[[1.0, 1.0, 1.0, 0.2, 0.0]], fill=[dict(cell=[1, 0], kind='tree')])
     assert thing_census.missing(fm, heights, {(2, 0): {'tree'}, (0, 0): {'building'}}) == {(0, 0): 'tree'}
+
+
+def test_a_tree_or_a_fence_nothing_of_its_kind_stands_on_is_opened_to_the_fill_and_a_buildings_cell_is_not():
+    # cells 0: bare tree under a paving; 1: tree with its own crown; 2: tree a house stands on; 3: fence under a lamp; 4: fence the plan holds; 5: rock; 6: grass
+    fm = dict(tiles=['XXXXXX.'], cells=[20, 20, 20, 30, 30, 9, 1], tree_metatiles=[20], fence_metatiles=[30])
+    cover = [[1.0, 1.0, 1.0, 0.8, 1.0, 1.0, 0.0]]
+    pieces = {(0, 0): {'paving'}, (1, 0): {'tree'}, (2, 0): {'building'}, (3, 0): {'prop'}}
+    assert area_rules.things_without_a_piece(fm, cover, pieces, {(4, 0)}) == [(0, 0), (3, 0)]
 
 
 def test_every_thing_of_every_map_of_the_made_files():

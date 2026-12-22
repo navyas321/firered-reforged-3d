@@ -3459,6 +3459,21 @@ def signs_without_a_board(fm, cover, boards):
     return sorted(out)
 
 
+def things_without_a_piece(fm, cover, pieces, held=()):
+    """A FireRed thing without a piece is made (R15, batch 6 beside FireRed): the blocked tree and fence cells something holds covered (`cover` half or more)
+    while no piece of their kind stands on them. `pieces`: {cell: the kinds of the model's pieces over it}; `held`: cells whose thing comes another way (a
+    building's, a planned fence, an instanced tree, a bridge). A cell under a building keeps the building. The caller opens them to the fill."""
+    out = []
+    for z, row in enumerate(fm['tiles']):
+        for x, c in enumerate(row):
+            if c != 'X' or cover[z][x] < 0.5 or (x, z) in held:
+                continue
+            kind = fill_kind(fm, x, z)
+            if kind in ('tree', 'fence') and not {kind, 'building'} & set(pieces.get((x, z), ())):
+                out.append((x, z))
+    return sorted(out)
+
+
 def signs_under_water(fm, cover, dry):
     """The blocked cells with a sign of FireRed's that only a water sheet holds covered (`cover` half or more, `dry`, the cover without water, under half): the water pass
     trims the sheet to the water's own cells later, and no sign stood there (the placard by Fuchsia's pen, (11, 10))."""

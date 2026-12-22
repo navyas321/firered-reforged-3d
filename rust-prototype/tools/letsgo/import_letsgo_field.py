@@ -6649,6 +6649,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lowered[(x, z)] = heights['cover'][z][x]
             heights['cover'][z][x] = 0.49
             log(f"{mid}: the sign at ({x}, {z}) was held covered by something else and no board stood there: it stands")
+    # a tree or a fence of FireRed's with no piece of its kind, held covered by paving, ground, a lamp or a rock: it is made (R15)
+    pieces = {}
+    for _, m_, t in mat_tris:
+        pieces.setdefault(area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3), set()).add(scenery_kinds.kind(m_, cave))
+    held = doorless | {tuple(c) for k in ('model_fence', 'fence') for c in heights.get(k, ())} | {area_rules.cell_of(x, z) for x, z in heights.get('trees', ())}
+    held |= {c for c, k in pieces.items() if 'bridge' in k}
+    bare_things = [] if cave else area_rules.things_without_a_piece(fm, heights['cover'], pieces, held)
+    for x, z in bare_things:
+        lowered[(x, z)] = heights['cover'][z][x]
+        heights['cover'][z][x] = 0.49
+    if bare_things:
+        log(f"{mid}: {len(bare_things)} tree or fence cell(s) with no piece of their kind: opened to the fill (first {bare_things[:8]})")
     for s in report['signs']:      # OWN-SIGN: the map's own sign stands on this cell; no fill lays a second one
         x, z = s['cell']
         if 0 <= x < w and 0 <= z < h:
