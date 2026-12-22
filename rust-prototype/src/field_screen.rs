@@ -3505,6 +3505,19 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv.bag_done = false;
         tv.words_said = false;
     }
+    if matches!(tv.flow.out(), Out::Say(_)) && tv.flow.in_lesson() && keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+        // teachy_tv.c TeachyTvRenderMsgAndSwitchClusterFuncs: B in a lesson's words ends it: the host and his grass are put away, the list's song starts, the static
+        // fills the screen 64 frames (TTVcmd_End), then the list is back on this lesson
+        tv.flow.interrupted();
+        simulation.game.dialogue = None;
+        tv.settling = true;
+        tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::settling(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+        field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
+        field.tv_hooks.push("menu.back");
+        field.tv = Some(tv);
+        tv_show(field, simulation);
+        return true;
+    }
     if tv.choreo.noisy() {
         tv.choreo.noise_tick();      // TeachyTvOptionListController: the list's static is drawn again every frame
     }

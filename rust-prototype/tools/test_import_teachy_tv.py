@@ -171,6 +171,17 @@ def test_the_reference_grass_pattern_is_18_lines_of_8_cells():
     assert pattern[:8] == [0, 0, 1, 1, 1, 1, 1, 1] and pattern[-8:] == [1, 1, 1, 1, 1, 1, 0, 0]
 
 
+def test_the_end_card_is_tiles_d1_to_d8_over_e1_to_e8_of_palette_0():
+    seen = []
+    def pixel(tile, x, y):
+        seen.append(tile)
+        return 1 if (tile, x, y) == (0xE8, 7, 7) else 0
+    rows = t.end_card(pixel)
+    assert len(rows) == 16 and all(len(r) == 64 for r in rows)
+    assert sorted(set(seen)) == list(range(0xD1, 0xD9)) + list(range(0xE1, 0xE9)), 'the 16 tiles of sBg1EndGraphic'
+    assert rows[15][63] == t.ALPHABET[1] and rows[0] == '.' * 64, 'the last pixel of the last tile is its own, the rest clear'
+
+
 def test_the_noise_tile_is_tile_1f_of_palette_3_and_clear_where_its_index_is_zero():
     seen = []
     def pixel(tile, x, y):
