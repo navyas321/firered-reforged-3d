@@ -232,6 +232,8 @@ pub(super) struct FadeParams {
     pub(super) shade: Vec4,
     /// x how far the fade may thin a solid thing on the line (`fade_most`): the shader's cap, 0.85 under an open sky, 1 in a map with no sky.
     f: Vec4,
+    /// People and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used.
+    others: [Vec4; firered_native_prototype::cutaway::OTHERS_MOST],
 }
 
 /// How far S-12 may thin a solid thing on the eye-to-head line: 85 percent under an open sky (a dither that leaves 15), COMPLETELY in a map
@@ -244,7 +246,7 @@ pub(super) fn fade_most(closed_over: bool) -> f32 {
     if closed_over { 1. } else { 0.85 }
 }
 
-/// The buffer's bytes (a fixed 112: seven vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 176: eleven vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -1708,6 +1710,7 @@ pub(super) fn fade(
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     battle: Res<battle_screen::Screen>,
     scenery: Res<super::models::Scenery>,
+    field: Option<Res<field_screen::Field>>,
     mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
@@ -1746,8 +1749,20 @@ pub(super) fn fade(
     let most = fade_most(s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
     let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f) {
+    // The people and items near RED (on foot, a battle's line is its own): the point looked at is a person's head, a ball's top.
+    let heads: Vec<[f32; 3]> = field.as_ref().filter(|_| !clearing && *strength > 0.).map_or_else(Vec::new, |field| {
+        field.actors.actors.iter().filter_map(|actor| {
+            let (at, _) = field.actors.displayed(actor.object.local_id)?;
+            let up = if actor.object.graphics.ends_with("ITEM_BALL") { 0.5 } else { 1.15 };
+            Some([at[0], scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + up, at[1]])
+        }).collect()
+    });
+    let mut others = [Vec4::ZERO; firered_native_prototype::cutaway::OTHERS_MOST];
+    for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
+        *slot = Vec3::from_array(head_).extend(1.);
+    }
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }
     *last = Some(want);
@@ -2473,7 +2488,7 @@ mod tests {
             app.update();
             let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
             let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 112), "{map}: the fade is on and its cap is {cap}");
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 176), "{map}: the fade is on and its cap is {cap}");
         }
     }
 
