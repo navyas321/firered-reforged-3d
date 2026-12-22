@@ -1,0 +1,45 @@
+"""cave-floor-quads: a hole cell's floor in a cave keeps to its cell's walking height and wears the floor's material, not a cliff's.
+Made-up cells like Victory Road 1F (6,8): no model, no game file. Run from rust-prototype/tools/letsgo: python -I -m pytest -q test_cave_floor_quads.py"""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harbour_rules as hr  # noqa: E402
+
+CLIFF = 'cliff001_01_r023d01_grd002_01'
+FLOOR = 'greenblend01_com'
+
+
+def fm_of(rows):
+    return dict(tiles=rows, behaviors=[0] * (len(rows) * len(rows[0])))
+
+
+def test_a_cave_floor_quad_never_rises_more_than_the_cap_inside_its_cell():
+    # a rise of 1.0 between cell 1 and cell 2: the corners of cell 1 read 0 on one side and 0.5 or more on the other
+    grid = [[0.0, 0.0, 1.0, 1.0]]
+    p = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+    hr.write_walk(p, [((1, 0), FLOOR)], {}, [], grid, 1, rise_cap=hr.CAVE_RISE_CAP)
+    ys = [v[1] for _, tri, _ in hr.triangles_uv(p) for v in tri]
+    assert max(ys) - min(ys) <= hr.CAVE_RISE_CAP + 1e-6, (min(ys), max(ys))
+    # the same cell with no cap (outdoors) is as it was
+    q = os.path.join(tempfile.mkdtemp(), 'walk.glb')
+    hr.write_walk(q, [((1, 0), FLOOR)], {}, [], grid, 1)
+    ys = [v[1] for _, tri, _ in hr.triangles_uv(q) for v in tri]
+    assert max(ys) - min(ys) > hr.CAVE_RISE_CAP
+
+
+def test_a_cave_floor_cell_beside_a_cliff_and_a_floor_wears_the_floor_even_when_the_cliff_is_nearer():
+    fm = fm_of(['....'])
+    p = os.path.join(tempfile.mkdtemp(), 'floor.glb')
+    hr.write_walk(p, [((0, 0), FLOOR), ((1, 0), CLIFF), ((3, 0), FLOOR)], {}, [], [[0.0] * 4], 1)   # no ground on cell 2: cell 1 (a cliff) is nearest
+    quads, grass, _ = hr.plan_walk(fm, [p], [[0.0] * 4], [[False] * 4], 1, cave=True)
+    assert quads == [((2, 0), FLOOR)], quads
+
+
+def test_a_cave_with_no_floor_material_of_its_own_keeps_the_rock_as_before():
+    fm = fm_of(['...'])
+    p = os.path.join(tempfile.mkdtemp(), 'floor.glb')
+    hr.write_walk(p, [((0, 0), CLIFF), ((2, 0), CLIFF)], {}, [], [[0.0] * 3], 1)
+    quads, _, _ = hr.plan_walk(fm, [p], [[0.0] * 3], [[False] * 3], 1, cave=True)
+    assert quads == [((1, 0), CLIFF)], quads

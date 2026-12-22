@@ -254,6 +254,9 @@ pub(super) struct Launcher {
     pub just_changed: bool,
     /// A left click this frame, on what the mouse is over (chosen as A would).
     click: bool,
+    /// The title's first press has been made (title_screen.c 708: A or START plays TITLE_SPECIES's cry once); `cry_due`: it is to sound now.
+    cried: bool,
+    cry_due: bool,
     root: Option<Entity>,
     drawn: Option<String>,
     /// The game's folder, when the last run did not end by itself: REPORT A PROBLEM is offered until it is pressed.
@@ -273,6 +276,7 @@ impl Launcher {
         self.refresh(world);
         self.open = true;
         self.just_changed = true;
+        self.cried = false;
         self.cursor = 0;
         self.page = Page::Entries;
         self.question = None;
@@ -406,6 +410,28 @@ pub(super) fn mouse(
 }
 
 /// Moves the cursor, opens the picker's pages, asks, and hands the choice to the field's input.
+/// The title's press (title_screen.c: A or START in the title's run scene): the first press on the title that takes the confirm keys or a click, none while a
+/// question is up, once.
+pub(super) fn title_press(cried: bool, asking: bool, confirm_key: bool, clicked: bool) -> bool {
+    !cried && !asking && (confirm_key || clicked)
+}
+
+/// The cry FireRed plays on that press: CHARIZARD's (TITLE_SPECIES), as the player's first press leaves the cover.
+pub(super) fn title_cry(
+    mut launcher: ResMut<Launcher>,
+    mut sound: Option<ResMut<super::sound_device::SoundPlayer>>,
+    session: Option<Res<super::persistence::Session>>,
+) {
+    if !std::mem::take(&mut launcher.cry_due) {
+        return;
+    }
+    if let (Some(sound), Some(session)) = (sound.as_mut(), session) {
+        if let Some(species) = session.data.ids.get("SPECIES_CHARIZARD") {
+            sound.sounds.cry(*species, firered_native_prototype::sound::CryMode::Normal, 0);
+        }
+    }
+}
+
 pub(super) fn controls(
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
@@ -432,6 +458,10 @@ pub(super) fn controls(
     // The key that opened a question or a page must not also answer it.
     if l.pending.is_some() || fresh {
         return;
+    }
+    if title_press(l.cried, l.question.is_some(), keys.any_just_pressed([KeyCode::Space, KeyCode::Enter]), clicked) {
+        l.cried = true;
+        l.cry_due = true;
     }
     if let Some((what, yes)) = l.question.clone() {
         let press = if clicked { Some(Press::Choose) } else if right { Some(Press::Back) } else { keys.get_just_pressed().find_map(|k| ask_key(*k)) };
@@ -770,6 +800,16 @@ pub(super) fn draw(mut c: Commands, mut launcher: ResMut<Launcher>, fonts: Optio
 
 #[cfg(test)]
 mod tests {
+    /// Audio census must-fix 8: the title's first press (a confirm key or a click, no question up) sounds the cry once; later presses and presses answering a question do not.
+    #[test]
+    fn the_title_cries_once_on_its_first_press() {
+        assert!(super::title_press(false, false, true, false));
+        assert!(super::title_press(false, false, false, true), "a click is a press");
+        assert!(!super::title_press(true, false, true, false), "once");
+        assert!(!super::title_press(false, true, true, false), "a key answering a question is not the title's press");
+        assert!(!super::title_press(false, false, false, false), "no press");
+    }
+
     /// D-185 (BL-3067): everything the player chooses or that names a state is in capitals, as FireRed has
     /// them (its é in POKéMON is FireRed's own); sentences stay in sentence case.
     #[test]

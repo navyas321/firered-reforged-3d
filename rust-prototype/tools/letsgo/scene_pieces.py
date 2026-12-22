@@ -82,6 +82,14 @@ def size_cost(have, want):
     return cost
 
 
+FILL_BOUND = (0.5, 1.25)      # furn-fill-true-size: the scale a part may be laid at (presentation.rs FILL_SCALE)
+
+
+def within_bound(have, want):
+    """Whether a part of footprint `have` laid to a piece of size `want` stays inside FILL_BOUND on both sides."""
+    return all(h > 0 and FILL_BOUND[0] <= w / h <= FILL_BOUND[1] for h, w in zip(have, want))
+
+
 def take(plan, kinds, boxes, turn=0):
     """(taken, listed): for each piece of the plan (`{"kind", "cells", "size", ...}` rows of room-plans.json) the part of its kind in this scene.
     `taken` = [{"kind", "cells", "part", "footprint"}] in the plan's order; `listed` = [{"kind", "cells", "why"}] of the pieces that took none:
@@ -93,13 +101,14 @@ def take(plan, kinds, boxes, turn=0):
             raise PiecesError(f"the plan's kind {kind!r} is not in room-kinds.json: no piece of it can be made or taken")
         words = [w.lower() for w in kinds[kind].get("letsgo", [])]
         if not words:
-            listed.append({"kind": kind, "cells": piece["cells"], "why": "the kind names no part of Let's Go's (made, or a wall piece)"})
+            listed.append({"kind": kind, "cells": piece["cells"], "size": piece["size"], "side": piece.get("side", "south"), "why": "the kind names no part of Let's Go's (made, or a wall piece)"})
             continue
-        cands = sorted((size_cost(footprint(b, turn), piece["size"]), n) for n, b in boxes.items() if any(w in n.lower() for w in words))
+        # furn-fill-true-size: a part that lies inside the bound at this piece's size comes before one that does not (one table, not the table group), then the nearest size
+        cands = sorted((not within_bound(footprint(b, turn), piece["size"]), size_cost(footprint(b, turn), piece["size"]), n) for n, b in boxes.items() if any(w in n.lower() for w in words))
         if not cands:
-            listed.append({"kind": kind, "cells": piece["cells"], "why": f"no part of this scene is named by {words}"})
+            listed.append({"kind": kind, "cells": piece["cells"], "size": piece["size"], "side": piece.get("side", "south"), "why": f"no part of this scene is named by {words}"})
             continue
-        part = cands[0][1]
+        part = cands[0][2]
         taken.append({"kind": kind, "cells": piece["cells"], "size": piece["size"], "part": part, "footprint": [round(v, 3) for v in footprint(boxes[part], turn)]})
     return taken, listed
 

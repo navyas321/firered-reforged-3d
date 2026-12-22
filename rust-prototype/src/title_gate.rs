@@ -290,9 +290,9 @@ fn update(
     if !gate.held {
         return;
     }
-    // ST-5: no upload limit while the cover is up (a long frame behind a loading screen is not seen).
-    if limit.max_bytes.is_some() {
-        limit.max_bytes = None;
+    // ST-5: a high upload limit while the cover is up (a long frame behind a loading screen is not seen), never none (DARK_ASSET_BYTES_PER_FRAME).
+    if limit.max_bytes != Some(super::DARK_ASSET_BYTES_PER_FRAME) {
+        limit.max_bytes = Some(super::DARK_ASSET_BYTES_PER_FRAME);
     }
     let snap = snapshot(&server, &residency, &roots, &people);
     let world = !s.dirty && residency.pending(&s.game.map, &|h| models::load_over(&server, h)) == 0;
