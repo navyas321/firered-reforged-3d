@@ -50,6 +50,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Game**
 
+- The quest log is in: CONTINUE first shows what you did last, as FireRed does.
+
 **Maps**
 
 **Rooms**
