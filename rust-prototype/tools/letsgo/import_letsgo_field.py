@@ -6901,6 +6901,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         planned = fence_apply.covered(fence_plan_, fence_donors)
         fence_apply.claim(heights, lowered, planned)
         log(f"{mid}: fences: {sum(1 for r in fence_plan_['runs'] if r['source'] == 'model')} run(s) keep the model's fence, {len(fence_donors)} made anew, {len(planned)} cell(s)")
+    if fm.get('signs'):      # a sign something else holds covered, with no board of its own, stands (R15)
+        boards = {tuple(s['cell']) for s in report['signs']} | {(int(math.floor(sum(v[0] for v in t) / 3 + 0.5)), int(math.floor(sum(v[2] for v in t) / 3 + 0.5)))
+                                                               for p_, m_, t in mat_tris if 'sign' in (str(p_) + str(m_)).lower() or 'kanban' in str(m_).lower()}
+        for x, z in area_rules.signs_without_a_board(fm, heights['cover'], boards):
+            lowered[(x, z)] = heights['cover'][z][x]
+            heights['cover'][z][x] = 0.49
+            log(f"{mid}: the sign at ({x}, {z}) was held covered by something else and no board stood there: it stands")
     for s in report['signs']:      # OWN-SIGN: the map's own sign stands on this cell; no fill lays a second one
         x, z = s['cell']
         if 0 <= x < w and 0 <= z < h:

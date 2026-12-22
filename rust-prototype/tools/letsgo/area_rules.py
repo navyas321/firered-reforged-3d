@@ -3476,6 +3476,23 @@ def sign_tile(fm, metatile):
     return len(tilesets) > index and (tilesets[index], metatile) in SIGN_METATILES
 
 
+def signs_without_a_board(fm, cover, boards):
+    """The blocked cells with a sign of FireRed's that something else holds covered (a roof, a crown: `cover` half or more) while no board stands on them
+    (`boards`: the cells a model's sign part or a placed sign stands on). The thing over the cell took FireRed's sign away (R15): it is opened to the fill
+    and to the game's own post. A door's cell is left: its board is the building's."""
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    out = []
+    for x, z in (tuple(s['at']) for s in fm.get('signs', []) if s.get('at')):
+        if not (0 <= z < len(fm['tiles']) and 0 <= x < w) or fm['tiles'][z][x] != 'X' or cover[z][x] < 0.5 or (x, z) in boards:
+            continue
+        if behaviours and behaviours[z * w + x] in DOOR_BEHAVIOURS:
+            continue
+        if fill_kind(fm, x, z) == 'sign' or sign_tile(fm, fm['cells'][z * w + x] & 0x3ff):
+            out.append((x, z))
+    return sorted(out)
+
+
 def signs_under_water(fm, cover, dry):
     """The blocked cells with a sign of FireRed's that only a water sheet holds covered (`cover` half or more, `dry`, the cover without water, under half): the water pass
     trims the sheet to the water's own cells later, and no sign stood there (the placard by Fuchsia's pen, (11, 10))."""
