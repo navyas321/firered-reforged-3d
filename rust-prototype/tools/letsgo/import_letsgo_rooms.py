@@ -46,6 +46,8 @@ import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import own_room
+import room_shell  # noqa: E402
 import run_fit  # noqa: E402
 import tile_colour  # noqa: E402
 import scene_fit  # noqa: E402
@@ -2937,16 +2939,14 @@ def face_rates(pa, pb, pc, ua, ub, uc):
     return rate(along), rate(up)
 
 
-def wall_measure(model, texdir):
-    """What wall_texture and wall_trim read from the model's upright faces at its bounds: the area of each material, the
-    picture's rate along an edge, and the band each material's faces cover (lowest and highest vertex, in the model's units),
-    and the rates up the wall (the fourth), each face's own, read exactly (face_rates). (None when the model has no upright faces at its bounds.)"""
+def wall_faces(model, texdir):
+    """The model's upright faces at its bounds that wear a picture: [(picture, area, low, high, face, columns)], in the model's units."""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
-        return None
+        return []
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces, band, up, plumb = {}, {}, [], {}, {}, {}
+    out = []
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -2960,11 +2960,6 @@ def wall_measure(model, texdir):
         edge = min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near
         if not (inside and edge):
             continue
-        faces.append((mi, f, cols, size, max(pa[1], pb[1], pc[1]), min(pa[1], pb[1], pc[1])))
-    tallest = max((x[4] for x in faces), default=0.0)
-    for mi, f, cols, size, top, low in faces:
-        if top < 0.8 * tallest:
-            continue
         mat = model.m["materials"][mi]
         if see_through(mat, model, texdir):
             continue
@@ -2972,28 +2967,48 @@ def wall_measure(model, texdir):
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
             continue
-        area[t] = area.get(t, 0.0) + size / 2
-        lo, hi = band.get(t, (1e30, -1e30))
-        band[t] = (min(lo, low), max(hi, top))
+        out.append((t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), f, cols))
+    return out
+
+
+def wall_rates(faces):
+    """(the picture's rates along the wall, its rates up it) over these faces (wall_faces), each {picture: [rate]}."""
+    span, up, plumb = {}, {}, {}
+    for t, _, _, _, f, cols in faces:
         uv = cols.get(3)
-        if uv:
-            rates = face_rates(cols[0][f[0]][:3], cols[0][f[1]][:3], cols[0][f[2]][:3], uv[f[0]][:2], uv[f[1]][:2], uv[f[2]][:2])
-            if rates is not None:   # a face with an area has its up rate, a measured zero as well
-                up.setdefault(t, []).append(rates[1])
-            # The rate ALONG the wall (what wall.cells is made of) is read as it always was, on the level edges: this PR changes the rows only.
-            for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
-                d = math.dist(cols[0][a][:3], cols[0][b][:3])
-                du = math.dist(uv[a][:2], uv[b][:2])
-                if d > 1 and du > 1e-4:
-                    # Let's Go maps a wall picture on its own span along the wall and its own up it, so the rate is read on the
-                    # edges that run along (level) and on the edges that run up (plumb) apart; a slanting edge is neither.
-                    lean = abs(cols[0][a][1] - cols[0][b][1]) / d
-                    if lean <= 0.2:
-                        span.setdefault(t, []).append(du / d)
-                    elif lean >= 0.8:
-                        plumb.setdefault(t, []).append(du / d)
+        if not uv:
+            continue
+        rates = face_rates(cols[0][f[0]][:3], cols[0][f[1]][:3], cols[0][f[2]][:3], uv[f[0]][:2], uv[f[1]][:2], uv[f[2]][:2])
+        if rates is not None:   # a face with an area has its up rate, a measured zero as well
+            up.setdefault(t, []).append(rates[1])
+        # The rate ALONG the wall (what wall.cells is made of) is read on the level edges.
+        for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
+            d = math.dist(cols[0][a][:3], cols[0][b][:3])
+            du = math.dist(uv[a][:2], uv[b][:2])
+            if d > 1 and du > 1e-4:
+                # Let's Go maps a wall picture on its own span along the wall and its own up it, so the rate is read on the
+                # edges that run along (level) and on the edges that run up (plumb) apart; a slanting edge is neither.
+                lean = abs(cols[0][a][1] - cols[0][b][1]) / d
+                if lean <= 0.2:
+                    span.setdefault(t, []).append(du / d)
+                elif lean >= 0.8:
+                    plumb.setdefault(t, []).append(du / d)
     for t in plumb:
         span.setdefault(t, list(plumb[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
+    return span, up
+
+
+def wall_measure(model, texdir):
+    """What wall_texture reads from the model's upright faces at its bounds, those of the storey one stands in (O2, room_shell.storey): the area of
+    each material, the picture's rate along an edge, the band each material's faces cover (lowest and highest vertex, in the model's units), and
+    the rates up the wall (the fourth), each face's own, read exactly (face_rates). (None when the model has no upright faces at its bounds.)"""
+    kept, top = room_shell.storey(wall_faces(model, texdir), FLOOR_Y, UNIT)
+    area, band = {}, {}
+    for t, a, low, high, _, _ in kept:
+        area[t] = area.get(t, 0.0) + a
+        lo, hi = band.get(t, (1e30, -1e30))
+        band[t] = (min(lo, low), max(hi, min(high, top)))
+    span, up = wall_rates(kept)
     return (area, span, band, up) if area else None
 
 
@@ -3109,25 +3124,21 @@ def pillar_records(model):
     return sorted(out, key=lambda r: (r["at"][1], r["at"][0], r["part"]))
 
 
-def wall_trim(model, texdir, trim_share=0.2):
-    """The wall's second picture (a cabin's wood frame beside its paint): the runner-up material of wall_texture when it
-    covers `trim_share` of the area or more, else None. Returns {texture, cells, share, band: [low, high] (cells above the
-    lowest wall face), post: the width in cells of a strip of it at each end of a wall side}. The split is by area: the
-    posts are as wide as the share says one cell's side gives the trim (never over half a cell), and a band that does not
-    reach the wall's height is laid continuously along the side."""
+def wall_trim(model, texdir):
+    """O2: the wall's bands (a wainscot, a cornice, a cabin's wood frame): the pictures beside wall_texture's that go along half the room's sides or
+    more (room_shell.bands). [{texture, cells, share, band: [low, high] (cells above the floor), post: 0}], lowest first, or None."""
+    faces = wall_faces(model, texdir)
     m = wall_measure(model, texdir)
-    if m is None or len(m[0]) < 2:
+    if m is None:
         return None
-    area, span, band, _ = m
-    ranked = sorted(area, key=area.get, reverse=True)
-    t, total = ranked[1], sum(area.values())
-    share = area[t] / total
-    if share < trim_share:
-        return None
-    base = min(lo for lo, _ in band.values())
-    lo, hi = band[t]
-    return {"texture": t, "cells": cells_per_repeat(span, t), "share": round(share, 2),
-            "band": [round((lo - base) / UNIT, 3), round((hi - base) / UNIT, 3)], "post": round(min(0.5, share), 2)}
+    wall = max(m[0], key=m[0].get)
+    _, top = room_shell.storey(faces, FLOOR_Y, UNIT)
+    (x0, x1), (z0, z1) = room_box(model)
+    base = min(lo for lo, _ in m[2].values())
+    span, _ = wall_rates([f for f in faces if f[2] < top])
+    out = [{"texture": t, "cells": cells_per_repeat(span, t), "share": round(share, 2), "band": [round((lo - base) / UNIT, 3), round((hi - base) / UNIT, 3)], "post": 0}
+           for t, lo, hi, share in room_shell.bands([f[:4] for f in faces], wall, FLOOR_Y, top, 2 * ((x1 - x0) + (z1 - z0))) if t in span]
+    return out or None
 
 
 def wall_texture(model, texdir):
@@ -3370,8 +3381,18 @@ def level_faces(model, at=None):
     return [(mi, f, cols, a) for mi, f, cols, a, y in ups if abs(y - floor_y) <= 15]
 
 
+FLOOR_REACH = 0.15 * UNIT      # O1: how far a floor part's top may lie from FLOOR_Y and still be the floor one walks
+
+
+def floor_parts_of(model):
+    """O1: the model's floor parts at the level one walks (own_room.floor_parts)."""
+    return own_room.floor_parts(model, lambda n: "floor" in tokens(n) and not (set(STAIR_WORDS) & tokens(n)), FLOOR_Y, FLOOR_REACH)
+
+
 def room_box(model):
 
+    if model.box is None:
+        model.box = own_room.floor_box(floor_parts_of(model))
     if model.box is None:
         f = model.surface("floor")
         if f is None:
@@ -5306,12 +5327,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         texdir = textures_for(romfs, own.folder, work)
         entry = {"letsgo": room["letsgo"], "pieces": {}}
         # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
-        bone = own.surface("floor")
+        walked = own_room.floor_part(own, floor_parts_of(own))      # O1: the floor one walks; none at that level: the level faces' picture
+        bone = walked
         # (a ground only counts where it lies at or above the floor part's top: a lawn seen below the floor is not stood on)
-        ftop = own.extent([bone])[1][1] if bone is not None and own.extent([bone]) else 0.0
+        ftop = own.extent([bone])[1][1] if bone is not None else FLOOR_Y
         t, cells = ground_texture(own, texdir, ftop - 1.0)
         if not t:
-            t, cells = base_texture(own, texdir, bone, level=not frozen(name)) if bone is not None else floor_texture(own, texdir)
+            t, cells = base_texture(own, texdir, bone, level=True) if bone is not None else floor_texture(own, texdir)
         if t:
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
@@ -5339,13 +5361,15 @@ def make_rooms(run, rooms, log=print, announce=None):
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
             entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
-            # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).
-            trim = None if frozen(name) else wall_trim(own, texdir)
+            # O2: the wall's bands (a wainscot, a cornice), in every room.
+            trim = wall_trim(own, texdir)
             if trim:
-                file = f"{own.folder}_{trim['texture']}.png"
-                copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
-                entry["wall"]["trim"] = {**trim, "texture": "letsgo/rooms/" + file}
-                log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
+                entry["wall"]["trim"] = []
+                for one in trim:
+                    file = f"{own.folder}_{one['texture']}.png"
+                    copies.append((os.path.join(texdir, one["texture"] + ".png"), os.path.join(dest, file)))
+                    entry["wall"]["trim"].append({**one, "texture": "letsgo/rooms/" + file})
+                    log(f"rooms: {name}: wall band {file} {one['share']:.0%}, {one['band']}")
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
