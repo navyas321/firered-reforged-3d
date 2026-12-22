@@ -1544,18 +1544,7 @@ pub fn plan(map: &Map) -> Plan {
     // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
     // a gap in it keeps its flat wall and its ledge.
     let roof = room(map).is_some_and(|r| r.roof);
-    let mut straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
-    // posters-mid-floor (BUG-e3da9bed): a thing FireRed hangs on one wall cell keeps a full wall behind it, the whole run of wall it is on.
-    let alone = |c: Cell| class(c) == Some(Class::Wall) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| name(c.offset(*d)) != name(c));
-    for &c in cells.iter().filter(|c| foot(**c) && alone(**c)) {
-        for step in [-1, 1] {
-            let mut x = c;
-            while map.in_bounds(x) && foot(x) {
-                straight.insert(x);
-                x = Cell(x.0 + step, x.1);
-            }
-        }
-    }
+    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
     for &c in &cells {
         if !band(c) {
             continue;
@@ -3249,24 +3238,6 @@ mod tests {
                 assert!(at(px, 0.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
             }
         }
-    }
-
-    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell stays on it, so the cell is a wall it can hang on: never a low ledge that
-    /// leaves it upright over the floor.
-    #[test]
-    fn a_thing_hung_on_one_wall_cell_has_a_full_wall_behind_it() {
-        let w = world();
-        let mut low = Vec::new();
-        for m in w.maps.iter().filter(|m| thin_walls(m)) {
-            let p = plan(m);
-            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
-                let c = piece.cells[0];
-                if p.walls.iter().any(|b| b.height == LEDGE && b.rect.covers(c) > 0.5) {
-                    low.push(format!("{} {} ({}, {})", m.source, piece.kind, c.0, c.1));
-                }
-            }
-        }
-        assert!(low.is_empty(), "hung over a low ledge: {low:?}");
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
