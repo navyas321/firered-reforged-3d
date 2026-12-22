@@ -1,0 +1,11 @@
+{
+  "id": "a-buildings-wing-does-not-end-in-the-air",
+  "areas": [
+    "pewter",
+    "safari_zone_west",
+    "vermilion"
+  ],
+  "changes": "A building is placed by one of its doors. Where a wing of it stood over lower ground than that door, the wall ended in the air and one saw under it: the Pewter Museum's front showed a dark band and the terrace behind it. The wall now goes down to the ground",
+  "gains": "the Pewter Museum and the other buildings stand on the ground all round",
+  "at": "1.4.0"
+}
