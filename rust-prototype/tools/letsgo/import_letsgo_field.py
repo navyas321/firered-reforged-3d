@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach  # noqa: E402
+import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -567,18 +567,18 @@ def bridge_offset(md):
     return (md.get('bridge_lead') or md)['offset']
 
 
-def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
+def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid, kind=None, what='paving and stone'):
     """paving-holes-laid: (`cut_mark` less the holes `hole_lay.lay_holes` lays, the `lay` for gf2glb.convert or None): paving and stone over a staying hole is
     cut at the sample lines and laid on the walked height instead of dropped for the game's sheet."""
     root = md['root']
-    info = hole_lay.layers(md['rec']['m'], root, w, h, res, offset)
+    info = hole_lay.layers(md['rec']['m'], root, w, h, res, offset, kind=kind)
     laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes))
     n = sum(map(sum, laid))
     if not n:
         return cut_mark, None
-    log(f"{mid}: paving-holes-laid: {n} marked sample(s) are no hole: the model's paving or stone over them is laid on the walked height")
+    log(f"{mid}: paving-holes-laid: {n} marked sample(s) are no hole: the model's {what} over them is laid on the walked height")
     tx, tz, s = root
-    lay = dict(squares=hole_lay.lay_squares(laid, res, root), ground=hole_lay.paving_kind, up=terrain.STAND_NORMAL,
+    lay = dict(squares=hole_lay.lay_squares(laid, res, root), ground=kind or hole_lay.paving_kind, up=terrain.STAND_NORMAL,
                y=lambda x, z, laid=laid, grid=grid, tx=tx, tz=tz, s=s: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
                                                                        if hole_lay.inside(laid, res, x * s + tx, z * s + tz) else None))
     return ground_cut.without_freed(cut_mark, laid), lay
@@ -3329,8 +3329,10 @@ def fence_leftover_trim(md, kept, fm, mid, already=()):
     tx0, tz0 = md['root'][0], md['root'][1]
     key = lambda tri: area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
     tris = [tri for t in kept if t['kind'] == 'fence' for p in t['parts'] if p['kind'] == 'fence' for _, tri in p['tris'] if key(tri) not in already]
-    _, loose = area_rules.whole_fence_cells(fm, [tuple((v[0], v[2]) for v in tri) for tri in tris])
-    return {key(tris[i]) for i in loose}
+    xz = [tuple((v[0], v[2]) for v in tri) for tri in tris]
+    _, loose = area_rules.whole_fence_cells(fm, xz)
+    # fence-doubles: a post with no rail beside it stands alone wherever it stands, on a fence cell or not (Route 8's row of six at z 8.75)
+    return {key(tris[i]) for i in loose} | {key(tris[i]) for i in area_rules.lone_post_triangles(xz)}
 
 
 def tree_fit_maps(maps, rows_by_map):
@@ -5699,7 +5701,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
             # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
             cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
-            cut_mark, md['lay'] = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
+            cut_mark, lay_p = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
+            # lawn-holes-laid (the README's Cerulean lawn): the same for a lawn or soil hole, whose model ground each sample has (the game's flat sheet of the hole
+            # wore a stair of one dirt weight a sample): the model's own ground, vertex weights and all, on the walked height
+            cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground')
+            md['lay'] = hole_lay.merge_lays(lay_p, lay_l)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
             cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
@@ -6196,6 +6202,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['fill'] = area_rules.fill(dict(fm, forced_tree_cells=forced_tree_cells) if forced_tree_cells else fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
+    # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
+    hill, _ = hill_mound.plan(hill_mound.grass_hill_cells(fm, {tuple(f['cell']) for f in heights['fill'] if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')})) if not cave and not fm.get('indoor') else (set(), set())
+    if hill:
+        heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in hill]
+        heights['hill'] = [list(c) for c in sorted(hill)]
+        for x, z in hill:
+            heights['cover'][z][x] = 1.0
+        log(f"{mid}: hill mound: {len(hill)} blocked hill cell(s) take a grass mound instead of rocks")
     if mound_cells:
         mf = [f for f in heights['fill'] if f.get('mound')]
         log(f"{mid}: stone cells: {len(mound_cells)} mound candidates, {len(mf)} mounds, {sum(1 for f in heights['fill'] if f.get('mound_fallback'))} fall back to today's fill")
@@ -7193,7 +7207,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj)
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
@@ -7830,6 +7844,8 @@ def wet_unit_made(unit):
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
         decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)
+        entry = json.load(open(path, encoding='utf-8'))[mid]
+        hill_mound.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # hill-foot-lime: a grass mound over a hill's blocked cells
         entry = json.load(open(path, encoding='utf-8'))[mid]
         sea_reach.apply(out, entry, maps_[mid], log=lines.append, mid=mid)      # sea-edge-overlap: the cells past an edge the map's own sea sheet covers (the fill leaves them)
     finally:

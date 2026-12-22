@@ -1947,9 +1947,12 @@ def front_slice(mdl, bone, e, box):
             axis = 0 if across_x else 2
             other = 2 if across_x else 0
             area = 0.0
+            toward = 1.0 if q in (0, 1) else -1.0
             for mi, f, cols, nr in tris:
                 ps = [cols[0][v] for v in f]
-                if all(abs(p[axis] - front) < 0.5 for p in ps):
+                # FURNITURE-NOT-DROPPED D: every triangle that looks into the room counts, by its area on the front plane, wherever it lies in the slice (an elevator's leaves
+                # stand a little behind their frame); one that looks at the wall or lies edge-on adds nothing.
+                if nr[f[0]][axis] * toward > 0.2:
                     area += abs((ps[1][other] - ps[0][other]) * (ps[2][1] - ps[0][1]) - (ps[2][other] - ps[0][other]) * (ps[1][1] - ps[0][1])) / 2
             if area >= 0.5 * ((z1 - z0) if across_x else (x1 - x0)) * (y1 - y0):
                 i = len(mdl.m["bones"]) + len(mdl.objects)
