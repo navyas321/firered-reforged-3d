@@ -2729,8 +2729,10 @@ mod tests {
                 assert!(drawn.iter().any(|b| b.rect == r), "{}: {c:?} is a block in the floor and is drawn whole", m.source);
             }
             if m.source == "SevenIsland_Harbor" {
+                // D-1389: the harbour's blocks beside the walkway are its railings, pieces on floor: no wall box stands there
                 for c in [Cell(6, 5), Cell(10, 5), Cell(7, 6), Cell(9, 6)] {
-                    assert!(closed.contains(&c), "Seven Island's harbour: {c:?} is a block beside the walkway");
+                    assert!(!closed.contains(&c) && p.floor.contains(&c), "Seven Island's harbour: {c:?} is floor beside the walkway");
+                    assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&c)), "Seven Island's harbour: {c:?} is in a run of rail");
                 }
                 assert!(!closed.contains(&Cell(3, 12)), "the near wall's row keeps its one partition");
             }
@@ -4708,10 +4710,10 @@ mod tests {
         }
     }
 
-    /// One Island's harbour (rooms-sevii-harbours-rc): the water under the pier's end, (7..10, 7) (the pier kind's 0x2ac..0x2af, MB_OCEAN_WATER
-    /// in FireRed's data), is the sea's water with no floor; the pier's rail at (6,4) (MB_NORMAL, FireRed blocks it) is wall mass, no floor.
+    /// D-1389 (the harbours as docks): a quay's green railings are pieces on floor, never wall boxes; the sea at the pier's end (the rim cells and the
+    /// gangway's 0x2ad) is water with no floor. Every one of the island harbours.
     #[test]
-    fn one_islands_pier_end_is_water_and_its_rail_is_wall() {
+    fn a_harbours_rails_are_pieces_on_floor_and_no_wall_box() {
         let w = world();
         let m = w.maps.iter().find(|m| m.source == "OneIsland_Harbor").unwrap();
         let p = plan(m);
@@ -4720,7 +4722,26 @@ mod tests {
             assert!(m.water(c) && p.water.contains(&c) && !p.floor.contains(&c), "{c:?}: the water under the pier's end is water, no floor");
         }
         let rail = Cell(6, 4);
-        assert!(!m.terrain_walkable(rail) && !p.floor.contains(&rail) && !p.water.contains(&rail), "{rail:?}: the rail is wall mass");
+        assert!(!m.terrain_walkable(rail) && p.floor.contains(&rail) && !p.water.contains(&rail), "{rail:?}: the rail stands on floor");
+        assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&rail)), "{rail:?}: in a run of rail");
+        // the near railing along the bottom is a rail too
+        assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&Cell(0, 12))), "the near rail");
+    }
+
+    /// D-1389: a rail run's file is made for its own cells, so the game lays it on them: the run's middle, scale 1, whatever stands north of it.
+    #[test]
+    fn a_rail_run_is_laid_on_its_own_cells() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "OneIsland_Harbor").unwrap();
+        let p = plan(m);
+        for run in p.pieces.iter().filter(|q| q.kind == "quay rail") {
+            let [width, depth] = run.rect.size();
+            let size = if matches!(run.front, Side::South | Side::North) { [width, depth] } else { [depth, width] };
+            let (at, scale, repeat) = lay_piece(m, &p, run, run.front, size, 0.0, false);
+            assert!(repeat.is_none() && (scale[0] - 1.0).abs() < 1e-6 && (scale[1] - 1.0).abs() < 1e-6, "{:?}: {scale:?}", run.cells);
+            let mid = run.rect.centre();
+            assert!((at[0] - mid[0]).abs() < 1e-6 && (at[1] - mid[1]).abs() < 1e-6, "{:?}: {at:?} not {mid:?}", run.cells);
+        }
     }
 
     /// The gyms and the Elite Four's rooms: the map, the leader's place in FireRed's own map.json (x, y, MOVEMENT_TYPE_FACE_DOWN for all of
