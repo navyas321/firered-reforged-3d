@@ -155,7 +155,9 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
     }
     // BUG-d9bee3db: a roof's eave under a raised camera (above his head, a metre or more below the eye, on his side of him): cleared at the lens, within
     // EAVE_ASIDE of the line. At the camera's usual height there is no such piece.
-    if building && p[1] > head[1] + 1.2 && p[1] < eye[1] - 1.0 {
+    // BUG-079e801d: with the camera high over him, a roof right under the lens too (Celadon's Gym south of the fountain: 0.4 under the eye).
+    let roof_top = if eye[1] - head[1] > 3.0 { eye[1] - 0.2 } else { eye[1] - 1.0 };
+    if building && p[1] > head[1] + 1.2 && p[1] < roof_top {
         let flat = (line[0] * line[0] + line[2] * line[2]).max(1e-4);
         let along = (rel[0] * line[0] + rel[2] * line[2]) / flat;
         let aside = (rel[0] * line[2] - rel[2] * line[0]).abs() / flat.sqrt();
