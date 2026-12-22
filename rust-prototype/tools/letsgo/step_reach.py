@@ -22,6 +22,7 @@ import os
 HERE = os.path.dirname(os.path.abspath(__file__))
 _DYNAMIC = {'getattr', '__import__', 'importlib', 'eval', 'exec', 'globals', 'vars'}
 _cache = {}
+_digests = {}   # (roots, wide, the folder's files as they stand) -> digest
 _mods = {}      # (path, size, modified time) -> the _Mod read from that file: one read, parse and walk per file per run (a changed file is read again)
 
 
@@ -120,6 +121,12 @@ def _mod_once(folder, name):
     return _mods[key]
 
 
+def _folder_state(folder):
+    """Every module file of the folder with its size and modified time."""
+    folder = os.path.abspath(folder)
+    return folder, tuple((n, st.st_size, st.st_mtime_ns) for n in sorted(_local_modules(folder)) for st in [os.stat(os.path.join(folder, n + '.py'))])
+
+
 def _local_modules(folder):
     return {f[:-3] for f in os.listdir(folder) if f.endswith('.py') and not f.startswith('test_')}
 
@@ -131,7 +138,7 @@ def reach(roots, folder=HERE, wide=True):
 
     def mod(name):
         if name not in mods:
-            mods[name] = _Mod(folder, name)
+            mods[name] = _mod_once(folder, name)
         return mods[name]
 
     seen = {}
@@ -221,11 +228,15 @@ def _bare(root, name_node):
 
 
 def digest(roots, folder=HERE, wide=True):
-    """sha256 of the source `reach(roots)` finds, with each piece's module and name."""
-    h = hashlib.sha256()
-    for (m, name), src in sorted(reach(roots, folder, wide).items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
-        h.update(('%s:%s\n%s\n' % (m, name, src)).encode())
-    return h.hexdigest()
+    """sha256 of the source `reach(roots)` finds, with each piece's module and name; walked once for the folder as it stands (an update asked it again
+    for each of 160 maps whose key holds the whole reach: the walk was the update plan's whole time)."""
+    key = (tuple(roots), wide, _folder_state(folder))
+    if key not in _digests:
+        h = hashlib.sha256()
+        for (m, name), src in sorted(reach(roots, folder, wide).items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
+            h.update(('%s:%s\n%s\n' % (m, name, src)).encode())
+        _digests[key] = h.hexdigest()
+    return _digests[key]
 
 
 def modules(roots, folder=HERE):

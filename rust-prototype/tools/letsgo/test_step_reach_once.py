@@ -52,3 +52,15 @@ def test_a_module_is_built_once_and_a_changed_file_is_read_again(tmp_path):
     path.write_text('def f():\n    return 22\n', encoding='utf-8')
     again = step_reach.source_of('m', 'f', folder)
     assert again[2] is not first[2] and again[0].endswith('return 22')
+
+
+def test_the_whole_reach_is_walked_once_for_all_maps_and_again_when_a_file_changed(tmp_path, monkeypatch):
+    folder = str(tmp_path)
+    (tmp_path / 'm.py').write_text('def f():\n    return 1\n', encoding='utf-8')
+    walks = []
+    reach = step_reach.reach
+    monkeypatch.setattr(step_reach, 'reach', lambda *a: walks.append(1) or reach(*a))
+    first = step_reach.digest([('m', 'f')], folder)
+    assert [step_reach.digest([('m', 'f')], folder) for _ in range(160)] == [first] * 160 and len(walks) == 1
+    (tmp_path / 'm.py').write_text('def f():\n    return 22\n', encoding='utf-8')
+    assert step_reach.digest([('m', 'f')], folder) != first and len(walks) == 2
