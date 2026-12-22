@@ -15,6 +15,8 @@ ROW = os.path.join(PROTO, "..", "installer", "recipes", "letsgo_scenery", "no-mo
 # read in the 1.3.2 files: a rock stood here, on FireRed's Museum, Pokemon Center or Gym wall beside the narrower building
 WALLS = [("pewter", (23, 4)), ("pewter", (27, 4)), ("pewter", (15, 25)), ("viridian", (24, 26)), ("viridian", (28, 26))]
 CLIFF = [("route2", (15, 11)), ("route11", (5, 7))]
+# BUG-d4e4501a: walls of a stone metatile: the front corner of Viridian's Mart, and the cells beside Route 5's south gate house
+WALLS += [("viridian", (34, 19)), ("viridian", (34, 18)), ("route5", (22, 34)), ("route5", (22, 36))]
 
 
 def real_maps():

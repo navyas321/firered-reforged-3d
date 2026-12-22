@@ -144,16 +144,32 @@ def bare_body_cells(fm, maps, cover):
                   if fm['tiles'][c[1]][c[0]] == 'X' and (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and cover[c[1]][c[0]] < 0.5)
 
 
+STONE_ACROSS, STONE_DEEP = 3, 6      # a stone cell this near a way in is its building's wall; farther, a town's stone is its cliff too
+
+
 def building_wall_cells(fm, maps):
-    """mounds-in-buildings: the blocked cells FireRed draws a building on (`drawn_body_cells`, without the cave mouths, whose body is cliff) that are no stone: a wall,
-    a roof or a statue. Where Let's Go's building is narrower than FireRed's, the fill takes no rock on one (area_rules.fill): a mound never stands for a wall (D-703,
-    D-1277). Outdoors only."""
+    """mounds-in-buildings: the blocked cells FireRed draws a building on (`drawn_body_cells`, without the cave mouths, whose body is cliff): a wall, a roof or a
+    statue, of a stone metatile too (BUG-d4e4501a: a town's walls are its `stone_metatiles`, so a boulder stood at the front corner of Viridian's Mart and by
+    Route 5's gate house). Where Let's Go's building is narrower than FireRed's, the fill takes no rock on one (area_rules.fill): a mound never stands for a wall
+    (D-703, D-1277). Outdoors only."""
     if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
         return set()
     built = dict(fm, warps=[w for w in fm.get('warps', []) if maps.get(w['map'], {}).get('map_type') != 'MAP_TYPE_UNDERGROUND'])
     w = len(fm['tiles'][0])
     stone = set(fm.get('stone_metatiles') or [])
-    return {c for c in drawn_body_cells(built, maps) if fm['tiles'][c[1]][c[0]] == 'X' and (fm['cells'][c[1] * w + c[0]] & 0x3ff) not in stone}
+    ways = [(tuple(wp['at']), way_in(built, tuple(wp['at']))) for wp in built['warps'] if maps.get(wp['map'], {}).get('indoor')]
+
+    def by_the_door(c):      # the building round its own way in: STONE_ACROSS cells to each side of it, STONE_DEEP rows into it
+        for (x, z), into in ways:
+            if into is None:
+                continue
+            dx, dz = c[0] - x, c[1] - z
+            deep, across = dx * into[0] + dz * into[1], abs(dx * into[1] - dz * into[0])
+            if 0 <= deep <= STONE_DEEP and across <= STONE_ACROSS:
+                return True
+        return False
+    return {c for c in drawn_body_cells(built, maps)
+            if fm['tiles'][c[1]][c[0]] == 'X' and ((fm['cells'][c[1] * w + c[0]] & 0x3ff) not in stone or by_the_door(c))}
 
 
 def _kit_bodies(fm, maps, no_building):
