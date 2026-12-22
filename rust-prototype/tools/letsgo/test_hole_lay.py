@@ -257,7 +257,7 @@ def test_the_cell_by_cell_row_names_only_table_maps_that_are_not_caves_and_inclu
     row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                        'a-hole-with-a-cell-the-rules-cannot-lay-is-laid-cell-by-cell.json')
     j = json.load(open(row, encoding='utf-8'))
-    assert j['at'] == '1.3.3' and 'route14' in j['areas'] and j['areas'] == sorted(j['areas'])
+    assert j['at'] == '1.3.2' and 'route14' in j['areas'] and j['areas'] == sorted(j['areas'])
     rows = ilf.plan()
     for m in j['areas']:
         assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m

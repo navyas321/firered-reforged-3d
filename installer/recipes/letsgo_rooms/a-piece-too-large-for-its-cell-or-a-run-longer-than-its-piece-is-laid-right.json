@@ -121,5 +121,5 @@
   ],
   "changes": "A room's furniture whose one piece did not fit every run of its kind (a piece far larger than its cell, a run longer than its piece, one big machine laid over a group and also standing alone) is drawn right: a part of a few lumps is offered as a lump of its own, a standing kind is laid as whole pieces side by side along a longer run, and each single run of a kind laid whole over a group takes a variant at its own size",
   "gains": "No furniture scaled to a speck or stretched across a run, and a single machine beside a group of them is its own size",
-  "at": "1.3.3"
+  "at": "1.3.2"
 }

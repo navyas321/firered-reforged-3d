@@ -38,5 +38,5 @@
   ],
   "changes": "A counter (or machine) made as one piece over a group of cells is measured over each of its groups on that group's own box, so it is no longer covered a second time by straight bars; a group too small for it and a counter's single cells are drawn with the straight bar, not with the whole counter shrunk onto them",
   "gains": "one counter where two were drawn over each other, with no open boxes at its ends",
-  "at": "1.3.3"
+  "at": "1.3.2"
 }

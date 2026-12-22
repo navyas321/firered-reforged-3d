@@ -1,4 +1,4 @@
-"""sea-foam-gap (1.3.3): a sea shore edge whose own foam Let's Go has 1.5 to 4 cells away got none. It now gets a strip when that foam is of the same shore: its
+"""sea-foam-gap (1.3.2): a sea shore edge whose own foam Let's Go has 1.5 to 4 cells away got none. It now gets a strip when that foam is of the same shore: its
 nearest FireRed shore edge faces the way ours does and it stands no more than 0.75 out on our water side. Foam of another bank, round a corner, or out on the
 sea gives none. Made-up coasts, the wet step run to its end."""
 import json

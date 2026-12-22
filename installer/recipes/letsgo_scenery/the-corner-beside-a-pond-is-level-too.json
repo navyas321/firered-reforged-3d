@@ -3,5 +3,5 @@
   "areas": ["pallet"],
   "changes": "Beside Pallet Town's pond the cell at the pond's corner kept a filled square a step under the level ground round it. It is level like the cells along the pond's sides.",
   "gains": "no lime square with a step at the corner of Pallet's pond",
-  "at": "1.3.3"
+  "at": "1.3.2"
 }

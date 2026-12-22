@@ -110,7 +110,7 @@ MAP_SONGS+=[296,299,312]
 # Recipe 16 (1.3.2, row "every-song-firered-can-reach"): the four songs FireRed reaches that none of the lists above render: MUS_SCHOOL (267, the Sevault Canyon house's
 # scripts), MUS_TITLE (278, the title screen), MUS_HALL_OF_FAME (286) and MUS_VS_DEOXYS (339, DEOXYS's battle song). Each is a whole song; any length over 10 s is believable.
 MAP_SONGS+=[267,278,286,339]
-# Recipe 17 (1.3.3, row "the-teachy-tvs-song"): MUS_TEACHY_TV_MENU (346), the song of the Teachy TV's list of lessons (teachy_tv.c; teachy_tv.rs). Its own length (below).
+# Recipe 17 (1.3.2, row "the-teachy-tvs-song"): MUS_TEACHY_TV_MENU (346), the song of the Teachy TV's list of lessons (teachy_tv.c; teachy_tv.rs). Its own length (below).
 MAP_SONGS+=[346]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
