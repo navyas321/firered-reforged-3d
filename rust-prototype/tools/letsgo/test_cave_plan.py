@@ -426,3 +426,18 @@ def test_the_rock_stairs_of_the_named_caves_rise_in_treads():
                 treads = [cave_plan.sample_height(p, c, 0, j) for j in range(cave_plan.RES)]
                 assert all(a - b > 0.05 for a, b in zip(treads, treads[1:])), (fm['id'], c, treads)
     assert stairs >= 18, stairs
+
+
+def test_cerulean_cave_1fs_flat_grey_sheets_are_cut_by_the_one_plan():
+    """BUG-f9134e5a: at (33,16) a sheet of the model's `greenblend01` lay flat along the floor. It is ground to the plan, and its cells are planned floor, so
+    every triangle of it over them is cut away and the plan's floor alone is drawn there."""
+    with open(game_data.data_file('world.json', PROTO), encoding='utf-8') as f:
+        world = json.load(f)['maps']
+    fm = next(m for m in (world.values() if isinstance(world, dict) else world) if m['id'] == 'cerulean_cave_1f')
+    p = cave_plan.plan(fm)
+    assert cave_plan.stays(True)('greenblend01_com'), 'the sheet is cut with the ground, never carried along as a thing'
+    cut = cave_plan.model_cut(p, 1.0, 0.0, 0.0, 0.0)
+    for x, z in ((32, 16), (33, 15), (33, 16), (33, 17), (34, 16)):
+        assert p['kind'][(x, z)] == 'floor', (x, z)
+        sheet = ((x - 0.5, 0.0, z - 0.5), (x + 0.5, 0.0, z - 0.5), (x + 0.5, 0.0, z + 0.5))
+        assert cut('greenblend01_com', sheet) == [], ((x, z), cut('greenblend01_com', sheet))
