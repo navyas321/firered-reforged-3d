@@ -1606,16 +1606,7 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
         return Err(format!("expected output missing: {}", from.display()));
     }
     let (new, old) = (beside(to, ".new"), beside(to, ".old"));
-    if new.exists() {
-        std::fs::remove_dir_all(&new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
-    }
-    if old.exists() {
-        if to.exists() {
-            std::fs::remove_dir_all(&old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
-        } else {
-            std::fs::rename(&old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
-        }
-    }
+    clear_earlier(to, &new, &old)?;
     let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
     if let Some(free) = free.filter(|free| *free < need) {
         return Err(format!(
@@ -1635,15 +1626,34 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
             "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again.{left}"
         ));
     }
+    swap_in(&new, to, &old)
+}
+
+fn clear_earlier(to: &Path, new: &Path, old: &Path) -> Result<(), String> {
+    if new.exists() {
+        std::fs::remove_dir_all(new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
+    }
+    if old.exists() {
+        if to.exists() {
+            std::fs::remove_dir_all(old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
+        } else {
+            std::fs::rename(old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The new files `new` (beside `to`) replace `to`: `to` is renamed to `old`, `new` renamed in, `old` deleted last (see replace_dir_with).
+fn swap_in(new: &Path, to: &Path, old: &Path) -> Result<(), String> {
     let had = to.exists();
     if had {
-        if let Err(e) = std::fs::rename(to, &old) {
-            let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+        if let Err(e) = std::fs::rename(to, old) {
+            let left = std::fs::remove_dir_all(new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
             return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.{left}", to.display()));
         }
     }
-    if let Err(e) = std::fs::rename(&new, to) {
-        let back = if had { std::fs::rename(&old, to).err() } else { None };
+    if let Err(e) = std::fs::rename(new, to) {
+        let back = if had { std::fs::rename(old, to).err() } else { None };
         return Err(match back {
             None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
             Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
@@ -1653,13 +1663,39 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
     // delete). A copy another program still holds is left for the next run, which deletes `<to>.old` before it does anything; it never fails
     // an import whose files are already in the game.
     if had {
-        let _ = std::fs::remove_dir_all(&old);
+        let _ = std::fs::remove_dir_all(old);
     }
     Ok(())
 }
 
+/// The made folder `from` goes in place of `to` by RENAME, not by copy (speed review rec 7: the copy of the made files took about 2.5 minutes of an update): the work folder is
+/// renamed to `<to>.new` (it works only on one drive, and when no program holds the folder) and swapped in as a copy would be. Returns None when the rename is not possible
+/// (another drive, a folder in use, `from` missing): nothing was changed, and the caller copies as before.
+fn move_into_place(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Option<Result<(), String>> {
+    if !from.is_dir() {
+        return None;
+    }
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    if let Err(e) = clear_earlier(to, &new, &old) {
+        return Some(Err(e));
+    }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);      // a first install has no assets folder yet (the copy makes it too)
+    }
+    // A folder that cannot be renamed (another drive, in use) is left exactly where it was: the copy takes over.
+    rename(from, &new).ok()?;
+    Some(swap_in(&new, to, &old))
+}
+
+fn replace_dir_using(from: &Path, to: &Path, free: Option<u64>, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
+    match move_into_place(from, to, rename) {
+        Some(done) => done,
+        None => replace_dir_with(from, to, free, copy_file),
+    }
+}
+
 fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
-    replace_dir_with(from, to, system::free_space(to), &|a, b| std::fs::copy(a, b))
+    replace_dir_using(from, to, system::free_space(to), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b))
 }
 
 /// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
@@ -2671,6 +2707,73 @@ mod tests {
         let err = super::replace_dir_with(&from, &to, None, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
         assert!(err.contains("locked"), "{err}");
         assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were restored");
+    }
+
+    /// Rec 7: on one drive the made folder is renamed into place, not copied: the files are the new ones, the work folder is gone (nothing was written twice), and
+    /// neither `.new` nor `.old` is left; the old folder's own files are gone.
+    #[test]
+    fn a_made_folder_on_the_games_drive_is_renamed_into_place_and_not_copied() {
+        let guard = crate::testdir::TestDir::new("replace-rename");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&to.join("gone.txt"), "old");
+        let copies = std::cell::Cell::new(0);
+        super::replace_dir_using(&from, &to, None, &|a, b| std::fs::rename(a, b), &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 0, "no file was copied");
+        assert_eq!(std::fs::read_to_string(to.join("sub/b.txt")).unwrap(), "new b");
+        assert!(!to.join("gone.txt").exists(), "the old folder is replaced whole");
+        assert!(!from.exists(), "the work folder was moved, not left beside a second copy");
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists());
+    }
+
+    /// A drive too short for a COPY is no reason to refuse a rename: nothing new is written.
+    #[test]
+    fn a_rename_needs_no_free_space() {
+        let guard = crate::testdir::TestDir::new("replace-rename-free");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/models"));
+        put(&from.join("big.bin"), &"x".repeat(3 << 20));
+        super::replace_dir_using(&from, &to, Some(1), &|a, b| std::fs::rename(a, b), &|a, b| std::fs::copy(a, b)).unwrap();
+        assert!(to.join("big.bin").is_file());
+    }
+
+    /// Another drive (or a folder a program holds): the rename fails, nothing was changed, and the copy runs as it always did.
+    #[test]
+    fn a_rename_that_cannot_be_done_falls_back_to_the_copy_with_the_old_folder_untouched() {
+        let guard = crate::testdir::TestDir::new("replace-rename-fallback");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/items"));
+        put(&from.join("a.txt"), "new a");
+        put(&to.join("keep.txt"), "old keep");
+        let copies = std::cell::Cell::new(0);
+        let cross_drive = |_: &Path, _: &Path| Err(std::io::Error::other("not the same drive"));
+        super::replace_dir_using(&from, &to, Some(u64::MAX), &cross_drive, &|a, b| { copies.set(copies.get() + 1); std::fs::copy(a, b) }).unwrap();
+        assert_eq!(copies.get(), 1, "the copy ran");
+        assert_eq!(std::fs::read_to_string(to.join("a.txt")).unwrap(), "new a");
+        assert!(from.join("a.txt").is_file(), "a copy leaves the work folder as it was");
+        // and a copy that fails after a failed rename still leaves the old folder exactly as it was
+        let to2 = root.join("game/assets/music");
+        put(&to2.join("keep.txt"), "old keep 2");
+        let err = super::replace_dir_using(&from, &to2, None, &cross_drive, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to2.join("keep.txt")).unwrap(), "old keep 2");
+    }
+
+    /// An earlier run stopped between the two renames: `<to>.old` and no `<to>`; the rename path puts it back first, as the copy path does.
+    #[test]
+    fn an_earlier_stop_between_the_renames_is_put_back_before_a_rename_too() {
+        let guard = crate::testdir::TestDir::new("replace-rename-leftover");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
+        // the rename of the made folder into `.new` fails: the old folder must be back in place, not left as `.old`
+        let err_rename = |_: &Path, _: &Path| Err(std::io::Error::other("held"));
+        let err = super::replace_dir_using(&from, &to, None, &err_rename, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep");
     }
 
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since

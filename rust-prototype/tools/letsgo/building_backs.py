@@ -30,6 +30,12 @@ def is_short(gap):
     return gap > SHORT_GAP
 
 
+def opening_wanted(gap, back_made):
+    """standing-slabs: whether the frame and the dark pocket of a back way in are drawn on its host. A host that stops short of the face (`is_short(gap)`) and got no back
+    (`back_made` false: more than 2 walked cells lay under it) leaves them standing alone in front of nothing, a black slab on the way: none is drawn."""
+    return back_made or not is_short(gap)
+
+
 def moves(gap, depth):
     """The moves toward the face of the pieces: the gap, then gap - depth, ... while the last is over the host's depth (a gap longer than the host takes a whole copy and a slice)."""
     m = gap
