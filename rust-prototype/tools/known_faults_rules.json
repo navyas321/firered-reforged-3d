@@ -35,7 +35,6 @@
     {"match": "^look\\|celadon-crown-through-red$", "entry": "celadon-crown-through-red"},
     {"match": "^look\\|saffron-houses-no-door$", "entry": "saffron-houses-no-door"},
     {"match": "^look\\|lips-over-walked-cells$", "entry": "lips-over-walked-cells"},
-    {"match": "^look\\|mansion-rubble-rows-of-slabs$", "entry": "mansion-rubble-rows-of-slabs"},
     {"match": "^look\\|museum-counter-torn-and-open$", "entry": "museum-counter-torn-and-open"},
     {"match": "^look\\|day-care-bench-broken$", "entry": "day-care-bench-broken"},
     {"match": "^look\\|ssanne-deck-sky-panel$", "entry": "ssanne-deck-sky-panel"},

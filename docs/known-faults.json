@@ -23,7 +23,6 @@
     {"id": "route16-black-panels", "area": "Maps", "sees": "On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "saffron-connection-torn", "area": "Maps", "sees": "On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "lips-over-walked-cells", "area": "Maps", "sees": "In some places a ledge of grass or rock hides RED's feet.", "since": "1.3.1", "kind": "fault", "in_readme": false},
-    {"id": "mansion-rubble-rows-of-slabs", "area": "Maps", "sees": "The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "museum-counter-torn-and-open", "area": "Maps", "sees": "In the Pewter Museum the blue counter has a torn patch in its top and open sides.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "day-care-bench-broken", "area": "Maps", "sees": "In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "ssanne-deck-sky-panel", "area": "Maps", "sees": "On the S.S. ANNE's deck a dark panel stands in the sky, the sea ends in flat plates and the walls round the door stand as loose panels.", "since": "1.3.2", "kind": "fault", "in_readme": false},
