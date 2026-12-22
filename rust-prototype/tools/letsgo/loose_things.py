@@ -99,6 +99,70 @@ def strays(pieces, allowed):
     return {i for r, ids in whole.items() if under[r] and under[r] <= allowed for i in ids}
 
 
+def _parts(j):
+    """(node, primitive, its material in small letters) of every primitive that has triangles."""
+    for i, nd in enumerate(j['nodes']):
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                if 'indices' in p and 'material' in p:
+                    yield i, p, str(j['materials'][p['material']].get('name', '')).lower()
+
+
+def vine_pairs(path):
+    """BUG-c14b1eaf: the brick walls with a vine of their own: [(wall node ids, leaf node ids)], one for each group of nodes that holds both. Read before
+    the passes that cut a wall: a wall cut away whole has no node left to say the leaves were its own."""
+    j = harbour_rules._read(path)[0]
+    parent = {c: n for n, nd in enumerate(j['nodes']) for c in nd.get('children', ())}
+    walls, leaves = {}, {}
+    for i, _, mat in _parts(j):
+        if 'brick' in mat:
+            walls.setdefault(parent.get(i, i), set()).add(i)
+        elif scenery_kinds.kind(mat) == 'tree':
+            leaves.setdefault(parent.get(i, i), set()).add(i)
+    return [(sorted(walls[g]), sorted(leaves[g])) for g in sorted(walls) if g in leaves]
+
+
+def vines_file(path, pairs):
+    """A wall takes its vines with it (loose leaves by Cinnabar's Center): a leaf triangle of a pair with none of its brick under it is not drawn; the number
+    of triangles taken."""
+    if not pairs:
+        return 0
+    j, b, start = harbour_rules._read(path)
+    read = lambda nd, p: area_rules.node_prim(j, b, start, nd, p)
+    taken = 0
+    for walls, leaves in pairs:
+        held, mine = set(), []
+        for i, p, mat in _parts(j):
+            if i not in walls and i not in leaves:
+                continue
+            pos, idx = read(j['nodes'][i], p)
+            for t in range(0, len(idx) - 2, 3):
+                ps = [pos[idx[t + q]] for q in range(3)]
+                if i in leaves:
+                    mine.append((i, p, t, sum(v[0] for v in ps) / 3, sum(v[2] for v in ps) / 3))
+                elif 'brick' in mat and len(set(ps)) == 3:      # (an emptied primitive's one triangle of no size is no wall)
+                    (x0, z0), (x1, z1) = (area_rules.cell_of(f(v[0] for v in ps), f(v[2] for v in ps)) for f in (min, max))
+                    held |= {(x, z) for x in range(x0, x1 + 1) for z in range(z0, z1 + 1)}
+        gone = {}
+        for i, p, t, x, z in mine:
+            if not any(area_rules.cell_of(x + dx, z + dz) in held for dx in (-0.25, 0.25) for dz in (-0.25, 0.25)):
+                gone.setdefault((i, id(p)), (p, set()))[1].add(t)
+        for (i, _), (p, tris) in gone.items():
+            idx = read(j['nodes'][i], p)[1]
+            keep = [idx[t + q] for t in range(0, len(idx) - 2, 3) if t not in tris for q in range(3)]
+            taken += len(tris)
+            p['indices'] = wet_rules._append(j, b, start, [(k,) for k in keep or [idx[0]] * 3], None, indices=True)
+    if taken:
+        b.extend(bytes((4 - (len(b) - start) % 4) % 4))
+        j['buffers'][0]['byteLength'] = len(b) - start
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return taken
+
+
 def drop_file(path, free, plants=frozenset()):
     """The file without its loose rocks and props, and without a building that stands on FireRed's trees and fences alone (`plants`); the number of
     triangles taken."""

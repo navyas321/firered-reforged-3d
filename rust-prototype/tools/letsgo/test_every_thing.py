@@ -137,3 +137,22 @@ def test_every_gate_house_of_fire_reds_has_a_box():
                 if block_fit.target_box(set(block), ways) is None:
                     without.append((mid, block_fit.outline(set(block))))
     assert seen and not without, without
+
+
+def test_every_flower_cell_of_every_map_is_one_the_game_plants():
+    """BUG-e99fce33: the game plants the kit's flower on every `f` tile, on a map drawn by its own model too (presentation::spawn_model_beds), so every cell
+    that draws FireRed's flowers must be an `f` tile."""
+    path = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+    if not os.path.exists(path):
+        pytest.skip('no world.json made here')
+    bare, seen = [], 0
+    for m in json.load(open(path, encoding='utf-8'))['maps']:
+        if m.get('indoor') or (m.get('tilesets') or [''])[0] != 'primary/general':
+            continue
+        w = len(m['tiles'][0])
+        for i, v in enumerate(m.get('cells') or ()):
+            if v & 0x3ff == 4:
+                seen += 1
+                if m['tiles'][i // w][i % w] != 'f':
+                    bare.append((m['id'], (i % w, i // w)))
+    assert seen >= 400 and not bare, bare[:8]

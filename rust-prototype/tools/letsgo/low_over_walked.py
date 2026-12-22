@@ -360,12 +360,14 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
                 e['sha256'] = wet_rules.hashlib.sha256(fh.read()).hexdigest()
     if dropped:
         log('%s: loose rocks and props where FireRed has nothing of their kind: %d triangle(s) not drawn' % (mid, dropped))
+    vines = {f: loose_things.vine_pairs(f) for _, f in scenes}      # BUG-c14b1eaf: read while every wall still stands
     cells = named([f for _, f in scenes], fm, ground, doors)
     surfed = open_cells(fm, doors)
     rocks = rock_cells(fm)
     total = 0
     for e, f in scenes:
         n = cut_file(f, cells, ground, surfed=surfed, rocks=rocks)
+        n += loose_things.vines_file(f, vines[f])      # a wall takes its vines with it
         if n:
             total += n
             with open(f, 'rb') as fh:
