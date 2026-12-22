@@ -95,6 +95,22 @@
     {"id": "kinds-out-of-reach-original", "area": "Pokémon", "sees": "With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained (they need Johto or Hoenn sources, a trade or the clock). The Modern rules reach all 386.", "since": "0.18.2", "kind": "left-out", "in_readme": false},
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "route8-lawn-over-red", "area": "Maps", "sees": "Route 8: at the west entrance a flat lawn hides RED's feet.", "since": "1.3.1", "kind": "fault", "in_readme": false},
-    {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false}
+    {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false},
+    {"id": "people-stand-on-the-back-wall", "area": "Maps", "sees": "In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "center-grey-slab-by-the-table", "area": "Maps", "sees": "In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "thin-blue-line-over-land", "area": "Maps", "sees": "On Routes 3 and 4 a thin light blue line runs across the lawn and rocks.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "posters-stand-in-mid-floor", "area": "Maps", "sees": "In the Celadon Department Store 3F and Rocket Hideout B1F posters stand upright in the middle of the floor.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "stairwell-is-a-box-from-outside", "area": "Maps", "sees": "In rooms with stairs down at the near edge, as in the gate houses upstairs, the stairwell shows as a flat navy box under the floor.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "ladder-stands-through-red", "area": "Caves", "sees": "At both entrances of Diglett's Cave the ladder stands through you as you arrive.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "house-buried-in-cliff", "area": "Sevii Islands", "sees": "On Three Island a grey house stands inside the cliff, with only its roof and one corner out.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "door-slab-stands-out-of-the-wall", "area": "Maps", "sees": "Some doors stand as loose black slabs in front of the wall, as in Cerulean, Celadon and Saffron.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "house-fronts-with-holes", "area": "Maps", "sees": "In Celadon City some house fronts and balconies have pieces missing, so that sky and street show through.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "tower-stairs-with-gaps", "area": "Maps", "sees": "Pokémon Tower's outside stairs have gaps between the steps.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "victory-road-walls-as-rows-of-drums", "area": "Caves", "sees": "On Victory Road 2F and 3F the rock walls stand as rows of the same grey drums, blocks and pillars.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "mansion-blank-grey-sheets", "area": "Maps", "sees": "In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "feet-in-the-bridge-floor", "area": "Maps", "sees": "On Nugget Bridge feet and shins sink into the bridge floor.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "stones-in-front-of-a-door", "area": "Sevii Islands", "sees": "Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "counters-as-plain-coloured-boxes", "area": "Maps", "sees": "In the Celadon Department Store some counters are plain grey-violet boxes.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "stairs-first-step-in-wall-picture", "area": "Maps", "sees": "In the Celadon Department Store a white slab lies on the floor beside the stairs.", "since": "1.3.2", "kind": "fault", "in_readme": false}
   ]
 }
