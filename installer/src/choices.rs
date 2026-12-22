@@ -123,8 +123,23 @@ pub fn any(dir: &Path) -> bool {
 }
 
 /// The remembered file is where it was and, when fingerprinted, unchanged.
-fn still_there(r: &Remembered) -> bool {
-    r.path.is_file() && r.source.as_ref().is_none_or(|s| notes::fingerprint(&r.path).is_ok_and(|now| now == *s))
+fn still_there(r: &Remembered, reader: &mut impl Reader) -> bool {
+    r.path.is_file() && r.source.as_ref().is_none_or(|s| reader.read(&r.path, |p, come| notes::fingerprint_counted(p, come).map_err(|e| e.to_string())).is_some_and(|now| now == *s))
+}
+
+/// How a player's file is read while what an update can add again is worked out: on the calling thread (`Direct`, a run with no window), or watched, with
+/// Stop (the window's job).
+pub trait Reader {
+    /// None: the file could not be read, or the player stopped the reading of it.
+    fn read<T: Send + 'static>(&mut self, path: &Path, read: impl FnOnce(&Path, &std::sync::atomic::AtomicU64) -> Result<T, String> + Send + 'static) -> Option<T>;
+}
+
+pub struct Direct;
+
+impl Reader for Direct {
+    fn read<T: Send + 'static>(&mut self, path: &Path, read: impl FnOnce(&Path, &std::sync::atomic::AtomicU64) -> Result<T, String> + Send + 'static) -> Option<T> {
+        read(path, &std::sync::atomic::AtomicU64::new(0)).ok()
+    }
 }
 
 /// What an update can add again by itself, and what it can't.
@@ -143,6 +158,10 @@ pub struct Ready {
 /// D-58: for an installed game, the sources whose groups were made by an older recipe, split into those
 /// whose remembered files are all still there (added again with no question) and those that need the player.
 pub fn ready(dir: &Path) -> Ready {
+    ready_by(dir, &mut Direct)
+}
+
+fn ready_by(dir: &Path, reader: &mut impl Reader) -> Ready {
     let mut out = Ready::default();
     if !dir.join(crate::system::GAME_EXE).exists() {
         return out;
@@ -152,14 +171,14 @@ pub fn ready(dir: &Path) -> Ready {
     let c = read(dir);
     if older("FireRed") {
         match &c.firered {
-            Some(r) if still_there(r) => out.firered = Some(r.path.clone()),
+            Some(r) if still_there(r, reader) => out.firered = Some(r.path.clone()),
             _ => out.missing.extend(notes::stale_line(&states, "FireRed")),
         }
     }
     if older("Let's Go") {
-        let game = c.letsgo_game.as_ref().filter(|r| still_there(r));
-        let update_ok = c.letsgo_update.as_ref().is_none_or(still_there);
-        let keys = c.keys.as_ref().filter(|r| still_there(r));
+        let game = c.letsgo_game.as_ref().filter(|r| still_there(r, reader));
+        let update_ok = c.letsgo_update.as_ref().is_none_or(|r| still_there(r, reader));
+        let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
         match (game, keys) {
             (Some(g), Some(k)) if update_ok => {
                 out.letsgo = Some((g.path.clone(), c.letsgo_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
@@ -168,9 +187,9 @@ pub fn ready(dir: &Path) -> Ready {
         }
     }
     if older("Brilliant Diamond") {
-        let game = c.bdsp_game.as_ref().filter(|r| still_there(r));
-        let update_ok = c.bdsp_update.as_ref().is_none_or(still_there);
-        let keys = c.keys.as_ref().filter(|r| still_there(r));
+        let game = c.bdsp_game.as_ref().filter(|r| still_there(r, reader));
+        let update_ok = c.bdsp_update.as_ref().is_none_or(|r| still_there(r, reader));
+        let keys = c.keys.as_ref().filter(|r| still_there(r, reader));
         match (game, keys) {
             (Some(g), Some(k)) if update_ok => {
                 out.bdsp = Some((g.path.clone(), c.bdsp_update.as_ref().map(|u| u.path.clone()), k.path.clone()));
@@ -184,13 +203,19 @@ pub fn ready(dir: &Path) -> Ready {
 /// D-58: an update (no files chosen in this run) also adds again what it can from the remembered files.
 /// Returns the plan and the lines for the end of the update. Files chosen in this run are never replaced.
 pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
-    let r = ready(&plan.dir);
+    let missing = add_remembered(&mut plan, &mut Direct);
+    (plan, missing)
+}
+
+/// `with_remembered` on the plan itself, every file read through `reader`. Returns the lines for what could not be added.
+pub fn add_remembered(plan: &mut Plan, reader: &mut impl Reader) -> Vec<String> {
+    let r = ready_by(&plan.dir, reader);
     let mut missing = r.missing;
     if plan.rom.is_none() {
         if let Some(path) = r.firered {
-            match crate::files::identify_rom(&path) {
-                Ok(rom) => plan.rom = Some(rom),
-                Err(_) => missing.extend(notes::stale_line(&notes::status(&plan.dir), "FireRed")),
+            match reader.read(&path, crate::files::identify_rom_counted) {
+                Some(rom) => plan.rom = Some(rom),
+                None => missing.extend(notes::stale_line(&notes::status(&plan.dir), "FireRed")),
             }
         }
     }
@@ -198,12 +223,12 @@ pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
         if let Some((game, update, keys)) = r.letsgo {
             let found = (|| {
                 Some(LetsGo {
-                    game: crate::files::identify_nsp(&game).ok()?,
+                    game: reader.read(&game, crate::files::identify_nsp_counted)?,
                     update: match update {
-                        Some(u) => Some(crate::files::identify_nsp(&u).ok()?),
+                        Some(u) => Some(reader.read(&u, crate::files::identify_nsp_counted)?),
                         None => None,
                     },
-                    keys: crate::files::identify_keys(&keys).ok()?,
+                    keys: reader.read(&keys, crate::files::identify_keys_counted)?,
                 })
             })();
             match found {
@@ -216,10 +241,10 @@ pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
         if let Some((game, update, keys)) = r.bdsp {
             let found = (|| {
                 let update = match update {
-                    Some(u) => Some(crate::files::identify_nsp(&u).ok()?),
+                    Some(u) => Some(reader.read(&u, crate::files::identify_nsp_counted)?),
                     None => None,
                 };
-                Bdsp::checked(crate::files::identify_nsp(&game).ok()?, update, crate::files::identify_keys(&keys).ok()?).ok()
+                Bdsp::checked(reader.read(&game, crate::files::identify_nsp_counted)?, update, reader.read(&keys, crate::files::identify_keys_counted)?).ok()
             })();
             match found {
                 Some(bd) => plan.bdsp = Some(bd),
@@ -228,7 +253,7 @@ pub fn with_remembered(mut plan: Plan) -> (Plan, Vec<String>) {
         }
     }
     plan.not_added_again = missing.clone();
-    (plan, missing)
+    missing
 }
 
 /// The setup log's lines for what an update could not add again (BUG-6d8abaac).
