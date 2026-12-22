@@ -2528,9 +2528,11 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                 had = [t for t in before if math.hypot(t[0] - mx, t[1] - mz) <= FOAM_HAD]
                 if not had:
                     same = same_shore_foam(tiles, (x, z), (dx, dz), before)
-                    if same is None:
+                    # design-banks rule g (Green Path, Kindle Road, Memorial Pillar, Outcast Island, 12-22): every shore of a made Sevii map is a made face, so every
+                    # edge of its outline wants the strip, whether or not the sea model had foam there
+                    if same is None and donor is None:
                         continue
-                    had = [same]
+                    had = [same or donor]
                 # the shore half of the edge, on the water side: a foam triangle whose box reaches into it serves the edge
                 rx0, rx1 = sorted((mx, mx - dx * 0.5)) if dx else (mx - 0.5, mx + 0.5)
                 rz0, rz1 = sorted((mz, mz - dz * 0.5)) if dz else (mz - 0.5, mz + 0.5)
@@ -2544,6 +2546,8 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                     continue
                 near = min(had, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
                 depth = min(max(near[4], 0.15), 0.5)
+                if donor is not None and (x, z) in levels:
+                    near = near[:2] + (round(levels[(x, z)] + 0.02, 3),) * 2 + near[4:]
                 if dx:
                     out.append((mx, mz - 0.5, mx, mz + 0.5, depth, near[2], near[2], near[5], near[6], (-dx, 0)))
                 else:

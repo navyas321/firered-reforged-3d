@@ -5,6 +5,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import harbour_rules as hr  # noqa: E402
+import json
+import pytest
+import wet_rules  # noqa: E402
 import shore  # noqa: E402
 
 LEVEL = -0.5
@@ -149,3 +152,17 @@ def test_an_inland_pond_just_under_its_lawn_gets_faces_of_the_lawns_earth_from_t
                      {c: 'grass01_com_soil01_com' for c in land_of(POND, 'x')})
     assert {(e['source'], e['bottom'], tuple(e['tops'])) for e in got['edges']} == {('made', 0.08, (0.5, 0.5))}
     assert got['runs'] and all(not r['material'][0].split('|')[-1].startswith('grass') for r in got['runs'])
+
+
+WORLD = {m['id']: m for m in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json'), encoding='utf-8'))['maps']}
+
+@pytest.mark.parametrize('mid,at', [('green_path', (68, 5)), ('kindle_road', (16, 23)), ('memorial_pillar', (15, 28)), ('outcast_island', (16, 22))])
+def test_every_shore_edge_of_a_made_island_gets_its_foam_strip(mid, at):
+    # 1.3.3's pictures: foam missing or two strips only (the model's sea had none there, and only foam that had been was replaced)
+    tiles = [row[max(0, at[0] - 4):at[0] + 5] for row in WORLD[mid]['tiles'][max(0, at[1] - 4):at[1] + 5]]
+    donor = (500.0, 500.0, -0.5, -0.4, 0.3, 'wave_com', 'donor.glb', (500.0, 500.0, 500.0, 500.0))
+    strips = wet_rules.shore_strips(tiles, [], [], donor=donor)
+    got = {(round((s[0] + s[2]) / 2, 2), round((s[1] + s[3]) / 2, 2)) for s in strips}
+    want = {(x + dx * 0.5, z + dz * 0.5) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            if 0 <= x + dx < len(row) and 0 <= z + dz < len(tiles) and tiles[z + dz][x + dx] != 'W'}
+    assert want and want <= got, sorted(want - got)
