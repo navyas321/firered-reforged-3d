@@ -50,6 +50,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
+import sevii_fronts
 import stand_in  # noqa: E402
 import cave_marks
 import cave_plan  # noqa: E402
@@ -5650,6 +5651,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
 
     @step_clock.tally('place entry')
     def place_entry(e, final=False):
+        block = sevii_fronts.warehouse_block(fm, e['at'])
+        if block:      # the Rocket Warehouse: made by rule on FireRed's own cells, no house stands in for it
+            entries_out.append(sevii_fronts.warehouse(out, mid, block, e['at'], lambda x, z: terrain.sample(res, grid, x, z)))
+            cover = {(x, z) for x in range(block[0], block[1] + 1) for z in range(block[2], block[3] + 1)}
+            covers[tuple(e['at'])] = cover
+            occupied.update(cover)
+            drawn.append((e, 'made:warehouse', 'warehouse', False, cover))
+            footprints['buildings'].append(dict(entry=list(e['at']), model='made:warehouse', door='warehouse', cells=sorted(map(list, cover))))
+            report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model='made:warehouse', door='warehouse', scale=1.0, own=False, shared=True,
+                                            moved=None, shrunk=False, walls_on_walkable=[]))
+            return None
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
         host = door_host(fm, e, own, all_entries, own_tiles, drawn) if own is None and not e.get('doorless') else None
         if host is not None:
