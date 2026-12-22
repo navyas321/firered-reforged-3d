@@ -74,6 +74,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In Fuchsia City a brown step lies across the paving in front of the Pokémon Center.
 - Maps: On the Sevii Islands a brown striped surface lies beside some cliffs, and water holes are cut in some lawns.
 - Maps: On Route 20 the far sea lies in layers with straight edges, some of them see-through.
 - Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.

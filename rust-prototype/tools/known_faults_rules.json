@@ -63,6 +63,7 @@
     {"match": "^look\\|far-sea-flat-sheet$", "entry": "far-sea-flat-sheet"},
     {"match": "^look\\|route20-far-sea-layers$", "entry": "route20-far-sea-layers"},
     {"match": "^look\\|sevii-striped-field-and-notches$", "entry": "sevii-striped-field-and-notches"},
+    {"match": "^look\\|fuchsia-step-before-center$", "entry": "fuchsia-step-before-center"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},

@@ -1,6 +1,7 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
+    {"id": "fuchsia-step-before-center", "area": "Maps", "sees": "In Fuchsia City a brown step lies across the paving in front of the Pokémon Center.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "sevii-striped-field-and-notches", "area": "Maps", "sees": "On the Sevii Islands a brown striped surface lies beside some cliffs, and water holes are cut in some lawns.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "route20-far-sea-layers", "area": "Maps", "sees": "On Route 20 the far sea lies in layers with straight edges, some of them see-through.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "far-sea-flat-sheet", "area": "Maps", "sees": "Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.", "since": "1.3.2", "kind": "fault", "in_readme": false},
