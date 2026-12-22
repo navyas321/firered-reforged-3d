@@ -36,3 +36,10 @@ def test_the_rocks_picture_is_named_not_searched():
     cliff = [(0.0, 0.0, 0.0), (0.0, 0.0, 4.0), (4.0, 0.0, 0.0)]
     got = stand_in.class_pictures([('m', cliff)], lambda m: ['cliff01_com'], 'isle', ['rock'])
     assert got['rock'][0] == 'rock01_com', got
+
+
+def test_navel_rocks_passage_floor_is_rock_ground_so_rule_p_holds_it():
+    """navel-rock-exterior-133: the brown plank patch before RED is the made floor of (8..10, 11): the rock class, whose strip write_faces refuses above."""
+    import register_areas
+    fm = register_areas.world()['navel_rock_exterior']
+    assert [stand_in.cell_class(fm, x, 11) for x in (8, 9, 10)] == ['rock'] * 3

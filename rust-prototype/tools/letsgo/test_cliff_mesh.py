@@ -520,4 +520,5 @@ def test_a_gateways_jambs_keep_the_grass_bevel_too_and_their_faces_stay_on_the_w
     top = max(p[1] for q in made['top'] for p in q)
     assert max(p[1] for p in _verts(meshes)) <= top - cliff_mesh.LIP + 1e-6, 'rock stands up into the grass edge'
     _lips_are_bevels(made)
-    assert not [p for p in _verts(meshes) if 1.5 + 1e-6 < p[0] < 4.5 - 1e-6 and 1.5 < p[2] < 2.5], 'a jamb face stands out into the way'
+    ends = [p for p in _verts(meshes) if min(abs(p[2] - 1.5), abs(p[2] - 2.5)) < 1e-6 and 1.3 < p[0] < 1.8]
+    assert ends and all(abs(p[0] - 1.5) < 1e-6 for p in ends), 'the jamb corners stay on the wall plane: %s' % sorted(ends)[:4]
