@@ -1,0 +1,9 @@
+{
+  "id": "a-flight-on-one-cell-is-stairs-not-a-ladder",
+  "areas": [
+    "CeladonCity_Hotel"
+  ],
+  "changes": "The Celadon Hotel's stairs rise like stairs: on their one cell of depth they were raised the full height of a storey and stood as a ladder taller than the wall",
+  "gains": "the Celadon Hotel's stairs",
+  "at": "1.3.3"
+}

@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-deck-no-backdrop-cards-and-keeps-its-windows",
+  "areas": [
+    "SSAnne_Deck"
+  ],
+  "changes": "The S.S. Anne's deck leaves out the backdrop sheets Let's Go hangs behind its fixed camera, which stood as a dark panel in the sky, and keeps the ship's windows, which were left out with the drinking glasses on the tables",
+  "gains": "the S.S. Anne deck under an open sky, with its windows",
+  "at": "1.3.3"
+}

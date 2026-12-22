@@ -707,9 +707,8 @@
   },
   "fountain": {
    "class": "piece",
-   "letsgo": [
-    "fountain"
-   ]
+   "letsgo": [],
+   "made": "pool"
   },
   "bicycle": {
    "class": "piece",
@@ -820,10 +819,20 @@
   "unclear": {
    "class": "unclear"
   },
+  "office desk": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "office_desk"
+  },
   "cabin door": {
    "class": "wall",
    "letsgo": [],
    "made": "door"
+  },
+  "back doorway": {
+   "class": "wall",
+   "letsgo": [],
+   "made": "doorway"
   },
   "rug": {
    "class": "cover",
@@ -2900,6 +2909,22 @@
     "2ec",
     "2f4",
     "2fc",
+    "330",
+    "338",
+    "33e",
+    "33f",
+    "346",
+    "347",
+    "364",
+    "3a2",
+    "3a4"
+   ],
+   "kind": "wall",
+   "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
     "313",
     "314",
     "315",
@@ -2909,21 +2934,12 @@
     "323",
     "324",
     "325",
-    "330",
-    "338",
-    "33e",
-    "33f",
-    "346",
-    "347",
     "36d",
     "36e",
-    "36f",
-    "364",
-    "3a2",
-    "3a4"
+    "36f"
    ],
-   "kind": "wall",
-   "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
+   "kind": "office desk",
+   "note": "silph-desks-blocks (BUG-0d2e0eb3): the grey work tables of Silph Co. and the Rocket floors, named wall before and drawn as white blocks"
   },
   {
    "tileset": "secondary/silph_co",
@@ -4812,8 +4828,6 @@
     "28c",
     "286",
     "28e",
-    "29e",
-    "2a6",
     "2b2",
     "2b3",
     "2ba",
@@ -4851,7 +4865,9 @@
     "29d",
     "29f",
     "2a5",
-    "2a7"
+    "2a7",
+    "29e",
+    "2a6"
    ],
    "kind": "table",
    "note": "2x2 low table with its four cushions (the Day Cares, the Fan Clubs): FireRed's picture of these four metatiles, not the wall these ids name in other tilesets"
@@ -4989,11 +5005,7 @@
    "tileset": "secondary/fan_club_daycare",
    "ids": [
     "313",
-    "314",
-    "315",
-    "31b",
-    "31c",
-    "31d"
+    "31b"
    ],
    "kind": "doorway",
    "note": "3x2 door in the back wall (Day Care)"
@@ -5446,11 +5458,8 @@
    "tileset": "secondary/game_corner",
    "ids": [
     "2fe",
-    "2ff",
-    "308",
     "306",
-    "307",
-    "310"
+    "307"
    ],
    "kind": "doorway",
    "note": "3x2 door in the back wall (307 walkable)"
@@ -8192,6 +8201,27 @@
    ],
    "kind": "floor",
    "note": "S1: the cabin door's own cell in the corridor (a warp, walkable): floor; the door is hung on the wall beside it (was kind stairs: no door was made)"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
+    "314",
+    "315",
+    "31c",
+    "31d"
+   ],
+   "kind": "back doorway",
+   "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"
+  },
+  {
+   "tileset": "secondary/game_corner",
+   "ids": [
+    "2ff",
+    "308",
+    "310"
+   ],
+   "kind": "back doorway",
+   "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"
   },
   {
    "tileset": "secondary/ss_anne",

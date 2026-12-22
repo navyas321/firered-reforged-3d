@@ -1628,14 +1628,19 @@ def foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx=
     return out
 
 
-def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0):
+DOOR_STEP = 0.3     # a step RED takes (wet_rules.STEP_LIMIT)
+
+
+def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apron_cells, kx=1.0, kz=1.0, front=(), beside=()):
     """R2 (receipts 12-06 #7, Route 4's Center with the grass through its front wall): the ground meets a placed building, never covers it. Under each
     part of it the ground is set down to that part's own lowest vertex wherever it stands above it, whatever the slope; on the cells of its door's
     apron (`apron_cells`: the entry's own and the one in front) to the building's floor (its lowest vertex); nowhere else is the ground set down.
     The ground also meets a building from below (BUG route7-hut-floor, the Underground Path hut standing over an open pit): a building is lifted at
     most SILL_LIFT_MAX above the ground at its door (`sill_dy`), so ground that lies lower than the part above it by no more than that (the pit
     the lift left under the foundation and on the apron) is raised to the part's lowest vertex; ground lower by more (a hall over a drop, a
-    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed."""
+    ship over water) is left. Mutates `grid` (rows of samples) and returns the set of samples it changed.
+    BUG-028f73a1 (Cerulean's wedge at the door): the cells in front of the door (`front`) are raised no higher than the walked cells beside them (`beside`) stand, but never
+    further under the floor than a step RED takes: raised whole, a cell in front stood half a tile over its own street, with no ground of the model's under it."""
     floor = building_floor(parts, k, dy)
     target = foundation_samples(parts, src_face, dst_face, k, dy, res, width, height, kx, kz)
     under = dict(target)        # the samples the ground may be raised to meet (below): the foundation's, and the apron's at the floor
@@ -1657,11 +1662,73 @@ def meet_ground(grid, res, width, height, parts, src_face, dst_face, k, dy, apro
         if grid[j][i] > y:
             grid[j][i] = y
             changed.add((i, j))
+    levels = [sum(grid[j][i] for j in range(cz * res, (cz + 1) * res) for i in range(cx * res, (cx + 1) * res)) / (res * res) for cx, cz in beside]
+    if levels:
+        most = max(max(levels), floor - DOOR_STEP)
+        for cx, cz in front:
+            for j in range(cz * res, (cz + 1) * res):
+                for i in range(cx * res, (cx + 1) * res):
+                    if (i, j) in under:
+                        under[(i, j)] = min(under[(i, j)], most)
     for (i, j), y in under.items():
         if 0 < y - grid[j][i] <= SILL_LIFT_MAX + 1e-9:
             grid[j][i] = y
             changed.add((i, j))
     return changed
+
+
+def own_cells(fm, xs, zs):
+    """A building's own cells: FireRed's blocked cells (no water) within a cell of the rectangle its vertices (`xs`, `zs`, in tiles) stand on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return [(x, z) for z in range(max(0, int(min(zs) + 0.5) - 1), min(h, int(max(zs) + 0.5) + 2))
+            for x in range(max(0, int(min(xs) + 0.5) - 1), min(w, int(max(xs) + 0.5) + 2))
+            if not walkable(fm, x, z) and fm['tiles'][z][x] != 'W']
+
+
+def lay_own_ground(mark, grid, res, cells, floor):
+    """BUG-290053d1 (Route 7's Underground Path hut over an open pit): in a building's own cell that holds a pit deeper than a building is lifted, every sample under the
+    floor is given the floor and joins `mark` (the holes the game draws its own ground over; the model's ground is cut along it). Changes both; returns those samples."""
+    laid = set()
+    for cx, cz in cells:
+        at = [(i, j) for j in range(cz * res, (cz + 1) * res) for i in range(cx * res, (cx + 1) * res) if j < len(grid) and i < len(grid[j])]
+        if not at or min(grid[j][i] for i, j in at) >= floor - SILL_LIFT_MAX:
+            continue
+        for i, j in at:
+            if grid[j][i] < floor - 0.1:
+                grid[j][i] = floor
+                mark[j][i] = True
+                laid.add((i, j))
+    return laid
+
+
+TRENCH = 0.18      # a walked cell this far under the ground on two opposite sides of it, level with each other, is a trench in the path
+
+
+def lay_trenches(fm, mark, grid, res):
+    """BUG-290053d1's path (Route 7, rows 9 and 15: a one-row trench of Let's Go's in FireRed's plain path): a walked plain cell lower by `TRENCH` than the two cells
+    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. Returns the samples."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    beh = fm.get('behaviors') or []
+
+    def samples(x, z):
+        return [(i, j) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in samples(x, z)) / (res * res) for z in range(h) for x in range(w)}
+    plain = lambda c: c in level and fm['tiles'][c[1]][c[0]] == '.' and walkable(fm, *c)
+    laid = set()
+    for (x, z) in sorted(level):
+        if not plain((x, z)) or (len(beh) == w * h and beh[z * w + x]):
+            continue
+        for a, b in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
+            if not (a in level and b in level and (plain(a) or plain(b))) or 'W' in (fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]):
+                continue
+            low = min(level[a], level[b])
+            if abs(level[a] - level[b]) < 0.1 and low - level[(x, z)] > TRENCH:
+                for i, j in samples(x, z):
+                    grid[j][i] = low
+                    mark[j][i] = True
+                    laid.add((i, j))
+                break
+    return laid
 
 
 def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
@@ -2148,8 +2215,21 @@ TRUNK_INSIDE = 0.3     # tiles: the cut line lies this far inside the crown, so 
 CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown of its own is cut (the forest's own crowns stand at 5 to 6.7)
 
 
+def is_trunk_material(name):
+    return any(m in (name or '').lower() for m in ('miki', 'wood', 'shadowtable02'))
+
+
 def _is_trunk(p):
-    return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood', 'shadowtable02'))
+    return any(is_trunk_material(n) for n, _ in p['tris'])
+
+
+def fill_cut(t):
+    """forest-trunks (BUG-fe5e733b): {'trunk_line': tiles} for a tree a fill copies whose trunk stands over its crown line (`tall_trunk_plan`: the copy is converted
+    whole, so the importer cuts it there as it cuts the model's own trees), {} for every other thing."""
+    if t['kind'] != 'tree':
+        return {}
+    line, tall = tall_trunk_plan(t['parts'])
+    return {'trunk_line': round(line, 3)} if tall else {}
 
 
 def tall_trunk_cut(parts, ground=None):
@@ -2646,6 +2726,29 @@ def loose_box_groups(tris, group, boxcells, dy, foot, total):
     return out
 
 
+def fence_lines(fm):
+    """The lines FireRed's fences run along: [(axis, at, from, to)] - through the middle of each fence cell (a blocked cell of a fence metatile) along the run of its
+    fence neighbours; axis 0 a line of one x, axis 1 of one z."""
+    fence = set(fm.get('fence_metatiles') or ())
+    cells, tiles = fm.get('cells'), fm['tiles']
+    if not fence or not cells:
+        return []
+    w = len(tiles[0])
+    on = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t == 'X' and cells[z * w + x] & 0x3ff in fence}
+    out = []
+    for x, z in sorted(on):
+        if (x, z - 1) in on or (x, z + 1) in on:
+            out.append((0, x, z - 0.5, z + 0.5))
+        if (x - 1, z) in on or (x + 1, z) in on:
+            out.append((1, z, x - 0.5, x + 0.5))
+    return out
+
+
+def _astride(box, lines):
+    """The fence lines a box (x0, x1, z0, z1) stands astride of."""
+    return {ln for ln in lines if box[2 * ln[0]] < ln[1] < box[2 * ln[0] + 1] and box[2 - 2 * ln[0]] < ln[3] and box[3 - 2 * ln[0]] > ln[2]}
+
+
 def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True, movable=('prop', 'sign')):
     """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
     (`over_walked`'s measure, over every thing that stays) is
@@ -2667,6 +2770,7 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
     sets = [standing_samples_of(t, ground, lift, thing_dy) for t in ts]
     res = dict(moved={}, cut=[], gone=set(), notes=[])
     cell_of_sample = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
+    fences = fence_lines(fm)
     held = {}           # sample -> how many things hold it
     in_cell = {}        # cell -> the samples of all things there
     for ss in sets:
@@ -2717,6 +2821,8 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
         for dx, dz in PROP_SHIFTS:
             if x0 + dx < -0.5 or x1 + dx > w - 0.5 or z0 + dz < -0.5 or z1 + dz > h - 0.5:
                 continue
+            if t['kind'] == 'prop' and _astride((x0 + dx, x1 + dx, z0 + dz, z1 + dz), fences) - _astride((x0, x1, z0, z1), fences):
+                continue      # cerulean-planter: a prop is never moved across a fence
             fit = dict(cx=t['centre'][0], cz=t['centre'][1], kx=1.0, kz=1.0, dx=dx, dz=dz)
             q = dict(t, parts=[moved_part(p, fit) for p in t['parts']])
             q['centre'] = (t['centre'][0] + dx, t['centre'][1] + dz)
@@ -2837,6 +2943,32 @@ def block_fit(cluster, fm, ground, free=(), lift=None):
     if over_walked([moved_part(p, fit) for p in parts], fm, ground, free, lift):
         return None
     return fit
+
+
+def fountain_fit(cluster, aparts, fm):
+    """BUG-079e801d (Celadon's fountain): the basin of a fountain takes the whole block of cells FireRed blocks under its middle, with its water, by
+    itself: what stands round it in the model (benches) is no part of its box, and the water sheets, which are no standing thing, go with the basin.
+    Returns (fit as moved_part takes it, the parts it moves, the box (x0, x1, z0, z1) the model has the basin in) or None."""
+    basin = [p for p in cluster if any(scenery_kinds.is_fountain(n) for n, _ in p['tris'])]
+    if not basin:
+        return None
+    x0, x1 = min(p['bbox'][0] for p in basin), max(p['bbox'][1] for p in basin)
+    z0, z1 = min(p['bbox'][2] for p in basin), max(p['bbox'][3] for p in basin)
+    group = _blocked_group(fm, cell_of((x0 + x1) / 2, (z0 + z1) / 2))
+    if not group:
+        return None
+    bx0, bx1 = min(c[0] for c in group) - 0.5, max(c[0] for c in group) + 0.5
+    bz0, bz1 = min(c[1] for c in group) - 0.5, max(c[1] for c in group) + 0.5
+    if len(group) != round((bx1 - bx0) * (bz1 - bz0)):
+        return None      # no rectangle of cells: not a basin's own block
+    kx, kz = (bx1 - bx0) / (x1 - x0), (bz1 - bz0) / (z1 - z0)
+    if not all(BLOCK_FIT_MIN <= k <= 1 / BLOCK_FIT_MIN for k in (kx, kz)):
+        return None
+    water = [p for p in aparts if p['kind'] == 'water' and p['bbox'][0] >= x0 - 0.05 and p['bbox'][1] <= x1 + 0.05
+             and p['bbox'][2] >= z0 - 0.05 and p['bbox'][3] <= z1 + 0.05]
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz, group=sorted(group))
+    return fit, basin + water, (x0, x1, z0, z1)
 
 
 def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):
@@ -3359,6 +3491,12 @@ def line_kind(fm, x, z):
     tilesets = fm.get('tilesets') or []
     index = 0 if metatile < 640 else 1
     return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
+
+
+def round_bush(fm, x, z):
+    """BUG-a03647f9 (bushes-green-blocks): whether the cell's picture is FireRed's round bush (primary 0x005), a `hedge` line's cell that takes a round bush and
+    not the flat hedge's block (Route 10's column of them beside the Center)."""
+    return fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff == 0x005 and (fm.get('tilesets') or [''])[0] == 'primary/general'
 
 
 def line_no_cube(fm, fills):
@@ -3926,7 +4064,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if made in MADE_LINES:
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
                     # one file a colour: a stone thing is the colour of its own metatile, so the metatile is in the model's name (a hedge is one green)
-                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made.replace(' ', '_'), fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
+                    model=('made:hedge:bush' if round_bush(fm, x, z) else 'made:hedge') if made == 'hedge' else 'made:%s:%d' % (made.replace(' ', '_'), fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
                     made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:
@@ -3994,7 +4132,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t))))
     return out
 
 def is_cliff_face(p):
@@ -4102,7 +4240,7 @@ class LowFills:
             return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(
                 model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t)))
         return None
 
     def pick_run(self, cells, kind):
@@ -4277,6 +4415,21 @@ def bare_stones(cave, rocks_by_model):
     """In a cave a fill takes no stone with grass or leaves on it (Route 20's rock01_com_grass01_com stood in Seafoam's ice): [(model, rocks)] with those parts left out of each model's
     rocks. A bare rock of the same outdoor model stays, and a cell whose every stone had grass takes the nearest bare one that fits (the fill's own choice among what is left)."""
     return [(n, [p for p in rocks if not has_grass(p)]) for n, rocks in rocks_by_model] if cave else list(rocks_by_model)
+
+
+def own_stones(cave, rocks_by_model, own):
+    """In a cave a fill's rock is the cave's own: [(model, rocks)] of the models of this map (`own`) where they hold a rock, else what `rocks_by_model` holds (a cave
+    whose model has no rock still takes a bare neighbour's). Outdoors every model's."""
+    mine = [(n, rocks) for n, rocks in rocks_by_model if n in own and rocks]
+    return mine if cave and mine else list(rocks_by_model)
+
+
+def late_stones(cave, late, rocks_by_model, own):
+    """The last tier's rocks (the other models of the area, asked for when a cell no rock fits at its own size): in a cave with a rock of its own there are none (the own
+    rock is shrunk instead: Diglett's Cave stood Route 2's grass-topped rocks on its walls); otherwise the bare ones in a cave, all outdoors."""
+    if cave and any(rocks for n, rocks in rocks_by_model if n in own):
+        return []
+    return bare_stones(cave, late)
 
 
 def boulders(parts, cave=False):

@@ -285,8 +285,13 @@ def make(names, root):
     kinds["electric barrier"]["made"] = "beam"
     # S1 (the S.S. ANNE, the owner 2026-12-07): Let's Go has no cabin door and no round porthole of the ship's own (its "window" part is the
     # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
+    # silph-desks-blocks: no room of Let's Go's Silph has a desk to fill FireRed's tables: one maker makes them on every floor.
+    kinds["office desk"] = {"class": "piece", "letsgo": [], "made": "office_desk"}
+    # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
+    kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     kinds["cabin door"] = {"class": "wall", "letsgo": [], "made": "door"}
+    kinds["back doorway"] = {"class": "wall", "letsgo": [], "made": "doorway"}
     # indoor-wall-details: a wall thing no model holds is made flat on the wall in its tile's colour; Let's Go's own comes first where a model has one.
     for name, how in (("window", "panel"), ("window end", "panel"), ("framed panel", "panel"), ("button panel", "panel"), ("gym crest", "panel"), ("lamp rail", "lamp_rail")):
         kinds[name]["made"] = how
@@ -354,6 +359,19 @@ def make(names, root):
     rows[:] = [r for r in rows if r["ids"]]
     rows.append({"tileset": "secondary/ss_anne", "ids": ["395"], "kind": "floor",
                  "note": "S1: the cabin door's own cell in the corridor (a warp, walkable): floor; the door is hung on the wall beside it (was kind stairs: no door was made)"})
+    # back-doorway-not-drawn: a doorway in a back wall with no warp at it (the Day Care's, the Two Island Game Corner's) is a thing hung on that wall; its
+    # frame's other cells, and Two Island's walkable 307, stay what they were.
+    for tileset, ids in (("secondary/fan_club_daycare", ["314", "315", "31c", "31d"]), ("secondary/game_corner", ["2ff", "308", "310"])):
+        for r in rows:
+            if r["tileset"] == tileset and r["kind"] == "doorway":
+                r["ids"] = [i for i in r["ids"] if i not in ids]
+        rows.append({"tileset": tileset, "ids": ids, "kind": "back doorway", "note": "back-doorway-not-drawn: a doorway with no way through, drawn on its wall"})
+    # fan-club-table-dark-block: the Fan Club's long table is three cells wide; its middle column (29e, 2a6) was named wall by the shared wall row.
+    for r in rows:
+        if r["tileset"] == "secondary/fan_club_daycare" and r["kind"] == "wall":
+            r["ids"] = [i for i in r["ids"] if i not in ("29e", "2a6")]
+        if r["tileset"] == "secondary/fan_club_daycare" and r["kind"] == "table" and "29d" in r["ids"]:
+            r["ids"] = r["ids"] + ["29e", "2a6"]
     rows.append({"tileset": "secondary/ss_anne", "ids": ["2ad", "3bf"], "kind": "cabin door",
                  "note": "S1: the wall cell a cabin door is set in (the corridor's wall beside the 395 warp cell; the cabin's and the ship's own door frame above the 281 warp cell): a door is hung on it"})
     missing = sorted({r["kind"] for r in rows} - set(kinds))

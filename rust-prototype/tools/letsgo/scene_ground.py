@@ -55,6 +55,9 @@ def what_is_under(every, names, scene_cell):
     return sorted({names[mi] for (mi, pi), v in every.items() if scene_cell in v[0]})
 
 
+FILL_UNDER = 0.4      # raw units: a filled quad lies a hair under the planks it may run into, never in their plane
+
+
 def fill(path, parts, runs, turn, slide):
     """Writes the quads of `runs` ([(cells, part key)], from `scene_fit.fill_parts`) into the glb at `path`. Returns [(map cell, part name, [parts
     under it])] for every cell filled. `parts` is `scene_fit.ground_parts` of the same glb."""
@@ -77,7 +80,7 @@ def fill(path, parts, runs, turn, slide):
             base = len(pos)
             for cx, cz in corners:
                 x, z = cx * UNIT, cz * UNIT
-                pos.append((x, floor, z))
+                pos.append((x, floor - FILL_UNDER, z))
                 nor.append((0.0, 1.0, 0.0))
                 uvs.append(tuple(x * fit[0][k] + z * fit[1][k] + fit[2][k] for k in range(2)))
             idx += [base, base + 1, base + 2, base, base + 2, base + 3]

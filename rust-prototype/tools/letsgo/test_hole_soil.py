@@ -161,3 +161,11 @@ def test_the_ring_round_a_hole_in_dirt_is_dirt_to_the_end_of_the_step():
     bare = [[None if x == 2 and z == 2 else 9 for x in range(5)] for z in range(5)]
     rows = ground_cut.hole_soil_rows(holes, [bare], 1, [lambda x, z: True])
     assert rows == ['.....', '.999.', '.9.9.', '.999.', '.....'], rows
+
+
+def test_a_hole_takes_the_weight_of_the_ground_it_touches_and_its_own_a_tile_in():
+    # Route 16's join: lawn (0) beside a sandy hole (6)
+    import ground_cut
+    holes = [[False] + [True] * 6]
+    rows = ground_cut.hole_soil_rows(holes, [[[0, 6, 6, 6, 6, 6, 6]]], 4, [lambda x, z: True])
+    assert rows == ['0235666'], rows

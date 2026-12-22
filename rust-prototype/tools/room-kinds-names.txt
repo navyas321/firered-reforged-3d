@@ -160,7 +160,8 @@ School | 289 28a | plant | potted palm
 School | 299 29a | desk | 2x1 desk with an open notebook
 School | 2ac | desk | single yellow desk
 School | 2a6 | exit mat | red mat
-SilphCo | 288 289 28c 28d 28e 290 291 294 295 296 297 298 29c 29d 29e 29f 2a5 2a7 2ae 2e5 2de 2df 2e6 2e7 2e8 2eb 2ec 2f4 2fc 313 314 315 31b 31c 31d 323 324 325 330 338 33e 33f 346 347 36d 36e 36f 364 3a2 3a4 | wall | office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)
+SilphCo | 288 289 28c 28d 28e 290 291 294 295 296 297 298 29c 29d 29e 29f 2a5 2a7 2ae 2e5 2de 2df 2e6 2e7 2e8 2eb 2ec 2f4 2fc 330 338 33e 33f 346 347 364 3a2 3a4 | wall | office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)
+SilphCo | 313 314 315 31b 31c 31d 323 324 325 36d 36e 36f | office desk | silph-desks-blocks (BUG-0d2e0eb3): the grey work tables of Silph Co. and the Rocket floors, named wall before and drawn as white blocks
 SilphCo | 28a 292 | unclear | grey panel with a grille on the wall: a vent or a machine
 SilphCo | 28b 293 37f 387 3f5 3f6 | telephone | phone on a small desk
 SilphCo | 28f 3ab | stop pad | floor pad that ends a slide (walkable)

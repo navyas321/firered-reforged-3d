@@ -114,6 +114,11 @@ def is_water(material):
     return kind(material) == 'water'
 
 
+def is_sea_rock(material):
+    """Let's Go's searock02_com ('^sea'): water-kind by its name, but a rock that stands out of the water, so nothing of it stays in a cell one walks."""
+    return 'searock' in (material or '').lower()
+
+
 def is_bridge(material):
     return kind(material) == 'bridge'
 

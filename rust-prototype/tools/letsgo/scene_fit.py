@@ -102,6 +102,34 @@ def ground_cells(path, low=-5.0, high=75.0):
     return cells, floor
 
 
+def well_covered(path, cells, low=-5.0, high=75.0):
+    """The cells of `cells` (the scene's own, UNIT raw units to a cell) half or more of which the scene's up-facing ground covers (16 samples a cell). `ground_cells`
+    counts a cell one corner of a plank touches: beside the S.S. Anne's deck that left walkable cells with no ground under them, and a sailor walking on air."""
+    j, blob = _glb(path)
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    tris = []
+    for mi, mesh in enumerate(j["meshes"]):
+        for prim in mesh["primitives"] if mi in drawn else []:
+            pos = _accessor(j, blob, prim["attributes"]["POSITION"])
+            idx = [i[0] for i in _accessor(j, blob, prim["indices"])] if "indices" in prim else list(range(len(pos)))
+            for t in range(0, len(idx) - 2, 3):
+                a, b, c = pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]
+                if (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0 and low <= (a[1] + b[1] + c[1]) / 3 < high:
+                    tris.append(((a[0], a[2]), (b[0], b[2]), (c[0], c[2])))
+
+    def inside(p, t):
+        sides = [(t[(k + 1) % 3][0] - t[k][0]) * (p[1] - t[k][1]) - (t[(k + 1) % 3][1] - t[k][1]) * (p[0] - t[k][0]) for k in range(3)]
+        return all(s >= -1e-6 for s in sides) or all(s <= 1e-6 for s in sides)
+    out = set()
+    for x, z in cells:
+        near = [t for t in tris if min(p[0] for p in t) < (x + 0.5) * UNIT and max(p[0] for p in t) > (x - 0.5) * UNIT
+                and min(p[1] for p in t) < (z + 0.5) * UNIT and max(p[1] for p in t) > (z - 0.5) * UNIT]
+        n = sum(any(inside(((x - 0.375 + 0.25 * i) * UNIT, (z - 0.375 + 0.25 * k) * UNIT), t) for t in near) for i in range(4) for k in range(4))
+        if n >= 8:
+            out.add((x, z))
+    return out
+
+
 def fill_parts(parts, walk, covered, turn, slide):
     """Rule 1 of the deck rule: every walkable cell the scene's ground does not cover gets ground of the one part that covers the most walkable cells
     of the map (`parts` laid as the fit laid the scene: `turn`, `slide`). Returns [(the uncovered cells, that part's key)], none when every walkable
