@@ -5680,14 +5680,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     halls, hall_cells = harbour_halls(out, mid, fm, harbours, ground_final)
     entries_out.extend(halls)
     occupied |= hall_cells
-    # FireRed's pylons, which Let's Go has no part for, are made in their cells (R15)
+    # FireRed's pylons and wooden posts, which Let's Go has no part for, are made in their cells (R15)
     masts = os.path.join(out, '%s_pylons.glb' % mid)
     mast_cells = pylons.write(masts, fm, ground_final)
     if mast_cells:
-        entries_out.append(dict(path='letsgo/%s' % os.path.basename(masts), source="made by rule: FireRed's pylons", sha256=hashlib.sha256(open(masts, 'rb').read()).hexdigest()))
+        entries_out.append(dict(path='letsgo/%s' % os.path.basename(masts), source="made by rule: FireRed's pylons and wooden posts", sha256=hashlib.sha256(open(masts, 'rb').read()).hexdigest()))
         occupied |= set(mast_cells)
         hall_cells |= set(mast_cells)
-        log(f'{mid}: {len(mast_cells)} pylon(s) made in their cells: {mast_cells}')
+        log(f'{mid}: {len(mast_cells)} pylon and post cell(s) made (first {mast_cells[:8]})')
     # the doorless houses are built round what the fit will leave of the others (block_fit.cells_kept), not round the models as they stand now
     stood = set(occupied)
     if not fm.get('indoor'):

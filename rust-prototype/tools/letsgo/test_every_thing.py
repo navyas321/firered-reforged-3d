@@ -54,3 +54,13 @@ def test_a_pylon_of_firereds_stands_as_a_red_mast_on_its_own_cell(tmp_path):
     xs, ys, zs = ([v[i] for _, v in got] for i in range(3))
     assert {str(m) for m, _ in got} == {'hall_steel', 'hall_base'}
     assert 0.5 <= min(xs) and max(xs) <= 1.5 and 0.5 <= min(zs) and max(zs) <= 1.5 and max(ys) > 4.0 and min(ys) < 2.0
+
+
+def test_firereds_wooden_posts_stand_brown_and_short_in_their_cells(tmp_path):
+    fm = dict(tilesets=['primary/general', 'secondary/fuchsia_city'], tiles=['XXX.'], cells=[0xdb, 0xdd, 0xe6, 0xdb])
+    assert pylons.post_cells(fm) == [(0, 0), (1, 0)]
+    out = str(tmp_path / 'm_pylons.glb')
+    assert pylons.write(out, fm, lambda x, z: 1.0) == [(0, 0), (1, 0)]
+    got = [(str(m), v) for _, m, t in world_fit.glb_triangles(out, materials=True) for v in t]
+    assert {m for m, _ in got} == {'hall_post', 'hall_post_top'}
+    assert max(v[1] for _, v in got) < 2.0 and all(-0.5 <= v[0] <= 1.5 and -0.5 <= v[2] <= 0.5 for _, v in got)
