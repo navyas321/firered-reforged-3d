@@ -526,11 +526,17 @@ mod tests {
         assert!(r.missing.is_empty(), "{:?}", r.missing);
         std::fs::remove_file(&game).unwrap();
         let r = ready(&dir);
-        // The words of the people group's rows are listed here: a new row (the seven balls in their own colours, 1.3.2) adds its words; 1.3.2's words were shortened for the player.
-        assert_eq!(r.missing, ["Added by an older version. Choose your files again to get the right eyes for the player and everyone else, Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle, people whose feet slide less as they walk, people whose pictures take less than half the memory they did, people who take less memory, bird keepers, jugglers, cue balls, scientists and their like looking like their own class, Poke Balls in their own colours and Let's Go's researcher for scientists."]);
+        // The line is made of the rows' own words, read from the table (its form, two rows' worth, is notes' a_gain_many_rows_name_is_said_once).
+        let line = |after: u32| {
+            let people = notes::recipes().into_iter().find(|r| r.group == "letsgo_people").unwrap();
+            let rows: Vec<notes::Row> = people.rows.iter().filter(|r| r.was.map_or(true, |was| was > after)).cloned().collect();
+            assert!(!rows.is_empty() && rows.iter().all(|r| r.gains.is_some()));
+            notes::stale_line(&[(people, notes::State::CanBeImproved(rows), after)], "Let's Go").unwrap()
+        };
+        assert_eq!(r.missing, [line(1)]);
         let people = notes::note("letsgo_people", vec![], "").made_before_rows(2);
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], ""), people]).unwrap();
-        assert_eq!(ready(&dir).missing, ["Added by an older version. Choose your files again to get Let's Go's models of every person, the real balls (POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL), trainers that throw their balls in battle, people who talk with Let's Go's own talking move in their true shape, Let's Go's own fossil and amber, things drawn as what they are, and RED's riding motions, RED riding Let's Go's own bicycle, people whose feet slide less as they walk, people whose pictures take less than half the memory they did, people who take less memory, bird keepers, jugglers, cue balls, scientists and their like looking like their own class, Poke Balls in their own colours and Let's Go's researcher for scientists."]);
+        assert_eq!(ready(&dir).missing, [line(2)]);
         std::fs::write(&game, vec![1u8; 2048]).unwrap();
         notes::write(&dir, &[notes::note("letsgo_pokemon", vec![], ""), notes::note("letsgo_scenery", vec![], ""), notes::note("letsgo_people", vec![], ""), notes::note("letsgo_rooms", vec![], ""), notes::note("letsgo_items", vec![], "")]).unwrap();
         assert_eq!(ready(&dir), Ready::default());
