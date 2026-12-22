@@ -58,3 +58,49 @@ def test_a_tinted_picture_takes_firereds_tone_over_its_mean(tmp_path):
     Image.new('RGB', (8, 8), (100, 200, 50)).save(src)
     quay_room.tinted(src, (50, 100, 100), out)
     assert Image.open(out).convert('RGB').getpixel((1, 1)) == (50, 100, 100)
+
+
+def test_a_quay_room_is_dressed_to_its_end(tmp_path):
+    """T1 on a made-up room 7 x 6 (wall, walk, a rail with a gap, a rim and sea, a plank, a ferry) and made-up Let's Go pieces."""
+    src_dir, dest = tmp_path / 'src', tmp_path / 'out'
+    src_dir.mkdir(), dest.mkdir()
+
+    def pic(name, colour, size=(64, 32)):
+        Image.new('RGB', size, colour).save(str(src_dir / name))
+        return str(src_dir / name)
+
+    def box(name, w, d, y):
+        out = str(src_dir / (name + '.glb'))
+        stand_in.write_faces(out, dict(floor_a=[[(-w / 2, y, -d / 2), (-w / 2, y, d / 2), (w / 2, y, d / 2), (w / 2, y, -d / 2)]]),
+                             dict(floor_a=pic(name + '.png', (200, 200, 200), (8, 8))), dict(floor_a=1.0))
+        return out
+    src = dict(tile_sheet=pic('sheet.png', (200, 200, 205)), sheet_tiles=(2, 1), wall_picture=pic('wall.png', (230, 225, 210), (16, 16)), wall_cells=1.4,
+               rail_bar=box('bar', 1.0, 0.345, 1.0), rail_post=box('post', 0.2, 0.2, 1.1), rail_pictures=str(src_dir), rocks=[box('rock', 2.0, 1.4, 0.8)], ferry=box('ship', 8.0, 2.0, 1.5),
+               bed_picture=pic('block.png', (90, 90, 120), (8, 8)), sea=dict(picture=pic('sea.png', (40, 80, 200), (8, 8)), cells=6.0, color=[0, 0, 1], net_color=[1, 1, 1]))
+    tiles = ['XXXXXXX', '.......', 'XX...XX', 'XXX.XXX', 'WWWWWWW', 'WWWWWWW']
+    ids = [[0x298] * 7, [0x282] * 7, [0x28D, 0x28D, 0x281, 0x281, 0x281, 0x28D, 0x28D], [0x123, 0x123, 0x28C, 0x281, 0x28C, 0x123, 0x123],
+           [0x12A] * 3 + [0x2AD] + [0x12A] * 3, [0x12B] * 7]
+    fr = dict(tiles=tiles, cells=[i for row in ids for i in row], npcs=[dict(graphics='OBJ_EVENT_GFX_SEAGALLOP', at=[3, 5])])
+    plan = [dict(kind='quay rail', cells=[[0, 2], [1, 2]], side='south'), dict(kind='quay rail', cells=[[5, 2], [6, 2]], side='south'),
+            dict(kind='quay rail', cells=[[2, 3]], side='south'), dict(kind='window', cells=[[1, 0]], side='south')]
+    entry = dict(floor={}, wall={}, pieces={})
+    said = []
+    quay_room.dress(entry, fr, plan, src, str(dest), 'h', log=said.append)
+    on_disk = lambda ref: (dest / ref.split('/')[-1]).is_file()
+    assert on_disk(entry['floor']['texture']) and len(entry['wall']['tint']) == 3 and entry['wall']['tint'][1] < entry['wall']['tint'][0]
+    assert [t['band'] for t in entry['wall']['trim']] == [[0.0, 0.35], [2.45, 2.8]] and all(on_disk(t['texture']) for t in entry['wall']['trim'])
+    assert on_disk(entry['water']['bed']) and on_disk(entry['water']['texture'])
+    rail = entry['pieces']['quay rail']
+    assert [f['at'] for f in rail['fitted']] == [[0, 2], [5, 2], [2, 3]] and all(on_disk(f['path']) for f in rail['fitted'])
+    assert [e['path'].split('_')[-1] for e in entry['extras']] == ['walk.glb', 'rocks.glb', 'gangway.glb', 'ferry.glb'] and all(on_disk(e['path']) for e in entry['extras'])
+    lo, hi = quay_room.box_of(str(dest / 'h_quay_rocks.glb'))
+    assert hi[1] <= -0.05 and hi[1] >= -0.3, 'the rocks stand at the water line, under the floor'
+    lo, hi = quay_room.box_of(str(dest / 'island_harbor_ferry.glb'))
+    assert abs((hi[0] - lo[0]) - 4.0) < 0.01 and hi[2] - lo[2] < 1.1, 'four cells long, east to west'
+    green, _ = quay_room._glb(str(dest / 'h_quay_rail_0.glb'))
+    r, g, b, _ = green['materials'][0]['pbrMetallicRoughness']['baseColorFactor']
+    assert g > r and g > b, 'FireRed\'s green over the picture'
+    assert not said
+    bare = dict(floor={}, wall={})
+    quay_room.dress(bare, fr, plan, dict(src, sea=None), str(dest), 'i', log=said.append)
+    assert 'water' not in bare and len(said) == 1, 'a sea without its colours does not stop the room'
