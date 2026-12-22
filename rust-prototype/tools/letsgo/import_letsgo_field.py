@@ -4813,16 +4813,8 @@ def cave_walk(fm, mid, md_list, w, h, res, own_grid, log):
     holes = [[all(md['holes'][j][i] for md in md_list) for i in range(w * res)] for j in range(h * res)]
     p = cave_plan.plan(fm, hint=lambda x, z: terrain.sample(res, own_grid, x, z), own=cave_plan.own_floor(None, res, own_grid, holes, 0.0),
                        up=cave_plan.up_ladders(fm))
-    grid = cave_plan.filled(cave_plan.grid_of(fm, p))
-    if MAPS.get(mid, {}).get('terraced'):
-        pools = area_rules.cave_pools(fm, {(x, z): SEA_LEVEL for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'},
-                                      lambda x, z: terrain.sample(res, grid, x, z))
-        for j, row in enumerate(area_rules.pool_floor(grid, res, pools)):
-            grid[j][:] = row
-        falls = area_rules.cave_fall_plan(fm, pools, {(x, z - 1): terrain.sample(res, grid, x, z - 1) for g in area_rules.cave_falls(fm) for x, z in g},
-                                          lambda x, z: terrain.sample(res, grid, x, z))
-        for j, row in enumerate(area_rules.fall_grid(grid, res, falls)):
-            grid[j][:] = row
+    grid = (cave_plan.water_heights(fm, p, own_grid, res) if MAPS.get(mid, {}).get('terraced')
+            else cave_plan.filled(cave_plan.grid_of(fm, p)))
     log(f"{mid}: the floor is the plan's: {len(set(p['level'].values()))} level(s) at {sorted(set(p['height']))}, {len(p['kept'])} cell(s) keep the model's floor (D-1352)")
     return dict(lost=(), band_residuals=None, bridge_o=0.0, deck_drawn={}, grid=grid, map_offset=0.0, own_grid=own_grid, res=res, reshaped=None,
                 seam_grid=None, seam_walk=None, walk_holes=set(), plan=p)
@@ -6161,6 +6153,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if area_rules.wants_thing_lift(firered, reshaped, False):
             thing_lift = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset: (
                 terrain.sample(res, grid, x * s + tx, z * s + tz) - terrain.sample(mres, old, x * s + tx, z * s + tz) - o) / s
+        if floor_plan:      # review of #1697: in a planned cave a thing moves with the floor it stands on, by the plan's height less the model's there
+            thing_lift = cave_plan.thing_lift(floor_plan, grid, res, md, s, tx, tz, md['offset'] + map_offset)
         # Q1 (BUG-85342e11): a tree, hedge or boulder moves whole, by its foot: the move of each of its parts is the one of the part that holds the foot
         # (gf2glb: the seat on FireRed's ground, else the lift at that part's middle). SF-5 and SF-15 measure what stands below head height where it is
         # drawn, so they read that one move for the whole thing (a crown measured by its own part's lift stood higher than it is drawn).
@@ -6351,7 +6345,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered,
-                              is_ground=(lambda n, cave=md['cave']: terrain.is_ground(n, cave)) if thing_lift else None,
+                              is_ground=(cave_plan.stays(md['cave']) if floor_plan else (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
                               cut=cave_plan.model_cut(floor_plan, s, tx, tz, md['offset'] + map_offset) if floor_plan else None,      # D-1352, design 3h
                               under=under or None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
@@ -6902,7 +6896,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if made_walls:
         entries_out[floor_at] = cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work, made_walls)
         log(mid, 'bare wall cells that take a made wall in place of a fill (BUG-0b7aa320):', len(made_walls))
-    sources = place_fills((kit_body - given) | made_walls)
+    floor_y = lambda x, z: max(floor_plan['top'][(x, z)]) if floor_plan and (x, z) in floor_plan['top'] else terrain.sample(res, grid, x, z)
+    stones, stone_scene = cave_stones_scene(out, mid, fm, floor_y, models.work) if floor_plan else (set(), None)
+    if stone_scene:
+        entries_out.append(stone_scene)
+        for x, z in stones:
+            heights['cover'][z][x] = 1.0
+        log(mid, 'boulders and rubble FireRed draws, each stood on its cell:', len(stones))
+    if way_outs:
+        lit = cave_way_scene(out, mid, md_list[0]['rec'], models.aparts(md_list[0]['rec']), way_outs, floor_y, models.work, log)
+        entries_out += [lit] if lit else []
+    sources = place_fills((kit_body - given) | made_walls | stones)
     # pewter-ledge-corner (1.3.1): where two runs of the model's cliff stop short of each other, their cross-sections are carried to where they meet (ledge_corner)
     cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
     if cliff_bridges:
@@ -6925,7 +6929,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             for f in heights['fill']:
                 if tuple(f['cell']) in now:
                     f.pop('dropped', None)
-            sources = place_fills((dropped - now) | (kit_body - given) | made_walls)
+            sources = place_fills((dropped - now) | (kit_body - given) | made_walls | stones)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped), '(%d of them take a low thing of the map)' % len(now))
         if sources or cliff_bridges:
             glb_merge.merge(sources + cliff_bridges, fills_path)
@@ -6951,7 +6955,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
     # off it); a cell whose fill was dropped, or that has none, keeps its cover and the game's own filler stands on it.
     for f in heights['fill']:
-        if tuple(f['cell']) in made_walls:
+        if tuple(f['cell']) in made_walls or tuple(f['cell']) in stones:
             f['drawn'] = True       # its block is the floor file's: the game stands no cube in it
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
@@ -7873,17 +7877,53 @@ def cave_floor_scene(out, mid, fm, p, md_list, work, walls=()):
     os.makedirs(tmp, exist_ok=True)
     whole = os.path.join(tmp, '%s_model.glb' % mid)
     gf2glb.convert(md['rec']['tmp'], md['rec']['texdir'], whole, root=md['root'])
-    _, _, path = cave_plan.lay(out, mid, fm, p, cave_plan.model_looks(whole, fm, tmp, mid), walls=walls)
+    _, _, path = cave_plan.lay(out, mid, fm, p, cave_plan.model_looks(whole, fm, tmp, mid), rock=cave_plan.rock_over(stand_in.glb_faces(whole), p), walls=walls)
     return dict(path='letsgo/%s' % os.path.basename(path), source="the cave's floor planned from FireRed's cells (D-1352), in the pictures of bin/archive/field/%s/%s.gfpak" % (md['area'], md['row']['model']),
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest())
 
 
 def sevii_cave_ground(fm):
     """D-1352: a made cave's ground, the plan's (cave_plan.py): one height a level from FireRed's cells, a flight's climb, a ledge's step; a sample nobody walks
-    takes the nearest walked one's, for the walls and pond beds. Returns (res, grid)."""
-    plans = cave_plan.falls(fm)      # BUG-323b9b2b: the water above a fall lies higher
-    grid = cave_plan.filled(cave_plan.grid_of(fm, cave_plan.raised(cave_plan.plan(fm, up=cave_plan.up_ladders(fm)), plans)))
-    return cave_plan.RES, cave_plan.fall_heights(fm, grid, plans)
+    takes the nearest walked one's, for the walls and pond beds. Returns (res, grid). A cave of two layouts is planned once, from the one with the most walked cells."""
+    main, p = sevii_cave_plan(fm)
+    falls = cave_plan.falls(main)      # BUG-323b9b2b: the water above a fall lies higher
+    grid = cave_plan.filled(cave_plan.grid_of(main, cave_plan.raised(p, falls)))
+    return cave_plan.RES, cave_plan.fall_heights(main, grid, falls)
+
+
+def sevii_cave_plan(fm):
+    """(the layout of made cave `fm` with the most walked cells, its plan): what its height and every layout's floor are made from."""
+    main = max((lfm for _, lfm in stand_in.layouts(fm)), key=lambda m: sum(ch != 'X' for row in m['tiles'] for ch in row))
+    return main, cave_plan.plan(main, up=cave_plan.up_ladders(main))
+
+
+def cave_stone_piece(work, size, cell, fm):
+    """The file of one rock FireRed draws on a cave cell (sevii-cave-things), in the cell's own colour."""
+    import import_letsgo_rooms as rooms
+    import tile_colour
+    colour = tile_colour.cell_rgb(rooms.PROTO, fm, cell)
+    dst = os.path.join(work, 'cave_%s_%s.glb' % (size, fm['cells'][cell[1] * len(fm['tiles'][0]) + cell[0]] & 0x3ff))
+    if not os.path.exists(dst):
+        rooms.cave_rock_piece(dst, size, tuple(colour) + (1.0,) if colour and len(colour) == 3 else colour)
+    return dst
+
+
+def cave_stones_scene(out, mid, fm, height, work):
+    """A model cave keeps every boulder and rubble FireRed draws (R15; the plan lays floor under each and cuts the model's rock there): a rock of its size on its cell, as
+    a made cave has. Returns (the cells, the scene or None)."""
+    placed, cells = {}, set()
+    for z, row in enumerate(fm['tiles']):
+        for x in range(len(row)):
+            size = stand_in.rock_thing(fm, x, z)
+            if size:
+                cells.add((x, z))
+                placed.setdefault(cave_stone_piece(work, size, (x, z), fm), []).append((float(x), round(height(x, z), 3), float(z)))
+    if not placed:
+        return cells, None
+    path = os.path.join(out, '%s_stones.glb' % mid)
+    glb_merge.merge(sorted(placed.items()), path)
+    return cells, dict(path='letsgo/%s' % os.path.basename(path), source="the boulders and rubble FireRed draws in the cave (sevii-cave-things)",
+                       sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest())
 
 
 def mountain_ground(fm, cells, ground):
@@ -8083,14 +8123,7 @@ def make_sevii(mid, fm, models, out, log=print):
                                  if any(scenery_kinds.is_soft_card(n_) for n_, _ in p['tris'])])
     def piece(thing, yaw, tag):
         return thing_piece(rec, thing, yaw, os.path.join(work, '%s_%s_%s_%d.glb' % (area, name, tag, round(math.degrees(yaw)))))
-    def rock_piece(size, cell, lfm):
-        import import_letsgo_rooms as rooms
-        import tile_colour
-        colour = tile_colour.cell_rgb(rooms.PROTO, lfm, cell)
-        dst_ = os.path.join(work, 'cave_%s_%s.glb' % (size, lfm['cells'][cell[1] * len(lfm['tiles'][0]) + cell[0]] & 0x3ff))
-        if not os.path.exists(dst_):
-            rooms.cave_rock_piece(dst_, size, tuple(colour) + (1.0,) if colour and len(colour) == 3 else colour)
-        return dst_
+    rock_piece = lambda size, cell, lfm: cave_stone_piece(work, size, cell, lfm)
     scenes = []
     log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
     for k, (lname, lfm) in enumerate(shown):
@@ -8104,7 +8137,7 @@ def make_sevii(mid, fm, models, out, log=print):
         going_up = set(cave_plan.up_ladders(lfm))
         # D-1352: the floor, a ladder's opening and a pit are the plan's; here are the walls (the island's wall maker, BUG-2cf6cddb) and the pond beds
         made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, wall_glb, log, None, holes, water, set(ladders), floors=False)
-        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.raised(cave_plan.plan(lfm, up=going_up), cave_plan.falls(lfm)),
+        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.raised(cave_plan.same_heights(cave_plan.plan(lfm, up=going_up), sevii_cave_plan(fm)[1]), cave_plan.falls(lfm)),
                                          dict(floor=(pictures['floor'], rates['floor']), cliff=(pictures['wall'], rates['wall'])), made=True)
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, wall_glb, wall_faces, work, wall_tag, faces_out, pics_, rates_)

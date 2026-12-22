@@ -291,6 +291,64 @@ def fall_heights(fm, grid, plans, res=None):
     return out
 
 
+def same_heights(p, main):
+    """Dunsparce Tunnel's two layouts are one place (BUG: review of #1697): `p`, the plan of another layout, takes the heights of `main`, the plan the height grid is made
+    from, on every cell `main` has a top or a level for."""
+    top = {c: main['top'].get(c, y) for c, y in p['top'].items()}
+    height = list(p['height'])
+    for c, n in sorted(p['level'].items()):
+        if c in main['level']:
+            height[n] = main['height'][main['level'][c]]
+    return dict(p, top=top, height=height)
+
+
+def rock_over(faces_, p):
+    """`lay`'s `rock` from a cave model's own faces: how high Let's Go's rock behind side `side` of cell (x, z) begins: the lowest corner of its rock in the cell there
+    that is not under the floor; None where the model has none there. The face under the wall goes up to it (design rule e, case 4)."""
+    low = {}
+    for m, t, _ in faces_:
+        if scenery_kinds.kind((m or '').split('|')[0], True) == 'rock':
+            for x, y, z in t:
+                low.setdefault((int(math.floor(x + 0.5)), int(math.floor(z + 0.5))), set()).add(y)
+
+    def over(x, z, side):
+        floor = max(p['top'].get((x, z), (0.0, 0.0)))
+        said = [y for y in low.get((x + side[0], z + side[1]), ()) if y >= floor - KEPT_TOL]
+        return round(min(said), 3) if said else None
+    return over
+
+
+def thing_lift(p, grid, res, md, s, tx, tz, offset):
+    """gf2glb.convert's `thing_lift` for a cave model: by how much (model units) the floor under (x, z) moved from the model's own to the plan's; 0 over a cell the
+    plan gives no top and where the model draws no ground."""
+    def lift(x, z):
+        xt, zt = x * s + tx, z * s + tz
+        i, j = int((xt + 0.5) * md['res']), int((zt + 0.5) * md['res'])
+        if (int(math.floor(xt + 0.5)), int(math.floor(zt + 0.5))) not in p['top'] or not (0 <= j < len(md['holes']) and 0 <= i < len(md['holes'][j])) or md['holes'][j][i]:
+            return 0.0
+        return (terrain.sample(res, grid, xt, zt) - terrain.sample(md['res'], md['grid'], xt, zt) - offset) / s
+    return lift
+
+
+def stays(cave):
+    """gf2glb.convert's `is_ground` for a planned cave: what is not moved with the floor: its ground and its walls (a boulder is a thing)."""
+    return lambda name: terrain.is_ground(name, cave) or (scenery_kinds.kind(name, True) == 'rock' and not scenery_kinds.standing_piece(name))
+
+
+def water_heights(fm, p, own_grid, res):
+    """A terraced model cave's pools and falls laid into the plan's walked height (Seafoam). The rules read the model's OWN ground where nobody walks (a fall's foot
+    with no pool is its bottom, not the nearest walked level: Seafoam B3F stopped the import there). Returns the grid."""
+    import area_rules
+    walked = grid_of(fm, p)
+    seen = [[own_grid[j][i] if v is None else v for i, v in enumerate(row)] for j, row in enumerate(walked)]
+    sea = {(x, z): 0.0 for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    pools = area_rules.cave_pools(fm, sea, lambda x, z: terrain.sample(res, seen, x, z))
+    seen = area_rules.pool_floor(seen, res, pools)
+    falls = area_rules.cave_fall_plan(fm, pools, {(x, z - 1): terrain.sample(res, seen, x, z - 1) for g in area_rules.cave_falls(fm) for x, z in g},
+                                      lambda x, z: terrain.sample(res, seen, x, z))
+    return area_rules.fall_grid(area_rules.pool_floor(filled(walked), res, pools), res, falls)
+
+
 def row_maps(world):
     """The maps the plan takes: every map FireRed's header calls underground."""
     return sorted(m['id'] for m in (world.values() if isinstance(world, dict) else world) if m.get('map_type') == 'MAP_TYPE_UNDERGROUND')
@@ -371,9 +429,11 @@ def faces(fm, p, rock=None, made=False, walls=()):
     for j in range(h * RES):
         for i in range(w * RES):
             y, c = grid[j][i], (i // RES, j // RES)
-            if y is None or c in p['kept']:
+            if y is None:
                 continue
-            flat('floor_thin_%d_%d' % c if kind[c] == 'thin ice' else 'floor_ice' if kind[c] == 'ice' else 'floor_patch' if stand_in.floor_patch(fm, *c) else 'floor', i, j, y)
+            kept = c in p['kept']
+            if not kept:
+                flat('floor_thin_%d_%d' % c if kind[c] == 'thin ice' else 'floor_ice' if kind[c] == 'ice' else 'floor_patch' if stand_in.floor_patch(fm, *c) else 'floor', i, j, y)
             for side in SIDES:
                 dx, dz = side
                 n = (i + dx, j + dz)
@@ -393,7 +453,7 @@ def faces(fm, p, rock=None, made=False, walls=()):
                 elif q in walls:       # the made wall's own side closes it
                     continue
                 else:       # rock, or the map's edge
-                    if made:
+                    if made or kept:
                         continue
                     steps = int(FOOT_REACH * RES)
                     for s_ in range(1, steps + 1):
