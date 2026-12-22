@@ -4586,6 +4586,23 @@ def late_stones(cave, late, rocks_by_model, own):
     return bare_stones(cave, late)
 
 
+def cave_donors(cave, things_by_model, rocks_by_model, own, more):
+    """(things, rocks, the last tier) the fills of a map draw from. A cave's fill takes cave pieces only (BUG-d0ba3668, BUG-29bccbe5, BUG-d497c68c: Route 2's rope
+    fence stood on Diglett's Cave walls, a leaf bush on a rock): its own models' (`own`), and no last tier of outdoor models. Outdoors every model's."""
+    if not cave:
+        return things_by_model, rocks_by_model, more
+    return [s for s in things_by_model if s[0] in own], [s for s in rocks_by_model if s[0] in own], None
+
+
+def cave_fill_left(cave, fill):
+    """A cave's cell no cave piece takes is rock: the plan's made rock mass stands on it (cave_plan.wall_cells)."""
+    if cave:
+        for f in fill:
+            if not f.get('source'):
+                f['kind'] = 'rock'
+    return fill
+
+
 # FireRed's mountain, the general tileset's metatiles of its wall and top (cliffs-as-boulders); 159 and 183 are the single round rocks, 116 is black, 137 and 145 stairs, 169 a cave's door.
 MOUNTAIN = (set(range(104, 116)) | set(range(117, 137)) | set(range(138, 145)) | set(range(146, 159)) | set(range(160, 164)) | {168, 170, 171, 178, 179, 186, 187, 271}
             | set(range(176, 183)) | {184, 185} | set(range(497, 503)))

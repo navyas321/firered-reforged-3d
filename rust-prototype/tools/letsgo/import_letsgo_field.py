@@ -6778,11 +6778,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f"{mid}: blocked cells of no kind a player meets: {len(kindless)}, bare {len(bare)}, held covered by a lake's water sheet or a crown {len(forced)}: they take a mound (BUG-70e70b97)")
     rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)      # a cave's stone has no grass on it
     rocks_by_model[:] = area_rules.own_stones(cave, rocks_by_model, mine)      # and is the cave's own where its model holds one
+    things_by_model, rocks_by_model[:], rest_of_the_area = area_rules.cave_donors(cave, things_by_model, rocks_by_model, mine, rest_of_the_area)
     # outdoor-things: the cells a fence or a building is drawn on, where no made posts stand (area_rules.post_stands)
     line_cells = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
-    heights['fill'] = area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene)), heights['cover'], things_by_model, rocks_by_model,
+    heights['fill'] = area_rules.cave_fill_left(cave, area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene)), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
-                                      more=rest_of_the_area, mound=mound_cells)
+                                      more=rest_of_the_area, mound=mound_cells))
     # cliffs-as-boulders: FireRed's mountain is one mass, never a boulder a cell (before the hill mounds and the fills, which then find no cell of it)
     cliff_face = mountain_step(out, mid, fm, heights, lambda x, z: terrain.sample(res, grid, x, z), [t for _, m_, t in mat_tris if any(k in m_.lower() for k in ('cliff', 'rock', 'soil', 'grd', 'ground'))], md_list, models.work, maps, log,
                                gates=world_fit.building_boxes([t for s_, ts in mats_by_scene if s_.get('mouth') for t in ts]),
