@@ -371,6 +371,23 @@ def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
 
 
+WALL_SLIVER = 0.1      # cave-wall-foot: how far into a walked cell the middle of a wall's triangle may lie and the triangle still be the wall beside it
+
+
+def wall_foot_beside(fm, corners):
+    """cave-wall-foot (SF-10): whether a cave wall's triangle (`corners`: (x, z) in tiles) whose middle lies in a walked cell belongs to the wall beside it, not to
+    the cell: its middle is within WALL_SLIVER of a side whose neighbour is not walked, and it reaches over that side. Judged by the middle alone, every other
+    triangle of a wall's foot on a cell's edge went (Mt. Moon B2F: the middle 0.02 inside) and black teeth showed between the wall and the floor."""
+    mx, mz = sum(p[0] for p in corners) / len(corners), sum(p[1] for p in corners) / len(corners)
+    x, z = cell_of(mx, mz)
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if walkable(fm, x + dx, z + dz):
+            continue
+        if 0.5 - ((mx - x) * dx + (mz - z) * dz) < WALL_SLIVER and max((p[0] - x) * dx + (p[1] - z) * dz for p in corners) > 0.5:
+            return True
+    return False
+
+
 def part_kind(p, cave):
     """What a part is: a door (by its node), else the most common standing kind of its triangles, else water, walk
     or ground."""
