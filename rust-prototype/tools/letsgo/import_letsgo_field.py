@@ -8042,13 +8042,28 @@ class Cascade:
         shutil.rmtree(self.held, ignore_errors=True)
 
 
+def _pair_keys_as_text(v):
+    """`v` with every dict whose keys hold a cell pair ((x, z): a MAPS row's `lane_no_ground`) keyed by the pair's text, in the text's order: json takes no tuple key.
+    Everything else is as it was, so the text of a map with no such dict round it is unchanged (its key does not move)."""
+    if isinstance(v, dict):
+        if any(isinstance(k, tuple) for k in v):
+            return {str(k): _pair_keys_as_text(x) for k, x in v.items()}
+        return {k: _pair_keys_as_text(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_pair_keys_as_text(x) for x in v]
+    return v
+
+
 def map_sources(mid, rows, maps):
     """The map's own sources as one text (map_keys): the Let's Go rows it is made from, FireRed's layout of it and its row of MAPS."""
     try:      # the neighbours' own rows too: the passes read their tiles from the table (S4)
         near = [[n, maps.get(n), MAPS.get(n)] for n in sorted(neighbours_of(mid, maps))]
     except (KeyError, TypeError, AttributeError):
         near = []
-    return json.dumps([rows, maps.get(mid), MAPS.get(mid), near], sort_keys=True, default=str)
+    try:
+        return json.dumps(_pair_keys_as_text([rows, maps.get(mid), MAPS.get(mid), near]), sort_keys=True, default=str)
+    except (TypeError, ValueError) as e:      # a key that cannot be written is no key (the next update makes the map again), never a stop: the map was made whole
+        raise map_keys.Uncomputable(f'its sources cannot be written: {e}')
 
 
 _KEY_GLOBALS = {}
@@ -8094,7 +8109,14 @@ def keyed_plan(out, romfs, named, maps_):
         print(f'field key: every map is made again: {e}', flush=True)
         return named + [m for m in held if m not in named]
     keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m]
-    result = map_keys.plan({m: old[m] for m in held}, {m: {'sources': map_sources(m, rows[m], maps_)} for m in held}, global_digest=g,
+    sources = {}
+    for m in held:
+        try:
+            sources[m] = map_sources(m, rows[m], maps_)
+        except map_keys.Uncomputable as e:      # this map keeps the rows' word, like a map with no key
+            print(f'field: no key for {m}: {e}', flush=True)
+    held = [m for m in held if m in sources]
+    result = map_keys.plan({m: old[m] for m in held}, {m: {'sources': sources[m]} for m in held}, global_digest=g,
                            forced=[m for m in named if m in held], keyed=keyed, reach=r)
     for m, why in sorted(result['why'].items()):
         print(f'field key: {m} made again: {why}', flush=True)
