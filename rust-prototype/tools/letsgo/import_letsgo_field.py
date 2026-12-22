@@ -5036,11 +5036,18 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
     return dict(lost=lost, wet_raised=wet_raised, band_residuals=band_residuals, bent=bent, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
 
 
-def finish_walk(fm, grid, res, lost, reshaped, wet_raised, log):
-    """G1: the last writer of a walked sample before the cut. `level_walkable` once more over the levels the chain, the water rules and the
-    buildings left; a sample it moves (and its neighbours) joins `reshaped`, bar the cells the water pass draws itself. Returns `reshaped`."""
+def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
+    """THE LAST WRITER of a walked height (design family G): `level_walkable` once more over what the chain, the water rules and the buildings left, then
+    the chain's own tail on what it moved (`straighten_risers`, `stairs_slope`). `held`: the cells it leaves alone (unreached ones and the buildings'
+    aprons). A sample that moves (and its neighbours) joins `reshaped`, bar the cells the water pass draws itself. Returns `reshaped`. A cave's floor
+    keeps its own levels (MC-10): nothing is done there. One later write stays, on hole samples only, where no cut can disagree: settle_bare_grid."""
+    if cave:
+        return reshaped
     was = [row[:] for row in grid]
-    level_walkable(fm, grid, res, log=log, skip=lost)
+    level_walkable(fm, grid, res, log=log, skip=held)
+    if grid != was:
+        straighten_risers(fm, grid, was, res, log=log, skip=held)
+        stairs_slope(fm, grid, res, log)
     drawn = {(x, z) for x, z, _ in wet_raised or ()}
     moved = [(i, j) for j, row in enumerate(grid) for i, y in enumerate(row) if abs(y - was[j][i]) > 0.004 and (i // res, j // res) not in drawn]
     if moved:
@@ -5053,11 +5060,44 @@ def finish_walk(fm, grid, res, lost, reshaped, wet_raised, log):
     return reshaped
 
 
+def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, wet_raised, own_grounds, gate_openings, cave, firered, log):
+    """The end of the walked height, once a map, before any model is cut: the gate's floor, the pits in a building's own cells and the trenches in the
+    path are written, then `finish_walk`, the last writer. Returns (`reshaped` with every sample those moved, the samples that are the game's to draw
+    whatever the models have: the gate's floorless ones and a building's pits)."""
+    forced = set()
+    if not cave and not firered and md_list:
+        blank = lambda: [[False] * (w * res) for _ in range(h * res)]
+        wrote = set()
+        if gate_openings:
+            stood = [terrain.stood_on(md['rec']['m'], md['root'], w, h, res, grid, md['offset'] + map_offset) for md in md_list]
+            floored = lambda x, z: any(st[min(len(st) - 1, max(0, int((z + 0.5) * res)))][min(len(st[0]) - 1, max(0, int((x + 0.5) * res)))] for st in stood)
+            for op_f, floor_f in gate_openings:
+                laid = gate_opening.lay_floor(blank(), grid, op_f, floor_f, res, floored)
+                forced |= laid
+                log(f"{fm['id']}: a gate's opening: {len(laid)} floorless sample(s) between the posts are given the door cell's ground {floor_f:.2f} (CAVE-GATE-OPEN-1221)")
+        for cells_f, floor_f in own_grounds:
+            laid = area_rules.lay_own_ground(blank(), grid, res, cells_f, floor_f)
+            if laid:
+                forced |= laid
+                log(f"{fm['id']}: a building's own cells: {len(laid)} sample(s) of a pit are given its floor {floor_f:.2f}")
+        trench = area_rules.lay_trenches(fm, blank(), grid, res)
+        if trench:
+            log(f"{fm['id']}: a trench in the walked path: {len(trench)} sample(s) take the level beside it")
+        wrote = forced | trench      # a trench's samples are no hole: they are reshaped, and the model's ground is laid there
+        if wrote:
+            reshaped = [row[:] for row in reshaped] if reshaped is not None else blank()
+            for i, j in wrote:
+                reshaped[j][i] = True
+    reshaped = finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log)
+    return reshaped, forced
+
+
 def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
     """R2: the walk's second part, after the buildings are placed: `grid` (changed in place) meets each building of `jobs`. Returns `reshaped` with the set-down
     samples, each building's own cells with its floor, and the blocked cells it set down."""
     changed_by_buildings = set()
     own_grounds = []    # (a building's own cells, its floor): a pit left there is laid with the game's ground (area_rules.lay_own_ground)
+    aprons = set()      # the cells a building's floor was set on: finish_walk holds them
     r2_met = set()      # BUG-10a0a278: the blocked cells whose ground R2 set down; its quads lay them as the walkable ones (harbour_rules.plan_walk)
     for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in jobs]:
         if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
@@ -5072,6 +5112,7 @@ def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
         apron = {tuple(c_) for c_ in e_m['cells']}
         apron |= {(c_[0] + ox_m, c_[1] + oz_m) for c_ in e_m['cells']}
         apron = {c_ for c_ in apron if 0 <= c_[0] < w and 0 <= c_[1] < h}
+        aprons |= apron
         front_m = apron - {tuple(c_) for c_ in e_m['cells']}
         beside_m = sorted({(x_ + dx_, z_ + dz_) for x_, z_ in front_m for dx_, dz_ in ((ox_m, oz_m), (oz_m, ox_m), (-oz_m, -ox_m))
                            if 0 <= x_ + dx_ < w and 0 <= z_ + dz_ < h and (x_ + dx_, z_ + dz_) not in apron and area_rules.walkable(fm, x_ + dx_, z_ + dz_)})
@@ -5089,18 +5130,14 @@ def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
         reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
         log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
         r2_met = harbour_rules.met_cells(fm, near_b, res)
-    return reshaped, own_grounds, r2_met
+    return reshaped, own_grounds, r2_met, aprons
 
 
-def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, walk_holes, firered, gate_openings, gate_laid, own_grounds, log):
+def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, walk_holes, firered, forced, log):
     """What is cut out of one model's ground for the walked height `grid` (design family G, step 1; as it was): the mark, its exceptions, the laid ground
-    (`md['lay']`) and the trenches. Changes `grid`, `walk_holes`, `gate_laid` and `md` in place; returns the mark, or None."""
+    (`md['lay']`), and `forced` (finish_ground) as holes. It writes no height. Changes `walk_holes` and `md` in place; returns the mark, or None."""
     tx, tz, s = md['root']
     cut_mark = ground_cut.walk_only(reshaped, res, lambda cx, cz: area_rules.walkable(fm, cx, cz)) if reshaped is not None and not md['cave'] else None
-    if cut_mark is not None and not firered:
-        # holes-paving: a sample the model's own ground surface (paving, stone steps) already covers at the height the game walks on is no hole: it
-        # stays the model's, the game lays no grass and no terrace face over it (Pewter's museum steps). On FireRed's own ground the model's is dropped.
-        stood = terrain.stood_on(md['rec']['m'], md['root'], w, h, res, grid, md['offset'] + map_offset)
     if not firered:
         # sheets over stairs: where the model draws stairs of its own, no sheet of ours is laid and the model is not cut
         stairs_m = terrain.stair_cells(md['rec']['m'], md['root'], w, h, res)
@@ -5115,22 +5152,8 @@ def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, 
     if cut_mark is not None:
         # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
         cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
-    if cut_mark is not None and gate_openings and not firered:
-        # CAVE-GATE-OPEN-1221: with the hill cut away, the samples between a gate's posts that no ground stands on (`stood`: the model's own ground at the
-        # walking height) are given the door cell's ground and are holes: the game draws its own ground there (hole ground is drawn over blocked cells outdoors)
-        for op_f, floor_f in gate_openings:
-            laid = gate_opening.lay_floor(cut_mark, grid, op_f, floor_f, res, lambda x, z, st=stood: bool(st[min(len(st) - 1, max(0, int((z + 0.5) * res)))][min(len(st[0]) - 1, max(0, int((x + 0.5) * res)))]))
-            gate_laid |= laid
-            log(f"{mid}: a gate's opening: {len(laid)} floorless sample(s) between the posts are given the door cell's ground {floor_f:.2f} (CAVE-GATE-OPEN-1221)")
-    if cut_mark is not None and not firered:
-        for cells_f, floor_f in own_grounds:
-            laid = area_rules.lay_own_ground(cut_mark, grid, res, cells_f, floor_f)
-            if laid:
-                gate_laid |= laid
-                log(f"{mid}: a building's own cells: {len(laid)} sample(s) of a pit are given its floor {floor_f:.2f}")
-        trench = area_rules.lay_trenches(fm, cut_mark, grid, res)
-        if trench:
-            log(f'{mid}: a trench in the walked path: {len(trench)} sample(s) take the level beside it')
+    if cut_mark is not None and forced and not firered:
+        cut_mark = [[on or (i, j) in forced for i, on in enumerate(row)] for j, row in enumerate(cut_mark)]
     md['cut_mark'] = cut_mark
     return cut_mark
 
@@ -5837,9 +5860,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # apron (the entry's cells and the cell in front of them), nowhere else; the game draws the height map where it changed (`reshaped`).
     # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
     report['sunk_parts'] = []
-    reshaped, own_grounds, r2_met = set_ground_down(fm, mid, models, meet_jobs + mirror_jobs, grid, res, w, h, reshaped, log)
-    if md_list:
-        reshaped = finish_walk(fm, grid, res, walked['lost'], reshaped, walked['wet_raised'], log)
+    reshaped, own_grounds, r2_met, aprons = set_ground_down(fm, mid, models, meet_jobs + mirror_jobs, grid, res, w, h, reshaped, log)
     for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in meet_jobs + mirror_jobs]:
         if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
@@ -6096,6 +6117,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     log(f'{mid}: entry {list(at_o)} (cave): the gate has no dark piece: a dark sheet between its posts, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
+    forced_holes = set()
+    if md_list:
+        reshaped, forced_holes = finish_ground(fm, md_list, w, h, res, grid, map_offset, set(walked['lost']) | aprons, reshaped, walked['wet_raised'], own_grounds,
+                                               gate_openings, cave, firered, log)
+    gate_laid |= forced_holes      # (they wear dirt in the hole picture)
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
     # town); of the rows the piece gives on few cells, the piece is cut from those cells (the game's face is drawn alone there).
     bt('gate openings')
@@ -6339,7 +6365,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # vp-ground-cut (rule D, VP-GROUND-DESIGN section 3): on an outdoor map the ground the game redraws is cut EXACTLY along the marked samples
         # (not dropped by its middle), a wall goes with the top it holds up, and a blocked cell keeps its ground (the mark stops at the walked cell's
         # edge). `cut_mark` is that mark; its squares go to the cut below, and its samples are the holes (`md['cut_mark']`, read at the holes).
-        cut_mark = cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, walk_holes, firered, gate_openings, gate_laid, own_grounds, log)
+        cut_mark = cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, walk_holes, firered, forced_holes, log)
         mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
         walls_gone = set()
         if cut_mark is not None:

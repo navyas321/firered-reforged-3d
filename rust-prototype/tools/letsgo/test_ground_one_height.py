@@ -67,10 +67,13 @@ def run(fm, quads, maps=None, made=None, house=None, monkeypatch=None):
         cells, parts = house
         monkeypatch.setattr(ilf, 'building_parts', lambda models, rec, door: parts)
         job = (dict(cells=cells, keep={1}, src=(0.0, 0.0), dst=(0.0, 0.0), scale=1.0, dy=0.0), None, dict(kind='house', cells=cells), dict(opening='down'))
-        reshaped, own, _ = ilf.set_ground_down(fm, fm['id'], None, [job], grid, res, w, h, reshaped, lines.append)
-    reshaped = ilf.finish_walk(fm, grid, res, walked['lost'], reshaped, walked['wet_raised'], lines.append)
+        reshaped, own, _, held = ilf.set_ground_down(fm, fm['id'], None, [job], grid, res, w, h, reshaped, lines.append)
+    else:
+        held = set()
+    reshaped, forced = ilf.finish_ground(fm, [md], w, h, res, grid, walked['map_offset'], set(walked['lost']) | held, reshaped, walked['wet_raised'], own, [],
+                                         False, False, lines.append)      # finish_walk, inside, is the last writer of a walked height
     decided = [row[:] for row in grid]
-    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, [], set(), own, lines.append)
+    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, forced, lines.append)
     md['walk_holes'] = walk_holes
     md['wet'] = {(x, z) for x, z, _ in walked['wet_raised'] or ()}
     return dict(fm=fm, md=md, res=res, grid=grid, decided=decided, offset=walked['map_offset'])
@@ -164,7 +167,7 @@ def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
     grid = [[0.0] * (6 * res) for _ in range(3 * res)]
     md = dict(rec=dict(m=m), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (6 * res) for _ in range(3 * res)])
     reshaped = [[True] * (6 * res) for _ in range(3 * res)]
-    ilf.cut_of_model(fm, fm['id'], md, 6, 3, res, grid, 0.0, reshaped, None, set(), False, [], set(), [], lambda line: None)
+    ilf.cut_of_model(fm, fm['id'], md, 6, 3, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
     assert md['paved'] == {(x, z) for x in (2, 3) for z in range(3)}
     assert not any(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res)), 'no hole where the model has ground'
     assert all(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res, 6 * res)), 'the game draws where the model has none'
@@ -208,7 +211,7 @@ def lay_on(fm, quads, grid, walk_holes, res=4):
     md = dict(rec=dict(m=model(quads)), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (w * res) for _ in range(h * res)])
     holes = set(walk_holes)
     reshaped = [[True] * (w * res) for _ in range(h * res)]
-    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, 0.0, reshaped, None, holes, False, [], set(), [], lambda line: None)
+    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, 0.0, reshaped, None, holes, False, set(), lambda line: None)
     return md, holes
 
 
@@ -280,6 +283,27 @@ def test_a_hole_at_the_foot_of_a_bank_has_no_ring_square_over_a_step():
     span = lambda i, j: (lambda y: max(y) - min(y))([at(a, b) for a in (i, i + 1) for b in (j, j + 1)])
     assert span(2 * res, 1) > step, 'the ring square beside it climbs the bank: the one the game leaves out'
     assert span(2 * res - 2, 1) <= step, 'and the ring square on the foot side is drawn'
+
+
+def test_a_terraced_caves_floor_is_left_as_it_is():
+    """MC-10: finish_walk eases no cave floor."""
+    grid = [[0.0 if i < 8 else 1.0 for i in range(16)] for _ in range(4)]
+    was = [row[:] for row in grid]
+    assert ilf.finish_walk(firered(['....']), grid, 4, set(), None, [], True, lambda line: None) is None and grid == was
+
+
+def test_finish_walk_is_the_last_writer_of_a_walked_height():
+    """Nothing after it in import_map writes the grid, bar settle_bare_grid, which moves hole samples only, and a terraced cave's floor read back as drawn; cut_of_model writes none."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    writers = ('level_walkable(', 'straighten_risers(', 'stairs_slope(', 'ledge_ground(', 'settle_borders(', 'meet_ground(', 'lay_floor(', 'lay_own_ground(',
+               'lay_trenches(', 'set_ground_down(', 'sign_beds(', 'grid[j][i] =', 'heights[\'grid\'][j][i] =')
+    body = src[src.index('\ndef import_map('):]
+    body = body[:body.index('\ndef ', 10)]
+    after = body[body.index('reshaped, forced_holes = finish_ground('):]
+    bent = after.index('\n    if bent:\n')      # a terraced cave's walk is its floor as drawn (MC-10): a cave's alone
+    after = after[:bent] + after[after.index('set to the floor as drawn', bent):]
+    cut = src[src.index('\ndef cut_of_model('):src.index('\ndef import_map(')]
+    assert [w for w in writers if w in after or w in cut] == []
 
 
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
