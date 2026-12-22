@@ -56,6 +56,14 @@ function Invoke-Setup([string]$Exe, [string[]]$Arguments) {
     if ($stuck) {
         Write-Host ('STUCK  Setup made no progress for {0} minutes (pid {1}); its trail:' -f $script:StuckMinutes, $p.Id)
         if (Test-Path -LiteralPath $trail) { Get-Content -LiteralPath $trail -Tail 12 | ForEach-Object { Write-Host ('   ' + $_) } }
+        # The last trail line is the step it began and did not end. A wait the trail does not name is in what follows: the log's end, what Setup started and
+        # what its threads wait on (C11 12-21: the step was never named).
+        $log = Join-Path $dir 'setup-log.txt'
+        if (Test-Path -LiteralPath $log) { Write-Host '   its log ends:'; Get-Content -LiteralPath $log -Tail 8 | ForEach-Object { Write-Host ('   ' + $_) } } else { Write-Host '   it has no setup-log.txt yet' }
+        Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | ForEach-Object { Write-Host ('   child pid {0} {1}' -f $_.ProcessId, $_.CommandLine) }
+        $p.Refresh()
+        $waits = $p.Threads | ForEach-Object { if ($_.ThreadState -eq 'Wait') { [string]$_.WaitReason } else { [string]$_.ThreadState } } | Group-Object | ForEach-Object { '{0} x{1}' -f $_.Name, $_.Count }
+        Write-Host ('   its threads: ' + ($waits -join ', '))
         & taskkill.exe /PID $p.Id /T /F | Out-Null
         return [pscustomobject]@{ Code = -1; Json = $null }
     }
