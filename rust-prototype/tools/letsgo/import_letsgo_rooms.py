@@ -26,6 +26,7 @@ import array
 import bisect
 import collections
 import glob
+import functools
 import hashlib
 import json
 import math
@@ -45,6 +46,7 @@ import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import run_fit  # noqa: E402
 import tile_colour  # noqa: E402
 import scene_fit  # noqa: E402
 import scene_ground  # noqa: E402
@@ -3866,6 +3868,20 @@ def made_runs_of(entry, plan, kind, maker, dest, stem):
     entry.update(path=fitted[0]["path"], size=fitted[0]["size"], want=fitted[0]["want"], fitted=fitted)
 
 
+def cabinet_piece(out, w, d, colour=None):
+    """Family R (the class maker for a cupboard, a bookshelf, a dresser, a display case): a closed case on its cells (`w` x `d`, a hand's width less) 1.5 high, a cap
+    on top and a door a cell along its south face, each with a knob. Floor at y = 0."""
+    hx, hz, h = max(w - 0.1, 0.3) / 2, max(d - 0.2, 0.3) / 2, 1.5
+    body = [((-hx, 0.0, -hz), (hx, h, hz))]
+    cap = [((-hx * 1.02, h, -hz * 1.02), (hx * 1.02, h + 0.06, hz * 1.02))]
+    n = max(int(round(w)), 1)
+    each = 2 * hx / n
+    doors = [((-hx + i * each + 0.05, 0.1, hz), (-hx + (i + 1) * each - 0.05, h - 0.1, hz + 0.02)) for i in range(n)]
+    knobs = [((-hx + (i + 1) * each - 0.17, 0.72, hz + 0.02), (-hx + (i + 1) * each - 0.11, 0.80, hz + 0.05)) for i in range(n)]
+    return _made_parts(out, [("case", tone(colour, (0.62, 0.46, 0.30, 1.0), 0.85), body), ("cap", tone(colour, (0.46, 0.33, 0.20, 1.0), 0.65), cap),
+                             ("door", tone(colour, (0.70, 0.54, 0.36, 1.0)), doors), ("knob", (0.86, 0.80, 0.55, 1.0), knobs)])
+
+
 def fridge_piece(out, w, d, colour=None):
     """borrowed-furn-b (the Marts' drinks fridge): a cooler made over its cells (`w` x `d`, a hand's width less) where the Mart's own model has none, so none is taken from a
     house: a tall case 1.7 high, a glass door panel on its south face with a handle bar, a cap on top. Floor at y = 0. FireRed's tile colour, as the other makers."""
@@ -4031,7 +4047,7 @@ def made_when_unbound(info, kind, stairs, released):
 
 
 COLOURED = ("office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
-            "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+            "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
 
@@ -4076,6 +4092,8 @@ def made_how_for(kind):
         return "crate"
     if k in ("plant", "shutter", "binoculars", "rubble", "food", "sign"):
         return k
+    if k in ("cabinet", "cupboard", "bookshelf", "shelf", "dresser", "display case"):
+        return "cabinet"
     if "machine" in k:
         return "machine"
     if "statue" in k:
@@ -5525,7 +5543,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             made_by_how[kind] = "stairs_up"
                             found = None
                             log(f"rooms: {name}: {kind}: no flight fits (scaled whole {whole_s:.2f}): made by rule as a flight")
-                        elif made_when_unbound(info, kind, stairs, frozen(name)):
+                        elif made_when_unbound(info, kind, stairs, frozen(name)) and not any(
+                                squeeze(t["e"], t["q"], r)[2] for t in tried if t["item"] is item for r in runs):
                             # furn-made-by-rule slice 2 (owner 12-21 16:15: nothing is left to show a block): the piece no run of the kind can take within the bound is not drawn at a
                             # squeeze the game drops (RC-19 `unbound`): the kind is made by rule on FireRed's cells, below.
                             found = None
@@ -5858,20 +5877,15 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["worst"] = round(min(worst), 3)
                 log(f"rooms: {name}: {kind} fitted to its runs: " + ", ".join(f"{v['want']} -> {v['size']}" for v in runs_made))
             elif (name, kind) in unbound and info["class"] == "piece" and not frozen(name) and not item.get("joins") and not item.get("whole") and not item.get("scene"):
-                # furn-never-left-out (B): a kind with several runs that no one piece fits within the bound: each run takes the piece scaled whole to ITS size (one file each, the
-                # manifest's `fitted` as the game reads it), never one piece for all of them; `unbound` stays listed as a fault, and the game draws every run.
-                # (`ch["want"]`, this kind's own cells: the loop read `want`, left over from the selection loop, so a counter was scaled to another kind's cells, an
-                # elevator door's 3 x 0, and came out with no size)
-                run_sizes = runs_of(ch["want"], wants_of.get(kind, []))
-                if len(run_sizes) > 1:
-                    src_file = os.path.join(dest, file)
-                    made_runs = room_cover.run_pieces(src_file, dest, file[:-4], run_sizes)
-                    os.remove(src_file)
-                    item["path"], item["size"] = made_runs[0]["path"], made_runs[0]["size"]
-                    item["fitted"] = made_runs
-                    for k in ("tops", "base_back"):
-                        item.pop(k, None)
-                    log(f"rooms: {name}: {kind} under the bound on its own: each run takes its own piece scaled whole: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_runs))
+                # Family R: one choice for each RUN (run_fit): the run the piece fits keeps it, every other run takes the kind's own maker made to its size; nothing of
+                # the kind is left for the game to drop, so it is no listed fault. A counter has its own bars.
+                how = made_how_for(kind) or "block"
+                tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
+                maker = functools.partial(MAKERS[how], **({"colour": tint} if how in COLOURED else {}))
+                made_runs = run_fit.over_runs(item, runs_of(ch["want"], wants_of.get(kind, [])), maker, dest, file[:-4])
+                unbound.pop((name, kind))
+                if made_runs:
+                    log(f"rooms: {name}: {kind}: no piece fits its runs " + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in made_runs) + f": made:{how} on each")
             if item.get("whole") and info["class"] == "piece" and kind != "counter" and not frozen(name) and wants_of.get(kind):      # a counter's single cells are its bar's
                 # furn-fill-true-size (C iii): the one piece over the group is not the art of the kind's single cells elsewhere: each takes a variant of its own size
                 made_singles = room_cover.single_runs_of_whole(item, os.path.join(dest, file), dest, file[:-4], wants_of[kind])
@@ -6184,7 +6198,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece})

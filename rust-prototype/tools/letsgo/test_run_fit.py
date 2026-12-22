@@ -45,3 +45,34 @@ def test_every_class_covers_every_run_inside_the_bound(tmp_path):
         assert min(ys) >= -0.001 and not open_edges(tris), (cls, run, 'open or under the floor')
         if cls == 'flight':
             assert max(ys) - min(ys) <= run[1] + 1.25, (cls, run, 'a ladder', max(ys))      # the handrail stands a little over a cell above the top tread
+
+
+def test_the_runs_a_piece_fits_keep_it_and_the_others_are_made_to_their_size(tmp_path):
+    own = tmp_path / 'room_table.glb'
+    rooms.table_piece(str(own), 1.0, 1.0)
+    item = dict(path='letsgo/rooms/room_table.glb', size=[1.0, 0.45, 1.0], source='made-up:part')
+    made = run_fit.over_runs(item, [(1, 1), (4, 1), (6, 1)], rooms.table_piece, str(tmp_path), 'room_table')
+    assert made == [(4, 1), (6, 1)]
+    got = {tuple(v['want']): v for v in item['fitted']}
+    assert sorted(got) == [(1, 1), (4, 1), (6, 1)] and got[(1, 1)]['path'] == 'letsgo/rooms/room_table.glb'
+    assert all((tmp_path / v['path'].rsplit('/', 1)[1]).exists() for v in item['fitted'])
+    assert all(run_fit.fits((v['size'][0], v['size'][2]), v['want']) for v in item['fitted'])
+    assert item['path'] == got[(1, 1)]['path'] and own.exists()
+
+
+def test_a_piece_no_run_takes_is_not_drawn_at_all(tmp_path):
+    own = tmp_path / 'room_thing.glb'
+    rooms.table_piece(str(own), 1.0, 1.0)
+    item = dict(path='letsgo/rooms/room_thing.glb', size=[6.0, 1.0, 1.0], source='made-up:part', tops=1)
+    assert run_fit.over_runs(item, [(1, 1)], rooms.block_piece, str(tmp_path), 'room_thing') == [(1, 1)]
+    assert not own.exists() and item['path'] == item['fitted'][0]['path'] and item['source'].startswith('made:') and 'tops' not in item
+
+
+def test_a_cupboard_or_a_bookshelf_is_a_cabinet_not_a_plain_case(tmp_path):
+    assert [rooms.made_how_for(k) for k in ('cabinet', 'cupboard', 'bookshelf', 'dresser', 'display case')] == ['cabinet'] * 5
+    assert 'cabinet' in rooms.COLOURED and rooms.MAKERS['cabinet'] is rooms.cabinet_piece and run_fit.MAKERS['cabinet'] == 'cabinet_piece'
+    out = str(tmp_path / 'cab.glb')
+    size, ys = rooms.cabinet_piece(out, 2.0, 1.0)
+    tris = [t for _, t in world_fit.glb_triangles(out)]
+    assert size[0] >= 1.8 and max(v[1] for t in tris for v in t) >= 1.4 and not open_edges(tris)
+    assert sum(1 for t in tris if all(v[2] > size[2] / 2 - 0.02 for v in t)) >= 4, 'doors on its front'
