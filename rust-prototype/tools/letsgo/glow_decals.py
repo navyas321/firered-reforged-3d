@@ -1,6 +1,7 @@
 """BUG-2ade1ce1: Let's Go's Cerulean Cave lays pools of crystal light on its floor (cut-out quads of an emission material, coloured by their corners).
 Drawn as solid paint they were flat pink, yellow-green and grey splashes. They are light: added onto the floor with their alpha (extras.lg.blend "add",
 which the game draws as AlphaMode::Add: nothing behind is hidden and no depth is written)."""
+import glb_stage
 import hashlib
 import json
 import os
@@ -28,8 +29,7 @@ def light_file(path):
     text = json.dumps(j, separators=(',', ':')).encode()
     text += b' ' * (-len(text) % 4)
     body = raw[20 + n:]
-    with open(path, 'wb') as f:
-        f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+    glb_stage.put(path, struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
     return changed
 
 

@@ -34,6 +34,15 @@ def cell_hash(x, z):
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
+MB_CYCLING_ROAD_WATER = 0x1B
+
+
+def cycling_water(fm):
+    """route17-canals (BUG-18d92d0a): the water under the Cycling Road: open cells of this behaviour, which FireRed draws as water and RED surfs."""
+    behaviours, w = fm.get('behaviors') or [], len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(behaviours) if b == MB_CYCLING_ROAD_WATER}
+
+
 def roofed_water(fm):
     """BUG-1aadb31e (Vermilion (11..15,14)): the cells under a roof that stands out over the water: passable cells at the water's own elevation (1, behaviour 0) with no
     way to them from land. FireRed draws water under the roof; a walk deck laid on them stood apart in the sea."""
@@ -3649,15 +3658,19 @@ def crown_over_walked(fm, ground, tri):
                p[1] - ground(p[0], p[2]) < BIG_TREE_CLEAR for p in points)
 
 
+def own_tree(fm, x, z):
+    """Does FireRed draw a tree on the cell: one of the map's tree metatiles, or its big Safari tree."""
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    return metatile in set(fm.get('tree_metatiles') or []) or (metatile in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()))
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
-    a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
+    a building's bare cells take a tree (where FireRed draws no wall there: `wall_cells` take nothing). R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
     metatile = fm['cells'][z * w + x] & 0x3ff
-    if metatile in set(fm.get('tree_metatiles') or []):
-        return 'tree'
-    if metatile in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
-        return 'tree'      # FireRed's big Safari tree: the tree rule knows only the general tileset's crowns (the import stands one big tree for each: big_trees)
+    if own_tree(fm, x, z):
+        return 'tree'      # one of FireRed's trees; its big Safari tree too, which the tree rule knows only the general tileset's crowns (the import stands one big tree for each: big_trees)
     if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
@@ -3668,9 +3681,15 @@ def fill_kind(fm, x, z):
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
             # second building on them would be a building FireRed does not have.
             return 'tree'
-    if harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+    if quay_edge(fm, x, z):
         return 'fence'
     return 'rock'
+
+
+def quay_edge(fm, x, z):
+    """R6: whether (x, z) is a cell of a harbour on the water's edge."""
+    w = len(fm['tiles'][0])
+    return harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
 
 
 DOOR_LINE = 2      # pewter-museum-rocks: how far in front of a door (cells, in a straight line) no mound stands
@@ -4146,8 +4165,8 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             elif cover[z][x] >= 0.5 and made not in ('statue', 'mailbox'):      # BUG-301412b0: a statue stands wherever FireRed draws one, also before a gate that reaches into its cell
                 continue
             kind = fill_kind(fm, x, z)
-            if made is None and kind == 'rock' and (x, z) in (fm.get('wall_cells') or ()):
-                cover[z][x] = 1.0      # mounds-in-buildings: FireRed draws its building here; no rock stands for a wall
+            if made is None and kind in ('rock', 'tree') and not own_tree(fm, x, z) and (x, z) in (fm.get('wall_cells') or ()):
+                cover[z][x] = 1.0      # mounds-in-buildings: FireRed draws its building here; no rock or bush stands for a wall (BUG-d4e4501a)
                 continue
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
@@ -4321,6 +4340,8 @@ class LowFills:
                 order.setdefault(n, len(order))
             first = 'fence' if kind == 'fence' else 'rock'
             ranked = sorted(pool, key=lambda s: (s[1]['kind'] != first, order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+            if kind == 'fence' and quay_edge(fm, x, z):      # R6, rock on the jetty: a quay's end takes a fence, never a boulder
+                ranked = [s for s in ranked if s[1]['kind'] == 'fence']
             fits = []
             for n, t in ranked:
                 k = _inside_cell(t)

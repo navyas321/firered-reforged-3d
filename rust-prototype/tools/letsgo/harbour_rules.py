@@ -579,6 +579,48 @@ def scene_points(j, raw, start, m, prim):
     return out
 
 
+def drop_gate_lid(path, fm, head=1.2):
+    """BUG-f9134e5a: a cave's gate stands over the walked cells before the way out; Let's Go hides its flat top in its own rock, and on FireRed's cells it showed
+    as grey straight-edged sheets on the floor. In each `cave_gate` node every level triangle more than `head` above the node's foot whose middle lies over a
+    walked cell is closed to a point (the arch's upright faces stay). Returns how many triangles were."""
+    import low_over_walked      # it imports this module
+    with open(path, 'rb') as f:
+        raw = bytearray(f.read())
+    n = struct.unpack_from('<I', raw, 12)[0]
+    j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
+    gone = 0
+    for i, m in list(low_over_walked._nodes(j)):
+        node = j['nodes'][i]
+        if 'cave_gate' not in (node.get('name') or '') or 'mesh' not in node:
+            continue
+        prims = [(p, [q for _, _, q in scene_points(j, raw, start, m, p)]) for p in j['meshes'][node['mesh']]['primitives'] if 'indices' in p]
+        if not prims:
+            continue
+        foot = min(q[1] for _, pts in prims for q in pts)
+        for prim, pts in prims:
+            a = j['accessors'][prim['indices']]
+            v = j['bufferViews'][a['bufferView']]
+            fmt = '<' + {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+            size = struct.calcsize(fmt)
+            off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            idx = [struct.unpack_from(fmt, raw, off + k * size)[0] for k in range(a['count'])]
+            for t0 in range(0, len(idx) - 2, 3):
+                p, q, r = (pts[idx[t0 + k]] for k in range(3))
+                u, w = [q[k] - p[k] for k in range(3)], [r[k] - p[k] for k in range(3)]
+                nx, ny, nz = u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]
+                long = (nx * nx + ny * ny + nz * nz) ** 0.5
+                if not long or abs(ny) < 0.95 * long or min(p[1], q[1], r[1]) - foot <= head:
+                    continue
+                x, z = int(math.floor((p[0] + q[0] + r[0]) / 3 + 0.5)), int(math.floor((p[2] + q[2] + r[2]) / 3 + 0.5))
+                if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][z]) and fm['tiles'][z][x] not in 'XW':
+                    for k in (1, 2):
+                        struct.pack_into(fmt, raw, off + (t0 + k) * size, idx[t0])
+                    gone += 1
+    if gone:
+        glb_stage.put(path, bytes(raw))
+    return gone
+
+
 def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     """BUG-7641b5a8 (route10-mouth-torn): a cave's gate moved onto FireRed's door cell keeps its foot at the height of the ledge it was modelled on, so its posts
     ended in the air over the lower ground of the way. In each `cave_gate` node standing within three cells of `door` (x, z) every connected piece is judged by its
@@ -632,8 +674,7 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
         text = json.dumps(j, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)
         body = bytes(raw[20 + n:])
-        with open(path, 'wb') as f:
-            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+        glb_stage.put(path, struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
     return moved
 
 

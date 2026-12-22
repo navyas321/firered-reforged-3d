@@ -27,3 +27,21 @@ def test_the_neighbours_made_rock_under_a_house_over_the_border_is_cut_away():
     assert manifest['a']['scenes'][0]['sha256'] != 'old'
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
         assert '    under_neighbour_buildings(out, manifest, maps_, mids, log=log)' in f.read(), 'the border step runs it'
+
+
+def test_under_one_islands_house_no_rock_face_is_left_above_the_floor_and_the_cliff_beside_it_stays():
+    """The real shape: the house (x 10.5..13.5, its last 0.5 over Treasure Beach's row 0) on a floor at 0. Upright faces of the made cliff inside it
+    are cut from the floor up; the same faces two cells on, on Treasure Beach's own blocked cells, stand whole."""
+    out = tempfile.mkdtemp()
+    shutil.copy(glb(ROOF, quad(10.5, 13.5, 4.5, 6.5, 0.0)), os.path.join(out, 'b_0.glb'))
+    wall = lambda z: [((10.0, -0.8, z), (14.0, -0.8, z), (14.0, 2.5, z)), ((10.0, -0.8, z), (14.0, 2.5, z), (10.0, 2.5, z))]
+    shutil.copy(glb(ROCK, wall(0.1) + wall(1.6)), os.path.join(out, 'a_ground.glb'))
+    flat = ['.' * 16] * 6
+    maps = dict(a=dict(tiles=flat, connections=[dict(direction='up', offset=0, map='b')]), b=dict(tiles=flat, connections=[dict(direction='down', offset=0, map='a')]))
+    manifest = dict(a=dict(scenes=[dict(path='letsgo/a_ground.glb', sha256='old')]), b=dict(scenes=[dict(path='letsgo/b_0.glb', sha256='old', building=True)]))
+    imp.under_neighbour_buildings(out, manifest, maps, None, log=lambda s: None)
+    left = tris(os.path.join(out, 'a_ground.glb'))
+    mids = [[sum(v[i] for v in t) / 3 for i in range(3)] for t in left]
+    assert not [m for m in mids if 10.6 < m[0] < 13.4 and m[2] < 0.5 and m[1] > 0.05], 'a rock face stands in the house'
+    beside = [t for t in left if all(v[2] > 1.0 for v in t)]
+    assert len(beside) == 2 and max(v[1] for t in beside for v in t) == 2.5, 'the cliff beside the house stays whole'
