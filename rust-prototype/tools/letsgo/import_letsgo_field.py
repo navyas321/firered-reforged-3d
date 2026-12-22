@@ -5265,7 +5265,7 @@ def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, own_
     forced, dry = set(), []
     wet_raised = None
     if md_list:
-        wet_raised, dry = wet_rules.level_from_models(fm, md_list, map_offset, grid, res, firered)
+        wet_raised, dry = wet_rules.level_from_models(wet_map(fm.get('id'), fm), md_list, map_offset, grid, res, firered)
         if cave or firered:
             wet_raised, dry = wet_raised + dry, []
     if not cave and not firered and md_list:
