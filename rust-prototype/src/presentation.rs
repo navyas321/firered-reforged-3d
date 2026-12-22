@@ -6077,8 +6077,8 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // `Heights::tops`): the boom ends before it, and clear_view lifts the eye until it stands over the roof. Trees and low things keep fading.
         // BUG-99f3e107: over a cell the building does not stand on, the box is its eaves or porch, open air the boom passes under
         // (`under_eaves`). The eye never stops there (it would stand in the eaves): a boom that ends under them ends before them, as before.
-        // D-1145 (BUG-5f1eae2c): the player's own building stops the boom over its blocked (X) cells below its roof like any other; over its open
-        // cells, the door cell included, the boom passes and never ends there (the eye of Route 23's south gate stood under its roof).
+        // D-1145 (BUG-5f1eae2c): the player's own building stops the boom over its blocked (X) cells below its roof like any other; its open
+        // cells, the door cell included, are no wall for it.
         let over = if letsgo && !m.indoor { building_over(world, &around, scenery, point.x, point.z).filter(|(_, _, top)| point.y < *top) } else { None };
         // D-1146 (owner: "Keep it behind RED"): the building whose door the player last came out of is no wall for the boom (the X cells FireRed
         // blocks still are).
@@ -6089,8 +6089,9 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         let came_box = if came { over.as_ref().and_then(|(id, i, top)| scenery.heights.get(id.as_str()).and_then(|h| h.buildings.get(*i)).map(|b| (*b, *top))) } else { None };
         let boxed = over.is_some() && !came;
         let own_open = over.as_ref().is_some_and(|(id, i, _)| Some((id.clone(), *i)) == own) && m.in_bounds(cell) && (m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] != b'X' || m.warps.iter().any(|w| w.at == cell));
-        let eaves = boxed && (under_eaves(m, cell) || own_open);
-        let lg_building = boxed && !eaves;
+        // BUG-da09eb6a: the roof he stands under is cleared on the line to him (`stands_under`), so the boom may end under it on an open cell.
+        let eaves = boxed && !own_open && under_eaves(m, cell);
+        let lg_building = boxed && !eaves && !own_open;
         if hull || lg_building || ((building || solid) && !faded) {
             distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
             break;
@@ -6120,6 +6121,14 @@ pub(super) fn came_squeezed(b: &[f32; 4], top: f32, px: f32, pz: f32, y: f32, di
             || (direction.x < -1e-3 && px < b[0] + CAME_MARGIN)
             || (direction.z > 1e-3 && pz > b[3] - CAME_MARGIN)
             || (direction.z < -1e-3 && pz < b[2] + CAME_MARGIN))
+}
+
+/// Whether the player, his head at `at`, stands under the roof of a Let's Go building (a porch, a canopy, a gate house drawn wider than
+/// FireRed's): the fade then clears that building on the line to him, and its open cells are no wall for the boom (BUG-da09eb6a).
+pub(super) fn stands_under(scenery: &models::Scenery, map: &str, at: Vec3) -> bool {
+    scenery.heights.get(map).is_some_and(|h| {
+        h.buildings.iter().enumerate().any(|(i, b)| at.x >= b[0] && at.x <= b[1] && at.z >= b[2] && at.z <= b[3] && at.y < scenery.building_top(map, i, at.x, at.z))
+    })
 }
 
 /// D-1146: the building the player has just come out of (`Scenery::came_out`) holds the camera's eye, under its roof: the fade then clears its
@@ -8277,6 +8286,30 @@ mod tests {
         let (_, boom, eye) = arrival_eye(&world, "viridian", &scenery, head, std::f32::consts::PI);
         assert!(boom >= MIN_BOOM && boom < firered_native_prototype::riding::CAMERA_BOOM, "the boom is shortened inside the gate: {boom}");
         assert!(eye.z >= -3.2 + CAME_MARGIN - 1e-4, "the eye {eye:?} is within {CAME_MARGIN} of the gate's far wall");
+    }
+
+    /// BUG-da09eb6a: the Safari Zone's gate house stands seven rows over the cells before its door, so a player walking up to it stands under its
+    /// roof. The boom found no end under that roof, the camera was lifted over it and the player was seen through the whole house. A building he
+    /// stands under is no wall for the boom on its open cells, and it is cleared on the line to him (`stands_under`, the fade's lens flag).
+    #[test]
+    fn a_player_under_a_deep_roof_keeps_his_camera_and_the_roof_is_cleared() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("safari_zone_center");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[21.835, 30.872, 22.188, 31.35]];
+        heights.tops = vec![4.122];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("safari_zone_center".into(), vec!["letsgo/safari_zone_center_0.glb".into()]);
+        scenery.heights.insert("safari_zone_center".into(), heights);
+        let head = Vec3::new(26., 1.15, 29.);
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let (pitch, boom, eye) = arrival_eye(&world, "safari_zone_center", &scenery, head, std::f32::consts::PI);
+        assert_eq!((pitch, boom), (0.42, longest), "his own view, not one over the roof: eye {eye:?}");
+        assert!(stands_under(&scenery, "safari_zone_center", head), "the roof he stands under is cleared on the line to him");
+        assert!(!stands_under(&scenery, "safari_zone_center", Vec3::new(26., 1.15, 21.)), "not from beside it");
+        assert!(!stands_under(&scenery, "safari_zone_center", Vec3::new(26., 5., 29.)), "not from over its roof");
     }
 
     /// A town door that stays as it is: Viridian City's Center door (26, 26), RED arriving out of it with the camera to the south, away from the building
