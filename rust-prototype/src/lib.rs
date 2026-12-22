@@ -3820,6 +3820,7 @@ mod tests {
             }
             let mut g = Game::new(&w, "viridian_center");
             g.position = from;
+            g.update_elevation(&w); // the escalator's floor has its own elevation, which a new game's does not
             complete(&mut g, &w, d, false);
             if &*g.map == "viridian_center_2f" {
                 assert!(g.escalator, "the ride's sound is asked for");

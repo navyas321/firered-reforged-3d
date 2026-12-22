@@ -214,11 +214,7 @@ mod tests {
 
     /// Hooks whose caller is another card's work, still to come (each named, and each must go off this list when its caller lands: the test fails
     /// on one that is asked for by name).
-    const WAITING_FOR_ITS_CALLER: &[(&str, &str)] = &[
-        ("ball.bounce.2", "AUDIO-CENSUS 17: the ball's 2nd bounce (pokeball.c 548-554)"),
-        ("ball.bounce.3", "AUDIO-CENSUS 17: the ball's 3rd bounce"),
-        ("ball.bounce.4", "AUDIO-CENSUS 17: the ball's 4th bounce"),
-    ];
+    const WAITING_FOR_ITS_CALLER: &[(&str, &str)] = &[];
 
     /// Every .rs file of the crate but this one, as text.
     fn other_sources() -> Vec<(String, String)> {
