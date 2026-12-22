@@ -248,7 +248,7 @@ pub(super) fn drive(
             Phase::FlyUp => {
                 a.frames += 1;
                 if a.frames == 1 {
-                    super::sound_device::ask("escape.spin");
+                    super::sound_device::ask("fly.out");
                 }
                 a.lift_px += 2. + 0.2 * a.frames as f32;
                 if a.lift_px >= FLY_TOP_PX {

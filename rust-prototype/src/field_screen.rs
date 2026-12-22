@@ -4096,6 +4096,9 @@ pub(super) fn step_events(
                 match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
                     Ok(step) => {
                         use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
+                        if let Some(hook) = ice_hook(step) {
+                            super::sound_device::ask(hook);
+                        }
                         let (cell, metatile) = match step {
                             IceStep::Cracks(c) => (Some(c), CRACKED_ICE),
                             IceStep::Breaks(c) => (Some(c), ICE_HOLE),
@@ -14206,6 +14209,16 @@ pub(crate) mod badge_row_tests {
 
 /// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
 /// under Modern and neither under FireRed original, with the trainer's level from its class.
+/// BUG-11adf03a: the sound of a step on the Icefall Cave's ice (IcefallCaveIcePerStepCallback: SE_ICE_CRACK as it cracks, SE_ICE_BREAK as it breaks).
+fn ice_hook(step: firered_native_prototype::specials_rest::IceStep) -> Option<&'static str> {
+    use firered_native_prototype::specials_rest::IceStep;
+    match step {
+        IceStep::Cracks(_) => Some("ice.crack"),
+        IceStep::Breaks(_) => Some("ice.break"),
+        IceStep::Nothing => None,
+    }
+}
+
 /// EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts; `asked` is the game's mark (Game::escalator), taken.
 fn escalator_sound(asked: &mut bool, sounds: &mut firered_native_prototype::sound::Sounds) {
     if std::mem::take(asked) {
@@ -14343,6 +14356,13 @@ mod standing_pokemon_tests {
 #[cfg(test)]
 mod escalator_tests {
     use super::*;
+
+    /// BUG-11adf03a: cracking and breaking ice each have their sound.
+    #[test]
+    fn the_ice_cracks_and_breaks_aloud() {
+        use firered_native_prototype::{specials_rest::IceStep, Cell};
+        assert_eq!([ice_hook(IceStep::Cracks(Cell(1, 1))), ice_hook(IceStep::Breaks(Cell(1, 1))), ice_hook(IceStep::Nothing)], [Some("ice.crack"), Some("ice.break"), None]);
+    }
 
     /// BUG-11adf03a: the ride's mark is played as SE_ESCALATOR once.
     #[test]
