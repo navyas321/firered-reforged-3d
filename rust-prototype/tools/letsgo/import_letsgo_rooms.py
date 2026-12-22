@@ -597,6 +597,43 @@ def kit_model(romfs, name):
     return gfbmdl.load(first[name])
 
 
+BACK = 0.004 * UNIT      # a wall slab's face that lies on a flight's own side is set this far behind it
+
+
+def walls_set_back(tris):
+    """stairs-jagged-edge (Rocket Hideout B2F): Let's Go's flight and the stairwell's wall behind it have a side face in one plane, and the two were drawn through each
+    other in a saw-toothed edge. Where upright faces of two materials lie in one plane (facing the same way) and over each other, those of the taller one are set BACK
+    behind it. `tris`: [(material, (vertex, vertex, vertex), columns)], columns 0 the positions; the columns are not changed, a moved face reads its own copy."""
+    faces = {}
+    for k, t in enumerate(tris):
+        p = [t[2][0][v] for v in t[1]]
+        u, w = [p[1][i] - p[0][i] for i in range(3)], [p[2][i] - p[0][i] for i in range(3)]
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        size = math.sqrt(sum(c * c for c in n))
+        for axis in (0, 2):
+            if size and abs(n[axis]) > 0.999 * size:
+                along = [q[2 - axis] for q in p]
+                box = (min(along), max(along), min(q[1] for q in p), max(q[1] for q in p))
+                faces.setdefault((axis, round(p[0][axis] / BACK), n[axis] > 0), {}).setdefault(t[0], []).append((k, box))
+    moved = {}
+    for (axis, _, outward), by_material in faces.items():
+        tall = {m: max(b[3] for _, b in rows) for m, rows in by_material.items()}
+        for m, rows in by_material.items():
+            lower = [b for o, others in by_material.items() if tall[o] < tall[m] - BACK for _, b in others]
+            if any(min(a[1], b[1]) - max(a[0], b[0]) > BACK and min(a[3], b[3]) - max(a[2], b[2]) > BACK for _, a in rows for b in lower):
+                for k, _ in rows:
+                    moved[k] = (axis, -BACK if outward else BACK)
+    out = list(tris)
+    for k, (axis, by) in moved.items():
+        t = tris[k]
+        positions = list(t[2][0])
+        for v in t[1]:
+            positions[v] = tuple(c + by if i == axis else c for i, c in enumerate(positions[v]))
+        cols = t[2].moved(positions) if hasattr(t[2], 'moved') else {**t[2], 0: positions}
+        out[k] = (t[0], t[1], cols) + tuple(t[3:])
+    return out
+
+
 def write_piece(mdl, texdir, tris, out, centre):
     """A piece cut from `mdl` written as a GLB (piece_from_tris). A model of the field kit (KIT: the Strength boulder the Power Plant's rock is
     drawn with) counts V from the bottom of its pictures, as every model of that pack does (import_letsgo_kit.whole_model, BUG-ba92c067), so its
@@ -5231,6 +5268,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
+            if stairs:
+                tris = walls_set_back(tris)
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]

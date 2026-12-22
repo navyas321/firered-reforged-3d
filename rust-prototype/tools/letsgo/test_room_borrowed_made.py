@@ -202,3 +202,16 @@ def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_m
         assert rooms.made_how(t, room, "stairs up") == "stairs_up", room
         here = [p for p in plans[room] if p["kind"] == "stairs up"]
         assert len(here) == 1 and here[0]["side"] == "west" and here[0]["size"] == [3.0, 5.0] and len(here[0]["cells"]) == 6, (room, here)
+
+
+def test_a_stairwells_wall_in_one_plane_with_the_flights_side_is_set_behind_it():
+    # Rocket Hideout B2F's way up: the tall wall behind the flight and the flight's sloped side both stood at x = -125, drawn through each other in a jagged edge.
+    side = {0: [(-125.0, 0.0, 0.0), (-125.0, 0.0, 100.0), (-125.0, 80.0, 0.0)]}
+    wall = {0: [(-125.0, 0.0, 0.0), (-125.0, 0.0, 70.0), (-125.0, 200.0, 0.0), (125.0, 0.0, 0.0), (125.0, 0.0, 70.0), (125.0, 200.0, 0.0)]}
+    tris = [(3, (0, 1, 2), side), (2, (0, 1, 2), wall), (2, (3, 4, 5), wall)]
+    out = rooms.walls_set_back(tris)
+    xs = lambda t: {t[2][0][v][0] for v in t[1]}
+    assert xs(out[0]) == {-125.0}, 'the flight keeps its side'
+    assert xs(out[1]) == {-125.0 + rooms.BACK}, 'the wall stands behind it'
+    assert xs(out[2]) == {125.0}, 'a wall face nothing shares a plane with stays'
+    assert wall[0][0][0] == -125.0, 'the model as read is not changed'
