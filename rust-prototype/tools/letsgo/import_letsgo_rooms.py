@@ -3518,6 +3518,7 @@ def _made_parts(out, parts, tops_out=False):
     allpos = []
     for key, rgba, solids, *picture in parts:      # (a fourth entry: the picture laid over the solids, one to a cell; the colour then only tints it)
         pos, nr, idx = [], [], []
+        laid = {}      # a rounded body lays its picture round itself: {vertex: (u, v)}
         for solid in solids:
             if solid[0] == "disc":
                 _, cx, cy, cz, rad, depth, sides = solid
@@ -3575,6 +3576,30 @@ def _made_parts(out, parts, tops_out=False):
                     nr += [tuple(a / ln for a in nn)] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
+            if solid[0] == "body":      # a smooth body of revolution about the cell's middle: `rings` of (y, radius) from the ground up, closed at the top (y apex)
+                _, rings, apex, sides = solid
+                first = len(pos)
+                for k, (y, r) in enumerate(rings):
+                    (ya, ra), (yb, rb) = rings[max(k - 1, 0)], rings[min(k + 1, len(rings) - 1)]
+                    ny, nx = ra - rb, yb - ya      # across the profile's slope, outwards
+                    ln = math.hypot(nx, ny) or 1.0
+                    for i in range(sides + 1):
+                        c, s = math.cos(2 * math.pi * i / sides), math.sin(2 * math.pi * i / sides)
+                        laid[len(pos)] = (2.0 * i / sides, y * 1.6)
+                        pos.append((r * c, y, r * s))
+                        nr.append((nx / ln * c, ny / ln, nx / ln * s))
+                for k in range(len(rings) - 1):
+                    for i in range(sides):
+                        a = first + k * (sides + 1) + i
+                        b = a + sides + 1
+                        idx += [a, b, a + 1, a + 1, b, b + 1]
+                top = first + (len(rings) - 1) * (sides + 1)
+                for i in range(sides):
+                    laid[len(pos)] = (2.0 * (i + 0.5) / sides, apex * 1.6)
+                    pos.append((0.0, apex, 0.0))
+                    nr.append((0.0, 1.0, 0.0))
+                    idx += [top + i, len(pos) - 1, top + i + 1]
+                continue
             lo, hi = solid
             for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
                 n = [0.0, 0.0, 0.0]
@@ -3595,7 +3620,7 @@ def _made_parts(out, parts, tops_out=False):
         mid = g.material(key, picture[0] if picture else None, False, True, rgba)
         attributes = dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3"))
         if picture:      # laid flat on each face: the two axes the face does not look along
-            attributes["TEXCOORD_0"] = g.acc([tuple(q[i] for i in range(3) if i != max(range(3), key=lambda a: abs(m[a]))) for q, m in zip(pos, nr)], "VEC2")
+            attributes["TEXCOORD_0"] = g.acc([laid.get(k) or tuple(q[i] for i in range(3) if i != max(range(3), key=lambda a: abs(m[a]))) for k, (q, m) in enumerate(zip(pos, nr))], "VEC2")
         g.j["meshes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, primitives=[dict(
             attributes=attributes, indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
         g.j["nodes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, mesh=len(g.j["meshes"]) - 1))
@@ -4214,11 +4239,12 @@ def kerb_piece(out, w, d, colour=None):
 
 
 def post_piece(out, w, d, colour=None):
-    """outdoor-things: FireRed's short white round pillar (the road to the League): an eight-sided post of two crossed blocks, knee high, with a paler cap."""
-    def round_block(r, lo, hi):
-        return [((-r, lo, -r * 0.6), (r, hi, r * 0.6)), ((-r * 0.6, lo, -r), (r * 0.6, hi, r))]
-    return _made_parts(out, [("post", tone(colour, (0.74, 0.76, 0.80, 1.0)), round_block(0.34, 0.0, 0.45)),
-                             ("cap", tone(colour, (0.86, 0.88, 0.92, 1.0), 1.2), round_block(0.26, 0.45, 0.58))])
+    """outdoor-things: FireRed's short white round pillar (the road to the League): one smooth round post, knee high, with a paler rounded cap (two crossed
+    blocks read as grey faceted steps, seen 12-22)."""
+    shaft = ((0.0, 0.26), (0.02, 0.26), (0.43, 0.26), (0.45, 0.26))
+    cap = ((0.45, 0.30), (0.49, 0.30), (0.54, 0.27), (0.57, 0.18))
+    return _made_parts(out, [("post", tone(colour, (0.88, 0.89, 0.92, 1.0)), [("body", shaft, 0.45, 16)]),
+                             ("cap", tone(colour, (0.95, 0.96, 0.98, 1.0), 1.2), [("body", cap, 0.59, 16)])])
 
 
 def posts_piece(out, w, d, colour=None, down=False):
@@ -4330,7 +4356,9 @@ def made_fill(made, out, fm, cell, models=None):
     on `cell` (tile-colours.json). A statue is Let's Go's own where the models can be read."""
     if made == 'hedge':
         import area_rules  # (lazily: area_rules imports this module the same way)
-        return (bush_piece if area_rules.round_bush(fm, *cell) else hedge_piece)(out, 1.0, 1.0)
+        x, z = cell
+        bush = area_rules.round_bush(fm, x, z) or (not area_rules.line_kind(fm, x, z) and fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff in (fm.get('bush_metatiles') or ()))
+        return (bush_piece if bush else hedge_piece)(out, 1.0, 1.0)
     if made == 'memorial':
         return memorial_piece(out, 1.0, 1.0, sand=memorial_sand(fm, cell))
     if made == 'statue' and letsgo_statue(out, models):
@@ -4346,10 +4374,10 @@ def made_fill(made, out, fm, cell, models=None):
 
 
 def bush_piece(out, w, d, colour=None):
-    """BUG-a03647f9: FireRed's round bush made by rule: a clipped dome, 0.64 high, in four eight-cornered layers (two crossed boxes each), in the hedge's green."""
-    layers = ((0.0, 0.14, 0.38), (0.14, 0.40, 0.47), (0.40, 0.54, 0.38), (0.54, 0.64, 0.24))
-    boxes = [box for y0, y1, r in layers for box in (((-r, y0, -r * 0.55), (r, y1, r * 0.55)), ((-r * 0.55, y0, -r), (r * 0.55, y1, r)), ((-r * 0.82, y0, -r * 0.82), (r * 0.82, y1 - 0.005, r * 0.82)))]
-    return _made_parts(out, [leaves(out, "bush", colour, boxes)])
+    """BUG-a03647f9: FireRed's round bush made by rule: one smooth rounded body 0.9 wide and 0.63 high, in the leaf picture (four layers of boxes read as a
+    stack of cubes, seen 12-22)."""
+    rings = ((0.0, 0.33), (0.07, 0.42), (0.18, 0.45), (0.31, 0.435), (0.43, 0.375), (0.53, 0.275), (0.59, 0.17))
+    return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.63, 16)])])
 
 
 def glb_box(path):
