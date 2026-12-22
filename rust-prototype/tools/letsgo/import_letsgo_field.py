@@ -51,6 +51,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
 import stand_in  # noqa: E402
+import cave_marks
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -6755,7 +6756,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if mid in tree_tops.MAPS:      # rule T (BUG-fe5e733b): every tree of the written scenes ends in leaves, after all cuts and before the fill
         for e in entries_out:
             made_path = os.path.join(out, os.path.basename(e['path']))
-            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log):
+            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log) + tree_tops.recolour(made_path, mid):
                 e['sha256'] = hashlib.sha256(open(made_path, 'rb').read()).hexdigest()
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list or stand}
@@ -6925,6 +6926,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
         if mid in tree_tops.MAPS:
             tree_tops.apply_glb(tmp, dict(id=mid, tiles=['']), lambda x, z: 0.0, lambda *_: None)      # the fill's copy ends in leaves too
+            tree_tops.recolour(tmp, mid)
         glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
         made_things[key] = tmp
         return tmp
@@ -8108,6 +8110,11 @@ def cave_stone_piece(work, size, cell, fm):
     """The file of one rock FireRed draws on a cave cell (sevii-cave-things), in the cell's own colour."""
     import import_letsgo_rooms as rooms
     import tile_colour
+    if size == 'plate':       # cave-floor-marks: a braille plate, the same everywhere
+        dst = os.path.join(work, 'cave_plate.glb')
+        if not os.path.exists(dst):
+            cave_marks.plate_piece(dst)
+        return dst
     colour = tile_colour.cell_rgb(rooms.PROTO, fm, cell)
     dst = os.path.join(work, 'cave_%s_%s.glb' % (size, fm['cells'][cell[1] * len(fm['tiles'][0]) + cell[0]] & 0x3ff))
     if not os.path.exists(dst):

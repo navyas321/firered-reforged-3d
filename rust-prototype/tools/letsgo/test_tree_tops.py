@@ -162,3 +162,46 @@ def test_a_scene_of_thousands_of_crown_triangles_reads_each_list_once(tmp_path, 
     monkeypatch.setattr(tree_tops.glb_merge, 'accessor_values', lambda j, b, i: seen.append(i) or real(j, b, i))
     assert tree_tops.apply_glb(path, FM, GROUND, log=lambda *a: None)
     assert len(seen) == len(set(seen)), '%d reads of %d lists' % (len(seen), len(set(seen)))
+
+
+def test_berry_forest_s_leaves_take_firereds_yellow_and_the_grass_stays(tmp_path):
+    """berry-yellow-trees (BUG-939325a5): FireRed's Berry Forest trees are yellow; Let's Go's forest trees are green."""
+    import io
+
+    from PIL import Image
+
+    import gf2glb
+    import glb_merge
+    import mips
+    import stand_in
+    paths = {}
+    for name, colour in (('tree08_01', (60, 110, 50)), ('grass06_com', (70, 140, 60))):
+        paths[name] = str(tmp_path / (name + '.png'))
+        im = Image.new('RGBA', (8, 8), colour + (255,))
+        im.paste(tuple(c // 2 for c in colour) + (255,), (0, 0, 8, 4))
+        im.save(paths[name])
+    g = gf2glb.GLB()
+    for name, png in paths.items():
+        material = g.material('shadowtable01_t|' + name, png, False, False)
+        prim = dict(attributes=dict(POSITION=g.acc([(0, 0, 0), (1, 0, 0), (0, 0, 1)], 'VEC3', minmax=True)), indices=g.acc([0, 1, 2], 'SCALAR', comp=5125, target=34963),
+                    material=material)
+        g.j['meshes'].append(dict(name=name, primitives=[prim]))
+        g.j['nodes'].append(dict(name=name, mesh=len(g.j['meshes']) - 1))
+    g.j['scenes'][0]['nodes'] = list(range(len(g.j['nodes'])))
+    path = str(tmp_path / 'forest.glb')
+    g.save(path)
+
+    def mean(mesh):
+        j, b = glb_merge.read(path)
+        prim = next(m for m in j['meshes'] if m['name'] == mesh)['primitives'][0]
+        image = j['images'][j['textures'][j['materials'][prim['material']]['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]
+        view = j['bufferViews'][image['bufferView']]
+        out = tmp_path / 'probe'
+        out.write_bytes(b[view.get('byteOffset', 0):view.get('byteOffset', 0) + view['byteLength']])
+        return stand_in.mean_colour(str(out))
+    grass = mean('grass06_com')
+    assert tree_tops.recolour(path, 'viridian_forest') == 0 and stand_in.colour_far(mean('tree08_01'), (222, 213, 98)) > 100
+    assert tree_tops.recolour(path, 'berry_forest') == 1
+    assert stand_in.colour_far(mean('tree08_01'), tree_tops.CROWN_COLOURS['berry_forest']) <= 3
+    assert stand_in.colour_far(mean('grass06_com'), grass) <= 1
+    assert tree_tops.recolour(path, 'berry_forest') == 0      # once is enough
