@@ -3963,15 +3963,34 @@ impl Quads {
     }
     /// A wall block: its four sides and its top, the picture running along each side.
     fn block(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
+        for side in 0..4 {
+            self.face(r, h, per, side);
+        }
+        self.floor(r, h, per);
+    }
+    /// The face of a wall block that a room's wall on side `side` (0 n, 1 e, 2 s, 3 w) shows to the room: a north wall's looks south.
+    fn face(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, side: usize) {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
-        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
+        let quad = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
         let (from_x, per_x, from_z, per_z) = self.sheet.map_or((0., per, 0., per), |[x, z, lx, lz]| (x, lx, z, lz));
         let uv = |along0: f32, along1: f32, from: f32, per: f32| [[(along0 - from) / per, 0.], [(along1 - from) / per, 0.], [(along1 - from) / per, -h / up], [(along0 - from) / per, -h / up]];
-        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1, from_x, per_x));
-        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0, from_x, per_x));
-        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z));
-        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1, from_z, per_z));
+        match side {
+            0 => self.quad(quad(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1, from_x, per_x)),
+            1 => self.quad(quad(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1, from_z, per_z)),
+            2 => self.quad(quad(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0, from_x, per_x)),
+            _ => self.quad(quad(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z)),
+        }
+    }
+    /// BUG-45abca52: a wall block whose room names another wall for a side: the faces that side's wall shows go to that side's quads, with its
+    /// own picture's measure; everything else stays the room's.
+    fn block_by_sides(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32, outer: [bool; 4], sides: &mut [Option<(Quads, f32)>; 4]) {
+        for side in 0..4 {
+            match &mut sides[side] {
+                Some((own, per)) if outer[side] => own.face(r, h, *per, side),
+                _ => self.face(r, h, per, side),
+            }
+        }
         self.floor(r, h, per);
     }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
@@ -4344,12 +4363,15 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
     // bedroom-desk-slab: the foot ledge at the foot of a run (and its cap) is part of that run: it is cut away with it, never left standing over RED's legs.
+    let side_quads = || -> [Option<(Quads, f32)>; 4] { std::array::from_fn(|k| look.wall_sides[k].as_ref().map(|(_, per, rows)| (Quads { rows: *rows, ..Default::default() }, *per))) };
+    let outer = |r: Rect| firered_native_prototype::rooms::outer_sides(r, &plan.floor);
     let cut = firered_native_prototype::rooms::cut_runs(&drawn);
     let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
     for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
         let mut own = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+        let mut sides = side_quads();
         for &i in &boxes {
-            own.block(drawn[i].rect, drawn[i].height, look.wall.1);
+            own.block_by_sides(drawn[i].rect, drawn[i].height, look.wall.1, outer(drawn[i].rect), &mut sides);
         }
         for &i in ledges {
             own.block(drawn[i].rect, drawn[i].height, look.wall.1);
@@ -4360,10 +4382,21 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
             c.entity(e).insert(CutWall { rect: in_world(run) });
         }
+        for (k, side) in sides.into_iter().enumerate() {
+            if let Some(e) = side.and_then(|(q, _)| q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone())) {
+                c.entity(e).insert(CutWall { rect: in_world(run) });
+            }
+        }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
+    let mut loose_sides = side_quads();
     for (_, b) in drawn.iter().enumerate().filter(|(i, b)| b.height != WALL_HIGH && !with_wall.contains(i)) {
-        walls.block(b.rect, b.height, look.wall.1);
+        walls.block_by_sides(b.rect, b.height, look.wall.1, outer(b.rect), &mut loose_sides);
+    }
+    for (k, side) in loose_sides.into_iter().enumerate() {
+        if let Some((q, _)) = side {
+            q.spawn(c, meshes, look.wall_sides[k].as_ref().unwrap().0.clone());
+        }
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
     // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
@@ -7351,6 +7384,28 @@ mod tests {
         assert!(widest(None) > 4., "a tile repeats");
     }
 
+    /// BUG-45abca52: a room that names a picture for each side: every outer wall shows that side's picture on its face to the room, and a
+    /// partition with floor behind it keeps the room's.
+    #[test]
+    fn each_side_of_a_room_wears_its_own_wall() {
+        use firered_native_prototype::rooms::{outer_sides, Rect};
+        let floor: Vec<firered_native_prototype::Cell> = (0..3).flat_map(|x| (0..3).map(move |y| firered_native_prototype::Cell(x, y))).filter(|c| *c != firered_native_prototype::Cell(1, 1)).collect();
+        let at = |x0: f32, z0: f32, x1: f32, z1: f32| Rect { lo: [x0, z0], hi: [x1, z1] };
+        let walls = [at(-0.5, -1.5, 2.5, -0.5), at(2.5, -0.5, 3.5, 2.5), at(-0.5, 2.5, 2.5, 3.5), at(-1.5, -0.5, -0.5, 2.5)];
+        for (side, normal) in [Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z, Vec3::X].into_iter().enumerate() {
+            let mut room = Quads::default();
+            let mut sides: [Option<(Quads, f32)>; 4] = std::array::from_fn(|_| Some((Quads::default(), 2.)));
+            room.block_by_sides(walls[side], 2.8, 4., outer_sides(walls[side], &floor), &mut sides);
+            for (k, other) in sides.iter().enumerate() {
+                let n = other.as_ref().unwrap().0.nrm.len();
+                assert_eq!(n, if k == side { 4 } else { 0 }, "side {side} into {k}");
+            }
+            assert!(sides[side].as_ref().unwrap().0.nrm.iter().all(|n| *n == normal.to_array()));
+            assert_eq!(room.nrm.len(), 16, "three sides and the top stay the room's");
+        }
+        assert_eq!(outer_sides(at(0.5, 0.5, 1.5, 1.5), &floor), [false; 4], "a partition");
+    }
+
     #[test]
     fn a_pond_sheet_has_the_made_waters_picture_scale_and_look() {
         let (pos, local, idx) = pond_sheet_points(-0.12, &[(18, 13), (19, 13)]);
@@ -7566,6 +7621,7 @@ mod tests {
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
             wall_once: false,
+            wall_sides: Default::default(),
             trim: Vec::new(),
             shell: Default::default(),
             shell_floor: None,

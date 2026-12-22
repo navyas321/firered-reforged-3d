@@ -1388,6 +1388,8 @@ pub(super) struct RoomLook {
     pub wall_rows: f32,
     /// N1: the wall picture is a sheet, taken once along each side.
     pub wall_once: bool,
+    /// BUG-45abca52: the sides (n, e, s, w) that wear another wall than the room's: material, cells along and up a repeat.
+    pub wall_sides: [Option<(Handle<StandardMaterial>, f32, f32)>; 4],
     /// The wall's bands (a wainscot, a cornice, a cabin's wood frame), lowest first: the room import's list (one record in an older file).
     pub trim: Vec<RoomTrim>,
     /// Design own rooms: the room's own shell and extras, and their scenes (floor; north, west, east; one an extra).
@@ -1839,7 +1841,13 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         let shell_floor = shell.floor.as_ref().map(scene_at);
         let shell_sides = shell.sides.iter().map(|f| f.as_ref().map(scene_at)).collect();
         let extras = shell.extras.iter().map(|e| scene_at(&e.0)).collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, wall_once: r["wall"]["once"].as_bool().unwrap_or(false), trim, pieces, panels, water, fill, step_skins, left_out_bars, shell, shell_floor, shell_sides, extras });
+        let wall_sides = ["n", "e", "s", "w"].map(|k| {
+            let one = &r["wall"]["sides"][k];
+            let t = one["texture"].as_str()?;
+            let cells = one["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
+            Some((materials.add(StandardMaterial { base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)), perceptual_roughness: 1., reflectance: 0., ..default() }), cells, one["rows"].as_f64().unwrap_or(cells as f64) as f32))
+        });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, wall_sides, wall_once: r["wall"]["once"].as_bool().unwrap_or(false), trim, pieces, panels, water, fill, step_skins, left_out_bars, shell, shell_floor, shell_sides, extras });
     }
     out
 }
@@ -4770,7 +4778,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
@@ -4806,7 +4814,7 @@ mod tests {
                 };
                 art.rooms.insert(
                     map.source.clone(),
-                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
                 );
                 art.look(map).expect("a look").1
             };
@@ -4849,7 +4857,7 @@ mod tests {
         for map in world.maps.iter().filter(|m| rooms::built(m)) {
             let Some(laid) = plans["rooms"][map.source.as_str()].as_array() else { continue };
             let pieces: HashMap<String, RoomPiece> = laid.iter().map(|p| (p["kind"].as_str().unwrap().to_string(), piece())).collect();
-            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() });
+            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., wall_once: false, wall_sides: Default::default(), trim: Vec::new(), shell: Default::default(), shell_floor: None, shell_sides: Vec::new(), extras: Vec::new(), pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() });
             assert_eq!(art.missing(map), Vec::<String>::new(), "{}: the room misses a piece the import makes", map.source);
             stairs_rooms += usize::from(rooms::plan(map).pieces.iter().any(|p| p.stairs.is_some()));
         }

@@ -211,6 +211,9 @@ pub fn is_fixture(map: &Map, c: Cell) -> bool {
     map.in_bounds(c) && (map.shipped_behavior(c) != 0 || (map.shipped_cell(c) >> 10) & 3 != 0)
 }
 
+/// The lower cell of FireRed's blue cabinet (the Fan Club's and the Day Cares' tileset); the tile over it is the cabinet's top, never wall.
+const CABINET_FOOT_TILE: u16 = 0x2e9;
+
 /// The metatile of a cell and its tileset's folder.
 pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
     let mid = map.shipped_cell(c) & 0x3ff;
@@ -1291,6 +1294,27 @@ impl Shell {
     }
 }
 
+/// BUG-45abca52: on which outer sides of the room (n, e, s, w) `wall` stands: floor lies before it on the inner side and none beyond it,
+/// along its own span. A partition with floor behind it stands on none.
+pub fn outer_sides(wall: Rect, floor: &[Cell]) -> [bool; 4] {
+    let mid = wall.centre();
+    let at = |c: &Cell, k: usize| if k == 0 { c.0 as f32 } else { c.1 as f32 };
+    // (the axis across the side, the way out of the room along it)
+    [(1, -1.0_f32), (0, 1.0), (1, 1.0), (0, -1.0)].map(|(across, out): (usize, f32)| {
+        let along = 1 - across;
+        let beside = floor.iter().filter(|c| at(c, along) + 0.5 > wall.lo[along] + 1e-3 && at(c, along) - 0.5 < wall.hi[along] - 1e-3);
+        let (mut inner, mut beyond) = (false, false);
+        for c in beside {
+            if (at(c, across) - mid[across]) * out > 0.0 {
+                beyond = true;
+            } else {
+                inner = true;
+            }
+        }
+        inner && !beyond
+    })
+}
+
 /// room-low-blocks (a): the cap of a ledge box in a built room, in the wall's own picture (never the plain WOOD colour): the box's rectangle a
 /// hair deeper, `LEDGE_CAP` higher, as a sill of the wall.
 pub const LEDGE_CAP: f32 = 0.04;
@@ -1609,9 +1633,9 @@ pub fn plan(map: &Map) -> Plan {
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
             && base_band(Cell(c.0, c.1 - 1))
-            // lavender-cabinets (BUG-88264516): the wall a top is drawn in goes on above: the end of a partition with floor over it is no wall row, and the
-            // cell under it is the piece's own (Lavender's volunteer house (11, 4), the upper half of its cabinet, stood as a brown block).
-            && (name(c) != Some("plant") || base_band(Cell(c.0, c.1 - 2)))
+            // lavender-cabinets (BUG-88264516): a cabinet's upper cell is the cabinet, whatever wall stands over it (Lavender's volunteer house
+            // (11, 4), under a partition's end, stood as a brown block).
+            && metatile(map, below) != ("gTileset_FanClubDaycare".to_owned(), CABINET_FOOT_TILE)
             && !base_foot(Cell(c.0, c.1 - 1))
     };
     let band = |c: Cell| base_band(c) || top(c);
@@ -1986,7 +2010,26 @@ pub fn plan(map: &Map) -> Plan {
             }
         }
     }
+    out.pieces = out.pieces.into_iter().flat_map(one_to_a_pot).collect();
     out
+}
+
+/// Pots side by side are a plant each (FireRed draws a pot to a column), never one plant over them all.
+fn one_to_a_pot(p: Piece) -> Vec<Piece> {
+    let mut columns: Vec<i32> = p.cells.iter().map(|c| c.0).collect();
+    columns.sort_unstable();
+    columns.dedup();
+    if p.kind != "plant" || columns.len() < 2 {
+        return vec![p];
+    }
+    // (the piece stands as far inside each column's edges as the whole stood inside its own)
+    let inset = p.rect.lo[0] - (columns[0] as f32 - 0.5);
+    columns.into_iter().map(|x| Piece {
+        cells: p.cells.iter().copied().filter(|c| c.0 == x).collect(),
+        rect: Rect { lo: [x as f32 - 0.5 + inset, p.rect.lo[1]], hi: [x as f32 + 0.5 - inset, p.rect.hi[1]] },
+        group: None,
+        ..p.clone()
+    }).collect()
 }
 
 /// bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face. `rect` is the line it hangs on, at its wall cell's edge; where the
@@ -3466,6 +3509,22 @@ mod tests {
             }
         }
         assert!(off.is_empty(), "{} hung things on no wall: {off:?}", off.len());
+    }
+
+    /// A pot with its leaves in the wall row over it is one plant on the pot's cell; a row of them is one each.
+    #[test]
+    fn a_plant_with_its_leaves_in_the_wall_stands_on_its_own_cell() {
+        let w = world();
+        for (source, x, pot) in [("CeladonCity_Condominiums_1F", 2, 7), ("SilphCo_11F", 7, 8)] {
+            let p = plan(w.maps.iter().find(|m| m.source == source).unwrap());
+            let q = p.pieces.iter().find(|q| q.kind == "plant" && q.cells.contains(&Cell(x, pot))).unwrap_or_else(|| panic!("{source}: no plant at ({x}, {pot})"));
+            assert!(!q.cells.contains(&Cell(x, pot - 1)), "{source}: {:?}", q.cells);
+        }
+        for m in &w.maps {
+            for q in plan(m).pieces.iter().filter(|q| q.kind == "plant") {
+                assert!(q.cells.iter().all(|c| c.0 == q.cells[0].0), "{}: one plant over two pots {:?}", m.source, q.cells);
+            }
+        }
     }
 
     /// lavender-cabinets (BUG-88264516): FireRed's two blue cabinets are two cells each; neither is a block of wall.

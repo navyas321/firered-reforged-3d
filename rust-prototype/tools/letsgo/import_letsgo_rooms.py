@@ -3159,6 +3159,25 @@ def wall_rows_of(name, model, texdir, t):
     return rows
 
 
+def side_walls(model, texdir, wall):
+    """BUG-45abca52: {side letter (n, e, s, w): (picture, cells along, cells up)} of the sides of the room's model whose faces wear another wall picture
+    than `wall` at RED's height; the measured rates are that side's own faces'."""
+    faces = [f for f in room_shell.wall_first(wall_faces(model, texdir)) if not f.thing and f.side and f.low <= FLOOR_Y + UNIT <= f.high]
+    out = {}
+    for side in "NESW":
+        area = {}
+        for f in faces:
+            if f.side == side:
+                area[f.picture] = area.get(f.picture, 0.0) + f.area
+        picture = max(area, key=area.get) if area else wall
+        if picture == wall:
+            continue
+        span, up = wall_rates(repeating([f for f in faces if f.picture == picture]))
+        if picture in span and up.get(picture):
+            out[side.lower()] = (picture, cells_per_repeat(span, picture), cells_per_repeat(up, picture))
+    return out
+
+
 def pillar_records(model):
     """room-wall-corner-posts (D-1008): where Let's Go's own pillar parts stand in the room's model. Each part with `pillar` in its name (a part
     under another pillar part is part of it) gives {part, at: [x, z] its middle, size: [w, h, d] its extent, room: [w, d] the room's floor},
@@ -5784,6 +5803,10 @@ def make_rooms(run, rooms, log=print, announce=None):
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
             entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
+            for side, (picture, along, up) in side_walls(own, texdir, t).items():
+                other = f"{own.folder}_{picture}.png"
+                copies.append((os.path.join(texdir, picture + ".png"), os.path.join(dest, other), "wall"))
+                entry["wall"].setdefault("sides", {})[side] = {"texture": "letsgo/rooms/" + other, "cells": along, "rows": up}
             if is_sheet(cells):
                 entry["wall"]["once"] = True
             # O2: the wall's bands (a wainscot, a cornice), in every room.
