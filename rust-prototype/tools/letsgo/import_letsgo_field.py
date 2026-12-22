@@ -3829,7 +3829,7 @@ def placed_roofs(files):
     return [dict(tris=[('placed', tri) for tri in scene_ground.world_tris(f)]) for f in files]
 
 
-def lifted(parts, dy):
+def parts_at(parts, dy):
     """`parts` drawn `dy` higher than the model has them."""
     return [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
 
@@ -3839,7 +3839,7 @@ def under_placed(parts, roofs, dy):
     off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
     if not roofs:
         return False
-    return area_rules.tree_under_roof(lifted(parts, dy), roofs)
+    return area_rules.tree_under_roof(parts_at(parts, dy), roofs)
 
 
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
@@ -3869,7 +3869,7 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
             dy = thing_dy(t) if thing_dy else 0.0
             tx0, tz0 = md['root'][0], md['root'][1]
             # (placed buildings stand where the tree is drawn, `dy` up; the model's own houses where the model has it: the key is the model's own triangle)
-            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(lifted(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
+            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
             for tri in inside:
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             if inside:
