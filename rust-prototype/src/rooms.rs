@@ -363,6 +363,11 @@ pub const PARTITION: f32 = 0.2;
 /// Not buildings: the Underground Path is a tunnel under the city, its walls are rock (the whole cells stay).
 const NOT_BUILDINGS: [&str; 1] = ["UndergroundPath_"];
 
+/// A room under the sky (rooms.json `roof`: the roofs, which FireRed's map type calls indoors): the sky stands round it, lit as out of doors.
+pub fn under_sky(map: &Map) -> bool {
+    room(map).is_some_and(|r| r.roof)
+}
+
 /// Whether a room's walls are drawn as partitions: a building the builder makes (rooms.json), not a tunnel.
 pub fn thin_walls(map: &Map) -> bool {
     room(map).is_some() && !NOT_BUILDINGS.iter().any(|p| map.source.starts_with(p))
@@ -3278,6 +3283,15 @@ mod tests {
             }
         }
         assert!(low.is_empty(), "hung over a low ledge: {low:?}");
+    }
+
+    /// BUG-2f7c85f3 (Tower roof): a roof is under the sky though FireRed's map type calls it indoors; a house is not.
+    #[test]
+    fn a_roof_is_under_the_sky() {
+        let w = world();
+        let at = |source: &str| under_sky(w.maps.iter().find(|m| m.source == source).unwrap());
+        assert!(at("TrainerTower_Roof") && at("CeladonCity_DepartmentStore_Roof") && at("CeladonCity_Condominiums_Roof"));
+        assert!(!at("PalletTown_PlayersHouse_2F") && !at("CeladonCity_Condominiums_RoofRoom"));
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).

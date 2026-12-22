@@ -3643,11 +3643,11 @@ def wall_lamp_piece(out, w, d):
 
 
 def lamp_post_piece(out, w, d):
-    """roof-lamp-posts-thick: FireRed's thin post on the Trainer Tower's roof: a foot plate and a slim pole with a capped head, whatever cells it is drawn over
-    (the grey 0.8 pillar filled half a view from the door)."""
-    return _made_parts(out, [("foot", (0.55, 0.57, 0.62, 1.0), [((-0.18, 0.0, -0.18), (0.18, 0.08, 0.18))]),
-                             ("pole", (0.88, 0.89, 0.92, 1.0), [((-0.05, 0.08, -0.05), (0.05, 1.9, 0.05))]),
-                             ("head", (0.45, 0.46, 0.52, 1.0), [((-0.09, 1.9, -0.09), (0.09, 2.02, 0.09))])])
+    """roof-lamp-posts-thick: FireRed's aerial on the Trainer Tower's roof, at FireRed's own measure (of a 16 pixel cell: the pole 4 wide, 19 high, on a foot a little wider),
+    whatever cells it is drawn over (the grey 0.8 pillar filled half a view from the door)."""
+    return _made_parts(out, [("foot", (0.55, 0.57, 0.62, 1.0), [((-0.19, 0.0, -0.19), (0.19, 0.08, 0.19))]),
+                             ("pole", (0.88, 0.89, 0.92, 1.0), [((-0.12, 0.08, -0.12), (0.12, 1.12, 0.12))]),
+                             ("head", (0.45, 0.46, 0.52, 1.0), [((-0.12, 1.12, -0.12), (0.12, 1.2, 0.12))])])
 
 
 def porthole_piece(out, w, d):
