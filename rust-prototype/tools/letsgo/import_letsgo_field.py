@@ -2344,6 +2344,12 @@ def building_node(part):
     return '/'.join(names[:2]) if len(names) >= 3 else None
 
 
+def mesh_of(part):
+    """The mesh a part is one material of: its path without the last name. None for a part with no path."""
+    path = part.get('path') or ''
+    return path.rsplit('/', 1)[0] if '/' in path else None
+
+
 def object_node(part):
     """The building a part belongs to by the model's names (building_of): its building node under the model's object node
     (town011_00_obj/<building>/...), None for a part of a model whose top node is the building itself (Bill's house, masaki_house_group/...;
@@ -2425,7 +2431,10 @@ def building_of(models, rec, door):
         # (only those that touch it, directly or through each other: Saffron's `area07_minka` is one node for every house of the town, and the 20 pieces of
         # the row at (19, 21) were in the keep of every house of it, so the second house placed was refused as `on a building already placed`)
         nodes = {node_of(p) for p in parts if p['key'] in keep} - {None}
-        near = [p for p in models.boxes(rec) if p['kind'] in OWN_KINDS and node_of(p) in nodes]
+        # BUG-c14b1eaf: leaves that are another material of the very mesh a kept part is (the vine on the Mansion's brick garden wall) hang on it: they go
+        # where it goes, or they stay in the air where the wall was. A tree's own mesh is no wall's, so no tree is taken.
+        meshes = {mesh_of(p) for p in parts if p['key'] in keep} - {None}
+        near = [p for p in models.boxes(rec) if (p['kind'] in OWN_KINDS and node_of(p) in nodes) or (p['kind'] == 'tree' and mesh_of(p) in meshes)]
         boxes = [p['bbox'] for p in parts if p['key'] in keep]
         grown = True
         while grown and near:
