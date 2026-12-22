@@ -1,4 +1,4 @@
-"""tools/move_borrow.json (reports/moves-140.md): the moves of the five looks most moves shared each call a FireRed animation in their own colour."""
+"""tools/move_borrow.json (reports/moves-140.md): the later moves of the looks most moves shared each call a FireRed animation in their own colour."""
 import json
 import unittest
 from pathlib import Path
@@ -10,6 +10,11 @@ GROUPS = {
     'needle': 'SPIKES AURORA_VEIL QUICK_GUARD STICKY_WEB TAILWIND TOXIC_SPIKES WIDE_GUARD',
     'notes': 'ACUPRESSURE AFTER_YOU ENTRAINMENT REFLECT_TYPE SIMPLE_BEAM SOAK WORRY_SEED',
     'slash': 'AIR_CUTTER FURY_CUTTER BUG_BITE DISCHARGE FELL_STINGER LUNGE',
+    'glow': 'BULLDOZE COIL FLASH_CANNON ORIGIN_PULSE PRECIPICE_BLADES PSYSHOCK SHED_TAIL STORED_POWER AUTOTOMIZE ALLY_SWITCH TWIN_BEAM',
+    'splat': 'BRAVE_BIRD DRAGON_ASCENT DUAL_WINGBEAT LAST_RESORT HYPER_DRILL RAGING_BULL GIGA_IMPACT ROCK_CLIMB',
+    'ring': 'NOBLE_ROAR PLAY_NICE POWER_TRICK TEARFUL_LOOK BOOMBURST',
+    'notes+splat': 'ELECTRO_BALL FAIRY_WIND FINAL_GAMBIT PLUCK SMART_STRIKE VACUUM_WAVE ACROBATICS IRON_HEAD GRASS_KNOT',
+    'fang+splat': 'AQUA_JET GYRO_BALL HEAVY_SLAM PAYBACK ASSURANCE THROAT_CHOP FOUL_PLAY',
 }
 
 
