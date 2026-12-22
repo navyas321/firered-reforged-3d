@@ -5353,6 +5353,9 @@ def left_out(art, released):
     return "unbound" in art and not released
 
 
+ONE_THING_MADE = ("made:pc",)      # made by rule as a thing of one cell, no bar: a run of its cells takes whole copies
+
+
 def counter_bars(name, laid, entry, bare_kinds, dest, released, colour=None, must=False):
     """A counter's straight bar (room_cover.straight_run, `art["run"]`): a straight part of its own mesh, with its picture and colours, for
     each kind with blocking cells to cover (`bare_kinds`; the game lengthens a counter's run with it, never by stretching the whole curved
@@ -5368,7 +5371,7 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released, colour=None, mus
                 and not left_out(entry["pieces"].get(p["kind"], {}), released)}
     for k in sorted(set(bare_kinds) | cornered):
         art = entry["pieces"].get(k, {})
-        if art.get("path") and art.get("run", {}).get("path") != art["path"] and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
+        if art.get("path") and art.get("run", {}).get("path") != art["path"] and "joined_into" not in art and not art.get("scene") and art.get("source") not in ONE_THING_MADE and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
             src = os.path.join(dest, os.path.basename(art["path"]))
             run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
             size = room_cover.straight_run(src, os.path.join(dest, run_file), cap=str(art.get("source", "")).startswith("made:"))

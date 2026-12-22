@@ -64,3 +64,12 @@ def test_the_labs_bookcases_are_made_with_their_cases(tmp_path):
         case = sum(j["accessors"][p["indices"]]["count"] // 3 for mesh in j["meshes"] for p in mesh["primitives"]
                    if j["materials"][p["material"]].get("name", "").startswith("shelf01"))
         assert case > 100, (f, case)
+
+
+def test_a_made_computer_is_no_bar_no_run_is_cut_from_it(tmp_path):
+    """The Lab's computers: a bar cut from the made computer was it turned a quarter, its screen to the side wall. Whole copies are laid instead."""
+    size, ys = R.pc_piece(str(tmp_path / "lab_computer.glb"), 1.0, 1.0)
+    entry = {"pieces": {"computer": {"path": "letsgo/rooms/lab_computer.glb", "source": "made:pc", "size": list(size), "y": list(ys)}}}
+    R.counter_bars("Lab", [{"kind": "computer", "cells": [(0, 1), (1, 1), (2, 1), (3, 1)]}], entry, {"computer"}, str(tmp_path), False)
+    assert "run" not in entry["pieces"]["computer"]
+    assert not (tmp_path / "lab_computer_run.glb").exists()
