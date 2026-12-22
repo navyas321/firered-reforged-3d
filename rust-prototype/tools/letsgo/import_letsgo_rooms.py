@@ -5270,6 +5270,89 @@ def fitted_run_fits(e, quarter, run):
     return min(sx, sz) >= 0.5 and size[0] * sx * size[1] * sz >= 0.5 * run[0] * run[1]
 
 
+def dominant_material(mdl, bone):
+    """The name of the material most of a part's triangles wear."""
+    count = {}
+    for mi, f, cols, nr in mdl.triangles([bone]):
+        count[mi] = count.get(mi, 0) + 1
+    return mdl.m["materials"][max(count, key=count.get)].get("name", "") if count else ""
+
+
+def own_things(mdl, wanted, sizes):
+    """O4a: the standing things of the room's own model that carry one of the `wanted` words: the parts `candidates` yields, those no word names by their
+    material, and their lump groups at the runs' `sizes`. [(part, extent, words)]."""
+    found = [bone for _, bone, _ in mdl.candidates(sorted(wanted), False, ())]
+    for i, b in enumerate(mdl.m["bones"]):
+        if HASH.match(b.get("name", "")) and i not in found and own_room.words((), dominant_material(mdl, i)) & wanted and mdl.extent([i]):
+            found.append(i)
+    out = []
+    for bone in found:
+        e = mdl.extent([bone])
+        if not e or e[1][0] > 150:
+            continue          # on the wall, not standing
+        words = own_room.words(tokens(mdl.name(bone)), dominant_material(mdl, bone))
+        out.append((bone, e, words))
+        for size in sizes:
+            out += [(g, mdl.extent([g]), words) for g in mdl.lump_groups(bone, size)]
+    return out
+
+
+def own_picks(mdl, plan, kinds, fr_box, name):
+    """O3, O4: {kind: {run (width, depth, x, y): the thing of the room's own model that stands on it}} for the runs of a room that fits its model;
+    {} for a room that does not."""
+    box = room_box(mdl)
+    fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
+    if fitted is None:
+        return {}
+    _, lay = fitted
+    runs = []
+    for p in plan:
+        info = scoped(kinds.get(p["kind"], {}), name)
+        if info.get("class") == "piece" and p["kind"] != "counter" and not info.get("piece") and not info.get("kit") and info.get("letsgo") and not p.get("group"):
+            runs.append({"kind": p["kind"], "words": set(info["letsgo"]), "class": "piece", "cells": [tuple(c) for c in p["cells"]], "size": tuple(p["size"][:2])})
+    if not runs:
+        return {}
+    wanted = set().union(*(r["words"] for r in runs))
+    things = []
+    for bone, e, words in own_things(mdl, wanted, sorted({r["size"] for r in runs})):
+        (x0, z0), (x1, z1) = lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])
+        things.append({"bone": bone, "e": e, "words": words, "class": "piece", "box": ((x0, x1), (z0, z1))})
+
+    def stands(t, r):
+        """(turn, window, cost) of thing `t` on run `r`, or None where it cannot stand there (O5)."""
+        q = 0 if own_room.at_place(t["box"], r["cells"]) else made(mdl, [t["bone"]], False, False)[2]
+        e = t["e"]
+        size = ((e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT)
+        cells = (r["size"][1], r["size"][0]) if q % 2 else r["size"]
+        lumps = [(x0 / UNIT, x1 / UNIT, z0 / UNIT, z1 / UNIT, max((x1 - x0) * (z1 - z0), 1.0)) for (x0, x1, z0, z1), _ in mdl.lumps(t["bone"])]
+        how, what = own_room.fit_to_cells(size, cells, lumps)
+        if how == "made":
+            return None
+        window = tuple((a * UNIT, b * UNIT) for a, b in what) if how == "window" else None
+        return q, window, size_cost(e, q, r["size"])
+    stood = {}
+
+    def cost(t, r):
+        key = (t["bone"], tuple(r["cells"]))
+        if key not in stood:
+            stood[key] = stands(t, r)
+        return stood[key][2] if stood[key] else float("inf")
+    picks = {}
+    got = own_room.twins(runs, things, cost)
+    for i, j in got.items():
+        r, t = runs[i], things[j]
+        how = stood.get((t["bone"], tuple(r["cells"])))
+        if not how:
+            continue
+        q, window, _ = how
+        others = {k: mdl.extent([k]) for k, b in enumerate(mdl.m["bones"]) if b["parent"] < 0 and k != t["bone"] and mdl.extent([k])}
+        bones = [t["bone"]] + own_room.riders(t["e"], others, UNIT)
+        at = min(r["cells"], key=lambda c: (c[1], c[0]))
+        picks.setdefault(r["kind"], {})[(r["size"][0], r["size"][1], at[0], at[1])] = dict(
+            item=(0, mdl, t["bone"], t["e"], None, None, 1.0), e=t["e"], q=q, place="own room, the run's own thing", order=0, bones=bones, window=window)
+    return picks
+
+
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
@@ -5444,6 +5527,10 @@ def make_rooms(run, rooms, log=print, announce=None):
         along = set()     # furn-never-left-out (B step 2): (room, kind, part) laid as whole pieces along its longer runs, though its kind does not `repeat`
         flights = set()   # furn-made-by-rule: the stairs kinds made as a flight (borrowed-furn-b's stairs_up_piece)
         left_why = None
+        # O3, O4: in a room that fits its model, each run of a kind takes its own thing from that model.
+        walked = set(room_kinds.walkable) | {tuple(c) for p in plans[name] for c in p["cells"]}
+        fr_box = ((min(x for x, _ in walked), max(x for x, _ in walked) + 1), (min(z for _, z in walked), max(z for _, z in walked) + 1)) if walked else None
+        twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box else {}
         for kind, want in sorted(kinds.items()):
             TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
@@ -5581,6 +5668,15 @@ def make_rooms(run, rooms, log=print, announce=None):
                     floor_rule = cut
                 elif cut:
                     cuts[kind] = cut
+            if twins_of.get(kind):
+                # O4 (and O8: before a released room's pin, which it gives way to): the run's own thing from the room's own model.
+                picks = twins_of[kind]
+                alts_of[(name, kind)] = picks
+                first = picks[max(picks, key=lambda r: r[0] * r[1])]
+                found = first["item"][1:] + (first["place"],)
+                floor_rule = None
+                if frozen(name):
+                    thawed.add((name, kind))
             if found is not None:
                 pass
             elif hand:
@@ -6204,17 +6300,23 @@ def make_rooms(run, rooms, log=print, announce=None):
                 made_runs = []
                 for r, t in alts_of[(name, kind)].items():
                     _, mdl2, bone2, _e2, _u2, _j2, _s2 = t["item"]
-                    tris2, e2, q2, _d2 = made(mdl2, [bone2], False)
+                    tris2, e2, q2, _d2 = made(mdl2, t.get("bones", [bone2]), False)
+                    q2 = t.get("q", q2)
+                    if t.get("window"):
+                        tris2 = clip_to_window(tris2, t["window"])[0]      # O5b: at its own size, cut to the run's cells and capped
+                        pts = [t2[2][0][v] for t2 in tris2 for v in t2[1]]
+                        e2 = tuple((min(p[i] for p in pts), max(p[i] for p in pts)) for i in range(3))
+                        t["e"] = e2
                     c2 = ((e2[0][0] + e2[0][1]) / 2, (e2[2][0] + e2[2][1]) / 2)
                     tris2 = turned(tris2, q2, c2)
                     floor2 = mdl2.extent([bone2])[1][0]
-                    vfile = f"{file[:-4]}_run_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+                    vfile = f"{file[:-4]}_run_{round(r[0] * 100)}x{round(r[1] * 100)}{'_at_%d_%d' % r[2:] if len(r) > 2 else ''}.glb"
                     ptex2 = texdir if mdl2.folder == own.folder else lent_textures(romfs, own.folder, mdl2.folder, work)
                     write_piece(mdl2, ptex2, tris2, os.path.join(dest, vfile), (c2[0], floor2, c2[1]))
                     pts2 = [(p[0], p[1] - floor2, p[2]) for t2 in tris2 for v in t2[1] for p in (t2[2][0][v],)]
                     made_runs.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + vfile,
                                       "size": [round((max(p[i] for p in pts2) - min(p[i] for p in pts2)) / UNIT, 3) for i in (0, 1, 2)],
-                                      "source": mdl2.key + ":" + mdl2.name(bone2)})
+                                      "source": mdl2.key + ":" + mdl2.name(bone2), **({"at": list(r[2:])} if len(r) > 2 else {})})
                     log(f"rooms: {name}: {kind} run {r[0]:.2f} x {r[1]:.2f} <- {mdl2.key}:{mdl2.name(bone2)} ({t['place']})")
                 item["fitted"] = made_runs
                 item["worst"] = round(min(min(squeeze(t["e"], t["q"], r)[:2]) for r, t in alts_of[(name, kind)].items()), 3)

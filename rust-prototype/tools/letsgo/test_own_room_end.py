@@ -1,0 +1,80 @@
+"""Design own rooms, T7: a made-up room goes to its end with each run taking its own thing from the room's own model. A made-up model; no game file."""
+import json
+import os
+import types
+
+import import_letsgo_rooms as R
+
+PROTO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+NAME = "MadeUp_Study"
+U = R.UNIT
+
+# name, material, (x0, x1, y0, y1, z0, z1) in cells
+PARTS = [("floor01", "floor01", (0, 8, -0.01, 0, 0, 8)), ("desk_01", "desk01_a", (1.05, 2.95, 0, 0.8, 1.05, 1.95)),
+         ("fb2558c0fb2558c0", "table01_a", (4.05, 5.95, 0, 0.7, 4.05, 4.95))]
+
+
+def box(x0, x1, y0, y1, z0, z1):
+    v = [(x * U, y * U, z * U) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    return v, [t for a, b, c, d in faces for t in ((a, b, c), (a, c, d))]
+
+
+class Study(R.Model):
+    def __init__(self, romfs, key):
+        self.key, self.folder = key, "r000"
+        self.m = {"bones": [{"name": n, "parent": -1} for n, _, _ in PARTS], "materials": [{"name": m, "shader": "s"} for _, m, _ in PARTS]}
+        self.children, self.meshes = {}, {}
+        for attr in ("objects", "splits", "grouped", "group_of", "extents", "surfaces", "lump_cache", "near_cache", "cand_cache", "narrow_cache", "made_cache"):
+            setattr(self, attr, {})
+        self.turned_down, self.narrow_pairs, self.box = [], set(), None
+        self.shapes = [box(*b) for _, _, b in PARTS]
+
+    def triangles(self, bones, drop=()):
+        out = []
+        for b in bones:
+            if b in self.objects:
+                out += self.objects[b][1]
+                continue
+            v, faces = self.shapes[b]
+            cols = {0: v, 3: [(0.0, 0.0)] * len(v)}
+            out += [(b, f, cols, None) for f in faces]
+        return out
+
+
+def write_box(mdl, texdir, tris, out, centre):
+    pts = [t[2][0][v] for t in tris for v in t[1]]
+    lo = tuple((min(p[i] for p in pts) - centre[i]) / U for i in range(3))
+    hi = tuple((max(p[i] for p in pts) - centre[i]) / U for i in range(3))
+    R._made_parts(out, [("part", (0.5, 0.4, 0.3, 1.0), [(lo, hi)])])
+
+
+def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "Model", Study)
+    monkeypatch.setattr(R, "textures_for", lambda romfs, folder, work: str(tmp_path))
+    for none in ("ground_texture", "base_texture", "floor_texture", "water_texture"):
+        monkeypatch.setattr(R, none, lambda *a, **k: (None, None))
+    monkeypatch.setattr(R, "wall_texture", lambda *a, **k: (None, None, 0.0))
+    monkeypatch.setattr(R, "pillar_records", lambda own: [])
+    monkeypatch.setattr(R, "write_piece", write_box)
+    monkeypatch.setattr(R.material_anim, "write_piece_sidecar", lambda *a, **k: None)
+    monkeypatch.setattr(R, "model_anim_file", lambda *a, **k: None)
+    os.makedirs(tmp_path / "romfs" / "bin" / "field" / "model" / "r000")
+    os.makedirs(tmp_path / "out" / "rooms")
+    with open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8") as f:
+        table = json.load(f)
+    with open(os.path.join(PROTO, "rooms.json"), encoding="utf-8") as f:
+        rooms_data = json.load(f)
+    plan = [{"kind": "desk", "cells": [[1, 1], [2, 1]], "size": [2.0, 1.0], "side": "south"},
+            {"kind": "table", "cells": [[4, 4], [5, 4]], "size": [2.0, 1.0], "side": "south"}]
+    world = {"source": NAME, "width": 8, "tiles": ["........"] * 8, "cells": [0] * 64, "behaviors": [0] * 64, "metatiles": [0] * 64,
+             "tilesets": ["gTileset_Building", "gTileset_GenericBuilding1"], "warps": []}
+    run = types.SimpleNamespace(romfs=str(tmp_path / "romfs"), proto=PROTO, rooms_data=rooms_data, plans={NAME: plan}, pinned={}, table=table, world={NAME: world},
+                                work=str(tmp_path / "work"), dest=str(tmp_path / "out" / "rooms"), folders=["r000"], cache={})
+    pieces = R.make_rooms(run, [{"map": NAME, "building": "house", "letsgo": "r000/room"}], log=lambda *_: None)["rooms"][NAME]["pieces"]
+    for kind, source, at in (("desk", "desk_01", [1, 1]), ("table", "fb2558c0fb2558c0", [4, 4])):
+        entry = pieces[kind]
+        assert entry["found"].startswith("own room, the run's own thing"), entry["found"]
+        (row,) = entry["fitted"]
+        assert (row["at"], row["want"], row["source"]) == (at, [2.0, 1.0], "r000/room:" + source)
+        assert os.path.isfile(tmp_path / "out" / "rooms" / os.path.basename(row["path"]))

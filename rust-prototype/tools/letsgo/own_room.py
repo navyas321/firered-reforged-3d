@@ -138,3 +138,15 @@ def stands_on_blocked(box, blocked, held):
     (x0, x1), (z0, z1) = box
     cells = [(x, z) for x in range(int(x0 + 1e-6), int(x1 - 1e-6) + 1) for z in range(int(z0 + 1e-6), int(z1 - 1e-6) + 1)]
     return all(blocked(*c) and c not in held for c in cells)
+
+
+# O4b: a thing rides with what stands on or in it.
+RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must be
+
+
+def riders(e, others, unit):
+    """O4b: of `others` ({part: extent}), the parts that ride with the thing of extent `e`: their outline inside the thing's and their foot no lower
+    than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter)."""
+    slack = RIDE * unit
+    return [i for i, o in others.items() if o[0][0] >= e[0][0] - slack and o[0][1] <= e[0][1] + slack and o[2][0] >= e[2][0] - slack and o[2][1] <= e[2][1] + slack
+            and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
