@@ -7766,22 +7766,6 @@
         ]
       },
       {
-        "against_wall": true,
-        "cells": [
-          [
-            10,
-            1
-          ]
-        ],
-        "group": null,
-        "kind": "kitchen",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
         "cells": [
           [
             1,
@@ -7827,6 +7811,7 @@
         ]
       },
       {
+        "against_wall": true,
         "cells": [
           [
             10,
