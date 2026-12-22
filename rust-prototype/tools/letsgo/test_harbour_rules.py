@@ -204,6 +204,11 @@ class Skirt(unittest.TestCase):
         # a face deep in the water (water both sides) goes too
         self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 3.0), (2.8, 3.0), (0.2, 3.0)], self.TILES))
 
+    def test_a_long_face_that_runs_off_the_map_is_judged_where_the_map_is(self):
+        # BUG-ff9383fb (the lime strip by Vermilion's far gangway): the face's middle lies beyond the map's edge, its part on the map is beside water
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(1.0, 1.5), (1.0, 8.0), (1.0, 8.0)], self.TILES))
+        self.assertFalse(hr.skirt_over_water(self.NAME, [(1.0, 4.0), (1.0, 8.0), (1.0, 8.0)], self.TILES), "a face wholly beyond the map stays")
+
     def test_a_face_between_two_walked_cells_on_one_level_goes_and_a_step_stays(self):
         # vermilion-pier-end: the quay's end face (z = 0.0 here: the cells either side both walked) is the block's inside, not a bank
         face = [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)]

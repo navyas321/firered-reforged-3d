@@ -61,7 +61,8 @@ def skirt_over_water(name, corners, tiles, walk=None, level=None):
     if abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) > 1e-4:
         return False                                   # a flat triangle: the block's top or bottom
     ends = max(((p, q) for p in corners for q in corners), key=lambda pq: (pq[0][0] - pq[1][0]) ** 2 + (pq[0][1] - pq[1][1]) ** 2)
-    (px, pz), (qx, qz) = ends
+    # a long face that runs off the map is judged on the part of it the map holds (BUG-ff9383fb: a lip along x from the quay's end out past the edge)
+    (px, pz), (qx, qz) = [(min(max(x, -0.5), len(tiles[0]) - 0.5), min(max(z, -0.5), len(tiles) - 0.5)) for x, z in ends]
     length = math.hypot(qx - px, qz - pz)
     if length < 1e-6:
         return False
