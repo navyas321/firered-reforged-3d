@@ -2995,7 +2995,8 @@ pub(super) fn fade_diag(
 const CLEAR_EYE: f32 = 1.2;
 pub(super) fn clear_near_eye(
     line: Res<FadeLine>,
-    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility, Has<MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
+    mut pieces: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &mut Visibility), (With<Mesh3d>, With<MeshMaterial3d<StandardMaterial>>)>,
+    mut others: Query<&mut Visibility, (With<Mesh3d>, Without<MeshMaterial3d<StandardMaterial>>)>,
     mut hidden: Local<HashSet<Entity>>,
 ) {
     // The same line the shader reads (the fade's strength is a.w: 0 indoors, in a battle's own scene, with the fade off).
@@ -3003,15 +3004,19 @@ pub(super) fn clear_near_eye(
     if !on && hidden.is_empty() {
         return;
     }
-    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
-    for (e, g, aabb, mut vis, standard) in &mut pieces {
-        // A piece this system hid stays in the loop after `swap` gave it its field material (the field shader dithers it itself), so it is shown again
-        // when the line leaves it; a piece it never hid, and not standard, is not its business.
-        if !standard && !hidden.contains(&e) {
-            continue;
+    // A piece this system hid that `swap` has since given its field material (the field shader dithers it itself) is shown again. Only the standard
+    // pieces are walked each frame: the field-material meshes are most of a map's (a border's trees), and none of them is this system's business.
+    hidden.retain(|e| match others.get_mut(*e) {
+        Ok(mut vis) => {
+            *vis = Visibility::Inherited;
+            false
         }
+        Err(_) => true,
+    });
+    let (eye, head) = (line.0.a.truncate(), line.0.b.truncate());
+    for (e, g, aabb, mut vis) in &mut pieces {
         let mut hide = false;
-        if on && standard {
+        if on {
             let m = g.affine().matrix3.abs();
             let centre = g.affine().transform_point3a(aabb.center);
             let half = m * aabb.half_extents;
@@ -3032,6 +3037,31 @@ pub(super) fn clear_near_eye(
         }
     }
 }
+#[cfg(test)]
+mod near_eye_tests {
+    use super::*;
+
+    /// BUG-20df8f14: the walk is over standard pieces alone; what it does is unchanged: a standard piece at the eye is hidden, a field piece there
+    /// is never touched, and a hidden piece that got its field material is shown again while the line still holds it.
+    #[test]
+    fn the_piece_at_the_eye_is_hidden_and_shown_again_once_the_shader_has_it() {
+        let mut app = App::new();
+        let mut line = FadeLine::default();
+        line.0.a = Vec4::new(0., 2., 5., 1.);
+        line.0.b = Vec4::new(0., 1., 0., 0.);
+        app.insert_resource(line).add_systems(Update, super::clear_near_eye);
+        let at_eye = || (Mesh3d(Handle::default()), bevy::camera::primitives::Aabb { center: Vec3A::ZERO, half_extents: Vec3A::ONE }, GlobalTransform::from_xyz(0., 2., 5.), Visibility::Inherited);
+        let plain = app.world_mut().spawn((at_eye(), MeshMaterial3d::<StandardMaterial>(Handle::default()))).id();
+        let field = app.world_mut().spawn((at_eye(), MeshMaterial3d::<FieldMaterial>(Handle::default()))).id();
+        app.update();
+        let seen = |app: &App, e: Entity| *app.world().get::<Visibility>(e).unwrap();
+        assert_eq!((seen(&app, plain), seen(&app, field)), (Visibility::Hidden, Visibility::Inherited));
+        app.world_mut().entity_mut(plain).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d::<FieldMaterial>(Handle::default()));
+        app.update();
+        assert_eq!(seen(&app, plain), Visibility::Inherited);
+    }
+}
+
 #[cfg(test)]
 mod card_tests {
     use super::*;
