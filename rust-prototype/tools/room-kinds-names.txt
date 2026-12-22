@@ -346,14 +346,14 @@ HallOfFame | 2c8 2ca 2cb 2bf 2d0 2d2 2d3 2c7 | counter | Union Room desk with a 
 HallOfFame | 2ee | exit mat | glowing way-out pad (Union Room)
 RestaurantHotel | 282 28a 283 28b 2d0 | window | windows in yellow frames
 RestaurantHotel | 284 285 286 287 28f 294 29c 28c 28d 28e 2b4 2bc 2b5 2b6 2b7 2bd | wall | walls and wall foot
-RestaurantHotel | 2ac 288 2aa 2ab 2d9 2e1 2e2 2e0 2e3 2e4 | counter | hotel reception and restaurant counter (288 sign on it)
+RestaurantHotel | 2ac 288 2aa 2ab 2d8 2d9 2e1 2e2 2e0 2e3 2e4 | counter | hotel reception and restaurant counter (288 sign on it, 2d8 its far end)
 RestaurantHotel | 289 | plant | potted plant
 RestaurantHotel | 290 291 298 299 | stairs up | 2x2 (hotel)
 RestaurantHotel | 292 293 29a 29b | table | 2x2 yellow table with a red cloth
 RestaurantHotel | 2a6 2d6 | exit mat | red mat
 RestaurantHotel | 2b9 2c3 2bb 2ba 2c1 2c2 | table | restaurant table, round or long, with food or a cup
 RestaurantHotel | 2c8 | notice | pink panels with dots on the wall: the restaurant's menu boards
-RestaurantHotel | 2d8 2ca 2cb 2d2 2d3 | kitchen | sink and stove (2d8 blue appliance beside them)
+RestaurantHotel | 2ca 2cb 2d2 2d3 | kitchen | sink and stove
 RestaurantHotel | 2be 2bf 2c6 2c7 | cupboard | 2x2 glass-front cupboard (dresser)
 RestaurantHotel | 2e7 | food | plate of food on the counter
 SafariZoneBuilding | 281 282 289 294 | wall | walls and wall foot

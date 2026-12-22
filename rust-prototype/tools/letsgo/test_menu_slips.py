@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""The restaurant's menu boards are made by rule, to the end: a glb of four pink slips across FireRed's two cells."""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import import_letsgo_rooms as R  # noqa: E402
+
+
+def test_the_restaurants_menu_is_four_pink_slips_made_by_rule(tmp_path):
+    rooms = json.load(open(os.path.join(HERE, '..', '..', 'rooms.json'), encoding='utf-8'))
+    assert [m['how'] for m in rooms['made_by_rule'] if m['map'] == 'CeladonCity_Restaurant' and m['kind'] == 'notice'] == ['menu_slips']
+    out = str(tmp_path / 'slips.glb')
+    R.MAKERS['menu_slips'](out, 2, 0)
+    assert os.path.getsize(out) > 500

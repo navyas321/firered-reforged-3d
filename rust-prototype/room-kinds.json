@@ -5617,6 +5617,7 @@
     "288",
     "2aa",
     "2ab",
+    "2d8",
     "2d9",
     "2e1",
     "2e2",
@@ -5625,7 +5626,7 @@
     "2e4"
    ],
    "kind": "counter",
-   "note": "hotel reception and restaurant counter (288 sign on it)"
+   "note": "hotel reception and restaurant counter (288 sign on it, 2d8 its far end)"
   },
   {
    "tileset": "secondary/restaurant_hotel",
@@ -5690,14 +5691,13 @@
   {
    "tileset": "secondary/restaurant_hotel",
    "ids": [
-    "2d8",
     "2ca",
     "2cb",
     "2d2",
     "2d3"
    ],
    "kind": "kitchen",
-   "note": "sink and stove (2d8 blue appliance beside them)"
+   "note": "sink and stove"
   },
   {
    "tileset": "secondary/restaurant_hotel",
