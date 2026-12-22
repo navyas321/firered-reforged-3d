@@ -51,11 +51,13 @@ pub enum Page {
 struct Pick<T> {
     path: Option<PathBuf>,
     result: Option<Result<T, String>>,
+    /// The chosen file while it is read, on its own thread.
+    reading: Option<crate::watched::Watched<Result<T, String>>>,
 }
 
 impl<T> Default for Pick<T> {
     fn default() -> Self {
-        Self { path: None, result: None }
+        Self { path: None, result: None, reading: None }
     }
 }
 
@@ -69,6 +71,45 @@ impl<T: Clone> Pick<T> {
     fn clear(&mut self) {
         self.path = None;
         self.result = None;
+        self.reading = None;
+    }
+}
+
+impl<T: Clone + Send + 'static> Pick<T> {
+    /// Takes the file chosen and starts its reading.
+    fn choose(&mut self, path: PathBuf, read: fn(&Path, &std::sync::atomic::AtomicU64) -> Result<T, String>) {
+        let file = path.clone();
+        self.reading = Some(crate::watched::Watched::start(move |come| read(&file, come)));
+        self.result = None;
+        self.path = Some(path);
+    }
+
+    /// Takes the reading's result when it is in; true while it is still being read.
+    fn poll(&mut self) -> bool {
+        match self.reading.as_ref().map(|r| r.done(std::time::Duration::ZERO)) {
+            Some(Ok(None)) => return true,
+            Some(Ok(Some(result))) => self.result = Some(result),
+            Some(Err(())) => self.result = Some(Err("This file can't be read.".into())),
+            None => return false,
+        }
+        self.reading = None;
+        false
+    }
+
+    /// While the file is read: what has come or what is waited for, and Stop, which goes on without the file. True when that line was drawn.
+    fn reading_row(&mut self, ui: &mut egui::Ui) -> bool {
+        let name = self.path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some(read) = &mut self.reading else { return false };
+        let line = read.line(&name, crate::watched::QUIET);
+        let mut stop = false;
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(RichText::new(line).color(DIM)).wrap());
+            stop = ui.add(secondary("Stop")).clicked();
+        });
+        if stop {
+            self.clear();
+        }
+        true
     }
 }
 
@@ -268,10 +309,13 @@ impl App {
         if let Some(on) = system::fullscreen_in(&self.dir()) {
             self.fullscreen = on;
         }
-        match self.plan_with_remembered() {
+        self.not_added_again.clear();
+        match self.plan() {
             Ok(plan) => {
                 let ctx = ctx.clone();
-                self.job = Some(install::start(plan, move || ctx.request_repaint()));
+                let repaint = move || ctx.request_repaint();
+                // An installed game: what was added before is added again from the remembered files, which the job reads (D-58).
+                self.job = Some(if self.installed.is_some() { install::start_remembering(plan, repaint) } else { install::start(plan, repaint) });
                 self.started = Some(Instant::now());
                 self.quiet = Default::default();
                 self.show_details = false;
@@ -338,18 +382,6 @@ impl App {
         self.update.clear();
         self.keys.clear();
         self.start(ctx);
-    }
-
-    /// The plan, with what an update adds again by itself from the remembered files (D-58).
-    fn plan_with_remembered(&mut self) -> Result<Plan, String> {
-        let plan = self.plan()?;
-        if self.installed.is_none() {
-            self.not_added_again.clear();
-            return Ok(plan);
-        }
-        let (plan, missing) = crate::choices::with_remembered(plan);
-        self.not_added_again = missing;
-        Ok(plan)
     }
 }
 
@@ -669,6 +701,10 @@ impl eframe::App for App {
         if self.close_when_done && !running {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        let reading = [self.rom.poll(), self.game.poll(), self.update.poll(), self.keys.poll(), self.bd_game.poll(), self.bd_update.poll()];
+        if reading.contains(&true) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         // SL-1, SL-3, SL-5: the header in the game's flame, the steps as pills under it, the prompt bar.
         egui::Panel::top("header")
             .exact_size(64.0)
@@ -794,8 +830,15 @@ impl App {
             Page::Working => {
                 if let Some(job) = &self.job {
                     let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
-                    if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() || (esc && !stopping) {
-                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    // While one of the player's files is read the button is Stop: Setup goes on without that file.
+                    let reading = job.status.lock().unwrap().reading;
+                    let label = if stopping { "Stopping…" } else if reading { "Stop" } else { "Cancel" };
+                    if ui.add_enabled(!stopping, secondary(label)).clicked() || (esc && !stopping) {
+                        if reading {
+                            job.status.lock().unwrap().skip = true;
+                        } else {
+                            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                     }
                 }
             }
@@ -1068,10 +1111,10 @@ impl App {
                 self.rom.clear();
             }
             if let Some(p) = picked {
-                self.rom.result = Some(files::identify_rom(&p));
-                self.rom.path = Some(p);
+                self.rom.choose(p, files::identify_rom_counted);
             }
-            if let (true, None, Some(line)) = (rom_added, &self.rom.path, &rom_stale) {
+            if self.rom.reading_row(ui) {
+            } else if let (true, None, Some(line)) = (rom_added, &self.rom.path, &rom_stale) {
                 row_todo(ui, line);
             } else if rom_added && self.rom.path.is_none() {
                 row_status(ui, Some("Already added. Choose a file only to add it again."), None, "");
@@ -1108,11 +1151,12 @@ impl App {
                     pick.clear();
                 }
                 if let Some(p) = picked {
-                    pick.result = Some(files::identify_nsp(&p));
-                    pick.path = Some(p);
+                    pick.choose(p, files::identify_nsp_counted);
                 }
                 let empty = if which == 0 { "Needed to add Let's Go." } else { update_hint.as_str() };
-                row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                if !pick.reading_row(ui) {
+                    row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                }
                 if let Some(note) = pick.ok().and_then(|n| n.version_note()) {
                     row_status(ui, None, None, &note);
                 }
@@ -1122,10 +1166,11 @@ impl App {
                 self.keys.clear();
             }
             if let Some(p) = picked {
-                self.keys.result = Some(files::identify_keys(&p));
-                self.keys.path = Some(p);
+                self.keys.choose(p, files::identify_keys_counted);
             }
-            row_status(ui, self.keys.ok().map(|_| "Keys file found".to_string()).as_deref(), self.keys.error(), "Needed to open the Let's Go files.");
+            if !self.keys.reading_row(ui) {
+                row_status(ui, self.keys.ok().map(|_| "Keys file found".to_string()).as_deref(), self.keys.error(), "Needed to open the Let's Go files.");
+            }
             ui.add_space(4.0);
             match self.letsgo() {
                 Err(e) => {
@@ -1169,11 +1214,12 @@ impl App {
                         pick.clear();
                     }
                     if let Some(p) = picked {
-                        pick.result = Some(files::identify_nsp(&p));
-                        pick.path = Some(p);
+                        pick.choose(p, files::identify_nsp_counted);
                     }
                     let empty = if which == 0 { "Needed to add Brilliant Diamond." } else { "Recommended: update 1.3.0 (v393216)." };
-                    row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                    if !pick.reading_row(ui) {
+                        row_status(ui, pick.ok().map(|n| n.describe()).as_deref(), pick.error(), empty);
+                    }
                 }
                 ui.add_space(4.0);
                 match self.bdsp() {
@@ -1200,6 +1246,9 @@ impl App {
     fn working(&mut self, ui: &mut egui::Ui) {
         let Some(job) = &self.job else { return };
         let s = job.status.lock().unwrap().clone();
+        if s.finished {
+            self.not_added_again = s.not_added.clone();
+        }
         let failed = s.parts.iter().any(|p| p.state == State::Failed);
         let heading = match (s.finished, s.cancelled, failed) {
             (false, _, _) => if self.installed.is_some() { "Working…" } else { "Installing…" },
