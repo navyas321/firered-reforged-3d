@@ -5031,9 +5031,7 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
-    # G1: the levels of the water rules are part of the walked height, so the cut is decided on them. Not in `reshaped`: the water pass draws them.
-    wet_raised = wet_rules.level_from_models(dict(fm, id=mid), md_list, bridge_o if firered else map_offset, grid, res, firered) if md_list else None
-    return dict(lost=lost, wet_raised=wet_raised, band_residuals=band_residuals, bent=bent, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
+    return dict(lost=lost, band_residuals=band_residuals, bent=bent, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
 
 
 def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
@@ -5060,11 +5058,18 @@ def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
     return reshaped
 
 
-def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, wet_raised, own_grounds, gate_openings, cave, firered, log):
-    """The end of the walked height, once a map, before any model is cut: the gate's floor, the pits in a building's own cells and the trenches in the
-    path are written, then `finish_walk`, the last writer. Returns (`reshaped` with every sample those moved, the samples that are the game's to draw
-    whatever the models have: the gate's floorless ones and a building's pits)."""
-    forced = set()
+def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, own_grounds, gate_openings, cave, firered, log):
+    """The end of the walked height, once a map, before any model is cut: the water rules' levels, the gate's floor, the pits in a building's own cells
+    and the trenches in the path are written, then `finish_walk`, the last writer. Returns (`reshaped` with every sample those moved, the samples that
+    are the game's to draw whatever the models have: the gate's floorless ones and a building's pits, the cells the water pass draws as
+    [[x, z, level]]: those sunk under Let's Go's water, and every raised one of a cave or a FireRed-ground map, where nothing is laid).
+    `map_offset`: the models' move onto the map."""
+    forced, dry = set(), []
+    wet_raised = None
+    if md_list:
+        wet_raised, dry = wet_rules.level_from_models(fm, md_list, map_offset, grid, res, firered)
+        if cave or firered:
+            wet_raised, dry = wet_raised + dry, []
     if not cave and not firered and md_list:
         blank = lambda: [[False] * (w * res) for _ in range(h * res)]
         wrote = set()
@@ -5084,12 +5089,15 @@ def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, wet_
         if trench:
             log(f"{fm['id']}: a trench in the walked path: {len(trench)} sample(s) take the level beside it")
         wrote = forced | trench      # a trench's samples are no hole: they are reshaped, and the model's ground is laid there
+        wrote |= {(i, j) for x, z, _ in dry for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)}
         if wrote:
             reshaped = [row[:] for row in reshaped] if reshaped is not None else blank()
             for i, j in wrote:
                 reshaped[j][i] = True
     reshaped = finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log)
-    return reshaped, forced
+    if wet_raised is not None:
+        wet_raised = [[x, z, round(terrain.sample(res, grid, x, z), 3)] for x, z, _ in wet_raised]      # as the walk was left
+    return reshaped, forced, wet_raised
 
 
 def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
@@ -6117,10 +6125,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     log(f'{mid}: entry {list(at_o)} (cave): the gate has no dark piece: a dark sheet between its posts, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
-    forced_holes = set()
+    forced_holes, wet_raised = set(), None
     if md_list:
-        reshaped, forced_holes = finish_ground(fm, md_list, w, h, res, grid, map_offset, set(walked['lost']) | aprons, reshaped, walked['wet_raised'], own_grounds,
-                                               gate_openings, cave, firered, log)
+        reshaped, forced_holes, wet_raised = finish_ground(dict(fm, id=mid), md_list, w, h, res, grid, walked['bridge_o'] if firered else map_offset,
+                                                           set(walked['lost']) | aprons, reshaped, own_grounds, gate_openings, cave, firered, log)
     gate_laid |= forced_holes      # (they wear dirt in the hole picture)
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
     # town); of the rows the piece gives on few cells, the piece is cut from those cells (the game's face is drawn alone there).
@@ -6751,8 +6759,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if harbour_rules.weld_cliff_lips(path):
                 e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
-    if walked['wet_raised'] is not None:
-        heights['wet_raised'] = walked['wet_raised']
+    if wet_raised is not None:
+        heights['wet_raised'] = wet_raised
     if rock_cells:
         heights['made_rock'] = rock_cells
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]

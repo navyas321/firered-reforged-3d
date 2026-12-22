@@ -70,12 +70,12 @@ def run(fm, quads, maps=None, made=None, house=None, monkeypatch=None):
         reshaped, own, _, held = ilf.set_ground_down(fm, fm['id'], None, [job], grid, res, w, h, reshaped, lines.append)
     else:
         held = set()
-    reshaped, forced = ilf.finish_ground(fm, [md], w, h, res, grid, walked['map_offset'], set(walked['lost']) | held, reshaped, walked['wet_raised'], own, [],
-                                         False, False, lines.append)      # finish_walk, inside, is the last writer of a walked height
+    reshaped, forced, wet_raised = ilf.finish_ground(fm, [md], w, h, res, grid, walked['map_offset'], set(walked['lost']) | held, reshaped, own, [], False, False,
+                                                     lines.append)      # finish_walk, inside, is the last writer of a walked height
     decided = [row[:] for row in grid]
     ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, forced, lines.append)
     md['walk_holes'] = walk_holes
-    md['wet'] = {(x, z) for x, z, _ in walked['wet_raised'] or ()}
+    md['wet'] = {(x, z) for x, z, _ in wet_raised or ()}
     return dict(fm=fm, md=md, res=res, grid=grid, decided=decided, offset=walked['map_offset'])
 
 
@@ -327,6 +327,19 @@ def test_saffrons_ramp_is_not_stretched_down_to_the_paving_it_leaves():
     ilf.cut_of_model(dict(fm, tiles=['....', 'XXXX', '....']), fm['id'], md, 4, 3, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
     assert all(md['cut_mark'][res - 1]) and all(md['cut_mark'][2 * res]), 'the rows that meet the kept paving stay the game\'s'
     assert not any(md['cut_mark'][0]) and not any(md['cut_mark'][11]), 'and the rest of the ramp is laid'
+
+
+def test_a_dry_basin_is_levelled_and_laid_and_only_water_is_the_water_passs():
+    """Review find 5: a walked dry cell the model digs takes its level and its model ground is laid on it (reshaped), no quad of the water pass over it."""
+    fm = firered(['...'] * 3)
+    quads = [flat(-0.5, 2.5, 0.0, 1), ('grass01_com', -0.5, 0.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', 0.5, 1.5, 0.5, 1.5, -0.4, -0.4),
+             ('grass01_com', 1.5, 2.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', -0.5, 2.5, 1.5, 2.5, 0.0, 0.0)]
+    res = 4
+    md = dict(rec=dict(m=model(quads)), root=ROOT, cave=False, offset=0.0)
+    grid = [[-0.4 if res <= i < 2 * res and res <= j < 2 * res else 0.0 for i in range(3 * res)] for j in range(3 * res)]
+    reshaped, _, wet = ilf.finish_ground(fm, [md], 3, 3, res, grid, 0.0, set(), None, [], [], False, False, lambda line: None)
+    assert wet == [] and grid[res + 1][res + 1] > -0.1
+    assert reshaped[res + 1][res + 1]
 
 
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
