@@ -3644,15 +3644,19 @@ def crown_over_walked(fm, ground, tri):
                p[1] - ground(p[0], p[2]) < BIG_TREE_CLEAR for p in points)
 
 
+def own_tree(fm, x, z):
+    """Does FireRed draw a tree on the cell: one of the map's tree metatiles, or its big Safari tree."""
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    return metatile in set(fm.get('tree_metatiles') or []) or (metatile in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()))
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
-    a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
+    a building's bare cells take a tree (where FireRed draws no wall there: `wall_cells` take nothing). R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
     metatile = fm['cells'][z * w + x] & 0x3ff
-    if metatile in set(fm.get('tree_metatiles') or []):
-        return 'tree'
-    if metatile in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
-        return 'tree'      # FireRed's big Safari tree: the tree rule knows only the general tileset's crowns (the import stands one big tree for each: big_trees)
+    if own_tree(fm, x, z):
+        return 'tree'      # one of FireRed's trees; its big Safari tree too, which the tree rule knows only the general tileset's crowns (the import stands one big tree for each: big_trees)
     if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
@@ -4147,8 +4151,8 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             elif cover[z][x] >= 0.5 and made not in ('statue', 'mailbox'):      # BUG-301412b0: a statue stands wherever FireRed draws one, also before a gate that reaches into its cell
                 continue
             kind = fill_kind(fm, x, z)
-            if made is None and kind == 'rock' and (x, z) in (fm.get('wall_cells') or ()):
-                cover[z][x] = 1.0      # mounds-in-buildings: FireRed draws its building here; no rock stands for a wall
+            if made is None and kind in ('rock', 'tree') and not own_tree(fm, x, z) and (x, z) in (fm.get('wall_cells') or ()):
+                cover[z][x] = 1.0      # mounds-in-buildings: FireRed draws its building here; no rock or bush stands for a wall (BUG-d4e4501a)
                 continue
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
