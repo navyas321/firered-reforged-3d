@@ -1,0 +1,9 @@
+{
+ "id": "the-stalls-goods-wear-their-colours",
+ "areas": [
+  "two_island"
+ ],
+ "changes": "The goods beside Two Island's market stall were bare grey boxes: crates, pots, baskets, the awning and its poles now wear their own colours",
+ "gains": "a stall that reads as a stall",
+ "at": "1.3.4"
+}

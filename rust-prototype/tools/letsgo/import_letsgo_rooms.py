@@ -4238,7 +4238,9 @@ def made_fill(made, out, fm, cell, models=None):
              'pole': pole_piece, 'crate': crate_piece, 'pot': barrel_piece, 'basket': basket_piece,
              'post': posts_piece, 'post column': lambda *a, **k: posts_piece(*a, down=True, **k)}[made]
     size = 0.8 if made in ('crate', 'pot') else 1.0      # a crate or a pot stands inside its cell, the ground showing round it
-    return maker(out, size, size, colour=tile_colour.cell_rgb(PROTO, fm, cell))
+    # BUG-747379c7: a stall's things wear their kind's own colours: the tile's average is mostly the grass round them (grey boxes at Two Island).
+    colour = None if made in ('crate', 'pot', 'basket', 'awning', 'pole') else tile_colour.cell_rgb(PROTO, fm, cell)
+    return maker(out, size, size, colour=colour)
 
 
 def bush_piece(out, w, d, colour=None):
