@@ -351,6 +351,7 @@
 
 ],
  "made_by_rule": [
+    {"map": "SaffronCity_Dojo", "kind": "window", "how": "round_window", "why": "FireRed draws two round windows here; the room has none of its own and Let's Go's windows are square (R15). Made by rule on FireRed's cells."},
     {"map": "TrainerTower_Lobby", "kind": "computer", "how": "pc", "why": "tour 1.3.2 no. 337: the Tower's terminal stands on the floor; as a wall monitor it was a flat television on a block of wall. Made by rule on FireRed's cells, in its tile colour."},
     {"map": "TrainerTower_1F", "kind": "computer", "how": "pc", "why": "tour 1.3.2 no. 337: the Tower's terminal stands on the floor; as a wall monitor it was a flat television on a block of wall. Made by rule on FireRed's cells, in its tile colour."},
     {"map": "TrainerTower_2F", "kind": "computer", "how": "pc", "why": "tour 1.3.2 no. 337: the Tower's terminal stands on the floor; as a wall monitor it was a flat television on a block of wall. Made by rule on FireRed's cells, in its tile colour."},
