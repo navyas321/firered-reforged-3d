@@ -29,6 +29,22 @@ def test_a_cave_fill_takes_no_stone_with_grass_on_it_and_keeps_the_bare_ones():
     assert "rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)" in src
 
 
+def test_a_cave_fill_takes_the_caves_own_rock_and_never_a_grass_one_from_the_last_tier():
+    def stone(mat):
+        return dict(kind='rock', tris=[(mat, ((0, 0, 0), (1, 0, 0), (0, 1, 0)))], bbox=(0, 1, 0, 1), centre=(0.5, 0.5))
+    own, grassy, bare = stone('rock01_r011d01'), stone('grass01_com'), stone('rock01_com')
+    pool = [('r011d0102_00', [own]), ('road002_2_00', [bare])]
+    assert area_rules.own_stones(True, pool, {'r011d0102_00'}) == [('r011d0102_00', [own])]
+    assert area_rules.own_stones(False, pool, {'r011d0102_00'}) == pool
+    assert area_rules.own_stones(True, pool, {'none'}) == pool, 'a cave whose model holds no rock keeps the bare neighbour rocks'
+    late = [('road003_00', [grassy, bare])]
+    assert area_rules.late_stones(True, late, pool, {'r011d0102_00'}) == []
+    assert area_rules.late_stones(True, late, pool, {'none'}) == [('road003_00', [bare])]
+    assert area_rules.late_stones(False, late, pool, {'r011d0102_00'}) == late
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.late_stones(cave, " in src and "area_rules.own_stones(cave, rocks_by_model, mine)" in src
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]

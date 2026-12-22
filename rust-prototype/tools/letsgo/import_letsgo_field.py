@@ -6676,7 +6676,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         names = [n for n, r in table_rows.items() if r['area'] in areas and not r['cave'] and not r.get('pending') and n not in mine and n not in near]
         got = [(n, area_things(models, table_rows[n])) for n in names]
         log(f"{mid}: a cell no thing of the map or of its neighbours fills: the other models of its area are read ({len(names)}: {', '.join(names) or 'none'})")
-        return [(n, v[0]) for n, v in got], [(n, v[1]) for n, v in got]
+        return [(n, v[0]) for n, v in got], area_rules.late_stones(cave, [(n, v[1]) for n, v in got], rocks_by_model, mine)
     rest_of_the_area = cached(rest_of_the_area)      # plain-blocks: read once for the fills and the low things
     clock.mark('fill_pool')
     # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
@@ -6708,6 +6708,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['cover'][z][x] = 0.49
         log(f"{mid}: blocked cells of no kind a player meets: {len(kindless)}, bare {len(bare)}, held covered by a lake's water sheet or a crown {len(forced)}: they take a mound (BUG-70e70b97)")
     rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)      # a cave's stone has no grass on it
+    rocks_by_model[:] = area_rules.own_stones(cave, rocks_by_model, mine)      # and is the cave's own where its model holds one
     # outdoor-things: the cells a fence or a building is drawn on, where no made posts stand (area_rules.post_stands)
     line_cells = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
     heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,

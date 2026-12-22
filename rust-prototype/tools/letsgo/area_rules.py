@@ -4279,6 +4279,21 @@ def bare_stones(cave, rocks_by_model):
     return [(n, [p for p in rocks if not has_grass(p)]) for n, rocks in rocks_by_model] if cave else list(rocks_by_model)
 
 
+def own_stones(cave, rocks_by_model, own):
+    """In a cave a fill's rock is the cave's own: [(model, rocks)] of the models of this map (`own`) where they hold a rock, else what `rocks_by_model` holds (a cave
+    whose model has no rock still takes a bare neighbour's). Outdoors every model's."""
+    mine = [(n, rocks) for n, rocks in rocks_by_model if n in own and rocks]
+    return mine if cave and mine else list(rocks_by_model)
+
+
+def late_stones(cave, late, rocks_by_model, own):
+    """The last tier's rocks (the other models of the area, asked for when a cell no rock fits at its own size): in a cave with a rock of its own there are none (the own
+    rock is shrunk instead: Diglett's Cave stood Route 2's grass-topped rocks on its walls); otherwise the bare ones in a cave, all outdoors."""
+    if cave and any(rocks for n, rocks in rocks_by_model if n in own):
+        return []
+    return bare_stones(cave, late)
+
+
 def boulders(parts, cave=False):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
     (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
