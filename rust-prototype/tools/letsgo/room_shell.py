@@ -43,7 +43,7 @@ def bands(faces, wall, floor, top, lengths, unit=None):
     over = []      # a header standing on the wall's own picture is this wall's (the Mart's), though it starts over the storey's top
     head = max((f.high for f in along_the_side([f for f in faces if f.picture == wall and f.low < top], lengths)), default=None)
     if unit and head is not None:
-        over = [f for f in faces if f.picture != wall and f.low >= top and abs(f.low - head) <= 0.15 * unit and f.high <= floor + 3.1 * unit]
+        over = [f for f in faces if f.picture != wall and f.low >= top and f.low >= head - 0.15 * unit and f.high <= floor + 3.1 * unit]
     held = {}
     for f in along_the_side([f for f in faces if f.low < top] + over, lengths):
         a, lo, hi = held.get(f.picture, (0.0, f.low, f.high))

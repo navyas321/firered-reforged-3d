@@ -67,6 +67,18 @@ def at_place(box, cells):
     return any(x0 < c + 2 and x1 > c - 1 and z0 < r + 2 and z1 > r - 1 for c, r in cells)
 
 
+def stands_in(cells, parts):
+    """O4a by place and size: the part that stands on a run's `cells` where none carries the run's word: {part: (laid outline ((x0, x1), (z0, z1)), height)},
+    in cells. A standing thing (a cell high or more), most of its outline on the cells; the one that covers the most of them. None: there is none."""
+    best, most = None, 0.0
+    for part, (((x0, x1), (z0, z1)), high) in parts.items():
+        area = max(x1 - x0, 1e-6) * max(z1 - z0, 1e-6)
+        over = sum(max(0.0, min(x1, c + 1) - max(x0, c)) * max(0.0, min(z1, r + 1) - max(z0, r)) for c, r in cells)
+        if high >= 1.0 and over >= area / 2 and over * high > most:
+            best, most = part, over * high
+    return best
+
+
 def twins(runs, things, cost):
     """O4c: one thing for each run. A run: {"kind", "words", "class", "cells": [(x, y)]}; a thing: {"words", "class", "box": its laid outline}.
     Every (run, thing) pair with a word of the run's kind and of its class is ranked, at its place first, then `cost(thing, run)`, then the way

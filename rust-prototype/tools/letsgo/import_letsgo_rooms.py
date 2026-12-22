@@ -2989,7 +2989,7 @@ def wall_faces(model, texdir):
             side, run = next(((s, (min(q), max(q))) for s, d, inward, *q in sides if d <= WALL_EDGE + proud and inward / size > 0.7), (None, None))
             if side is None and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) > near:
                 continue
-            thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | tokens(t)) & thing_words())      # (by its part, material or picture)
+            thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | {w.rstrip("0123456789") for w in tokens(t)}) & thing_words())      # (by its part, material or picture)
             out.append(room_shell.Face(t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), side, run, j, thing, f, cols))
     return out
 
@@ -5371,6 +5371,16 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     found = own_things(mdl, wanted, sorted({r["size"] for r in runs}))
     extents = {k: mdl.extent([k]) for k in thing_parts(mdl) if mdl.extent([k])}
     area = lambda e: (e[0][1] - e[0][0]) * (e[2][1] - e[2][0])
+    outline = lambda e: tuple(zip(lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])))
+    held = {b for b, _, _ in found}
+    standing = {k: (outline(e), (e[1][1] - FLOOR_Y) / UNIT) for k, e in extents.items()
+                if k not in held and not material_words(mdl, k, tokens(mdl.name(k))) & (thing_words() | {"wall", "floor", "floorlight"})}
+    for r in runs:
+        if not any(r["words"] & words and own_room.at_place(outline(e), r["cells"]) for _, e, words in found):
+            part = own_room.stands_in(r["cells"], standing)
+            if part is not None:
+                found.append((part, extents[part], set(r["words"])))
+                standing.pop(part)
     # O4b: what stands on or in a thing rides with it, and is no thing of its own (the machine's glass).
     for bone, e, words in sorted(found, key=lambda t: -area(t[1])):
         if not any(bone in r for r in carried.values()):
@@ -5420,8 +5430,8 @@ def own_picks(mdl, plan, kinds, fr_box, name):
 
 
 def own_room_named(name):
-    """The rooms that take their own things and shell first: Oak's Lab and the Pokemon Centers (design own rooms; the other fitting rooms follow)."""
-    return name == "PalletTown_ProfessorOaksLab" or name.endswith("PokemonCenter_1F")
+    """The rooms that take their own things and shell: Oak's Lab, the Pokemon Centers and the Marts (design own rooms; the other fitting rooms follow)."""
+    return name == "PalletTown_ProfessorOaksLab" or name.endswith(("PokemonCenter_1F", "_Mart"))
 
 
 def laid_tris(tris, move):

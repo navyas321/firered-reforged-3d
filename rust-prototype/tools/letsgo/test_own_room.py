@@ -231,3 +231,16 @@ def test_a_header_on_top_of_the_wall_is_a_band_and_not_the_wall(tmp_path, monkey
     wall, trim = measured(tmp_path, monkeypatch, [("wall_01", shell(0.0, 2.0, 0)), ("wall_02", header), ("a1b2", [upright(4.0, 6.0, 0.0, 1.9, 0.2, 6)] * 2)])
     assert wall == "lower"
     assert [(t["texture"], t["band"]) for t in trim or []] == [("upper", [2.02, 3.0])]
+
+
+def test_a_cooler_without_its_word_is_found_by_its_place():
+    # The Mart's glass cooler (BUG-2a2af189) wears objset03: no word of a fridge. It stands where FireRed has the drinks fridge.
+    cells = [(4, 1), (5, 1), (6, 1)]
+    parts = {"cooler": (((4.3, 6.2), (1.0, 1.5)), 1.9), "mat": (((4.2, 6.6), (1.0, 2.0)), 0.05), "far": (((8.0, 9.5), (1.0, 1.5)), 1.9), "wall": (((0.0, 11.0), (0.7, 6.0)), 2.0)}
+    assert R.own_room.stands_in(cells, parts) == "cooler"
+    assert R.own_room.stands_in([(1, 6)], parts) is None
+
+
+def test_the_marts_take_their_own_things_and_shell():
+    assert all(R.own_room_named(n) for n in ("ViridianCity_Mart", "SevenIsland_Mart", "PalletTown_ProfessorOaksLab"))
+    assert not R.own_room_named("CeladonCity_DepartmentStore_2F")
