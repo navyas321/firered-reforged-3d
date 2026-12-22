@@ -841,6 +841,36 @@ def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print, skip=()):
     return first
 
 
+SIGN_BED = (0.2, 0.5)      # a sign's cell this far (tiles) over the ground all round it is a bed the model stands the sign on, no step of the ground
+
+
+def sign_beds(fm, grid, res, log=print):
+    """celadon-ledge-in-red: Let's Go stands some signs on a brick bed half a tile high (Celadon's gym sign). The map's ground took the bed's top for a step, and the game
+    drew the step's sides with the cliff picture beside the player. A sign's blocked cell whose four sides are walked and lie at one level, and whose every sample stands
+    SIGN_BED over that level, takes the level (the sign is set down with the ground, C39b). Returns the cells changed."""
+    t = fm['tiles']
+    h, w = len(t), len(t[0])
+    samples = lambda x, z: [(i, j) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)]
+    done = []
+    for x, z in sorted({tuple(s['at']) for s in fm.get('signs') or []}):
+        if not (0 < x < w - 1 and 0 < z < h - 1) or t[z][x] != 'X':
+            continue
+        sides = [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+        if any(t[b][a] in 'XW' for a, b in sides):
+            continue
+        round_ = sorted(grid[j][i] for c in sides for i, j in samples(*c))
+        level = round_[len(round_) // 2]
+        own = [grid[j][i] for i, j in samples(x, z)]
+        if round_[-1] - round_[0] > 0.05 or min(own) - level <= SIGN_BED[0] or max(own) - level > SIGN_BED[1] + 0.01:
+            continue
+        for i, j in samples(x, z):
+            grid[j][i] = level
+        done.append((x, z))
+    if done:
+        log(f"sign beds: {len(done)} sign cell(s) stand on the ground beside them, not on a step: {done}")
+    return done
+
+
 def seam_keep(fm, made, gw, gh):
     """GRID-EDGES-1221, the seam column: `(i, j)` is True for the samples of the first row or column beside a border whose neighbour map is already made (`made`): they
     hold the neighbour's own ground, so a cell is never straightened against them. Nothing is kept when `made` is None."""
@@ -4682,6 +4712,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if seam_walk is None:
                 seam_grid = None      # (seam_fields: the seams did nothing)
             deck_drawn = {(j, i): round(y + map_offset + (seam_walk((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) if seam_walk else 0.0), 3) for (j, i), y in deck_y.items()}
+        if not cave:
+            sign_beds(fm, grid, res, log=lambda line: log(f'{mid}: {line}'))      # before `diff`: the model's own bed goes with the step (S-1)
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
