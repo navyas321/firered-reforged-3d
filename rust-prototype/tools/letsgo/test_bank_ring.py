@@ -337,7 +337,36 @@ def test_8_every_lawn_water_edge_of_a_made_island_gets_a_strip_from_the_donor():
     assert abs(total - union) < 1e-6, 'no strip overlaps another'
 
 
-def test_9_a_donor_row_is_made_from_the_pallet_foam_file_and_none_without_it():
+def wave_file(folder, name, y=-0.47, x0=3.0):
+    """A file with one wave-kind quad, as Let's Go's sea model has it."""
+    import gf2glb
+    g = gf2glb.GLB()
+    mi = g.material('wave_com|sea03_com', None, False, True, color=(1, 1, 1, 1.0), extras=dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1))
+    pos = [(x0, y, 0.0), (x0 + 0.3, y, 0.0), (x0 + 0.3, y, 0.3), (x0, y, 0.3)]
+    prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(0.0, 0.0)] * 4, 'VEC2')),
+                indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+    g.j['meshes'].append(dict(primitives=[prim]))
+    g.j['nodes'].append(dict(name='w', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    g.save(os.path.join(folder, name))
+
+
+def test_9_the_donor_is_none_without_any_foam_of_pallet_and_island_ponds_are_the_water_cells():
     folder = tempfile.mkdtemp()
     assert wet_rules.sevii_foam_donor(folder) is None
+    assert wet_rules.freeze_sevii_donor(folder) is None
     assert wet_rules.island_ponds(['W.', '.W']) == frozenset({(0, 0), (1, 1)})
+
+
+def test_10_the_donor_does_not_wait_on_pallets_own_wet_rules_a_frozen_one_outlives_them():
+    folder = tempfile.mkdtemp()
+    wave_file(folder, 'pallet_1.glb')      # Let's Go's own sea part, the wet rules not yet run on Pallet: no pallet_foam.glb is made yet
+    assert not os.path.exists(os.path.join(folder, 'pallet_foam.glb'))
+    row = wet_rules.sevii_foam_donor(folder)
+    assert row is not None and row[5].startswith('wave_com') and abs(row[2] + 0.47) < 1e-6, 'the row is Let\'s Go\'s own, read with no made foam'
+    frozen = wet_rules.freeze_sevii_donor(folder)
+    assert frozen and os.path.exists(frozen)
+    os.remove(os.path.join(folder, 'pallet_1.glb'))      # Pallet's worker has rewritten its files since: the frozen one still answers, the same
+    again = wet_rules.sevii_foam_donor(folder)
+    assert again is not None and again[5] == row[5] and abs(again[2] - row[2]) < 1e-6 and abs(again[3] - row[3]) < 1e-6
+    assert wet_rules.freeze_sevii_donor(folder) == frozen, 'a run that makes only some maps keeps what it froze'

@@ -2326,14 +2326,40 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
 
 FOAM_FILE = '%s_foam.glb'
 
-SEVII_FOAM_DONOR = 'pallet_foam.glb'      # lawn-water-notches: Kanto's foam (Pallet's pond), the look of Kanto's ponds, for the water edges of a made Sevii island
+SEVII_FOAM_SOURCES = ('pallet_1.glb', 'pallet_foam.glb')      # lawn-water-notches: Let's Go's own wave pieces of Pallet's sea as the parts step made them (sea_00, before any wet rule), else the strips Pallet's own wet rules laid from them
+SEVII_FOAM_DONOR = '_donor-sevii-foam.glb'      # the donor frozen once before the wet pass: one strip of the first row, so no map's wet rules read Pallet's files while Pallet's own are being rewritten
+
+
+def _donor_row(out):
+    """The first (by position, so the pick never moves) foam row of the first of SEVII_FOAM_SOURCES in `out` that has one; None when none has."""
+    for name in SEVII_FOAM_SOURCES:
+        rows = foam_triangles([os.path.join(out, name)])
+        if rows:
+            return min(rows, key=lambda t: (t[0], t[1]))
+    return None
+
+
+def freeze_sevii_donor(out):
+    """lawn-water-notches: called once by the parent before the wet rules run on any map (import_letsgo_field.water_pass), so the donor never depends on the order the
+    maps are made in or on a worker reading Pallet's files while Pallet's own worker rewrites them. Freezes the first row of Pallet's sea as Let's Go's own model left it
+    into `SEVII_FOAM_DONOR` (one strip, the row's picture, heights and depth). A file already frozen stays when Pallet's sea has no wave piece left (a run that makes
+    only some maps). Returns the path, or None when there is no donor at all."""
+    path = os.path.join(out, SEVII_FOAM_DONOR)
+    row = _donor_row(out)
+    if row is None:
+        return path if os.path.exists(path) else None
+    depth = min(max(row[4], 0.15), 0.5)
+    write_foam(path, [(0.0, 0.0, 1.0, 0.0, depth, row[2], row[3], row[5], row[6], (0, 1))], {})
+    return path
 
 
 def sevii_foam_donor(out):
-    """lawn-water-notches: the one foam row a made Sevii island's water edges take their strip's picture, depth and heights from: the first of Pallet's own foam
-    (`SEVII_FOAM_DONOR` in `out`, by position so the pick never moves). None when that file is not made (the island then keeps its bare edge)."""
+    """lawn-water-notches: the one foam row a made Sevii island's water edges take their strip's picture, depth and heights from. The frozen donor of this run
+    (`freeze_sevii_donor`), else the row of Pallet's sea as it stands. None when Pallet has none (the island then keeps its bare edge)."""
     rows = foam_triangles([os.path.join(out, SEVII_FOAM_DONOR)])
-    return min(rows, key=lambda t: (t[0], t[1])) if rows else None
+    if rows:
+        return min(rows, key=lambda t: (t[0], t[1]))
+    return _donor_row(out)
 
 
 def island_ponds(tiles):
