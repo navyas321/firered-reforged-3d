@@ -503,6 +503,7 @@ def settle_borders(fm, grid, res, maps, made, cap=CENTRE_STEP, passes=8, log=pri
 
 
 ROCK_STEP = 0.5      # ruin-valley-step: a blocked border cell this far from the walked cell that ends its run stands on the model's ground, not FireRed's level
+ROCK_SHELF = 2.0      # the furthest a shared border's rock is lifted or sunk from the map's own ground behind it (Route 19 | Fuchsia is 1.26)
 
 
 def level_rock_borders(fm, grid, res, maps, made, log=print):
@@ -557,8 +558,11 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
 def level_shared_rock(fm, grid, res, maps, made, log=print):
     """kanto-steps: two neighbouring maps give their shared border one height. A blocked border cell whose neighbour across the border is blocked too,
     in a map already made, and stands more than ROCK_STEP from it takes its height (Fuchsia | Route 19 stood 1.26 apart, Route 14 | Route 15 1.13).
-    Rock within ROCK_STEP on both sides is not moved, however far from the walk. Returns the cells set."""
+    Rock within ROCK_STEP on both sides is not moved, however far from the walk. A neighbour more than ROCK_SHELF from this map's own ground behind
+    the cell is not followed: one cell lifted that far is a level sheet in the air over the map's trees and roofs (BUG-3ef82d8b: Saffron Connection's
+    north row, 4.3 over it), and the step stays at the seam (seam_blend.walk_residuals). Returns the cells set."""
     set_cells = 0
+    inward = dict(up=(0, 1), down=(0, -1), left=(1, 0), right=(-1, 0))
     for c in fm['connections']:
         nm, nb = maps.get(c['map']), made.get(c['map'])
         if nm is None or nb is None:
@@ -568,6 +572,9 @@ def level_shared_rock(fm, grid, res, maps, made, log=print):
                 continue
             theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
             if abs(terrain.sample(res, grid, a[0], a[1]) - theirs) <= ROCK_STEP:
+                continue
+            dx, dz = inward[c['direction']]
+            if abs(terrain.sample(res, grid, a[0] + dx, a[1] + dz) - theirs) > ROCK_SHELF:
                 continue
             for q in range(res):
                 for p in range(res):
@@ -3848,12 +3855,14 @@ def parts_at(parts, dy):
     return [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
 
 
-def under_placed(parts, roofs, dy):
+def under_placed(parts, roofs, dy, index=None):
     """leaves-in-gate-doorway: whether the tree of `parts`, drawn `dy` higher than its model has it, stands inside a building as it is placed (Route 8's hut stands
     off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
     if not roofs:
         return False
-    return area_rules.tree_under_roof(parts_at(parts, dy), roofs)
+    if index is not None and not area_rules.roof_near(index, *area_rules.trunk_spot(parts)[1:]):
+        return False      # no placed building near the trunk: the tree is not copied
+    return area_rules.tree_under_roof(parts_at(parts, dy), roofs, index=index)
 
 
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
@@ -3866,13 +3875,16 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
     moved = {}
     houses = [p for p in aparts if p['kind'] == 'building']
     roofs = placed_roofs(placed_files)
+    # the buildings are the same for every tree of the map: indexed once
+    house_at, roof_at = area_rules.roof_index(houses), area_rules.roof_index(roofs)
+    house_tris, roof_tris = area_rules.roof_array(houses), area_rules.roof_array(roofs)
     for t in area_rules.things(aparts):
         if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
             continue
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
-        if trim is not None and (area_rules.tree_under_roof(parts, houses) or under_placed(parts, roofs, thing_dy(t) if thing_dy else 0.0)):
+        if trim is not None and (area_rules.tree_under_roof(parts, houses, index=house_at) or under_placed(parts, roofs, thing_dy(t) if thing_dy else 0.0, roof_at)):
             tx0, tz0 = md['root'][0], md['root'][1]
             tris = [tri for p in t['parts'] for _, tri in p['tris']]
             for tri in tris:
@@ -3883,7 +3895,7 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
             dy = thing_dy(t) if thing_dy else 0.0
             tx0, tz0 = md['root'][0], md['root'][1]
             # (placed buildings stand where the tree is drawn, `dy` up; the model's own houses where the model has it: the key is the model's own triangle)
-            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
+            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs, roof=roof_tris)] + area_rules.crown_inside(t['parts'], houses, roof=house_tris)
             for tri in inside:
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             if inside:
