@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, low_over_walked, doorless_houses  # noqa: E402
+import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -3915,6 +3915,32 @@ def read_kept(out, mid, models):
 _AREA_THINGS = {}
 
 
+_SEA_ROCK = {}      # Let's Go's sea rock, cut once a process
+
+
+def lets_go_sea_rock(models, work):
+    """BUG-9f8873ae: Let's Go's own sea rock, cut from the dock town's model (Vermilion's town006_00) as one thing with its foot at height 0: (file, width, height), or
+    None when the model read has no such part (the made rock is used then)."""
+    if 'rock' not in _SEA_ROCK:
+        row = next((r for rows_ in plan().values() for r in rows_ if r['model'] == 'town006_00'), None)
+        got = None
+        if row is not None:
+            rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+            parts = models.aparts(rec)
+            p = area_rules.sea_rock_part(parts)
+            if p is not None:
+                xs, ys, zs = ([v[i] for v in p['verts']] for i in (0, 1, 2))
+                skip = {(q['group'], q['first']) for q in rec['wparts']} - {tuple(p['key'])}
+                froot = (rec['root'][0] - (min(xs) + max(xs)) / 2, rec['root'][1] - (min(zs) + max(zs)) / 2, SCALE)
+                out = os.path.join(work, 'sea_rock_letsgo.glb')
+                low = min(ys)
+                gf2glb.convert(rec['tmp'], rec['texdir'], out, root=froot, skip_parts=skip, lift=lambda x, z: -low / SCALE, stand=lambda x, z: 0.0,
+                               soft=scenery_kinds.soft_of(False), authored=lambda x, z: low / SCALE)
+                got = (out, max(max(xs) - min(xs), max(zs) - min(zs)), max(ys) - low)
+        _SEA_ROCK['rock'] = got
+    return _SEA_ROCK['rock']
+
+
 def area_things(models, row):
     """R1, the pool's last tier: what a model of the map's own Let's Go area holds that a fill can take, as the model itself
     has it at its table root (its trees, signs and fences, its boulders; a notice board is no sign, as on every map): read
@@ -6544,6 +6570,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             else:
                 sources.append((path, [(float(x), y, float(z), kk)]))
             f['drawn'] = True
+        # BUG-9f8873ae: FireRed's rocks in the sea, at the water's level
+        rocks = area_rules.sea_rocks(fm) and area_rules.sea_rock_source(fm, heights.get('sea_level', 0.0), os.path.join(models.work, 'fill_%s_sea_rock.glb' % mid),
+                                                                       lets_go_sea_rock(models, models.work))
+        if rocks:
+            sources.append(rocks)
+            log(f"{mid}: sea rocks: {len(rocks[1])} stand where FireRed draws them")
         return [(p, pts) for p, pts in sources if pts]      # (a thing every placement of which is a moved copy is not written itself)
 
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
@@ -6653,6 +6685,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if low is not None and low < min(min(row) for row in heights['grid']):
             heights['water_floor'] = round(low, 3)
     record_water_levels(heights, water_written)
+    kept_clear = area_rules.line_no_cube(fm, heights.get('fill', []))      # kerb-mounds: no game block on a line cell
+    if kept_clear:
+        heights['no_cube'] = sorted({tuple(c) for c in heights.get('no_cube', [])} | set(kept_clear))
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     clock.mark('census')
     if mid in SHIPS:
@@ -8182,6 +8217,7 @@ def water_pass(out, log=print, mids=None):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
             mid, _, entry, _ = got
             manifest[mid] = entry
+    same_town.apply(out, manifest, maps_, log=log)      # saffron-from-the-routes: after every map, so the town's houses are made
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)

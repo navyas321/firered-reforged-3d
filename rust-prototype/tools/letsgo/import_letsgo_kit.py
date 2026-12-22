@@ -162,6 +162,37 @@ def leaf_bone(cols, tri):
     return max(set(ids), key=lambda b: (ids.count(b), -ids.index(b)))
 
 
+# flower-beds: the colours FireRed draws its bed with (general metatile 4): the dark and the light petal and the heart
+BED_PETAL_DARK, BED_PETAL_LIGHT, BED_HEART = (197, 49, 65), (238, 131, 106), (255, 197, 115)
+
+
+def bed_colour(r, g, b):
+    """A pixel of Let's Go's flower picture in the bed's colours: a leaf stays, a yellow heart takes FireRed's heart, every petal (white, orange, red) a red of
+    the bed, the paler the lighter."""
+    if g > r + 12 and g > b + 12:
+        return r, g, b
+    if r > 180 and g > 170 and b < 150:
+        return BED_HEART
+    k = min(1.0, max(0.0, (0.299 * r + 0.587 * g + 0.114 * b - 110) / 130))
+    return tuple(round(a + (c - a) * k) for a, c in zip(BED_PETAL_DARK, BED_PETAL_LIGHT))
+
+
+def bed_textures(texdir, out, picture='flower01_com.png'):
+    """A copy of `texdir` whose flower picture is in the bed's colours (the picture's holes stay holes). The pictures of `texdir` are left as they are."""
+    from PIL import Image
+    shutil.copytree(texdir, out, dirs_exist_ok=True)
+    path = os.path.join(out, picture)
+    with Image.open(os.path.join(texdir, picture)) as im:
+        im = im.convert('RGBA')
+    px = im.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            px[x, y] = (*bed_colour(r, g, b), a)
+    im.save(path)
+    return out
+
+
 def whole_model(d, texdir, out, keep_origin=False, split=False):
     """One model of the kit pack (field/buildmodel.gfpak: the kit's grass, flowers, cut tree and Strength boulder, the door panels, the
     things) as a piece. Every model of that pack counts V from the bottom of its pictures: each of its cut-out materials whose two readings
@@ -299,7 +330,9 @@ def main(romfs, out):
         name = m['bones'][0]['name'] if m['bones'] else ''
         if name in wanted:
             dst = os.path.join(kit, wanted[name] + '.glb')
-            manifest[wanted[name]] = dict(path='letsgo/kit/%s.glb' % wanted[name], source='buildmodel/' + name, **whole_model(d, texdir, dst))
+            # flower-beds: the kit's flower stands on FireRed's flower beds alone, so it takes their colours
+            pictures = bed_textures(texdir, os.path.join(work, 'tex', 'kit_bed')) if name == 'flower01' else texdir
+            manifest[wanted[name]] = dict(path='letsgo/kit/%s.glb' % wanted[name], source='buildmodel/' + name, **whole_model(d, pictures, dst))
     # tree from Pallet's cluster
     tfiles = gfpak.read(os.path.join(field, 'area02', 'town001_00.gfpak'))
     mdl = max(tfiles, key=lambda f: len(f[1]))[1]

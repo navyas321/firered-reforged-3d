@@ -1,0 +1,33 @@
+{
+  "id": "the-rocks-in-the-sea-stand",
+  "areas": [
+    "bond_bridge",
+    "cinnabar_island",
+    "five_island",
+    "five_isle_meadow",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "one_island",
+    "outcast_island",
+    "resort_gorgeous",
+    "route12",
+    "route13",
+    "route17",
+    "route18",
+    "route19",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "sevault_canyon",
+    "seven_island_trainer_tower",
+    "tanoby_ruins",
+    "treasure_beach",
+    "vermilion",
+    "water_labyrinth",
+    "water_path"
+  ],
+  "at": "1.3.2",
+  "changes": "The rocks FireRed draws in the sea stand out of the water",
+  "gains": "the rocks FireRed draws in the sea"
+}
