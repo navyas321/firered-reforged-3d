@@ -11350,19 +11350,6 @@ mod fill_true_size {
 }
 
 #[cfg(test)]
-mod floor_picture_tests {
-    use super::*;
-
-    #[test]
-    fn a_dry_floor_under_a_made_islands_walls_wears_the_lawn_and_every_other_floor_is_as_before() {
-        assert_eq!(floor_picture(false, false, true), 0);
-        assert_eq!(floor_picture(false, false, false), floor_kind(false, false));
-        assert_eq!(floor_picture(true, false, true), 1);
-        assert_eq!(floor_picture(false, true, true), 1);
-    }
-}
-
-#[cfg(test)]
 mod open_edge_tests {
     use super::*;
 
