@@ -3328,14 +3328,52 @@ def _reads_kept(fn):
     return run
 
 
+def shore_step(out, mid, fm, files, entry, heights, res, got, water, cells, log):
+    """shore-one-plan: the map's whole shore, planned and laid once (shore.plan, shore.lay): the faces under the land edges and the beds under `cells`
+    ({(x, z): level}). True when a file was added."""
+    import shore
+    levels = {}
+    for f in files:
+        for t in _body_triangles(f):
+            for v in t:
+                c = area_rules.cell_of(v[0], v[2])
+                if 0 <= c[1] < len(fm['tiles']) and 0 <= c[0] < len(fm['tiles'][0]) and fm['tiles'][c[1]][c[0]] == 'W':
+                    levels[c] = min(levels.get(c, v[1]), v[1])
+    for c, lv, _ in water:
+        levels.setdefault(c, lv)
+    levels.update(island_pond_levels(heights))
+    for c, lv in cells.items():      # a pool's rim and the sea under a pier's deck are under water too: a bed, no edge of their own
+        if 0 <= c[1] < len(fm['tiles']) and 0 <= c[0] < len(fm['tiles'][0]) and fm['tiles'][c[1]][c[0]] == 'W':
+            levels.setdefault(c, lv)
+    if not levels and not cells:
+        return False
+    island = bool(entry.get('sevii'))
+    drawn, decks = GroundAt(files), GroundAt(files, decks=True)
+    got_ = shore.plan(fm, files, heights, levels, got.get('land') or {}, eased=eased_of(entry, fm['tiles'], levels),
+                      decked=lambda x, z: bool(decks.at(x, z)) and not drawn.at(x, z), island=island)
+    beds = {c: y for c, y in got_['beds'].items() if c in cells}
+    for c, lv in cells.items():
+        beds.setdefault(c, round(lv - SHORE_DOWN, 3))
+    got_['beds'] = beds
+    bank, bed = os.path.join(out, BANK_FILE % mid), os.path.join(out, BED_FILE % mid)
+    infos = shore.lay(got_, files, heights, bank, bed, got['rates'], len(fm['tiles'][0]), len(fm['tiles']), island=island, cuts=eased_of(entry, fm['tiles'], beds), land=got.get('land'))
+    for key, dst, source in (('bank', bank, "the wet rules (W8): a face under every land edge at FireRed's shore, down to under the water"),
+                             ('bed', bed, "the wet rules (W7e): one flat bed under each water body, under its shore's faces")):
+        if infos[key]:
+            entry['scenes'].append(dict(path='letsgo/%s' % os.path.basename(dst), source=source, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **infos[key]))
+    if infos['bank'] or infos['bed']:
+        log('%s: wet rules shore: %d edge(s), %d made face(s), %d bed cell(s)'
+            % (mid, len(got_['edges']), sum(e['source'] == 'made' for e in got_['edges']), len(beds)))
+    return bool(infos['bank'] or infos['bed'])
+
+
 def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest):
     """C2 (the Sevii map, M2): what a map that drew no water, raised no cell and cut nothing still gets at its shore, ONE function on both of `apply`'s short
     ways (nothing to do at all; nothing drawn above the level): W8's bank where a land edge stands beside FireRed water, then the bed near the shore
     (W7f), then the sheet's fade: the plain short way's own order, kept exactly (its made output must not change). The manifest is written when any of them added a file. True when something changed. (The long way ends in the same three steps inline, fade first.)"""
     # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
-    added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, [], log, skip_present=True, ponds=ponds)
+    added = BANK_ON and any('W' in row for row in fm['tiles']) and shore_step(out, mid, fm, files, entry, heights, res, got, [], {**bedless_near(fm, files), **got['deep']}, log)
     # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
-    added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **got['deep']}, log)) or bool(added)
     faded = fade_step(mid, fm, files, entry, maps)
     if added or faded:
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
@@ -3583,14 +3621,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     # water-dress: on every map, whether or not this step added water or a bed (a map where it added nothing kept Let's Go's fade out over the sea).
     fade_step(mid, fm, files, entry, maps)
     # W8 (v3, count 4): a face under every land edge at FireRed's shore, down to under the water: the map's own bank material, a file of its own.
-    mode = shore_bank_mode(water, bed, fm['tiles']) if BANK_ON else None
-    if mode:
-        bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=(mode == 'edge'), ponds=ponds)
-    # W7e (BUG-c3924eae, the pit on Pallet): Let's Go's water is drawn as a cut-out (alpha-tested), so what lies under it shows through its holes. The
-    # bed it was made over is cut (W7); under every cell of the pond a flat bed in the shore's ground, BED_DEPTH under the water, takes its place: one
-    # tone under all of the pond, never the void.
+    # shore-one-plan: one call for the whole shore: the faces under the land edges and the beds (BUG-c3924eae: Let's Go's water is a cut-out, a bed lies under it).
     if BANK_ON:
-        bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **bed, **rim_pit, **{c: y for c, y, _ in deck_sea}}, log, rim=frozenset(rim_pit) | frozenset(c for c, _, _ in deck_sea))
+        shore_step(out, mid, fm, files, entry, heights, res, got, water, {**bedless_near(fm, files), **bed, **rim_pit, **{c: y for c, y, _ in deck_sea}}, log)
     # BUG-d0c5aab6, BUG-b38add71: each fill piece whose foot's ground this step changed is set down again on the ground as it is now
     # (standing_glb.seat_again): on a map that keeps its own ground, outdoors, the ground the game draws (W2's and W3's cuts, W1's own ground,
     # the grid where the game draws its own, terrain.DrawnGround); elsewhere the grid W1 raised (the bilinear read of the game's Heights::at).

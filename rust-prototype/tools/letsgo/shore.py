@@ -190,7 +190,7 @@ def _bed_fit(name):
     return not (own.startswith(('cliff', 'sevii_cliff')) or picture.startswith(('grass', 'cliff')) or 'floor_path' in own) and wet_rules.bed_wears(own)
 
 
-def bed_material(got, files, held, level, cells, island):
+def bed_material(got, files, held, level, cells, island, land=None):
     """The picture of one water body's bed (rule f): the floor Let's Go draws under the water, else its shore's own where that is no cliff and no lawn, else sand."""
     floor = wet_rules.bank_material(files, level, bed=True, island=island)
     if floor and _bed_fit(floor[1]):
@@ -200,10 +200,15 @@ def bed_material(got, files, held, level, cells, island):
             return run['material']
     for name in wet_rules.bed_picture_first(sorted(n for n in held if 'sand' in n.split('|')[0])):
         return held[name], name
+    # nothing of the files fits: the nearest land's own ground, by its name (R15: there is always one)
+    near = [c for c, m in (land or {}).items() if wet_rules.bed_wears(m.split('|')[0])]
+    if near:
+        at = min(sorted(near), key=lambda q: min(math.hypot(q[0] - c[0], q[1] - c[1]) for c in cells))
+        return held.get(land[at]), land[at]
     return floor
 
 
-def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=False, cuts=None):
+def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=False, cuts=None, land=None):
     """Writes the plan: one face an edge of the made runs into `bank_path`, the beds of `got['beds']` into `bed_path`. `rates`: wet_rules.plan's. Returns
     {'bank': the manifest info or None, 'bed': ...}."""
     groups = []
@@ -218,7 +223,7 @@ def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=F
     held = _materials(files)
     rates, quads = dict(rates), []
     for body in _bodies(set(got['beds'])):
-        pick = bed_material(got, files, held, max(got['beds'][c] for c in body) + wet_rules.SHORE_DOWN, body, island)
+        pick = bed_material(got, files, held, max(got['beds'][c] for c in body) + wet_rules.SHORE_DOWN, body, island, land)
         if pick:
             rates[pick[1]] = ((1.0, 0.0, 0.0, 1.0), pick[0])
             quads += [(c, pick[1]) for c in sorted(body) if 0 <= c[0] < width and 0 <= c[1] < height]
