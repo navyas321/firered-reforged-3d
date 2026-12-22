@@ -124,6 +124,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room.
 - Counters are drawn once, with flat tops and closed ends, the Indigo Plateau Center among them.
 - In Pewter Museum 1F the reception counter is one whole piece and the glass cases are no longer dark lumps.
+- Most rooms have their chairs and stools, and the Pokémon Centers their telephones and beds.
 
 ### Known problems
 
