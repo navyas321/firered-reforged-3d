@@ -2059,6 +2059,30 @@ fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f
     }
     (pos, local, idx)
 }
+/// water-edge-unmade-maps: how far under the kit's grass the sheet of a pond of a map with no made files lies, as the made ponds' sheets lie under their land (-0.12).
+const POND_SINK: f32 = 0.12;
+/// The top of the kit's ground blocks (a block 0.04 thick centred at -0.015).
+const KIT_GROUND_TOP: f32 = 0.005;
+/// The bank walls of a body as one mesh, each wall facing the water (`pond_bank_quads`), for the earth colour the kit's path has.
+fn pond_bank_mesh(cells: &[(i32, i32)], top: f32, floor: f32) -> Mesh {
+    let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for q in pond_bank_quads(cells, top, floor) {
+        let (ex, ez) = (q[1][0] - q[0][0], q[1][2] - q[0][2]);
+        let n = [-ez, 0.0, ex];      // into the water: the wall's left-to-right run turned a quarter
+        let first = pos.len() as u32;
+        for (k, p) in q.iter().enumerate() {
+            pos.push(*p);
+            nrm.push(n);
+            uv.push([if k == 1 || k == 2 { 1.0 } else { 0.0 }, if k < 2 { 0.0 } else { 1.0 }]);
+        }
+        idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
 /// water-edge-unmade-maps, first slice: the bank of a pond of a map with no made files (Berry Forest). Its sheet is one rectangle a cell laid flush with the kit's grass, so its
 /// edge was a hard straight line with no bank. Each cell edge of a body that is not shared with another cell of the body is a wall from the ground's top down to the floor:
 /// four corners `[[x, y, z]; 4]` (top left, top right, bottom right, bottom left looking at the wall from the water), in the map's frame, one quad per edge.
@@ -2115,7 +2139,7 @@ fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f3
                 }
                 i += 1;
             }
-            out.push((0.0, body));
+            out.push((-POND_SINK, body));
         }
     }
     out
@@ -3317,6 +3341,10 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     }
     let own_water = own_water_bodies(m, terrain);
     spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
+    for (level, cells) in &own_water {
+        // water-edge-unmade-maps: the bank round the sunk sheet, from the kit's grass top down to the bed under it (the sand the made water's bed shows)
+        c.spawn((geo(), Mesh3d(meshes.add(pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER))), MeshMaterial3d(a.colors[PATH].clone()), Transform::from_translation(origin())));
+    }
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
             let p = Vec3::new(x as f32, 0., z as f32);
@@ -10353,5 +10381,29 @@ mod pond_bank_tests {
         let one = pond_bank_quads(&[(0, 0)], 0.0, -0.4);
         assert_eq!(one.len(), 4, "one cell: four walls");
         assert!(one.iter().any(|q| q.iter().all(|p| p[0] == 0.5)) && one.iter().any(|q| q.iter().all(|p| p[2] == -0.5)));
+    }
+}
+
+#[cfg(test)]
+mod pond_sunk_tests {
+    use super::*;
+
+    /// The ponds of a map with no made files lie POND_SINK under the kit's grass, not flush with it, and their bank walls run from the grass top to the bed.
+    #[test]
+    fn berry_forests_ponds_are_sunk_and_walled_to_the_bed() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let bodies = own_water_bodies(world.map("berry_forest"), false);
+        assert!(!bodies.is_empty() && bodies.iter().all(|(level, _)| *level == -POND_SINK), "every body is sunk");
+        let (level, cells) = &bodies[0];
+        let mesh = pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER);
+        let walls = pond_bank_quads(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER).len();
+        assert!(walls >= 4, "a body has at least four walls");
+        assert_eq!(mesh.count_vertices(), walls * 4);
+        assert_eq!(mesh.indices().map(|i| i.len()), Some(walls * 6));
+        let ys: Vec<f32> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.iter().map(|p| p[1]).collect(),
+            other => panic!("positions: {other:?}"),
+        };
+        assert!(ys.iter().all(|y| *y == KIT_GROUND_TOP || *y == *level - SEA_BED_UNDER), "top at the grass, foot at the bed");
     }
 }
