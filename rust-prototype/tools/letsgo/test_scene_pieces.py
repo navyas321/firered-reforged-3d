@@ -220,7 +220,7 @@ class MadeDeckPieces(unittest.TestCase):
     def test_a_kind_found_nowhere_is_made_by_the_name_its_kind_gives(self):
         import import_letsgo_rooms as R
         self.assertEqual([R.made_how_for(k) for k in ("first-aid box", "barrel", "crates", "boxes", "records machine", "statue", "cupboard")],
-                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "block"])
+                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "cabinet"])
         self.assertEqual(R.made_how_for("elevator door"), "elevator")
         out = os.path.join(tempfile.mkdtemp(), "lift.glb")
         size, ys = R.elevator_door_piece(out, 3.0, 1.0)
