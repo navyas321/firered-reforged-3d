@@ -251,8 +251,11 @@ def turned_root(thing, yaw):
 # Let's Go's common one (_com) or its area's own (_area02: Cinnabar's cliff tops wear cliff02_area02, none a _com cliff).
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x2A
 CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
-                  ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'))
-GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
+                  ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'),
+                  ('plank', r'^roadbrige01_(com|area\d+)$'))
+GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')      # the land's own classes; a pier's 'plank' (PIER_GROUND) is beside them
+PIER_CLASSES = ('plank',)
+PLANK_RATE = 0.5       # plank_picture lies over two tiles
 # SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
@@ -267,7 +270,30 @@ CLASS_DONORS = {
     # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Route 22 (road022_00, the same area02 pack) shows the light
     # soil01_com lying flat (2732 flat against 29 steep on the made files' faces; Pallet's own soil is not drawn flat), so the islands' paths take it at its rate.
     'path': ('area02', 'road022_00'),
+    # BUG-fa7eb05c: the harbours' piers and Bond Bridge are planks; Let's Go's plank picture is the one Vermilion's quay (town006_00) lies flat.
+    'plank': ('area09', 'town006_00'),
 }
+
+# BUG-fa7eb05c: the metatiles FireRed draws its plank piers and bridges with, by tileset (numbers as in world.json's cells), read by eye from
+# FireRed's own tiles (pokefirered data/tilesets/*/metatiles.bin): no behaviour of theirs says a plank, so they wore the lawn.
+PIER_GROUND = {
+    'primary/general': frozenset((445, 446, 447, 453, 454, 455)),
+    'secondary/sevii_islands_123': frozenset((692, 693, 694)),
+    'secondary/sevii_islands_45': frozenset((760, 761, 762)),
+    'secondary/sevii_islands_67': frozenset((739, 740, 741)),
+}
+
+
+def plank_picture(src, dst):
+    """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
+    from PIL import Image
+    with Image.open(src) as im:
+        top = im.convert('RGBA').crop((0, 0, im.width, im.height // 2))
+    out = Image.new('RGBA', (top.width, top.height * 2))
+    out.paste(top, (0, 0))
+    out.paste(top, (0, top.height))
+    out.save(dst)
+    return dst
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
 # tilesets whose ground (its lower layer) is at least half YELLOW, by tileset (a secondary tileset's numbers from 640, as world.json's
@@ -319,11 +345,13 @@ def cell_class(fm, x, z, yellow=None):
     if len(behaviours) != w * len(fm['tiles']):
         raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its ground cannot be classed")
     b = behaviours[z * w + x]
+    cells = fm.get('cells') or []
+    if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in PIER_GROUND.get(t, ()) for t in fm.get('tilesets') or []):
+        return 'plank'
     if b in (MB_SAND, MB_SHALLOW_WATER):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
         return 'rock'
-    cells = fm.get('cells') or []
     if len(cells) != len(behaviours):
         raise SeviiError(f"{fm.get('id')}: {len(cells)} metatiles for {len(behaviours)} cells (world.json): its ground cannot be classed")
     if cells[z * w + x] & 0x3ff in (yellow_ground(fm) if yellow is None else yellow):
@@ -395,7 +423,8 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
         got = [(a, p) for p, a in area.items() if re.match(pat, p)]
         if not got:
             raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        pic = max(got)[1]
+        # h04 316/325: a cliff picture, however flat its donor shows it, is a strip made for a side (cliff01_com: 512 by 128): the rock floor takes a rock picture when there is one
+        pic = max(got, key=lambda ap: (not ap[1].startswith('cliff'), ap))[1]
         out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
     return out
 
