@@ -38,7 +38,7 @@ NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "room-kinds-nam
 STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
              "stairs down", "escalator up", "escalator down", "sea", "pool", "pier",
              "ship hull", "spin arrow", "stop pad", "warp pad", "floor mark", "hole", "gate", "railing", "invisible wall"]
-WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
+WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map"],
         "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
         "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],
         "porthole": ["window"], "blueprints": ["picture", "board"],
@@ -107,7 +107,8 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # (The first-aid box has no word above: Let's Go has none, and the Center's first-aid box is made by rule on its cell: D-1288 drew nothing, the owner reversed it 12-21.)
 # A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
-NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
+NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "town map": ["t002pc01/t002pc01_00:com_pc_map_01"],
+         "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 # hideout-plain-machines (BUG-6fc71f4d): B3F's wall machines are one part of its model, so no run took one and grey boxes stood: the Hideout's own
 # machine of B1F is set over FireRed's cells.
 SCOPED = {"machine": {"RocketHideout_B3F": {"piece": "t007r08/t007r0801_00:machine05_001+machine_01_002", "repeat": True}},

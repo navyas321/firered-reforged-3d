@@ -973,11 +973,15 @@ pub fn run_layout(want_w: f32, want_d: f32, size: [f32; 2]) -> (Run, [f32; 2]) {
     let na = ((la + RUN_SLACK) / pa).floor().max(0.) as usize;
     let rest = (la - na as f32 * pa).max(0.);
     let rest = if rest < RUN_SLACK { 0. } else { rest };
-    let nb = (lb / pb).round().max(1.) as usize;
-    let sb = (lb / nb as f32 / pb).min(1.);
+    let rows = (lb / pb).round().max(1.) as usize;
+    // ROOMS row 28 (the gatehouse counters stood as two slabs side by side): a run one cell across is one row. Where the rounding would lay a shallow piece twice on it,
+    // one piece stands across, scaled to the cell as far as the import's bound goes (run_fit.py FILL_SCALE).
+    let (nb, sb) = if rows > 1 && lb <= 1. + RUN_SLACK { (1, (lb / pb).min(ONE_ROW_SCALE)) } else { (rows, (lb / rows as f32 / pb).min(1.)) };
     let (n, scale) = if along_x { ((na, nb), [1., sb]) } else { ((nb, na), [sb, 1.]) };
     (Run { n, rest, along_x, exact: true }, scale)
 }
+/// The most a shallow piece is widened across to stand as the one row of a one-cell run.
+pub const ONE_ROW_SCALE: f32 = 1.5;
 /// K5: how much short of a whole piece a run may be and still take it (cells): FireRed's cells are 1.0 and the pieces are measured to a hundredth.
 pub const RUN_SLACK: f32 = 0.02;
 
@@ -1681,13 +1685,23 @@ pub fn plan(map: &Map) -> Plan {
     let w = map.width() as i32;
     let h = map.height() as i32;
     let cells: Vec<Cell> = (0..h).flat_map(|z| (0..w).map(move |x| Cell(x, z))).collect();
-    let kind_of: HashMap<Cell, CellKind> = cells.iter().map(|&c| (c, cell_kind(map, c))).collect();
+    let mut kind_of: HashMap<Cell, CellKind> = cells.iter().map(|&c| (c, cell_kind(map, c))).collect();
+    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released && !r.turned);
+    // (turned or not, what a release shipped keeps its plan, RC-24)
+    let shipped = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+    // ROOMS row 18: the ends of a row of windows are part of that window: one long window, not a tall frame at each side (a released room keeps its plan).
+    if !shipped {
+        let is = |k: &HashMap<Cell, CellKind>, c: Cell, n: &str| matches!(k.get(&c), Some(CellKind::Kind(s)) if s == n);
+        let ends: Vec<Cell> = cells.iter().copied().filter(|&c| is(&kind_of, c, "window end") && [Cell(1, 0), Cell(-1, 0)].iter().any(|&d| is(&kind_of, c.offset(d), "window"))).collect();
+        for c in ends {
+            kind_of.insert(c, CellKind::Kind("window".to_string()));
+        }
+    }
     let name = |c: Cell| match kind_of.get(&c) {
         Some(CellKind::Kind(s)) => Some(s.as_str()),
         _ => None,
     };
     let class = |c: Cell| name(c).and_then(|n| k.kinds.get(n)).map(|i| i.class);
-    let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released && !r.turned);
     let mut out = Plan::default();
     for &c in &cells {
         match &kind_of[&c] {
@@ -1780,15 +1794,21 @@ pub fn plan(map: &Map) -> Plan {
         let (a, b) = (Cell(c.0, c.1 + k), Cell(c.0, c.1 + k + 2));
         map.in_bounds(b) && blocked(b) && metatile(map, a) == metatile(map, b)
     }) && metatile(map, c) != metatile(map, Cell(c.0, c.1 + 1));
+    // ROOMS row 22 (the Condominiums' 3F): a wall across a room with tall pieces and hung things along it. A thing FireRed hangs there is wall, so a tall piece
+    // whose upper cell runs blocked to one along its row stands against that wall too, though floor lies north of it (a released room keeps its plan).
+    let on_partition = |c: Cell| {
+        [1, -1].iter().any(|&step| (1..w).map(|k| Cell(c.0 + k * step, c.1)).take_while(|&d| map.in_bounds(d) && blocked(d)).any(|d| class(d) == Some(Class::Wall)))
+    };
     let top = |c: Cell| {
         let below = Cell(c.0, c.1 + 1);
+        let above = Cell(c.0, c.1 - 1);
         // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
         blocked(c)
             && !stacked(c)
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
-            && base_band(Cell(c.0, c.1 - 1))
+            && (base_band(above) || (!shipped && class(below) == Some(Class::Piece) && map.in_bounds(above) && !blocked(above) && on_partition(c)))
             // lavender-cabinets (BUG-88264516): a cabinet's upper cell is the cabinet, whatever wall stands over it (Lavender's volunteer house
             // (11, 4), under a partition's end, stood as a brown block).
             && metatile(map, below) != ("secondary/fan_club_daycare".to_owned(), CABINET_FOOT_TILE)
@@ -4458,6 +4478,36 @@ mod tests {
         assert!((o.size()[0] - 5.46).abs() < 1e-4 && (o.size()[1] - 0.92).abs() < 1e-4, "{o:?}");
         let o = run_outline([0., 0.], Side::West, run, 1.82, 0.92 * scale[1], 1.82);
         assert!((o.size()[1] - 5.46).abs() < 1e-4 && (o.size()[0] - 0.92).abs() < 1e-4, "turned west the run lies along z: {o:?}");
+    }
+
+    #[test]
+    fn a_wall_across_a_room_stands_behind_the_tall_pieces_on_it() {
+        let w = world();
+        let map = w.maps.iter().find(|m| m.source == "CeladonCity_Condominiums_3F").unwrap();
+        let plan = plan(map);
+        let shelves: Vec<&Piece> = plan.pieces.iter().filter(|p| p.kind == "bookshelf").collect();
+        assert!(!shelves.is_empty() && shelves.iter().all(|p| p.cells.iter().all(|c| c.1 == 6)), "{shelves:?}");
+        assert!((0..4).all(|x| !plan.floor.contains(&Cell(x, 5))), "the wall stands on the bookshelves' upper row");
+    }
+
+    #[test]
+    fn a_row_of_windows_with_its_ends_is_one_window() {
+        let w = world();
+        let map = w.maps.iter().find(|m| m.source == "CeladonCity_Condominiums_RoofRoom").unwrap();
+        let windows: Vec<usize> = plan(map).pieces.iter().filter(|p| p.kind.starts_with("window")).map(|p| p.cells.len()).collect();
+        assert_eq!(windows, vec![4]);
+    }
+
+    /// ROOMS row 28: a run one cell across is one row of its piece, scaled to the cell (bound 1.5), never two slabs side by side; two cells across still take two rows.
+    #[test]
+    fn a_shallow_piece_on_a_run_one_cell_across_is_one_row() {
+        let (run, scale) = run_layout(6.92, 0.92, [1.82, 0.571]);
+        assert_eq!((run.n.1, scale), (1, [1., ONE_ROW_SCALE]));
+        let (run, scale) = run_layout(0.92, 6.92, [0.571, 1.82]);
+        assert_eq!((run.n.0, scale), (1, [ONE_ROW_SCALE, 1.]));
+        let (run, scale) = run_layout(6.92, 0.92, [1.82, 0.6]);
+        assert!(run.n.1 == 1 && (scale[1] - 1.5).abs() < 1e-4, "{run:?} {scale:?}");
+        assert_eq!(run_layout(6.92, 1.92, [1.82, 0.92]).0.n.1, 2, "two cells across");
     }
 
     /// #771 review: a row runs along the longer side of its outline, whatever the piece's own long side. The Pokemon Tower's counter is an L
