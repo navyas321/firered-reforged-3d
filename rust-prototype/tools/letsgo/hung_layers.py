@@ -67,15 +67,18 @@ def apply(out, mid, fm, entry, log=print):
     with open(hpath, encoding='utf-8') as fh:
         heights = json.load(fh)
     scenes = [(e, os.path.join(out, os.path.basename(e['path']))) for e in entry['scenes']]
-    cells = hung_cells([f for _, f in scenes], fm, heights['grid'], heights['res'])
-    if not cells:
-        return False
-    cut = 0
-    for e, f in scenes:
-        n = wet_rules.cut_ground(f, cells, up=UP)
-        if n:
-            cut += n
-            e['sha256'] = wet_rules.hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    cut, over = 0, set()
+    for _ in range(4):      # what a cut leaves of a face that reached part way into the next cell has its middle there: read again until nothing hangs
+        cells = hung_cells([f for _, f in scenes], fm, heights['grid'], heights['res'])
+        taken = 0
+        for e, f in scenes:
+            n = wet_rules.cut_ground(f, cells, up=UP) if cells else 0
+            if n:
+                taken += n
+                e['sha256'] = wet_rules.hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        if not taken:
+            break
+        cut, over = cut + taken, over | set(cells)
     if cut:
-        log('%s: hung layers: %d ground triangle(s) over %d walked cell(s) taken off, the ground under them stays (BUG-d6780992)' % (mid, cut, len(cells)))
+        log('%s: hung layers: %d ground triangle(s) over %d walked cell(s) taken off, the ground under them stays (BUG-d6780992)' % (mid, cut, len(over)))
     return bool(cut)

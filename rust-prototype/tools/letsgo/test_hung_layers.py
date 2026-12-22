@@ -60,6 +60,12 @@ def test_raised_ground_with_nothing_under_it_stays():
     assert not changed and len(over(tris, 0.5)) == 2
 
 
+def test_a_lawn_reaching_part_way_into_a_cell_goes_whole():
+    # Celadon's real files: one pass left the hung lawn over 2 walked cells, where a face covered neither the cell's middle nor had its own middle there
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (-0.5, 0.9, -0.5, 0.5, 0.5)])
+    assert changed and not [t for t in tris if max(v[1] for v in t) > 0.4], [t for t in tris if max(v[1] for v in t) > 0.4]
+
+
 def test_the_wet_pass_runs_it_on_every_map():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
         src = f.read()
