@@ -26,6 +26,7 @@
     {"id": "ssanne-deck-sky-panel", "area": "Maps", "sees": "On the S.S. ANNE's deck a dark panel stands in the sky and the sea ends in flat plates.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "ssanne-deck-tables-only-feet", "area": "Maps", "sees": "On the S.S. ANNE's deck only the feet of the two tables are drawn, and a sailor walks in the air beside the deck.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "dept-store-giant-telephones", "area": "Maps", "sees": "On the first floor of the Celadon Department Store telephones as wide as a counter stand by the right wall.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "elevator-door-not-drawn", "area": "Maps", "sees": "On the first floor of the Celadon Department Store there is no elevator door behind the red mat.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "outdoor-things-missing", "area": "Maps", "sees": "Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.", "since": "1.3.0", "kind": "fault", "in_readme": false}
   ]
 }
