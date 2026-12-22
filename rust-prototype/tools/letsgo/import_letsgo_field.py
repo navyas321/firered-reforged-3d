@@ -7511,7 +7511,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         got = stand_in.class_pictures([(m_, t) for m_, t, _ in faces_], picture_of_, mid, [c for c in wanted if stand_in.CLASS_DONORS.get(c) == source])
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
-        rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})
+        rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) if m_ else 1.0 for c, (_, m_) in got.items()})      # a named picture on no flat face: one a tile
     if 'plank' in wanted:      # BUG-fa7eb05c: the picture is part of a sheet of woodwork
         pictures['floor_plank'] = stand_in.plank_picture(pictures['floor_plank'], os.path.join(work, 'pier_planks.png'))
         rates['floor_plank'] = stand_in.PLANK_RATE

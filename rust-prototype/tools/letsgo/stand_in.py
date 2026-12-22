@@ -5,6 +5,7 @@ Pure Python: no game file is read here.
 """
 import collections
 import math
+import os
 import re
 import statistics
 
@@ -395,38 +396,35 @@ def shown_picture_of(shown, names):
     return of
 
 
+# no-flat-strip (BUG-03882d61), rule P: a class's picture that is DATA, not searched: the donor only says how many of it lie on a tile. The rock's was
+# searched among the donor's flat faces, and one donor showed none but a cliff's side strip flat: brown planks on 15 to 121 cells of an island.
+CLASS_PICTURE_NAMES = {'rock': 'rock01_com'}
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
     (SeviiError, naming the map and the class)."""
-    area, by_material, steep = {}, {}, {}
+    area, by_material = {}, {}
     for m, t in faces:
-        ny = _normal_y(t)
-        if abs(ny) < FLOOR_NORMAL:
-            for pic in picture_of(m):
-                steep[pic] = steep.get(pic, 0.0) + _area(t)
-        if ny < FLOOR_NORMAL:
+        if _normal_y(t) < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
-    # BUG-305f1886: a cliff or rock picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
-    # Only a cliff's or rock's picture is judged so: the ground pictures (grass, soil, sand) are ground whatever a cliff of the donor wears them on (Cinnabar's grass01_com shows
-    # on more steep area than flat on the made files, its cliffs' grassy sides, and is every island's grass).
-    rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
-    area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
             continue
-        got = [(a, p) for p, a in area.items() if re.match(pat, p)]
-        if not got:
-            raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        # h04 316/325: a cliff picture, however flat its donor shows it, is a strip made for a side (cliff01_com: 512 by 128): the rock floor takes a rock picture when there is one
-        pic = max(got, key=lambda ap: (not ap[1].startswith('cliff'), ap))[1]
-        out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
+        pic = CLASS_PICTURE_NAMES.get(cls)
+        if pic is None:
+            got = [(a, p) for p, a in area.items() if re.match(pat, p)]
+            if not got:
+                raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
+            pic = max(got)[1]
+        out[cls] = (pic, max(((a, m) for (p, m), a in by_material.items() if p == pic), default=(0.0, None))[1])
     return out
 
 
@@ -993,6 +991,12 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     for kind, quads in sorted(faces.items()):
         if not quads:
             continue
+        if (kind.startswith('floor') or kind in ('top', 'ledge')) and pictures[kind] and os.path.exists(pictures[kind]):      # rule P: a strip cannot reach a face that looks up, whatever chose it
+            from PIL import Image
+            with Image.open(pictures[kind]) as im:
+                wide, high = im.size
+            if wide >= 3 * high:
+                raise SeviiError(f'{os.path.basename(path)}: the kind {kind} looks up and its picture {os.path.basename(pictures[kind])} is a strip ({wide} by {high})')
         pos, nrm, uv, idx = [], [], [], []
         r = rates[kind]
         for q in quads:
