@@ -749,7 +749,9 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
     if boulders.is_empty() {
         return Ok(false);
     }
-    let warps: HashSet<Cell> = m.warps.iter().map(|w| w.at).collect();
+    // An arrow warp takes him only when a key is held its way (FireRed): he and a boulder cross its cell like any floor (Victory Road 1F: the one way behind
+    // the first boulder runs over the exit mat).
+    let warps: HashSet<Cell> = m.warps.iter().map(|w| w.at).filter(|at| !(m.in_bounds(*at) && (0x62..=0x65).contains(&m.behavior(*at)))).collect();
     let (others_r, warps_r) = (&others, &warps);
     let open_to = |goal: Option<Cell>| move |c: Cell| m.terrain_walkable(c) && !others_r.contains(&c) && (!warps_r.contains(&c) || Some(c) == goal);
     let hole = |c: Cell| m.behavior(c) == firered_native_prototype::MB_FALL_WARP;
