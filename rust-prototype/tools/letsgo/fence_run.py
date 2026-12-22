@@ -85,8 +85,8 @@ def to_run(path, forbidden, ground, which, step=STEP, pieces=None):
         node_cells, ys, any_cut = {}, [], False
         for pi in prims:
             p = j['meshes'][nd['mesh']]['primitives'][pi]
-            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-            idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+            idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
             tris = []
             for t in range(0, len(idx) - 2, 3):
                 ks = idx[t:t + 3]
@@ -142,7 +142,7 @@ def to_run(path, forbidden, ground, which, step=STEP, pieces=None):
                         keep += [ids[0], ids[k], ids[k + 1]]
             if made:
                 for key, ai in sorted(p['attributes'].items()):
-                    rows = wet_rules._rows(j, bytes(b), start, ai)
+                    rows = wet_rules._rows(j, b, start, ai)
                     a = j['accessors'][ai]
                     floats = a['componentType'] == 5126 or a.get('normalized', False)
                     add = []

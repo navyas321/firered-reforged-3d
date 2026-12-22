@@ -994,7 +994,7 @@ def planks_onto_deck(path, dry):
             if not bridge_stays_whole(mat.split('|')[0]):
                 continue
             ai = p['attributes']['POSITION']
-            rows = [tuple(r) for r in _accessor(j, bytes(b), start, ai)]
+            rows = [tuple(r) for r in _accessor(j, b, start, ai)]
             n = 0
             for k, v in enumerate(rows):
                 x, y, z = (m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
