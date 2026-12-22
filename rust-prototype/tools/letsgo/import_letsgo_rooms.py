@@ -3782,12 +3782,12 @@ def escalator_down_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, False)
 
 
-def counter_piece(out, w, d, colour=None, h=0.70):
+def counter_piece(out, w, d, colour=None, h=0.70, long=1.0):
     """borrowed-furn (12-21): a counter made by rule where the room's own model has none that fits its rows (a Center's upper floor, a gate, the Pokemon Tower): ONE straight cell of it,
     which a kind that repeats lays side by side along each run (RC-19 i), `h` high (0.7): a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
     slab a little proud of it. Floor at y = 0."""
     hz = max(min(d, 1.0) - 0.1, 0.3) / 2
-    hx = 0.5
+    hx = long / 2
     body = [((-hx, 0.0, -hz), (hx, h - 0.04, hz))]
     top = [((-hx, h - 0.04, -hz * 1.06), (hx, h, hz * 1.06))]
     return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)])
@@ -4511,6 +4511,40 @@ def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log, 
     art.update(path=run["path"], size=list(run["size"]), repeat=True, counted=[1.0, 1.0], worst=worst)
     for k in ("tops", "base_back", "unbound", "fitted", "anim"):
         art.pop(k, None)
+
+
+# A counter made by rule for a part that does not join is cut half a cell long: a run is FireRed's cells less 0.08 and takes whole pieces only (rooms.rs
+# run_layout), so half cells leave no end of a counter open.
+MADE_BAR_LONG = 0.46
+
+
+def counter_in_one_bar(name, entry, dest, log, colour=None):
+    """The counter rule (owner 12-22): a counter whose Let's Go part does not join into one bar (room_cover.bar_joins) is made by rule. A counter laid as copies of
+    its part takes the bar cut from the part's middle where that joins, else one made by rule; a whole piece over its group stays, and only its bar (corners,
+    the cells beside it) is made. Returns whether the counter's art changed."""
+    art = entry["pieces"].get("counter", {})
+    run = art.get("run")
+    if not run or art.get("scene") or "joined_into" in art:
+        return False
+    at = lambda path: os.path.join(dest, os.path.basename(path))
+    old, same = art["path"], art["path"] == run["path"]
+    copied = bool(art.get("repeat")) and not same
+    run_ok = room_cover.bar_joins(at(run["path"]))
+    part_ok = room_cover.bar_joins(at(old)) if copied else run_ok or not same      # a whole piece is no bar
+    if run_ok and part_ok:
+        return False
+    if not run_ok:
+        ys = art.get("y") or [0.0, 0.7]
+        size, _ = counter_piece(at(run["path"]), 1.0, 1.0, colour=colour, h=ys[1] - ys[0], long=MADE_BAR_LONG)
+        art["run"] = run = {"path": run["path"], "size": size}
+    log(f"rooms: {name}: counter: {os.path.basename(old)} does not join into one bar: " + ("the bar cut from its middle is laid" if run_ok else "a bar made by rule") + f", {run['size']}")
+    if same or not part_ok:
+        if not same:
+            os.remove(at(old))
+        art.update(path=run["path"], size=list(run["size"]), repeat=True, counted=[1.0, 1.0], worst=1.0)
+        for k in ("tops", "base_back", "unbound", "fitted", "anim", "whole", "grouping", "squeeze"):
+            art.pop(k, None)
+    return True
 
 
 def kit_piece(entry):
@@ -5577,6 +5611,9 @@ def make_rooms(run, rooms, log=print, announce=None):
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
+        if counter_in_one_bar(name, entry, dest, log, colour=counter_tone):      # what the new art covers is measured again
+            bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
+            bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
