@@ -46,6 +46,6 @@
     "viridian"
   ],
   "changes": "Neighbouring stone mounds also differ in turn: each mound is a quarter-turn (0, 90, 180 or 270 degrees) about its middle, and no two cells that share an edge are turned alike",
-  "gains": "Rows of stone that look like one rock set down again and again",
+  "gains": "tidier lawns and fences",
   "at": "1.3.2"
 }

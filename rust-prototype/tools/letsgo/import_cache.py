@@ -120,6 +120,7 @@ DOOR_TABLE_FUNCTIONS = (
     ('scenery_kinds', 'table'),
     # step_clock
     ('step_clock', 'startup'),
+    ('step_clock', 'tally'),
     # tree_crowns
     ('tree_crowns', 'Report.__init__'),
     ('tree_crowns', 'Report.note'),
@@ -368,6 +369,7 @@ RELEASED_FUNCTIONS = (
     ('scenery_kinds', 'table'),
     # step_clock
     ('step_clock', 'startup'),
+    ('step_clock', 'tally'),
     # tree_crowns
     ('tree_crowns', 'Report.__init__'),
     ('tree_crowns', 'Report.note'),

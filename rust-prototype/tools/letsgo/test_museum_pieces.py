@@ -126,3 +126,36 @@ def test_museum_chair_faces_south_its_back_to_the_north(tmp_path):
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
+
+
+class _Cols:
+    """A stub of the importer's Columns: positions in column 0, `moved` makes a copy with other ones."""
+    def __init__(self, pos):
+        self.pos = pos
+
+    def __getitem__(self, k):
+        return self.pos
+
+    def moved(self, pos):
+        return _Cols(pos)
+
+
+def test_a_counters_flap_a_hair_over_its_top_is_lifted_to_one_level():
+    # BUG-00b2c402: Indigo's counter has 88 triangles at 0.646 and 40 flaps at 0.688 (cells), a second sheet over the top. Units of 100 to a cell: the top at 64.6, a flap at 68.8
+    # (0.042 over, under FLAT_TOP_BAND 0.05) and a front panel standing up (not an up-facing triangle).
+    pos = [(0, 64.6, 0), (100, 64.6, 0), (0, 64.6, 100), (200, 68.8, 0), (300, 68.8, 0), (200, 68.8, 100), (0, 0, 0), (100, 0, 0), (0, 64.6, 0)]
+    cols = _Cols(pos)
+    tris = [(0, (0, 2, 1), cols, None), (0, (3, 5, 4), cols, None), (0, (6, 7, 8), cols, None)]
+    out = rooms.flat_counter_top(tris, 100.0)
+    ys = sorted({round(out[0][2][0][v][1], 2) for v in (0, 1, 2)} | {round(out[1][2][0][v][1], 2) for v in (3, 4, 5)})
+    assert ys == [68.8], ys    # the 0.646 layer is lifted under the flap: one level
+    assert [t[1] for t in out] == [t[1] for t in tris]
+    assert pos[0][1] == 64.6, 'the source columns are not changed'
+
+
+def test_a_real_step_in_a_counters_top_is_left_and_a_flat_one_is_untouched():
+    cols = _Cols([(0, 64.6, 0), (100, 64.6, 0), (0, 64.6, 100), (200, 80.0, 0), (300, 80.0, 0), (200, 80.0, 100)])
+    tris = [(0, (0, 2, 1), cols, None), (0, (3, 5, 4), cols, None)]
+    assert rooms.flat_counter_top(tris, 100.0) is tris, 'a step of 0.15 is a raised part, not a flap'
+    flat = [(0, (0, 2, 1), cols, None)]
+    assert rooms.flat_counter_top(flat, 100.0) is flat

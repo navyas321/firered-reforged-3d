@@ -6,6 +6,6 @@
     "viridian_forest"
   ],
   "changes": "A run of three or more neighbouring blocked cells the import drew nothing on took one shrunk copy of a bush of the map's own in every cell, so a long hedge stood as a row of loose green cubes. The run now takes the hedge once across the whole run at its own size. A single blocked cell whose bush would have to shrink below half its size takes a made hedge block of the cell's size instead",
-  "gains": "No loose green cubes at the foot of Vermilion's gangway; the runs of blocked cells on Saffron's and Viridian Forest's edges stand as one hedge or fence",
+  "gains": "tidier lawns and fences",
   "at": "1.3.2"
 }

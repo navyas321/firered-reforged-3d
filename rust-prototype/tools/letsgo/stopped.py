@@ -36,31 +36,47 @@ def owned(out, mid, others=()):
                   and os.path.isfile(os.path.join(out, f)))
 
 
-@contextlib.contextmanager
-def keeping(out):
-    """In the parent, round a pass of guarded units: the shared folder of copies is made ahead of the pass and taken away after its last unit, also when the pass
-    ends by a stop. No unit takes it away: one did while another was making its own folder in it, and Windows answered "access denied" (stop-keep-race)."""
-    path = os.path.join(out, KEEP)
-    os.makedirs(path, exist_ok=True)
-    try:
-        yield
-    finally:
-        shutil.rmtree(path, ignore_errors=True)
-
-
-def own_folder(path, tries=5):
-    """A unit's folder for its copies, empty (what a killed run left in it goes). Where it cannot be made after a few tries (not for memory or a full disk), a folder
-    of the unit's own in the temp folder: the guard is never what stops a run."""
-    shutil.rmtree(path, ignore_errors=True)
+def make_folder(path, tries=5):
+    """True when the folder `path` is there; False where it cannot be made after a few tries (Windows answers "access denied" for a folder just taken away, for a
+    moment). A failure that is no map's own (memory, a full disk) is raised."""
     for n in range(tries):
         try:
             os.makedirs(path, exist_ok=True)
-            return path
+            return True
         except OSError as e:
             if not_the_maps(e):
                 raise
             time.sleep(0.05 * (n + 1))
-    return tempfile.mkdtemp(prefix='stop-keep-')
+    return False
+
+
+_HELD = set()      # in the parent: the shared folders a `keeping` round the present one holds
+
+
+@contextlib.contextmanager
+def keeping(out):
+    """In the parent, round a pass of guarded units, and round the passes of a run that follow one another: the shared folder of copies is made ahead and taken
+    away after the last unit, also when a stop ends it. No unit takes it away: one did while another was making its own folder in it, and Windows answered "access
+    denied" (stop-keep-race). A `keeping` inside another leaves the folder to the outer one, so no pass makes it while it is being taken away. Where it cannot be
+    made the pass goes on without it: each unit finds its own place (`own_folder`)."""
+    path = os.path.abspath(os.path.join(out, KEEP))
+    if path in _HELD or not os.path.isdir(out):
+        yield
+        return
+    make_folder(path)
+    _HELD.add(path)
+    try:
+        yield
+    finally:
+        _HELD.discard(path)
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def own_folder(path, tries=5):
+    """A unit's folder for its copies, empty (what a killed run left in it goes). Where it cannot be made after a few tries, a folder of the unit's own in the temp
+    folder: the guard is never what stops a run."""
+    shutil.rmtree(path, ignore_errors=True)
+    return path if make_folder(path, tries) else tempfile.mkdtemp(prefix='stop-keep-')
 
 
 class Guard:
