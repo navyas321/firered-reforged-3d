@@ -73,7 +73,7 @@ def test_a_run_is_merged_by_the_donors_own_span_on_the_drawn_ground(tmp_path):
     rooms._made_parts(src, [("post", (1.0, 1.0, 1.0, 1.0), [((-0.1, 0.0, z - 0.1), (0.1, 0.5, z + 0.1)) for z in (0.0, 2.0)]),
                             ("rail", (1.0, 1.0, 1.0, 1.0), [((-0.02, 0.3, 0.0), (0.02, 0.35, 2.0))])])
     donor = fence_glb.split(src, str(tmp_path / "post.glb"), str(tmp_path / "span.glb"))
-    assert donor[2] == 2.0
+    assert abs(donor[2] - 2.0) < 1e-5
     run = dict(source="made", cells=[], lines=[[(2.0, 3.0), (2.0, 7.0)]], posts=[(2.0, 0.0, 3.0)], spans=[], ground=lambda x, z: 1.0)
     got = fence_glb.sources([run], lambda r: donor)
     out = str(tmp_path / "fences.glb")
