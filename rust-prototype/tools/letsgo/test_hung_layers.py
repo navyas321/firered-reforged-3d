@@ -29,11 +29,11 @@ def floor(path, quads, material='grass01_com_soil01_com'):
     g.save(path)
 
 
-def made(quads, grid_y=0.0):
+def made(quads, grid_y=0.0, holes=None):
     out = tempfile.mkdtemp()
     floor(os.path.join(out, 't_0.glb'), quads)
     with open(os.path.join(out, 't_height.json'), 'w') as f:
-        json.dump(dict(res=1, grid=[[grid_y] * 5 for _ in range(3)]), f)
+        json.dump(dict(res=1, grid=[[grid_y] * 5 for _ in range(3)], holes=holes or []), f)
     entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
     changed = hung_layers.apply(out, 't', dict(tiles=TILES, map_type='MAP_TYPE_TOWN'), entry, log=lambda s: None)
     tris = [t for _, _, t in world_fit.glb_triangles(os.path.join(out, 't_0.glb'), materials=True)]
@@ -81,3 +81,15 @@ def test_a_rocks_mask_card_goes_from_a_lower_height_than_a_lawn():
         fm = dict(tiles=TILES, map_type='MAP_TYPE_TOWN')
         cells = hung_layers.hung_cells([os.path.join(out, 't_0.glb'), os.path.join(out, 't_1.glb')], fm, [[0.0] * 5 for _ in range(3)], 1)
         assert bool(cells) == goes, (material, cells)
+
+
+def test_a_lip_over_part_of_a_walked_cell_goes_at_the_cells_edge():
+    # walked-sheet: the cliff top of the blocked row south of the way reaches 0.45 of a cell into it: neither the face's middle nor the cell's middle is under it
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (2.5, 4.5, 0.2, 1.4, 0.5)])
+    left = over(tris, 0.5)
+    assert changed and left and all(min(v[2] for v in t) >= 0.5 - 1e-6 for t in left), left      # (what stands over the blocked row stays)
+
+
+def test_a_sheet_with_nothing_under_it_goes_where_the_game_draws_the_ground():
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)], holes=[[True] * 5 for _ in range(3)])
+    assert changed and over(tris, 0.5) == [], over(tris, 0.5)
