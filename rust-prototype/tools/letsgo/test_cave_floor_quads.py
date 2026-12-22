@@ -51,3 +51,15 @@ def test_a_caves_walk_floor_is_the_floors_commonest_picture_never_its_soil_layer
     assert hr.cave_floor(layers) == floor
     assert hr.cave_floor({(0, 0): [(0.0, 'land', soil)]}) is None
 
+
+def test_a_caves_laid_floor_goes_on_half_a_cell_under_the_wall_beside_it():
+    fm = {'tiles': ['XXX', 'X..', 'XXX']}
+    quads = [((1, 1), 'floor'), ((2, 1), 'floor')]
+    got = hr.wall_tongues(fm, quads, {}, 4)
+    assert sorted(got[(1, 1)]) == [(-1, 0), (0, -1), (0, 1)]
+    assert (1, 0) not in got[(2, 1)]
+    # ground of the model's own in the near half of the wall cell: nothing is laid over it
+    assert (-1, 0) not in hr.wall_tongues(fm, quads, {(4, 3): [(0.0, 'land', 'g')]}, 4)[(1, 1)]
+    strip = hr.tongue_quads(1, 1, [(0, -1)], [(0.5, 0.0, 0.5), (1.5, 0.2, 0.5), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5)])[0]
+    assert sorted({z for _, _, z in strip}) == [0.0, 0.5] and max(y for _, y, _ in strip) < 0.2
+

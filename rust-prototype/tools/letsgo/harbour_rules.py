@@ -542,7 +542,46 @@ def cave_floor(layers):
     return min(seen, key=lambda name: (-seen[name], name)) if seen else None
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def wall_tongues(fm, quads, layers, res):
+    """BUG-deb40427 (gaps at a cave wall's foot): {cell: directions} where a laid floor cell goes on half a cell under the blocked cell beside it. The model's floor
+    stops short there and its wall's face stands back inside the blocked cell, so the strip between the laid floor's edge and the wall's foot showed nothing.
+    A side is taken only where no sample of that half of the blocked cell has ground of the model's own."""
+    laid = {cell for cell, _ in quads}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = {}
+    for x, z in sorted(laid):
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, nz = x + dx, z + dz
+            if not (0 <= nx < w and 0 <= nz < h) or fm['tiles'][nz][nx] != 'X' or (nx, nz) in laid:
+                continue
+            half = range((res + 1) // 2)
+            near = half if dx + dz > 0 else [res - 1 - k for k in half]
+            samples = [(nz * res + (a if dx else b), nx * res + (b if dx else a)) for a in range(res) for b in near]
+            if not any(cls == 'land' for s in samples for _, cls, _ in layers.get(s, ())):
+                out.setdefault((x, z), []).append((dx, dz))
+    return out
+
+
+def tongue_quads(cx, cz, sides, four):
+    """The strips `wall_tongues` adds to a laid cell: each goes on from that edge of the cell's quad `four` (corners as write_walk lays them) half a cell outward,
+    at the edge's own heights, a hair under the floor."""
+    (_, y0, _), (_, y1, _), (_, y2, _), (_, y3, _) = four
+    edges = {(0, -1): (y0, y1), (1, 0): (y1, y2), (0, 1): (y3, y2), (-1, 0): (y0, y3)}
+    out = []
+    for dx, dz in sides:
+        a, b = (v - 0.001 for v in edges[(dx, dz)])
+        if dz:
+            z0, z1 = sorted((cz + dz * 0.5, cz + dz))
+            near, far = (z1, z0) if dz < 0 else (z0, z1)
+            ends = {near: (a, b), far: (a, b)}
+            out.append([(cx - 0.5, ends[z0][0], z0), (cx + 0.5, ends[z0][1], z0), (cx + 0.5, ends[z1][1], z1), (cx - 0.5, ends[z1][0], z1)])
+        else:
+            x0, x1 = sorted((cx + dx * 0.5, cx + dx))
+            out.append([(x0, a, cz - 0.5), (x1, a, cz - 0.5), (x1, b, cz + 0.5), (x0, b, cz + 0.5)])
+    return out
+
+
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, tongues=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
@@ -624,6 +663,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
             grass.append((x, z))
         else:
             quads.append(((x, z), best[1]))
+    if cave and tongues is not None:
+        tongues.update(wall_tongues(fm, quads, layers, res))
     return quads, grass, rates
 
 
@@ -686,7 +727,7 @@ def lattice_samples(k, res):
     return (0,) if k == 0 else (res - 1,) if k == res else (k - 1, k)
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None, rise_cap=None):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None, rise_cap=None, tongues=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
@@ -754,6 +795,12 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                 lo = min(terrain.sample(res, grid, cx - 0.5 + (k + 0.5) / res, cz - 0.5 + (m + 0.5) / res) for k in range(res) for m in range(res)) + lift
                 hi = lo + rise_cap
                 quads_at = [[(x, min(hi, max(lo, y)), z) for x, y, z in four] for four in quads_at]
+            if tongues and (cx, cz) in tongues:
+                floor = [(cx + dx, corner_height(res, grid, tiles, cx, cz, dx, dz, closed) + lift, cz + dz) for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+                if rise_cap is not None:
+                    low = min(y for _, y, _ in floor)
+                    floor = [(x, min(y, low + rise_cap), z) for x, y, z in floor]
+                quads_at = quads_at + tongue_quads(cx, cz, tongues[(cx, cz)], floor)
             for four in quads_at:
                 base = len(pos)
                 for x, y, z in four:
