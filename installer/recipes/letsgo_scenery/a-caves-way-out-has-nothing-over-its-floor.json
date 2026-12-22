@@ -1,0 +1,16 @@
+{
+  "id": "a-caves-way-out-has-nothing-over-its-floor",
+  "areas": [
+    "cerulean_cave_1f",
+    "digletts_cave_north_entrance",
+    "digletts_cave_south_entrance",
+    "mt_moon_1f",
+    "rock_tunnel_1f",
+    "seafoam_islands_1f",
+    "victory_road_1f",
+    "victory_road_2f"
+  ],
+  "changes": "At a cave's way out the roof of the doorway building lay flat over the floor as a grey sheet and hid the player (Cerulean Cave 1F and the other caves with a way out in their wall)",
+  "gains": "no grey sheet over the floor at a cave's way out",
+  "at": "1.3.3"
+}
