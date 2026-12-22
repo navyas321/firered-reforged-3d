@@ -214,14 +214,27 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lines.append)
         self.assertEqual([(e["kind"], e["cells"], e["part"], e["at"], e["path"]) for e in out],
                          [("table", [[8, 7]], "table02", [8.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"),
-                          ("table", [[12, 7]], "table_big", [12.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_01_table.glb")])
+                          ("table", [[12, 7]], "table_big", [12.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_01_table.glb"),
+                          ("barrel", [[14, 5]], "made:barrel", [14.0, 5.0], "letsgo/rooms/SSAnne_Deck_piece_02_barrel.glb")])
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
-        self.assertTrue(any("NO PART for barrel at [[14, 5]]" in x for x in lines))
-        self.assertIn("rooms: SSAnne_Deck: census: FireRed pieces drawn 2 of 3", lines)
-        self.assertEqual([e["turn"] for e in out], [0, 0])
+        self.assertFalse(any("NO PART" in x for x in lines), "furn-made-by-rule: a barrel the scene has no part for is made, not listed")
+        self.assertIn("rooms: SSAnne_Deck: census: FireRed pieces drawn 3 of 3", lines)
+        self.assertEqual([e["turn"] for e in out], [0, 0, 0])
         turned = R.deck_pieces(path, dest, "SSAnne_Deck", [{"kind": "table", "cells": [[8, 7], [9, 7]], "size": [2.0, 3.0]}], KINDS, lines.append, 90)
         self.assertEqual([(e["part"], e["turn"], e["scale"]) for e in turned], [("table_big", 90, 1.0)],
                          "the 3 x 2 part, turned a quarter, is 2 x 3 in FireRed's frame: it fits the 2 x 3 piece at full size")
+
+    def test_a_porthole_and_a_crate_the_scene_has_no_part_for_are_made_on_their_cells(self):
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        dest = tempfile.mkdtemp()
+        plan = [{"kind": "porthole", "cells": [[3, 2]], "size": [1.0, 1.0]}, {"kind": "crates", "cells": [[5, 6], [6, 6]], "size": [2.0, 1.0]}]
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lambda x: None, 90)
+        self.assertEqual([(e["kind"], e["part"], e["at"], e["turn"], e["scale"], e["source"]) for e in out],
+                         [("porthole", "made:porthole", [3.0, 2.0], 90, 1, "made:porthole"), ("crates", "made:crates", [5.5, 6.0], 90, 1, "made:crates")])
+        j, _ = P._read_glb(os.path.join(dest, "SSAnne_Deck_piece_01_crates.glb"))
+        acc = [a for a in j["accessors"] if "min" in a and len(a["min"]) == 3]
+        self.assertTrue(acc and max(a["max"][0] for a in acc) - min(a["min"][0] for a in acc) > 1.5, "the crate fills its two cells, not one")
 
     def test_every_part_a_piece_was_taken_from_is_left_out_of_the_whole_scene_whatever_its_kind(self):
         import json

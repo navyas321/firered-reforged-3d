@@ -3449,6 +3449,31 @@ def statue_piece(out, w, d):
     return _made_parts(out, [("plinth", (0.58, 0.56, 0.52, 1.0), plinth), ("figure", (0.72, 0.70, 0.66, 1.0), figure)])
 
 
+def barrel_piece(out, w, d):
+    """furn-made-by-rule (the deck's barrels): a barrel made by rule where the scene has no part for one: a wooden drum 0.7 of a cell across and
+    0.9 high with two iron hoops, standing on the floor of its cell. `w`, `d` are the plan piece's cells."""
+    r, h = min(max(min(w, d), 1.0) * 0.35, 0.45), 0.9
+    drum = [((-r, 0.0, -r * 0.7), (r, h, r * 0.7)), ((-r * 0.7, 0.0, -r), (r * 0.7, h, r))]
+    hoops = [((-r * 1.03, 0.2, -r * 0.72), (r * 1.03, 0.26, r * 0.72)), ((-r * 1.03, h - 0.26, -r * 0.72), (r * 1.03, h - 0.2, r * 0.72)),
+             ((-r * 0.72, 0.2, -r * 1.03), (r * 0.72, 0.26, r * 1.03)), ((-r * 0.72, h - 0.26, -r * 1.03), (r * 0.72, h - 0.2, r * 1.03))]
+    return _made_parts(out, [("wood", (0.50, 0.33, 0.18, 1.0), drum), ("hoop", (0.28, 0.28, 0.30, 1.0), hoops)])
+
+
+def crate_piece(out, w, d):
+    """furn-made-by-rule (the deck's crates): a crate made by rule where the scene has no part for one: a wooden box on its cell (`w` x `d` cells
+    less a hand's width, 0.8 high) with a batten along each top and bottom edge and one across its south face."""
+    hx, hz, h, t = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2, 0.8, 0.05
+    box = [((-hx, 0.0, -hz), (hx, h, hz))]
+    battens = [((-hx - t, 0.0, -hz - t), (hx + t, t * 1.5, hz + t)), ((-hx - t, h - t * 1.5, -hz - t), (hx + t, h, hz + t)),
+               ((-hx, 0.0, hz), (hx, h, hz + t)), ((-hx, h * 0.45, hz), (hx, h * 0.55, hz + t * 1.4))]
+    return _made_parts(out, [("plank", (0.58, 0.42, 0.24, 1.0), box), ("batten", (0.36, 0.25, 0.14, 1.0), battens)])
+
+
+# furn-made-by-rule: the makers a deck piece with no part of its kind in the scene is made by, by the kind's `made` word in room-kinds.json
+# or, for the deck's loose things, by the kind's name.
+DECK_MAKERS = {"door": door_piece, "porthole": porthole_piece, "barrel": barrel_piece, "crates": crate_piece}
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
@@ -3522,9 +3547,24 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
         entry["path"] = "letsgo/rooms/" + name
         out.append(entry)
         log(f"rooms: {map_name}: piece {piece['kind']} at {piece['cells']} from the scene's {piece['part']}, scale {entry['scale']}")
+    plan_rows = {(p["kind"], json.dumps(p["cells"])): p for p in plan or []}
     for x in listed:
-        log(f"rooms: {map_name}: NO PART for {x['kind']} at {x['cells']}: {x['why']}")
-    log(f"rooms: {map_name}: census: FireRed pieces drawn {len(taken)} of {len(taken) + len(listed)}")
+        how = (kinds or {}).get(x["kind"], {}).get("made") or x["kind"]
+        if how not in DECK_MAKERS:
+            log(f"rooms: {map_name}: NO PART for {x['kind']} at {x['cells']}: {x['why']}")
+            continue
+        # furn-made-by-rule (FURNITURE-NOT-DROPPED A): a kind the scene has no part for is made on its cells, as the closed rooms' makers do.
+        row = plan_rows.get((x["kind"], json.dumps(x["cells"])), {})
+        size = row.get("size") or [1.0, 1.0]
+        name = f"{map_name}_piece_{len(out):02d}_{x['kind']}.glb".replace(" ", "_")
+        DECK_MAKERS[how](os.path.join(dest, name), size[0], size[1])
+        cells = x["cells"]
+        out.append({"kind": x["kind"], "cells": cells, "part": f"made:{how}", "source": f"made:{how}", "path": "letsgo/rooms/" + name,
+                    "at": [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2],
+                    "turn": turn, "scale": 1,
+                    "found": f"made by rule (furn-made-by-rule): the scene has no part for a {x['kind']}, and the cell is not left bare"})
+        log(f"rooms: {map_name}: piece {x['kind']} at {cells} made by rule ({how}): {x['why']}")
+    log(f"rooms: {map_name}: census: FireRed pieces drawn {len(out)} of {len(taken) + len(listed)}")
     return out
 
 
