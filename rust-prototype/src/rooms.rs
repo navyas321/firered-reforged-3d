@@ -6026,6 +6026,76 @@ mod tests {
         assert!(have == made, "room-plans.json is stale: run cargo test with FR3D_WRITE_ROOM_PLANS=1");
     }
 
+    /// rooms-read-c: FireRed draws the Copycat's computer facing the player with its monitor standing into the wall row, and no shelf
+    /// there: the computer and the desk beside it have the back wall behind them and face south.
+    #[test]
+    fn the_copycats_computer_faces_the_player_and_no_shelf_hangs_over_it() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SaffronCity_CopycatsHouse_2F").unwrap();
+        let p = plan(m);
+        assert!(!p.pieces.iter().any(|q| q.kind == "shelf"), "a shelf FireRed does not draw");
+        for kind in ["PC", "desk"] {
+            let q = p.pieces.iter().find(|q| q.kind == kind).unwrap();
+            assert_eq!(q.front, Side::South, "{kind}");
+        }
+    }
+
+    /// rooms-read-c: FireRed draws the chairs at these tables with their backs, as in every other house: chairs, turned to the table.
+    #[test]
+    fn the_six_houses_blue_chairs_are_chairs_turned_to_their_table() {
+        let w = world();
+        for source in ["PalletTown_PlayersHouse_1F", "PalletTown_RivalsHouse", "ViridianCity_House", "Route2_House", "PewterCity_House1", "PewterCity_House2"] {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let p = plan(m);
+            let table = p.pieces.iter().find(|q| q.kind == "table").unwrap();
+            let chairs: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "walked chair").collect();
+            assert_eq!(chairs.len(), 4, "{source}");
+            for q in chairs {
+                let want = if table.cells.iter().all(|c| c.0 > q.cells[0].0) { Side::East } else { Side::West };
+                assert_eq!(q.front, want, "{source} {:?}", q.cells[0]);
+            }
+        }
+    }
+
+    /// rooms-read-c: the seats of the Cinnabar Lab's entrance are FireRed's square cushions, the Pokemon Centers' stools, not chairs with backs.
+    #[test]
+    fn the_labs_cushion_seats_are_stools() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CinnabarIsland_PokemonLab_Entrance").unwrap();
+        let p = plan(m);
+        let at = |c: Cell| p.pieces.iter().find(|q| q.cells == vec![c]).map(|q| q.kind.as_str());
+        assert_eq!([at(Cell(6, 4)), at(Cell(5, 6))], [Some("walked blue stool"); 2]);
+        assert_eq!([at(Cell(6, 5)), at(Cell(4, 6))], [Some("walked yellow stool"); 2]);
+    }
+
+    /// rooms-read-c: FireRed's side armchairs in the Fan Clubs are two cells long with a sitter on each: one piece over both, turned to the table.
+    #[test]
+    fn the_fan_clubs_side_armchairs_cover_both_their_cells() {
+        let w = world();
+        for (source, rows) in [("VermilionCity_PokemonFanClub", vec![5]), ("SaffronCity_PokemonTrainerFanClub", vec![4, 12])] {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let p = plan(m);
+            let xs = if source == "VermilionCity_PokemonFanClub" { [4, 7] } else { [3, 7] };
+            for z in &rows {
+                for (x, side) in [(xs[0], Side::East), (xs[1], Side::West)] {
+                    let q = p.pieces.iter().find(|q| q.cells.contains(&Cell(x, *z))).unwrap_or_else(|| panic!("{source} ({x}, {z}): no piece"));
+                    assert_eq!((q.kind.as_str(), q.cells.clone(), q.front), ("walked sofa", vec![Cell(x, *z), Cell(x, *z + 1)], side), "{source}");
+                }
+            }
+        }
+    }
+
+    /// rooms-read-c: the microscope on its stand, which FireRed shows in the Cinnabar Lab's research room and a Three Island house, is a thing of its own.
+    #[test]
+    fn a_microscope_stands_where_firered_shows_one() {
+        let w = world();
+        for (source, at) in [("CinnabarIsland_PokemonLab_ResearchRoom", Cell(6, 1)), ("ThreeIsland_House1", Cell(2, 1))] {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            let q = plan(m).pieces.iter().find(|q| q.cells == vec![at]).map(|q| q.kind.clone());
+            assert_eq!(q.as_deref(), Some("microscope"), "{source}");
+        }
+    }
+
     /// RC-17: the plan file names the pieces the game stands against the wall behind them (`against_wall`), as `plan` decides it and
     /// spawn_room lays them (`lay_piece`: a piece of class Piece that is no way between floors), so the importer's cover measure places them
     /// where they are drawn: the Celadon Department Store 1F's telephone (two by two cells, its phone on the north row) is one; no way up or
@@ -6335,9 +6405,9 @@ mod tests {
         // RC-15: the rug under the table and the four chairs tucked against it.
         let rug = p.pieces.iter().find(|q| q.kind == "rug").expect("the rug");
         assert_eq!((rug.rect.lo, rug.rect.hi), ([3.5, 2.5], [9.5, 6.5]));
-        let seats: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "seat").collect();
+        let seats: Vec<&Piece> = p.pieces.iter().filter(|q| q.kind == "walked chair").collect();
         assert_eq!(seats.len(), 4);
-        assert!(seats.iter().all(|q| q.stand && q.class == Class::Cushion && q.rect.covers(q.cells[0]) > 0.7), "a flat cushion on its own cell (RC-15a)");
+        assert!(seats.iter().all(|q| q.stand && q.class == Class::Cushion && q.rect.covers(q.cells[0]) > 0.7), "a chair one walks on, on its own cell");
         // The window on the foot row hangs on the wall's plane.
         assert_eq!(p.pieces.iter().find(|q| q.kind == "window").unwrap().rect.lo[1], 0.5);
         let up = p.pieces.iter().find(|q| q.kind == "stairs up").unwrap();
