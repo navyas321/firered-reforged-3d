@@ -1,0 +1,7 @@
+{
+  "id": "a-small-lawn-island-ringed-by-dirt-reads-as-dirt",
+  "areas": ["route4", "viridian", "route22", "route24", "route3", "route14"],
+  "changes": "A few cells of lawn lying alone inside dirt, with no tufts of grass on them, are dirt like the ground round them, not a flat green square. Lawn with grass on it, and larger lawns, are as they were.",
+  "gains": "Route 4, Viridian City, Routes 22, 24 (Nugget Bridge), 3 and 14: no flat lime squares or sheets with straight edges lying on the dirt",
+  "at": "1.3.2"
+}

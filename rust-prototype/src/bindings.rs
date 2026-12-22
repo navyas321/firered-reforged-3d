@@ -40,7 +40,7 @@ const fn bind(role: Role, row: (&'static str, &'static str), keys: &'static [K],
     Bind { role, row: Some(row), keys, pad }
 }
 
-pub(super) const GUIDE: [Bind; 23] = [
+pub(super) const GUIDE: [Bind; 24] = [
     bind(Role::Move, ("main.rs", "walk"), &WALK, Pad::Dpad),
     bind(Role::A, ("main.rs", "talk, interact"), &OK, Pad::Buttons(&[B::South], "")),
     bind(Role::B, ("start_menu.rs", "back"), &BACK, Pad::Buttons(&[B::East], "")),
@@ -49,6 +49,7 @@ pub(super) const GUIDE: [Bind; 23] = [
     bind(Role::Option, ("main.rs", "open and close OPTION"), &[K::Tab], Pad::Words("MENU, then OPTION")),
     bind(Role::Save, ("main.rs", "save"), &[K::F5], Pad::Words("MENU, then SAVE")),
     bind(Role::TextBox, ("main.rs", "hide or show the text box"), &[K::F1], Pad::Buttons(&[B::LeftTrigger2], "")),
+    bind(Role::Help, ("main.rs", "open the help system"), &[K::KeyF], Pad::Buttons(&[B::RightTrigger2], "")),
     bind(Role::Team, ("team_screen.rs", "open the team; party order"), &[K::KeyT], Pad::Buttons(&[B::West], "")),
     bind(Role::Ride, ("ride_field.rs", "ride"), &[K::KeyX], Pad::Buttons(&[B::North], "")),
     Bind { role: Role::Camera, row: None, keys: &[], pad: Pad::LookStick },

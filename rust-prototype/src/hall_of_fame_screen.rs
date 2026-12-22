@@ -27,8 +27,27 @@ pub(super) struct HallOfFameScreen {
     pub pc: bool,
     /// Opened from the PC with no record (Task_HofPC_PrintDataIsCorrupted): FireRed's line, and A alone leaves.
     pub corrupted: bool,
+    /// The cries still to sound, one after another (hall_of_fame.c 528, 879): each member's, in the record's order.
+    cries: std::collections::VecDeque<u16>,
     root: Option<Entity>,
     drawn: Option<String>,
+}
+
+/// What the screen's sounds are when a record is shown (hall_of_fame.c): a new entry plays MUS_HALL_OF_FAME (353) and SE_SAVE as it is written (466); the PC's
+/// shows the record without them; every member's cry sounds in turn (528, 879); leaving a new entry sounds the applause (573).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Cues {
+    pub song: Option<u16>,
+    pub on_open: Vec<&'static str>,
+    pub cries: Vec<u16>,
+    pub on_close: Vec<&'static str>,
+}
+
+pub(super) fn cues(pc: bool, corrupted: bool, team: &[u16]) -> Cues {
+    if corrupted {
+        return Cues { song: None, on_open: vec![], cries: vec![], on_close: vec![] };
+    }
+    Cues { song: (!pc).then_some(286), on_open: if pc { vec![] } else { vec!["save"] }, cries: team.to_vec(), on_close: if pc { vec![] } else { vec!["applause"] } }
 }
 
 impl HallOfFameScreen {
@@ -40,6 +59,10 @@ impl HallOfFameScreen {
 fn close(screen: &mut HallOfFameScreen, field: &mut field_screen::Field, hand: &mut super::hand_back::HandBack) {
     screen.open = false;
     screen.just_closed = true;
+    screen.cries.clear();
+    for hook in cues(screen.pc, screen.corrupted, &[]).on_close {
+        super::sound_device::ask(hook);
+    }
     field.hall_of_fame = 0;
     hand.by_key();
 }
@@ -51,8 +74,17 @@ pub(super) fn controls(
     mut hand: ResMut<super::hand_back::HandBack>,
     session: Res<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
+    (mut script, mut sound): (Option<ResMut<super::script_music::ScriptMusic>>, Option<ResMut<super::sound_device::SoundPlayer>>),
 ) {
     screen.just_closed = false;
+    // The cries sound one after another (a new one when the last has ended).
+    if let Some(sound) = sound.as_mut() {
+        if !sound.sounds.cry_waiting() {
+            if let Some(species) = screen.cries.pop_front() {
+                sound.sounds.cry(species, firered_native_prototype::sound::CryMode::Normal, 0);
+            }
+        }
+    }
     if !screen.open {
         if field.hall_of_fame == 1 {
             let records = session.state.hall_of_fame.len();
@@ -67,6 +99,15 @@ pub(super) fn controls(
             if records > 0 {
                 screen.index = records - 1;
             }
+            let team: Vec<u16> = session.state.hall_of_fame.get(screen.index).map_or(vec![], |r| r.team.iter().map(|m| m.species).collect());
+            let cues = cues(screen.pc, screen.corrupted, &team);
+            if let (Some(song), Some(script)) = (cues.song, script.as_mut()) {
+                script.command(super::script_music::Cmd::Play { song, save: false }, 0);
+            }
+            for hook in cues.on_open {
+                super::sound_device::ask(hook);
+            }
+            screen.cries = cues.cries.into();
             field.hall_of_fame = 2;
         }
         return;
@@ -241,6 +282,18 @@ pub(super) fn draw(
 
 #[cfg(test)]
 mod tests {
+    /// Audio census must-fix 9: the Hall of Fame's song, SE_SAVE, each member's cry and the applause when a new entry is made; the PC's record has the cries only;
+    /// the corrupted line none.
+    #[test]
+    fn a_new_entry_has_its_song_save_cries_and_applause_the_pcs_record_only_the_cries() {
+        let new = super::cues(false, false, &[25, 4]);
+        assert_eq!((new.song, new.on_open.as_slice(), new.cries.as_slice(), new.on_close.as_slice()), (Some(286), &["save"][..], &[25, 4][..], &["applause"][..]));
+        let pc = super::cues(true, false, &[25]);
+        assert_eq!((pc.song, pc.on_open.len(), pc.cries.as_slice(), pc.on_close.len()), (None, 0, &[25][..], 0));
+        let bad = super::cues(true, true, &[]);
+        assert_eq!((bad.song, bad.on_open.len(), bad.cries.len(), bad.on_close.len()), (None, 0, 0, 0));
+    }
+
     use firered_native_prototype::core::{Data, OtId, Pokemon, Rng};
     use crate::portraits::{pick, Pick};
 

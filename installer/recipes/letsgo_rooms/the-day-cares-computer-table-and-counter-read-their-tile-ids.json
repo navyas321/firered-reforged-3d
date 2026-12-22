@@ -1,0 +1,12 @@
+{
+  "id": "the-day-cares-computer-table-and-counter-read-their-tile-ids",
+  "areas": [
+    "FourIsland_PokemonDayCare",
+    "LavenderTown_VolunteerPokemonHouse",
+    "SaffronCity_PokemonTrainerFanClub",
+    "VermilionCity_PokemonFanClub"
+  ],
+  "changes": "Four Island's Day Care read the same tile ids as Route 5's, and gave the same wrong answers: the top of its computer was an arcade machine standing out of the wall, its window had no frame, its pot plants were one desk with a flower, its cushioned table was plain blocks with orange tops, and its counter was a whole counter of another building squeezed to a fraction of its width and cut. It now gets what Route 5's Day Care got, by the same rule: the computer top is part of the computer, the window has its frame, the pots are pots, the cushioned table is a table, and the counter is the department store's counter section laid whole along each arm. The table rule reads the tile ids, so the two Fan Clubs and the Lavender Volunteer house, which use the same four table tiles, get a table too",
+  "gains": "the Four Island Day Care's computer, window, pots, table and counter whole; tables in the two Fan Clubs and the Volunteer house",
+  "at": "1.3.2"
+}

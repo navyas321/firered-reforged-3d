@@ -2,7 +2,7 @@
 machines (the records machine and the wireless monitor) stop being other buildings' objects (a gym's flat monitor, a house's cabinet, a power plant's cabinet,
 a laboratory's rack). What they are now (decided for the owner, DECISIONS 12-20 23:33):
 - the monitor is the display part of the field kit's own healing machine (`buildmodel/pc_machine`, part `com_pc_display`, 4.18 x 2.2);
-- the first-aid box: Let's Go has none by name in a Center or Mart model (and the kit's names are hashed): nothing is drawn on its counter cell;
+- the first-aid box: Let's Go has none by name in a Center or Mart model (and the kit's names are hashed): D-1288 drew nothing; the owner (12-21 16:15) reversed that, it is made by rule on its counter cell;
 - the records machine and the wireless monitor are the PC on its desk the 1F PC is (r025r01 pc01_1 + bm_desk02_1).
 The 1F PC does not change. Rooms that are not a Pokemon Center (the Harbours' monitors, the Trainer Tower lobby's box) are made as before.
 The first tests read the tracked tables only (no game file); the last makes Centers from your own Let's Go files (FIRERED_LETSGO_ROMFS) and is skipped without.
@@ -44,10 +44,11 @@ def test_a_centers_monitor_is_the_display_of_the_kits_healing_machine_and_a_harb
     assert not rooms.kit_replaces(rooms.scoped(monitor, 'OneIsland_Harbor'), 't009gym/t009gym01_00:monitor')
 
 
-def test_a_centers_first_aid_box_draws_nothing_and_a_trainer_towers_is_as_it_was():
+def test_a_centers_and_a_trainer_towers_first_aid_box_is_made_by_rule():
     box = load('room-kinds.json')['kinds']['first-aid box']
-    assert rooms.scoped(box, 'PewterCity_PokemonCenter_1F').get('none') is True
-    assert not rooms.scoped(box, 'TrainerTower_Lobby').get('none')
+    assert rooms.scoped(box, 'PewterCity_PokemonCenter_1F').get('made') == 'firstaid'
+    assert rooms.scoped(box, 'TrainerTower_Lobby').get('made') == 'firstaid'
+    assert not rooms.scoped(box, 'PewterCity_PokemonCenter_1F').get('none')
 
 
 def test_the_2f_machines_are_the_pc_on_its_desk_in_every_center_and_nowhere_else():
@@ -79,6 +80,8 @@ def test_every_center_lays_the_scoped_kinds_and_no_other_room_is_scoped():
         if 'PokemonCenter' in n:
             continue
         for kind in {p['kind'] for p in plan} & set(SCOPED_KINDS):
+            if kind == 'first-aid box' and n.startswith('TrainerTower'):
+                continue      # made by rule there too (the lobby's box), kp-room-furniture
             assert rooms.scoped(kinds[kind], n) == {k: v for k, v in kinds[kind].items() if k != 'in'}, (n, kind)
 
 
@@ -88,7 +91,7 @@ def test_the_four_released_centers_let_go_their_other_buildings_monitor_and_box(
     kinds = load('room-kinds.json')['kinds']
     pins = load('room-plans-released.json')['rooms']
     let_go = sorted((room, kind) for room, d in pins.items() if 'PokemonCenter' in room for kind, p in d['pieces'].items()
-                    if kind in SCOPED_KINDS and (rooms.kit_replaces(rooms.scoped(kinds[kind], room), p['source']) or rooms.scoped(kinds[kind], room).get('none')))
+                    if kind in SCOPED_KINDS and (rooms.kit_replaces(rooms.scoped(kinds[kind], room), p['source']) or rooms.scoped(kinds[kind], room).get('made') == 'firstaid'))
     assert let_go == sorted((r, k) for r in ('CeruleanCity_PokemonCenter_1F', 'PewterCity_PokemonCenter_1F', 'Route4_PokemonCenter_1F', 'ViridianCity_PokemonCenter_1F')
                             for k in ('monitor', 'first-aid box')), let_go
 
@@ -100,7 +103,7 @@ def test_no_hand_row_copies_an_old_piece_into_a_center_for_these_kinds():
 
 
 @pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-def test_a_center_is_made_with_the_kits_display_no_first_aid_box_and_the_pc_for_its_2f_machines(tmp_path):
+def test_a_center_is_made_with_the_kits_display_a_made_first_aid_box_and_the_pc_for_its_2f_machines(tmp_path):
     assert not rooms.ONLY, 'FR3D_ONLY_ROOMS is not set for the tests'
     want = ['ViridianCity_PokemonCenter_1F', 'ViridianCity_PokemonCenter_2F']
     rows = [r for r in load('rooms.json')['rooms'] if r['map'] in want]
@@ -108,7 +111,7 @@ def test_a_center_is_made_with_the_kits_display_no_first_aid_box_and_the_pc_for_
     made = rooms.make_rooms(run, rows, log=lambda *a: None)['rooms']
     one, two = made[want[0]]['pieces'], made[want[1]]['pieces']
     assert one['monitor']['source'].startswith('buildmodel/pc_machine:com_pc_display'), one['monitor']
-    assert 'first-aid box' not in one, one.get('first-aid box')
+    assert one['first-aid box']['source'] == 'made:firstaid', one.get('first-aid box')
     assert one['PC']['source'] == PC_ON_DESK, one['PC']
     for kind in ('records machine', 'wireless monitor'):
         assert two[kind]['source'].startswith(PC_ON_DESK.split('+')[0]), (kind, two[kind])   # the desk is shared with the kind its base goes with (RC-13a)

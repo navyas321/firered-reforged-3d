@@ -114,9 +114,9 @@ pub(super) struct Field {
     /// The scripted battle `special StartOldManTutorialBattle` plays (the old man's lesson unless a test names another row).
     pub(super) lesson_row: Option<&'static super::scripted_battle::Row>,
     /// The list a script asked for (choice_list.rs, LP-12), open or suspended; drawn by choice_screen.rs.
-    choice: Option<ChoiceList>,
+    pub(super) choice: Option<ChoiceList>,
     /// The answer the player gave it this frame (choice_screen::controls): the value and whether the list closes.
-    choice_answer: Option<(u16, bool)>,
+    pub(super) choice_answer: Option<(u16, bool)>,
     /// The real buttons of the device in use, by the Game Boy name a table line's {BUTTON:X} mark uses (own_words.rs, OW-3).
     buttons: std::collections::HashMap<String, String>,
     remaining: f64,
@@ -317,6 +317,9 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     pub(super) item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// The TEACHY TV while it is on (teachy_tv.rs's flow: its list and texts are the field's own list and text box), and the key item's request to open it.
+    pub(super) tv: Option<TvPlay>,
+    pub(super) tv_open: bool,
     /// How many messages the field has shown (each script `Host::Message`, each new thing the item PC says): the box's printer starts a new
     /// message when this has moved, even when the pages are the same ones again (AddTextPrinter is called for each).
     pub(super) messages: u64,
@@ -569,6 +572,8 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            tv: None,
+            tv_open: false,
             messages: 0,
             item_pc_was_asking: false,
             easy_chat: None,
@@ -3187,6 +3192,133 @@ fn easy_chat_step(field: &mut Field, session: &mut Session, keys: &ButtonInput<K
     Ok(false)
 }
 
+/// The TEACHY TV while it plays: its flow, the state put aside for a lesson's battle, and whether that battle is on.
+pub(super) struct TvPlay {
+    flow: super::teachy_tv::Flow,
+    saved: Option<super::teachy_tv_battle::Saved>,
+    battling: bool,
+}
+
+/// Puts up what the TEACHY TV's flow asks now: the POKe DUDE's pages in the text box, or the list of lessons.
+fn tv_show(field: &mut Field, simulation: &mut Simulation) {
+    use super::teachy_tv::Out;
+    let Some(tv) = field.tv.as_ref() else { return };
+    field.messages += 1;
+    match tv.flow.out() {
+        Out::Say(pages) => {
+            field.choice = None;
+            field.waiting = None;
+            simulation.game.dialogue = Some(("POK\u{e9} DUDE".into(), pages, 0));
+        }
+        Out::List { lines, cursor } => {
+            let rows = lines.iter().map(|l| firered_native_prototype::choice_list::Row { left: (*l).to_string(), right: String::new() }).collect();
+            field.choice = Some(ChoiceList::from_rows(rows, cursor, Some(firered_native_prototype::choice_list::SCR_MENU_CANCEL), (1, 1)));
+            field.choice_answer = None;
+            simulation.game.dialogue = None;
+            field.waiting = Some(Host::Choice(Request::PcMenu));
+        }
+        Out::Battle(_) | Out::Done => {}
+    }
+}
+
+/// The TEACHY TV is asked for (the key item): its list comes up and the field holds.
+fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
+    let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false });
+    simulation.game.script_locked = true;
+    tv_show(field, simulation);
+}
+
+/// One frame of the TEACHY TV. True while it holds the field (its list or text is up); false while a lesson's battle plays (the battle's own
+/// systems run) or when it is not on. A lesson's battle is a wild battle on the lesson's party, and RED's whole state is put back after it.
+fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session, battle: &mut super::battle_screen::Screen, keys: &ButtonInput<KeyCode>, printing: bool) -> bool {
+    use super::teachy_tv::Out;
+    if std::mem::take(&mut field.tv_open) && field.tv.is_none() {
+        tv_open(field, simulation, session);
+    }
+    let Some(mut tv) = field.tv.take() else { return false };
+    if tv.battling {
+        if battle.active || field.waiting.is_some() {
+            field.tv = Some(tv);
+            return false;
+        }
+        tv.battling = false;
+        battle.lesson = None;
+        battle.demo = None;
+        if let Some(saved) = tv.saved.take() {
+            super::teachy_tv_battle::restore(session, saved);
+        }
+        simulation.game.script_locked = true;
+        tv.flow.battle_over();
+        field.tv = Some(tv);
+        tv_show(field, simulation);
+        return true;
+    }
+    let advance = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
+    match tv.flow.out() {
+        Out::Done => {
+            field.choice = None;
+            field.waiting = None;
+            simulation.game.dialogue = None;
+            simulation.game.script_locked = false;
+            return true;
+        }
+        Out::Say(_) => match simulation.game.dialogue.as_mut() {
+            Some((_, pages, index)) => {
+                if advance {
+                    if *index + 1 < pages.len() {
+                        *index += 1;
+                    } else {
+                        simulation.game.dialogue = None;
+                    }
+                }
+            }
+            None => {
+                tv.flow.said();
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+        },
+        Out::List { .. } => {
+            if let Some((value, _)) = field.choice_answer.take() {
+                field.choice = None;
+                field.waiting = None;
+                tv.flow.answer((value != firered_native_prototype::choice_list::SCR_MENU_CANCEL).then_some(usize::from(value)));
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+        }
+        Out::Battle(lesson) => {
+            simulation.game.dialogue = None;
+            let started = super::teachy_tv_battle::begin(session, lesson).and_then(|(saved, foe)| {
+                let name = session.data.species_label(foe.species);
+                let level = foe.level;
+                tv.saved = Some(saved);
+                battle.lesson = super::teachy_tv_battle::Playing::new(lesson);
+                begin_wild_battle_as(&name, level, 0, Ghost::None, Some(foe), field, simulation, session, battle)
+            });
+            match started {
+                Ok(()) => tv.battling = true,
+                Err(e) => {
+                    eprintln!("[teachy-tv] lesson not started: {e}");
+                    battle.lesson = None;
+                    if let Some(saved) = tv.saved.take() {
+                        super::teachy_tv_battle::restore(session, saved);
+                    }
+                    tv.flow.battle_over();
+                    field.tv = Some(tv);
+                    tv_show(field, simulation);
+                    return true;
+                }
+            }
+        }
+    }
+    field.tv = Some(tv);
+    !matches!(field.tv.as_ref().map(|t| t.battling), Some(true))
+}
+
 /// Shows what the item storage asks now: a list (the field's list part, with the line FireRed prints under it in the text box), a line
 /// to read, or the quantity (the text box says the question and the amount).
 fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Session) {
@@ -4096,6 +4228,9 @@ pub(super) fn update(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(prefs.game_speed)
     };
+    // The help system stops every clock under it (FireRed's field task does not run while the help's task owns the screen): a script that
+    // waits on a delay, a fade, a walk or a line of words resumes exactly where it stood when the help closes.
+    let delta = if start_menu.as_ref().is_some_and(|m| m.help_showing) { 0. } else { delta };
     // C26: a menu or screen holds the people (no one walks under the BAG or the start menu); the script's own clocks go on.
     if !up.is_some_and(|u| u.0) {
         field.actor_time += delta;
@@ -4409,6 +4544,9 @@ pub(super) fn update(
             }
         }
     }
+    if tv_step(&mut field, &mut simulation, &mut session, &mut battle, &keys, printer.printing()) {
+        return;
+    }
     if step_events(&mut field, &mut simulation, &mut session, &prefs, &replay, &mut battle, &roamers, &mut sound, started) {
         return;
     }
@@ -4440,6 +4578,7 @@ pub(super) fn update(
             field.card = None;
         }
         if let Some(wait) = field.waiting.clone() {
+            let message_wait = matches!(wait, Host::WaitMessage);
             match wait {
                 Host::WaitMovement { id, map } => {
                     field.target(map)?;
@@ -4450,6 +4589,10 @@ pub(super) fn update(
                 Host::WaitMessage | Host::WaitButton => {
                     if !advance {
                         return Ok(());
+                    }
+                    // text.c TextPrinterWaitWithDownArrow / TextPrinterWait: the press that turns a page (or closes the box) plays SE_SELECT.
+                    if message_wait {
+                        sound.sounds.hook("menu.confirm");
                     }
                     if let Some((_, pages, index)) = &mut simulation.game.dialogue {
                         if *index + 1 < pages.len() {
@@ -4622,8 +4765,8 @@ pub(super) fn update(
                     battle.demo = None;
                 }
                 // `waitfanfare`: the table's length of the fanfare, on the sound player's clock (Z-3).
-                Host::WaitSound(_) => {
-                    if sound.sounds.fanfare_waiting() {
+                Host::WaitSound(fanfare) => {
+                    if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                         return Ok(());
                     }
                 }
@@ -4898,7 +5041,7 @@ pub(super) fn update(
                     // UnfreezeObjectEvents: everyone moves again from this command on.
                     Host::Release(_) => field.hold.released = true,
                     // The scripts' sounds (W-3, Z3): FireRed's own number, played by the sound player. A fanfare holds
-                    // the music and is waited for by `waitfanfare`; `waitse` does not wait (Z-7).
+                    // the music and is waited for by `waitfanfare`; `waitse` waits for the effect to end (ScrCmd_waitse: IsSEPlaying).
                     Host::Sound(song, fanfare) => {
                         if fanfare {
                             sound.sounds.fanfare(song);
@@ -4907,7 +5050,7 @@ pub(super) fn update(
                         }
                     }
                     Host::WaitSound(fanfare) => {
-                        if fanfare && sound.sounds.fanfare_waiting() {
+                        if (fanfare && sound.sounds.fanfare_waiting()) || (!fanfare && sound.sounds.effect_waiting()) {
                             field.waiting = Some(Host::WaitSound(true));
                             return Ok(());
                         }
@@ -5959,9 +6102,7 @@ pub(super) fn update(
                             // BATTLE_TYPE_LEGENDARY with B_TRANSITION_BLUR and MUS_VS_LEGEND (battle_blur.rs, music.rs LEGEND_SONG).
                             battle.battle.legendary = true;
                             // MEWTWO's battle has its own song (battle_setup.c StartLegendaryBattle: MUS_VS_MEWTWO, 340).
-                            if session.data.ids.get("SPECIES_MEWTWO") == Some(&species) {
-                                battle.battle.legendary_song = 340;
-                            }
+                            battle.battle.legendary_song = super::music::legendary_song_of(&|n: &str| session.data.ids.get(n).copied(), species);
                             return Ok(());
                         }
                         // ForcePlayerToStartSurfing (field_specials.c 1513): the avatar is SURFING (SetPlayerAvatarTransitionFlags) with FH-17's
@@ -6211,7 +6352,7 @@ pub(super) fn update(
                             if super::diploma_screen::has_pictures() {
                                 // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
                                 field.diploma = Some(all);
-                                sound.sounds.fanfare(340);
+                                sound.sounds.fanfare(firered_native_prototype::sound::obtain_badge_song());
                             } else {
                                 // The player's file has no picture of it (made before the pictures were): the words in the box.
                                 let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
@@ -11518,10 +11659,51 @@ mod no_save_tests {
         }
     }
 
+    /// Audio census must-fix 3: the press that turns a page of a script's message plays SE_SELECT (text.c:560-563); a press while the page still prints does not.
+    #[test]
+    fn the_press_that_turns_a_page_plays_the_select_sound() {
+        let mut rig = waiting(Case::Message);
+        let select = firered_native_prototype::sound::song_number("SE_SELECT").unwrap();
+        let heard = |rig: &mut Rig| rig.app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.take_requests().contains(&firered_native_prototype::sound::Request::Effect(select));
+        let _ = heard(&mut rig);
+        let mut pressed_at = None;
+        for n in 0..400 {
+            let before = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+            tick(&mut rig.app, n % 4 == 1);          // the first frame is the page's own start: the first press comes after it
+            if heard(&mut rig) {
+                pressed_at = Some((n, before));
+                break;
+            }
+        }
+        let (n, before) = pressed_at.expect("a press at the arrow never played SE_SELECT");
+        assert!(n > 0, "the first press is not on the first frame");
+        let after = rig.app.world().resource::<Simulation>().game.dialogue.as_ref().map(|(_, p, i)| (p.len(), *i, p.get(*i).cloned()));
+        assert_ne!(before, after, "the sound came with the page turning or the box closing");
+    }
+
     /// Nothing the game writes is written while a script waits (field_control_avatar.c: input is not processed while a script's context
     /// is enabled; saving is the start menu's or a script's own): with saving ON and a real file, F5, the start menu's key and the
     /// team's key leave the file's bytes as they were; RETURN TO TITLE's save (YES) leaves them; the autosave and the save on exit
     /// write nothing until the script ends, and the autosave writes then.
+    /// The help over a script's wait: the clocks stop while the help is up and the script resumes exactly where it stood.
+    #[test]
+    fn a_script_waiting_on_a_delay_resumes_exactly_where_it_was_after_the_help() {
+        let mut rig = waiting(Case::Delay);
+        let left = |rig: &Rig| rig.app.world().resource::<Field>().remaining;
+        let before = left(&rig);
+        assert!(before > 0., "the delay has time left");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = true;
+        for _ in 0..20 {
+            tick(&mut rig.app, false);
+        }
+        assert_eq!(left(&rig), before, "under the help the delay does not run down");
+        assert!(matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "and the script still waits");
+        rig.app.world_mut().resource_mut::<super::super::start_menu::StartMenu>().help_showing = false;
+        tick(&mut rig.app, false);
+        let after = left(&rig);
+        assert!(after < before || !matches!(rig.app.world().resource::<Field>().waiting, Some(Host::Delay(_))), "after the help the delay runs on from where it was");
+    }
+
     #[test]
     fn nothing_saves_while_a_script_waits_and_the_autosave_writes_when_it_ends() {
         for case in [Case::Message, Case::Delay, Case::Chooser] {
@@ -13823,9 +14005,11 @@ mod standing_pokemon_tests {
             if screen.battle.legendary != legendary {
                 failures.push(format!("{script}: legendary battle is {}, FireRed's is {legendary}", screen.battle.legendary));
             }
-            let song = if kind == "MEWTWO" { 340 } else { 0 };
+            // StartLegendaryBattle (battle_setup.c 360 and 363): MEWTWO has MUS_VS_MEWTWO (340), DEOXYS MUS_VS_DEOXYS (339), the rest MUS_VS_LEGEND (0 here).
+            // The test knew only MEWTWO's: the Deoxys song landed on the stack after it was written.
+            let song = match kind { "MEWTWO" => 340, "DEOXYS" => 339, _ => 0 };
             if legendary && screen.battle.legendary_song != song {
-                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, if song == 340 { "MUS_VS_MEWTWO" } else { "MUS_VS_LEGEND" }));
+                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, match song { 340 => "MUS_VS_MEWTWO", 339 => "MUS_VS_DEOXYS", _ => "MUS_VS_LEGEND" }));
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
