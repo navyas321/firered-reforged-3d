@@ -17,6 +17,7 @@ mod notes;
 mod files;
 mod install;
 mod payload;
+mod romfs_cache;
 mod pictures;
 mod system;
 mod ui;
