@@ -1,0 +1,20 @@
+{
+ "id": "a-ledge-on-a-paved-road-has-no-grass-lip",
+ "areas": [
+  "cerulean",
+  "mt_ember_exterior",
+  "route1",
+  "route10",
+  "route17",
+  "route19",
+  "route2",
+  "route24",
+  "route4",
+  "route8",
+  "route9",
+  "viridian"
+ ],
+ "changes": "A ledge across a road or sand no longer wears a strip of grass.",
+ "gains": "Roads that read as FireRed's.",
+ "at": "1.4.0"
+}

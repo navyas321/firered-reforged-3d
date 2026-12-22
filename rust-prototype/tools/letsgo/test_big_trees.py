@@ -30,3 +30,17 @@ def test_every_safari_map_stands_one_tree_a_crown_on_no_walked_cell():
             assert trunk in ((x, z), (x, z + 1)) and not area_rules.walkable(fm, *trunk), (fm['id'], trunk)
         for x, z in area_rules.big_tree_cells(fm):
             assert area_rules.fill_kind(fm, x, z) == 'tree', (fm['id'], x, z)      # 772 and 780 stood rocks
+
+
+def test_the_places_seen_wrong_stand_a_big_tree():
+    """BUG-18fb0872, batch 6: rock lumps, a hedge and small bushes in East at (13, 18) and (42, 11) and North at (20, 6). (cells of the trees there, their crowns)"""
+    by = {m['id']: m for m in safari()}
+    for mid, xs, zs, crowns in (('safari_zone_east', range(9, 12), range(13, 20), [(10, 14), (10, 16), (10, 18)]),
+                                ('safari_zone_east', range(45, 47), range(6, 13), [(46, 7), (46, 9), (46, 11)]),
+                                ('safari_zone_north', range(16, 24), range(1, 5), [(16, 2), (19, 2), (22, 2)])):
+        fm = by[mid]
+        planted = [a for a, _ in area_rules.big_trees(fm)]
+        assert all(c in planted for c in crowns), (mid, crowns, planted)
+        for x in xs:
+            for z in zs:
+                assert (x, z) in area_rules.big_tree_cells(fm) and area_rules.fill_kind(fm, x, z) == 'tree', (mid, x, z)

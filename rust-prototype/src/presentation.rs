@@ -5447,7 +5447,7 @@ fn spawn_scenery(
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
-            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP, &g.ledge_covered));
+            timed!(sp.terrain, spawn_ledge_lips(c, a, meshes, map, &|x, z| g.at(x, z), &tint, 0.5, 0., LIP_MIN_DROP, &g.ledge_covered.union(&g.ledge_paved).copied().collect()));
         }
     }
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
