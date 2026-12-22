@@ -1471,6 +1471,9 @@ def deck_surface(parts, fm, res, skip=None):
     return top
 
 
+DECK_SHOWN = 0.5   # CE-3b: a blocked cell shows the bridge when at least this share of its samples lies under the bridge's deck
+
+
 def deck_cover(fm, decks, ground, head=world_fit.HIGH, res=world_fit.SUB):
     """CE-3b (BUG-3f7749a1): the blocking cells a bridge's deck lies over, whatever ground lies under the deck: DECK_SHOWN or more of the cell's
     samples (`res` to a tile) under an up-facing triangle of the deck (DECK_UP, the walking surface deck_surface reads) that is drawn there, no more
