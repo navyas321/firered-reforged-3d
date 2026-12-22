@@ -118,3 +118,36 @@ def test_a_candidates_fences_are_judged_once_per_scale(monkeypatch):
     chosen, lines = place()      # no scale clears: every scale is tried plain, pinned and by the slide
     assert chosen is not None and any('GATE-SLIDE' in line for line in lines), lines
     assert len(calls) == len(set(calls)), sorted(calls)
+
+
+def test_the_bounds_stand_in_is_sampled_only_as_far_as_it_can_still_win_and_the_pick_is_the_same(monkeypatch):
+    # setup-speed: next/0.17.0's rule (base) sampled every stand-in whole at all 42 placements, twice (R-15's lift and R-15a's)
+    def run(early):
+        asked = []
+        real = imp.area_rules.placed_cells
+
+        def seen(*a, **kw):
+            asked.append(imp.area_rules._FIRST_ONLY)
+            return real(*a, **kw)
+        monkeypatch.setattr(imp.area_rules, 'placed_cells', seen)
+        if not early:
+            monkeypatch.setattr(imp.area_rules, 'first_only', lambda on=True: __import__('contextlib').nullcontext())
+        fm = made_map(ROWS)
+        door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
+        parts = [box_building(0.0, 8.0, 1.0, 4.5), solid((2, 0), 5.0, 8.0, 3.0, 5.6, 2.0, y0=0.2)]
+
+        class Models:
+            def aparts(self, r, trees=True):
+                return parts
+            boxes = aparts
+
+            def lighten(self, r):
+                pass
+        entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
+        got = imp._place_building(Models(), [(dict(doors=[door], name='other'), door)], entry, fm, lambda x, z: 0.0, log=lambda *a: None, pinned=True, base=True)
+        monkeypatch.undo()
+        return (got and (got['scale'], got.get('axis'), got['cells'], sorted(got['keep']))), asked
+    fast, asked = run(True)
+    slow, _ = run(False)
+    assert fast == slow and fast is not None, (fast, slow)
+    assert any(asked), asked
