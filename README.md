@@ -204,6 +204,7 @@ Each version's changes are in its [release notes](https://github.com/navyas321/f
 
 **What doesn't work yet?**
 
+- The quest log is coming in a later version.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
