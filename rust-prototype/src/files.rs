@@ -86,6 +86,7 @@ pub(super) struct Summary {
 /// The card of one save. Reading a save never changes it.
 pub(super) fn card(base: &Path, slot: Slot, world: &World) -> Card {
     let file = path(base, slot);
+    let _ = super::persistence::finish_writing(&file);
     let Ok(bytes) = std::fs::read(&file) else { return Card::Empty };
     let format = serde_json::from_slice::<serde_json::Value>(&bytes).ok().and_then(|v| v.get("save_format").and_then(|f| f.as_u64()));
     if format.is_some_and(|f| f > u64::from(super::persistence::SAVE_FORMAT)) {
