@@ -3006,7 +3006,7 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     };
     let kinds = if kit_on { Some((&a.kit_tree, &a.kit_trees_more[..])) } else { None };
     fill_rows(&mut fill, &cells, 0, None, world, around, scenery, preferences, kinds, trees, &mut loose);
-    for (owner, pair) in fill.sea_meshes() {
+    if let Some((owner, pair)) = view_sea(world, around, scenery, preferences) {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
     if let Some(mesh) = fill.face_mesh() {
@@ -3017,6 +3017,43 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
     }
+}
+/// one-sea (BUG-18d92d0a): the one sheet of sea of a view and its bed (`one_sea`), with the map whose made water it wears: over the sea cells of the maps of
+/// `around` and past their sea borders, in the view's frame. A sea cell is FireRed's water at the sea's level: a pond, and water above it, is inland and
+/// is left as it is. None where no map of the view has a sea level.
+fn view_sea(world: &firered_native_prototype::World, around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences) -> Option<(String, (Mesh, Mesh))> {
+    let on = preferences.letsgo_scenery;
+    let level = around.iter().find_map(|(id, _)| scenery.sea_level(on, id))?;
+    let wet: Vec<Box<dyn Fn(i32, i32) -> bool + '_>> = around
+        .iter()
+        .map(|(id, _)| {
+            let m = world.map(id);
+            let heights = scenery.heights.get(id);
+            let base = scenery.scene_level(id);
+            Box::new(move |x: i32, z: i32| {
+                m.tiles[z as usize].as_bytes()[x as usize] == b'W'
+                    && !heights.is_some_and(|h| h.ponds.iter().any(|(_, cells)| cells.contains(&(x, z))))
+                    && heights.and_then(|h| h.water_top.get(&(x, z))).is_none_or(|top| (top + base - level).abs() < 0.05)
+            }) as Box<dyn Fn(i32, i32) -> bool + '_>
+        })
+        .collect();
+    let maps: Vec<one_sea::SeaMap> = around
+        .iter()
+        .zip(&wet)
+        .map(|((id, o), wet)| {
+            let m = world.map(id);
+            let open = super::world_fill::border_is_water(world, m) || scenery.sea_edges.get(id).is_some_and(|e| !e.is_empty());
+            one_sea::SeaMap { at: (o.x.round() as i32, o.z.round() as i32), w: m.width() as i32, h: m.height() as i32, open, wet: wet.as_ref() }
+        })
+        .collect();
+    let (pos, idx) = one_sea::one_sea(&maps, SEA_OUTER_TO as i32, level);
+    if idx.is_empty() {
+        return None;
+    }
+    // the picture's coordinates are the world's place in the view's frame: it runs on across every map border
+    let local: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
+    let donor = maps.iter().zip(around).find(|(m, _)| m.open).map_or(around[0].0.as_str(), |(_, (id, _))| id.as_str());
+    Some((pond_water_donor(donor).to_string(), made_water_meshes(pos, &local, idx)))
 }
 /// The cells of the border fill around `maps` (in view, with the ring `around`), in their frame (`world_fill::border_cells`).
 fn fill_cells(world: &firered_native_prototype::World, maps: &[(String, Vec3)], around: &[(String, Vec3)], scenery: &models::Scenery, preferences: &Preferences, more_kinds: usize) -> Vec<super::world_fill::FillCell> {
@@ -3036,12 +3073,6 @@ struct FillMesh {
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
-    /// BUG-5d7e1a40: the cells of the fill that are sea (FireRed's border block is water), quads at the map's sea level.
-    sea_pos: Vec<[f32; 3]>,
-    sea_idx: Vec<u32>,
-    /// FILL-SEA-LOOK-1221: each sea vertex in its owner map's own frame (the made sheet's picture coordinates), and the owner of each sea quad.
-    sea_local: Vec<[f32; 2]>,
-    sea_owner: Vec<String>,
     /// far-land-cut: the four corner heights of every cell the fill draws, grass or sea, in the order the quad's corners are pushed ((-,-), (-,+), (+,+), (+,-) in x, z),
     /// by the cell's place. `mesh` closes the drop between two neighbours' edges with a bank (`fill_banks`).
     corners: std::collections::HashMap<(i32, i32), [f32; 4]>,
@@ -3131,32 +3162,7 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
         _ => FillKind::Grass,
     }
 }
-/// sea-edge-overlap: a sea cell of the fill that lies under the owner's own sea sheet (`Scenery::sea_covers`) is left to the sheet: a second sheet over it at the same level
-/// made layers with straight seams. A grass cell, or a sea cell the sheet does not reach, is drawn as before.
-fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
-    covered && matches!(kind, FillKind::Sea(_))
-}
 impl FillMesh {
-    /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
-    fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
-        let (pos, local, idx, owners) = (std::mem::take(&mut self.sea_pos), std::mem::take(&mut self.sea_local), std::mem::take(&mut self.sea_idx), std::mem::take(&mut self.sea_owner));
-        let mut made: Vec<(String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>)> = Vec::new();
-        for (q, owner) in owners.iter().enumerate() {
-            let at = match made.iter().position(|m| &m.0 == owner) {
-                Some(i) => i,
-                None => {
-                    made.push((owner.clone(), Vec::new(), Vec::new(), Vec::new()));
-                    made.len() - 1
-                }
-            };
-            let first = made[at].1.len() as u32;
-            made[at].1.extend_from_slice(&pos[q * 4..q * 4 + 4]);
-            made[at].2.extend_from_slice(&local[q * 4..q * 4 + 4]);
-            made[at].3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-        }
-        debug_assert_eq!(idx.len(), owners.len() * 6);
-        made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
-    }
     /// The banks and skirts of the fill: those that drop at least LIP_MIN_DROP (`tall`), else the low ones.
     fn drops(&self, tall: bool) -> impl Iterator<Item = [[f32; 3]; 4]> {
         fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)).filter(move |f| ((f[0][1] - f[3][1]).max(f[1][1] - f[2][1]) >= LIP_MIN_DROP) == tall)
@@ -3245,17 +3251,9 @@ fn fill_rows(
         let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
         match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
             FillKind::Skip => continue,      // V-1: the sea lies past this edge
-            kind if left_to_the_owners_sheet(kind, scenery.sea_covers(id, (lx, lz), (w, h))) => continue,      // sea-edge-overlap: the owner's own sheet is drawn here, a second one over it made layers with straight seams
             FillKind::Sea(at) => {
-                // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
-                let first = fill.sea_pos.len() as u32;
-                for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                    fill.sea_pos.push([x as f32 + cx, at, z as f32 + cz]);
-                    fill.sea_local.push([lx as f32 + cx, lz as f32 + cz]);
-                }
-                fill.sea_owner.push(id.to_string());
+                // FireRed's border here is the sea: no grass; the view's one sheet (`view_sea`) lies over the cell.
                 fill.corners.insert((x, z), [at; 4]);
-                fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
                 continue;
             }
             FillKind::Grass => {}
@@ -3384,10 +3382,10 @@ pub(super) fn build_ahead_border(
         if j.done {
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
-            let sea = fill.sea_meshes();
+            let sea = view_sea(world, &j.around, &scenery, &preferences);
             let faces = fill.face_mesh();
             let grass = fill.mesh();
-            j.ground = if grass.is_none() && sea.is_empty() {
+            j.ground = if grass.is_none() && sea.is_none() {
                 None
             } else {
                 // One entity holds the view's fill (it is shown or let go as one): the grass is its own mesh, the sea (BUG-5d7e1a40) a child in the water material.
@@ -3399,7 +3397,7 @@ pub(super) fn build_ahead_border(
                 if let Some(mesh) = faces {
                     c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
                 }
-                for (owner, pair) in sea {
+                if let Some((owner, pair)) = sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
                 }
                 Some(parent)
@@ -7031,7 +7029,6 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
     maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 #[path = "one_sea.rs"]
 mod one_sea;
 
@@ -7064,30 +7061,6 @@ mod fill_sea_look_tests {
         assert!(bed.attribute(Mesh::ATTRIBUTE_COLOR).is_none());
     }
 
-    /// The border fill's sea is one sheet and bed per owner map, each picture laid in its owner's frame (the cell's local place), not the world's.
-    #[test]
-    fn the_fill_sea_is_one_sheet_per_owner_in_its_owners_frame() {
-        let mut fill = FillMesh::default();
-        for (owner, wx, lx) in [("route12", 100., -1.), ("route13", 200., -2.), ("route12", 101., -2.)] {
-            let first = fill.sea_pos.len() as u32;
-            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)] {
-                fill.sea_pos.push([wx + cx, -0.5, 7. + cz]);
-                fill.sea_local.push([lx + cx, 3. + cz]);
-            }
-            fill.sea_idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
-            fill.sea_owner.push(owner.to_string());
-        }
-        let made = fill.sea_meshes();
-        assert_eq!(made.iter().map(|(o, _)| o.as_str()).collect::<Vec<_>>(), ["route12", "route13"]);
-        let uv = |m: &Mesh| match m.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() {
-            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.clone(),
-            _ => unreachable!(),
-        };
-        assert_eq!(uv(&made[0].1 .0).len(), 8, "both route12 quads in one sheet");
-        assert_eq!(uv(&made[0].1 .0)[0], sea_uv(-1.5, 2.5), "its picture runs from its own map's place, not the world's");
-        assert_eq!(uv(&made[1].1 .0)[0], sea_uv(-2.5, 2.5));
-        assert!(fill.sea_pos.is_empty() && fill.sea_owner.is_empty(), "emptied");
-    }
 
     /// The join: the border fill's tiles end where the outer sea begins, and both are at the map's sea level.
     #[test]
@@ -7152,13 +7125,6 @@ mod fill_sea_look_tests {
         assert!(wet_maps > 6, "{wet_maps}");
     }
 
-    #[test]
-    fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
-        assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
-        assert!(!left_to_the_owners_sheet(FillKind::Sea(-0.5), false), "a sea cell the sheet does not reach is drawn");
-        assert!(!left_to_the_owners_sheet(FillKind::Grass, true), "grass is never left out for the sheet");
-        assert!(!left_to_the_owners_sheet(FillKind::Skip, true));
-    }
     #[test]
     fn the_corner_fields_between_two_sea_edges_are_sea_too() {
         let world = world();
