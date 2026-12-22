@@ -13,6 +13,7 @@ import os
 import area_rules
 import harbour_rules
 import scenery_kinds
+import terrain
 
 
 DECK_SHARE = 1     # a walked cell is a deck cell when a deck piece covers at least this many of its samples in one row (a quarter of the cell at res 4): Route 12's pier
@@ -33,7 +34,7 @@ def is_ground(cls, name, cave=False):
     return cls == 'land' or any(scenery_kinds.kind(part, cave) in GROUND_KINDS for part in name.split('|'))
 
 
-def plan(files, fm, holes, res):
+def plan(files, fm, holes, res, grid=None):
     """([(j, i)] to mark, [(j, i)] to unmark): 12-21. A DECK CELL (a walked cell a deck piece (a pier's, a bridge's) covers, `DECK_SHARE`, with FireRed water on a side of it)
     gets no ground of ours at all: its old marks go, and nothing is marked on it, its samples beside the deck show the water under them. Any other walked sample with
     neither ground ('land' layer) nor a mark is marked. A cave is no longer left out (cave-late-bare): its floor is read by the cave rule (`is_ground`, harbour_rules.classes `cave`)."""
@@ -52,13 +53,18 @@ def plan(files, fm, holes, res):
             if not area_rules.walkable(fm, x, z):
                 continue
             deck = deck_cell(x, z)
+            # walked-sheet (1.3.3): a walked cell whose ground lies only a step or more under its walking height, at every sample, is bare as one with none:
+            # RED walks on the grid's height, over a pit (Route 7's four cells: a lawn 0.3 under, and no hole for the game to draw)
+            pit = bool(grid) and not cave and not deck and not any(y >= grid[j][i] - terrain.SUNKEN
+                                                                   for j in range(z * res, z * res + res) for i in range(x * res, x * res + res)
+                                                                   for y, cls, n in layers.get((j, i), ()) if is_ground(cls, n, cave))
             for j in range(z * res, z * res + res):
                 for i in range(x * res, x * res + res):
                     marked = holes[j][i] in ('1', 1, True)
                     if deck:
                         if marked:
                             remove.append((j, i))
-                    elif not marked and not any(is_ground(cls, n, cave) for _, cls, n in layers.get((j, i), ())):
+                    elif not marked and (pit or not any(is_ground(cls, n, cave) for _, cls, n in layers.get((j, i), ()))):
                         add.append((j, i))
     return add, remove
 
@@ -79,7 +85,7 @@ def apply(out, mid, fm, log=print, write=True):
     if not holes:
         return []
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', [])]
-    got, gone = plan(files, fm, holes, heights['res'])
+    got, gone = plan(files, fm, holes, heights['res'], heights.get('grid'))
     if (got or gone) and write:
         rows = [list(r) for r in holes]
         for j, i in got:
@@ -109,7 +115,7 @@ def unmarked(out, mid, fm):
     if not heights.get('holes'):
         return []
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', [])]
-    return plan(files, fm, heights['holes'], heights['res'])[1]
+    return plan(files, fm, heights['holes'], heights['res'], heights.get('grid'))[1]
 
 
 def unit(args):
