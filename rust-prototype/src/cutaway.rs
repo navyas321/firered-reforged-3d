@@ -55,10 +55,24 @@ pub fn house_strip(building: bool, scenery_most: f32) -> bool {
     building && scenery_most < 1.
 }
 
-/// Stub: see the next commit.
+/// Made rock (the caves' and islands' walls) gives way only where it stands in front of RED as the camera sees him: a cone from the eye
+/// ROCK_HALF wide either side at him, from ROCK_ABOVE over the line to his head to ROCK_BODY under it. Not by the round FADE_RADIUS:
+/// the walls of the blocks beside him thinned to dithered slabs with nothing to hide (Altering Cave).
 pub const ROCK_HALF: f32 = 0.5;
+pub const ROCK_ABOVE: f32 = 0.15;
+pub const ROCK_BODY: f32 = 0.9;
 pub fn rock_amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, most: f32) -> f32 {
-    amount(eye, head, p, strength, false, false).min(most)
+    let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
+    let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    let t = (rel[0] * line[0] + rel[1] * line[1] + rel[2] * line[2]) / (line[0] * line[0] + line[1] * line[1] + line[2] * line[2]).max(1e-4);
+    let c = t.clamp(0., 1.);
+    let aside = (rel[0] * line[2] - rel[2] * line[0]).abs() / (line[0] * line[0] + line[2] * line[2]).max(1e-4).sqrt();
+    let y = eye[1] + line[1] * c;
+    let gap = (p[1] - (y + ROCK_ABOVE * c)).max((y - ROCK_BODY * c) - p[1]).max(0.);
+    let r = (ROCK_HALF * c).max(0.01);
+    let above = smoothstep(head[1] - 1.2, head[1] - 0.6, p[1]);
+    let between = smoothstep(0.02, 0.1, t) * (1. - smoothstep(0.85, 0.95, t));
+    strength * above * (1. - smoothstep(0.8 * r, r, aside.hypot(gap))) * between * most
 }
 
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
