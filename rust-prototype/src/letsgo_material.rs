@@ -1761,7 +1761,7 @@ pub(super) fn fade(
     for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
         *slot = Vec3::from_array(head_).extend(1.);
     }
-    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }

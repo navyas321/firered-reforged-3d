@@ -79,6 +79,14 @@ pub fn amount_all(eye: [f32; 3], head: [f32; 3], others: &[[f32; 3]], p: [f32; 3
     others.iter().fold(amount(eye, head, p, strength, building, leaves), |most, o| most.max(amount(eye, *o, p, strength, building, false)))
 }
 
+/// lost-cave-ladder (BUG-77727ac2): while RED stands on a ladder's cell, the part of the cell between him and the camera, above the floor,
+/// gives way: seen from the side the ladder stands on, its rails were drawn over his legs (FireRed draws him over the ladder). Asked by the
+/// shader only on such a cell (`FadeParams::f.z`), never of flat ground.
+pub fn ladder_in_the_way(eye: [f32; 3], head: [f32; 3], p: [f32; 3]) -> bool {
+    let (dx, dz) = (p[0] - head[0], p[2] - head[2]);
+    dx.abs() < 0.6 && dz.abs() < 0.6 && p[1] > head[1] - 1.1 && dx * (eye[0] - head[0]) + dz * (eye[2] - head[2]) > 0.
+}
+
 /// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
 /// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building; `leaves`: it is a tree, hedge or plant (the importer's `foliage` mark, D-862).
 pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
@@ -120,6 +128,21 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn on_a_ladders_cell_what_stands_between_him_and_the_camera_gives_way() {
+        // RED on (5, 5), head 1.15 over the floor; the camera north of him looking south; the ladder's rails on the north half of his cell.
+        let (eye, head) = ([5., 3.0, 0.8], [5., 1.15, 5.]);
+        for rail in [[4.6, 0.2, 4.75], [5.4, 1.0, 4.5], [5., 0.6, 4.95]] {
+            assert!(super::ladder_in_the_way(eye, head, rail), "{rail:?}");
+        }
+        // Behind him, in the shaft under the floor, and on the next cell: untouched.
+        for other in [[5., 0.6, 5.3], [5., -0.3, 4.75], [6., 0.6, 4.75], [5., 0.6, 4.2]] {
+            assert!(!super::ladder_in_the_way(eye, head, other), "{other:?}");
+        }
+        // The camera south of him: the same rails stand behind him.
+        assert!(!super::ladder_in_the_way([5., 3.0, 9.2], head, [5., 0.6, 4.75]));
+    }
+
     use super::*;
 
     // RED's head at the origin of the street, the camera behind and above him (south, looking north).
