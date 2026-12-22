@@ -1,4 +1,5 @@
 """Rule D, one plan per deck over water (piers, quays, jetties, plank bridges). Step D1: which cells are deck, and each deck as one run."""
+import os
 import math
 
 import tile_clip
@@ -131,12 +132,13 @@ def made(run, height, wet, bottom):
     top, side, kerb, edges = [], [], [], []
     for x, z in sorted(run):
         x0, x1, z0, z1 = x - 0.5, x + 0.5, z - 0.5, z + 0.5
-        at = lambda px, pz: (px, height(px, pz), pz)
+        own = lambda px, pz: height(min(max(px, x - 0.49), x + 0.49), min(max(pz, z - 0.49), z + 0.49))      # a corner reads its own cell, not the water beyond
+        at = lambda px, pz: (px, own(px, pz), pz)
         top.append([at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)])
         for dx, dz, a, b in ((0, -1, (x0, z0), (x1, z0)), (1, 0, (x1, z0), (x1, z1)), (0, 1, (x1, z1), (x0, z1)), (-1, 0, (x0, z1), (x0, z0))):
             if (x + dx, z + dz) in run or not wet(x + dx, z + dz):
                 continue
-            ya, yb = height(*a), height(*b)
+            ya, yb = own(*a), own(*b)
             edges.append(((x, z), (dx, dz)))
             side.append([(a[0], bottom, a[1]), (b[0], bottom, b[1]), (b[0], yb, b[1]), (a[0], ya, a[1])])
             ia, ib = (a[0] - dx * KERB_WIDE, a[1] - dz * KERB_WIDE), (b[0] - dx * KERB_WIDE, b[1] - dz * KERB_WIDE)
@@ -181,3 +183,51 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print):
         stand_in.write_faces(dst, faces, pictures, rates)
         log('%s: decks: %d made, %d as Let\'s Go has them' % (fm.get('id'), len(made_runs), len(fits)))
     return dict(made=len(made_runs), model=len(fits))
+
+
+DECK_FILE = '%s_deck.glb'
+STONE_WORDS = ('asphalt',)
+TRIMS = ('tile03_01_area09', 'block01_area09')
+
+
+def pictures(files, work):
+    """({kind: png}, {kind: picture units a tile}) of a made deck, from the materials the map's own models wear: the top in the deck's floor picture (planks,
+    else the pier's stone), the kerb and the side in the block's trim where the models have it, else in the floor's. None where the models wear no deck picture."""
+    import stand_in
+    import world_fit
+    found = {}
+    for f in files:
+        for mat in {m.split('|')[0] for _, m, _ in world_fit.glb_triangles(f, materials=True) if m and deck_piece(m)}:
+            found.setdefault(mat, f)
+    order = sorted(found, key=lambda m: (any(t in m for t in TRIMS), any(s in m for s in STONE_WORDS), m))
+    if not order:
+        return None, None
+
+    def take(mat, kind):
+        return stand_in.material_picture(found[mat], mat, os.path.join(work, '%s.%s.png' % (kind, os.path.basename(found[mat]))))
+    floor = next((m for m in order if take(m, 'floor')), None)
+    if floor is None:
+        return None, None
+    edge = next((m for m in order if any(t in m for t in TRIMS) and take(m, 'edge')), floor)
+    png = dict(floor_deck=take(floor, 'floor'), deck_side=take(edge, 'edge'), deck_kerb=take(edge, 'edge'))
+    return png, {k: 0.25 for k in png}
+
+
+def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
+    """Rules c and d on one map's written files: the scene entry of its deck file, or None when the map has no deck to make. `files` are cut in place."""
+    import hashlib
+    import tempfile
+    if not cells(fm):
+        return None
+    with tempfile.TemporaryDirectory() as work:
+        png, rates = pictures(files, work)
+        if png is None:
+            log('%s: decks: the map\'s models wear no deck picture: none made' % mid)
+            return None
+        at = lambda x, z: grid[min(max(int((z + 0.5) * res), 0), len(grid) - 1)][min(max(int((x + 0.5) * res), 0), len(grid[0]) - 1)]
+        dst = os.path.join(out, DECK_FILE % mid)
+        got = lay(files, dict(fm, id=mid), at, sea_y, png, rates, dst, log=log)
+    if not got['made']:
+        return None
+    return dict(path='letsgo/%s' % (DECK_FILE % mid), source="the decks FireRed has where Let's Go's own pieces do not fit them: top, kerbs and sides in the pier's own pictures",
+                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())

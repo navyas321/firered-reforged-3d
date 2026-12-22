@@ -3165,7 +3165,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
-    if any(os.path.basename(e['path']) in names + (FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
+    if any(os.path.basename(e['path']) in names + ('%s_deck.glb' % mid, FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
         return False
     hpath = os.path.join(out, mid + '_height.json')
     heights = json.load(open(hpath, encoding='utf-8'))
@@ -3178,6 +3178,18 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     for e, f in zip(entry['scenes'], files):
         if f in sunk_sheets:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    import deck      # rules c and d of the decks: one source a deck, before the water rules read the files
+    sea_y = next((heights[k] for k in ('water', 'sea_level') if heights.get(k) is not None), -0.5)
+    was = [hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in files]
+    laid = deck.map_step(out, mid, fm, files, heights['grid'], res, sea_y, log=log)
+    if laid:
+        for e, f, h in zip(entry['scenes'], files, was):
+            if hashlib.sha256(open(f, 'rb').read()).hexdigest() != h:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        entry['scenes'].append(laid)
+        with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(mpath + '.part', mpath)
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
     unsaved = []
@@ -3236,7 +3248,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        return any(foam) or any(sliv) or bool(strips) or changed_tail
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -3366,7 +3378,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        return any(foam) or any(sliv) or bool(strips) or changed_tail
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
