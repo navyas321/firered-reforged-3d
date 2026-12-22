@@ -340,5 +340,56 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         self.assertEqual(entry["scene"]["without_ground"], 0, "read back from the written file: every walkable cell has ground")
 
 
+
+def scene_with_group(name, boxes):
+    """A made scene shaped like the deck's: a NAMED group node holding one unnamed child that draws one mesh of several separate boxes
+    (`boxes`: [(centre, (width, depth), y0, y1)] in cells)."""
+    g = gf2glb.GLB()
+    g.j["materials"].append(dict(name="m"))
+    pos, idx = [], []
+    for (cx, cz), (w, d), y0, y1 in boxes:
+        n = len(pos)
+        pos += [((cx - w / 2) * 100.0, y0 * 100.0, (cz - d / 2) * 100.0), ((cx - w / 2) * 100.0, y1 * 100.0, (cz + d / 2) * 100.0),
+                ((cx + w / 2) * 100.0, y1 * 100.0, (cz + d / 2) * 100.0), ((cx + w / 2) * 100.0, y0 * 100.0, (cz - d / 2) * 100.0)]
+        idx += [n, n + 1, n + 2, n, n + 2, n + 3]
+    g.j["meshes"].append(dict(name="x", primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)),
+                                                       indices=g.acc(idx, "SCALAR", 5125, 34963), material=0)]))
+    g.j["nodes"] += [dict(name="letsgo_root", children=[1]), dict(name=name, children=[2]), dict(mesh=0)]
+    g.j["scenes"][0]["nodes"] = [0]
+    for k in ("textures", "images"):
+        if not g.j[k]:
+            del g.j[k]
+    path = os.path.join(tempfile.mkdtemp(), "s.glb")
+    g.save(path)
+    return path
+
+
+class OneThingOfAGroup(unittest.TestCase):
+    def test_the_decks_tables_are_one_table_each_not_the_whole_group_crushed_into_a_cell(self):
+        """BUG-4c6bdbff: `t006r0301_00_ship_table_group` draws four tables, each 1.24 cells, in ONE mesh over 7.5 x 11.8 cells. Each of FireRed's
+        table cells on SSAnne_Deck got the whole group at scale 0.0778: eight white feet on the floor."""
+        import import_letsgo_rooms as R
+        tables = [(9.5, 8.35), (14.2, -0.55), (15.8, 10.0), (10.8, 1.0)]
+        boxes = []
+        for x, z in tables:
+            boxes += [((x, z), (1.24, 1.23), 0.61, 0.68), ((x, z), (0.81, 0.81), 0.02, 0.07), ((x, z), (0.13, 0.14), 0.06, 0.68)]
+        path = scene_with_group("t006r0301_00_ship_table_group", boxes)
+        dest = tempfile.mkdtemp()
+        plan = [{"kind": "table", "cells": [c], "size": [0.92, 0.92]} for c in ([8, 7], [12, 7], [10, 12])]
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lambda m: None)
+        self.assertEqual(len(out), 3)
+        for e in out:
+            self.assertGreaterEqual(e["scale"], P.FILL_BOUND[0], "a table is laid at a table's size, never crushed")
+            j, _ = P._read_glb(os.path.join(dest, os.path.basename(e["path"])))
+            a = j["accessors"][j["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+            self.assertAlmostEqual((a["max"][0] - a["min"][0]) / 100, 1.24, places=2)
+            self.assertAlmostEqual((a["max"][2] - a["min"][2]) / 100, 1.23, places=2)
+            self.assertEqual(a["count"], 12, "one table: its top, its foot and its leg")
+            self.assertEqual(j["accessors"][j["meshes"][0]["primitives"][0]["indices"]]["count"], 18)
+
+    def test_a_part_of_one_thing_keeps_its_name(self):
+        path = scene_with_group("table02", [((3, 4), (1.0, 1.0), 0.6, 0.7), ((3, 4), (0.2, 0.2), 0.0, 0.7)])
+        self.assertEqual(sorted(n for n in P.node_boxes(path) if n != "letsgo_root"), ["table02"])
+
 if __name__ == "__main__":
     unittest.main()
