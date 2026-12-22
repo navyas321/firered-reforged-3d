@@ -1168,3 +1168,11 @@ def step_faces(fm, ground, rock, rate, work):
             Image.new('RGB', (16, 16), rgb).save(png)
             pictures[kind], rates[kind] = png, 1.0
     return faces, pictures, rates
+
+
+def bare_rock_tops(fm):
+    return False
+
+
+def rock_tops(fm, faces, pictures, rates):
+    return None
