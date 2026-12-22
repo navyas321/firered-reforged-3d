@@ -343,6 +343,35 @@ def things_apart(lumps, unit):
     return got
 
 
+def hanging_together(lumps, unit, pad=3.0):
+    """One part's lumps `lumps` [((x0, x1, z0, z1), (low, high), triangles)]: a flat one that touches a standing one (in all three directions, within
+    `pad` model units) and lies within its outline is put with it: a lamp's caps are of its posts. Everything else stays as it was (tins, stools)."""
+    thin = lambda l: l[1][1] - l[1][0] <= FLAT_HIGH * unit
+    up = list(range(len(lumps)))
+
+    def find(i):
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    order = sorted(range(len(lumps)), key=lambda i: lumps[i][0][0])
+    for n, i in enumerate(order):
+        a, ya = lumps[i][0], lumps[i][1]
+        for j in order[n + 1:]:
+            b, yb = lumps[j][0], lumps[j][1]
+            if b[0] > a[1] + pad:
+                break
+            if a[2] <= b[3] + pad and b[2] <= a[3] + pad and ya[0] <= yb[1] + pad and yb[0] <= ya[1] + pad and thin(lumps[i]) != thin(lumps[j]):
+                f, o = (a, b) if thin(lumps[i]) else (b, a)
+                if f[0] >= o[0] - pad and f[1] <= o[1] + pad and f[2] >= o[2] - pad and f[3] <= o[3] + pad:
+                    up[find(i)] = find(j)
+    groups = {}
+    for i in range(len(lumps)):
+        groups.setdefault(find(i), []).append(lumps[i])
+    return [((min(l[0][0] for l in g), max(l[0][1] for l in g), min(l[0][2] for l in g), max(l[0][3] for l in g)),
+             (min(l[1][0] for l in g), max(l[1][1] for l in g)), [t for l in g for t in l[2]]) for g in groups.values()]
+
+
 def slide_to_blocked(box, blocked, held):
     """(b): the least shift (dx, dz), at most a cell each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
     blocked and hold nothing; None where there is none. (0, 0) where it stands so already."""

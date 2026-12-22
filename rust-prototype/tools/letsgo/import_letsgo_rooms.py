@@ -6309,11 +6309,13 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
     lumps = []
     for i, side in loose:
         parts = mdl.lumps(i) if hasattr(mdl, "lumps") else [(None, mdl.triangles([i]))]
+        mine = []
         for _, tris in parts:
             pts = [t[2][0][v] for t in tris for v in t[1]]
             if pts:
                 box = (min(q[0] for q in pts), max(q[0] for q in pts), min(q[2] for q in pts), max(q[2] for q in pts))
-                lumps.append((box, (min(q[1] for q in pts), max(q[1] for q in pts)), [(i, side, t) for t in tris]))
+                mine.append((box, (min(q[1] for q in pts), max(q[1] for q in pts)), [(i, side, t) for t in tris]))
+        lumps += own_room.hanging_together(mine, UNIT)
     things = []
     for t in own_room.things_apart(lumps, UNIT):
         x0, x1, z0, z1 = t["box"]

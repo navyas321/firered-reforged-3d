@@ -464,6 +464,15 @@ def test_a_part_holding_things_apart_is_several_things_and_what_lies_on_one_is_o
     assert sorted(sorted(t["tris"]) for t in got) == [["a", "flower"], ["b"], ["rug"]]
 
 
+def test_one_parts_lumps_that_touch_are_one_thing_a_lamp_and_not_tins_or_stools():
+    lamp = [((0, 20, 0, 20), (68.0, 110.0), ["post"]), ((2, 18, 2, 18), (110.0, 112.0), ["cap"]), ((5, 15, 5, 15), (112.0, 114.0), ["knob"])]
+    tins = [((100 + 12 * n, 108 + 12 * n, 0, 8), (60.0, 70.0), [f"tin {n}"]) for n in range(3)]
+    stools = [((300, 340, 0, 40), (0.0, 40.0), ["stool a"]), ((348, 388, 0, 40), (0.0, 40.0), ["stool b"])]
+    got = R.own_room.hanging_together(lamp + tins + stools, 100.0)
+    assert sorted(sorted(g[2]) for g in got) == [["cap", "knob", "post"], ["stool a"], ["stool b"], ["tin 0"], ["tin 1"], ["tin 2"]]
+    assert R.own_room.hanging_together([((0, 10, 0, 10), (0.0, 30.0), ["a"]), ((0, 10, 0, 10), (40.0, 41.0), ["b"])], 100.0)[0][2] == ["a"], "one above another, not touching"
+
+
 def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
     blocked = lambda x, z: x <= 0
     assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)
