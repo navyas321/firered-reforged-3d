@@ -60,6 +60,21 @@ def test_every_map_gets_its_own_result_in_the_one_manifest(folder):
     assert wet_rules.MANIFEST == 'scenery.json'
 
 
+def test_the_islands_foam_is_frozen_only_in_a_run_that_makes_an_island_or_pallet(folder, monkeypatch):
+    out, _, _, _ = folder
+    frozen = []
+    monkeypatch.setattr(wet_rules, 'freeze_sevii_donor', lambda out_, log=print: frozen.append(out_))
+    imp.water_pass(out, log=lambda s: None)
+    assert not frozen, 'no island and no Pallet: nothing is frozen and nothing is said'
+    m = manifest(out)
+    m['b']['sevii'] = dict(donor='x/y')
+    json.dump(m, open(os.path.join(out, 'scenery.json'), 'w'))
+    imp.water_pass(out, log=lambda s: None, mids=['a'])
+    assert not frozen, 'the island is not in this run'
+    imp.water_pass(out, log=lambda s: None)
+    assert frozen == [out]
+
+
 def test_two_maps_never_write_one_file(folder):
     out, touched, seen, _ = folder
     imp.water_pass(out, log=lambda s: None)
