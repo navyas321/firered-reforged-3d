@@ -5948,6 +5948,21 @@ def shipped_with(pin, kind):
     return kind in pin.get("pieces", {}) or any(p["kind"] == kind for p in pin.get("plan", []))
 
 
+def pinned_bases(pin, kind):
+    """RC-13a: {(model, part)} the pinned pieces of a released room's OTHER kinds stand on."""
+    out = set()
+    for other, piece in pin.get("pieces", {}).items():
+        key, _, names = piece["source"].partition(":")
+        if other != kind and "+" in names:
+            out.add((key, names.split("+")[1]))
+    return frozenset(out)
+
+
+def off_the_bases(picks, taken):
+    """RC-13a: the own-room picks ({run: pick}) that are no part another piece already stands on (the Pewter Museum's desk under its computer)."""
+    return {run: p for run, p in picks.items() if (p["item"][1].key, p["item"][1].name(p["item"][2])) not in taken}
+
+
 def unaccounted(plan, entry):
     """walkable-furniture: the account of a room's furniture: every piece FireRed's plan lays, walked or blocked, that the room's entry has no art for: [(kind, cells)]."""
     return [(p["kind"], p["cells"]) for p in plan if p["kind"] not in entry.get("pieces", {})]
@@ -6606,6 +6621,8 @@ def pin_yields(source, room_model, kind, own_has, hand):
         return None
     if kind.startswith("escalator") and part.startswith("stairs"):
         return "a staircase is no escalator"
+    if kind == "town map" and "map" not in tokens(part.split("#")[0]):
+        return "a picture is no town map (D-1411)"
     if own_has and key != room_model:
         return "the room has its own, and the pin is another building's"
     return None
@@ -7036,6 +7053,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 continue
             if frozen(name) and not shipped_with(pinned.get(name, {}), kind):
                 thawed.add((name, kind))      # walkable-furniture: a kind the released room did not have when it shipped is chosen by the rules; what it shipped with stays pinned
+            if twins_of.get(kind) and frozen(name):
+                twins_of[kind] = off_the_bases(twins_of[kind], pinned_bases(pinned[name], kind) | taken_bases(chosen))
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
@@ -7071,6 +7090,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                     whole[(name, kind)] = tuple(pin["whole"])
                 pin = None
                 thawed.add((name, kind))
+            if frozen(name) and not pin:
+                TAKEN_BASES[0] = pinned_bases(pinned.get(name, {}), kind) | taken_bases(chosen)      # chosen again: no part another piece stands on
             if frozen(name) and not pin and (name, kind) not in thawed:
                 raise SystemExit(f"rooms: {name} is a released room and the pinned file has no piece for its kind {kind}")
             if pin:
