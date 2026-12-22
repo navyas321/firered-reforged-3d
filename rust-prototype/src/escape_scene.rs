@@ -224,6 +224,7 @@ pub(super) fn drive(
                     firered_native_prototype::escape::reset_avatar(&mut s.game);
                     // Overworld_ResetStateAfterDigEscRope also puts out FLASH's light.
                     firered_native_prototype::flash::reset(&mut session.state);
+                    session.state.quest_warped = true;
                     firered_native_prototype::escape::leave_the_road(&mut session.state);
                     let dest = a.dest.clone();
                     if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
@@ -253,6 +254,7 @@ pub(super) fn drive(
                 a.lift_px += 2. + 0.2 * a.frames as f32;
                 if a.lift_px >= FLY_TOP_PX {
                     firered_native_prototype::escape::reset_avatar(&mut s.game);
+                    session.state.quest_warped = true;
                     let dest = a.dest.clone();
                     if let Err(e) = field_screen::warp_to(&mut field, &mut session, &mut s, &dest.map, dest.cell) {
                         session.error = format!("The FLY warp failed: {e}");

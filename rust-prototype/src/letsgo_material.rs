@@ -179,6 +179,23 @@ fn casts_no_shadow(flags: u32) -> bool {
     flags & F_CARD != 0
 }
 
+/// Light laid on a floor (Cerulean Cave's pools of crystal light, extras.lg.blend "add", BUG-2ade1ce1) casts no shadow.
+fn lights_only(mode: AlphaMode) -> bool {
+    matches!(mode, AlphaMode::Add)
+}
+
+#[cfg(test)]
+mod light_pool_tests {
+    use super::*;
+
+    #[test]
+    fn a_pool_of_light_is_added_and_casts_no_shadow() {
+        let (mode, whole) = lg_blend(&serde_json::json!({"shader": "FieldObjectShader_Emission", "blend": "add"})).unwrap().unwrap();
+        assert!(lights_only(mode) && !whole, "added with its alpha, on top of the floor");
+        assert!(!lights_only(AlphaMode::Mask(0.5)) && !lights_only(AlphaMode::Blend));
+    }
+}
+
 /// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
 fn card_shadow(c: &mut Commands, entity: Entity, flags: u32) {
     if casts_no_shadow(flags) {
@@ -1023,6 +1040,9 @@ pub(super) fn swap(
         if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
             put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
+            if field.get(handle).is_some_and(|m| lights_only(m.base.alpha_mode)) {
+                c.entity(entity).try_insert(bevy::light::NotShadowCaster);
+            }
             if *kind == KIND_SKY {
                 c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
@@ -1151,6 +1171,7 @@ pub(super) fn swap(
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
             flags |= F_CARD;
         }
+        let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -1189,6 +1210,9 @@ pub(super) fn swap(
         cache.insert(material.0.id(), (handle.clone(), kind, flags));
         put_field_material(&mut c, entity, handle);
         card_shadow(&mut c, entity, flags);
+        if light {
+            c.entity(entity).try_insert(bevy::light::NotShadowCaster);
+        }
         if kind == KIND_SKY {
             c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
