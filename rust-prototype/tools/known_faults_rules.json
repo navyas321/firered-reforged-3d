@@ -24,6 +24,7 @@
     {"match": "^look\\|vermilion-quay-tile-bars$", "entry": "vermilion-quay-tile-bars"},
     {"match": "^look\\|vermilion-pier-piece-apart$", "entry": "vermilion-pier-piece-apart"},
     {"match": "^look\\|vermilion-far-land-sky-strip$", "entry": "vermilion-far-land-sky-strip"},
+    {"match": "^look\\|ssanne-jetty-torn$", "entry": "ssanne-jetty-torn"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
