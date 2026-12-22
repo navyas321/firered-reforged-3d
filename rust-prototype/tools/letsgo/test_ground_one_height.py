@@ -153,6 +153,23 @@ def seam_to_a_higher_neighbour():
     return run(fm, [flat(-0.5, 5.5, 0.0, 4)], maps={'made_up': fm, 'neighbour': nb}, made=made)
 
 
+def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
+    """G2: a strip of the model's dirt lies under the walk where FireRed paves (Pewter's tongue): it is laid up, no hole, and its cells are named to
+    wear the picture of the paving round them. Where the model has nothing the sample stays the game's."""
+    fm = firered(['......'] * 3)
+    fm['cells'] = [441] * 18
+    m = model([flat(-0.5, 1.5, 0.0, 3, PAVE), flat(1.5, 3.5, -0.37, 3, 'grass_soil01'), flat(3.5, 4.5, 0.0, 3, PAVE)])
+    res = 4
+    grid = [[0.0] * (6 * res) for _ in range(3 * res)]
+    md = dict(rec=dict(m=m), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (6 * res) for _ in range(3 * res)])
+    reshaped = [[True] * (6 * res) for _ in range(3 * res)]
+    ilf.cut_of_model(fm, fm['id'], md, 6, 3, res, grid, 0.0, reshaped, None, set(), False, [], set(), [], lambda line: None)
+    assert md['paved'] == {(x, z) for x in (2, 3) for z in range(3)}
+    assert not any(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res)), 'no hole where the model has ground'
+    assert all(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res, 6 * res)), 'the game draws where the model has none'
+    assert md['lay']['y'](2.5, 1.0) == 0.0
+
+
 def test_a_walked_cell_under_water_is_raised_before_the_cut():
     """G1: a lawn that dips under the model's water where FireRed walks takes its level in the import's chain, not in the water pass after the cut."""
     got = run(firered(['......'] * 3), [flat(-0.5, 1.5, 0.0, 3), flat(1.5, 3.5, -0.2, 3), flat(3.5, 5.5, 0.0, 3), flat(1.5, 3.5, 0.0, 3, WATER)])

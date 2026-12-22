@@ -592,6 +592,44 @@ def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
     return staying, lay
 
 
+def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
+    """G2 (design family G): lay by default. Every marked sample or walk hole with ground of the model's under it is no hole: that ground, its own
+    picture and weights, is laid on the walked height (`md['lay']`). The game's sheet stays where the model has none. A laid sample in a cell FireRed
+    paves whose model ground is no paving is named in `md['paved']`, to wear the paving's picture. Returns the mark less the laid samples."""
+    root, m = md['root'], md['rec']['m']
+    tx, tz, s = root
+    H_, W_ = h * res, w * res
+    mark = [[bool(cut_mark[j][i]) if cut_mark is not None else False for i in range(W_)] for j in range(H_)]
+    for i, j in walk_holes:
+        mark[j][i] = True
+    ground = hole_lay.ModelGround(m, root, res, grid, offset, cave=md['cave'])
+    laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, ()), res)
+    md['lay'] = None
+    n = sum(map(sum, laid))
+    if not n:
+        return cut_mark
+    log(f"{mid}: lay by default: {n} of {sum(map(sum, mark))} marked sample(s) wear the model's own ground on the walked height")
+    paved = hole_lay.paved_cells(fm)
+    md['paved'] = set()
+    for j, row in enumerate(laid):
+        for i, on in enumerate(row):
+            if on and (i // res, j // res) in paved:
+                under = ground.at((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
+                if scenery_kinds.kind(harbour_rules.picture_part(under[1])) != 'paving':
+                    md['paved'].add((i // res, j // res))
+    walk_holes.difference_update({(i, j) for i, j in walk_holes if laid[j][i]})
+    staying = ground_cut.without_freed(mark, laid)
+
+    def layer(x, z, tx=tx, tz=tz, s=s):
+        got = ground.at(x * s + tx, z * s + tz)
+        return None if got is None else (got[0] - offset) / s
+
+    md['lay'] = dict(squares=hole_lay.lay_squares(laid, res, root), ground=ground.wears, up=terrain.STAND_NORMAL, layer=layer, tol=hole_lay.ONE_LAYER / s,
+                     y=lambda x, z: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
+                                     if hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying) else None))
+    return staying
+
+
 def card_hang_test(md, fm, grid, tx, tz):
     """route7-flat-lawn: `hangs(x, y, z)` for gf2glb.hung_cards: whether a vertex (model units, as the scene is written) stands more than gf2glb.CARD_HANG over the walked
     height under it, inside the map."""
@@ -5088,18 +5126,6 @@ def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, 
         # holes-paving: a sample the model's own ground surface (paving, stone steps) already covers at the height the game walks on is no hole: it
         # stays the model's, the game lays no grass and no terrace face over it (Pewter's museum steps). On FireRed's own ground the model's is dropped.
         stood = terrain.stood_on(md['rec']['m'], md['root'], w, h, res, grid, md['offset'] + map_offset, soil=lambda x, z, t=fm['tiles']: ground_pictures.path_weight(t, x, z))      # route4-ground
-        kept_marks = sum(map(sum, cut_mark))
-        cut_mark = ground_cut.keep_covered(cut_mark, stood)
-        if kept_marks != sum(map(sum, cut_mark)):
-            log(f"{mid}: holes-paving: {kept_marks - sum(map(sum, cut_mark))} of {kept_marks} marked sample(s) are no hole: the model's own ground already stands at the walking height there")
-        if walk_holes:
-            # HOLE-STRIP-1221 rule 2 (one drawer a sample): a walk hole the model's own ground already stands on at the walking height is no hole; the
-            # others are cut out of the model's ground along with the mark, so the game is the one drawer there
-            before = len(walk_holes)
-            left, cut_mark = ground_cut.one_drawer(walk_holes, stood, cut_mark)
-            walk_holes.intersection_update(left)
-            if before != len(walk_holes):
-                log(f"{mid}: one drawer a sample: {before - len(walk_holes)} of {before} walk hole(s) are no hole: the model's own ground already stands at the walking height there")
     if not firered:
         # sheets over stairs: where the model draws stairs of its own, no sheet of ours is laid and the model is not cut
         stairs_m = terrain.stair_cells(md['rec']['m'], md['root'], w, h, res)
@@ -5109,18 +5135,8 @@ def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, 
             else:
                 left = ground_cut.leave_cells([], walk_holes, stairs_m, res)[1]
             walk_holes.intersection_update(left)
-    if cut_mark is not None and not firered:
-        # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
-        # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
-        cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
-        still = None if seam_grid is None else [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, seam_grid)]      # the walk without what the seams did to it
-        cut_mark, lay_p = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, still=still)
-        # lawn-holes-laid (the README's Cerulean lawn): the same for a lawn or soil hole, whose model ground each sample has (the game's flat sheet of the hole
-        # wore a stair of one dirt weight a sample): the model's own ground, vertex weights and all, on the walked height
-        cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground', still=still)
-        # BUG-3ef82d8b (Saffron's road): where the walk climbs to a neighbour the street lies far under it, and the hole wore the game's soil: the road is laid up there
-        cut_mark, lay_r = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.road_kind, what='road', still=still, under=hole_lay.ROAD_UNDER)
-        md['lay'] = hole_lay.merge_lays(lay_p, lay_l, lay_r)
+    if not firered and (cut_mark is not None or walk_holes):
+        cut_mark = lay_model_ground(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
     if cut_mark is not None:
         # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
         cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
@@ -6647,6 +6663,24 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
+    paved_over = sorted({c for md in md_list for c in md.get('paved') or ()})
+    if paved_over:
+        # G2: where FireRed paves and the model wears another ground, the laid cell takes the picture of the paving round it
+        files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
+        layers, rates = harbour_rules.classes(files, w, h, res)
+        stone = {}
+        for (j, i), items in layers.items():
+            y, cls, name = max(items)
+            if cls == 'land' and scenery_kinds.kind(harbour_rules.picture_part(name)) == 'paving':
+                stone.setdefault((i // res, j // res), name)
+        if stone:
+            quads = [(c, stone[min(sorted(stone), key=lambda n: (math.hypot(n[0] - c[0], n[1] - c[1]), n))]) for c in paved_over]
+            paved_dst = os.path.join(out, '%s_paved.glb' % mid)
+            info = harbour_rules.write_walk(paved_dst, quads, rates, files, grid, res, lift=0.006, tiles=fm['tiles'])
+            if info:
+                entries_out.append(dict(path='letsgo/%s' % os.path.basename(paved_dst), source="the picture of the paving round them, over the cells FireRed paves where the model's ground is another",
+                                        sha256=hashlib.sha256(open(paved_dst, 'rb').read()).hexdigest(), **info))
+                log(f"{mid}: {len(quads)} cell(s) FireRed paves wear the paving round them")
     if holes is not None and (mid in HARBOUR_MAPS or cave):
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]

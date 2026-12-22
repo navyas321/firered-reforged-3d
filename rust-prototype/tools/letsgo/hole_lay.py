@@ -3,6 +3,7 @@ stone under every sample of it, within REACH of the walked height, the importer 
 sheet. Pure functions: which samples are laid (`lay_holes`), the squares the paving is cut at (`lay_squares`, one per sample so a piece is cut at every sample
 line), and where a vertex lies strictly inside the laid ground (`inside`) and so takes the walked height. A vertex on the outline of the laid ground keeps its
 own height, so no slit opens against the ground beside it or against another laid hole."""
+import math
 from fractions import Fraction
 
 import gf2glb
@@ -136,6 +137,88 @@ def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None, sti
         elif all(passes(i, j) for i, j in hole):
             for i, j in hole:
                 out[j][i] = True
+    return out
+
+
+RING_STEP = 0.75     # the game's (world_fill.rs): two neighbouring samples of the walk further apart than this stand as a square bank face, never a slope
+# The metatiles of primary/general FireRed draws stone paving with (the pictures of 400 to 479 read 12-22): a cell of one of them is paved whatever the
+# model wears under it.
+PAVED_METATILES = frozenset((440, 441, 442, 443, 444, 448, 449, 450, 451, 452, 456, 457, 458))
+
+
+def paved_cells(fm):
+    """The cells FireRed paves."""
+    if 'primary/general' not in (fm.get('tilesets') or ()):
+        return set()
+    w = len(fm['tiles'][0])
+    return {(k % w, k // w) for k, v in enumerate(fm.get('cells') or ()) if v & 0x3FF in PAVED_METATILES}
+
+
+class ModelGround:
+    """G2 (design family G): the model's up-facing ground of any kind, to be laid on the walked height. Where several faces lie over a point, the one
+    nearest the walked height there is the ground; a cut card of grass and a prop's fill are none."""
+
+    def __init__(self, m, root, res, grid, offset=0.0, cave=False):
+        tx, tz, s = root
+        self.res, self.grid, self.faces = res, grid, {}
+        fills = terrain.prop_fill_vertices(m, root, cave)
+        self.cards = {mt['name'] or '' for mt in m['materials'] if gf2glb.is_cut_card(mt)}
+        self.cave = cave
+        for gi, grp in enumerate(m['groups']):
+            mesh = m['meshes'][grp['mesh']]
+            cols = terrain.decode_vertices(mesh)[1]
+            pts = [(p[0] * s + tx, p[1] * s + offset, p[2] * s + tz) for p in cols[0]]
+            fill = fills.get(gi, ())
+            for poly in mesh['polys']:
+                name = m['materials'][poly['material']]['name'] or ''
+                if not self.wears(name) or terrain._statue(m, grp, name):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    if f[t] in fill:
+                        continue
+                    tri = (pts[f[t]], pts[f[t + 1]], pts[f[t + 2]])
+                    if terrain.signed_normal_y(tri) < terrain.STAND_NORMAL:
+                        continue
+                    xs, zs = [p[0] for p in tri], [p[2] for p in tri]
+                    for cz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1):
+                        for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1):
+                            self.faces.setdefault((cx, cz), []).append((tri, name))
+
+    def wears(self, name):
+        """Whether a face of material `name` is ground that is laid."""
+        return terrain.is_ground(name, self.cave) and name not in self.cards
+
+    def at(self, x, z):
+        """(height, material) of the ground at a point, the face nearest the walked height; None where the model has none."""
+        walk, best = terrain.sample(self.res, self.grid, x, z), None
+        for (a, b, c), name in self.faces.get((math.floor(x + 0.5), math.floor(z + 0.5)), ()):
+            d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if abs(d) < 1e-12:
+                continue
+            u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+            v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+            if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
+                continue
+            y = u * a[1] + v * b[1] + (1 - u - v) * c[1]
+            if best is None or abs(y - walk) < abs(best[0] - walk):
+                best = (y, name)
+        return best
+
+
+def lay_model(mark, ground, grid, never, res):
+    """G2: the samples of `mark` that are laid, a boolean grid: each with ground of the model's under its middle, not in `never` (Let's Go's water,
+    ledge and stairs cells), and no neighbouring sample of the walk more than RING_STEP away."""
+    H = len(mark)
+    W = len(mark[0]) if H else 0
+    out = [[False] * W for _ in range(H)]
+    for j in range(H):
+        for i in range(W):
+            if not mark[j][i] or (i, j) in never:
+                continue
+            if any(0 <= a < W and 0 <= b < H and abs(grid[b][a] - grid[j][i]) > RING_STEP for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))):
+                continue
+            out[j][i] = ground.at((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) is not None
     return out
 
 
