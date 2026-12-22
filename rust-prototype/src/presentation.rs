@@ -2989,6 +2989,10 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     for (owner, pair) in fill.sea_meshes() {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
+    if let Some(mesh) = fill.face_mesh() {
+        let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+    }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
@@ -3133,16 +3137,47 @@ impl FillMesh {
         debug_assert_eq!(idx.len(), owners.len() * 6);
         made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
     }
+    /// The banks and skirts of the fill: those that drop at least LIP_MIN_DROP (`tall`), else the low ones.
+    fn drops(&self, tall: bool) -> impl Iterator<Item = [[f32; 3]; 4]> {
+        fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)).filter(move |f| ((f[0][1] - f[3][1]).max(f[1][1] - f[2][1]) >= LIP_MIN_DROP) == tall)
+    }
+    /// fill-banks-wear-the-cliff: the faces that stand (a drop of LIP_MIN_DROP or more), in the cliff picture: along the edge, hung from each end's top. Read by
+    /// (x, z) as the ground is, the grass stood on them in stripes.
+    fn face_mesh(&self) -> Option<Mesh> {
+        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for face in self.drops(true) {
+            let first = pos.len() as u32;
+            let along = if face[0][0] == face[1][0] { 2 } else { 0 };
+            for (p, top) in face.into_iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
+                pos.push(p);
+                nrm.push([0., 1., 0.]);
+                uv.push([p[along], cliff_v(top, p[1])]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+        (!idx.is_empty()).then(|| {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                .with_inserted_indices(Indices::U32(idx))
+        })
+    }
     fn mesh(mut self) -> Option<Mesh> {
         if self.idx.is_empty() {
             return None;
         }
-        for bank in fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)) {
+        let low: Vec<_> = self.drops(false).collect();
+        for bank in low {
             let first = self.pos.len() as u32;
-            for p in bank {
+            // A low step goes on in the ground's picture, unfolded down the face: never read by (x, z) alone, which stands it in stripes.
+            let across = if bank[0][0] == bank[1][0] { 0 } else { 2 };
+            for (p, top) in bank.into_iter().zip([bank[0][1], bank[1][1], bank[1][1], bank[0][1]]) {
                 self.pos.push(p);
                 self.nrm.push([0., 1., 0.]);
-                self.uv.push([p[0], p[2]]);
+                let mut uv = [p[0], p[2]];
+                uv[across / 2] += top - p[1];
+                self.uv.push(uv);
             }
             // Both faces: the ray sees a bank from the high side or the low one.
             self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
@@ -3330,6 +3365,7 @@ pub(super) fn build_ahead_border(
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
             let sea = fill.sea_meshes();
+            let faces = fill.face_mesh();
             let grass = fill.mesh();
             j.ground = if grass.is_none() && sea.is_empty() {
                 None
@@ -3340,6 +3376,9 @@ pub(super) fn build_ahead_border(
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
                 let parent = e.id();
+                if let Some(mesh) = faces {
+                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
+                }
                 for (owner, pair) in sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
                 }
@@ -10695,6 +10734,43 @@ mod fill_bank_tests {
         assert!(skirts.contains(&[[0.5, 1.0, 1.5], [0.5, 1.0, 2.5], [0.5, -0.5, 2.5], [0.5, -0.5, 1.5]]), "and that of (1,2): {skirts:?}");
         assert!(!skirts.iter().any(|s| s[0][0] == 1.5 && s[1][0] == 1.5), "the east side of (1,1) is beside a drawn map: no skirt: {skirts:?}");
         assert!(!skirts.iter().any(|s| s[0][2] == 1.5 && s[1][2] == 1.5), "no skirt between (1,1) and (1,2): {skirts:?}");
+    }
+
+    fn floats<const N: usize>(mesh: &Mesh, of: bevy::mesh::MeshVertexAttribute) -> Vec<[f32; N]> {
+        match mesh.attribute(of).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
+            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
+            _ => unreachable!(),
+        }
+    }
+
+    /// fill-banks-wear-the-cliff: a made-up fill with a step of one tile and one of a tenth, run to its meshes: the tall face is the cliff's, its picture running along the
+    /// edge and down the face from its top; the low one and the cells stay in the grass mesh.
+    #[test]
+    fn a_tall_bank_wears_the_cliff_picture_hung_from_its_top_and_a_low_one_stays_grass() {
+        let mut fill = FillMesh::default();
+        for (x, h) in [(0, 1.0f32), (1, 0.0), (2, 0.1)] {
+            fill.corners.insert((x, 0), flat(h));
+            let first = fill.pos.len() as u32;
+            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5f32)] {
+                fill.pos.push([x as f32 + cx, h, cz]);
+                fill.nrm.push([0., 1., 0.]);
+                fill.uv.push([x as f32 + cx, cz]);
+            }
+            fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        let faces = fill.face_mesh().expect("the tall step has a face mesh");
+        let pos = floats::<3>(&faces, Mesh::ATTRIBUTE_POSITION);
+        let uv = floats::<2>(&faces, Mesh::ATTRIBUTE_UV_0);
+        assert_eq!(pos.len(), 4, "the one tall face: {pos:?}");
+        for (p, t) in pos.iter().zip(&uv) {
+            assert_eq!(t[0], p[2], "the picture runs along the edge");
+            assert_eq!(t[1], cliff_v(1.0, p[1]), "and hangs from the face's top");
+        }
+        let grass = fill.mesh().unwrap();
+        assert_eq!(floats::<3>(&grass, Mesh::ATTRIBUTE_POSITION).len(), 16, "three cells and the low bank");
+        let uv = floats::<2>(&grass, Mesh::ATTRIBUTE_UV_0);
+        assert!(uv[12] != uv[15] && uv[13] != uv[14], "no standing face wears a picture read by (x, z): {:?}", &uv[12..]);
     }
 
     /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.

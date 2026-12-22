@@ -6095,6 +6095,8 @@ impl Battle {
             return Ok(());
         }
         let label = self.foe_label.clone();
+        // battle_scripts_2.s BattleScript_AIUseFullRestoreOrHpHeal (and its kin): `playse SE_USE_ITEM` ahead of "{TRAINER} used {ITEM}!".
+        self.show(ShowEvent::Effect { name: "SE_USE_ITEM".into() });
         self.say(format!("{label} used {}!", item.name), Some("STRINGID_TRAINER1USEDITEM"));
         let who = format!("Foe {}", self.mons[battler].shown_name());
         let row = item.row.clone().unwrap_or_default();
@@ -6433,6 +6435,7 @@ impl Battle {
             if let Some(at) = at {
                 let item = self.foe_items.remove(at);
                 let label = self.foe_label.clone();
+                self.show(ShowEvent::Effect { name: "SE_USE_ITEM".into() });      // battle_scripts_2.s 137-178: `playse SE_USE_ITEM` ahead of the line
                 self.say(format!("{label} used {}!", item.name), Some("STRINGID_TRAINER1USEDITEM"));
                 let from = self.mons[1].hp;
                 if item.heal > 0 {
@@ -7878,6 +7881,23 @@ pub(crate) mod tests {
 
     /// A SMART foe's switch is said in the turn's own log (the lines are not wiped by the turn's start), it chose no move that turn, the item
     /// lookup takes ITEM_ names only (id 19 is also RATTATA and FLY), and a trainer with no cure in the bag still heals.
+    #[test]
+    fn a_foe_trainer_s_item_plays_se_use_item_ahead_of_its_line() {
+        // battle_scripts_2.s BattleScript_AIUseFullRestoreOrHpHeal, BattleScript_AIUseStatRestore, BattleScript_AIUseXstat: playse SE_USE_ITEM, then "{TRAINER} used {ITEM}!".
+        use crate::ai_smart::{Level, Rules};
+        let data = Data::source();
+        let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+        b.smart_ai = Rules { smart_trainers: true, sensible_wild: false, level: Level::Expert };
+        b.is_wild = false;
+        b.foe_label = "LEADER TEST".into();
+        b.mons[1].hp = b.mons[1].stats[0] / 5;
+        b.foe_items = vec![FoeItem::from_constant("ITEM_HYPER_POTION").unwrap()];
+        assert!(b.foe_acts(&data).unwrap());
+        let events = b.show_events();
+        let used = events.iter().position(|e| matches!(e, ShowEvent::Line { id: Some(id), .. } if id == "STRINGID_TRAINER1USEDITEM")).expect("the line");
+        assert!(matches!(&events[used - 1], ShowEvent::Effect { name } if name == "SE_USE_ITEM"), "the sound is the event just before the line: {:?}", &events[used.saturating_sub(2)..=used]);
+    }
+
     #[test]
     fn a_smart_foes_switch_is_said_and_its_items_are_looked_up_by_item_names() {
         use crate::ai_smart::{Level, Rules};

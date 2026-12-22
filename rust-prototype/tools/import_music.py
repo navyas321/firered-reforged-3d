@@ -14,10 +14,11 @@ library=TOOL/'src/gba_audio/_native-local.pyd';stamp=library.with_name('_native-
 # built from another patch (or none) is rebuilt when a compiler is here; Setup's own payload carries one built and stamped by installer/make_payload.py.
 _stale=library.exists() and (not stamp.exists() or stamp.read_text().strip()!=music_patch.patch_id())
 if not library.exists() or (_stale and os.path.exists('C:/msys64/mingw64/bin/gcc.exe')):
-    core=music_patch.patch_core(TOOL/'core',pathlib.Path(tempfile.mkdtemp(prefix='gba-audio-core-'))/'core');env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
-    sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
-    subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
-    stamp.write_text(music_patch.patch_id())
+    with tempfile.TemporaryDirectory(prefix='gba-audio-core-') as work:  # the copy goes when the build ends (temp-leftovers)
+        core=music_patch.patch_core(TOOL/'core',pathlib.Path(work)/'core');env=os.environ.copy();env['PATH']='C:/msys64/mingw64/bin;'+env.get('PATH','')
+        sources=['extractor/extractor.c','extractor/extractor_mp2k.c','extractor/extractor_webfoot.c','mp2k/mp2k.c','webfoot/webfoot.c']
+        subprocess.run(['C:/msys64/mingw64/bin/gcc.exe','-shared','-O2','-DGBA_AUDIO_BUILD_SHARED','-I'+str(core),*[str(core/s) for s in sources],'-o',str(library)],env=env,check=True)
+        stamp.write_text(music_patch.patch_id())
 sys.path.insert(0,str(TOOL/'src'))
 from gba_audio.native import extract_songs, FMT_MP2K, Mp2kRenderer, MP2K_SAMPLE_RATE
 CHUNK=2048

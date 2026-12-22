@@ -692,6 +692,8 @@ pub(super) const OPEN_SECS: f32 = 21. / 60.;
 /// visible (as its ball opens), which the send-out has already spent.
 const SPARKLE_WAIT_SECS: f32 = firered_native_prototype::shiny::WAIT_FRAMES / firered_native_prototype::shiny::FPS - OPEN_SECS;
 pub(super) const FALL_SECS: f32 = 85. / 60.;
+/// Frames after the first landing that the ball lands again (pokeball.c SpriteCB_BallThrow_FallToGround, run frame by frame: landings on frames 16, 42, 64 and 84 of the fall).
+pub(super) const BOUNCE_AFTER_SECS: [f32; 3] = [26. / 60., 48. / 60., 68. / 60.];
 pub(super) const ROCK_SECS: [f32; 3] = [65. / 60., 71. / 60., 79. / 60.];
 pub(super) const CLICK_SECS: f32 = 25. / 60.;
 /// The click as FireRed times it (SpriteCB_ThrowBall_DoClick, battle_anim_special.c 1175-1205, in frames from its
@@ -927,6 +929,51 @@ pub(super) fn with_start_events(mut opening: Vec<Beat>, early: &[ShowEvent], foe
         opening.splice(at..at, extra);
     }
     opening
+}
+
+/// The mugshot's slide (battle_transition.c Mugshot_StartOpponentSlide: `PlaySE(SE_MUGSHOT)` as the opponent's picture starts to slide in): FireRed draws an Elite Four member's
+/// and the Champion's battle in by it (battle_setup.c GetTrainerBattleTransition: B_TRANSITION_LORELEI, BRUNO, AGATHA, LANCE, BLUE), no other trainer's. This game draws every trainer in by
+/// the wipe, so the sound is that moment's: ahead of the wipe, else as the white ends.
+pub(super) fn with_mugshot(mut beats: Vec<Beat>, rank: firered_native_prototype::core::FoeRank) -> Vec<Beat> {
+    use firered_native_prototype::core::FoeRank;
+    if matches!(rank, FoeRank::EliteFour | FoeRank::Champion) {
+        let at = beats.iter().position(|b| *b == Beat::Fx(Fx::Wipe)).or_else(|| beats.iter().position(|b| *b == Beat::Fx(Fx::White)).map(|i| i + 1));
+        if let Some(at) = at {
+            beats.insert(at, Beat::Sound(Ask::Hook("mugshot"), 0.));
+        }
+    }
+    beats
+}
+
+/// The frames a party ball of the summary tray takes to arrive (battle_interface.c CreatePartyStatusSummarySprites, SpriteCB_PartySummaryBall_OnBattleStart): it waits
+/// `sTimer` frames (the player's slot i: 7 i + 10; the trainer's slot i sits in the sprite 5 - i, so (6 - (5 - i)) * 7 + 10), then comes in from 120 pixels away, the speed
+/// growing by 56 a frame (kept to a multiple of 16) and the ball moving by speed / 16.
+pub(super) fn tray_ball_frames(slot: usize, opponent: bool) -> u32 {
+    let wait = if opponent { (slot as u32 + 1) * 7 + 10 } else { slot as u32 * 7 + 10 };
+    let (mut x, mut speed, mut frames) = (120i32, 0i32, 0u32);
+    while x > 0 {
+        speed = (speed + 56) & !0xF;
+        x -= speed / 16;
+        frames += 1;
+    }
+    wait + frames
+}
+
+/// The party balls' tray of a trainer battle (battle_interface.c CreatePartyStatusSummarySprites: PlaySE12WithPanning(SE_BALL_TRAY_ENTER, 0) as it starts; each ball as
+/// it comes to its place: SE_BALL_TRAY_BALL, or SE_BALL_TRAY_EXIT for an empty slot, panned to its side): `own` and `foe` are the two parties' lengths. A wild battle has none.
+pub(super) fn with_party_tray(mut beats: Vec<Beat>, own: usize, foe: usize) -> Vec<Beat> {
+    if foe == 0 {
+        return beats;
+    }
+    let mut sounds = vec![Beat::Sound(Ask::Hook("tray.enter"), 0.)];
+    for (side, len) in [(0usize, own), (1usize, foe)] {
+        for slot in 0..crate::party_balls::SLOTS {
+            let hook = if slot < len { "tray.ball" } else { "tray.empty" };
+            sounds.push(Beat::Sound(Ask::HookAt(hook, effect_pan(side)), tray_ball_frames(slot, side == 1) as f32 / 60.));
+        }
+    }
+    beats.splice(0..0, sounds);
+    beats
 }
 
 /// A wild battle's opening (start_beats_from with its one line), for the tests.
@@ -2431,6 +2478,10 @@ impl Player {
                 self.at(before, lead, Ask::Hook("ball.throw"));
                 self.at(before, lead + THROW_SECS - ABSORB_SECS, Ask::Hook("ball.absorb"));
                 self.at(before, lead + THROW_SECS, Ask::Hook("ball.bounce.1"));
+                // pokeball.c SpriteCB_BallThrow_FallToGround 548-554: each landing of the ball's four bounces plays its own sound (the hooks ball.bounce.2 to .4).
+                for (n, hook) in ["ball.bounce.2", "ball.bounce.3", "ball.bounce.4"].into_iter().enumerate() {
+                    self.at(before, lead + THROW_SECS + BOUNCE_AFTER_SECS[n], Ask::Hook(hook));
+                }
                 self.ball_side = 1;
                 self.ball_from = 0;
                 self.ball_hand = Some(0);
@@ -2904,6 +2955,7 @@ pub(super) fn run(
 ) {
     let d = &mut *d;
     let world = screen.active && screen.integrated;
+    let foe_party = pulse.1.as_ref().map_or(0, |f| f.foe_party_len());
     let pulse = match pulse {
         (Some(mosaic), Some(field)) => mosaic.active(&field),
         _ => false,
@@ -2932,7 +2984,7 @@ pub(super) fn run(
         let lesson = screen.demo.clone();
         let man = lesson.as_ref().and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.as_ref().map(|_| man));
-        let opening_beats = if let Some(l) = &lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), &early, &foe) };
+        let opening_beats = if let Some(l) = &lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(with_party_tray(with_mugshot(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), screen.battle.foe_rank), session.state.party.len(), if trainer { foe_party } else { 0 }), &early, &foe) };
         let opening_beats = match screen.lesson.as_mut() {
             Some(l) => super::teachy_tv_battle::with_voice(&mut l.run, opening_beats),
             None => opening_beats,
@@ -3278,6 +3330,41 @@ fainted!".into(), id: None },
     /// (a) A wild Pokemon cries NORMAL as it slides into place, before "Wild X appeared!" (SpriteCB_MoveWildMonToRight);
     /// then the player's Pokemon is sent out. A trainer's opening has no such cry: its Pokemon comes out of its ball with
     /// the send-out's sounds, then the player's.
+    #[test]
+    fn an_elite_four_member_and_the_champion_are_drawn_in_by_the_mugshot_s_sound_and_no_other_trainer() {
+        // battle_transition.c Mugshot_StartOpponentSlide: PlaySE(SE_MUGSHOT); battle_setup.c: only the Elite Four's and the Champion's transitions are mugshots.
+        use firered_native_prototype::core::FoeRank;
+        let lines = opening_lines(Some("LORELEI"), "DEWGONG");
+        let sound = |rank| with_mugshot(start_beats_staged(&lines, "BULBASAUR", &[], true), rank).iter().filter(|b| **b == Beat::Sound(Ask::Hook("mugshot"), 0.)).count();
+        for rank in [FoeRank::EliteFour, FoeRank::Champion] {
+            assert_eq!(sound(rank), 1, "{rank:?}");
+        }
+        for rank in [FoeRank::Ordinary, FoeRank::Leader] {
+            assert_eq!(sound(rank), 0, "{rank:?}");
+        }
+        let beats = with_mugshot(start_beats_staged(&lines, "BULBASAUR", &[], true), FoeRank::EliteFour);
+        let at = |b: &Beat| beats.iter().position(|x| x == b).unwrap();
+        assert!(at(&Beat::Sound(Ask::Hook("mugshot"), 0.)) + 1 == at(&Beat::Fx(Fx::Wipe)), "as the opponent's picture starts to slide in");
+        assert_eq!(firered_native_prototype::sound_hooks::lookup("mugshot"), Some(firered_native_prototype::sound_hooks::Sound::Effect("SE_MUGSHOT")));
+    }
+
+    #[test]
+    fn the_party_balls_tray_sounds_as_firered_s_does() {
+        // battle_interface.c: SE_BALL_TRAY_ENTER as the tray starts, then each ball as it arrives: SE_BALL_TRAY_BALL, SE_BALL_TRAY_EXIT for an empty slot.
+        let hooks = |beats: &[Beat]| beats.iter().filter_map(|b| if let Beat::Sound(Ask::Hook(h) | Ask::HookAt(h, _), _) = b { Some(*h) } else { None }).collect::<Vec<_>>();
+        let tray = with_party_tray(start_beats_staged(&opening_lines(Some("BROCK"), "ONIX"), "BULBASAUR", &[], true), 2, 3);
+        assert_eq!(hooks(&tray).iter().filter(|h| **h == "tray.enter").count(), 1);
+        assert_eq!(hooks(&tray).iter().filter(|h| **h == "tray.ball").count(), 5, "a ball for each Pokemon of both parties");
+        assert_eq!(hooks(&tray).iter().filter(|h| **h == "tray.empty").count(), 7, "an empty ball for each empty slot: 4 and 3");
+        assert!(tray_ball_frames(0, false) < tray_ball_frames(5, false), "the balls come one after the other");
+        assert_eq!(tray_ball_frames(0, false), 10 + 9, "the first ball waits 10 frames and comes in 9");
+        let wild = with_party_tray(start_beats("PIDGEY", "BULBASAUR"), 2, 0);
+        assert!(hooks(&wild).iter().all(|h| !h.starts_with("tray")), "a wild battle has no tray");
+        for hook in ["tray.enter", "tray.ball", "tray.empty"] {
+            assert!(firered_native_prototype::sound_hooks::lookup(hook).is_some(), "{hook}");
+        }
+    }
+
     #[test]
     fn the_opening_cries_as_firered_s_does() {
         let boxes = [mon(0, "Bulbasaur", 20, 20, 0), mon(1, "Pidgey", 15, 15, 0)];
@@ -4131,13 +4218,41 @@ fainted!".into(), id: None },
 
     /// The catch: thrown, the Pokemon pulled in, the ball lands; SE_BALL at each shake; the click, or the burst.
     #[test]
+    fn the_ball_lands_again_when_firered_s_fall_to_the_ground_does() {
+        // pokeball.c SpriteCB_BallThrow_FallToGround, run frame by frame: state 0 falls (data5 += 4 + bounces so far) and plays the landing's sound once data5 reaches 64;
+        // state 1 rises (data5 -= 4 + bounces) back to 0.
+        let (mut d3, mut d5, mut frame, mut lands) = (0u32, 0i32, 0u32, Vec::new());
+        while d3 >> 8 != 4 {
+            frame += 1;
+            let n = (d3 >> 8) as i32;
+            if d3 & 0xFF == 0 {
+                d5 += 4 + n;
+                if d5 >= 64 {
+                    d3 += 0x101;
+                    lands.push(frame);
+                }
+            } else {
+                d5 -= 4 + n;
+                if d5 <= 0 {
+                    d5 = 0;
+                    d3 &= 0xFF00;
+                }
+            }
+        }
+        assert_eq!(lands.len(), 4);
+        for (n, secs) in BOUNCE_AFTER_SECS.iter().enumerate() {
+            assert!((secs * 60. - (lands[n + 1] - lands[0]) as f32).abs() < 1e-3, "landing {}", n + 2);
+        }
+    }
+
+    #[test]
     fn the_catch_s_ball_sounds_at_its_moments() {
         let caught = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick], [None, None]);
         // BL-3203: after the click the catch's fanfare (FireRed's MUS_CAUGHT_INTRO, 55 frames later), before "Gotcha!".
-        assert_eq!(hooks(&caught), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.rock", "ball.rock", "ball.click", "catch.fanfare"]);
+        assert_eq!(hooks(&caught), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.bounce.2", "ball.bounce.3", "ball.bounce.4", "ball.rock", "ball.rock", "ball.rock", "ball.click", "catch.fanfare"]);
         assert_eq!(firered_native_prototype::sound_hooks::lookup("catch.fanfare"), Some(firered_native_prototype::sound_hooks::Sound::Effect("MUS_CAUGHT_INTRO")));
         let free = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut], [None, None]);
-        assert_eq!(hooks(&free), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.open"]);
+        assert_eq!(hooks(&free), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.bounce.2", "ball.bounce.3", "ball.bounce.4", "ball.rock", "ball.open"]);
         assert_eq!(hooks(&sounds_of(vec![ShowEvent::ReturnToBall { side: 0, ball: 4 }], [None, None])), ["recall"]);
     }
 
@@ -4197,7 +4312,7 @@ fainted!".into(), id: None },
     /// by the kind's internal number at its side's pan.
     #[test]
     fn the_asks_reach_the_sound_player_by_firered_s_numbers() {
-        for hook in ["hit.super", "hit.normal", "hit.weak", "faint", "ball.throw", "ball.open", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.click", "recall", "stat.up", "stat.down", "status.sleep", "status.poison", "status.burn", "status.freeze", "status.freeze.hail", "level.up"] {
+        for hook in ["mugshot", "tray.enter", "tray.ball", "tray.empty", "ball.bounce.2", "ball.bounce.3", "ball.bounce.4", "hit.super", "hit.normal", "hit.weak", "faint", "ball.throw", "ball.open", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.click", "recall", "stat.up", "stat.down", "status.sleep", "status.poison", "status.burn", "status.freeze", "status.freeze.hail", "level.up"] {
             assert!(firered_native_prototype::sound_hooks::lookup(hook).is_some(), "{hook}");
         }
         let data = firered_native_prototype::core::Data::source();

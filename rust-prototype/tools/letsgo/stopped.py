@@ -5,12 +5,15 @@ raises, the files the map had before the step are put back (a step writes a map'
 its result, and the run goes on with the other maps. The parent notes each stopped map with `note` and says them all at the end (`report`); the run's exit is
 `EXIT_STOPPED` (3) when any stopped. A failure that is no map's own stops the run as before: no memory (MemoryError, par.WorkerDied), no disk (ENOSPC), the run being stopped.
 Standard library only."""
+import contextlib
 import errno
 import os
 import shutil
+import tempfile
+import time
 
 EXIT_STOPPED = 3
-KEEP = '.stop-keep'        # a folder of `out`: the files a step may have to put back, one folder per map and step, taken away when the unit ends
+KEEP = '.stop-keep'        # a folder of `out`: the files a step may have to put back, one folder per map and step, taken away when the unit ends (the shared folder: `keeping`)
 STOPPED = []               # in the parent: [(map, step, error text)], in the order they were noted
 
 
@@ -33,6 +36,33 @@ def owned(out, mid, others=()):
                   and os.path.isfile(os.path.join(out, f)))
 
 
+@contextlib.contextmanager
+def keeping(out):
+    """In the parent, round a pass of guarded units: the shared folder of copies is made ahead of the pass and taken away after its last unit, also when the pass
+    ends by a stop. No unit takes it away: one did while another was making its own folder in it, and Windows answered "access denied" (stop-keep-race)."""
+    path = os.path.join(out, KEEP)
+    os.makedirs(path, exist_ok=True)
+    try:
+        yield
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def own_folder(path, tries=5):
+    """A unit's folder for its copies, empty (what a killed run left in it goes). Where it cannot be made after a few tries (not for memory or a full disk), a folder
+    of the unit's own in the temp folder: the guard is never what stops a run."""
+    shutil.rmtree(path, ignore_errors=True)
+    for n in range(tries):
+        try:
+            os.makedirs(path, exist_ok=True)
+            return path
+        except OSError as e:
+            if not_the_maps(e):
+                raise
+            time.sleep(0.05 * (n + 1))
+    return tempfile.mkdtemp(prefix='stop-keep-')
+
+
 class Guard:
     """`Guard(step, func, whole)(unit)`: func(unit) where unit[0] is the folder and unit[1] the map; a Stopped when the map's own rule raises, its files put back.
     `whole`: True: copy all the map's files first (a step that writes them in place); a tuple of file name endings: only those files; False: the step writes nothing
@@ -51,7 +81,7 @@ class Guard:
         before, held = None, {}
         if self.whole:
             before = self.files(out, mid)
-            os.makedirs(keep, exist_ok=True)
+            keep = own_folder(keep)
             for f in before:
                 held[f] = hold(os.path.join(out, f), os.path.join(keep, f), link=self.whole is True)
         try:
@@ -67,11 +97,8 @@ class Guard:
                     give_back(os.path.join(keep, f), os.path.join(out, f), held[f])
             return Stopped(mid, self.step, '%s: %s' % (type(e).__name__, e))
         finally:
-            shutil.rmtree(keep, ignore_errors=True)
-            try:
-                os.rmdir(os.path.dirname(keep))      # the folder of copies too, when no other map's is in it
-            except OSError:
-                pass
+            if before is not None:
+                shutil.rmtree(keep, ignore_errors=True)      # the unit's own folder only
         return result
 
 
