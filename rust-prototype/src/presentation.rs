@@ -6700,7 +6700,7 @@ pub(super) fn rebuild(
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
                 let wet = super::world_fill::border_is_water(&s.world, map);
-                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()), wet, &sea_past(&s.world, &scenery, &maps, o, base)));
+                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()), wet, &sea_past(&s.world, &scenery, &maps, *o, base)));
             }
             // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
             if !scenery_adopted.contains(&map_tag(id)) {
