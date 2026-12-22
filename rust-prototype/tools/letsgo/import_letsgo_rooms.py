@@ -6481,20 +6481,20 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
             if pts:
                 box = (min(q[0] for q in pts), max(q[0] for q in pts), min(q[2] for q in pts), max(q[2] for q in pts))
                 mine.append((box, (min(q[1] for q in pts), max(q[1] for q in pts)), [(i, side, t) for t in tris]))
-        lumps += own_room.hanging_together(mine, UNIT)
-    things = []
-    for t in own_room.things_apart(lumps, UNIT):
+        lumps += own_room.belonging(mine, UNIT)
+    def thing(t, apart=False):
         x0, x1, z0, z1 = t["box"]
         parts = sorted({i for i, _, _ in t["tris"]})
         (a, b), (c, d) = outline((x0, x1), (z0, z1))
-        things.append(dict(t, box=((a, b), (c, d)), model=t["box"], parts=parts, words=set().union(*(material_words(mdl, i, tokens(mdl.name(i))) for i in parts))))
+        return dict(t, box=((a, b), (c, d)), model=t["box"], parts=parts, apart=apart, words=set().union(*(material_words(mdl, i, tokens(mdl.name(i))) for i in parts)))
+    things = [thing(t) for t in own_room.things_apart(lumps, UNIT)]
 
     def put(t, at, scale=1.0):
         x0, x1, z0, z1 = t["model"]
         tris = [tri for _, _, tri in t["tris"]]
         extras.append({"path": written(tris, f"extra_{len(extras)}", ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2)), "at": [round(at[0], 3), round(at[1], 3)],
                        "turn": 0, "scale": round(scale, 3), "source": mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"])})
-    used, drawn = set(), []
+    used, drawn, placed = set(), [], []
     for kind, runs in sorted(seats.items()):
         got = own_room.takes(runs, [t if n not in used else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
         if got is None:
@@ -6528,12 +6528,29 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         if high <= own_room.FLAT_HIGH * UNIT or thin or hung:
             put(t, at)
             continue
+        # (R15: a thing that stands on the floor goes to the nearest blocked cell of its desk or wall, however many cells that is; one in the air does not)
         shift = own_room.slide_to_blocked(t["box"], blocked, held)
+        if shift is None and t["y"][0] <= FLOOR_Y + own_room.FLAT_HIGH * UNIT:
+            # (no empty one: on its own desk's or wall's cell, beside what stands there)
+            shift = own_room.slide_to_blocked(t["box"], blocked, held, reach=4) or own_room.slide_to_blocked(t["box"], blocked, set(), reach=4)
+        if shift is None and not t["apart"] and len(t["parts"]) > 1:
+            # (a heap of several parts that no cell takes: each part's own things are placed by themselves, never all left out together)
+            of_it = {id(x) for x in t["tris"]}
+            own = [thing(u, apart=True) for i in t["parts"] for u in own_room.things_apart([l for l in lumps if l[2][0][0] == i and id(l[2][0]) in of_it], UNIT)]
+            things += sorted(own, key=lambda u: u["y"][0])      # what stands first, so that what is on or by it goes with it
+            continue
+        if shift is None and t["y"][0] > FLOOR_Y + own_room.FLAT_HIGH * UNIT:
+            # (in the air: it goes where the thing under or beside it went, where that leaves it on blocked cells)
+            (mx0, mx1, mz0, mz1) = t["model"]
+            near = UNIT / 4
+            shift = next((d for (a, b, c, e), d in placed if a < mx1 + near and mx0 < b + near and c < mz1 + near and mz0 < e + near
+                          and own_room.stands_on_blocked(((x0 + d[0], x1 + d[0]), (z0 + d[1], z1 + d[1])), blocked, set())), None)
         if shift is None:
             if dropped is not None:
                 dropped.append(mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"]))
             continue
         put(t, (at[0] + shift[0], at[1] + shift[1]))
+        placed.append((t["model"], shift))
         held = held | {(x, z) for x in range(int(x0 + shift[0] + 1e-6), int(x1 + shift[0] - 1e-6) + 1) for z in range(int(z0 + shift[1] + 1e-6), int(z1 + shift[1] - 1e-6) + 1)}
     return drawn
 

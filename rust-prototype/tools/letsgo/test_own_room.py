@@ -484,6 +484,26 @@ def test_a_taken_table_keeps_the_top_that_is_another_parts():
     assert R.own_room.with_flats([legs, top], 0, U, {1})[1] == [], "what is drawn already is not drawn twice"
 
 
+def test_a_chairs_wheels_and_back_are_its_seats_and_two_chairs_are_two():
+    U = 100.0
+    def chair(x, name):
+        seat = ((x, x + 60, 0, 60), (40.0, 48.0), [name + " seat"])
+        back = ((x + 5, x + 55, 50, 62), (48.0, 90.0), [name + " back"])
+        wheels = [((x + dx, x + dx + 8, dz, dz + 8), (0.0, 6.0), [name + " wheel"]) for dx in (4, 48) for dz in (4, 48)]
+        return [seat, back] + wheels
+    rug = ((-100, 400, -100, 200), (0.0, 1.0), ["rug"])
+    got = R.own_room.belonging(chair(0, "a") + chair(200, "b") + [rug], U)
+    assert sorted(sorted(set(g[2])) for g in got) == [["a back", "a seat", "a wheel"], ["b back", "b seat", "b wheel"], ["rug"]]
+
+
+def test_a_thing_far_from_any_blocked_cell_goes_as_far_as_it_must():
+    blocked = lambda x, z: x == 0
+    box = ((3.2, 3.8), (2.2, 2.8))
+    assert R.own_room.slide_to_blocked(box, blocked, set()) is None
+    dx, dz = R.own_room.slide_to_blocked(box, blocked, set(), reach=4)
+    assert 0.0 <= 3.2 + dx and 3.8 + dx <= 1.0
+
+
 def test_a_statues_creature_rides_its_pillar_though_it_sticks_out_past_it():
     U = 100.0
     pillar = ((1122, 1228), (0, 153), (116, 216))
@@ -530,7 +550,8 @@ def test_the_importer_takes_slides_lays_or_names_what_stands_on_walked_cells(mon
     at = {e["source"].split(":")[1]: e["at"] for e in extras}
     assert got == ["walked blue stool"] and at["chair01"] == [5.5, 5.5], at
     assert at["easel01"][0] < 1.0, "slid to the wall"
-    assert at["paper01"] == [4.45, 4.45] and dropped == ["r000/made:table09"], (at, dropped)
+    assert at["paper01"] == [4.45, 4.45] and not dropped, (at, dropped)
+    assert at["table09"][0] < 1.0, "a table far from the wall goes to it, however many cells (R15)"
 
 
 def test_a_seat_taken_is_no_wider_than_its_run_and_says_how_high_one_sits(monkeypatch):
@@ -574,3 +595,22 @@ def test_what_hangs_by_a_wall_is_drawn_though_its_box_reaches_over_a_walked_cell
     R.walked_things(mdl, [(0, None), (1, None), (2, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, {(x, 2) for x in range(8)}, {},
                     lambda tris, suffix, centre: suffix, extras, dropped)
     assert [(e["source"].split(":")[1], e["at"]) for e in extras] == [("poster01", [3.5, 2.975])], (extras, dropped)
+
+
+def test_a_heap_no_cell_takes_is_placed_part_by_part(monkeypatch):
+    U = 100.0
+    def quad(x0, x1, z0, z1, y0, y1):
+        v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1)]
+        return [(0, (0, 1, 2), {0: [v[0], v[1], v[2]]}, None), (0, (0, 1, 2), {0: [v[0], v[2], v[3]]}, None)]
+    at = {0: (110, 760, 210, 260), 1: (110, 160, 250, 700)}      # two long parts that touch in a corner: together no blocked cells take them
+    class Two(Named):
+        def triangles(self, bones):
+            return [t for b in bones for t in quad(*at[b], 0.0, 80.0)]
+    mdl = Two([("rail01", []), ("rail02", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"rail"})
+    walkable = {(x, z) for x in range(1, 8) for z in range(3, 8)}      # row 2 and column 0 are wall
+    extras, dropped = [], []
+    R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
+                    lambda tris, suffix, centre: suffix, extras, dropped)
+    assert sorted(e["source"].split(":")[1] for e in extras) == ["rail01", "rail02"] and not dropped, (extras, dropped)
