@@ -26,6 +26,19 @@ class TerraceBend(unittest.TestCase):
     def test_a_floor_vertex_lands_on_the_walking_height(self):
         self.assertEqual(bent([(0.0, 2.4, 0.0)], {0}), [1.0])
 
+    def test_no_edge_of_a_tall_piece_grows_longer(self):
+        # the floor drops by a different amount under every corner: the foot follows it, the rock above moves as one
+        t = (lambda x, z: 1.0 - 0.6 * x, lambda x, z: 1.0 - 0.3 * x, set(), lambda x, z: (x, z))
+        bend = lambda x, z, y, floor: field.terrace_bend(x, z, y, floor, t, lambda qx, qz: 1.0, 1.0, 0.0, 0.0, 0.0)
+        bend.tall = lambda x, z, y: field.terrace_tall(x, z, y, t, 1.0, 0.0, 0.0, 0.0)
+        rock = [(0.0, 1.2, 0.0), (1.0, 0.6, 0.0), (0.5, 4.9, 0.2), (0.8, 3.0, 0.4), (1.2, 4.0, 0.1)]
+        tris = [(0, 1, 2), (1, 3, 2), (3, 4, 2)]
+        out = gf2glb.bent_positions(rock, [0] * len(rock), {0: 0.0}, {0}, bend, frozenset(), tris)
+        length = lambda p, a, b: sum((p[a][k] - p[b][k]) ** 2 for k in range(3)) ** 0.5
+        for tri in tris:
+            for a, b in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+                self.assertLessEqual(length(out, a, b), length(rock, a, b) + 1e-9, (tri, out))
+
 
 if __name__ == "__main__":
     unittest.main()

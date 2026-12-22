@@ -1,0 +1,13 @@
+{
+  "id": "a-ledge-in-paving-wears-the-paving",
+  "areas": [
+    "celadon",
+    "fuchsia",
+    "pewter",
+    "route22",
+    "route5"
+  ],
+  "changes": "A ledge whose neighbouring ground is paving has that paving on its top; the face that drops is as before",
+  "gains": "no soil-coloured slab across a paved yard, as at Fuchsia City",
+  "at": "1.3.3"
+}
