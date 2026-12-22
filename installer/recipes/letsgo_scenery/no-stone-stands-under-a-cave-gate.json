@@ -1,0 +1,22 @@
+{
+  "id": "no-stone-stands-under-a-cave-gate",
+  "areas": [
+    "cerulean",
+    "kindle_road",
+    "outcast_island",
+    "resort_gorgeous",
+    "route10",
+    "route11",
+    "route2",
+    "route20",
+    "route23",
+    "route4",
+    "ruin_valley",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "No block or stone stands before the posts of a cave's gate: the cells under the gate's own posts and walls are the gate's",
+  "gains": "Cave entrances with clear posts",
+  "at": "1.4.0"
+}

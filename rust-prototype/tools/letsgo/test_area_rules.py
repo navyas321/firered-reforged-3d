@@ -183,6 +183,19 @@ def test_fill_kind_reads_firered_tiles():
                                                                             parts=[[0, 300]], low=0.0))]
 
 
+def test_a_tree_cell_takes_the_maps_own_tree_at_three_quarters_before_another_models():
+    """row T (maps one by one): 13 maps took another model's tree though their own model has one."""
+    fm = made_map(['X.'], tree_metatiles=[5])
+    fm['cells'] = [5, 0]
+    own = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))      # over the path at its size, clear at 0.75
+    other = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
+    models = [('mine', [own]), ('next_door', [other])]
+    out = area_rules.fill(dict(fm, own_models={'mine'}), [[0.0, 0.0]], models, [])
+    assert out[0]['source']['model'] == 'mine' and out[0]['scale'] == 0.75 and out[0]['shrunk'], out
+    out = area_rules.fill(fm, [[0.0, 0.0]], models, [])
+    assert out[0]['source']['model'] == 'next_door', 'with no own model named, as before'
+
+
 def test_fill_kind_takes_the_maps_own_fence_metatiles():
     # BUG-d154595f: Route 18's picket rail along Cycling Road is metatile 244, a fence in the map's `fence_metatiles` (D-716) but not in the
     # general tileset's short FENCES list; it was filled with a boulder (a 0.4 hump on the rail's line), not a fence.
@@ -1253,3 +1266,26 @@ def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_
     assert (4, 0) in spared and (4, 0) not in walls
     assert (4, 0) in area_rules.mound_cells(fm)
     assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
+
+
+def test_a_prop_with_its_middle_on_a_walked_cell_is_seated_on_the_nearest_blocked_cell():
+    """RE-SEAT: a lamp of the map's own model standing on a cell FireRed walks was taken away; it is moved to the nearest free blocked cell."""
+    fm = made_map(['......', 'XXXXXX', '......', '......', '......'])
+    ground = lambda x, z: 0.0
+    lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
+    res = area_rules.reseat([lamp], fm, ground)
+    assert not res['left_out'], res
+    moved = area_rules.moved_part(lamp, res['moved'][lamp['key']])
+    assert area_rules.cell_of(*moved['centre']) == (3, 1), moved['centre']
+    assert not any(area_rules.walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in area_rules.standing_samples_of(dict(kind='prop', parts=[moved], centre=moved['centre'], bbox=moved['bbox']), ground))
+    gone, kept, n = area_rules.cull([moved], fm, ground)
+    assert lamp['key'] not in gone and len(kept) == 1
+
+
+def test_a_prop_with_no_place_is_named_not_lost():
+    fm = made_map(['......'] * 5)
+    lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
+    res = area_rules.reseat([lamp], fm, lambda x, z: 0.0)
+    assert not res['moved'] and [r['thing'] for r in res['left_out']] == ['lamp01_x'] and res['left_out'][0]['why'], res
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.reseat(" in src and "props_left_out=report.get('props_left_out', [])" in src

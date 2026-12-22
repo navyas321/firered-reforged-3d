@@ -205,3 +205,22 @@ def test_a_gate_high_on_its_hill_has_its_black_mouth_above_the_floor():
     top = go.roof_underside(tris, op, 9.54, max(v[1] for t in tris for v in t))
     sheet = go.dark_sheet(op, 9.54, top, (8.0, 19.0))
     assert sheet['y1'] > sheet['y0'] + 0.5, sheet
+
+
+def test_blocked_cells_under_a_gates_posts_take_no_filler(tmp_path):
+    """stones-before-door (BUG-39d0632d): a gate three cells wide, its door between two blocked cells: those cells are covered and leave walls.json, the others stay."""
+    import json
+    import import_letsgo_field as imp
+    import wall_faces
+    tiles = ['XXXXX', 'XXXXX', 'XX.XX', '.....']
+    tris = [((0.7, 0.0, 0.6), (3.3, 0.0, 0.6), (3.3, 2.0, 2.4))]
+    cells = go.covered_cells(tris, tiles)
+    assert cells == {(1, 1), (2, 1), (3, 1), (1, 2), (3, 2)}
+    heights = {'cover': [[0.0] * 5 for _ in tiles], 'fill': [{'cell': [1, 2], 'kind': 'rock'}, {'cell': [4, 1], 'kind': 'rock'}]}
+    go.cover_gate_cells(heights, cells)
+    assert all(heights['cover'][z][x] == 1.0 for x, z in cells) and heights['cover'][1][4] == 0.0
+    assert heights['fill'] == [{'cell': [4, 1], 'kind': 'rock'}]
+    walls = [(1, 2), (3, 2), (0, 0)]
+    left = imp.walls_without_no_cube(str(tmp_path), 'a', walls, heights)
+    assert left == [(0, 0)]
+    assert json.load(open(tmp_path / wall_faces.walls_name('a'))) == {'cells': [[0, 0]]}

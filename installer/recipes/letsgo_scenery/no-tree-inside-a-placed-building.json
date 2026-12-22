@@ -1,0 +1,14 @@
+{
+  "id": "no-tree-inside-a-placed-building",
+  "areas": [
+    "celadon",
+    "cinnabar_island",
+    "route20",
+    "route8",
+    "safari_zone_west",
+    "saffron"
+  ],
+  "changes": "A tree whose trunk stands under a building where the building is drawn is not drawn (leaves hung in the Route 8 gate doorway)",
+  "gains": "no leaves in doorways",
+  "at": "1.4.0"
+}

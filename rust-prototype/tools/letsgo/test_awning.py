@@ -27,7 +27,7 @@ def test_every_awning_firered_draws_is_found():
 def test_one_walks_under_an_awning_between_its_posts(tmp_path):
     """As the importer calls it: the map as the importer reads it, its own ground, one scene an awning at its cell."""
     fm = field.world()["vermilion"]
-    res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+    res, grid = field.sevii_cave_ground(fm)
     scenes = field.awning_scenes(str(tmp_path), "vermilion", fm, lambda x, z: terrain.sample(res, grid, x, z))
     assert [s["path"] for s in scenes] == ["letsgo/vermilion_awning_0.glb", "letsgo/vermilion_awning_1.glb"]
     for n, (x, z) in enumerate(harbour_rules.awnings(fm)):
@@ -38,3 +38,22 @@ def test_one_walks_under_an_awning_between_its_posts(tmp_path):
         assert abs(min(ys) - ground) < 0.01 and max(ys) - ground > 2.0, (min(ys), max(ys), ground)
         low = [v for v in pts if ground + 0.05 < v[1] < ground + 1.7]
         assert not low, "nothing but the posts stands between the foot and a walker's head: %s" % low[:3]
+
+
+def test_the_awnings_roof_is_named_for_the_games_fade_and_its_top_faces_out(tmp_path):
+    """vermilion-awning-hides-red (BUG-1dde2cdc): the made roof one walks under thins between the camera and RED (cutaway.rs made_roof reads the `roof` name), and
+    its top is wound outwards: wound in, the double-sided face was lit from below and the white and pale blue stripes showed grey."""
+    import json
+    import struct
+    import harbour_rules
+    field.awning_piece(str(tmp_path / "a.glb"))
+    data = open(tmp_path / "a.glb", "rb").read()
+    names = [m["name"] for m in json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])["materials"]]
+    assert sorted(n for n in names if n.startswith("roof_")) == ["roof_blue", "roof_front_blue", "roof_front_white", "roof_white"], names
+    tops = 0
+    for mat, t, _ in harbour_rules.triangles_uv(str(tmp_path / "a.glb")):
+        if mat.startswith("roof_") and all(abs(v[1] - 2.2) < 1e-4 for v in t):
+            (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+            assert (bz - az) * (cx - ax) - (bx - ax) * (cz - az) > 0, ("wound in", mat, t)
+            tops += 1
+    assert tops

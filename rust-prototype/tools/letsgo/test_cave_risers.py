@@ -32,9 +32,3 @@ def test_out_of_doors_a_step_the_levelling_did_not_move_is_the_models_own_kerb()
     level = [r[:] for r in g]
     f.straighten_risers(fm, g, level, RES, log=lambda *_: None)
     assert g == level
-
-
-def test_the_importer_straightens_a_caves_cells_too():
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as fh:
-        src = fh.read()
-    assert 'things_grid = straighten_cave_floor(fm, grid, level, res, log=log, skip=lost, made=made)' in src
