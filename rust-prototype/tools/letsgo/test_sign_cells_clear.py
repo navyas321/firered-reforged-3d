@@ -85,3 +85,9 @@ def test_the_setup_row_names_every_outdoor_map_with_a_sign():
     rows = ilf.plan()
     want = sorted(m['id'] for m in json.load(open(path, encoding='utf-8'))['maps'] if not m.get('indoor') and m.get('signs') and m['id'] in rows)
     assert row['areas'] == want
+
+
+def test_a_released_maps_crown_over_a_signs_cell_is_cut():
+    crown = [((1.7, 1.0, 1.7), (2.3, 1.0, 1.7), (2.3, 1.0, 2.3))]      # one tile up, over the sign's cell, in file units = tiles
+    assert ilf.released_tree_decide(made_map(), lambda x, z: 0.0, (0.0, 0.0, 1.0))(crown) == [True]
+    assert ilf.released_tree_decide(made_map(sign=False), lambda x, z: 0.0, (0.0, 0.0, 1.0))(crown) == [False]

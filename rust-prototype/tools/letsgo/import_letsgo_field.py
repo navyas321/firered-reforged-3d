@@ -4888,6 +4888,7 @@ def released_tree_decide(fm, ground, root):
     (a vertex-joined group of at most CARD_TRIANGLES) whole when any of its triangles is. `root` (tx, tz, scale) puts the file's units in tiles; `ground(x, z)`
     is the map's drawn ground. The trunk is another material (FieldObjectShader): it is not in the primitive."""
     tx, tz, s = root
+    fm = area_rules.signs_kept(fm)      # a sign's cell takes no tree: the crown low over it goes as over a walked cell
 
     def decide(tris):
         world = [tuple((v[0] * s + tx, v[1] * s, v[2] * s + tz) for v in t) for t in tris]
