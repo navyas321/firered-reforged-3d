@@ -267,6 +267,9 @@ class MemoryGate:
         if gate == 'field-parts':
             import field_peaks
             self.shipped = field_peaks.PEAKS
+        elif gate in ('wet', 'borders'):      # their units are 'wet:<map>' and 'borders:<map>'
+            import field_peaks
+            self.shipped = {'%s:%s' % (gate, m): b for m, b in getattr(field_peaks, gate.upper()).items()}
 
     def measure(self, peak, unit=None):
         """A unit's peak. `unit` (a name): the unit's own peak is kept by name too (read_units), so the next run reserves each unit's own figure."""
