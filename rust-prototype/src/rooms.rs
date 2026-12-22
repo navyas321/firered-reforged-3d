@@ -633,6 +633,18 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             out.push(b.clone());
             continue;
         }
+        // ssanne-3f-floor-strip (BUG-83421776): a wall cell between a room and the ship's wall mass keeps its whole top too: drawn as one edge, the rest of
+        // the cell was a black strip between that edge and the mass's top.
+        let mass = |d: Cell| {
+            let n = c.offset(d);
+            solid.contains(&n) && ![Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|e| { let m = n.offset(*e); map.in_bounds(m) && !solid.contains(&m) })
+        };
+        if map.source.starts_with("SSAnne_") && [(north, Cell(0, 1)), (south, Cell(0, -1)), (west, Cell(1, 0)), (east, Cell(-1, 0))].iter().filter(|(o, _)| *o).count() == 1
+            && [(north, Cell(0, 1)), (south, Cell(0, -1)), (west, Cell(1, 0)), (east, Cell(-1, 0))].iter().any(|(o, behind)| *o && mass(*behind))
+        {
+            out.push(b.clone());
+            continue;
+        }
         // harbor-rooms (1): a block standing in the floor is drawn whole, with its top.
         if closed.contains(&c) {
             out.push(b.clone());
@@ -3306,6 +3318,17 @@ mod tests {
         assert_eq!(on_wall_face(&[], Side::East, hung).lo, hung.lo, "no wall drawn there: left where it was");
         let west = Rect { lo: [2.5, 0.5], hi: [2.5, 1.5] };
         assert_eq!(on_wall_face(&[wall(2.9, 3.1)], Side::West, west).lo, [2.9, 0.5], "from the west side too");
+    }
+
+    /// ssanne-3f-floor-strip: the corridor's south wall (row 6) stands between the floor and the ship's wall mass: no cell of it is left with a bare strip.
+    #[test]
+    fn the_ships_corridor_has_no_bare_strip_along_its_south_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SSAnne_3F_Corridor").expect("the corridor");
+        let drawn = drawn_walls(m, &plan(m));
+        let covered = |x: f32, z: f32| drawn.iter().any(|b| b.rect.lo[0] <= x && b.rect.hi[0] >= x && b.rect.lo[1] <= z && b.rect.hi[1] >= z);
+        let bare: Vec<i32> = (1..m.width() as i32 - 1).filter(|x| !covered(*x as f32, 6.0) || !covered(*x as f32, 6.4)).collect();
+        assert!(bare.is_empty(), "row 6 is bare at columns {bare:?}");
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
