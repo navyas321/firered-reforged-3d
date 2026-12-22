@@ -32,6 +32,11 @@ def test_a_tree_beside_the_house_or_under_its_eaves_stays():
     assert not area_rules.tree_under_roof([_tree(6.0)], [low])        # nothing over the whole tree
 
 
+def test_a_crown_above_the_roof_does_not_keep_a_trunk_inside_the_house():
+    crown = _part('c', 'tree', 'tree001_newsha1', [((5.0, 8.7, 6.0), (6.0, 5.5, 6.0), (4.0, 5.5, 6.0))])
+    assert area_rules.tree_under_roof([_tree(6.0), crown], [STORE])
+
+
 def test_the_tree_step_cuts_the_whole_covered_tree():
     fm = {'tiles': ['.' * 12] * 12, 'behaviors': [0] * 144}
     md = {'shift': {}, 'root': [0.0, 0.0]}
