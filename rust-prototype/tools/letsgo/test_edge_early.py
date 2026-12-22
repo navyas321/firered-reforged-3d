@@ -40,7 +40,8 @@ while held and not os.path.exists(os.path.join(os.environ['FAKE_LOG'], held + '.
     time.sleep(0.05)
 time.sleep(end_after)
 if os.environ.get('FAKE_ORPHAN') == '1':      # a pool worker: holds this part's output pipe, carries the parent id on its command line
-    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(240)', 'parent_pid=%d' % os.getpid()])
+    # It writes its own number first, and a mark only if it ENDS ON ITS OWN after the 240 s (a run that waited for the pipe's end, or one that left it running, is told apart from one that ended it).
+    import subprocess; subprocess.Popen([sys.executable, '-c', 'import os, time; log = os.environ["FAKE_LOG"]; open(os.path.join(log, "orphan.pid"), "w").write(str(os.getpid())); time.sleep(240); open(os.path.join(log, "orphan.natural"), "w").close()', 'parent_pid=%d' % os.getpid()])
 if code:
     # FAKE_WAIT_BEGAN: fail only once that map has begun (the ORDER the test pins, not a clock: a loaded machine starts it late)
     waited = os.environ.get('FAKE_WAIT_BEGAN')
@@ -254,12 +255,16 @@ def test_on_one_real_map_the_edge_snapshot_and_read_kept_equal_the_final_files(t
     assert r.returncode == 0 and 'EQUAL' in r.stdout, (r.stdout[-800:], r.stderr[-800:])
 
 
-def test_a_part_that_dies_while_a_worker_of_it_holds_its_pipe_fails_the_run_within_seconds():
-    t = time.time()
+def test_a_part_that_dies_while_a_worker_of_it_holds_its_pipe_fails_the_run_and_ends_the_worker():
+    """No clock at all: the run does not wait for the worker's own end (240 s later, with `orphan.natural` written), it ends the worker, and it fails with the part's code."""
     r = run([['a']], {}, env={'FAKE_a': '0,0.5,3', 'FAKE_ORPHAN': '1'})
-    took = time.time() - t
+    log = os.path.join(os.path.dirname(r['out']), 'log')
     assert r['err'] is not None and r['err'].returncode == 3
-    assert took < 120, 'the run hung %.0f s on the orphan holding the pipe' % took      # the orphan lives 240 s: a hang waits for it; a busy PC only slows the run (never a clock of seconds)
+    assert not os.path.exists(os.path.join(log, 'orphan.natural')), 'the run waited for the orphan holding the pipe to end on its own'
+    pid = open(os.path.join(log, 'orphan.pid')).read().strip()
+    if os.name == 'nt':
+        alive = subprocess.run(['tasklist', '/FI', 'PID eq ' + pid, '/NH'], capture_output=True, text=True).stdout
+        assert 'python' not in alive.lower(), 'the orphan is still running: ' + alive.strip()
 
 
 def test_an_update_asks_keep_for_a_reader_at_the_edge_signal_with_the_running_part_s_folder_and_the_reader_starts_from_the_snapshot():
