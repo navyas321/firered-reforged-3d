@@ -592,7 +592,7 @@ pub(super) const TAKES: [Shot; 16] = [
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
         turn: None,
-        tail: 60,
+        tail: 150,
         cut_seconds: 30,
         sound: Sound::Effects,
         event: Event::Talk { stand: Cell(9, 6), face: WEST },
@@ -652,7 +652,7 @@ pub(super) const TAKES: [Shot; 16] = [
         hold: 0,
         max_frames: 6000,
     },
-    // Nugget Bridge, as nugget-bridge: BLASTOISE's HYDRO PUMP on ETHAN's Pokemon, the river beside (B7); ends 60 frames after the hit.
+    // Nugget Bridge, as nugget-bridge: BLASTOISE's HYDRO PUMP on ETHAN's Pokemon, the river beside (B7); ends 100 frames after the hit (the cut runs 78 past it).
     Shot {
         name: "nugget-pump",
         start: ("route24", Cell(12, 21)),
@@ -661,7 +661,7 @@ pub(super) const TAKES: [Shot; 16] = [
         follower: None,
         roaming: false,
         turn: None,
-        tail: 60,
+        tail: 100,
         cut_seconds: 8,
         sound: Sound::Effects,
         event: Event::Talk { stand: Cell(12, 20), face: NORTH },
@@ -1059,7 +1059,8 @@ pub(super) struct ReelState {
     foe_hits: u32,
     faints: u32,
     last_hit: u32,
-    fainted: [bool; 2],
+    faints_seen: [u32; 2],
+    won_at: Option<u32>,
     won: bool,
     talked: bool,
     scene: bool,
@@ -1500,6 +1501,11 @@ pub(super) fn hit_mark(side: usize, n: u32) -> String {
     if side == 0 { format!("hit-{n}") } else { format!("foe-hit-{n}") }
 }
 
+/// Whether the win has been SHOWN: `at` keeps the foe's faints shown when the core first said won; the win is on screen once one more has been.
+fn won_shown(at: &mut Option<u32>, won: bool, foe_faints: u32) -> bool {
+    won && foe_faints > *at.get_or_insert(foe_faints)
+}
+
 /// Whether the battle's take is over: at the lead's first hit, the first faint, or the win (REEL-2-PLAN section 6).
 pub(super) fn battle_over(end: End, hits: u32, faints: u32, won: bool) -> bool {
     match end {
@@ -1674,14 +1680,13 @@ pub(super) fn act(
                 }
             }
             for side in 0..2 {
-                let down = battle.battle.mons.get(side).is_some_and(|m| m.hp == 0);
-                if down && !rs.fainted[side] {
+                while rs.faints_seen[side] < director.player.faints_shown[side] {
+                    rs.faints_seen[side] += 1;
                     rs.faints += 1;
                     rs.marks.push((format!("faint-{}", rs.faints), rs.asked));
                 }
-                rs.fainted[side] = down;
             }
-            if battle.battle.winner == Some(0) && !rs.won {
+            if !rs.won && won_shown(&mut rs.won_at, battle.battle.winner == Some(0), director.player.faints_shown[1]) {
                 rs.won = true;
                 rs.marks.push(("battle-won".into(), rs.asked));
             }
@@ -2508,6 +2513,25 @@ mod tests {
         assert!(!battle_over(End::Won, 3, 2, false) && battle_over(End::Won, 0, 0, true));
         assert!(plays_the_asked_song((278, true), 278) && !plays_the_asked_song((296, true), 278), "another tune");
         assert!(!plays_the_asked_song((278, false), 278), "the map's own song, not asked for");
+    }
+
+    /// The core resolves a whole turn when the move is chosen: a win is the take's only when the last faint has been SHOWN, else the take ended before the finisher.
+    #[test]
+    fn a_win_is_marked_when_its_faint_has_been_shown_not_when_the_turn_is_resolved() {
+        let mut at = None;
+        assert!(!won_shown(&mut at, false, 1));
+        assert!(!won_shown(&mut at, true, 1), "resolved: the first Pokemon's faint was shown turns ago, the last one's not yet");
+        assert!(!won_shown(&mut at, true, 1));
+        assert!(won_shown(&mut at, true, 2), "the last faint is on screen");
+    }
+
+    /// Each cut of edit-reel2.json after a mark fits in what its take films after that mark: the frames from the mark to the cut's end.
+    #[test]
+    fn a_takes_tail_holds_the_cuts_made_after_its_mark() {
+        for (take, after) in [("nugget-pump", 78), ("gym-misty", 107)] {
+            let tail = shot_named(take).unwrap().tail;
+            assert!(tail >= after, "{take}: the cut runs {after} frames past the mark the take ends on, the tail is {tail}");
+        }
     }
 
     /// reel 2 W1: the pond takes walk pallet-pond's way with the camera lowered and turned; their preferences carry it, and the other takes leave the camera alone.
