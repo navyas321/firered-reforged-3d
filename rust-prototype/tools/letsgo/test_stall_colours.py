@@ -28,3 +28,36 @@ def test_the_stalls_things_keep_their_own_colours_whatever_the_tiles_average(mon
     plain = str(tmp_path / "kerb_plain.glb")
     rooms.kerb_piece(plain, 1.0, 1.0)
     assert colours(kerb) != colours(plain), "a stone thing keeps the colour of its own stone"
+
+
+def test_the_wooden_posts_and_the_white_pillar_keep_their_own_colours(monkeypatch, tmp_path):
+    # BUG-023393bd: two thin posts cover little of their cell, so the tile's average is grass: they stood as grey-green blocks in the Safari Zone
+    monkeypatch.setattr(tile_colour, "cell_rgb", lambda *a: (0.47, 0.64, 0.54, 1.0))      # fuchsia 0x230, the grass round the posts
+    fm = dict(cells=[0], tiles=["X"])
+    own = {"post": lambda p: rooms.posts_piece(p, 1.0, 1.0), "post column": lambda p: rooms.posts_piece(p, 1.0, 1.0, down=True),
+           "pillar": lambda p: rooms.post_piece(p, 1.0, 1.0), "mailbox": lambda p: rooms.mailbox_piece(p, 1.0, 1.0)}
+    for made, plain_piece in own.items():
+        got, plain = str(tmp_path / (made.replace(" ", "_") + ".glb")), str(tmp_path / (made.replace(" ", "_") + "_plain.glb"))
+        rooms.made_fill(made, got, fm, (0, 0))
+        plain_piece(plain)
+        assert colours(got) == colours(plain), made
+
+
+def test_the_posts_row_names_every_map_with_a_post():
+    """By the rule, never by hand (FR3D_WRITE_ROW=1 writes it)."""
+    import json
+
+    import area_rules
+    import game_data
+    with open(game_data.data_file("world.json", rooms.PROTO), encoding="utf-8") as f:
+        maps = json.load(f)["maps"]
+    want = sorted(m["id"] for m in maps if not m.get("indoor") and m.get("map_type") != "MAP_TYPE_UNDERGROUND" and len(m.get("tilesets") or []) > 1
+                  and any(c == "X" and area_rules.line_kind(m, x, z) in ("post", "post column", "pillar", "mailbox") for z, row in enumerate(m["tiles"]) for x, c in enumerate(row)))
+    path = os.path.join(rooms.PROTO, "..", "installer", "recipes", "letsgo_scenery", "the-wooden-posts-are-brown.json")
+    if os.environ.get("FR3D_WRITE_ROW"):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"id": "the-wooden-posts-are-brown", "areas": want, "at": "1.3.3",
+                                "changes": "The wooden posts stand brown, not as grey-green blocks, and the white posts white",
+                                "gains": "brown wooden posts"}, indent=2) + "\n")
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f)["areas"] == want
