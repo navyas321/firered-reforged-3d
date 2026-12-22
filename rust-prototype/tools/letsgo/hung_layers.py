@@ -12,6 +12,7 @@ import wet_rules
 import world_fit
 
 HANG = 0.2       # tiles over the walked height: a layer higher than this hangs
+CARD_HANG = 0.1  # tiles: a rock's mask card laid on the ground (`rockmask`) already hangs from this height (Route 18's seam: 0.17 over the soil, pale wedges with shadows)
 UNDER = 0.08     # tiles: the ground under it stands this near the walked height
 UP = 0.85        # a face that looks up (its normal's y): a floor, never a wall
 
@@ -28,11 +29,14 @@ def _height_at(tri, x, z):
 
 def hung_cells(files, fm, grid, res):
     """{cell: the height above which its ground goes} for every walked cell of `fm` under a hanging layer of the ground of `files`."""
-    faces = []
+    faces, cards = [], set()
     for path in files:
         for _, mat, tri in world_fit.glb_triangles(path, materials=True):
-            if wet_rules.GROUND((mat or '').split('|')[0]) and terrain.tri_normal_y(tri) > UP:
+            name = (mat or '').split('|')[0]
+            if wet_rules.GROUND(name) and terrain.tri_normal_y(tri) > UP:
                 faces.append(tri)
+                if 'rockmask' in name:
+                    cards.add(id(tri))
     at = collections.defaultdict(list)
     for tri in faces:
         for x in range(math.floor(min(v[0] for v in tri) + .5), math.floor(max(v[0] for v in tri) + .5) + 1):
@@ -50,11 +54,12 @@ def hung_cells(files, fm, grid, res):
             if y is None or cell in out or not area_rules.walkable(fm, *cell):
                 continue
             ground = terrain.sample(res, grid, x, z)
-            if not HANG < y - ground < world_fit.HEAD:
+            hang = CARD_HANG if id(tri) in cards else HANG
+            if not hang < y - ground < world_fit.HEAD:
                 continue
             below = (_height_at(t, x, z) for t in at[cell])
             if any(h is not None and abs(h - ground) <= UNDER for h in below):
-                out[cell] = terrain.sample(res, grid, *cell) + HANG
+                out[cell] = terrain.sample(res, grid, *cell) + hang
     return out
 
 
