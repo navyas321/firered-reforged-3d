@@ -231,3 +231,14 @@ def test_the_bar_cut_from_a_made_machine_has_closed_ends(tmp_path):
                         ends.add((p['material'], x))
     body = j['meshes'][0]['primitives'][0]['material']
     assert (body, -0.4) in ends and (body, 0.4) in ends, ends
+
+
+def test_a_tables_middle_slab_is_no_bar(tmp_path):
+    """BUG-9d78f3c7: the Rocket Warehouse's table has its legs at its ends, so the slab cut from its middle was the top alone; lifted to the floor it lay between the
+    tables as a flat strip. A slab that does not reach the piece's floor is no bar: the table is laid whole."""
+    import import_letsgo_rooms as rooms
+    src, dst = str(tmp_path / 'table.glb'), str(tmp_path / 'run.glb')
+    rooms.table_piece(src, 2.0, 1.0)
+    assert room_cover.straight_run(src, dst) is None and not os.path.exists(dst)
+    rooms.counter_piece(src, 2.0, 1.0, long=2.0)
+    assert room_cover.straight_run(src, dst) is not None, 'a counter stands on the floor and is a bar'

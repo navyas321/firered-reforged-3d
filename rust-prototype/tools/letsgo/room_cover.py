@@ -716,6 +716,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     along = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
     if cross > max_cross or max(ys) < 0.2 or (not box and min(cross, along) < 0.05):     # (a bar with no size is never laid; a box cut may be a flat rail)
         return None
+    if floor_at is None and not box and min(ys) > lo[1] + 0.1:
+        return None      # BUG-9d78f3c7: a top whose legs stand at the piece's ends is no bar: lifted to the floor it lay there as a flat strip; the piece is laid whole
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
     floor = min(ys) if floor_at is None else floor_at
     if box:
