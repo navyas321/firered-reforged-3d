@@ -6156,10 +6156,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         + (f' (first {ramps[:8]})' if ramps else ''))
     if cave and MAPS.get(mid, {}).get('terraced'):
         cave_treads(mid, fm, grid, res, out, entries_out, log)      # CAVE-FALLS-STAIRS part S: before the walking height is read off the drawn floor (MC-10)
-    if not cave and not stand and mid not in HARBOUR_MAPS and area_rules.open_sea_sides(fm):
+    if not cave and not stand and mid not in HARBOUR_MAPS and area_rules.sea_apron_sides(fm, maps):
         # route20-horizon-wedges: the sea of the models' own is a donor rectangle that ends inside the picture; on the sides that open on the sea (no connected map, a sea edge)
         # it is carried on as the harbours' is (wet_rules.write_sea_apron), from the first scene file that holds a flat sea sheet
-        sides_ = area_rules.open_sea_sides(fm)
+        sides_ = area_rules.sea_apron_sides(fm, maps)
         far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
         for e_ in list(entries_out):
             if e_.get('building'):
@@ -7246,7 +7246,8 @@ def make_exterior(mid, models, out):
     # cell of the dock the sheet has no triangle on gets a quad of the sheet's own kind, so no bed shows through the sea (also where the ship has sailed).
     sea_gaps = wet_rules.sea_holes(sea_dst, [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W'])
     print(f'{mid}: water cells the donor sea sheet has no triangle on, laid with sheet: {len(sea_gaps)}', flush=True)
-    far = wet_rules.write_sea_apron(far_dst, sea_dst, ['down', 'left', 'right', 'up'], fill=sea_gaps)
+    # sea-past-the-edge: where the border is water the game lays the sea past every edge, so only the holes are laid here
+    far = wet_rules.write_sea_apron(far_dst, sea_dst, [] if area_rules.border_is_water(fm, world()) else ['down', 'left', 'right', 'up'], fill=sea_gaps)
     if far:
         extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides, and over the water cells the donor's sheet has holes on (BUG-bb4a0f42, BUG-2bb4ca64)",
                           sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))
