@@ -4724,11 +4724,22 @@ def stood_on(item, info, surface):
     item["stand"] = h if h is not None else round(max(p[1] for t in surface for p in t), 3)
 
 
+# center-grey-slab (BUG-af6fc074): a stool FireRed names by its colour wears that colour. The colour of its cell's tile is mostly the floor's, and the seat stood
+# there as a flat grey slab under RED.
+STOOL_COLOURS = {"yellow": (0.93, 0.74, 0.20, 1.0), "blue": (0.28, 0.52, 0.86, 1.0)}
+
+
+def seat_colour(kind, tint):
+    """The colour a made seat of `kind` takes: the one its kind names, else its tile's (`tint`)."""
+    return next((c for word, c in STOOL_COLOURS.items() if word in kind.split()), tint)
+
+
 def stool_piece(out, w, d, colour=None):
-    """walkable-furniture: a square cushioned stool on a short dark base, in its tile's colour (the Pokemon Centers' yellow and blue pairs round the glass tables)."""
-    base = [((-0.22, 0.0, -0.22), (0.22, 0.1, 0.22))]
-    pad = [((-0.3, 0.1, -0.3), (0.3, 0.26, 0.3))]
-    return _made_parts(out, [("base", tone(colour, (0.35, 0.36, 0.40, 1.0), 0.55), base), ("pad", tone(colour, (0.90, 0.78, 0.35, 1.0)), pad)])
+    """walkable-furniture: a square cushioned stool on four short dark legs, in the colour its kind names (the Pokemon Centers' yellow and blue pairs round the
+    glass tables), else its tile's."""
+    legs = [((x - 0.05, 0.0, z - 0.05), (x + 0.05, 0.17, z + 0.05)) for x in (-0.21, 0.21) for z in (-0.21, 0.21)]
+    pad = [((-0.3, 0.17, -0.3), (0.3, 0.26, 0.3))]
+    return _made_parts(out, [("legs", (0.30, 0.22, 0.16, 1.0), legs), ("pad", tone(colour, (0.90, 0.78, 0.35, 1.0)), pad)])
 
 
 def telephone_piece(out, w, d, colour=None):
@@ -5724,6 +5735,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
             maker = MAKERS[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
+            if how == "stool":
+                tint = seat_colour(kind, tint)
             size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
