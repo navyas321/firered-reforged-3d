@@ -402,7 +402,17 @@ def test_a_road_eased_down_to_the_next_map_is_no_hole():
     assert not any(map(any, md['cut_mark'])) and abs(md['lay']['y'](0.0, 0.0) - grid[1][2]) < 0.2
 
 
-PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
+# 1.3.3's torn paths (Routes 14 and 15, seen 12-22): a level FireRed path the model crosses with a wall or a tall step. (A channel across such a path, one or two
+# cells wide, and uneven cross slopes break these properties still: not taken by the plan.)
+def wall_across_the_path():
+    return run(firered(['......'] * 3), [flat(-0.5, 2.49, 0.0, 3), (LAWN, 2.49, 2.5, -0.5, 2.5, 0.0, 0.6), flat(2.5, 5.5, 0.6, 3)])
+
+
+def tall_step_across_the_path():
+    return run(firered(['......'] * 3), [flat(-0.5, 2.4, 0.0, 3), (LAWN, 2.4, 2.6, -0.5, 2.5, 0.0, 1.0), flat(2.6, 5.5, 1.0, 3)])
+
+
+PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high, wall=wall_across_the_path, tall=tall_step_across_the_path)
 
 
 @pytest.mark.parametrize('piece', sorted(PIECES))
