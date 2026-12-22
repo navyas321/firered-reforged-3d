@@ -13996,9 +13996,11 @@ mod standing_pokemon_tests {
             if screen.battle.legendary != legendary {
                 failures.push(format!("{script}: legendary battle is {}, FireRed's is {legendary}", screen.battle.legendary));
             }
-            let song = if kind == "MEWTWO" { 340 } else { 0 };
+            // StartLegendaryBattle (battle_setup.c 360 and 363): MEWTWO has MUS_VS_MEWTWO (340), DEOXYS MUS_VS_DEOXYS (339), the rest MUS_VS_LEGEND (0 here).
+            // The test knew only MEWTWO's: the Deoxys song landed on the stack after it was written.
+            let song = match kind { "MEWTWO" => 340, "DEOXYS" => 339, _ => 0 };
             if legendary && screen.battle.legendary_song != song {
-                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, if song == 340 { "MUS_VS_MEWTWO" } else { "MUS_VS_LEGEND" }));
+                failures.push(format!("{script}: the song is {}, FireRed's is {}", screen.battle.legendary_song, match song { 340 => "MUS_VS_MEWTWO", 339 => "MUS_VS_DEOXYS", _ => "MUS_VS_LEGEND" }));
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");

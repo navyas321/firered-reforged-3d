@@ -94,8 +94,7 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("save", Sound::Effect("SE_SAVE")),
     ("save.fail", Sound::Effect("SE_BOO")),
     ("shop", Sound::Effect("SE_SHOP")),
-    // hall_of_fame.c 466 and 573: the record is saved, and the applause when the screen is left.
-    ("save", Sound::Effect("SE_SAVE")),
+    // hall_of_fame.c 466 and 573: the record is saved ("save" above), and the applause when the screen is left.
     ("applause", Sound::Effect("SE_APPLAUSE")),
     ("door", Sound::Effect("SE_DOOR")),
     // DoWarp (field_fadetransition.c 541) and Task_StairWarp (818): a mat, a cave's mouth, a ladder and a stairs.
