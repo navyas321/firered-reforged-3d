@@ -50,7 +50,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tree_tops
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, low_over_walked, rock_tips, lip_close  # noqa: E402
 import stand_in  # noqa: E402
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
@@ -381,6 +381,7 @@ def bare_samples(fm, layers, holes, res, grid=None):
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
 CENTRE_STEP = 0.25   # the most a walkable cell's centre may differ from the centre of the cell beside it across a border (the walk's pop is 0.3)
+TEAR_STEP = 0.2      # the last levelling's bound: a step of 0.26 across a path showed as a tear (1.3.3, Routes 14 and 15); two cells of one level end under it
 
 
 def soften_edges(fm, grid, res, maps, made, cap=CENTRE_STEP, rows=3, log=print, max_step=None, skip_cells=(), only=None):
@@ -507,9 +508,9 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
     under the walked cells either side of it (2.7 to 3.0, FireRed's elevation 3, the same on both maps), so the rock beside the neighbour's stood 3.4 lower.
     A blocked border cell whose neighbour across the border is blocked too takes the level of the walked cell that ends its run along the border (both
     maps' cells open there), the neighbour's own level where it is made and within ROCK_STEP of that (the seam stays level), or that walked cell's where
-    the neighbour is not made yet; a neighbour made off that level leaves the cell. Only a Sevii map's. Returns the cells set."""
+    the neighbour is not made yet; a neighbour made off that level leaves the cell. A Sevii map's; any other map: level_shared_rock. Returns the cells set."""
     if not stand_in.is_sevii(fm):
-        return 0
+        return level_shared_rock(fm, grid, res, maps, made, log=log)
     tiles = fm['tiles']
     set_cells = 0
     for c in fm['connections']:
@@ -547,6 +548,30 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
             k = j
     if set_cells:
         log(f"{fm['id']}: {set_cells} blocked border cell(s) stood on the model's ground far from FireRed's level: set to the level of the walked cell beside them")
+    return set_cells
+
+
+def level_shared_rock(fm, grid, res, maps, made, log=print):
+    """kanto-steps: two neighbouring maps give their shared border one height. A blocked border cell whose neighbour across the border is blocked too,
+    in a map already made, and stands more than ROCK_STEP from it takes its height (Fuchsia | Route 19 stood 1.26 apart, Route 14 | Route 15 1.13).
+    Rock within ROCK_STEP on both sides is not moved, however far from the walk. Returns the cells set."""
+    set_cells = 0
+    for c in fm['connections']:
+        nm, nb = maps.get(c['map']), made.get(c['map'])
+        if nm is None or nb is None:
+            continue
+        for a, b, _ in world_fit.shared_edge(fm, nm, c):
+            if fm['tiles'][a[1]][a[0]] != 'X' or nm['tiles'][b[1]][b[0]] != 'X':
+                continue
+            theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+            if abs(terrain.sample(res, grid, a[0], a[1]) - theirs) <= ROCK_STEP:
+                continue
+            for q in range(res):
+                for p in range(res):
+                    grid[a[1] * res + q][a[0] * res + p] = round(theirs, 3)
+            set_cells += 1
+    if set_cells:
+        log(f"{fm['id']}: {set_cells} blocked border cell(s) stood more than {ROCK_STEP} from the map beside: set to its height")
     return set_cells
 
 
@@ -4893,7 +4918,7 @@ def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
     if cave:
         return reshaped
     was = [row[:] for row in grid]
-    level_walkable(fm, grid, res, log=log, skip=held)
+    level_walkable(fm, grid, res, cap=TEAR_STEP, log=log, skip=held)
     if grid != was:
         straighten_risers(fm, grid, was, res, log=log, skip=held)
         stairs_slope(fm, grid, res, log)
@@ -4939,7 +4964,10 @@ def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, own_
         trench = area_rules.lay_trenches(fm, blank(), grid, res)
         if trench:
             log(f"{fm['id']}: a trench in the walked path: {len(trench)} sample(s) take the level beside it")
-        wrote = forced | trench      # a trench's samples are no hole: they are reshaped, and the model's ground is laid there
+        pits = area_rules.lay_closed_pits(fm, blank(), grid, res)
+        if pits:
+            log(f"{fm['id']}: a closed pit of blocked cells (a moat round a hut): {len(pits)} sample(s) take the walked level round it")
+        wrote = forced | trench | pits      # their samples are no hole: they are reshaped, and the model's ground is laid there
         wrote |= {(i, j) for x, z, _ in dry for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)}
         if wrote:
             reshaped = [row[:] for row in reshaped] if reshaped is not None else blank()
@@ -6503,6 +6531,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # was empty on Lavender and nothing moved: every hole sample under a removed strip is settled, bare or not)
         under = terrain.samples_under(strip_boxes, res, w, h)
         moved = terrain.settle_bare_grid(grid, holes, sorted(s for s in under if holes[s[0]][s[1]]), skip=under)
+        if not firered and not (MAPS.get(mid) or {}).get('released'):
+            # Route 16's dark sheet: a laid lawn wears the model's lawn beside it, not the game's own
+            lawn_dst = os.path.join(out, '%s_walk.glb' % mid)
+            info, laid_cells = harbour_rules.lawn_beside(lawn_dst, fm, [os.path.join(out, os.path.basename(e['path'])) for e in entries_out], grid, holes, res)
+            if info:
+                entries_out.append(dict(path='letsgo/%s' % os.path.basename(lawn_dst), source="the model's own lawn beside it, on the walkable cells with no ground",
+                                        sha256=hashlib.sha256(open(lawn_dst, 'rb').read()).hexdigest(), **info))
+                log(f'{mid}: the lawn beside laid on {len(laid_cells)} walkable cell(s) with samples of no ground')
         if moved:
             log(f'{mid}: {len(moved)} sample(s) of the game ground the grid held at a removed piece\'s height take the ground beside them (BUG-65bc14c9)')
         log(f'{mid}: {len(bare)} dry sample(s) nothing of the map draws, drawn by the game (BUG-7fe14cbb)'
@@ -8662,6 +8698,36 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
                 e['sha256'] = result[1][e['path']]
 
 
+def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
+    """one-island-rock-house: a building of one map that stands out over its neighbour is not run through by the neighbour's made rock. For every made map (`mids`,
+    or every map of `manifest`) the rock of its ground file under the plan of a connected map's buildings is cut away, as under its own (sevii_ground). The buildings'
+    files are only read. The entries' hashes are set."""
+    for mid in sorted(manifest):
+        if (mids is not None and mid not in mids) or mid not in maps_:
+            continue
+        ground = os.path.join(out, '%s_ground.glb' % mid)
+        entry = [e for e in manifest[mid]['scenes'] if os.path.basename(e['path']) == os.path.basename(ground)]
+        if not entry or not os.path.exists(ground):
+            continue
+        fm, plan = maps_[mid], []
+        for c in fm.get('connections') or ():
+            nb = maps_.get(c['map'])
+            if nb is None or c['map'] not in manifest:
+                continue
+            off = c['offset']
+            dx, dz = {'down': (off, len(fm['tiles'])), 'up': (off, -len(nb['tiles'])), 'left': (-len(nb['tiles'][0]), off), 'right': (len(fm['tiles'][0]), off)}[c['direction']]
+            for e in manifest[c['map']]['scenes']:
+                f = os.path.join(out, os.path.basename(e['path']))
+                if e.get('building') and os.path.exists(f):
+                    plan += [(n, mat, [(v[0] + dx, v[1], v[2] + dz) for v in t]) for n, mat, t in world_fit.glb_triangles(f, materials=True)]
+        plan = world_fit.building_plan(plan)
+        cut = fence_run.cut_samples(ground, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')) if plan else 0
+        if cut:
+            with open(ground, 'rb') as fh:
+                entry[0]['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+            log(f"{mid}: made rock: {cut} triangle(s) under a neighbour's building cut away")
+
+
 def border_key(unit):
     """The name a map of the borders pass keeps its own memory peak under (par.MemoryGate's kept figures); the wet rules' are 'wet:<map>'."""
     return 'borders:' + unit[1]
@@ -8779,6 +8845,7 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    under_neighbour_buildings(out, manifest, maps_, mids, log=log)
     over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     def bare(step, func):
         # A step over the whole run is no map's: never stopped.note'd (the updater would ask for a map of that name). It is said, and the run goes on.
@@ -8905,6 +8972,9 @@ def wet_unit_made(unit):
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
+        if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and rock_tips.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d0f4ae90
+            with open(path, 'w', encoding='utf-8') as fh:
+                json.dump(left, fh, indent=1)
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
@@ -8924,7 +8994,9 @@ def wet_unit_made(unit):
         entry = json.load(open(path, encoding='utf-8'))[mid]
         hill_mound.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # hill-foot-lime: a grass mound over a hill's blocked cells
         entry = json.load(open(path, encoding='utf-8'))[mid]
-        sea_reach.apply(out, entry, maps_[mid], log=lines.append, mid=mid)      # sea-edge-overlap: the cells past an edge the map's own sea sheet covers (the fill leaves them)
+        one_sea_files.apply(out, entry, maps_[mid], maps_, log=lines.append, mid=mid)      # one-sea: the open sea is the game's one sheet
+        if not (MAPS.get(mid) or {}).get('released'):
+            lip_close.apply(out, mid, entry, log=lines.append)      # BUG-7c8994d1: no sky between a lip and the face under it
     finally:
         wet_rules.MANIFEST = 'scenery.json'
         if os.path.exists(path):

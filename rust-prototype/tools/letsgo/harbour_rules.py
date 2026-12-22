@@ -590,17 +590,11 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
             return k
 
         for prim in j['meshes'][node['mesh']]['primitives']:
-            a = j['accessors'][prim['attributes']['POSITION']]
-            v = j['bufferViews'][a['bufferView']]
-            step = v.get('byteStride', 12)
-            at = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
             keys = []
-            for k in range(a['count']):
-                q = struct.unpack_from('<3f', raw, at + k * step)
-                world = [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]
-                keys.append(tuple(round(c, 3) for c in world))
-                rows.append((at + k * step, a, world, keys[-1]))
-            idx = [r[0] for r in _accessor(j, bytes(raw), start, prim['indices'])] if 'indices' in prim else list(range(a['count']))
+            for off, a, q in scene_points(j, raw, start, m, prim):
+                keys.append(tuple(round(c, 3) for c in q))
+                rows.append((off, a, q, keys[-1]))
+            idx = [r[0] for r in _accessor(j, bytes(raw), start, prim['indices'])] if 'indices' in prim else list(range(len(keys)))
             for t0 in range(0, len(idx) - 2, 3):
                 for k in idx[t0 + 1:t0 + 3]:
                     parent[find(keys[k])] = find(keys[idx[t0]])
@@ -629,7 +623,20 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     return moved
 
 
-def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(), decks=None, covered=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def scene_points(j, raw, start, m, prim):
+    """[(offset in `raw`, accessor, point in tiles)] of a primitive's vertices under the world matrix `m` of its node (low_over_walked._nodes). A scene file holds
+    centimetres under a root that scales them onto the tiles: a rule that compares a vertex with tiles reads it here, never from the accessor alone."""
+    a = j['accessors'][prim['attributes']['POSITION']]
+    v = j['bufferViews'][a['bufferView']]
+    step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    out = []
+    for k in range(a['count']):
+        q = struct.unpack_from('<3f', raw, at + k * step)
+        out.append((at + k * step, a, [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]))
+    return out
+
+
+def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, lawn=False):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     The cells of `keep` are not filled. A cave has no walk surface: its floor is the plan's (cave_plan.py, D-1352).
@@ -664,7 +671,7 @@ def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(),
         if is_walk_surface(short):
             surface.setdefault(cell, top[2])
         elif scenery_kinds.is_grass(short):
-            surface.setdefault(cell, None)
+            surface.setdefault(cell, top[2] if lawn else None)
     needs = {}
     roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: water under a roof: no deck
     for z in range(h):
@@ -704,6 +711,23 @@ def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(),
         else:
             quads.append(((x, z), best[1]))
     return quads, grass, rates
+
+
+def lawn_beside(path, fm, files, grid, holes, res):
+    """Route 16's dark sheet: a walked cell with samples of no model ground, whose nearest walk surface is the model's lawn, was left to the game, which draws its own
+    darker lawn there: a patch with a seam in colour. It is laid at `path` in the picture of the model's lawn beside it and its samples are no holes any more (`holes`
+    is changed in place). -> (the file's manifest info or None, the cells laid)."""
+    covered = {}
+    quads, _, rates = plan_walk(fm, files, grid, holes, res, covered=covered, lawn=True)
+    quads = [(c, m) for c, m in quads if scenery_kinds.is_grass(m.split('|')[0])]
+    info = write_walk(path, quads, rates, files, grid, res, tiles=fm['tiles'], closed=WALK_CLOSED, covered=covered)
+    if not info:
+        return None, []
+    for (cx, cz), _ in quads:
+        for dj in range(res):
+            for di in range(res):
+                holes[cz * res + dj][cx * res + di] = False
+    return info, [c for c, _ in quads]
 
 
 WALK_CLOSED = 'WX'      # the tiles a walked cell's floor does not read across: water and blocked cells (the rock beside a cave floor stands high)

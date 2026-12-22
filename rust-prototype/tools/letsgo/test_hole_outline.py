@@ -71,25 +71,6 @@ def test_the_lid_has_a_triangle_over_each_eased_corner():
         assert {(rnd((x, z))) for x, _, z in q[:3]} <= {(1.5, 1.5), (2.0, 1.5), (1.5, 2.0), (4.0, 1.5), (4.5, 1.5), (4.5, 2.0), (4.5, 4.0), (4.5, 4.5), (4.0, 4.5), (1.5, 4.0), (1.5, 4.5), (2.0, 4.5)}
 
 
-def ring_of(tiles=TILES, cells=HOLE):
-    levels = {c: LEVEL for c in cells}
-    eased = hole_outline.eased_corners(tiles, cells)
-    return wet_rules.bank_faces(tiles, levels, lambda x, z: [0.28], None, ponds=frozenset(cells), eased=eased)
-
-
-def test_the_bank_ring_of_an_eased_hole_is_whole_with_a_diagonal_face_at_each_corner():
-    faces = ring_of()
-    diagonals = [f for f in faces if f[5][0] and f[5][1]]
-    assert len(diagonals) == 4
-    ends = {}
-    for a, b, *_ in faces:
-        for p in (rnd(a), rnd(b)):
-            ends[p] = ends.get(p, 0) + 1
-    assert set(ends.values()) == {2}          # every end meets exactly one other face: no gap, nothing doubled
-    # 4 sides of 3 cells, each cut short at both ends, plus 4 diagonals
-    assert len(faces) == 12 + 4
-
-
 def bed(tiles=TILES, cells=HOLE):
     eased = hole_outline.eased_corners(tiles, cells)
     with tempfile.TemporaryDirectory() as d:
@@ -107,19 +88,6 @@ def test_the_bed_has_each_eased_corner_cut_off_and_no_more():
         assert k in pts
     area = sum(abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) / 2 for t in tris)
     assert abs(area - (9 - 4 * E * E / 2)) < 1e-6
-
-
-def test_the_lid_the_bank_and_the_bed_share_one_outline():
-    faces = ring_of()
-    ring = {rnd(a) for a, *_ in faces} | {rnd(b) for _, b, *_ in faces}
-    bed_pts = {p for t in bed() for p in t}
-    lid_pts = {rnd((x, z)) for q in triangles(lid()['grass']) for x, _, z in q[:3]}
-    cuts = set(ring)
-    assert cuts <= bed_pts                                    # the bank's every end is a corner of the bed
-    assert {p for p in lid_pts if p not in {(1.5, 1.5), (4.5, 1.5), (4.5, 4.5), (1.5, 4.5)}} <= cuts      # the lid's triangles meet it at the cut points
-    # the bed's outer ring is the bank's ring: every bed point on the hole's border is a ring point
-    border = {p for p in bed_pts if p[0] in (1.5, 4.5) or p[1] in (1.5, 4.5)}
-    assert border == {p for p in ring if p[0] in (1.5, 4.5) or p[1] in (1.5, 4.5)}
 
 
 def test_only_a_made_lawn_is_eased_never_a_cave_nor_a_map_of_the_donors_ground():

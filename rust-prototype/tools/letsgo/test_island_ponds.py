@@ -49,7 +49,10 @@ def test_an_island_ponds_foam_and_bank_stand_at_the_ponds_own_level():
     assert wet_rules.island_pond_levels(dict(heights, water=None)) == {}
     donor = (0, 0, -0.5, -0.47, 0.3, "wave", "sea.glb", (0.0, 0.0, 0.0, 0.0))
     strips = wet_rules.shore_strips(fm["tiles"], [], [], frozenset(levels), donor, levels)
-    assert strips and all("-0.5" not in str(s) and "1.4" in str(s) for s in strips), strips[:2]
+    sea = [s for s in strips if s[1] == s[3] == 0.5]      # the shore of the north sea: it takes a strip of its own (design-banks rule g), at the sea
+    pond = [s for s in strips if s not in sea]
+    assert len(sea) == 12 and all(s[5] == s[6] == -0.5 for s in sea), sea[:2]
+    assert len(pond) == 8 and all(s[5] == s[6] == 1.4 for s in pond), pond[:2]
 
 
 def test_the_wet_step_to_its_end_on_an_island_with_a_pond(tmp_path):

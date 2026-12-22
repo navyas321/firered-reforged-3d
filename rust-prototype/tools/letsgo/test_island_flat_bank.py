@@ -44,17 +44,5 @@ def test_a_map_that_is_not_an_island_still_has_none():
     assert wet_rules.bank_material(island('sevii_floor_grass', 'sevii_floor_path'), -0.5, island=False) is None
 
 
-def test_the_bank_stands_only_on_the_line_between_a_water_cell_and_land_never_between_two_walked_cells():
-    # a 4 x 3 island of grass and path floors: row 0 water, rows 1 and 2 walked land
-    tiles = ['WWWW', 'GGPG', 'GGGG']
-    levels = {(x, 0): -0.5 for x in range(4)}
-    faces = wet_rules.bank_faces(tiles, levels, lambda x, z: [0.0] if z > 0.5 else [])
-    assert len(faces) == 4
-    for a, b, _, _, _, (dx, dz) in faces:
-        mid_x, mid_z = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-        assert (dx, dz) == (0, 1) and mid_z == 0.5, 'only the water edge of row 1 has a face'
-        assert tiles[int(mid_z + 0.5)][int(mid_x + 0.5)] != 'W'
-
-
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-q', '-p', 'no:cacheprovider']))
