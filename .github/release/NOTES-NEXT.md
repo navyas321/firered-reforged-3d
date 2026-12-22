@@ -62,6 +62,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Celadon City's Gym sign has no brown block beside it.
 - Dirt round a hole stays dirt, with no lime edging in square steps (Route 4 and more), and the corner of Pallet Town's pond is level.
 - Cave walls have no black gaps at their foot.
+- No fence is drawn across open ground you walk through.
 
 **Rooms**
 
