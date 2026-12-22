@@ -85,10 +85,10 @@ def test_every_outdoor_thing_has_a_maker_or_is_listed():
 
 
 def test_a_thing_without_a_maker_is_found():
-    """A made-up map: one handrail cell no rule makes, one beside it that the map's fences take."""
-    m = dict(tiles=[".XX"], cells=[1, 786, 787], tilesets=["primary/general", "secondary/saffron_city"], signs=[], props=[], fence_metatiles=[787], behaviors=[0] * 3,
+    """A made-up map: one fountain cell no rule makes, one beside it that the map's fences take."""
+    m = dict(tiles=[".XX"], cells=[1, 720, 721], tilesets=["primary/general", "secondary/celadon_city"], signs=[], props=[], fence_metatiles=[721], behaviors=[0] * 3,
              stone_metatiles=[], warps=[], connections=[])
-    assert outdoor_without_a_maker([m]) == {("handrail", "secondary/saffron_city"): {786}}
+    assert outdoor_without_a_maker([m]) == {("fountain", "secondary/celadon_city"): {720}}
 
 
 def test_every_room_thing_has_a_maker_or_is_listed():
