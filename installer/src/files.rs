@@ -17,11 +17,20 @@ pub struct Rom {
 
 /// Checks that `path` is an unmodified Pokémon FireRed (USA) dump. Errors are plain-language.
 pub fn identify_rom(path: &Path) -> Result<Rom, String> {
+    identify_rom_counted(path, &std::sync::atomic::AtomicU64::new(0))
+}
+
+/// `identify_rom`, with the bytes counted in `come` as they arrive.
+pub fn identify_rom_counted(path: &Path, come: &std::sync::atomic::AtomicU64) -> Result<Rom, String> {
     let meta = std::fs::metadata(path).map_err(|_| "This file can't be opened.".to_string())?;
     if meta.len() > 64 << 20 {
         return Err("This file is too big to be a Game Boy Advance game.".into());
     }
-    let bytes = std::fs::read(path).map_err(|_| "This file can't be read.".to_string())?;
+    let mut bytes = vec![0u8; meta.len() as usize];
+    let got = std::fs::File::open(path)
+        .and_then(|mut f| crate::watched::fill(&mut f, &mut bytes, come))
+        .map_err(|_| "This file can't be read.".to_string())?;
+    bytes.truncate(got);
     let code = bytes.get(0xAC..0xB0).unwrap_or_default();
     let sha = sha1_smol::Sha1::from(&bytes).digest().to_string();
     match (code, sha.as_str()) {

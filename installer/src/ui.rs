@@ -86,6 +86,8 @@ pub struct App {
     start_menu: bool,
     desktop: bool,
     rom: Pick<Rom>,
+    /// The chosen FireRed file while it is read, on its own thread.
+    reading_rom: Option<crate::watched::Watched<Result<Rom, String>>>,
     game: Pick<Nsp>,
     update: Pick<Nsp>,
     keys: Pick<Keys>,
@@ -161,6 +163,7 @@ impl App {
             start_menu,
             desktop,
             rom: Pick::default(),
+            reading_rom: None,
             game: Pick::default(),
             update: Pick::default(),
             keys: Pick::default(),
@@ -334,6 +337,7 @@ impl App {
     /// Update or repair: copy the game files again without importing anything.
     fn update_game(&mut self, ctx: &egui::Context) {
         self.rom.clear();
+        self.reading_rom = None;
         self.game.clear();
         self.update.clear();
         self.keys.clear();
@@ -669,6 +673,13 @@ impl eframe::App for App {
         if self.close_when_done && !running {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if let Some(read) = &self.reading_rom {
+            match read.done(std::time::Duration::ZERO) {
+                Ok(Some(result)) => (self.rom.result, self.reading_rom) = (Some(result), None),
+                Err(()) => (self.rom.result, self.reading_rom) = (Some(Err("This file can't be read.".into())), None),
+                Ok(None) => ctx.request_repaint_after(std::time::Duration::from_millis(250)),
+            }
+        }
         // SL-1, SL-3, SL-5: the header in the game's flame, the steps as pills under it, the prompt bar.
         egui::Panel::top("header")
             .exact_size(64.0)
@@ -794,8 +805,15 @@ impl App {
             Page::Working => {
                 if let Some(job) = &self.job {
                     let stopping = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
-                    if ui.add_enabled(!stopping, secondary(if stopping { "Stopping…" } else { "Cancel" })).clicked() || (esc && !stopping) {
-                        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    // While one of the player's files is read the button is Stop: Setup goes on without that file.
+                    let reading = job.status.lock().unwrap().reading;
+                    let label = if stopping { "Stopping…" } else if reading { "Stop" } else { "Cancel" };
+                    if ui.add_enabled(!stopping, secondary(label)).clicked() || (esc && !stopping) {
+                        if reading {
+                            job.status.lock().unwrap().skip = true;
+                        } else {
+                            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                     }
                 }
             }
@@ -1066,12 +1084,27 @@ impl App {
             let (picked, cleared) = file_row(ui, "Game file (.gba)", self.rom.path.as_deref(), ("Game Boy Advance game", &["gba"]), "Choose your Pokémon FireRed (USA) file");
             if cleared {
                 self.rom.clear();
+                self.reading_rom = None;
             }
             if let Some(p) = picked {
-                self.rom.result = Some(files::identify_rom(&p));
+                let file = p.clone();
+                self.reading_rom = Some(crate::watched::Watched::start(move |come| files::identify_rom_counted(&file, come)));
+                self.rom.result = None;
                 self.rom.path = Some(p);
             }
-            if let (true, None, Some(line)) = (rom_added, &self.rom.path, &rom_stale) {
+            if let Some(read) = &mut self.reading_rom {
+                let name = self.rom.path.as_deref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let line = read.line(&name, crate::watched::QUIET);
+                let mut stop = false;
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(RichText::new(line).color(DIM)).wrap());
+                    stop = ui.add(secondary("Stop")).clicked();
+                });
+                if stop {
+                    self.rom.clear();
+                    self.reading_rom = None;
+                }
+            } else if let (true, None, Some(line)) = (rom_added, &self.rom.path, &rom_stale) {
                 row_todo(ui, line);
             } else if rom_added && self.rom.path.is_none() {
                 row_status(ui, Some("Already added. Choose a file only to add it again."), None, "");

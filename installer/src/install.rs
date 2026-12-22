@@ -122,6 +122,9 @@ pub struct Status {
     /// Counts only the new lines a helper printed. A helper that spins the processor or writes in a loop but prints
     /// nothing for ever moves `pulse` and not this; `watch`'s second, longer limit reads it.
     pub lines: u64,
+    /// One of the player's files is being read: the window's button is Stop, which goes on without that file (`skip`).
+    pub reading: bool,
+    pub skip: bool,
 }
 
 pub type Shared = Arc<Mutex<Status>>;
@@ -368,43 +371,49 @@ impl Drop for Updating {
     }
 }
 
-/// How long Setup waits for one of the player's files to answer when it reads it to see whether it changed. A file on a drive that has gone, on a
-/// share that does not answer, or one a cloud folder has to download first can keep the read waiting with no end.
-const SOURCE_WAIT: Duration = Duration::from_secs(5 * 60);
-
-/// `read` on a thread of its own, waited for at most `limit` and no longer than the player lets it (`cancel`). A read that never returns is left behind.
-fn read_within<T: Send + 'static>(limit: Duration, cancel: &AtomicBool, read: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(read());
-    });
-    let began = std::time::Instant::now();
-    loop {
-        match rx.recv_timeout(Duration::from_millis(100).min(limit)) {
-            Ok(value) => return Ok(value),
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("the read stopped unexpectedly".into()),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if cancel.load(Ordering::Relaxed) => return Err(CANCELLED.into()),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if began.elapsed() >= limit => return Err("no answer".into()),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-        }
+/// Waits for a read of one of the player's files, saying in the window how it goes. No time limit: it ends when the read does, when the player stops
+/// it (Setup goes on without that file) or when the whole run is cancelled.
+fn follow<T: Send + 'static>(cx: &mut Ctx, name: &str, mut read: crate::watched::Watched<T>, quiet: Duration) -> Result<T, String> {
+    {
+        let mut s = cx.st.lock().unwrap();
+        (s.reading, s.skip) = (true, false);
     }
+    let out = loop {
+        match read.done(Duration::from_millis(100)) {
+            Ok(Some(value)) => break Ok(value),
+            Err(()) => break Err(format!("The read of {name} broke off. Run Setup again.")),
+            Ok(None) => {}
+        }
+        if cx.st.lock().unwrap().skip {
+            break Err(format!("Setup went on without {name}: you stopped the reading of it. Choose it again, or run Setup again when it can be read."));
+        }
+        if cx.cancelled() {
+            break Err(CANCELLED.into());
+        }
+        let line = read.line(name, quiet);
+        cx.activity(&line, None);
+    };
+    let mut s = cx.st.lock().unwrap();
+    (s.reading, s.skip) = (false, false);
+    drop(s);
+    out
 }
 
-/// The notes' records of the player's files a part reads (name, size, fingerprint), each said in the log before it is read. A file that cannot be read
-/// is left out, as before; one that does not answer within `limit` ends the part with a message.
-fn sources_of(cx: &mut Ctx, what: &str, paths: &[PathBuf], limit: Duration) -> Result<Vec<crate::notes::Source>, String> {
+/// The notes' records of the player's files a part reads (name, size, fingerprint), each named in the log before it is read. A file that cannot be read
+/// is left out, as before; one the player stops the reading of ends the part with a message.
+fn sources_of(cx: &mut Ctx, what: &str, paths: &[PathBuf]) -> Result<Vec<crate::notes::Source>, String> {
     let mut sources = Vec::new();
     for path in paths {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         cx.mark(&format!("{what}: reading {name} to see whether it changed"));
         let file = path.clone();
-        match read_within(limit, cx.cancel, move || crate::notes::fingerprint(&file)) {
+        let read = crate::watched::Watched::start(move |come| crate::notes::fingerprint_counted(&file, come));
+        match follow(cx, &name, read, crate::watched::QUIET) {
             Ok(Ok(source)) => sources.push(source),
             Ok(Err(_)) => {}
-            Err(e) if e == CANCELLED => return Err(e),
             Err(e) => {
-                cx.log(&format!("{what}: {name} could not be read ({e} in {} seconds)", limit.as_secs()));
-                return Err(format!("Setup could not read {name}. Check that it is on a drive that is connected (a file in a cloud folder must be downloaded first), then try again."));
+                cx.log(&format!("{what}: {e}"));
+                return Err(e);
             }
         }
     }
@@ -453,7 +462,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     // makes its own group, not the whole source again. (BL-2928: a note says what an import made and from which
     // file: name, size, fingerprint; never the file. The keys file is never fingerprinted or named.)
     let rom_paths: Vec<_> = plan.rom.iter().map(|rom| rom.path.clone()).collect();
-    let rom_read = sources_of(&mut cx, "FireRed", &rom_paths, SOURCE_WAIT);
+    let rom_read = sources_of(&mut cx, "FireRed", &rom_paths);
     let rom_sources = rom_read.clone().unwrap_or_default();
     let rom_groups = plan.rom.as_ref().filter(|_| rom_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "FireRed", &rom_sources, plan.again.firered)).unwrap_or_default();
     let lg_paths: Vec<_> = plan
@@ -462,7 +471,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .flat_map(|lg| std::iter::once(&lg.game.path).chain(lg.update.as_ref().map(|u| &u.path)))
         .cloned()
         .collect();
-    let lg_read = sources_of(&mut cx, "Let's Go", &lg_paths, SOURCE_WAIT);
+    let lg_read = sources_of(&mut cx, "Let's Go", &lg_paths);
     let lg_sources = lg_read.clone().unwrap_or_default();
     let lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
     // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, and the Let's Go import carries the ones the game has over
@@ -476,7 +485,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .flat_map(|bd| std::iter::once(&bd.game.path).chain(bd.update.as_ref().map(|u| &u.path)))
         .cloned()
         .collect();
-    let bd_read = sources_of(&mut cx, "Brilliant Diamond", &bd_paths, SOURCE_WAIT);
+    let bd_read = sources_of(&mut cx, "Brilliant Diamond", &bd_paths);
     let bd_sources = bd_read.clone().unwrap_or_default();
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
@@ -3439,15 +3448,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A file that does not answer ends the wait at the limit, and Stop ends it at once.
+    /// A file that never delivers is waited for, named, and ended by Stop with the message; nothing ends it before.
     #[test]
-    fn a_file_that_does_not_answer_is_not_waited_for_without_end() {
-        let slow = || std::thread::sleep(Duration::from_secs(3));
+    fn a_file_that_never_delivers_ends_on_stop_with_the_message() {
+        let st: Shared = Arc::new(Mutex::new(Status::default()));
+        let cancel = AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let (release, never) = std::sync::mpsc::channel::<()>();
+        let read = crate::watched::Watched::start(move |_| never.recv().is_ok());
+        let st2 = st.clone();
+        let player = std::thread::spawn(move || {
+            let began = std::time::Instant::now();
+            while began.elapsed() < Duration::from_secs(3) && !st2.lock().unwrap().activity.starts_with("Waiting for gone.nsp") {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let seen = st2.lock().unwrap().clone();
+            st2.lock().unwrap().skip = true;
+            std::thread::sleep(Duration::from_secs(3));
+            drop(release);      // the read is let go only long after Stop, so a Stop that is not heard fails the test instead of hanging it
+            seen
+        });
         let began = std::time::Instant::now();
-        assert_eq!(read_within(Duration::from_millis(300), &AtomicBool::new(false), slow), Err("no answer".to_string()));
-        assert_eq!(read_within(Duration::from_secs(60), &AtomicBool::new(true), slow), Err(CANCELLED.to_string()));
-        assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
-        assert_eq!(read_within(Duration::from_secs(5), &AtomicBool::new(false), || 7), Ok(7));
+        let out = follow(&mut cx, "gone.nsp", read, Duration::from_millis(300));
+        assert!(began.elapsed() < Duration::from_secs(3), "Stop ends it at once: {:?}", began.elapsed());
+        let seen = player.join().unwrap();
+        assert!(seen.reading && seen.activity.starts_with("Waiting for gone.nsp") && seen.activity.ends_with("Stop goes on without it."), "{}", seen.activity);
+        assert!(out.clone().is_err_and(|e| e.starts_with("Setup went on without gone.nsp")), "{out:?}");
+        assert!(!st.lock().unwrap().reading && !cancel.load(Ordering::Relaxed), "the rest of the run is not cancelled");
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see

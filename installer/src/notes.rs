@@ -152,17 +152,22 @@ pub struct Note {
 /// SHA-1 of the size and the first and last MiB: tells "the same file" from "a different file"
 /// without reading a 4 GB game.
 pub fn fingerprint(path: &Path) -> std::io::Result<Source> {
-    use std::io::{Read, Seek, SeekFrom};
+    fingerprint_counted(path, &std::sync::atomic::AtomicU64::new(0))
+}
+
+/// `fingerprint`, with the bytes counted in `come` as they arrive.
+pub fn fingerprint_counted(path: &Path, come: &std::sync::atomic::AtomicU64) -> std::io::Result<Source> {
+    use std::io::{Seek, SeekFrom};
     let mut f = std::fs::File::open(path)?;
     let size = f.metadata()?.len();
     let mut h = sha1_smol::Sha1::new();
     h.update(&size.to_le_bytes());
     let mut buf = vec![0u8; 1 << 20];
-    let n = f.read(&mut buf)?;
+    let n = crate::watched::fill(&mut f, &mut buf, come)?;
     h.update(&buf[..n]);
     if size > (2 << 20) {
         f.seek(SeekFrom::End(-(1 << 20)))?;
-        let n = f.read(&mut buf)?;
+        let n = crate::watched::fill(&mut f, &mut buf, come)?;
         h.update(&buf[..n]);
     }
     Ok(Source {
