@@ -1,4 +1,4 @@
-"""No room of a player's Setup stops over a piece: only a counter's open corner stops an import, and a named piece is one every file set has. usage: python -m pytest test_no_setup_stop.py"""
+"""No room of a player's Setup stops over a piece: a counter's open corner is closed by a bar made by rule, and a named piece is one every file set has. usage: python -m pytest test_no_setup_stop.py"""
 import json
 import os
 import re
@@ -28,9 +28,22 @@ def test_another_kind_round_a_corner_with_no_bar_is_made_and_no_stop(kind, bare,
     assert "run" not in cornered(kind, tmp_path, monkeypatch, bare)      # its cells take whole copies of the piece (furn-fill-true-size)
 
 
-def test_a_counter_s_open_corner_still_stops_the_import(tmp_path, monkeypatch):
-    with pytest.raises(SystemExit, match="corner would stay open"):
-        cornered("counter", tmp_path, monkeypatch)
+# (changed: it stopped the import until the Celadon Department Store 2F stopped the 1.3.2 import; no stop for a player)
+def test_a_counter_s_open_corner_is_closed_by_a_bar_made_by_rule(tmp_path, monkeypatch):
+    assert cornered("counter", tmp_path, monkeypatch)["run"]["size"][0] == 1.0
+    assert (tmp_path / "r_counter_run.glb").exists()
+
+
+def test_the_department_stores_flat_counter_gets_a_bar_at_its_own_height(tmp_path):
+    """The room's counter as the plan lays it and the piece as the import read it (t007r05 r0502_counter#lumps6, 1.194 x 0.65 x 0.016: a sheet, no bar to cut)."""
+    with open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8") as f:
+        laid = json.load(f)["rooms"]["CeladonCity_DepartmentStore_2F"]
+    size, ys = rooms._made_parts(str(tmp_path / "sheet.glb"), [("m", (0.5, 0.5, 0.5, 1.0), [((-0.597, 0.0, -0.008), (0.597, 0.65, 0.008))])])
+    entry = {"pieces": {"counter": {"path": "letsgo/rooms/sheet.glb", "size": size, "y": ys}}}
+    rooms.counter_bars("CeladonCity_DepartmentStore_2F", laid, entry, set(), str(tmp_path), False, colour=(120, 90, 60))
+    run = entry["pieces"]["counter"]["run"]
+    assert run["size"][1] == 0.65 and min(run["size"]) > 0.5, run
+    assert (tmp_path / os.path.basename(run["path"])).exists()
 
 
 def test_no_kind_names_a_piece_cut_from_loose_lumps():

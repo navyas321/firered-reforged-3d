@@ -24,7 +24,7 @@ def test_a_case_across_its_cells_is_turned_and_one_along_them_is_not():
 
 
 def test_a_counter_squeezed_into_its_arms_is_laid_as_its_bar(tmp_path, monkeypatch):
-    def cut(name, laid, entry, bare, dest, released):
+    def cut(name, laid, entry, bare, dest, released, colour=None, must=False):
         (tmp_path / 'c_run.glb').write_bytes(b'x')
         entry['pieces']['counter']['run'] = {'path': 'letsgo/rooms/c_run.glb', 'size': [0.8, 0.65, 0.8]}
     monkeypatch.setattr(rooms, 'counter_bars', cut)
