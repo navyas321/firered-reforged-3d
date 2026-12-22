@@ -1,6 +1,7 @@
 """A cave's floor planned once from FireRed's cells (reports/design-cave-floors-1222.md, D-1352). `plan` says each cell's kind, the levels, each
 level's height and each cell's top; `lay` (next) is the one writer of the floor. Let's Go's model gives a level its height and the cave its
 pictures, and keeps its own floor where it draws a level whole."""
+import os
 import statistics
 
 import stand_in
@@ -189,3 +190,101 @@ def plan(fm, hint=None, own=None):
 def row_maps(world):
     """The maps the plan takes: every map FireRed's header calls underground."""
     return sorted(m['id'] for m in (world.values() if isinstance(world, dict) else world) if m.get('map_type') == 'MAP_TYPE_UNDERGROUND')
+
+
+RES = 4                   # samples (and floor quads) a cell's side
+FOOT_REACH = 0.5          # a floor goes on under rock to the rock cell's middle
+UNDER = 0.1               # how far under the lowest shaft bottom the sheet under the whole map lies
+
+
+def sample_height(p, c, i, j):
+    """The top of sample (i, j) of cell `c` (0 to RES - 1, x then z): the cell's level, or on a ramp its tread (the line from the south
+    edge to the north one at the sample's middle). None: no top."""
+    if c not in p['top']:
+        return None
+    north, south = p['top'][c]
+    return round(north + (south - north) * (j + 0.5) / RES, 3)
+
+
+def grid_of(fm, p):
+    """The walked height of every sample of the map as the plan has it (rows of samples), None where the cell has no top."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return [[sample_height(p, (i // RES, j // RES), i % RES, j % RES) for i in range(w * RES)] for j in range(h * RES)]
+
+
+def faces(fm, p, rock=None, made=False):
+    """({kind: [quad]}, [(cell, side, height)] the sides beside water, for the banks rule). A quad is four (x, y, z) corners in order round it.
+    Every sample of a top that is not kept is one floor quad; every side of every sample is one of the design's five cases. `rock(x, z, side)`:
+    how high the model's rock stands over the line behind that side, or None. `made`: a made cave, whose wall stands on the cell line."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    kind, top = p['kind'], p['top']
+    grid = grid_of(fm, p)
+    out, water = {}, []
+    add = lambda k, q: out.setdefault(k, []).append(q)
+    wall_height = 1.0
+
+    def at(i, j):
+        return grid[j][i] if 0 <= i < w * RES and 0 <= j < h * RES else None
+
+    def flat(k, i, j, y, size=1.0 / RES):
+        x0, z0 = i / RES - 0.5, j / RES - 0.5
+        add(k, [(x0, y, z0), (x0 + size, y, z0), (x0 + size, y, z0 + size), (x0, y, z0 + size)])
+
+    def upright(k, i, j, side, lo, hi, out_by=0.0):
+        """The face on side `side` of sample (i, j), from lo to hi (a pair each: at the side's two ends), seen from the sample."""
+        dx, dz = side
+        x = i / RES - 0.5 + (0.5 + 0.5 * dx) / RES + dx * out_by
+        z = j / RES - 0.5 + (0.5 + 0.5 * dz) / RES + dz * out_by
+        a = (x - dz * 0.5 / RES, z + dx * 0.5 / RES)
+        b = (x + dz * 0.5 / RES, z - dx * 0.5 / RES)
+        add(k, [(a[0], lo, a[1]), (b[0], lo, b[1]), (b[0], hi, b[1]), (a[0], hi, a[1])])
+
+    bottom = {}
+    for c, k in kind.items():
+        if k in ('shaft', 'pit', 'thin ice') and c in p['level']:
+            bottom[c] = round(p['height'][p['level'][c]] - stand_in.SHAFT_DEPTH, 3)
+    for c, y in sorted(bottom.items()):
+        add('floor' if kind[c] == 'shaft' else 'wall2', [(c[0] + dx, y, c[1] + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    for j in range(h * RES):
+        for i in range(w * RES):
+            y, c = grid[j][i], (i // RES, j // RES)
+            if y is None or c in p['kept']:
+                continue
+            flat('floor_thin_%d_%d' % c if kind[c] == 'thin ice' else 'floor_ice' if kind[c] == 'ice' else 'floor', i, j, y)
+            for side in SIDES:
+                dx, dz = side
+                n = (i + dx, j + dz)
+                q = (n[0] // RES, n[1] // RES)
+                ny = at(*n)
+                if ny is not None:
+                    if y - ny > 1e-6 or (q in p['kept'] and ny - y > 1e-6):
+                        upright('wall', i, j, side, ny, y)
+                elif q in bottom:
+                    upright('wall', i, j, side, bottom[q], y)
+                elif kind.get(q) == 'water':
+                    water.append((c, side, y))
+                else:       # rock, or the map's edge
+                    if made:
+                        continue
+                    steps = int(FOOT_REACH * RES)
+                    for s_ in range(1, steps + 1):
+                        flat('floor', i + dx * s_, j + dz * s_, y)
+                    over = rock(c[0], c[1], side) if rock else None
+                    upright('wall', i, j, side, y, over if over is not None and over > y else y + wall_height, out_by=FOOT_REACH)
+    lowest = min([v for row in grid for v in row if v is not None] + list(bottom.values()) + [0.0])
+    add('top', [(-0.5, round(lowest - UNDER, 3), -0.5), (-0.5, round(lowest - UNDER, 3), h - 0.5), (w - 0.5, round(lowest - UNDER, 3), h - 0.5),
+                (w - 0.5, round(lowest - UNDER, 3), -0.5)])
+    return out, water
+
+
+def lay(out, mid, fm, p, looks, rock=None, made=False):
+    """The one writer of a cave's floor: `<mid>_floor.glb` in `out` and the grid of every walked sample. `looks`: dict(floor=(png, rate),
+    cliff=(png, rate)). Returns (the grid, the sides beside water, the file's path)."""
+    made_faces_, water = faces(fm, p, rock, made)
+    pictures, rates = {}, {}
+    for k in made_faces_:
+        picture = looks['floor'] if k.startswith('floor') else looks['cliff']
+        pictures[k], rates[k] = picture
+    path = os.path.join(out, '%s_floor.glb' % mid)
+    stand_in.write_faces(path, made_faces_, pictures, rates)
+    return grid_of(fm, p), water, path

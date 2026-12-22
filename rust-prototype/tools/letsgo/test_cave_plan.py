@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cave_plan          # noqa: E402
 import game_data          # noqa: E402
+import world_fit          # noqa: E402
 
 PROTO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -54,6 +55,61 @@ def test_a_level_nine_tenths_drawn_whole_keeps_the_models_floor_there():
     north, south = p['level'][(1, 1)], p['level'][(1, 4)]
     assert {c for c, n in p['level'].items() if n == north and c in p['top']} <= p['kept'], 'the level the model draws whole keeps its floor'
     assert not any(p['level'].get(c) == south for c in p['kept']), 'a level under the share is made whole'
+
+
+def test_the_laid_floor_has_one_face_a_sample_and_every_step_is_closed(tmp_path):
+    from PIL import Image
+    fm = made_up()
+    p = cave_plan.plan(fm, hint=lambda x, z: 0.3 * x if z >= 4 else -1.0)
+    looks = {}
+    for name in ('floor', 'cliff'):
+        Image.new('RGB', (4, 4)).save(tmp_path / (name + '.png'))
+        looks[name] = (str(tmp_path / (name + '.png')), 1.0)
+    grid, water, path = cave_plan.lay(str(tmp_path), 'made_up_cave', fm, p, looks)
+    tris = [(mat, tri) for _, mat, tri in world_fit.glb_triangles(path, materials=True)]
+    up = lambda tri: max(v[1] for v in tri) - min(v[1] for v in tri) < 1e-4
+    floors = {}
+    for mat, tri in tris:
+        if up(tri) and mat != 'sevii_top':
+            floors.setdefault(mat, []).append(tri)
+
+    def over(x, z):
+        found = set()
+        for group in floors.values():
+            for (ax, ay, az), (bx, by, bz), (cx, cy, cz) in group:
+                d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+                u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+                v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+                if u > 1e-6 and v > 1e-6 and u + v < 1 - 1e-6:
+                    found.add(round(ay, 3))
+        return found
+
+    bottoms = [c for c, k in p['kind'].items() if k in ('shaft', 'pit')]
+    for j, row in enumerate(grid):
+        for i, y in enumerate(row):
+            x, z = (i + 0.4) / 4 - 0.5, (j + 0.6) / 4 - 0.5
+            if y is not None:
+                assert len(over(x, z)) == 1 and abs(next(iter(over(x, z))) - y) <= 0.004, (i, j, y, over(x, z))
+    for c in bottoms:
+        assert over(c[0] + 0.02, c[1] + 0.01) == {round(p['height'][p['level'][c]] - 0.9, 3)}, 'a shaft and a pit have a bottom and no top'
+    edge = lambda a, b: tuple(sorted((tuple(round(v, 3) for v in a), tuple(round(v, 3) for v in b))))
+    count = {}
+    for mat, t_ in tris:
+        for k in range(3):
+            count[edge(t_[k], t_[(k + 1) % 3])] = count.get(edge(t_[k], t_[(k + 1) % 3]), 0) + 1
+    wet = {(c, s) for c, s, _ in water}
+    loose = []
+    for j, row in enumerate(grid):
+        for i, y in enumerate(row):
+            if y is None:
+                continue
+            x0, z0 = i / 4 - 0.5, j / 4 - 0.5
+            for side, a, b in (((0, -1), (x0, z0), (x0 + .25, z0)), ((0, 1), (x0, z0 + .25), (x0 + .25, z0 + .25)),
+                               ((-1, 0), (x0, z0), (x0, z0 + .25)), ((1, 0), (x0 + .25, z0), (x0 + .25, z0 + .25))):
+                if count.get(edge((a[0], y, a[1]), (b[0], y, b[1])), 0) < 2 and ((i // 4, j // 4), side) not in wet:
+                    loose.append((i, j, side))
+    assert not loose, loose[:8]
+    assert {mat for mat, t_ in tris if up(t_) and mat.startswith('sevii_floor')} and {mat for mat, t_ in tris if not up(t_)} == {'sevii_wall'}
 
 
 def test_no_order_of_flights_and_ledges_contradicts_itself_in_fireReds_caves():
