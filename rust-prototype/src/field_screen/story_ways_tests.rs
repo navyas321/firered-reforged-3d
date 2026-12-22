@@ -123,6 +123,13 @@ fn key(app: &mut App, k: Option<KeyCode>) {
     }
     drop(keys);
     app.world_mut().resource_mut::<super::super::sound_device::SoundPlayer>().sounds.advance(1. / 60.);
+    // The program's frame runs the game's tick as well as the field's step (main.rs `run_ticks`): without it a step begun by a door or a script stood still
+    // for ever and `settle` gave up ("the game never settled").
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        let sim = &mut *sim;
+        sim.game.tick(&sim.world, firered_native_prototype::Input::default());
+    }
     app.update();
     let map = app.world().resource::<Simulation>().game.map.clone();
     VISITED.with(|v| {
