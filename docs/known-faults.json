@@ -1,6 +1,8 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
+    {"id": "route16-black-panels", "area": "Maps", "sees": "On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "saffron-connection-torn", "area": "Maps", "sees": "On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "lips-over-walked-cells", "area": "Maps", "sees": "In some places a ledge of grass or rock hides RED's feet.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "mansion-rubble-rows-of-slabs", "area": "Maps", "sees": "The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "museum-counter-torn-and-open", "area": "Maps", "sees": "In the Pewter Museum the blue counter has a torn patch in its top and open sides.", "since": "1.3.2", "kind": "fault", "in_readme": false},

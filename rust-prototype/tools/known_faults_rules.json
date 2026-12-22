@@ -53,6 +53,8 @@
     {"match": "^look\\|machines-as-loose-panels$", "entry": "machines-as-loose-panels"},
     {"match": "^look\\|silph-1f-fountains-as-seats$", "entry": "silph-1f-fountains-as-seats"},
     {"match": "^look\\|silph-4f-plants-as-grass$", "entry": "silph-4f-plants-as-grass"},
+    {"match": "^look\\|saffron-connection-torn$", "entry": "saffron-connection-torn"},
+    {"match": "^look\\|route16-black-panels$", "entry": "route16-black-panels"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},

@@ -73,6 +73,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.
+- Maps: On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.
 - Maps: In some places a ledge of grass or rock hides RED's feet.
 - Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
 - Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
