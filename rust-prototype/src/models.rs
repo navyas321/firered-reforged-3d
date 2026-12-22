@@ -3931,6 +3931,45 @@ pub(super) fn ride_mount(
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
+/// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
+/// each bobs (10 cm idle, 21 cm moving, on LAPRAS). The mount's player starts its clip when its own model is ready, later than
+/// RED's, so left to itself it runs out of step and there is air under him, or he sinks into it. It is put at RED's moment of the clip.
+pub(super) fn ride_clock(roots: Query<&Character>, mut playback: Query<(&mut AnimationPlayer, &Playback)>) {
+    let riding = |pb: &Playback| pb.riding.as_ref().and_then(|name| pb.named.iter().find(|(n, _)| n == name)).map(|&(_, node)| node);
+    let of = |pb: &Playback, mount: bool| roots.get(pb.owner).is_ok_and(|r| matches!((r.role, mount), (Role::Player, false) | (Role::Mount, true)));
+    let Some(at) = playback.iter().filter(|(_, pb)| of(pb, false)).find_map(|(player, pb)| Some(player.animation(riding(pb)?)?.seek_time())) else { return };
+    for (mut player, pb) in &mut playback {
+        if let Some(active) = riding(pb).filter(|_| of(pb, true)).and_then(|node| player.animation_mut(node)) {
+            active.seek_to(at);
+        }
+    }
+}
+#[cfg(test)]
+mod ride_clock_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// A model of this role playing its riding clip `at` seconds in.
+    fn playing(world: &mut World, role: Role, at: f32) -> Entity {
+        let owner = world.spawn(Character::new("x", role)).id();
+        let node = AnimationNodeIndex::new(1);
+        let mut player = AnimationPlayer::default();
+        player.play(node).repeat().seek_to(at);
+        let playback = Playback { owner, clips: [node; 14], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        world.spawn((player, playback)).id()
+    }
+
+    #[test]
+    fn the_mount_is_at_the_riders_moment_of_the_clip() {
+        let mut world = World::new();
+        let rider = playing(&mut world, Role::Player, 2.25);
+        let mount = playing(&mut world, Role::Mount, 0.75);
+        let other = playing(&mut world, Role::Follower, 0.5);
+        world.run_system_once(ride_clock).unwrap();
+        let at = |e: Entity, world: &World| world.get::<AnimationPlayer>(e).unwrap().animation(AnimationNodeIndex::new(1)).unwrap().seek_time();
+        assert_eq!([at(rider, &world), at(mount, &world), at(other, &world)], [2.25, 2.25, 0.5]);
+    }
+}
 /// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds, how
 /// many may be seen (visibility) and how many some view saw last frame (`ViewVisibility`, after culling; set by ANY view, a light's shadow
 /// view included, so not proof of a draw: the owner's 0.17.3 ride and the
