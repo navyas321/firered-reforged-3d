@@ -3271,17 +3271,6 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "362",
-    "36a",
-    "363",
-    "36b"
-   ],
-   "kind": "doorway",
-   "note": "blue side doorway (walkable)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
     "36c",
     "370",
     "371",
@@ -8189,6 +8178,17 @@
    ],
    "kind": "floor mark",
    "note": "the flowers in the floor, painted under RED"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "362",
+    "363",
+    "36a",
+    "36b"
+   ],
+   "kind": "glass screen",
+   "note": "the blue glass on cells one walks on"
   },
   {
    "tileset": "secondary/pokemon_league",

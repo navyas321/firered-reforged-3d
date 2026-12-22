@@ -185,7 +185,6 @@ SilphCo | 328 329 32a | sofa | orange sofa, one walks on it (was chair)
 SilphCo | 343 344 34b 34c | table | 2x2 glass-top table
 SilphCo | 35d 365 | picture | 1x2
 SilphCo | 35e 35f 366 367 | picture | 2x2
-SilphCo | 362 36a 363 36b | doorway | blue side doorway (walkable)
 SilphCo | 36c 370 371 372 373 374 3be | counter | reception counter (374 has a computer)
 SilphCo | 38a 38b 38c 38d | cupboard | 2x2 glass-front cabinet
 SilphCo | 390 | warp pad | teleport pad on the floor
