@@ -19,7 +19,9 @@ _SAMPLES = (-0.375, -0.125, 0.125, 0.375)
 
 def fence_cells(fm):
     """Rule a: FireRed's tile alone. The blocked cells it draws a fence on."""
-    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'X' and area_rules.fill_kind(fm, x, z) == 'fence'}
+    # BUG-023393bd: FireRed's brown posts are fence cells too, though the fill does not call them one: where no donor serves them the made posts still stand.
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and (area_rules.fill_kind(fm, x, z) == 'fence' or area_rules.line_kind(fm, x, z) in area_rules.POSTS and area_rules.fill_kind(fm, x, z) == 'rock')}
 
 
 def runs(cells):
