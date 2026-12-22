@@ -332,7 +332,7 @@ def test_8_every_lawn_water_edge_of_a_made_island_gets_a_strip_from_the_donor():
     assert bare == [], 'without a donor the island has no strip at all (today)'
     strips = wet_rules.shore_strips(ISLAND, [], [], wet_rules.island_ponds(ISLAND), donor)
     assert len(strips) == len(island_edges(ISLAND)), 'one strip for every edge between water and land'
-    assert all(s[7] == 'foam01' and s[8] == 'src.glb' and s[5:7] == (-0.45, -0.3) for s in strips), 'in the donor picture and at the donor heights'
+    assert all(s[7] == 'foam01' and s[8] == 'src.glb' and s[5:7] == (-0.45, -0.45) for s in strips), 'in the donor picture, flat at its water height: a rise stands white against the bank face (BUG-0493bfb0)'
     total, union = band_area(strips)
     assert abs(total - union) < 1e-6, 'no strip overlaps another'
 

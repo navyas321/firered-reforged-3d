@@ -2552,6 +2552,9 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                     if (x, z) in levels:
                         y = round(levels[(x, z)] + 0.02, 3)
                         near = near[:2] + (y, y) + near[4:]
+                    elif donor is not None:
+                        # BUG-0493bfb0: a made Sevii map's land edge is an upright bank face: foam rising to the shore stood white against it, so the strip lies flat
+                        near = near[:3] + (near[2],) + near[4:]
                     depth = min(max(near[4], 0.15), 0.5)
                     tx, tz = (0, 1) if dx else (1, 0)
                     ends = []
