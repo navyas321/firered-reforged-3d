@@ -665,15 +665,16 @@ def ground_say(fm, mid, cave, s, tx, tz):
     return lambda x, z: ground_pictures.ground_weight(PROTO, fm, int(math.floor(x * s + tx + 0.5)), int(math.floor(z * s + tz + 0.5)))
 
 
-def ledge_paved(fm, weight):
-    """BUG-445face1: the ledge cells with FireRed's paving, sand or earth on both sides of the jump (`weight(x, z)` 1, ground_pictures.ground_weight): [[x, z]].
+def ledge_paved(fm, weight, road=lambda x, z: False):
+    """BUG-445face1: the ledge cells with FireRed's paving, sand or earth on both sides of the jump (`weight(x, z)` 1, ground_pictures.ground_weight), or with a grey road
+    above them (`road(x, z)`, the side one jumps from, where the lip lies; ground_pictures.grey_road): [[x, z]].
     The game draws no grass lip on them."""
     out = []
     w = len(fm['tiles'][0])
     for z, row in enumerate(fm['tiles']):
         for x, _ in enumerate(row):
             drop = ledge_rule.LEDGE_DROPS.get(fm['behaviors'][z * w + x])
-            if drop and weight(x - drop[0], z - drop[1]) == 1.0 and weight(x + drop[0], z + drop[1]) == 1.0:
+            if drop and (road(x - drop[0], z - drop[1]) or weight(x - drop[0], z - drop[1]) == 1.0 and weight(x + drop[0], z + drop[1]) == 1.0):
                 out.append([x, z])
     return out
 
@@ -6724,7 +6725,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if ledge_cells(fm):
         heights['ledge_covered'] = ledge_rule.one_bank(ledge_cells(fm), spanning_ledge_cells(ledge_cells(fm), [t for _, m_, t in mat_tris if m_.startswith(CLIFF_MATERIAL)],
                                                         lambda x, z: terrain.sample(res, grid, x, z)))[0]      # ledge-slabs: one bank to a row
-        heights['ledge_paved'] = ledge_paved(fm, lambda x, z: ground_pictures.ground_weight(PROTO, fm, x, z))
+        heights['ledge_paved'] = ledge_paved(fm, lambda x, z: ground_pictures.ground_weight(PROTO, fm, x, z), lambda x, z: ground_pictures.grey_road(PROTO, fm, x, z))
     clock.mark('fill')
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures

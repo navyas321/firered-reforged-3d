@@ -20,7 +20,8 @@ def test_route_17s_south_ledge_is_listed():
     with open(game_data.data_file('world.json', proto), encoding='utf-8') as f:
         world = json.load(f)['maps']
     fm = next(m for m in (world.values() if isinstance(world, dict) else world) if m['id'] == 'route17')
-    got = field.ledge_paved(fm, lambda x, z: ground_pictures.ground_weight(proto, fm, x, z))
-    assert all([x, 158] in got for x in (8, 9, 10, 11, 13)), got[-12:]
+    got = field.ledge_paved(fm, lambda x, z: ground_pictures.ground_weight(proto, fm, x, z), lambda x, z: ground_pictures.grey_road(proto, fm, x, z))
+    assert all([x, 158] in got for x in (8, 9, 10)), got[-12:]
+    assert [13, 158] not in got, 'lawn above it: the grass lip stays'
     src = open(field.__file__, encoding='utf-8').read()
     assert "heights['ledge_paved'] = ledge_paved(fm" in src

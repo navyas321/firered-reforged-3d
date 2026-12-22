@@ -42,6 +42,16 @@ def ground_weight(proto, fm, x, z):
     return 0.0 if g > r * 1.3 else 1.0
 
 
+def grey_road(proto, fm, x, z):
+    """Whether FireRed's cell (x, z) is the grey of a road (the Cycling Road's asphalt, a town's paving): walked, its picture's blue at 0.9 of its green or
+    more. Lawn is far under that; the asphalt's lower edge is greenish enough to read as lawn to `ground_weight`."""
+    import tile_colour
+    if not (0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][z])) or fm['tiles'][z][x] in 'XW' or not fm.get('cells'):
+        return False
+    got = tile_colour.metatile_rgb(proto, fm['tilesets'], fm['cells'][z * len(fm['tiles'][z]) + x] & 0x3FF)
+    return bool(got) and got[2] >= 0.9 * got[1]
+
+
 def said_rows(rows, holes, res, weight):
     """The height file's `hole_soil` rows with every hole sample, and every sample already given a weight, on a cell FireRed speaks for ('0' or '9')."""
     out = []
