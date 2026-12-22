@@ -48,8 +48,10 @@ def test_a_gate_with_no_name_keeps_the_stage_file_as_before(monkeypatch, tmp_pat
 
 def test_the_field_importers_passes_name_their_gates():
     src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
-    for name, call in (('walls', 'par.run_ordered(walls_unit'), ('borders', 'par.run_ordered(border_unit'), ('wet', 'par.run_ordered(wet_unit')):
-        at = src.index(call)
-        assert f"gate='{name}'" in src[at:at + 400], name
+    import re
+    # (a pass runs bare, or wrapped in stopped.Guard so one map's failure is named and not fatal: either way it names its gate)
+    for name, unit in (('walls', 'walls_unit'), ('borders', 'border_unit'), ('wet', 'wet_unit')):
+        at = re.search(r"par\.run_ordered\((?:stopped\.Guard\('[a-z ]+', )?%s\b" % unit, src).start()
+        assert f"gate='{name}'" in src[at:at + 500], name
     parts = open(os.path.join(HERE, 'field_parts.py'), encoding='utf-8').read()
     assert "par.MemoryGate('field-parts')" in parts
