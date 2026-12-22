@@ -350,6 +350,10 @@
    ],
    "made": "panel"
   },
+  "stair panel": {
+   "class": "piece",
+   "letsgo": []
+  },
   "plant": {
    "class": "piece",
    "letsgo": [
@@ -2438,12 +2442,19 @@
     "287",
     "28f",
     "297",
-    "2a5",
-    "2af",
-    "2b7"
+    "2a5"
    ],
    "kind": "wall",
    "note": "wall and yellow pillars"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2af",
+    "2b7"
+   ],
+   "kind": "stair panel",
+   "note": "the panel closing the stairwell's end (BUG-3ae8fec8)"
   },
   {
    "tileset": "secondary/museum",

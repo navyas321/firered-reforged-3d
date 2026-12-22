@@ -161,7 +161,7 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
     released = load("room-plans-released.json")["rooms"]
     plans = load("room-plans.json")["rooms"]
     # indoor-wall-details added three wall kinds after release; a released room chooses a kind it did not ship with (the importer thaws it), so none stops.
-    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk")
+    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk", "stair panel")
     bad = sorted({(r, p["kind"]) for r, pin in released.items() for p in plans.get(r, []) if not rooms.shipped_with(pin, p["kind"])
                   and not (p["kind"].startswith("walked ") or p["kind"] in added)})
     assert not bad, bad

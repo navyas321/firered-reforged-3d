@@ -648,14 +648,24 @@ def bare_card_squares(fm, md_list, res):
             if all(m['holes'][j][i] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
 
 
-def bare_card_squares(fm, md_list, res):
-    """safari-exits-red-sunk: the samples of walked cells, no tall grass, that no model has ground under, as world squares (x0, x1, z0, z1). The game draws the ground
-    there at the walked height, so a model's grass card left over one hangs over it, at RED's knees (the Safari Zone's exits, 0.5 up)."""
+KNEES = (gf2glb.CARD_HANG, 0.8)      # tiles over the walked height: from over RED's feet to his waist
+
+
+def card_over_test(md, fm, grid, tx, tz):
+    """safari-exits-sunk (BUG-b04c2799): `over(x, y, z)` for gf2glb.convert's `card_over`: whether a point (model units, as the scene is written) stands between
+    RED's feet and his waist over a walked cell that is no tall grass. No card stays there, whatever lies below it (the Safari Zone's exits: a sheet of the
+    flower decoration lay at his knees, a material no cut of the ground asks)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    res = len(grid[0]) // w      # the grid's own samples: a map on FireRed's ground is levelled on 8 a cell, its models on 4
     grass = area_rules.cells_of(fm, 'g')
-    return [(i / res - 0.5, (i + 1) / res - 0.5, j / res - 0.5, (j + 1) / res - 0.5)
-            for j in range(h * res) for i in range(w * res)
-            if all(m['holes'][j * (len(m['holes']) // h) // res][i * (len(m['holes']) // h) // res] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
+
+    def over(x, y, z):
+        wx, wz = x * SCALE + tx, z * SCALE + tz
+        c = (int((wx + 0.5) // 1), int((wz + 0.5) // 1))
+        if not (0 <= c[0] < w and 0 <= c[1] < h) or c in grass or not area_rules.walkable(fm, *c):
+            return False
+        return KNEES[0] < y * SCALE - terrain.sample(res, grid, wx, wz) <= KNEES[1]
+    return over
 
 
 def card_hang_test(md, fm, grid, tx, tz):
@@ -6334,9 +6344,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if not md['cave']:
             fs, fx, fz = Fraction(SCALE), Fraction(tx), Fraction(tz)
             cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
-        card_bare = [] if md['cave'] else [((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s) for x0, x1, z0, z1 in bare_card_squares(fm, md_list, res)]
+        # a released map's scenes are the release's, byte for byte
+        card_over = None if md['cave'] or MAPS.get(mid, {}).get('released') else card_over_test(md, fm, grid, tx, tz)
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
-                      if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts or card_bare else None
+                      if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts else None
         seam_delta = seam_band(md, own_grid, res) if len(md_list) > 1 else None
         band = ((lambda x, z, tx=tx, tz=tz: (blend_at(fm, band_residuals, x * s + tx, z * s + tz) if band_residuals else 0.0) / s + (seam_delta(x * s + tx, z * s + tz) / s if seam_delta else 0.0))
                 if (band_residuals or seam_delta) else None)
@@ -6344,7 +6355,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
-                              open_cut=cuts, card_bare=card_bare, cut_ground=cut_ground, card_hangs=None if md['cave'] else card_hang_test(md, fm, grid, tx, tz),
+                              open_cut=cuts, card_over=card_over, cut_ground=cut_ground, card_hangs=None if md['cave'] else card_hang_test(md, fm, grid, tx, tz),
                               lay=md.get('lay'), band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,

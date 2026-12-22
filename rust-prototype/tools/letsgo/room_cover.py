@@ -1068,6 +1068,96 @@ def run_scale(size, run):
     return min(RUN_SCALE_MAX, rw / max(w, 0.01), rd / max(d, 0.01))
 
 
+# counters-as-plain-coloured-boxes: how much of each end of a counter is its own end, and how long a piece of its middle is repeated, in cells
+COUNTER_END, COUNTER_MIDDLE = 0.3, 0.4
+
+
+def counter_body(src, dst, want, max_cross=1.6):
+    """Let's Go's own counter cut along its length into its two ends and a middle, written to `dst` as one body of a run of `want` = (width, depth) cells: the ends
+    stay as they are, the middle repeats to the run's length, and across the run it is its own depth, or the run's where that is narrower or two cells deep (one body,
+    not two bars). Of a frame or a U the front bar is taken. Returns the body's size [width, height, depth], or None where the part is no bar to cut."""
+    j, binary, prims = _glb_prims(src)
+    pts = [v for p in prims for t in p[4] for v in t]
+    if not pts:
+        return None
+    lo, hi = [min(v[i] for v in pts) for i in range(3)], [max(v[i] for v in pts) for i in range(3)]
+    turn = hi[2] - lo[2] > hi[0] - lo[0]
+    mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]
+
+    def lengthwise(v, names, comps):
+        """The vertex about the middle of the floor, its length along x."""
+        out = [v[0] - mid[0], v[1] - mid[1], v[2] - mid[2]] + list(v[3:])
+        if turn:
+            out[0], out[2] = out[2], -out[0]
+            o = 0
+            for k, c in zip(names, comps):
+                if k == "NORMAL":
+                    out[o], out[o + 2] = out[o + 2], -out[o]
+                o += c
+        return tuple(out)
+    parts = [(pr, names, comps, [tuple(lengthwise(v, names, comps) for v in t) for t in tris]) for pr, _, names, comps, tris in prims]
+    half = max(v[0] for p in parts for t in p[3] for v in t)
+
+    def clip(tris, axis, bound, below):
+        out = []
+        for t in tris:
+            poly = _clip_poly(list(t), axis, bound, below)
+            out += [(poly[0], poly[k], poly[k + 1]) for k in range(1, len(poly) - 1)]
+        return out
+    end = min(COUNTER_END, half / 2)
+    middle = min(COUNTER_MIDDLE, 2 * (half - end))
+    slab = [(pr, names, comps, clip(clip(tris, 0, middle / 2, True), 0, -middle / 2, False)) for pr, names, comps, tris in parts]
+    spans = sorted((min(v[2] for v in t), max(v[2] for v in t)) for p in slab for t in p[3])
+    if not spans or middle < 0.05:
+        return None
+    runs = []
+    for a, b in spans:
+        if runs and a <= runs[-1][1] + 0.02:
+            runs[-1][1] = max(runs[-1][1], b)
+        else:
+            runs.append([a, b])
+    front, back = runs[-1][1], runs[-1][0]
+    if front - back > max_cross:
+        return None
+    if len(runs) > 1 or max(v[2] for p in parts for t in p[3] for v in t) - min(v[2] for p in parts for t in p[3] for v in t) > max_cross:
+        parts = [(pr, names, comps, clip(clip(tris, 2, front + 1e-4, True), 2, back - 1e-4, False)) for pr, names, comps, tris in parts]
+        slab = [(pr, names, comps, clip(clip(tris, 2, front + 1e-4, True), 2, back - 1e-4, False)) for pr, names, comps, tris in slab]
+    along, cross = max(want), min(want)
+    deep = front - back
+    wide = cross - 0.08 if cross >= 1.5 else min(deep, cross)
+    centre, k = (front + back) / 2, wide / deep
+    left, right = max(along / 2 - end, 0.0), max(along - 2 * end, 0.0)
+    squeeze_end = min(1.0, along / (2 * end))
+    copies = max(1, int(round(right / middle))) if right > 0.02 else 0
+    step = right / copies if copies else 0.0
+    out = []
+    for (pr, names, comps, tris), (_, _, _, mids) in zip(parts, slab):
+        def moved(ts, sx, x0, dx):
+            return [tuple((dx + (v[0] - x0) * sx, v[1], (v[2] - centre) * k) + tuple(v[3:]) for v in t) for t in ts]
+        body = moved(clip(tris, 0, -half + end, True), squeeze_end, -half, -along / 2)
+        body += moved(clip(tris, 0, half - end, False), squeeze_end, half, along / 2)
+        for n in range(copies):
+            body += moved(mids, step / middle, -middle / 2, -left + n * step)
+        out.append((pr, names, comps, body))
+    across_z = want[1] > want[0]
+    if across_z:      # the run lies along the piece's depth
+        o_of = lambda names, comps: sum(comps[:names.index("NORMAL")]) if "NORMAL" in names else None
+        turned = []
+        for pr, names, comps, body in out:
+            o = o_of(names, comps)
+
+            def spin(v, o=o):
+                w = [-v[2], v[1], v[0]] + list(v[3:])
+                if o is not None:
+                    w[o], w[o + 2] = -v[o + 2], v[o]
+                return tuple(w)
+            turned.append((pr, names, comps, [tuple(spin(v) for v in t) for t in body]))
+        out = turned
+    done = [v for p in out for t in p[3] for v in t]
+    _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
+    return [round(max(v[0] for v in done) - min(v[0] for v in done), 3), round(max(v[1] for v in done), 3), round(max(v[2] for v in done) - min(v[2] for v in done), 3)]
+
+
 def scaled_piece(src, dst, scale):
     """The piece `src` written to `dst` scaled by `scale` on x and z about its centre (height kept, the floor kept): a whole copy, proportions of the footprint kept. Returns its size
     [width, height, depth]."""
@@ -1219,3 +1309,23 @@ def run_pieces(src, dest, stem, runs):
         got = scaled_piece(src, os.path.join(dest, file), run_scale(size, r))
         made.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + file, "size": got})
     return made
+
+
+def rail_end(src, dst, want, side=0.35):
+    """museum-beige-block (BUG-3ae8fec8): the end panel of a stairwell's own railing for a run of `want` = (width, depth) cells: of the stairs piece `src`, the
+    part that reaches highest over the floor (the railing), its run along one side that goes the run's long way, cut to that length as a counter is
+    (counter_body: the posts at its ends stay, the middle repeats). Written to `dst`. Returns [width, height, depth], or None where the piece has no railing."""
+    j, binary, prims = _glb_prims(src)
+    tops = [(max(v[1] for t in p[4] for v in t), i) for i, p in enumerate(prims) if p[4]]
+    if not tops or max(tops)[0] < 0.3:
+        return None
+    pr, _, names, comps, tris = prims[max(tops)[1]]
+    axis = 0 if want[0] < want[1] else 2      # across the run
+    lo = min(v[axis] for t in tris for v in t)
+    run = [t for t in tris if sum(v[axis] for v in t) / 3 <= lo + side]
+    part = dst + ".part"
+    _write_glb(part, j, binary, [(pr, names, comps, run)], None)
+    try:
+        return counter_body(part, dst, want)
+    finally:
+        os.remove(part)

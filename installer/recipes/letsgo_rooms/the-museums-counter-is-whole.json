@@ -1,0 +1,9 @@
+{
+ "id": "the-museums-counter-is-whole",
+ "areas": [
+  "PewterCity_Museum_1F"
+ ],
+ "changes": "The Pewter Museum's reception counter stood open with no front: it is a whole counter",
+ "gains": "a whole counter",
+ "at": "1.4.0"
+}
