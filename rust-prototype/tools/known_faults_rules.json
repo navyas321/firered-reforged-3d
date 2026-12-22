@@ -14,6 +14,7 @@
     {"match": "^look\\|lips-over-walked-cells$", "entry": "lips-over-walked-cells"},
     {"match": "^look\\|mansion-rubble-rows-of-slabs$", "entry": "mansion-rubble-rows-of-slabs"},
     {"match": "^look\\|museum-counter-torn-and-open$", "entry": "museum-counter-torn-and-open"},
+    {"match": "^look\\|day-care-bench-broken$", "entry": "day-care-bench-broken"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
