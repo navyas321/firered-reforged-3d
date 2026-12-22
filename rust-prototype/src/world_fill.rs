@@ -984,6 +984,17 @@ pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
     out
 }
 
+/// BUG-65bd525c: the corner heights of a quad of hole ground on a cell one walks on. Its hole sample at the foot of a bank took the bank's top for its far
+/// corners and stood over the path as a brown slab: a square that climbs more than `RING_STEP` lies flat at its lowest corner.
+pub fn walked_hole_heights(ys: [f32; 4]) -> [f32; 4] {
+    let (low, high) = ys.iter().fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(*y), b.max(*y)));
+    if high - low > RING_STEP {
+        [low; 4]
+    } else {
+        ys
+    }
+}
+
 /// A step one sample of ground can hold; a ring sample whose square climbs more is a face of a bank, not ground to tuck under a model's edge.
 pub const RING_STEP: f32 = 0.75;
 /// BUG-65bd525c (the Route 7 / Saffron border): the ring sample of `hole_fill` at the foot of a bank 3 tiles high was drawn from the bank's top to its foot, as a torn
@@ -2476,6 +2487,13 @@ mod tests {
         let mut fill = hole_fill(&holes, 3, 1);
         flat_ring(&mut fill, &holes, 3, &|i, _| if i == 0 { 3.22 } else if i == 1 { 1.0 } else { 0.1 });
         assert_eq!(fill, vec![false, true, true]);
+    }
+
+    #[test]
+    fn a_walked_hole_quad_never_climbs_a_bank() {
+        // Saffron Connection (2,18): the sample beside the bank climbs from 0.0 to 2.2
+        assert_eq!(walked_hole_heights([0.0, 0.0, 2.0, 2.2]), [0.0; 4]);
+        assert_eq!(walked_hole_heights([-0.5, -0.5, -0.3, -0.3]), [-0.5, -0.5, -0.3, -0.3], "a gentle square stays as it is");
     }
 
     #[test]
