@@ -4139,6 +4139,18 @@ def fish_tank_piece(out, w, d, colour=None):
                              ("weed", (0.45, 0.78, 0.32, 1.0), weed)])
 
 
+def rail_piece(out, w, d, colour=None):
+    """FireRed's fences and railings: posts every half cell under a top bar and a middle bar, along the longer side of FireRed's cells."""
+    along_x = w >= d
+    long, parts = max(w if along_x else d, 1.0), []
+    count = max(2, int(round(long * 2)))
+    posts = [(-long / 2 + long * (i + 0.5) / count - 0.04, -long / 2 + long * (i + 0.5) / count + 0.04, 0.0, 0.7, 0.05) for i in range(count)]
+    bars = [(-long / 2, long / 2, 0.7, 0.78, 0.07), (-long / 2, long / 2, 0.34, 0.4, 0.04)]
+    for boxes in (posts, bars):
+        parts.append([((a, y0, -t), (b, y1, t)) if along_x else ((-t, y0, a), (t, y1, b)) for a, b, y0, y1, t in boxes])
+    return _made_parts(out, [("posts", tone(colour, (0.55, 0.60, 0.62, 1.0), 0.8), parts[0]), ("bars", tone(colour, (0.70, 0.74, 0.76, 1.0)), parts[1])])
+
+
 def flower_vase_piece(out, w, d, colour=None):
     """D-1397: the Dojo's flower in its vase, on a cell one walks on: at the back edge of its cell."""
     return _made_parts(out, [("vase", tone(colour, (0.30, 0.50, 0.70, 1.0)), [((-0.11, 0.0, 0.03), (0.11, 0.35, 0.22))]),
@@ -4295,7 +4307,7 @@ def stairs_up_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d))
 
 
-APART_KINDS = ("plant",)      # things that stand one by one: never one piece over a group's box
+APART_KINDS = ("plant", "rail")      # things that stand one by one, or run along a line: never one piece over a group's box
 
 
 def offered_one_piece(klass, kind, stairs, group):
@@ -4315,7 +4327,7 @@ def made_when_unbound(info, kind, stairs, released):
 
 
 COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
-            "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+            "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove", "rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
 
@@ -4398,6 +4410,8 @@ def made_how_for(kind):
         return "pc"
     if k == "kitchen":
         return "stove"
+    if k == "rail":
+        return "rail"
     return "block"
 
 
@@ -5258,7 +5272,7 @@ def low_bed_piece(out, w, d, colour=None):
 
 
 WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
-MADE_KINDS = ("beam", "door", "doorway", "porthole", "firstaid", "stool", "office_desk", "pool", "conveyor", "fish_tank")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+MADE_KINDS = ("beam", "door", "doorway", "porthole", "firstaid", "stool", "office_desk", "pool", "conveyor", "fish_tank", "rail")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
 
 
 def shipped_with(pin, kind):
@@ -7247,7 +7261,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})

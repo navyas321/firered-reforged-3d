@@ -683,8 +683,16 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
                 })
             });
         // BUG-4cb5a46b: a partition's end in the back wall's lower row is that wall, whole: one centred partition there left a black slit between it and the row.
-        if !north && [Cell(-1, 0), Cell(1, 0)].iter().any(|d| low_row.contains(&c.offset(*d))) {
-            out.push(b.clone());
+        // A ring cell past the map's edge is the outer wall seen from inside, not a partition's end: it draws its inward edge, one run with the wall below it (the
+        // Cerulean Center's 2F stood its west wall as two runs).
+        let row = [Cell(-1, 0), Cell(1, 0)].into_iter().find(|d| low_row.contains(&c.offset(*d)));
+        if let (false, Some(d)) = (north, row) {
+            if map.in_bounds(c) {
+                out.push(b.clone());
+            } else {
+                let (from, to) = if d.0 > 0 { (x + 0.5 - PARTITION, x + 0.5) } else { (x - 0.5, x - 0.5 + PARTITION) };
+                out.push(WallBox { rect: Rect { lo: [from, z - 0.5], hi: [to, z + 0.5] }, height: b.height });
+            }
             continue;
         }
         let hung = plan.pieces.iter().any(|p| p.class == Class::Wall && p.cells.contains(&c));

@@ -309,6 +309,8 @@ def make(names, root):
     # BUG-ed97c4ce, BUG-57c4942e: no model of Let's Go's holds FireRed's orange units or its fish tanks: both are made, never another kind's part.
     for name, how in (("conveyor unit", "conveyor"), ("fish tank", "fish_tank")):
         kinds[name] = {"class": "piece", "letsgo": [], "made": how}
+    # a fence or a railing that stands across cells (the quay's, the roof's, the pen's): low, made by rule, never a full wall.
+    kinds["rail"] = {"class": "piece", "letsgo": [], "made": "rail"}
     # the galley's sinks: a kitchen unit of the room's own; where no model holds one, the worktop made by rule.
     if "sink" in kinds:
         kinds["sink"]["made"] = "counter"
