@@ -2065,7 +2065,7 @@ fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f
 fn pond_water_donor(map: &str) -> &str {
     match map {
         "cerulean_cave_b1f" => "cerulean_cave_1f",
-        "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" => "seafoam_islands_b3f",
+        "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" | "kindle_road_ember_spa" => "seafoam_islands_b3f",
         "route19" => "route20",      // sea-past-the-edge: Route 19 has a sea past its edge and the install makes no water sheet for it (route19_bed.glb only)
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
@@ -6823,7 +6823,7 @@ mod tests {
         for (map, donor) in [
             ("berry_forest", "route22"), ("safari_zone_center", "route22"), ("safari_zone_east", "route22"), ("safari_zone_north", "route22"), ("safari_zone_west", "route22"),
             ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
-            ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"),
+            ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"), ("kindle_road_ember_spa", "seafoam_islands_b3f"),      // ember-spa-water: its four hot springs are ponds with no made water of their own, a flat plain sheet in the 1.3.1 tour
             ("route19", "route20"),      // sea-past-the-edge: Route 19 has a sea past its edge and no made water sheet of its own (the 1.3.0 install: route19_bed.glb only)
         ] {
             assert_eq!(pond_water_donor(map), donor, "{map}");
