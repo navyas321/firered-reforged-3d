@@ -576,10 +576,11 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         elif scenery_kinds.is_grass(short):
             surface.setdefault(cell, None)
     needs = {}
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: water under a roof: no deck
     for z in range(h):
         for x in range(w):
             laid = (not cave and (x, z) in met and fm['tiles'][z][x] != 'W')
-            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
+            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep or (x, z) in roofed:
                 continue
             n = 0
             have = set()

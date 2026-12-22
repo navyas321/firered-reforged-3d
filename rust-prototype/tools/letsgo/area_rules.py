@@ -34,6 +34,33 @@ def cell_hash(x, z):
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
+def roofed_water(fm):
+    """BUG-1aadb31e (Vermilion (11..15,14)): the cells under a roof that stands out over the water: passable cells at the water's own elevation (1, behaviour 0) with no
+    way to them from land. FireRed draws water under the roof; a walk deck laid on them stood apart in the sea."""
+    cells, behaviours, tiles = fm.get('cells') or [], fm.get('behaviors') or [], fm['tiles']
+    w, h = len(tiles[0]), len(tiles)
+    if len(cells) != w * h or len(behaviours) != w * h:
+        return set()
+    low = {(x, z) for z in range(h) for x in range(w) if tiles[z][x] == '.' and cells[z * w + x] >> 12 == 1 and behaviours[z * w + x] == 0}
+    out, seen = set(), set()
+    for start in low:
+        if start in seen:
+            continue
+        run, land = [start], False
+        seen.add(start)
+        for x, z in run:
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in low:
+                    if n not in seen:
+                        seen.add(n)
+                        run.append(n)
+                elif 0 <= n[0] < w and 0 <= n[1] < h and tiles[n[1]][n[0]] not in 'WX':
+                    land = True
+        if not land:
+            out.update(run)
+    return out
+
+
 def walkable(fm, x, z):
     """A cell one can walk on (WR-4): inside the map, neither blocking nor water. A cell beyond the map's border counts when `fm['beyond']` (beyond_walked)
     names it: a neighbour's walked cell, in this map's frame (a map's trees and fences are measured against it; nothing else sets 'beyond')."""
