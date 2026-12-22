@@ -1269,7 +1269,7 @@ def standing_tris(m, mesh, keep, leave_out=None):
     return out
 
 
-def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
+def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset(), tris=()):
     """MC-10: the vertices `pos` [(x, y, z)] moved: each by its part's `dy[owner[v]]`, and a vertex of a part in `bent` (a part made only
     of floor and wall) then set by bend_fn(x, z, y, is_floor_vertex): a floor vertex lands on the walking height where one walks, a wall
     vertex moves with the floor at its foot (never a step in the floor, never a hole)."""
@@ -1279,7 +1279,38 @@ def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
         if owner[v] in bent:
             y = bend_fn(x, z, y, v in floor_v)
         out.append((x, y, z))
+    tall = getattr(bend_fn, 'tall', None)
+    if tall is not None:
+        move_tall_whole(out, [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)], [t for t in tris if all(owner[v] in bent for v in t)], floor_v, tall)
     return out
+
+
+def move_tall_whole(out, before, tris, floor_v, tall):
+    """rock-tunnel-torn-walls (BUG-3637cf75): a triangle that rises above the wall's foot (`tall(x, z, y)` of a corner) moves as a whole or not at all: its corners
+    set each by its own foot drew long edges and shreds. Such triangles that share a corner are one rock; all its corners but the floor's move by one change, the
+    middle one of its foot corners' (none where it has no foot). `out` (the bent positions) is changed in place; `before` the positions the bend started from."""
+    at = [(round(x, 3), round(y, 3), round(z, 3)) for x, y, z in before]
+    parent = {}
+
+    def root(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    walls = [[v for v in t if v not in floor_v] for t in tris if any(v not in floor_v and tall(before[v][0], before[v][2], before[v][1]) for v in t)]
+    for vs in walls:
+        for v in vs[1:]:
+            parent[root(at[v])] = root(at[vs[0]])
+    keys = {at[v] for vs in walls for v in vs}
+    used = {v for t in tris for v in t if v not in floor_v and at[v] in keys}
+    feet = {}
+    for v in used:
+        if not tall(before[v][0], before[v][2], before[v][1]):
+            feet.setdefault(root(at[v]), []).append(out[v][1] - before[v][1])
+    for v in used:
+        changes = sorted(feet.get(root(at[v]), []))
+        x, y, z = before[v]
+        out[v] = (x, y + (changes[len(changes) // 2] if changes else 0.0), z)
 
 
 def fence_units(pos, idx, margin=30.0):
@@ -1984,7 +2015,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             if seat_moves_only and not bent:
                 SEATED[0] += len(seated)
                 pos = [pos[v] if owner[v] in seated else pos_in[v] for v in range(len(pos))]      # C39b: only a seated part from the 32-bit places
-            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
+            pos = bent_positions(pos, owner, dy, bent, bend, floor_v,
+                                 [poly['faces'][t:t + 3] for poly in mesh['polys'] for t in range(0, len(poly['faces']) - 2, 3)]) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
                                                                                     for v, (x, y, z) in enumerate(pos)]
             if bridge_band is not None and bridged:
                 # CE-3c: a bridge moves further by the walk's change under each of its vertices (the seams' blend and easing): its deck stays the walk
