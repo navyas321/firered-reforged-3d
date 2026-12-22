@@ -187,6 +187,42 @@ def pocket_cells(fm, level, walk):
     return out
 
 
+STEP_LIMIT = 0.3      # walked-steps-one-level: a step inside one walked cell's own ground, over this, is a fault where FireRed has no ledge or stair
+STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a pit FireRed built, kept
+STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
+
+
+def drop_cells(fm, samples, level, walk):
+    """walked-steps-one-level (Fuchsia's trench in front of the Center): a walked cell of plain ground whose own samples split in two groups with a gap of more than STEP_LIMIT
+    (and at most STEP_LONGEST) between them, with a walked neighbour on the high group's level and another on the low group's, takes the level halfway between them: the drop
+    is spread over the cell and the two borders it makes with its neighbours, each half as big (under STEP_LIMIT), where it was one step of the whole gap inside the cell.
+    A cave has none, and a cell with a behaviour of its own (stairs, a slope, a ledge) is kept. `samples` is {cell: its ground samples}, `level` {cell: their mean}.
+    -> {cell: (the halfway level, the walked neighbour on the high side)}"""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return {}
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    beh = fm.get('behaviors') or []
+    near = lambda c: ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    out = {}
+    for c in sorted(walk):
+        if c not in samples or (len(beh) == w * h and beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS):
+            continue
+        q = sorted(samples[c])
+        if len(q) < 2:      # a cell with one ground sample has no drop inside it
+            continue
+        gap, at = max((b - a, i) for i, (a, b) in enumerate(zip(q, q[1:])))
+        if not STEP_LIMIT < gap <= STEP_LONGEST:
+            continue
+        low, high = q[:at + 1], q[at + 1:]
+        lo, hi = sum(low) / len(low), sum(high) / len(high)
+        side = [n for n in near(c) if n in walk and n in level]
+        up = [n for n in side if abs(level[n] - hi) <= STEP_SIDE]
+        down = [n for n in side if abs(level[n] - lo) <= STEP_SIDE]
+        if up and down:
+            out[c] = ((lo + hi) / 2, up[0])
+    return out
+
+
 def plan(fm, files, grid, res, lakes=()):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
@@ -216,6 +252,8 @@ def plan(fm, files, grid, res, lakes=()):
     dug = dug_cells(fm, ground_of, walkable, wet)
     wet |= dug
     pocket = pocket_cells(fm, ground_of, walkable - wet)
+    wet |= set(pocket)
+    pocket.update(drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
@@ -2701,6 +2739,20 @@ def _cells_of(t):
             for cz in range(math.floor(min(v[2] for v in t) + 0.5), math.floor(max(v[2] for v in t) + 0.5) + 1)]
 
 
+def bed_not_lawn(name, files):
+    """route19-bed-lime (a sea route with no ground of its own under the water): a bed laid in the nearest land's ground picture wears that picture's own lawn, a flat lime
+    floor seen through the sea. The same material's picture that is no grass (`rock01_com_grass01_com|rock01_com`) is its sand or rock: -> (file, that name), or None when `name`
+    is no grass picture or the material has no other (a material of grass alone keeps it, as `bed_picture_first`)."""
+    own = (name or '').split('|')[0]
+    if not (name or '').split('|')[-1].startswith('grass'):
+        return None
+    for f in files:
+        for n in (m.get('name') for m in harbour_rules._read(f)[0]['materials']):
+            if (n or '').split('|')[0] == own and n != name and bed_picture_first([name, n])[0] == n:
+                return f, n
+    return None
+
+
 def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
     """W7e / W7f: a flat bed under each of `cells` ({(x, z): the water's level}), in the shore's ground, BED_DEPTH under the water. True when a file was added."""
     if not cells:
@@ -2729,7 +2781,13 @@ def bed_step(out, mid, fm, files, entry, heights, res, got, cells, log, rim=()):
         if not own_bed and not near:
             break
         k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None
-        quads.append((c, own_bed[1] if own_bed else land[k]))
+        pick = own_bed[1] if own_bed else land[k]
+        if not own_bed:
+            floor = bed_not_lawn(pick, files)      # route19-bed-lime: the land's ground, in its sand or rock picture, not its lawn
+            if floor:
+                pick = floor[1]
+                rates_bed.setdefault(pick, ((1.0, 0.0, 0.0, 1.0), floor[0]))
+        quads.append((c, pick))
         flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
     raise_to_feet(flat, bed_levels, files)
     dst = os.path.join(out, BED_FILE % mid)
