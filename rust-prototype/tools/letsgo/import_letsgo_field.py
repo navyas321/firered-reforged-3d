@@ -7996,6 +7996,7 @@ def water_pass(out, log=print, mids=None):
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
     over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     one_level_per_body(out, manifest, maps_, log=log)
+    wet_rules.freeze_sevii_donor(out, log=log)      # lawn-water-notches: Kanto's foam row frozen before any map's wet rules run, so a Sevii island never waits on Pallet's turn
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
     # each with a manifest file of its own holding its entry; the entries are put into scenery.json once, here, after the last map. A map's failure

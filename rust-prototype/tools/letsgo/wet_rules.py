@@ -2330,11 +2330,13 @@ def bare_quarters(tiles, ponds, foam):
 FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
 
 
-def shore_strips(tiles, before, after, ponds=()):
+def shore_strips(tiles, before, after, ponds=(), donor=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
-    line (the strip is on the water side of it, `depth` out from it)."""
+    line (the strip is on the water side of it, `depth` out from it).
+    `donor` (lawn-water-notches): a foam row (foam_triangles') to take the picture, depth and heights from where a pond edge has no foam of its own near it: a made
+    Sevii island has none of Let's Go's, so its water edges take Kanto's (`sevii_foam_donor`)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
@@ -2350,6 +2352,8 @@ def shore_strips(tiles, before, after, ponds=()):
                 if (x, z) in ponds:
                     # BANK-RING K4: a pond's edge Let's Go's foam does not serve gets a strip on its line whether or not W5 took foam there; a served edge keeps the model's foam
                     pool = [t for t in before if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
+                    if not pool and donor is not None:
+                        pool = [donor]
                     if not pool or edge_served((x, z), (dx, dz), before):
                         continue
                     near = min(pool, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
@@ -2391,6 +2395,54 @@ def shore_strips(tiles, before, after, ponds=()):
 
 
 FOAM_FILE = '%s_foam.glb'
+
+SEVII_FOAM_SOURCES = ('pallet_1.glb', 'pallet_foam.glb')      # lawn-water-notches: Let's Go's own wave pieces of Pallet's sea as the parts step made them (sea_00, before any wet rule), else the strips Pallet's own wet rules laid from them
+SEVII_FOAM_DONOR = '_donor-sevii-foam.glb'      # the donor frozen once before the wet pass: one strip of the first row, so no map's wet rules read Pallet's files while Pallet's own are being rewritten
+
+
+def _donor_row(out, which=None):
+    """The first (by position, so the pick never moves) foam row of the first of SEVII_FOAM_SOURCES in `out` that has one; None when none has. `which`: a list
+    that receives the name of the file the row came from."""
+    for name in SEVII_FOAM_SOURCES:
+        rows = foam_triangles([os.path.join(out, name)])
+        if rows:
+            if which is not None:
+                which.append(name)
+            return min(rows, key=lambda t: (t[0], t[1]))
+    return None
+
+
+def freeze_sevii_donor(out, log=print):
+    """lawn-water-notches: called once by the parent before the wet rules run on any map (import_letsgo_field.water_pass), so the donor never depends on the order the
+    maps are made in or on a worker reading Pallet's files while Pallet's own worker rewrites them. Freezes the first row of Pallet's sea as Let's Go's own model left it
+    into `SEVII_FOAM_DONOR` (one strip, the row's picture, heights and depth). A file already frozen stays when Pallet's sea has no wave piece left (a run that makes
+    only some maps). Returns the path, or None when there is no donor at all."""
+    path = os.path.join(out, SEVII_FOAM_DONOR)
+    which = []
+    row = _donor_row(out, which)
+    if row is None:
+        kept = os.path.exists(path)
+        log("sevii foam donor: no wave piece in %s: %s" % (' or '.join(SEVII_FOAM_SOURCES), 'the one frozen earlier stays' if kept else 'none found, the Sevii islands keep their bare water edges'))
+        return path if kept else None
+    depth = min(max(row[4], 0.15), 0.5)
+    write_foam(path, [(0.0, 0.0, 1.0, 0.0, depth, row[2], row[3], row[5], row[6], (0, 1))], {})
+    log("sevii foam donor: frozen from %s (heights %.2f to %.2f, depth %.2f)" % (which[0], row[2], row[3], depth))
+    return path
+
+
+def sevii_foam_donor(out):
+    """lawn-water-notches: the one foam row a made Sevii island's water edges take their strip's picture, depth and heights from. The frozen donor of this run
+    (`freeze_sevii_donor`), else the row of Pallet's sea as it stands. None when Pallet has none (the island then keeps its bare edge)."""
+    rows = foam_triangles([os.path.join(out, SEVII_FOAM_DONOR)])
+    if rows:
+        return min(rows, key=lambda t: (t[0], t[1]))
+    return _donor_row(out)
+
+
+def island_ponds(tiles):
+    """lawn-water-notches: every water cell of a made Sevii island: its water is one laid sea (sevii_sea), which `area_rules.pond_groups` counts as sea, so no cell is a
+    pond there; the strip rule treats each water edge of the island as a pond's."""
+    return frozenset((x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W')
 
 
 FOAM_U_PER_TILE = 0.69     # foam-teeth: Let's Go's own wave pieces run u along the shore by this much a tile (cerulean_cave_1f_1: the median of 45 edges, 0.27 to 0.79 over a bend)
@@ -3061,7 +3113,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
     foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), pond_cells)
+    # lawn-water-notches: a made Sevii island has no foam of Let's Go's: its water edges take Kanto's (the donor), as a Kanto pond's edge does.
+    donor = sevii_foam_donor(out) if entry.get('sevii') and not foam_before else None
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), island_ponds(fm['tiles']) if donor else pond_cells, donor)
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:
