@@ -64,7 +64,7 @@
   ],
   "queue_kind": {
     "look": {"not_a_fault": "1.3.0 notes struck the catch-all entry: the faults a look shows are filed as the named entries or rows"},
-    "spike": {"entry": "frame-stutter"},
+    "spike": {"not_a_fault": "the pause between two maps is mended in 1.3.2 (#1679); measured after the release"},
     "stuck": {"not_a_fault": "the nine places the story runs stopped at are closed records (#787, #788, #1056, #1087); a stall of a running leg belongs to that leg"},
     "check-failed": {"not_a_fault": "an old-build play-test check that failed without the game dying (scenery not loaded, a result that did not pass, a timing check); the row rerun-stale-checks-pass-2 runs them again"},
     "world-look": {"not_a_fault": "two warps drawn as holes by design (the robbed house1 broken wall, rooms.rs 802-810; the burgled house2 bare hole, rooms.rs 3522); the tour's warps_without_marker check (rooms.rs 737-762) files them again each run, the warp census (empty since #757) does not count them"}

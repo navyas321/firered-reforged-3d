@@ -185,7 +185,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
-- Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
