@@ -11,7 +11,7 @@ def fm(stairs):
     return dict(id='a', tiles=['XXXXX'] * 2 + ['X...X'] * 3, behaviors=behaviours, connections=[{}], tilesets=[], warps=[dict(at=[2, 2], map='up')])
 
 
-MAPS = dict(up=dict(indoor=False, connections=[], tilesets=[]))
+MAPS = dict(up=dict(indoor=False, map_type='MAP_TYPE_ROUTE', connections=[], tilesets=[]))
 
 
 def test_a_way_up_by_steps_takes_no_building():
