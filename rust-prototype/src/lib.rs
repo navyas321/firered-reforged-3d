@@ -192,6 +192,8 @@ pub mod people_models;
 pub mod pokerus;
 pub mod quest_log;
 pub mod quest_log_record;
+pub mod quest_log_text;
+pub mod quest_log_sentences;
 pub mod quest_log_play;
 pub mod rules_rows;
 pub mod ma0;
