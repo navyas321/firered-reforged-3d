@@ -2547,6 +2547,13 @@ const CLIFF_STEP: f32 = 0.5;
 const LIP_MIN_DROP: f32 = 0.2;
 /// How far past the map's edge the own-ground floor reaches (tiles), and how far under the lowest corner of its tile it lies.
 const FLOOR_WIDER_OWN: i32 = 12;
+/// The picture of the own-ground floor's tile (x, z): the lawn under a made island's land (`made`: it lists made rock; its blocks are
+/// hollow, and a faded wall or top shows this floor), else the floor's own rule (`floor_picture`; `sea`: the map has a sea).
+fn own_floor_picture(m: &firered_native_prototype::Map, made: bool, sea: bool, x: i32, z: i32) -> usize {
+    let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
+    let land = made && !cave && x >= 0 && z >= 0 && m.tiles.get(z as usize).and_then(|r| r.as_bytes().get(x as usize)).is_some_and(|&b| b != b'W');
+    if land { 0 } else { floor_picture(cave, sea, made) }
+}
 /// The floor of a map drawn by its own ground (`spawn_floor`), for the tile rows from `first_row` on, as one mesh: it stops after
 /// the row in which `until` passes and gives the next row (past the last row when done). One height per tile corner (the lowest
 /// ground within a tile of it) is shared by the four quads round it, so the floor has no steps to see through; a row works out the
@@ -2556,7 +2563,9 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
     let _slow = Slow::new("floor_rows");
     let (w, h) = (m.width() as i32, m.height() as i32);
-    let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+    // One mesh a picture (`own_floor_picture`): lawn, path, cliff.
+    let mut meshes_of: [(Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>); 3] = Default::default();
+    let made = !g.made_rock.is_empty();
     let at = |x: f32, z: f32| {
         let own_h = g.at(x.clamp(-0.5, w as f32 - 0.5), z.clamp(-0.5, h as f32 - 0.5));
         let outside = x < -0.5 || x > w as f32 - 0.5 || z < -0.5 || z > h as f32 - 0.5;
@@ -2596,6 +2605,7 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 continue;
             }
             let i = (x + WIDER_OWN) as usize;
+            let (pos, uv, idx) = &mut meshes_of[own_floor_picture(m, made, sea, x, z)];
             let first = pos.len() as u32;
             for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
                 let y = if dz == 0 { upper[i + dx as usize] } else { lower[i + dx as usize] };
@@ -2610,13 +2620,18 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             break;
         }
     }
-    let n = pos.len();
-    let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
-        .with_inserted_indices(Indices::U32(idx));
-    c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][floor_picture(m.map_type == "MAP_TYPE_UNDERGROUND", sea, !g.made_rock.is_empty())].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    for (picture, (pos, uv, idx)) in meshes_of.into_iter().enumerate() {
+        if idx.is_empty() {
+            continue;
+        }
+        let n = pos.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_indices(Indices::U32(idx));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d([&a.kit_grass, &a.kit_path, &a.kit_cliff][picture].clone()), Transform::from_translation(origin()), NotShadowCaster));
+    }
     next
 }
 /// How far under the lowest ground of the height map (or its lowest water, `Heights::floor_level`) the flat WR-9 floor lies (a pond's bed is about two tiles down).
@@ -7250,13 +7265,19 @@ mod tests {
         }
         assert!(outer_ground(m, &high, &nobody, &[], false, &nobody).walls.is_empty(), "no sea, no face");
     }
-    /// BUG-2cf6cddb (Five Island beside RED): the floor under a map's own ground wears what the game's other floor wears, so a made
-    /// island's hollow blocks seen through the faded wall show no brown planks.
+    /// BUG-2cf6cddb (Five Island and Two Island beside RED): a made island's block is hollow, and the faded wall or top shows the floor
+    /// under it. On its land it is the lawn, sea map or not; under water and past the edge it stays what the other floor wears.
     #[test]
-    fn the_floor_under_a_maps_own_ground_takes_the_floors_picture_rule() {
-        let src = include_str!("presentation.rs").replace('\r', "");
-        let body = src.split("\nfn floor_rows(").nth(1).and_then(|s| s.split("\n}\n").next()).expect("floor_rows");
-        assert!(body.contains("floor_picture(") && !body.contains("floor_kind("), "floor_rows picks its picture as spawn_floor does");
+    fn the_floor_under_a_made_islands_land_wears_the_lawn() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("five_island");
+        let at = |x: i32, z: i32| m.tiles[z as usize].as_bytes()[x as usize];
+        assert!(at(10, 5) != b'W' && at(0, 0) == b'W');
+        assert_eq!(own_floor_picture(m, true, true, 10, 5), 0, "land of a made sea map");
+        assert_eq!(own_floor_picture(m, true, true, 0, 0), floor_picture(false, true, true), "under its sea");
+        assert_eq!(own_floor_picture(m, true, true, -1, 5), floor_picture(false, true, true), "past the edge");
+        assert_eq!(own_floor_picture(m, false, true, 10, 5), floor_picture(false, true, false), "a map nothing made");
+        assert_eq!(own_floor_picture(m, false, false, 10, 5), floor_picture(false, false, false));
     }
 
     /// BUG-5d7e1a40 (lime-over-sea): Route 20's border is the sea (block 473, all water). The border fill draws it as sea for its 8 tiles; past
