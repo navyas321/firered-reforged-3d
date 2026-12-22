@@ -2523,7 +2523,7 @@ def own_town_fit(models, town, entry, share, fm, ground):
         return None
     found = None
     for p in (doorless_copy(models, c, dict(entry, doorless=share), fm, ground) for c in town):
-        if p and not p.get('cut'):
+        if p and not p.get('slice'):
             return p      # a house that takes the share whole, before any that loses a slice
         found = found or p
     return found
@@ -2535,14 +2535,36 @@ def narrower_house(models, md_list, entry, box, fm, ground):
     town = [(md['rec'], d) for md in md_list for d in md['rec']['doors'] if d['kind'] == 'house']
     town.sort(key=lambda c: building_area(models, c[0], c[1]))
     pick = own_town_fit(models, town, entry, share, fm, ground)
-    return None if pick and pick.get('cut') else pick      # (a house that would lose a slice is no narrower house: the one placed loses it, block_fit)
+    return None if pick and pick.get('slice') else pick      # (a house that would lose a slice is no narrower house: the one placed loses it, block_fit)
+
+
+def convert_placed(pl, rec, dst, scene_convert):
+    """The glb of a placement (the building at its fit, lifted and pinned), written to `dst`; a sliced one (`slice`) loses its slice."""
+    sk = SCALE * pl['scale']
+    ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
+    groot = (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk)
+    skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
+    axis = pl.get('axis') or (1.0, 1.0)
+    pin = {key: (0.0, 0.0, axis[0], axis[1], ux, uz) for key in pl['keep']} if axis != (1.0, 1.0) else None
+    info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
+                         lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
+    if pl.get('slice'):
+        cut_to_block(dst, pl)
+    return info
+
+
+def keeps_its_own(entry, entries):
+    """Whether a way in's building is its own, whatever its width: a named landmark (its kind may say 'house') or a building with more than one way in.
+    No small house of the town takes its place."""
+    named = LANDMARK_ROOMS + ('dept_store', 'silph', 'mansion', 'condo', 'hotel', 'dojo', 'power_plant', 'safari_zone_entrance')
+    return landmark_door(entry) is not None or len(entries) > 1 or any(k in (entry.get('map') or '') for k in named)
 
 
 def cut_to_block(path, pl):
-    """A placement too big for its block at the least scale (`pl['cut']`, tiles along x and z): a slice out of its middle each way, its front and the middle of its
+    """A placement too big for its block at the least scale (`pl['slice']`, tiles along x and z; `pl['cut']` is D-1152's walked cells, another thing): a slice out of its middle each way, its front and the middle of its
     width left where they were."""
-    wide = block_fit.split(path, 0, pl['cut'][0], [pl['dst']]) if pl['cut'][0] > 0 else 0.0
-    deep = block_fit.split(path, 2, pl['cut'][1], [pl['dst']]) if pl['cut'][1] > 0 else 0.0
+    wide = block_fit.split(path, 0, pl['slice'][0], [pl['dst']]) if pl['slice'][0] > 0 else 0.0
+    deep = block_fit.split(path, 2, pl['slice'][1], [pl['dst']]) if pl['slice'][1] > 0 else 0.0
     if wide or deep:
         block_fit.stretch(path, 1.0, 1.0, wide / 2, deep)
 
@@ -3071,7 +3093,7 @@ def second_copy(models, cands, entry, fm, ground, taken=(), pinned=False):
         return None
     quiet = lambda *a_, **k_: None
     pl = place_building(models, cands[:1], entry, fm, ground, quiet, pinned=pinned, taken=taken)
-    if pl is None or pl['rec'] is not cands[0][0] or pl['door'] is not cands[0][1] or pl['cells'] or pl.get('cut'):
+    if pl is None or pl['rec'] is not cands[0][0] or pl['door'] is not cands[0][1] or pl['cells'] or pl.get('cut') or pl.get('slice'):
         return None
     parts = [p for p in building_parts(models, pl['rec'], pl['door']) if p['key'] in pl['keep']]
     kx, kz = pl.get('axis') or (1.0, 1.0)
@@ -3182,12 +3204,12 @@ def doorless_copy(models, src_door, entry, fm, ground):
 
     def at(ax, az):      # (cell x spans x - 0.5 .. x + 0.5; a hair inside, so that a wall on the block's own edge is not read as standing on the next cell)
         return ((x0 + x1) / 2 - ax * ((lx + hx) / 2 - src[0]), z1 + 0.49 - az * (hz - src[1]))
-    if min(kx, kz) < least:      # no house is squeezed under it: it keeps that size and takes its block by a slice out of its middle (`cut`, convert_pl)
+    if min(kx, kz) < least:      # no house is squeezed under it: it keeps that size and takes its block by a slice out of its middle (`slice`, convert_placed)
         ax, az = max(kx, least), max(kz, least)
         cut = (max(0.0, (hx - lx) * ax - (x1 - x0 + 1)), max(0.0, (hz - lz) * az - (z1 - z0 + 1)))
         dst = at(ax, az)
         dy = area_rules.placed_cells([p for p in parts if p['key'] in keep], src, dst, 1.0, ground, fm, entry['cells'], kx=ax, kz=az, walked_only=True)[1]
-        return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(ax, az), cut=cut)
+        return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(ax, az), slice=cut)
     for shrink in (1.0, 0.9, 0.8, 0.7):
         ax, az = max(kx * shrink, least), max(kz * shrink, least)
         dst = at(ax, az)
@@ -5476,18 +5498,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         return base_of[tuple(e['at'])]
 
     def convert_pl(pl, rec, dst):
-        """The glb of a placement (the building at its fit, lifted and pinned), written to `dst`."""
-        sk = SCALE * pl['scale']
-        ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
-        groot = (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk)
-        skip = {(p['group'], p['first']) for p in rec['wparts']} - pl['keep']
-        axis = pl.get('axis') or (1.0, 1.0)
-        pin = {key: (0.0, 0.0, axis[0], axis[1], ux, uz) for key in pl['keep']} if axis != (1.0, 1.0) else None
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
-                             lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
-        if pl.get('cut'):
-            cut_to_block(dst, pl)
-        return info
+        return convert_placed(pl, rec, dst, scene_convert)
 
     def second_copy_at(e, own):
         if not md_list or not (e.get('doorless') or usable_door(fm, e)):
@@ -5659,7 +5670,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
             fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift)]))
         cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift))
-        if pl.get('cut') and e.get('doorless'):      # (measured before the slice: what stays stands on its block)
+        if pl.get('slice') and e.get('doorless'):      # (measured before the slice: what stays stands on its block)
             x0_b, x1_b, z0_b, z1_b = e['doorless']
             cover = {c for c in cover if x0_b <= c[0] <= x1_b and z0_b <= c[1] <= z1_b}
         covers[tuple(e['at'])] = cover
@@ -5760,7 +5771,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         housed = {tuple(e_['at']) for h_ in houses for e_ in h_['entries']}
         def narrower(h_, box):
             e_ = h_['entries'][0]
-            if e_['kind'] != 'house':
+            if e_['kind'] != 'house' or keeps_its_own(e_, h_['entries']):
                 return False
             pick = narrower_house(models, md_list, e_, box, fm, ground_final)
             if pick is None:
@@ -6651,7 +6662,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         x, z = s['cell']
         if 0 <= x < w and 0 <= z < h:
             heights['cover'][z][x] = 1.0
-    heights['fill'] = area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene)), heights['cover'], things_by_model, rocks_by_model,
+    heights['fill'] = area_rules.fill(dict(fm, own_models=mine, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
     gate_opening.cover_gate_cells(heights, gate_cells)
