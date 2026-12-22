@@ -5944,8 +5944,9 @@ MADE_KINDS = ("beam", "door", "doorway", "porthole", "firstaid", "stool", "offic
 
 
 def shipped_with(pin, kind):
-    """Whether a released room's pinned entry holds `kind`: in the plan it shipped with, or as a pinned piece."""
-    return kind in pin.get("pieces", {}) or any(p["kind"] == kind for p in pin.get("plan", []))
+    """Whether a released room shipped a piece for `kind`. A kind its shipped plan names with no piece (left out then) has nothing to keep as it shipped: today's
+    rules choose it, as a kind the room never had (else the pinned-file check stops the room the first time it is made again)."""
+    return kind in pin.get("pieces", {})
 
 
 def unaccounted(plan, entry):
