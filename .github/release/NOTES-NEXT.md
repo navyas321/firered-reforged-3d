@@ -73,6 +73,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In the middle of Route 18 torn pieces of dirt lie in the path.
 - Maps: On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.
 - Maps: On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.
 - Maps: In some places a ledge of grass or rock hides RED's feet.
@@ -117,7 +118,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
 - Maps: Silph Co.'s desks on 2F to 8F and the two grey tables on 10F are drawn as plain white blocks.
-- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
+- Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 16, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
 - Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
