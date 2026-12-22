@@ -528,6 +528,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
     fill = dry_cells(fm) if dry else None
     surface = {}      # cell -> material of the top land sample (walk surfaces only; grass is noted as None)
+    floors = {}       # cave-floor-quads: the same, of the cells whose material is a floor's (kind ground or paving), never a cliff's
     for (j, i), items in layers.items():
         top = max(items)
         if top[1] != 'land':
@@ -536,6 +537,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         short = top[2].split('|')[0]
         if is_walk_surface(short) or cave:
             surface.setdefault(cell, top[2])
+            if cave and scenery_kinds.kind(picture_part(top[2], True), True) in ('ground', 'paving'):
+                floors.setdefault(cell, top[2])
         elif scenery_kinds.is_grass(short):
             surface.setdefault(cell, None)
     needs = {}
@@ -566,6 +569,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
                     covered[(x, z)] = have      # any sample without ground: a cell that kept some of the model's ground and lost the rest was left a bare tooth where the lost part met the water (Vermilion's quay, 12-10)
                 needs[(x, z)] = n
     quads, grass = [], []
+    if cave and floors:
+        surface = floors      # a hole cell's floor wears the floor's material; a cliff's is a wall's (a cave with no floor material of its own keeps the rock)
     for (x, z) in sorted(needs):
         best = None
         for (sx, sz), mat in surface.items():
@@ -601,6 +606,7 @@ def corner_height(res, grid, tiles, cx, cz, dx, dz, closed='W'):
     return terrain.sample(res, grid, x, z)
 
 
+CAVE_RISE_CAP = 0.3      # cave-floor-quads: the most a cave floor's quad rises inside its one cell
 QUAD_OVER = 0.05      # how far a walk quad may stand over the grid at a sample inside its own cell
 
 
@@ -639,7 +645,7 @@ def lattice_samples(k, res):
     return (0,) if k == 0 else (res - 1,) if k == res else (k - 1, k)
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None, rise_cap=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
@@ -648,6 +654,8 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     `cuts` ({cell: eased corners}, hole_outline): a flat cell's polygon has each of those corners cut across (sevii-lawn-holes: the bed ends where the lid and the bank do).
     `decks` (bank-loose-parts, `deck_samples`): the samples a model's own deck covers: a cell over some of them is laid only over the others, its quads ending exactly on
     the deck's edge (a sample line); a cell over all of them is not laid. The walking heights are the grid's, as for a whole cell.
+    `rise_cap` (cave-floor-quads, a cave's floor): no quad rises more than this inside its one cell. A cell whose corners differ by more has its corners held to the band that
+    starts at the lowest ground the player stands on inside it, within the cap: the floor it lays is one step of a floor, not a ramp or a sheet standing on its edge.
     `covered` (BUG-ff9383fb, `plan_walk`'s): {cell: {(dj, di)}} the samples of a cell the town's own ground covers; the cell is laid on the sample lattice
     and a piece of the lattice whose samples are all covered is not written, so no second layer of paving lies over the town's.
     Returns the glb's manifest info, or None when there are no quads."""
@@ -700,6 +708,11 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                 quads_at = [corners]
                 if cuts and flat and (cx, cz) in flat and (cx, cz) in cuts:
                     quads_at = [[(px, flat[(cx, cz)], pz) for px, pz in hole_outline.cell_outline((cx, cz), cuts[(cx, cz)])]]
+            if rise_cap is not None and not (flat and (cx, cz) in flat) and max(c[1] for c in corners) - min(c[1] for c in corners) > rise_cap:
+                # the band starts at the lowest ground the player stands on inside the cell (never over it, so nobody sinks into the floor), and is `rise_cap` deep
+                lo = min(terrain.sample(res, grid, cx - 0.5 + (k + 0.5) / res, cz - 0.5 + (m + 0.5) / res) for k in range(res) for m in range(res)) + lift
+                hi = lo + rise_cap
+                quads_at = [[(x, min(hi, max(lo, y)), z) for x, y, z in four] for four in quads_at]
             for four in quads_at:
                 base = len(pos)
                 for x, y, z in four:
