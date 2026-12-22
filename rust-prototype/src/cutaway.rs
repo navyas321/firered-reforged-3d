@@ -55,6 +55,12 @@ pub fn house_strip(building: bool, scenery_most: f32) -> bool {
     building && scenery_most < 1.
 }
 
+/// Stub: see the next commit.
+pub const ROCK_HALF: f32 = 0.5;
+pub fn rock_amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, most: f32) -> f32 {
+    amount(eye, head, p, strength, false, false).min(most)
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -204,6 +210,30 @@ mod tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
         assert!(line.contains("(lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6"), "the shader spares flat ground only under his waist: {line}");
+    }
+
+    /// BUG cave-wall-slabs (Altering Cave, RED on an open row): the walls of the blocks beside him thinned to dithered slabs although
+    /// nothing stood between him and the camera. Made rock gives way only where it stands in front of him as the camera sees him.
+    #[test]
+    fn made_rock_gives_way_only_where_it_stands_between_the_camera_and_red() {
+        let (eye, head) = ([14.3, 2.7, 6.0], [10.0, 1.15, 6.0]);
+        let line_y = |x: f32| eye[1] + (head[1] - eye[1]) * (eye[0] - x) / (eye[0] - head[0]);
+        for z in [5.5, 6.5] {
+            for i in 0..=45 {
+                for j in 0..=20 {
+                    let p = [9.5 + i as f32 * 0.1, j as f32 * 0.1, z];
+                    assert_eq!(rock_amount(eye, head, p, 1.0, SCENERY_MOST), 0.0, "a wall beside him stays whole at {p:?}");
+                }
+            }
+        }
+        // a cliff's face across the line, and a wall's flat top on it, open
+        assert_eq!(rock_amount(eye, head, [11.5, line_y(11.5), 6.0], 1.0, SCENERY_MOST), SCENERY_MOST, "a cliff in front of him");
+        assert_eq!(rock_amount(eye, head, [11.5, line_y(11.5) - 0.3, 6.0], 1.0, SCENERY_MOST), SCENERY_MOST, "in front of his body");
+        let x = eye[0] - (eye[0] - head[0]) * (2.0 - eye[1]) / (head[1] - eye[1]);
+        assert_eq!(rock_amount(eye, head, [x, 2.0, 6.0], 1.0, SCENERY_MOST), SCENERY_MOST, "the top that hides him");
+        assert_eq!(rock_amount(eye, head, [9.0, 1.0, 6.0], 1.0, SCENERY_MOST), 0.0, "behind him");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let rock = (lg.flags & F_PLAIN) != 0u;") && shader.contains(&format!("let r = max({ROCK_HALF:?} * c, 0.01);")), "the shader holds the same rule");
     }
 
     /// A point of a house roof/wall a given way along and off the line.
