@@ -215,6 +215,22 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A short pause can still show as you cross between maps.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
+- Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
+- Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
+- Maps: On Routes 3 and 4 a thin light blue line runs across the lawn and rocks.
+- Maps: In the Celadon Department Store 3F and Rocket Hideout B1F posters stand upright in the middle of the floor.
+- Maps: In rooms with stairs down at the near edge, as in the gate houses upstairs, the stairwell shows as a flat navy box under the floor.
+- Caves: At both entrances of Diglett's Cave the ladder stands through you as you arrive.
+- Sevii Islands: On Three Island a grey house stands inside the cliff, with only its roof and one corner out.
+- Maps: Some doors stand as loose black slabs in front of the wall, as in Cerulean, Celadon and Saffron.
+- Maps: In Celadon City some house fronts and balconies have pieces missing, so that sky and street show through.
+- Maps: Pokémon Tower's outside stairs have gaps between the steps.
+- Caves: On Victory Road 2F and 3F the rock walls stand as rows of the same grey drums, blocks and pillars.
+- Maps: In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.
+- Maps: On Nugget Bridge feet and shins sink into the bridge floor.
+- Sevii Islands: Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.
+- Maps: In the Celadon Department Store some counters are plain grey-violet boxes.
+- Maps: In the Celadon Department Store a white slab lies on the floor beside the stairs.
 
 **Not built yet:**
 
