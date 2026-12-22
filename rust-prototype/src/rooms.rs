@@ -1344,6 +1344,8 @@ pub struct Shell {
     pub bounds: Option<[f32; 4]>,
     /// The file of the floor.
     pub floor: Option<String>,
+    /// The cells of the box the floor's file does not lie under (a hole of the model's own floor): the game's tile is drawn there.
+    pub bare: Vec<[i32; 2]>,
     /// The files of the north, west and east sides.
     pub sides: [Option<String>; 3],
     /// (file, where its middle stands, in the game's cells, quarter turns, scale).
@@ -1366,6 +1368,7 @@ impl Shell {
         Shell {
             bounds: at_box(&shell["box"]).or_else(|| at_box(&shell["floor"]["box"])),
             floor: path(&shell["floor"]),
+            bare: shell["floor"]["bare"].as_array().into_iter().flatten().filter_map(|c| Some([c.get(0)?.as_i64()? as i32, c.get(1)?.as_i64()? as i32])).collect(),
             sides: SHELL_SIDES.map(|side| path(&shell["sides"][side])),
             extras: room["extras"]
                 .as_array()
@@ -1385,7 +1388,7 @@ impl Shell {
     /// Whether the shell's floor lies on `cell`: the game's own tile is not drawn there.
     pub fn covers_floor(&self, cell: Cell) -> bool {
         let (x, y) = (cell.0 as f32, cell.1 as f32);
-        self.floor.is_some() && self.bounds.is_some_and(|b| x >= b[0] && x < b[2] && y >= b[1] && y < b[3])
+        self.floor.is_some() && !self.bare.contains(&[cell.0, cell.1]) && self.bounds.is_some_and(|b| x >= b[0] && x < b[2] && y >= b[1] && y < b[3])
     }
     /// Whether a side of the shell stands where `wall` (a drawn wall's box) is: beyond that side's edge of the floor box, along it.
     pub fn covers_wall(&self, wall: Rect) -> bool {
@@ -4082,6 +4085,12 @@ mod tests {
         assert!(s.covers_floor(Cell(0, 1)) && s.covers_floor(Cell(12, 12)));
         assert!(!s.covers_floor(Cell(13, 5)) && !s.covers_floor(Cell(5, 0)));
         assert!(!Shell::default().covers_floor(Cell(5, 5)));
+    }
+
+    #[test]
+    fn a_bare_cell_of_a_shell_floor_keeps_the_games_tile() {
+        let s = Shell::of(&serde_json::json!({"shell": {"floor": {"path": "f.glb", "box": [[0, 1], [13, 13]], "bare": [[4, 5]]}}}));
+        assert!(!s.covers_floor(Cell(4, 5)) && s.covers_floor(Cell(5, 5)));
     }
 
     #[test]

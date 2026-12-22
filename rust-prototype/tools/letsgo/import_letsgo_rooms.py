@@ -6180,10 +6180,12 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         under = sorted(set(floors + flat))
         laid = laid_tris(mdl.triangles(under), to_cells)
         flat_tris = [tuple((cols[0][i][0] / UNIT, cols[0][i][2] / UNIT) for i in f[:3]) for _, f, cols, _ in laid]
-        if room_shell.covers_cells(flat_tris, [(x, z) for x, z in walkable if fx0 <= x < fx1 and fz0 <= z < fz1]):
+        inside = [(x, z) for x, z in walkable if fx0 <= x < fx1 and fz0 <= z < fz1]
+        bare = room_shell.bare_cells(flat_tris, inside)
+        if len(bare) < len(inside):
             shell["floor"] = {"path": written(laid, "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
-        else:
-            print(f"rooms: {name}: its own floor has a hole under a walked cell: the flat floor stays", flush=True)
+            if bare:
+                shell["floor"]["bare"] = [list(c) for c in bare]
     spans = {}
     taken_under = set()      # review-1700 M5: what a taken part holds is drawn with its piece, never again in a side or beside it
     for i in taken:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The Indigo Center's room made to its end from the real files: each statue stands with its creature on its pillar, and the flat floor stays because the
-Champion room's floor, lent to it, has a hole where one walks."""
+"""The Indigo Center's room made to its end from the real files: each statue stands with its creature on its pillar, and the cells the Champion room's
+floor, lent to it, leaves bare are named for the game to tile."""
 import os
 import sys
 
@@ -28,4 +28,4 @@ def test_the_statues_keep_their_creatures_and_the_floor_is_whole(tmp_path):
     loose = [e['source'].split(':')[1] for e in entry.get('extras', []) if 'statue_' in e['source']]
     assert 'statue_A000' not in loose, 'the taken pillar\'s creature does not stand loose as well'
     assert sorted(loose) in ([], ['statue_A001', 'statue_B001']), 'the other pair stands whole or not at all'
-    assert not (entry.get('shell') or {}).get('floor')
+    assert len(entry['shell']['floor']['bare']) > 40      # the hole: the game lays its own tile there
