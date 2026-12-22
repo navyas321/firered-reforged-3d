@@ -7,6 +7,7 @@ usage: python tools/letsgo/test_room_cover.py   (ROOMS_MANIFEST=<rooms.json> to 
 """
 import json
 import os
+import struct
 import sys
 import unittest
 
@@ -205,3 +206,39 @@ class NoInvisibleWalls(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_bar_cut_from_a_made_machine_has_closed_ends(tmp_path):
+    # kp-room-furniture (BUG-9d78f3c7, the Rocket Warehouse): the bar cut from a machine made by rule was a tube open at both ends, so at the end of a run one
+    # saw into it: thin slabs and floating sides. Each end of the bar is closed where the cut went through.
+    import import_letsgo_rooms as rooms
+    src, dst = str(tmp_path / 'machine.glb'), str(tmp_path / 'machine_run.glb')
+    rooms.machine_piece(src, 3.0, 1.0)
+    assert room_cover.straight_run(src, dst, cap=True)
+    data = open(dst, 'rb').read()
+    n = struct.unpack('<I', data[12:16])[0]
+    j, binary = json.loads(data[20:20 + n]), data[28 + n:]
+    ends = set()
+    for mesh in j['meshes']:
+        for p in mesh['primitives']:
+            a = j['accessors'][p['attributes']['POSITION']]
+            v = j['bufferViews'][a['bufferView']]
+            pos = [struct.unpack_from('<3f', binary, v.get('byteOffset', 0) + 12 * i) for i in range(a['count'])]
+            for t in range(0, len(pos), 3):
+                xs = [q[0] for q in pos[t:t + 3]]
+                for x in (-0.4, 0.4):
+                    if all(abs(q - x) < 1e-5 for q in xs):
+                        ends.add((p['material'], x))
+    body = j['meshes'][0]['primitives'][0]['material']
+    assert (body, -0.4) in ends and (body, 0.4) in ends, ends
+
+
+def test_a_tables_middle_slab_is_no_bar(tmp_path):
+    """BUG-9d78f3c7: the Rocket Warehouse's table has its legs at its ends, so the slab cut from its middle was the top alone; lifted to the floor it lay between the
+    tables as a flat strip. A slab that does not reach the piece's floor is no bar: the table is laid whole."""
+    import import_letsgo_rooms as rooms
+    src, dst = str(tmp_path / 'table.glb'), str(tmp_path / 'run.glb')
+    rooms.table_piece(src, 2.0, 1.0)
+    assert room_cover.straight_run(src, dst) is None and not os.path.exists(dst)
+    rooms.counter_piece(src, 2.0, 1.0, long=2.0)
+    assert room_cover.straight_run(src, dst) is not None, 'a counter stands on the floor and is a bar'

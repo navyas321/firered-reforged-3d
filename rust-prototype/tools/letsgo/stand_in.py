@@ -3,6 +3,7 @@ from a Let's Go donor model chosen by FireRed's own data. This module decides, f
 Sevii rules make it (SV-1), its donor (SV-2), whether it has sky (SV-7) and how each of its warp cells is drawn (SV-6).
 Pure Python: no game file is read here.
 """
+import collections
 import math
 import re
 import statistics
@@ -614,6 +615,7 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far out past the wall's foot, its top just over the floor
 
 
 def terrace_looks(mat_tris, looks):
@@ -865,6 +867,11 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         for p in ends(x, z, side):
             turned.setdefault(p, set()).add(side)
     out = [(n - 1 - k) * TERRACE_STEP for k in range(n)]                      # how far band k stands out of the top band's face
+    # ember-spa-rim: the faces over a hot spring; their rim is pushed out on the wall's own corners (`at`), so two pieces meet at a corner as the faces do
+    behaviours, width = fm.get('behaviors') or [], len(fm['tiles'][0])
+    spring = lambda x, z: bool(behaviours) and 0 <= x < width and 0 <= z < len(fm['tiles']) and behaviours[z * width + x] == MB_HOT_SPRINGS
+    rimmed = [(x, z, side) for x, z, side in sides if spring(x + side[0], z + side[1])]
+    met = collections.Counter(p for x, z, side in rimmed for p in ends(x, z, side))      # a point one rim face alone has is where the rim ends
     for x, z, side in sides:
         a, b = ends(x, z, side)
         top = ground(x, z) + looks['wall_height']
@@ -880,6 +887,14 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         o = TERRACE_LIP_OUT
         made['lip'].append([at(a, o, top - TERRACE_LIP), at(b, o, top - TERRACE_LIP), at(b, o, top), at(a, o, top)])
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
+        if (x, z, side) in rimmed:
+            o, up, foot = out[0] + SPRING_RIM_OUT, ground(x, z) + SPRING_RIM_UP, ground(x + side[0], z + side[1])
+            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            for p in (a, b):
+                if met[p] == 1:
+                    end = [at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)]
+                    made['lip'] += [end, end[::-1]]
     return made
 
 

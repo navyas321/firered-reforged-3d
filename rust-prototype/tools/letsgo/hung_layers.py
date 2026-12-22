@@ -66,7 +66,7 @@ def hung_cells(files, fm, grid, res, holes=None):
                 continue
             ground = terrain.sample(res, grid, x, z)
             hang = CARD_HANG if id(tri) in cards else HANG
-            if not hang < y - ground < world_fit.HEAD:
+            if not hang < y - ground < world_fit.WALK_TOP:
                 continue
             below = (_height_at(t, x, z) for t in at[cell])
             if drawn_by_game(x, z) or any(h is not None and abs(h - ground) <= UNDER for h in below):

@@ -1296,6 +1296,21 @@ def cave_stairs_slope(fm, grid, res, log=print):
     return stairs_slope(fm, grid, res, log)
 
 
+def stair_sides(tops, cells, ground):
+    """seafoam-b3f-133: the sides of a stair cut: for each edge of a tread quad that leaves the stair `cells`, where the `ground(x, z)` just outside stands
+    over the tread, an upright face from the tread up to it, as write_stairs takes a riser: (x0, z0, x1, z1, y0, y1)."""
+    out = []
+    for (x0, z0, x1, z1, y), _ in tops:
+        mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
+        for edge, px, pz in (((x0, z0, x0, z1), x0 - 0.05, mz), ((x1, z0, x1, z1), x1 + 0.05, mz), ((x0, z0, x1, z0), mx, z0 - 0.05), ((x0, z1, x1, z1), mx, z1 + 0.05)):
+            if area_rules.cell_of(px, pz) in cells:
+                continue
+            up = ground(px, pz)
+            if up - y > 0.1:
+                out.append(edge + (y, round(up, 3)))
+    return out
+
+
 def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
     """CAVE-FALLS-STAIRS part S: the treads of a terraced cave's stairs (0x2A). Where the model's own floor over a flight has none (area_rules.cave_stairs: under
     OWN_TREADS of its up-facing area is level) the floor over those cells is cut away on the cell lines from every file made so far, and `<map>_stairs.glb` lays the
@@ -1336,6 +1351,7 @@ def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
     tops = [(t['top'], tread(t['cell'])) for t in got['treads']]
     tops += [((f['cell'][0] - 0.5, f['cell'][1] - 0.5, f['cell'][0] + 0.5, f['cell'][1] + 0.5, f['y']), tread(f['cell'])) for f in got['flats']]      # level with the flight's end
     risers = [(r['riser'], wall or tread(r['cell'])) for r in got['risers']]
+    risers += [(s, wall or overall and common(overall)) for s in stair_sides(tops, got['cells'], lambda x, z: terrain.sample(res, grid, x, z))]
     dst = os.path.join(out, '%s_stairs.glb' % mid)
     info = harbour_rules.write_stairs(dst, tops, risers, rates, files=files)
     named, plain = info.pop('named', 0), info.pop('plain', 0)      # the manifest keeps its own keys
@@ -1930,7 +1946,7 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     def add(tri, who):
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         g = ground(cx, cz)
-        for table, head in ((low, world_fit.HEAD), (far, 1e9)):
+        for table, head in ((low, world_fit.WALK_TOP), (far, 1e9)):
             for sx, sz in world_fit.low_samples(tri, g, head):
                 c = (sx // SUB, sz // SUB)
                 if area_rules.walkable(fm, *c) and c not in doors and (table is low or c in ways):
@@ -1949,7 +1965,7 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
         ys = T[:, :, 1] - g[:, None]
         top, bottom = ys.max(axis=1), ys.min(axis=1)
         keep = {}
-        for table, head in ((low, world_fit.HEAD), (far, 1e9)):
+        for table, head in ((low, world_fit.WALK_TOP), (far, 1e9)):
             pick = np.nonzero(~((top <= world_fit.HIGH) | (bottom >= head)))[0]
             for i, (sx, sz) in zip(pick.tolist(), world_fit.low_samples_split(T[pick], g[pick], head)):
                 for s in set(zip(sx.tolist(), sz.tolist())):
