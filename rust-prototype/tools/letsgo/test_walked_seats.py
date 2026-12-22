@@ -73,7 +73,9 @@ def test_every_walked_seat_of_every_room_has_a_piece_in_the_plan():
     kinds = load("room-kinds.json")["kinds"]
     seats = walked_seats()
     assert any(r == "CeladonCity_Hotel" for r, _ in seats) and any(r == "SSAnne_Deck" for r, _ in seats)
-    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])]
+    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])
+               # (changed: a walked cell right under a blocked seat is its foot, drawn by the piece behind it: a two-row sofa is one sofa)
+               and not any([c[0], c[1] - 1] in p["cells"] and p["kind"] in SEATS for p in plans[r])]
     assert not missing, (len(missing), missing[:24])
 
 
@@ -128,10 +130,10 @@ def test_no_seat_cuts_through_red():
 
 
 def test_a_sofa_whose_back_faces_the_camera_and_reaches_over_red_s_waist_is_the_low_one():
-    """The Condominiums' and Silph Co. 11F's walked sofas, as their plans lay them, at the heights the import read for Let's Go's sofa (bm_sofa03_1: 1.137)."""
-    plans = load("room-plans.json")["rooms"]
-    for room in ("CeladonCity_Condominiums_2F", "CeladonCity_Condominiums_3F", "SilphCo_11F"):
-        assert rooms.cuts_red("walked sofa", 1.137, plans[room]), room
+    """At the height the import read for Let's Go's sofa (bm_sofa03_1: 1.137). (Changed: the plans' north-facing walked sofas were the feet of the sofas behind
+    them and are gone, so the plan here is made up.)"""
+    plan = [{"kind": "walked sofa", "cells": [[1, 7], [2, 7]], "side": "north"}]
+    assert rooms.cuts_red("walked sofa", 1.137, plan) and not rooms.cuts_red("walked sofa", 1.137, [dict(plan[0], side="south")])
     assert rooms.made_how_for("walked sofa") == "settee"
 
 
