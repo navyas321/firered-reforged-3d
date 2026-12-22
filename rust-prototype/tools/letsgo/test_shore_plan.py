@@ -141,3 +141,11 @@ def test_the_foam_goes_round_an_eased_corner():
     for s in corner:
         ends = {(round(a[i], 3), round(a[i + 1], 3)) for a in got if not (a[9][0] and a[9][1]) for i in (0, 2)}
         assert (round(s[0], 3), round(s[1], 3)) in ends or (round(s[2], 3), round(s[3], 3)) in ends
+
+
+def test_an_inland_pond_just_under_its_lawn_gets_faces_of_the_lawns_earth_from_the_lawn_down():
+    # BUG-5b7982dc (Berry Forest): the maker stands the pond 0.12 under its shore (stand_in.island_water); the faces run from the lawn to the bed
+    got = shore.plan(fm_of(POND), scene('b', tops=[('grass01_com_soil01_com', (0, 0))]), heights_of(POND, [((x, z), 0.5) for x in range(5) for z in range(4) if POND[z][x] != 'W']), {(x, z): 0.38 for x in (1, 2, 3) for z in (1, 2)},
+                     {c: 'grass01_com_soil01_com' for c in land_of(POND, 'x')})
+    assert {(e['source'], e['bottom'], tuple(e['tops'])) for e in got['edges']} == {('made', 0.08, (0.5, 0.5))}
+    assert got['runs'] and all(not r['material'][0].split('|')[-1].startswith('grass') for r in got['runs'])
