@@ -760,7 +760,7 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
 /// sevii-pad-planks: whether the game's own face quads (the ground it draws on a blocked or steep cell) wear the made rock rather than the cliff picture. True on a map the
 /// Sevii rule made (the importer lists the cells its made cliff stands on, `made_rock`): the brown striped plank strips beside the banks of Sevii pads were those faces.
 pub fn game_face_is_made_rock(made_rock: &std::collections::HashSet<(i32, i32)>) -> bool {
-    false
+    !made_rock.is_empty()
 }
 
 /// gate-arch-planks: how deep behind a cave door (MB_CAVE_DOOR) on a map that is no cave the rock cells that show through the arch are dark, tiles.
