@@ -6650,6 +6650,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['cover'][z][x] = 1.0
         heights['fence'] = sorted(list(c) for c in planned)
         log(f"{mid}: fences: {sum(1 for r in fence_plan_['runs'] if r['source'] == 'model')} run(s) keep the model's fence, {len(fence_donors)} made anew, {len(planned)} cell(s)")
+    for s in report['signs']:      # OWN-SIGN: the map's own sign stands on this cell; no fill lays a second one
+        x, z = s['cell']
+        if 0 <= x < w and 0 <= z < h:
+            heights['cover'][z][x] = 1.0
     heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)

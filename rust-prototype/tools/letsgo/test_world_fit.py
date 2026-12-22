@@ -198,3 +198,13 @@ def test_route_16s_south_gate_is_a_gate_not_a_hut():
     assert scenery_kinds.door_kind('road016_2_00_gate02_entrance_01') == 'gate'
     for hut in ('road008_00_gate02_entrance', 'combldg_gate02_entrance', 'gate02_entrance', 'bldg_gate02'):
         assert scenery_kinds.door_kind(hut) == 'hut', hut
+
+
+def test_an_outdoor_sign_of_the_model_takes_firereds_sign_cell():
+    """OWN-SIGN (a, b): FireRed's signs lie in `signs` on every map, outdoors too (`props` of kind sign are on Pallet and Route 1 alone): read only from props, no
+    model sign was ever paired outdoors, and every one was taken away."""
+    fm = {'tiles': ['.' * 8] * 6, 'signs': [{'at': [4, 2]}]}
+    board = dict(part(7, 'town009_00_obj/bm_signboard01_01', (3.0, 3.8, 2.9, 3.3), y=0.86), mats=['bm_signboard01_01'])
+    shift, rep = world_fit.fit_moves([board], fm, {}, 'test', log=lambda *a: None, entry_list=[])
+    assert [s['cell'] for s in rep['signs']] == [[4, 2]], rep['signs']
+    assert (7, 0) not in rep['gone_parts']

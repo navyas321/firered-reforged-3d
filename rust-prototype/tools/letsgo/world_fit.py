@@ -304,10 +304,9 @@ def is_sign(p, cave=False):
 
 
 def sign_cells(fm, cave=False):
-    """FireRed's sign cells: its sign props; in a cave also its `signs` (a cave's sign is a bg event, not a prop)."""
+    """FireRed's sign cells: its sign props and its `signs` (bg events: outdoors too, where props name the signs of Pallet and Route 1 alone; OWN-SIGN)."""
     cells = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
-    if cave:
-        cells += [tuple(s['at']) for s in fm.get('signs', []) if tuple(s['at']) not in cells]
+    cells += [tuple(s['at']) for s in fm.get('signs', []) if s.get('at') and tuple(s['at']) not in cells]
     return cells
 
 

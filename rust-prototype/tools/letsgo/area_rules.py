@@ -3719,8 +3719,8 @@ def _off_roofs(pool):
     return [(name, t) for name, t in pool if min(p.get('low', 0.0) for p in t['parts']) - low[name] <= FENCE_ROOF]
 
 
-def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whole=False):
-    """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
+def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whole=False, own=False):
+    """The things of a kind a fill can take from these models, in their order: [(model name, thing)]. `own`: the models are the map's own."""
     if kind == 'rock':
         # MC-11: a cave's stone (boulders(cave=True)) is one thing of all its parts, judged and placed by the whole stone
         rocks = [(n, p) for n, ps in rocks_by_model for p in ps]
@@ -3730,7 +3730,12 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
                      and has_a_body(s[1]) and not is_cliff_face(s[1])]
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
-    pool = [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
+    pool = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    if kind == 'sign' and not own:
+        # OWN-SIGN (c, d): another model's sign is as tall as a post, or is the road sign (which goes first); a League board is lent to no map
+        road = lambda t: any('bm_signboard01_01' in (m or '') for p in t['parts'] for m, _ in p['tris'])
+        league = lambda t: any('bm_signboard05' in (m or '') for p in t['parts'] for m, _ in p['tris'])
+        pool = sorted((s for s in pool if not league(s[1]) and (road(s[1]) or is_sign_sized(s[1]))), key=lambda s: not road(s[1]))
     if kind == 'fence':
         pool = _off_roofs(pool)
         # vp-small-pieces G9: a fence a fill draws is a piece a cell wide, never a lone post. Where the models have none, a wider rail (scaled to
@@ -3918,7 +3923,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 chosen, shrunk, near, far = None, False, [], []
                 for stage in ('whole', False, True):      # fence-fill-whole: a whole fence of the map, then the area's, then the kit's; only then a rail alone, then posts
                     posts_too = stage is True
-                    near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, posts_too, stage == 'whole'), x, z)
+                    near = ranked(_pool(kind, things_by_model, rocks_by_model, min_rock, posts_too, stage == 'whole', own=True), x, z)
                     far = ranked(_pool(kind, late_models()[0], late_models()[1], min_rock, posts_too, stage == 'whole'), x, z) if more is not None else []
                     for scales, sh in ((FILL_SCALES, False), (FILL_SHRINK, True)):
                         chosen = first(near, scales, x, z, 1) or first(far, scales, x, z, 1)
@@ -3936,7 +3941,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 intrudes = 0
             else:
                 if kind not in pools:
-                    pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
+                    pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock, own=True)
                 near = ranked(pools[kind], x, z)
                 chosen, far, tall_shrunk = None, [], False
                 if kind == 'tree' and (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
