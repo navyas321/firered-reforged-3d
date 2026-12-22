@@ -73,6 +73,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In Mt. Moon B2F and at Diglett's Cave's north entrance the stones wear grass tops.
 - Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, and the sea there lies in sheets with straight edges.
 - Maps: Past Vermilion City's west edge the sky shows in a strip between two steps of land.
 - Maps: At Vermilion City's pier a piece of walk stands out in the water on its own.
