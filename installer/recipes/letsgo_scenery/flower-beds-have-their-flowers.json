@@ -1,0 +1,9 @@
+{
+  "id": "flower-beds-have-their-flowers",
+  "areas": [
+    "kit"
+  ],
+  "at": "1.3.3",
+  "changes": "FireRed's flower beds in towns and on routes have red flowers to walk through, not a bare path",
+  "gains": "the flower beds' flowers"
+}
