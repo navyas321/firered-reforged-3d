@@ -3892,6 +3892,21 @@ def elevator_door_piece(out, w, d, colour=None):
     return _made_parts(out, [("frame", tone(colour, (0.30, 0.31, 0.34, 1.0), 0.6), frame), ("leaf", tone(colour, (0.72, 0.74, 0.78, 1.0)), leaves), ("seam", tone(colour, (0.22, 0.23, 0.25, 1.0), 0.4), seam)])
 
 
+def lift_house_piece(out, w, d, colour=None):
+    """trainer-tower-roof-block: FireRed's lift on an open roof: the lift's doors in a house of their own, two cells deep, as high as its doors and a lintel over them.
+    Faces south (+z)."""
+    span = min(max(w, d), 3.0)
+    hx, t = span / 2 - 0.1, 0.05
+    walls = [((-hx - 0.3, 0.0, -1.6), (hx + 0.3, 2.3, -t))]
+    cap = [((-hx - 0.36, 2.3, -1.66), (hx + 0.36, 2.42, 0.04))]
+    sides = [((-hx - 0.3, 0.0, -t), (-hx - 0.06, 2.3, 0.0)), ((hx + 0.06, 0.0, -t), (hx + 0.3, 2.3, 0.0)), ((-hx - 0.06, 2.1, -t), (hx + 0.06, 2.3, 0.0))]
+    frame = [((-hx - 0.06, 0.0, -t), (-hx, 2.1, t)), ((hx, 0.0, -t), (hx + 0.06, 2.1, t)), ((-hx - 0.06, 2.04, -t), (hx + 0.06, 2.1, t))]
+    leaves = [((-hx, 0.0, -t * 0.6), (-0.01, 2.04, t * 0.6)), ((0.01, 0.0, -t * 0.6), (hx, 2.04, t * 0.6))]
+    seam = [((-0.01, 0.0, t * 0.6), (0.01, 2.04, t * 0.6 + 0.01))]
+    return _made_parts(out, [("house", (0.55, 0.60, 0.36, 1.0), walls + sides), ("cap", (0.62, 0.63, 0.66, 1.0), cap), ("frame", (0.62, 0.36, 0.28, 1.0), frame),
+                             ("leaf", (0.82, 0.28, 0.13, 1.0), leaves), ("seam", (0.30, 0.14, 0.10, 1.0), seam)])
+
+
 def barrel_piece(out, w, d, colour=None):
     """furn-made-by-rule: a barrel made by rule where no part of Let's Go's is one (the S.S. Anne's deck): a wooden drum on its cell (0.85 of the smaller side), three iron
     hoops, a lid. Floor at y = 0, one cell to a metre."""
@@ -6625,7 +6640,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                     log(f"rooms: {name}: {kind}: its own door {extras['door_part']}#{extras['half']} is a piece of its own, box {item['door']['lo']}..{item['door']['hi']}")
                 if extras.get("lamp_material"):
                     ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
-                    item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
+                    # BUG-b28c2333: the lamp is drawn as its own mesh (Let's Go's dome), which the game lights: a ball or a box fitted to it read as a
+                    # flat green disc in the air.
+                    lfile = file[:-4] + "_lamp.glb"
+                    write_piece(mdl, ptex, ltris, os.path.join(dest, lfile), (centre[0], floor, centre[1]))
+                    item["lamp"] = {"path": "letsgo/rooms/" + lfile, "material": extras["lamp_material"], **framed(ltris)}
             if kind == "counter" and recounts(room, frozen(name)) and not item.get("whole") and not item.get("joins") and not item.get("scene"):
                 counters = counter_bodies(plans[name], os.path.join(dest, file), dest, file[:-4])
             if (name, kind) in alts_of:
@@ -7061,7 +7080,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 MAKERS.update({"stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
-               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece})
+               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
 
 
 def made_how(rooms_data, name, kind):

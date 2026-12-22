@@ -4686,8 +4686,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
 }
 /// RC-18: how far a thing hung on a wall is lifted so that its lowest point clears the tallest piece that stands in
 /// front of it by a hand's breadth (the Center's wall map, half hidden by the shelf under it). Never past the wall's top.
+/// A door or doorway hung on a wall stands on the floor: it is never lifted over what stands before it (the Day Care's back doorway hung over
+/// the counter and read as a blackboard).
+fn reaches_the_floor(kind: &str) -> bool {
+    kind.ends_with("door") || kind.ends_with("doorway")
+}
 fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook, p: &firered_native_prototype::rooms::Piece, bottom: f32, side: firered_native_prototype::rooms::Side) -> f32 {
     use firered_native_prototype::rooms::{Class, Side, WALL_HIGH};
+    if reaches_the_floor(&p.kind) {
+        return 0.;
+    }
     let (along, across) = if matches!(side, Side::South | Side::North) { (0, 1) } else { (1, 0) };
     let tallest = plan
         .pieces
@@ -7404,6 +7412,12 @@ mod tests {
             assert_eq!(room.nrm.len(), 16, "three sides and the top stay the room's");
         }
         assert_eq!(outer_sides(at(0.5, 0.5, 1.5, 1.5), &floor), [false; 4], "a partition");
+    }
+
+    #[test]
+    fn a_door_on_a_wall_is_never_lifted() {
+        assert!(["back doorway", "cabin door", "elevator door", "doorway"].iter().all(|k| reaches_the_floor(k)));
+        assert!(!reaches_the_floor("window") && !reaches_the_floor("picture"));
     }
 
     #[test]
