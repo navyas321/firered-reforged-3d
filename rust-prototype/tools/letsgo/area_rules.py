@@ -3283,7 +3283,9 @@ def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
 # hedges and rails by their grey and dark pixels. So a blocked cell of these was a rock: a mound.
 _LINES = {
     ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D,
-                                          0x318, 0x344, 0x345, 0x346, 0x347),      # the blue rail
+                                          0x318, 0x344, 0x345, 0x346, 0x347,      # the blue rail
+                                          0x312, 0x313, 0x31F),      # its handrails (every-thing-has-maker)
+    ('secondary/saffron_city', 'mailbox'): (0x32F,),      # the one mailbox: Let's Go has none, it is made in the tile's colour
     ('secondary/fuchsia_city', 'fence'): (0x33F,),                                        # white posts round a pond
     ('secondary/fuchsia_city', 'hedge'): (0x293, 0x294, 0x295, 0x29B, 0x29C),             # the pens' hedge walls
     ('secondary/fuchsia_city', 'kerb'): (0x338,),                                         # a low grey stone wall
@@ -3299,7 +3301,7 @@ LINE_METATILES = {(tileset, m): kind for (tileset, kind), ids in _LINES.items() 
 
 
 def line_kind(fm, x, z):
-    """'fence', 'hedge', 'kerb' or 'bare' (nothing stands there) for a blocked cell of `_LINES`, else None."""
+    """'fence', 'hedge', 'kerb', 'mailbox' or 'bare' (nothing stands there) for a blocked cell of `_LINES`, else None."""
     metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
     tilesets = fm.get('tilesets') or []
     index = 0 if metatile < 640 else 1
@@ -3366,6 +3368,15 @@ def sea_rock_source(fm, level, path, lets_go=None):
     return path, [(x, level, z, 1.0) for x, z in at]
 
 
+# every-thing-has-maker: the sign boards FireRed draws with no sign event of its own, so their cells took a mound or nothing: they take a Let's Go sign.
+SIGN_METATILES = {('primary/general', 0x002), ('primary/general', 0x003), ('secondary/saffron_city', 0x30C), ('secondary/saffron_city', 0x33C)}
+
+
+def sign_tile(fm, metatile):
+    tilesets, index = fm.get('tilesets') or [], 0 if metatile < 640 else 1
+    return len(tilesets) > index and (tilesets[index], metatile) in SIGN_METATILES
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
@@ -3375,7 +3386,7 @@ def fill_kind(fm, x, z):
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
         return 'tree'
-    if any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
+    if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
     if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()) or line_kind(fm, x, z) == 'fence':
@@ -3841,10 +3852,10 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
                 continue
-            if made in ('hedge', 'kerb'):
+            if made in ('hedge', 'kerb', 'mailbox'):
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
                     # one file a colour: a kerb is the stone of its own metatile, so the metatile is in the model's name
-                    model='made:kerb:%d' % (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) if made == 'kerb' else 'made:hedge',
+                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made, fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
                     made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:

@@ -3853,6 +3853,14 @@ def sea_rock_piece(out, w, d, colour=None):
     return _made_parts(out, [("sea_rock", tuple(colour) if colour else (0.60, 0.63, 0.68, 1.0), low + side), ("sea_rock_top", (0.74, 0.77, 0.82, 1.0), high)])
 
 
+def mailbox_piece(out, w, d, colour=None):
+    """every-thing-has-maker: a mailbox: a thin post and a box on it, a third of a cell wide and 0.8 high, the box in the colour of FireRed's metatile."""
+    post = [((-0.05, 0.0, -0.05), (0.05, 0.45, 0.05))]
+    box = [((-0.18, 0.45, -0.14), (0.18, 0.75, 0.14))]
+    lid = [((-0.20, 0.75, -0.16), (0.20, 0.80, 0.16))]
+    return _made_parts(out, [("mailbox_post", (0.35, 0.36, 0.40, 1.0), post), ("mailbox", tone(colour, (0.78, 0.24, 0.20, 1.0)), box), ("mailbox_lid", tone(colour, (0.86, 0.30, 0.26, 1.0), 1.2), lid)])
+
+
 def kerb_piece(out, w, d, colour=None):
     """kerb-mounds: one cell of a low stone wall: a grey run the cell's width, 0.4 high with a paler cap."""
     wall = [((-0.5, 0.0, -0.25), (0.5, 0.32, 0.25))]
@@ -3861,7 +3869,9 @@ def kerb_piece(out, w, d, colour=None):
 
 
 def made_fill(made, out, fm, cell):
-    """One cell of a made-by-rule fill (`made`: hedge or kerb) written to `out`; a kerb in the colour of FireRed's metatile on `cell` (tile-colours.json)."""
+    """One cell of a made-by-rule fill (`made`: hedge, kerb or mailbox) written to `out`; a kerb or mailbox in the colour of FireRed's metatile on `cell` (tile-colours.json)."""
+    if made == 'mailbox':
+        return mailbox_piece(out, 1.0, 1.0, colour=tile_colour.cell_rgb(PROTO, fm, cell))
     if made == 'kerb':
         return kerb_piece(out, 1.0, 1.0, colour=tile_colour.cell_rgb(PROTO, fm, cell))
     return hedge_piece(out, 1.0, 1.0)
