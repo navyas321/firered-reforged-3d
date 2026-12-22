@@ -213,7 +213,7 @@ TrainerTower | 2bd 2be 2c5 2c6 | healing machine | 2x2 on the counter
 TrainerTower | 2bf 2c7 | first-aid box | red-cross box on the counter
 TrainerTower | 2d0 2d1 2d8 2d9 | monitor | 2x2 big screen on the wall
 TrainerTower | 2a8 2a9 2aa 2ab | statue | grey Pokemon statue
-TrainerTower | 2f0 2f8 | monitor | small terminal with lights (Trainer Tower monitor)
+TrainerTower | 2f0 2f8 | computer | small terminal with lights standing on the floor (Trainer Tower records terminal)
 TrainerTower | 2ba 2bb 2bc 2b5 2c2 2c3 2c4 2b9 36a 34d 34e 34f 355 356 357 | elevator door | orange double door with its frame (36a lamp post beside it)
 TrainerTower | 2c9 | exit mat | red mat
 TrainerTower | 30a 30b 30c 30d 30e 30f 310 311 363 364 365 366 367 | stairs down | 3x3 (30f 365 warp)

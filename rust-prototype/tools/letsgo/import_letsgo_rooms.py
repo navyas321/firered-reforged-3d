@@ -4608,7 +4608,7 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released, colour=None, mus
         if art.get("path") and art.get("run", {}).get("path") != art["path"] and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
             src = os.path.join(dest, os.path.basename(art["path"]))
             run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
-            size = room_cover.straight_run(src, os.path.join(dest, run_file))
+            size = room_cover.straight_run(src, os.path.join(dest, run_file), cap=str(art.get("source", "")).startswith("made:"))
             if size:
                 art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
             else:

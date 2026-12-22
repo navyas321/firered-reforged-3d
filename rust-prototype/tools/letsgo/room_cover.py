@@ -578,7 +578,50 @@ def bar_joins(path, top=0.9, near=0.15):
     return hit / (n * n) >= top
 
 
-def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None):
+def _end_caps(tris, axis, a, b):
+    """The faces that close closed solids cut at the planes `a` and `b` across `axis`: for each solid (triangles that share corners) that crosses a plane, the fan
+    of its cross-section's hull there, facing out of the slab."""
+    key = lambda v: tuple(round(c, 5) for c in v[:3])
+    head = {}
+
+    def find(k):
+        while head.setdefault(k, k) != k:
+            head[k] = head[head[k]]
+            k = head[k]
+        return k
+    for t in tris:
+        for v in t[1:]:
+            head[find(key(v))] = find(key(t[0]))
+    solids = {}
+    for t in tris:
+        solids.setdefault(find(key(t[0])), []).append(t)
+    other = 2 if axis == 0 else 0
+    out = []
+    for solid in solids.values():
+        lo, hi = min(v[axis] for t in solid for v in t), max(v[axis] for t in solid for v in t)
+        for at, side in ((a, -1.0), (b, 1.0)):
+            if not lo + 1e-6 < at < hi - 1e-6:
+                continue
+            pts = {}
+            for t in solid:
+                for v in _clip_poly(_clip_poly(list(t), axis, at, True), axis, at, False):
+                    pts.setdefault((round(v[other], 5), round(v[1], 5)), v)
+            turn = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+            hull = []
+            for run in (sorted(pts), sorted(pts, reverse=True)):      # the lower and the upper chain
+                chain = []
+                for p in run:
+                    while len(chain) > 1 and turn(chain[-2], chain[-1], p) <= 0:
+                        chain.pop()
+                    chain.append(p)
+                hull += chain[:-1]
+            normal = tuple(side if k == axis else 0.0 for k in range(3))
+            face = [pts[p][:3] + normal + pts[p][6:] for p in hull]
+            out += [(face[0], face[i], face[i + 1]) for i in range(1, len(face) - 1)]
+    return out
+
+
+def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None, cap=False):
     """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
     horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred
     on the floor plan (x and z) and standing on the floor, made facing south as the piece was. Written to `dst`. Returns the bar's size
@@ -586,7 +629,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     cannot be run is stretched whole by the game, as before.
     D-587 (the deck's handrail): `meshes` limits the meshes read to those indices, `scale` multiplies positions (the scene's units to cells),
     `box` = (x0, x1, z0, z1) cuts exactly that part (along x), and `floor_at` keeps heights above that value instead of lifting the bar
-    to the floor (the rail stands where it did over the deck)."""
+    to the floor (the rail stands where it did over the deck).
+    `cap` (a piece made by rule, closed solids): each solid's cut ends are closed (BUG-9d78f3c7: the bar of a made machine was a tube, open at the end of a run)."""
     with open(src, "rb") as f:
         data = f.read()
     n = struct.unpack("<I", data[12:16])[0]
@@ -644,6 +688,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
                 out.append((poly[0], poly[k], poly[k + 1]))
             for v in poly:
                 xs.append(v[0]); zs.append(v[2]); ys.append(v[1])
+        if cap:
+            out += _end_caps(tris, axis, mid - half, mid + half)
         cut.append((pr, names, comps, out))
     if not xs:
         return None
