@@ -19,6 +19,16 @@ pub(super) type FieldMaterial = ExtendedMaterial<StandardMaterial, LgExt>;
 
 /// The material's slot 4 holds a picture (bit i of the flags is slot i); the masked flame's first mask picture.
 const F_T4: u32 = 16;
+/// Rule C (BUG-74a32a17): made rock that carries the ground under it (the importer's second UV set) is lowered in the camera's way, never thinned.
+const F_LOWERED: u32 = 64;
+/// How high a lowered wall stands over its ground at the line.
+#[cfg(test)]
+const STUMP: f32 = 0.3;
+const LOWERED: Handle<Shader> = bevy::asset::uuid_handle!("5a0c7d31-9e24-4b8f-a1d6-3c58e0f2b946");
+pub(super) fn lowered_shader(mut shaders: ResMut<Assets<Shader>>) {
+    // (inserted by hand, as mosaic.rs: it is part of the program, no file of an install)
+    let _ = shaders.insert(LOWERED.id(), Shader::from_wgsl(include_str!("../shaders/letsgo_lowered.wgsl"), "letsgo_lowered.wgsl"));
+}
 const F_ON: u32 = 256;
 const F_BLEND5: u32 = 512;
 const F_SIDE_UV1: u32 = 1024;
@@ -344,11 +354,12 @@ pub(super) struct LgExt {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct LgKey {
     decal: bool,
+    lowered: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0 }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0 }
     }
 }
 
@@ -446,6 +457,10 @@ impl MaterialExtension for LgExt {
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialExtensionKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        // (the forward pass, the shadows and the depth prepass alike)
+        if key.bind_group_data.lowered {
+            descriptor.vertex.shader = LOWERED;
+        }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
                 depth.bias = DECAL_BIAS;
@@ -1200,16 +1215,19 @@ pub(super) fn is_made_rock(material: &str) -> bool {
 /// transform, sidedness, alpha mode): lit by the same `apply_pbr_lighting`, with no rim, gain, scent or weather shade, so it draws as it did, and the fade (S-12) thins it like any wall.
 pub(super) fn fade_made_rock(
     mut c: Commands,
-    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &bevy::gltf::GltfMaterialName), (Without<GltfMaterialExtras>, Without<LgSeen>, Without<LgUnswappable>)>,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &bevy::gltf::GltfMaterialName, Option<&Mesh3d>), (Without<GltfMaterialExtras>, Without<LgSeen>, Without<LgUnswappable>)>,
+    geometry: Res<Assets<Mesh>>,
     standard: Res<Assets<StandardMaterial>>,
     mut field: ResMut<Assets<FieldMaterial>>,
     fade_buffer: Res<FadeBuffer>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
-    for (entity, material, name) in &meshes {
-        if !is_made_rock(&name.0) {
+    for (entity, material, name, mesh) in &meshes {
+        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) && !firered_native_prototype::cutaway::made_dark(&name.0) {
             continue;
         }
+        // (a file made before the row carries no ground: its rock is thinned as before)
+        let marked = mesh.and_then(|m| geometry.get(&m.0)).is_some_and(|m| m.contains_attribute(Mesh::ATTRIBUTE_UV_1));
         let handle = match cache.get(&material.0.id()) {
             Some(h) => h.clone(),
             None => {
@@ -1219,7 +1237,7 @@ pub(super) fn fade_made_rock(
                     extension: LgExt {
                         p: LgParams {
                             kind: 0,
-                            flags: F_PLAIN,
+                            flags: if marked { F_PLAIN | F_LOWERED } else { F_PLAIN },
                             discard: 0.,
                             light_ref: LIGHT_REF,
                             shadow: Vec4::ONE,
@@ -1748,7 +1766,8 @@ pub(super) fn fade(
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
     let most = fade_most(s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
-    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
+    // BUG-da09eb6a: and the building he stands under is cleared the same way.
+    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye) || super::presentation::stands_under(&scenery, &s.game.map, head);
     // The people and items near RED (on foot, a battle's line is its own): the point looked at is a person's head, a ball's top.
     let heads: Vec<[f32; 3]> = field.as_ref().filter(|_| !clearing && *strength > 0.).map_or_else(Vec::new, |field| {
         field.actors.actors.iter().filter_map(|actor| {
@@ -3826,7 +3845,7 @@ mod made_rock_tests {
             assert!(!super::is_made_rock(other), "{other:?}");
         }
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().insert_resource(FadeBuffer(Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let picture: Handle<Image> = Handle::default();
         let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
         let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
@@ -3844,6 +3863,34 @@ mod made_rock_tests {
         let base = app.world().resource::<Assets<StandardMaterial>>().get(&top).unwrap();
         assert_eq!((made.base.base_color_texture.clone(), made.base.perceptual_roughness, made.base.double_sided, made.base.uv_transform), (base.base_color_texture.clone(), base.perceptual_roughness, base.double_sided, base.uv_transform), "the plain material's own values");
         assert!(w.get::<MeshMaterial3d<StandardMaterial>>(f).is_some() && w.get::<MeshMaterial3d<FieldMaterial>>(f).is_none(), "the floor stays plain");
+    }
+
+    /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.
+    #[test]
+    fn made_rock_with_its_ground_is_lowered_never_thinned() {
+        use bevy::gltf::GltfMaterialName;
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
+        let wall = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let mesh = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; 4]);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        let e = app.world_mut().spawn((MeshMaterial3d(wall), GltfMaterialName("sevii_wall".into()), Mesh3d(mesh))).id();
+        app.add_systems(Update, super::fade_made_rock);
+        app.update();
+        let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material").0.clone();
+        let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
+        assert_eq!(made.extension.p.flags, F_PLAIN | F_LOWERED);
+        assert!(LgKey::from(&made.extension).lowered, "its pipelines take the lowering vertex stage");
+        // a wall 2.0 high over ground 0.5: at the line a stump, out of the way untouched, and two vertices at one place keep their order
+        let low = |y: f32, a: f32| y.min(0.5 + STUMP + (1. - a) * (y - 0.5));
+        assert!(low(2.0, 1.0) <= 0.5 + STUMP + 1e-6 && low(2.0, 0.0) == 2.0 && low(0.5, 1.0) == 0.5);
+        assert!(low(2.0, 0.6) > low(1.88, 0.6));
+        let shader = include_str!("../shaders/letsgo_lowered.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("local.y = min(local.y, foot + STUMP + (1.0 - amount_at(over.xz)) * (local.y - foot));") && shader.contains(&format!("const STUMP: f32 = {STUMP};")));
+        let field = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(field.contains("(lg.flags & F_LOWERED) == 0u && lg.kind != KIND_CHAR") && field.contains(&format!("const F_LOWERED: u32 = {F_LOWERED}u;")));
+        let data = |s: &str| s[s.find("struct FadeData {").unwrap()..].split("\n}\n").next().unwrap().to_owned();
+        assert_eq!(data(&shader), data(&field), "one layout for the one buffer");
     }
 
     /// The Options row for Let's Go shading turns F_ON on every field material; the made rock is not drawn the Let's Go way, so it keeps its plain look.

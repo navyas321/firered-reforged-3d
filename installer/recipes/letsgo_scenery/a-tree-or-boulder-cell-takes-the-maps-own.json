@@ -1,0 +1,32 @@
+{
+ "id": "a-tree-or-boulder-cell-takes-the-maps-own",
+ "areas": [
+  "celadon",
+  "cerulean_cave_1f",
+  "fuchsia",
+  "indigo_plateau",
+  "route10",
+  "route11",
+  "route12",
+  "route13",
+  "route14",
+  "route16",
+  "route18",
+  "route2",
+  "route20",
+  "route22",
+  "route23",
+  "route24",
+  "route25",
+  "route4",
+  "route5",
+  "route6",
+  "saffron_connection",
+  "vermilion",
+  "viridian",
+  "viridian_forest"
+ ],
+ "changes": "A tree or boulder cell takes the map's own tree or boulder, a quarter smaller where it must, before another map's.",
+ "gains": "Trees and rocks that match the ones beside them.",
+ "at": "1.4.0"
+}

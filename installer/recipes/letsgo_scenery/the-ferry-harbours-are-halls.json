@@ -1,0 +1,17 @@
+{
+  "id": "the-ferry-harbours-are-halls",
+  "areas": [
+    "three_isle_port",
+    "navel_rock_exterior",
+    "birth_island_exterior",
+    "two_island",
+    "four_island",
+    "five_island",
+    "six_island",
+    "seven_island",
+    "one_island"
+  ],
+  "changes": "The Sevii islands' harbour, drawn as a small house with a black box for a door, is now FireRed's harbour hall: orange striped roof, grey-blue wall with a red mark, red steel frames over the water",
+  "gains": "a harbour that looks like one, with its way in open",
+  "at": "1.4.0"
+}

@@ -208,7 +208,40 @@ def _under(tri, cells):
     return sorted(c for c in cells if x0 < c[0] + 0.5 and x1 > c[0] - 0.5 and z0 < c[1] + 0.5 and z1 > c[1] - 0.5)
 
 
-def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing):
+ROCK_OVER = 0.25      # square cells of a sea rock's box over an open cell: it stands there (FireRed's own two-cell rock only meets its neighbours)
+
+
+def open_cells(fm, doors=()):
+    """The cells he walks or surfs: neither blocked nor, on water, closed to surfing (FireRed's sea rocks stand on water cells with collision bits)."""
+    w, cells = len(fm['tiles'][0]), fm.get('cells') or []
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c != 'X' and not (c == 'W' and (not cells or cells[z * w + x] & 0xc00)) and (x, z) not in doors}
+
+
+def rock_cells(fm):
+    """FireRed's own rocks in the water: water cells with collision bits."""
+    w, cells = len(fm['tiles'][0]), fm.get('cells') or []
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'W' and cells and cells[z * w + x] & 0xc00}
+
+
+def _rocks(pos, idx, cells, rocks=frozenset()):
+    """{triangle: (0, 0) it stays whole, None it goes} for a sea rock: each rock is one piece, and a rock over a cell he walks or surfs goes whole (BUG-d7776c1a:
+    one sliced at a cell's edge left slabs and blades)."""
+    out = {}
+    for g in _pieces(pos, idx):
+        ps = [pos[idx[t + q]] for t in g for q in range(3)]
+        x0, x1, z0, z1 = min(p[0] for p in ps), max(p[0] for p in ps), min(p[2] for p in ps), max(p[2] for p in ps)
+        over = any((min(x1, x + 0.5) - max(x0, x - 0.5)) * (min(z1, z + 0.5) - max(z0, z - 0.5)) >= ROCK_OVER
+                   and min(x1, x + 0.5) > max(x0, x - 0.5) and min(z1, z + 0.5) > max(z0, z - 0.5)
+                   for x in range(int(x0 - 0.5), int(x1 + 1.5)) for z in range(int(z0 - 0.5), int(z1 + 1.5)) if (x, z) in cells)
+        # a piece that holds a cell where FireRed has a rock (its middle) stays: nothing of FireRed's goes bare
+        over = over and not any(x0 <= x <= x1 and z0 <= z <= z1 for x, z in rocks)
+        for t in g:
+            out[t] = None if over else (0.0, 0.0)
+    return out
+
+
+def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing, surfed=frozenset(), rocks=frozenset()):
     """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken.
     `boxes` ({(x0, x1, z0, z1): height}) with `pick` (which primitives, as `_standing` gives them): what of those lies over a box above its height goes."""
     j, b, start = harbour_rules._read(path)
@@ -225,6 +258,8 @@ def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing):
                 continue
             pos, idx, mat = got
             posts = _posts(pos, idx, cells) if scenery_kinds.kind(mat) == 'fence' else {}
+            if surfed and scenery_kinds.is_sea_rock(mat):
+                posts = _rocks(pos, idx, surfed, rocks)
             keep, made = [], []      # made: (corners, weights, move) of each new vertex
 
             def vertex(ks, ws, move=None):
@@ -318,16 +353,36 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
     doors = set(doors)
     if maps is not None and fm.get('warps'):      # FireRed's ways in keep what stands on them (a door in its wall)
         doors |= {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
+    import loose_things      # (lazily: it reads this module's pieces)
+    free = loose_things.free_cells(fm, doors)
+    held = set()
+    known = maps is not None and fm.get('cells') and fm.get('warps') is not None
+    if known:
+        import block_fit
+        ours, ways = block_fit.building_metatiles(maps), world_fit.entries(fm, maps)
+        held = {c for e in ways for c in block_fit.building_block(fm, e, ways, ours)}
+    plants = loose_things.plant_cells(fm, held | doors) if known else set()
+    dropped = 0
+    for e, f in scenes:
+        n = loose_things.drop_file(f, free, plants)
+        if n:
+            dropped += n
+            with open(f, 'rb') as fh:
+                e['sha256'] = wet_rules.hashlib.sha256(fh.read()).hexdigest()
+    if dropped:
+        log('%s: loose rocks and props where FireRed has nothing of their kind: %d triangle(s) not drawn' % (mid, dropped))
+    vines = {f: loose_things.vine_pairs(f) for _, f in scenes}      # BUG-c14b1eaf: read while every wall still stands
     cells = named([f for _, f in scenes], fm, ground, doors)
-    if not cells:
-        return False
+    surfed = open_cells(fm, doors)
+    rocks = rock_cells(fm)
     total = 0
     for e, f in scenes:
-        n = cut_file(f, cells, ground)
+        n = cut_file(f, cells, ground, surfed=surfed, rocks=rocks)
+        n += loose_things.vines_file(f, vines[f])      # a wall takes its vines with it
         if n:
             total += n
             with open(f, 'rb') as fh:
                 e['sha256'] = wet_rules.hashlib.sha256(fh.read()).hexdigest()
     if total:
         log('%s: nothing under head height over a walked cell: %d triangle(s) cut, moved or taken over %d cell(s) %s (BUG-2601b098)' % (mid, total, len(cells), sorted(cells)[:12]))
-    return bool(total)
+    return bool(total or dropped)

@@ -25,6 +25,26 @@ def _normal_y(tri):
     return abs(ny) / length if length else 1.0
 
 
+def covered_cells(tris, tiles, keep=()):
+    """stones-before-door (BUG-39d0632d): the blocked cells under a gate's own posts and walls: those whose middle lies within the placed gate's triangles (seen from
+    above). `tiles`: FireRed's rows of the map; `keep`: the cells FireRed stands a tree or a sign on, which keep their thing (R15). The gate covers them: no filler, no stone and no made rock mass stands there."""
+    xs = [v[0] for t in tris for v in t]
+    zs = [v[2] for t in tris for v in t]
+    if not xs:
+        return set()
+    return {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'X' and min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)} - set(keep)
+
+
+def cover_gate_cells(heights, cells):
+    """The gate covers `cells`: full cover, no fill on them, listed as `gate_cells` (write_walls leaves them out of <map>_walls.json)."""
+    if not cells:
+        return
+    for x, z in cells:
+        heights['cover'][z][x] = 1.0
+    heights['fill'] = [f for f in heights['fill'] if tuple(f['cell']) not in cells]
+    heights['gate_cells'] = [list(c) for c in sorted(cells)]
+
+
 def placed(tris, src, dst, k, dy, kx=1.0, kz=1.0):
     """The triangles of a gate's parts where the gate is placed, height and all: `dy` is the placement's lift. (BUG-566bf2ad: without it a gate high on its hill had
     its triangles at the model's own height, so its black mouth was stood under the floor and the sky showed through the doorway.)"""
@@ -120,13 +140,12 @@ def lay_floor(mark, grid, op, floor, res, has_floor):
 DARK = 'dark_inside'      # the material of the dark inside (scene_ground.dark_pocket): the black of Route 10's south mouth
 
 
-def dark_sheet(op, floor, top, material_names):
-    """A cave gate reads as a way in only with a black mouth between its posts. An opening whose gate has no dark piece (`material_names`: the materials of the
-    gate's file) gets a flat black sheet from post to post and from `floor` up to `top` (the lintel), standing at the front of the kept back tile
-    (the plane the opening stops at, `BACK_KEPT` short of the gate's back): {'a', 'b': its two ends (x, z) in tile units, 'y0', 'y1'}. None when the gate has one."""
-    if any(DARK in (n or '') for n in material_names):
-        return None
-    plane = op['depth'][0] if op['sign'] > 0 else op['depth'][1]
+def dark_sheet(op, floor, top, door):
+    """The way in of every cave gate is FireRed's black doorway: a flat black sheet from post to post and from `floor` up to `top` (the lintel), standing just
+    behind the arch: on the inner edge of the door cell `door` (x, z), kept within the gate's depth. A sheet at the back of the gate let the hillside's faces
+    and grass lip show in the mouth (Route 10, BUG-7641b5a8). {'a', 'b': its two ends (x, z) in tile units, 'y0', 'y1'}."""
+    along = 0 if op['axis'] == 0 else 1      # the coordinate of `door` the way in runs along
+    plane = min(max(door[along] - 0.5 * op['sign'], op['depth'][0]), op['depth'][1])
     ends = [(op['lat'][k], plane) if op['axis'] == 2 else (plane, op['lat'][k]) for k in (0, 1)]
     return dict(a=ends[0], b=ends[1], y0=floor, y1=top)
 

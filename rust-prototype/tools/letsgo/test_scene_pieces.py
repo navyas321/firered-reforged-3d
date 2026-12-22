@@ -217,10 +217,20 @@ class MadeDeckPieces(unittest.TestCase):
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
         self.assertEqual(out[2]["at"], [15.0, 12.5])
 
+    def test_a_piece_with_no_depth_hangs_on_its_cells_face_not_in_its_middle(self):
+        """The S.S. Anne's cabin doors (BUG-eb16ea34): made, and half a cell inside the cabin's wall, so the doorway showed no door."""
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        dest = tempfile.mkdtemp()
+        kinds = dict(KINDS, **{"cabin door": {"class": "wall", "letsgo": [], "made": "door"}})
+        plan = [{"kind": "cabin door", "cells": [[17, 8]], "size": [1.0, 0.0], "side": "west"}, {"kind": "porthole", "cells": [[18, 12]], "size": [1.0, 0.0], "side": "south"}]
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, kinds, lambda *a: None)
+        self.assertEqual({e["kind"]: e["at"] for e in out}, {"cabin door": [16.46, 8], "porthole": [18, 12.54]})
+
     def test_a_kind_found_nowhere_is_made_by_the_name_its_kind_gives(self):
         import import_letsgo_rooms as R
         self.assertEqual([R.made_how_for(k) for k in ("first-aid box", "barrel", "crates", "boxes", "records machine", "statue", "cupboard")],
-                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "block"])
+                         ["firstaid", "barrel", "crate", "crate", "machine", "statue", "cabinet"])
         self.assertEqual(R.made_how_for("elevator door"), "elevator")
         out = os.path.join(tempfile.mkdtemp(), "lift.glb")
         size, ys = R.elevator_door_piece(out, 3.0, 1.0)

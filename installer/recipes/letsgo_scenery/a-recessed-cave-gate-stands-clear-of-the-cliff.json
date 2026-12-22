@@ -1,0 +1,10 @@
+{
+ "id": "a-recessed-cave-gate-stands-clear-of-the-cliff",
+ "areas": [
+  "kindle_road",
+  "sevault_canyon"
+ ],
+ "changes": "The cliff covered half of a cave's gate that stands back in the rock",
+ "gains": "whole cave doorways",
+ "at": "1.4.0"
+}

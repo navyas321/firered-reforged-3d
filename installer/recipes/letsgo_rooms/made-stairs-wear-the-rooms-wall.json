@@ -1,0 +1,14 @@
+{
+  "id": "made-stairs-wear-the-rooms-wall",
+  "areas": [
+    "CeladonCity_Hotel",
+    "Route11_EastEntrance_1F",
+    "Route12_NorthEntrance_1F",
+    "Route15_WestEntrance_1F",
+    "Route16_NorthEntrance_1F",
+    "Route18_EastEntrance_1F"
+  ],
+  "changes": "A flight of stairs made on FireRed's cells wears the room's own wall picture instead of bare grey",
+  "gains": "stairs in the room's own colours",
+  "at": "1.4.0"
+}

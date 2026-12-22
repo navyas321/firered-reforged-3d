@@ -196,6 +196,8 @@ const KIND_FIRE: u32 = 9u;
 const F_T2: u32 = 4u;
 const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
+// Rule C: made rock whose vertex stage lowers it (letsgo_lowered.wgsl); the camera-line fade never thins it.
+const F_LOWERED: u32 = 64u;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -636,7 +638,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
+    if (fade_data.a.w > 0.0 && (lg.flags & F_LOWERED) == 0u && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
@@ -688,6 +690,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if ((in.world_position.y > eye.y - 0.5 || leaves) && (!building || fade_data.f.y > 0.5)) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
+        }
+        // BUG-d9bee3db (cutaway.rs EAVE_ASIDE): a roof's eave under a raised camera is cleared at the lens.
+        let under = in.world_position.y;
+        if (building && under > head.y + 1.2 && under < eye.y - 1.0) {
+            let rel = in.world_position.xyz - eye;
+            let flat_len = max(dot(line.xz, line.xz), 1e-4);
+            let along = dot(rel.xz, line.xz) / flat_len;
+            let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(flat_len);
+            if (along > 0.0 && along < 1.05 && aside <= 2.5) {
+                amount = max(amount, fade_data.a.w * (1.0 - smoothstep(3.0, 3.8, length(rel))));
+            }
         }
         // BUG-45096817: the building just left is taken whole between the eye and him (cutaway.rs LENS_HALF_WIDTH).
         if (building && fade_data.f.y > 0.5) {

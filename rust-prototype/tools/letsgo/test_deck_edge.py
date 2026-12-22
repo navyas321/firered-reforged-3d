@@ -61,9 +61,42 @@ def test_the_edge_moves_out_to_planks_laid_past_the_deck(tmp_path):
     assert len(points(path, "mast")) == 6, "what stands above stays"
 
 
+def test_a_half_covered_cell_beside_the_sea_is_planked_whole_and_the_old_rim_cut(tmp_path):
+    """S.S. Anne, west side: the model's deck ends on a slant; a cell it covered half of got no planks, kept the rim across it and showed the sea."""
+    path = str(tmp_path / "h.glb")
+    rim = [(1.2, 0.0, -0.5), (1.2, 0.0, 0.5), (1.2, 0.3, 0.5), (1.2, 0.3, -0.5)]
+    made_deck(path, [("body_white", "hull", rim), ("floor", "wood", flat(-0.5, 1.2, -0.5, 0.5))])
+    said = []
+    filled, _, laid = scene_ground.lay_deck(path, {(0, 0), (1, 0)}, 0, (0, 0), 0.0, sea=1, log=said.append)
+    assert [tuple(c) for c, _, _ in filled] == [(1, 0)]
+    assert laid() == {(0, 0), (1, 0)}
+    assert not [v for v in points(path, "body_white") if 0.05 < v[1]], "the old rim no longer crosses the planks"
+    assert points(path, "deck_edge") and "side(s)" in said[0]
+    made_deck(path, [("body_white", "hull", rim), ("floor", "wood", flat(-0.5, 1.2, -0.5, 0.5))])
+    assert scene_ground.lay_deck(path, {(0, 0), (1, 0)}, 0, (0, 0), 0.0, sea=0, log=said.append)[0] == [], "away from the sea half a cell is ground"
+
+
 def test_planks_past_the_deck_are_railed_whatever_fire_red_draws_beyond():
     import import_letsgo_rooms as R
     walk, hull = {(0, 0), (1, 0)}, lambda c: "hull"
     assert R.rail_edges(walk, set(), hull, []) == []
     edges = R.rail_edges(walk, set(), hull, [], filled={(1, 0)}, floored={(1, 1)})
     assert edges == [[1, 0, 0], [1, 0, 1]], edges
+
+
+def test_no_second_rail_stands_on_planks_that_run_to_the_decks_own():
+    """BUG-eb16ea34 (seen 12-22): rail pieces stood loose across the planks, a cell or two inside the model's rail."""
+    import import_letsgo_rooms as R
+    walk, railing = {(0, 0)}, lambda c: "railing"
+    own = [(2.5, z / 4) for z in range(-2, 3)]      # the model's rail two cells east
+    east = lambda edges: [e for e in edges if e[2] == 1]
+    assert east(R.rail_edges(walk, set(), railing, own, floored={(1, 0), (2, 0)})) == []
+    assert east(R.rail_edges(walk, set(), railing, own)) == [[0, 0, 1]], "no planks past the edge: the edge is railed"
+    assert east(R.rail_edges(walk, set(), railing, [], floored={(1, 0)})) == [[0, 0, 1]], "no rail of the model's further out: ours"
+
+
+def test_the_scene_is_cut_over_a_barrel_the_cabin_would_hide():
+    """BUG-eb16ea34: FireRed's barrel at (15, 6) stood inside the cabin's wall."""
+    import import_letsgo_rooms as R
+    pieces = [dict(part="made:barrel", cells=[[1, 1]]), dict(part="made:porthole", cells=[[2, 1]]), dict(part="made:crate", cells=[[9, 9]])]
+    assert R.niche_cells(pieces, {(1, 2), (2, 2)}) == {(1, 1)}
