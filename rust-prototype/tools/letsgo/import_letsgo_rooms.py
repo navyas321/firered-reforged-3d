@@ -3634,7 +3634,7 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     the Mansion's shutter from a hideout, a Rocket machine in a Gym, a house's plant and shelf in one) is made by rule on FireRed's cells instead, for the kinds read in the 1.3.1 rooms
     (BORROWED_MADE_KINDS); never a way between floors, never a piece of a released room (it keeps what it shipped with). The room's own piece, fitted to its runs, and the same kind of
     building's, come before this."""
-    if place.split(",")[0] == "anywhere" and kind.startswith(WALKED):
+    if place.split(",")[0] == "anywhere" and kind.startswith(WALKED) and made_how_for(kind):
         return True      # walkable-furniture: the room's own piece or its family's, else made by rule
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
@@ -3652,12 +3652,14 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("armchair", "settee", "lounger", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("armchair", "settee", "lounger", "register", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k.endswith("register"):
+        return "register"
     if k.startswith(WALKED):
         k = k[len(WALKED):]
         k = {"chair": "armchair", "stool": "armchair", "sofa": "settee", "deck chair": "lounger"}.get(k, k)
@@ -3807,7 +3809,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -4099,6 +4101,24 @@ def settee_piece(out, w, d, colour=None):
 def lounger_piece(out, w, d, colour=None):
     """walkable-furniture: a deck chair where the scene has none: a low slatted bed with its raised back."""
     return _seat(out, colour, 0.30, max(d - 0.1, 0.3) / 2, 0.12, back=0.45)
+
+
+def register_piece(out, w, d, colour=None):
+    """walkable-furniture: a till: a stand at counter height, its box and its screen facing the front."""
+    stand = [((-0.3, 0.0, -0.3), (0.3, 0.66, 0.3))]
+    till = [((-0.24, 0.66, -0.2), (0.24, 0.8, 0.22))]
+    screen = [((-0.18, 0.8, -0.18), (0.18, 1.02, -0.08))]
+    return _made_parts(out, [("stand", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), stand), ("till", tone(colour, (0.55, 0.56, 0.58, 1.0)), till), ("screen", tone(colour, (0.22, 0.30, 0.36, 1.0), 0.6), screen)])
+
+
+RED_WAIST = 0.5         # how far above his feet a thing between RED and the camera may reach
+SEAT_TOP = 0.45         # where RED's feet are on a seat of Let's Go's (the game stands him on the piece's own middle)
+
+
+def cuts_red(kind, height, plan):
+    """walkable-furniture: a walked chair whose back would stand between RED and the camera (it faces north: the camera looks from the south) and reaches over his
+    waist as he sits on it: such a seat is not used; the low one made by rule is."""
+    return kind in ("walked chair", "walked stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
 
 
 WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
@@ -4812,12 +4832,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                 entry.setdefault("left_out", {})[kind] = floor_rule
                 log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                 continue
+            if found and cuts_red(kind, (found[2][1][1] - found[2][1][0]) / UNIT, plans[name]):
+                log(f"rooms: {name}: {kind}: Let's Go's chair would stand over RED's waist between him and the camera: made by rule (low)")
+                made_here[kind] = want
+                made_by_how[kind] = made_how_for(kind)
+                continue
             if found and made_instead_of_anywhere(kind, found[-1], info["class"], stairs, frozen(name)):
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
                 log(f"rooms: {name}: {kind}: the search found it only in another kind of building: made by rule ({made_by_how[kind]}) on FireRed's cells (borrowed-furn-b)")
                 continue
-            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind):
+            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind or (kind.startswith(WALKED) and made_how_for(kind))):
                 # furn-made-by-rule (owner 12-21 16:15: no FireRed furniture is left undrawn): no part anywhere names this kind, so it is made by rule on FireRed's cells.
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
@@ -5384,7 +5409,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
 MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece})
+               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece})
 
 
 def made_how(rooms_data, name, kind):

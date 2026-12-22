@@ -82,3 +82,35 @@ def test_a_seat_made_by_rule_is_low_in_its_cells(tmp_path):
 def test_a_walked_piece_of_another_kind_of_building_is_made_by_rule_even_in_a_released_room():
     assert rooms.made_instead_of_anywhere("walked chair", "anywhere, x", "cushion", False, True)
     assert not rooms.made_instead_of_anywhere("walked chair", "own room", "cushion", False, False)
+
+
+def test_the_hotel_s_till_is_a_register_not_one_more_cell_of_counter():
+    plan = load("room-plans.json")["rooms"]["CeladonCity_Hotel"]
+    assert [p["kind"] for p in plan if [8, 5] in p["cells"]] == ["register"]
+    assert rooms.made_how_for("register") == "register" and "register" in rooms.MAKERS
+
+
+def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up():
+    """The row's list is by the rule, never by hand: FR3D_WRITE_ROW=1 writes it from the plans."""
+    plans = load("room-plans.json")["rooms"]
+    want = sorted({r for r, ps in plans.items() if any(p["kind"].startswith("walked ") or p["kind"] == "register" for p in ps)}
+                  | {r for r, kinds in rooms.STAIRS_CUT.items() if "stairs up" in kinds})
+    path = os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", "furniture-on-walked-cells.json")
+    if os.environ.get("FR3D_WRITE_ROW"):
+        row = {"id": "furniture-on-walked-cells", "areas": want, "at": "1.3.2",
+               "changes": "Furniture FireRed draws on cells one walks on (chairs, sofas, deck chairs, stools, desks and more) stands there, and no way up is left out",
+               "gains": "the rooms' chairs, sofas and the rest of their furniture"}
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(row, indent=2) + "\n")
+    with open(path, encoding="utf-8") as f:
+        assert json.load(f)["areas"] == want
+
+
+def test_no_seat_cuts_through_red():
+    """RED stands on the seat (the piece's `stand`: its highest point over its middle), and the camera looks from the south: a seat facing north has its back before him."""
+    plan = [{"kind": "walked chair", "cells": [[1, 1]], "side": "north"}]
+    assert rooms.cuts_red("walked chair", 1.2, plan) and not rooms.cuts_red("walked chair", 0.8, plan)
+    assert not rooms.cuts_red("walked chair", 1.2, [dict(plan[0], side="west")])
+    for how in ("armchair", "settee", "lounger"):      # the made ones: their backs stay under his waist, whichever way they face
+        _, ys = rooms.MAKERS[how](os.devnull, 1, 1)
+        assert ys[1] - 0.12 <= rooms.RED_WAIST, (how, ys)
