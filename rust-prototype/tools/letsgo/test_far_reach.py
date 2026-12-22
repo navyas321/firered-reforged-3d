@@ -1,6 +1,7 @@
 """F4 of the far land design (BUG-7ea60fd9): an outdoor map's height file says how far Let's Go's land goes past each edge, at what height, and which lawn the map
 wears, so that the game's far ground joins it. The pass run to its end on a made-up map, no game file."""
 import json
+import struct
 
 from PIL import Image
 
@@ -35,3 +36,21 @@ def test_a_room_and_a_map_with_no_land_past_it_stay_as_they_are(tmp_path):
     for kind in ('MAP_TYPE_INDOOR', 'MAP_TYPE_ROUTE'):
         far_reach.run(str(tmp_path), None, dict(b=dict(id='b', map_type=kind, tiles=['.'])), log=lambda s: None)
     assert open(tmp_path / 'b_height.json').read() == before
+
+
+def test_the_lawns_number_is_found_when_its_name_carries_a_part_after_a_bar(tmp_path):
+    pic = str(tmp_path / 'lawn.png')
+    Image.new('RGB', (8, 8), (60, 170, 60)).save(pic)
+    glb = str(tmp_path / 'c.glb')
+    stand_in.write_faces(glb, dict(floor_grass01=[[(-3.0, 1.0, -0.5), (-3.0, 1.0, 0.5), (0.5, 1.0, 0.5), (0.5, 1.0, -0.5)]]), dict(floor_grass01=pic), dict(floor_grass01=1.0))
+    with open(glb, 'rb') as f:
+        data = f.read()
+    n = struct.unpack('<I', data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    j['materials'][0]['name'] += '|tufts'
+    text = json.dumps(j).encode()
+    text += b' ' * (-len(text) % 4)
+    with open(glb, 'wb') as f:
+        f.write(struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(text) + len(data) - 20 - n) + struct.pack('<I4s', len(text), b'JSON') + text + data[20 + n:])
+    reach, lawn = far_reach.measure([glb], 1, 1)
+    assert lawn == dict(file='c.glb', material='sevii_floor_grass01', index=0, rate=1.0) and reach['west'][0][0] == 2.5

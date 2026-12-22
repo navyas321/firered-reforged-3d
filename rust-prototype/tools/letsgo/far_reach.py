@@ -36,7 +36,7 @@ def worn(path, material):
     with open(path, 'rb') as f:
         head = f.read(20)
         js = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
-    index = next(i for i, m in enumerate(js.get('materials', [])) if m.get('name') == material)
+    index = next(i for i, m in enumerate(js.get('materials', [])) if m.get('name', '').split('|')[0] == material)      # (the triangle reader trims the name at its '|')
     rates = []
     for mat, pos, uv in stand_in.glb_faces(path):
         if mat.split('|')[0] != material.split('|')[0]:
