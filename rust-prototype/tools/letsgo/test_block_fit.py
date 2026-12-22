@@ -263,3 +263,47 @@ def test_the_blocks_leaf_is_the_towns_house_door_at_the_face():
     assert door['leaf'] and door['opening'] == 'down' and door['node'].startswith(F.world_fit.MADE_FRONT)
     assert moved['dst'] == (4.0, 3.5) and moved['src'] == door['centre'] and moved['axis'] is None
     assert abs(moved['scale'] * door['foot'] + moved['dy'] - 0.2) < 1e-9, 'its foot on the ground at the face'
+
+
+def _named(path, name):
+    """The triangles (in tiles) of the meshes wearing the material `name`."""
+    j, blob = scene_ground._read(path)
+    out = []
+    for mesh in j['meshes']:
+        for prim in mesh['primitives']:
+            if j['materials'][prim['material']].get('name') != name:
+                continue
+            pos = block_fit.scene_fit._accessor(j, bytes(blob), prim['attributes']['POSITION'])
+            idx = [i[0] for i in block_fit.scene_fit._accessor(j, bytes(blob), prim['indices'])]
+            out += [[tuple(c * 0.01 for c in pos[i]) for i in idx[t:t + 3]] for t in range(0, len(idx) - 2, 3)]
+    return out
+
+
+def test_a_frame_stands_round_the_way_in_and_not_in_it(tmp_path):
+    path = _glb(tmp_path / 'h.glb', _house(0.0, 6.0, 0.0, 4.0))
+    block_fit.open_way(path, (3.0, 4.0), (0, -1), 1)
+    frame = _named(path, 'door_frame')
+    assert frame, 'a way in is framed'
+    xs = [v[0] for t in frame for v in t]
+    assert min(xs) < 2.5 and max(xs) > 3.5 and max(v[1] for t in frame for v in t) > block_fit.DOOR_HIGH
+    assert not _in_box(frame, block_fit.door_box((3.0, 4.0), (0, -1), 1))
+
+
+def _gapped(path, gap=(3.0, 4.0)):
+    """A house whose front is open from the floor to the roof over `gap`."""
+    quads = [_front(0.0, gap[0], 4.0), _front(gap[1], 6.0, 4.0), _front(0.0, 6.0, 0.0)[::-1], _end(6.0, 0.0, 4.0), _end(0.0, 0.0, 4.0, east=False)]
+    return _glb(path, quads)
+
+
+def _walled_at(path, x, y=0.8, z=4.0):
+    tris = [t for t in block_fit.read_tris(path) if all(abs(v[2] - z) < 0.3 for v in t)]
+    return any(block_fit._covers([(0, v[1], v[0]) for v in t], x, y) for t in tris)
+
+
+def test_an_open_hall_no_entry_uses_is_closed_with_the_bay_beside_it(tmp_path):
+    path = _gapped(tmp_path / 'g.glb')
+    assert not _walled_at(path, 3.5)
+    assert block_fit.close_halls(path, [], log=lambda *a: None) == 1
+    assert _walled_at(path, 3.5) and _walled_at(path, 3.1) and _walled_at(path, 3.9)
+    used = _gapped(tmp_path / 'u.glb')
+    assert block_fit.close_halls(used, [((3.5, 4.0), (0, -1), 1)], log=lambda *a: None) == 0 and not _walled_at(used, 3.5)

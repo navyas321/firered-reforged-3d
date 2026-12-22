@@ -408,11 +408,80 @@ def fit(path, target, log=print, name=''):
     return moved
 
 
+FRAME_WIDE, FRAME_PROUD, FRAME_SHADE = 0.1, 0.04, (0.75, 0.72, 0.66)
+HALL_WIDE = 0.8       # an opening in the front this wide, from the floor up, is a hall
+HALL_DEEP = 0.6       # nothing of the building this near behind the front: open
+
+
+def frame(path, face, side, width):
+    """Rule d: the frame round a way in: two posts and a lintel, FRAME_PROUD before the face, outside the doorway's box."""
+    j, blob = scene_ground._read(path)
+    root_i = next(i for i, n in enumerate(j['nodes']) if n.get('name') == 'letsgo_root')
+    tx, tz, sc = _root(j, path)
+    (fx, fz), (sx, sz) = face, side
+    px, pz = -sz, sx
+    half = width / 2.0
+
+    def at(u, v, y):
+        return (fx + px * u + sx * v, y, fz + pz * u + sz * v)
+    top = DOOR_HIGH + FRAME_WIDE
+    quads = []
+    for u0, u1, y0, y1 in ((-half - FRAME_WIDE, -half, 0.0, top), (half, half + FRAME_WIDE, 0.0, top), (-half, half, DOOR_HIGH, top)):
+        v = -FRAME_PROUD
+        quads.append((at(u0, v, y0), at(u1, v, y0), at(u1, v, y1), at(u0, v, y1)))
+        for u in (u0, u1):
+            quads.append((at(u, v, y0), at(u, 0.0, y0), at(u, 0.0, y1), at(u, v, y1)))
+        quads.append((at(u0, v, y1), at(u1, v, y1), at(u1, 0.0, y1), at(u0, 0.0, y1)))
+    scene_ground._write_dark(path, j, blob, root_i, tx, tz, sc, quads, FRAME_SHADE, name='door_frame')
+
+
+def close_halls(path, ways, log=print, name=''):
+    """Rule d: an open hall of the front (+z) that no way in uses is closed with the wall's own bay beside it, as wide as the hall."""
+    tris = read_tris(path)
+    x0, x1, _, z1 = walls_box(tris)
+    near = [t for t in tris if max(v[2] for v in t) > z1 - HALL_DEEP]
+
+    def covered(x, y):
+        return any(_covers([(0.0, v[1], v[0]) for v in t], x, y) for t in near)
+    step = 0.1
+    runs, run = [], []
+    for i in range(int((x1 - x0) / step) + 1):
+        x = x0 + (i + 0.5) * step
+        if x < x1 and not any(covered(x, y) for y in (0.2, 0.7, 1.2)):
+            run.append(x)
+        elif run:
+            runs.append((run[0] - step / 2, run[-1] + step / 2))
+            run = []
+    closed = 0
+    for a, b in runs:
+        wide = b - a
+        if wide < HALL_WIDE or any(s_[1] < 0 and a - 0.5 <= f[0] <= b + 0.5 for f, s_, _ in ways):
+            continue
+        shift = wide if a - wide >= x0 - step else -wide      # the bay to the west, else the one to the east
+
+        def add(tri, a=a, b=b, shift=shift):
+            n = _normal(tri)
+            if not (n and abs(n[2]) > 0.9 and max(v[2] for v in tri) > z1 - HALL_DEEP):
+                return [tri]
+            piece = tri
+            for plane, keep_low in ((a - shift, False), (b - shift, True)):
+                lo, hi = scene_fit._split(piece, 0, plane)
+                piece = lo if keep_low else hi
+                if not piece:
+                    return [tri]
+            return [tri, [[v[0] + shift, *v[1:]] for v in piece]]
+        rewrite(path, add)
+        closed += 1
+        log(f'block_fit: {name}: the hall at x {a:.2f}..{b:.2f} no way in uses is closed with the bay beside it')
+    return closed
+
+
 def open_way(path, face, side, width):
     """Rule d at one entry: the box cut through whatever stands there, and the dark inside behind it."""
     box = door_box(face, side, width)
     rewrite(path, lambda tri: outside_box(tri, box))
     scene_ground.dark_pocket(path, face, side, POCKET_DEEP, 0.0, DOOR_HIGH, half=width / 2.0 if width > 1 else 0.5)
+    frame(path, face, side, width)
 
 
 def leaf_place(pl, door, stretch_, face):
@@ -475,6 +544,7 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=()):
             name = f'{mid}: building of entry {h["entries"][0]["cells"][0]}'
             h['stretch'] = fit(h['path'], target, log, name)
             close_ends(h['path'], log, name)
+            close_halls(h['path'], [faces(fm, e) for e in h['entries']], log, name)
             for e in h['entries']:
                 open_way(h['path'], *faces(fm, e))
             fitted.append(h)

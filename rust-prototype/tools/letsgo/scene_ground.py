@@ -749,7 +749,7 @@ def dark_sheet(path, a, b, y0, y1, shade=(0.02, 0.02, 0.02)):
     _write_dark(path, j, blob, root_i, tx, tz, sc, [quad], shade)
 
 
-def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade):
+def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade, name='dark_inside'):
     pos, idx = [], []
     for q in quads:
         base = len(pos)
@@ -762,10 +762,10 @@ def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade):
                  NORMAL=_add(j, blob, flat([(0.0, 1.0, 0.0)] * len(pos)), "VEC3", 5126, 34962, len(pos)),
                  TEXCOORD_0=_add(j, blob, flat([(0.0, 0.0)] * len(pos)), "VEC2", 5126, 34962, len(pos)))
     ind = _add(j, blob, struct.pack("<%dH" % len(idx), *idx), "SCALAR", 5123, 34963, len(idx))
-    j.setdefault("materials", []).append(dict(name="dark_inside", doubleSided=True, pbrMetallicRoughness=dict(
+    j.setdefault("materials", []).append(dict(name=name, doubleSided=True, pbrMetallicRoughness=dict(
         baseColorFactor=[shade[0], shade[1], shade[2], 1.0], metallicFactor=0.0, roughnessFactor=1.0)))
-    j["meshes"].append(dict(name="dark_inside", primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
-    j["nodes"].append(dict(name="dark_inside", mesh=len(j["meshes"]) - 1))
+    j["meshes"].append(dict(name=name, primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
+    j["nodes"].append(dict(name=name, mesh=len(j["meshes"]) - 1))
     j["nodes"][root_i].setdefault("children", []).append(len(j["nodes"]) - 1)
     _write(path, j, blob)
 
