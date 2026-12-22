@@ -3133,14 +3133,14 @@ fn scene_ready(
     };
     let field_swimmer = !matches!(root.role, Role::Battle(_) | Role::Sheet | Role::SheetField | Role::Portrait(_));
     for child in children.iter_descendants(event.entity) {
-        c.entity(child).insert(layers.clone());
+        c.entity(child).try_insert(layers.clone());
         // A swimmer or tuber on the field casts no shadow: it would lie on the sea bed seen through the water (owner 12-17).
         if field_swimmer && firered_native_prototype::swim::lies(&root.key) {
-            c.entity(child).insert(bevy::light::NotShadowCaster);
+            c.entity(child).try_insert(bevy::light::NotShadowCaster);
         }
         // Parts Let's Go shows only in special moves (the importer marks them, D-36) start hidden.
         if extras.get(child).is_ok_and(|x| x.value.contains("lg_hidden")) {
-            c.entity(child).insert(Visibility::Hidden);
+            c.entity(child).try_insert(Visibility::Hidden);
         }
     }
     let mode = idle_mode(root.role, &root.key, &catalog);
@@ -3229,7 +3229,7 @@ fn attach_clips(
         if let Ok(mut player) = players.get_mut(child) {
             let mut transitions = AnimationTransitions::new();
             transitions.play(&mut player, clips[0], Duration::ZERO).repeat();
-            c.entity(child).insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
+            c.entity(child).try_insert((AnimationGraphHandle(graph.clone()), transitions, Playback { owner, clips, current: 0, named: named.clone(), riding: None, phase: 0. }));
         }
     }
     true
@@ -6841,7 +6841,7 @@ fn set_shadows(c: &mut Commands, surfing: bool, roots: &Query<(Entity, &Characte
         let casts = casts_shadow(&root.role, &root.key, surfing);
         for child in children.iter_descendants(entity) {
             match (casts, marked.contains(child)) {
-                (false, false) => { c.entity(child).insert(bevy::light::NotShadowCaster); }
+                (false, false) => { c.entity(child).try_insert(bevy::light::NotShadowCaster); }
                 (true, true) => { c.entity(child).remove::<bevy::light::NotShadowCaster>(); }
                 _ => {}
             }

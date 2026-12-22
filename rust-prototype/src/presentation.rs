@@ -5809,7 +5809,7 @@ pub(super) fn settle_scene(
     };
     // Cut 3: a later scene of a map that was moved is hidden and settled by `settle_queued`, one a frame.
     if let Some(queue) = queue.as_mut().filter(|_| is_settled_later(later, scenery.heights.get(scene.0.as_str()).is_some_and(|h| !h.moved.is_empty()))) {
-        c.entity(root).insert((Unsettled, Visibility::Hidden));
+        c.entity(root).try_insert((Unsettled, Visibility::Hidden));
         queue.0.push_back(root);
         return;
     }
@@ -5854,7 +5854,7 @@ pub(super) fn settle_queued(
                 Err(e) => eprintln!("[settle] ERROR {} scene {}: {e}; the scene is left as it was imported", scene.0, scene.1),
             }
         }
-        c.entity(root).remove::<Unsettled>().insert(kept_visibility(false));
+        c.entity(root).remove::<Unsettled>().try_insert(kept_visibility(false));
     }
     super::crossing_log::note_system("settle", timed.elapsed().as_secs_f32() * 1000.);
 }

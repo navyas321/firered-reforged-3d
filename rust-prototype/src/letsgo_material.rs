@@ -199,7 +199,7 @@ mod light_pool_tests {
 /// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
 fn card_shadow(c: &mut Commands, entity: Entity, flags: u32) {
     if casts_no_shadow(flags) {
-        c.entity(entity).insert(bevy::light::NotShadowCaster);
+        c.entity(entity).try_insert(bevy::light::NotShadowCaster);
     }
 }
 
@@ -982,19 +982,19 @@ pub(super) fn side_uv_cliffs(
     for (entity, mesh, extras, name) in &drawn {
         let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_side_uv(&j["lg"], name.map(|n| n.0.as_str())));
         if !wanted {
-            c.entity(entity).insert(SideUvSeen);
+            c.entity(entity).try_insert(SideUvSeen);
             continue;
         }
         let Some(m) = meshes.get(&mesh.0) else {
             // Its bytes were let go (cpu_copies): the first entity of the mesh changed it already; not read again every frame.
             if bounds.released(mesh.0.id()) {
-                c.entity(entity).insert(SideUvSeen);
+                c.entity(entity).try_insert(SideUvSeen);
             }
             continue;
         };
         let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv0)), Some(V::Float32x2(uv1))) =
             (m.attribute(Mesh::ATTRIBUTE_POSITION), m.attribute(Mesh::ATTRIBUTE_UV_0), m.attribute(Mesh::ATTRIBUTE_UV_1)) else {
-            c.entity(entity).insert(SideUvSeen);
+            c.entity(entity).try_insert(SideUvSeen);
             continue;
         };
         let idx: Vec<u32> = match m.indices() {
@@ -1006,7 +1006,7 @@ pub(super) fn side_uv_cliffs(
         if let Some(m) = meshes.get_mut(&mesh.0) {
             m.insert_attribute(Mesh::ATTRIBUTE_UV_0, new);
         }
-        c.entity(entity).insert(SideUvSeen);
+        c.entity(entity).try_insert(SideUvSeen);
     }
 }
 
@@ -1362,7 +1362,7 @@ pub(super) fn record_made_water(
         // fuchsia-pond-patch: the sand a made water is seen over takes no shadow, as the water takes none (`receives_shadows`): a building's hard shadow on the bed showed
         // through the see-through sheet as a dark patch with straight edges.
         if bed_takes_no_shadow(&path) {
-            c.entity(entity).insert(bevy::light::NotShadowReceiver);
+            c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
     }
@@ -1402,18 +1402,18 @@ pub(super) fn outer_water_look(
     // the foam ring of a pond with no made files: hidden until its donor's foam look is recorded and its pictures are in
     for (entity, ring) in &foam {
         if let Some(h) = made.foam_of(&ring.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
-            c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+            c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
         }
     }
     for (entity, water) in &laid {
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
-                c.entity(entity).insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+                c.entity(entity).try_insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
             }
         } else if let Some(h) = made.sea_of(&water.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
             c.entity(entity)
                 .remove::<MeshMaterial3d<StandardMaterial>>()
-                .insert((MeshMaterial3d(h.clone()), LgSeen, bevy::light::NotShadowReceiver));
+                .try_insert((MeshMaterial3d(h.clone()), LgSeen, bevy::light::NotShadowReceiver));
         }
     }
 }
@@ -1466,7 +1466,7 @@ pub(super) fn pool_water(
         });
         c.entity(entity)
             .remove::<MeshMaterial3d<StandardMaterial>>()
-            .insert((MeshMaterial3d(handle.clone()), LgSeen, bevy::light::NotShadowReceiver));
+            .try_insert((MeshMaterial3d(handle.clone()), LgSeen, bevy::light::NotShadowReceiver));
     }
 }
 
@@ -1539,12 +1539,12 @@ pub(super) fn plain_broadleaf_trees(
     for (entity, mesh, extras) in &drawn {
         let wanted = serde_json::from_str::<serde_json::Value>(&extras.value).is_ok_and(|j| wants_plain_vertices(&j["lg"]));
         if !wanted {
-            c.entity(entity).insert(PlainSeen);
+            c.entity(entity).try_insert(PlainSeen);
             continue;
         }
         let Some(m) = meshes.get(&mesh.0) else {
             if bounds.released(mesh.0.id()) {
-                c.entity(entity).insert(PlainSeen);
+                c.entity(entity).try_insert(PlainSeen);
             }
             continue;
         };
@@ -1553,7 +1553,7 @@ pub(super) fn plain_broadleaf_trees(
                 plain_vertices(m);
             }
         }
-        c.entity(entity).insert(PlainSeen);
+        c.entity(entity).try_insert(PlainSeen);
     }
 }
 
@@ -1583,24 +1583,24 @@ pub(super) fn soil_lawns(
 ) {
     for (entity, mesh, extras, name) in &drawn {
         let Some(name) = name.map(|n| n.0.as_str()).filter(|n| n.ends_with("_soil")) else {
-            c.entity(entity).insert(SoilSeen);
+            c.entity(entity).try_insert(SoilSeen);
             continue;
         };
         let kind = serde_json::from_str::<serde_json::Value>(&extras.value).ok().and_then(|j| j["lg"]["kind"].as_u64()).unwrap_or(0) as u32;
         if !is_soil_layer(kind, name) {
-            c.entity(entity).insert(SoilSeen);
+            c.entity(entity).try_insert(SoilSeen);
             continue;
         }
         let Some(m) = meshes.get(&mesh.0) else {
             if bounds.released(mesh.0.id()) {
-                c.entity(entity).insert(SoilSeen);
+                c.entity(entity).try_insert(SoilSeen);
             }
             continue;
         };
         if soil_weights(m).is_some_and(soil_layer_has_lawn) {
-            c.entity(entity).insert(SoilLawn);
+            c.entity(entity).try_insert(SoilLawn);
         }
-        c.entity(entity).insert(SoilSeen);
+        c.entity(entity).try_insert(SoilSeen);
     }
 }
 
@@ -1624,7 +1624,7 @@ pub(super) fn soil_edge_material(
             Some(h) => h.clone(),
             None => {
                 let Some(edged) = field.get(&material.0).and_then(with_soil_edge) else {
-                    c.entity(entity).insert(SoilEdged);
+                    c.entity(entity).try_insert(SoilEdged);
                     continue;
                 };
                 let handle = field.add(edged);
@@ -1635,7 +1635,7 @@ pub(super) fn soil_edge_material(
                 handle
             }
         };
-        c.entity(entity).insert((MeshMaterial3d(handle), SoilEdged));
+        c.entity(entity).try_insert((MeshMaterial3d(handle), SoilEdged));
     }
 }
 
@@ -4164,6 +4164,18 @@ mod despawned_mesh_tests {
         put_field_material(&mut commands, e, Handle::default());
         app.world_mut().flush();
         assert!(app.world().get_entity(e).is_err(), "still gone, and nothing was made of it");
+    }
+
+    /// The other systems that mark a mesh they were handed: one let go in the same frame (queued before the mark is applied) is passed over too.
+    #[test]
+    fn a_mark_for_a_mesh_that_is_gone_is_passed_over_too() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>().init_resource::<super::super::cpu_copies::MeshBounds>();
+        let e = app.world_mut().spawn((Mesh3d(Handle::default()), GltfMaterialExtras { value: "{}".into() })).id();
+        let let_go = move |mut c: Commands| c.entity(e).despawn();
+        app.add_systems(Update, (let_go, plain_broadleaf_trees).chain_ignore_deferred());
+        app.update();
+        assert!(app.world().get_entity(e).is_err());
     }
 }
 
