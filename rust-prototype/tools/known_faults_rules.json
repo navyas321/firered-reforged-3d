@@ -19,6 +19,7 @@
     {"match": "^look\\|ssanne-deck-tables-only-feet$", "entry": "ssanne-deck-tables-only-feet"},
     {"match": "^look\\|dept-store-giant-telephones$", "entry": "dept-store-giant-telephones"},
     {"match": "^look\\|elevator-door-not-drawn$", "entry": "elevator-door-not-drawn"},
+    {"match": "^look\\|two-deep-counter-drawn-as-separate-bars$", "entry": "two-deep-counter-drawn-as-separate-bars"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
