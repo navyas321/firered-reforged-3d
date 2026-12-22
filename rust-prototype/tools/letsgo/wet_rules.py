@@ -2605,13 +2605,56 @@ def sea_holes(sea_path, cells):
     return sorted(c for c in cells if not under(*c))
 
 
-def write_sea_apron(path, sea_path, sides, reach=SEA_REACH, fill=()):
+def sea_strips(sea_path, cells):
+    """sea-past-the-edge (the S.S. Anne deck's sea in flat plates): the bare parts (x0, x1, z0, z1) of the `cells` whose middle the flat sheet does cover. The donor's
+    holes end part way into a cell (z 15.1 to 17.95 at the dock), so the whole-cell quads of `sea_holes` left a strip of bed 0.4 wide at either end of each hole. The
+    holes are rectangles: a cell is cut on the sheet's own vertex lines, and a piece of it with no triangle over its middle is bare."""
+    sheet = _sea_sheet(sea_path)
+    if sheet is None:
+        return []
+    tris = [[(v[0], v[2]) for v in t] for t in sheet[1]]
+    by_cell = {}
+    for t in tris:
+        for x in range(int(math.floor(min(p[0] for p in t) + 0.5)), int(math.floor(max(p[0] for p in t) + 0.5)) + 1):
+            for z in range(int(math.floor(min(p[1] for p in t) + 0.5)), int(math.floor(max(p[1] for p in t) + 0.5)) + 1):
+                by_cell.setdefault((x, z), []).append(t)
+
+    def under(x, z, near):
+        for (ax, az), (bx, bz), (cx, cz) in near:
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if abs(d) < 1e-12:
+                continue
+            l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+            l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
+                return True
+        return False
+    out = []
+    for cx, cz in sorted(cells):
+        near = by_cell.get((cx, cz), [])
+        if not under(cx, cz, near):
+            continue      # sea_holes lays the whole cell
+        xs, zs = ({c - 0.5, c + 0.5} | {round(p[k], 3) for t in near for p in t if c - 0.5 < p[k] < c + 0.5} for k, c in ((0, cx), (1, cz)))
+        xs, zs = sorted(xs), sorted(zs)
+        for z0, z1 in zip(zs, zs[1:]):
+            run = None
+            for x0, x1 in list(zip(xs, xs[1:])) + [(None, None)]:
+                bare = x0 is not None and x1 - x0 > 0.01 and z1 - z0 > 0.01 and not under((x0 + x1) / 2, (z0 + z1) / 2, near)
+                if bare:
+                    run = [run[0] if run else x0, x1]
+                elif run:
+                    out.append((run[0], run[1], z0, z1))
+                    run = None
+    return out
+
+
+def write_sea_apron(path, sea_path, sides, reach=SEA_REACH, fill=(), strips=()):
     """BUG-bb4a0f42: `<map>_seafar.glb`: the harbour's sea carried on past the edge of the donor's sheet (a rectangle, which ended in a straight edge with
     the sky beyond it), on the map's open `sides` ('up', 'down', 'left', 'right': FireRed's names, up = -z). One flat quad per open side, level with the
     sheet and in the sheet's own material (copied whole, as write_foam does), its picture running on at the sheet's own rate; the quads at the
     corners belong to both sides they touch. `fill` (BUG-2bb4ca64): cells (x, z) inside the sheet it has no triangle on (sea_holes), one quad a row of them. Returns the glb's manifest info, or None when there is no sheet or nothing to lay."""
     rect = sea_rectangle(sea_path)
-    if rect is None or not (sides or fill):
+    if rect is None or not (sides or fill or strips):
         return None
     x0, x1, z0, z1, y, name = rect
     j, b = glb_merge.read(sea_path)
@@ -2633,6 +2676,7 @@ def write_sea_apron(path, sea_path, sides, reach=SEA_REACH, fill=()):
         boxes.append((xa, x0, z0, z1))
     if east:
         boxes.append((x1, xb, z0, z1))
+    boxes += list(strips)
     rows = {}
     for cx, cz in sorted(fill):
         rows.setdefault(cz, []).append(cx)
