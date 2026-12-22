@@ -70,7 +70,8 @@ SEAS = {
 SKY_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
                 'secondary/berry_forest', 'secondary/viridian_forest')
 # SV-B: the islands' own outdoor tilesets, in the design's order (One to Three, Four and Five, Six and Seven).
-ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67')
+ISLAND_TILESETS = ('secondary/sevii_islands_123', 'secondary/sevii_islands_45', 'secondary/sevii_islands_67',
+                   'secondary/berry_forest', 'secondary/viridian_forest')       # the two forests last (the design's SV-C): Berry Forest, and Pattern Bush on the Viridian Forest tileset
 
 # include/constants/metatile_behaviors.h:72-78 (MB_CAVE_DOOR 72, MB_LADDER 73, the arrow warps 74-77, MB_FALL_WARP 78)
 MB_CAVE_DOOR, MB_LADDER, MB_FALL_WARP = 0x60, 0x61, 0x66
@@ -249,6 +250,15 @@ MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02
 CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
                   ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'))
 GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
+# card sevii-berry-pattern: the forest donor (area 'forest', Viridian Forest's model) wears grass06_com only on steep faces (0 flat, 226 steep on the 1.3.1 files);
+# the floor one walks on there is greenblend01_com (4934 flat). Its grass class takes the blend; every other class, and every other donor, the table above.
+CLASS_PICTURE_OVERRIDES = {'forest': {'grass': r'^greenblend\d+_com$'}}
+
+
+def class_patterns(area=None):
+    """CLASS_PICTURES for a donor of `area`: the islands' table, with the area's own pattern for a class it names (CLASS_PICTURE_OVERRIDES)."""
+    over = CLASS_PICTURE_OVERRIDES.get(area, {})
+    return tuple((cls, over.get(cls, pat)) for cls, pat in CLASS_PICTURES)
 # SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
@@ -283,6 +293,9 @@ YELLOW_GROUND = {
                                               857, 858, 895, 903, 911, 916, 922, 923)),
     'secondary/sevii_islands_45': frozenset((648, 775)),
     'secondary/sevii_islands_67': frozenset((736, 738, 775, 831, 839)),
+    # card sevii-berry-pattern: the forests' tilesets, worked out the same way (test_the_yellow_ground_table_is_firered_s_own_tiles holds them to the decomp)
+    'secondary/berry_forest': frozenset((652, 659, 661, 668, 671)),
+    'secondary/viridian_forest': frozenset((652, 659, 661, 668, 681)),
 }
 
 
@@ -359,7 +372,7 @@ def shown_picture_of(shown, names):
     return of
 
 
-def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
+def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES, donor_area=None):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
@@ -382,7 +395,7 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
     area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
-    for cls, pat in CLASS_PICTURES:
+    for cls, pat in class_patterns(donor_area):
         if cls not in wanted:
             continue
         got = [(a, p) for p, a in area.items() if re.match(pat, p)]
