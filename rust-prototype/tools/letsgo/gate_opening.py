@@ -25,14 +25,14 @@ def _normal_y(tri):
     return abs(ny) / length if length else 1.0
 
 
-def covered_cells(tris, tiles):
+def covered_cells(tris, tiles, keep=()):
     """stones-before-door (BUG-39d0632d): the blocked cells under a gate's own posts and walls: those whose middle lies within the placed gate's triangles (seen from
-    above). `tiles`: FireRed's rows of the map. The gate covers them: no filler, no stone and no made rock mass stands there."""
+    above). `tiles`: FireRed's rows of the map; `keep`: the cells FireRed stands a tree or a sign on, which keep their thing (R15). The gate covers them: no filler, no stone and no made rock mass stands there."""
     xs = [v[0] for t in tris for v in t]
     zs = [v[2] for t in tris for v in t]
     if not xs:
         return set()
-    return {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'X' and min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)}
+    return {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'X' and min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)} - set(keep)
 
 
 def cover_gate_cells(heights, cells):
@@ -83,7 +83,8 @@ def opening_of(tris, at, opening):
     back = min(along) if sign > 0 else max(along)
     front = (at[0] if axis == 0 else at[1]) + 0.5 * sign
     inner = back + BACK_KEPT * sign      # (the back is the low end for a door facing +, the high end for one facing -)
-    return dict(lat=lat, depth=(min(inner, front), max(inner, front)), axis=axis, front=front, sign=sign)
+    foot = (min(v[lat_i] for t in tris for v in t), max(v[lat_i] for t in tris for v in t))      # the whole gate, post to post outside
+    return dict(lat=lat, depth=(min(inner, front), max(inner, front)), axis=axis, front=front, sign=sign, foot=foot)
 
 
 def inside(op, x, z):
@@ -123,13 +124,15 @@ def floorless(op, res, has_floor):
 
 def lay_floor(mark, grid, op, floor, res, has_floor):
     """The floorless samples of the opening (`floorless`) are given the door cell's ground: the grid there is `floor` and the sample joins `mark` (the
-    holes the game draws its own ground over; the model's ground is cut along the mark). Changes `mark` and `grid` in place; returns the set of samples."""
+    holes the game draws its own ground over; the model's ground is cut along the mark). Changes `mark` and `grid` in place; returns the set of samples.
+    The floor is laid out to the gate's outer faces (`foot`), not only between the posts: a hole beside them ended in a stair of quarter tiles
+    (ledge-stepped-edges); run on under the posts, its edge is hidden in the gate's own walls."""
     def floored(x, z):
         i, j = int(round((x + 0.5) * res - 0.5)), int(round((z + 0.5) * res - 0.5))
         y = grid[j][i] if 0 <= j < len(grid) and 0 <= i < len(grid[j]) else floor
         return has_floor(x, z) and not goes(op, floor, x, y, z)      # the hill this rule drops is no floor: its samples get the door cell's
 
-    laid = set(floorless(op, res, floored))
+    laid = set(floorless(dict(op, lat=op.get('foot', op['lat'])), res, floored))
     for i, j in laid:
         if 0 <= j < len(mark) and 0 <= i < len(mark[j]):
             mark[j][i] = True

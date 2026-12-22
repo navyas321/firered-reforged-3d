@@ -46,6 +46,7 @@ use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+mod material_moves;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
 mod evolution_screen;
@@ -1402,6 +1403,7 @@ fn main() {
         .add_systems(Startup, battle_director::setup)
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
+        .add_plugins(material_moves::MaterialMovesPlugin)
         .add_systems(Startup, letsgo_material::lowered_shader)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
@@ -2498,7 +2500,7 @@ fn advance(
         if recap_on {
             return false;
         }
-        started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
+        started = field_screen::tick_step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
     }, |s| seen.push(quest_observed(s)));
     {

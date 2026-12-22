@@ -1,0 +1,20 @@
+{
+ "id": "a-sign-under-a-roof-or-a-crown-still-stands",
+ "areas": [
+  "pewter",
+  "cerulean",
+  "vermilion",
+  "celadon",
+  "route7",
+  "route18",
+  "fuchsia",
+  "safari_zone_center",
+  "saffron",
+  "memorial_pillar",
+  "viridian",
+  "five_isle_meadow"
+ ],
+ "changes": "A sign was missing where a house or a tree reached over it",
+ "gains": "signs that stand where the original has them",
+ "at": "1.4.0"
+}
