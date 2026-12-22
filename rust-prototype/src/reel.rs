@@ -174,13 +174,12 @@ pub(super) const SHOTS: [Shot; 9] = [
         hold: 0,
         max_frames: 4000,
     },
-    // A second follower walk in another place: Cerulean's street, from the south road up to the row of the Pokemon Center and east along it.
+    // A second follower walk in another place: Cinnabar's street, east from (8,12) past the Center and the Mart (reports/reel-cut.md,
+    // place 6 and the follower clip; camera reel-cinnabar-8-12-walk). Cerulean's row 22 showed torn lawn in every frame.
     Shot {
         name: "cerulean-walk",
-        // 1.3.0: along row 22 only, from x 13 east to the wall at x 38 (the old way came up x 12 and looked north at the ledge bank (11,16),(12,16), which
-        // 1.3.0 still draws as a flat slab with no drop: fails-1221.md). Signs (20,25) and (27,21), house fronts, the Center's roof and door on the way.
-        start: ("cerulean", Cell(13, 22)),
-        waypoints: &[("cerulean", Cell(37, 22))],
+        start: ("cinnabar_island", Cell(8, 12)),
+        waypoints: &[("cinnabar_island", Cell(20, 12))],
         hour: 12.,
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
@@ -2574,6 +2573,7 @@ mod tests {
             ("pallet-pond-water", "route24", Some((0., 0.35))),
             ("closing-card", "cinnabar_island", None),
             ("cerulean-night", "cinnabar_island", None),
+            ("cerulean-walk", "cinnabar_island", None),
             ("sevii-dusk", "cape_brink", Some((west, 0.42))),
             ("route1-flame", "pallet", Some((west, 0.42))),
             ("route1-beam", "pallet", Some((west, 0.42))),
