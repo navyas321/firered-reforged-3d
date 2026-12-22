@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back, flat_caps  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -64,9 +64,7 @@ import over_neighbour
 import fence_apply
 import fence_glb
 import fence_run
-import building_backs
 import scene_ground  # noqa: E402
-import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
@@ -2969,42 +2967,6 @@ def turned_away(fm, entry, door):
     return harbour_entry(fm, entry) and side is not None and door.get('opening') != side
 
 
-def back_opening_door(cands, side):
-    """BUG-2071c0c1: the doorway frame (record, door) a back way in takes, of the candidates that have parts: the frame of the opening opposite
-    the side its arrow points to, else the frame of that side's own opening (a frame is the same from either side; the building sets its rear
-    face on the wall's). None when the kit has no frame opening that way (Route 10's back opening: the kit has no sideways frame)."""
-    opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[side]
-    return next(((r_, d_) for r_, d_ in cands if d_['opening'] == opp), None) or next(((r_, d_) for r_, d_ in cands if d_['opening'] == side), None)
-
-
-_OPENING_VECTOR = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}      # tile (x, z): down is south (+z)
-
-
-def quarter_turns(have, want):
-    """The quarter turns about the vertical (scene_ground.turn_glb: one takes south to east) that carry an opening that faces `have` to face `want`."""
-    for k in range(4):
-        x, z = _OPENING_VECTOR[have]
-        for _ in range(k):
-            x, z = z, -x
-        if (x, z) == _OPENING_VECTOR[want]:
-            return k
-    raise ValueError((have, want))
-
-
-def back_opening_frame(cands, side):
-    """The doorway frame (record, door, quarter turns) a back way in takes: back_opening_door's frame as it stands (no turn), else, when the kit has no frame
-    opening that way (Route 10's back opening: a wall that faces east or west), the first frame of the kit turned by quarter turns to face the wall:
-    the opening opposite the arrow's side. A frame is the building's own piece: it turns about the vertical with its faces. None with no frame at all."""
-    got = back_opening_door(cands, side)
-    if got is not None:
-        return got[0], got[1], 0
-    if not cands:
-        return None
-    opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[side]
-    r_, d_ = cands[0]
-    return r_, d_, quarter_turns(d_['opening'], opp)
-
-
 def back_opening(fm, e):
     """BUG-2071c0c1 (the owner: Cerulean's burgled house has no hole in its back wall): the opening of an entry that SF-4c leaves to the building
     of another door (`door_host`: no building is placed for it). FireRed's back ways in are ARROW warps: the player walks onto the cell and the
@@ -3032,7 +2994,7 @@ WAIT = 'wait'      # door_host: the host is an entry whose building is not place
 # centre's way out, a row of houses).
 
 
-def door_host(fm, e, own, entries, own_tiles, drawn, placed=None, final=False):
+def door_host(fm, e, own, entries, own_tiles, drawn, placed=None):
     """SF-4c: the entry whose building draws entry `e`, another door of the same FireRed building (`one_building`), as (host entry, model
     name, door node); None when `e` gets a building of its own. `own`: e's own (model record, door), or None; `own_tiles`: {tile: (model
     record, door)} of the entries with a door of their own; `drawn`: (entry, model name, door node, a stand-in, its footprint) of every
@@ -3043,26 +3005,15 @@ def door_host(fm, e, own, entries, own_tiles, drawn, placed=None, final=False):
       stay, one FireRed building drawn as two of them (Route 16's gate, upper and lower). pokefirered data/maps/Route23/map.json:150-163:
       the gate at the foot of Route 23 is (8, 153), a south arrow warp, and (9, 154), a blocked cell, both into ROUTE22_NORTH_ENTRANCE: the
       second had a gate of its own beside the first's stand-in, or its own gate at its best pinned fit over (9, 153), the way out.
-    SF-4f: a door one can go in by (`usable_door`) is drawn by a host only when the host's building stands at it (`reaches`): Let's Go's
-    lower gate of Route 16 stops three cells short of FireRed's east door (27, 13). When the host with a door of its own is not placed
-    yet, WAIT (the caller comes back to `e` after every other entry); `final`: no more waiting, such a host is no host."""
-    need = usable_door(fm, e)
-    covers = {tuple(h['at']): cov for h, _, _, _, cov in drawn}
-    def at_door(h):
-        return not need or (tuple(h['at']) in covers and reaches(fm, e, covers[tuple(h['at'])]))
+    A host that stops short of the door draws it all the same: the block step fits the host's building to FireRed's block and opens it (block_fit.py, D-1366)."""
     if own is None:
         for h in entries:
             if h is not e and tuple(h['at']) in own_tiles and one_building(fm, h, e):
-                if not need:
-                    return (h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node'])
-                if tuple(h['at']) not in covers and not final:
-                    return WAIT
-                if at_door(h):
-                    return next((h, m, n) for h_, m, n, _, _ in drawn if h_ is h)
-        return next(((h, m, n) for h, m, n, _, _ in drawn if one_building(fm, h, e) and at_door(h)), None)
+                return (h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node'])
+        return next(((h, m, n) for h, m, n, _, _ in drawn if one_building(fm, h, e)), None)
     if placed is None or (placed['rec'] is own[0] and placed['door'] is own[1] and not placed['cells']):
         return None
-    return next(((h, m, n) for h, m, n, standin, _ in drawn if standin and one_building(fm, h, e) and at_door(h)), None)
+    return next(((h, m, n) for h, m, n, standin, _ in drawn if standin and one_building(fm, h, e)), None)
 
 
 def landmark(entry):
@@ -3249,15 +3200,14 @@ def doorless_copy(models, src_door, entry, fm, ground):
     return None
 
 
-def row_house_copy(entry, entries, own_doors):
-    """A house entry that no door and no building of its map pairs with (Saffron's Copycat house, (22, 14): Let's Go's town has no door within eight cells of it) takes a
-    copy of the map's own row house: the (model record, door) of the nearest house entry whose building was made from a row of houses, else None."""
-    if entry['kind'] not in ('house', 'hut'):
+def block_mate(fm, entry, entries, own_doors, ours):
+    """A house entry no door of the map pairs with, on the block of one that a door does (Saffron's rows): that one's building, else None. It places no building of
+    its own: the block step fits the block's house over it and opens it."""
+    at = tuple(entry['at'])
+    if entry['kind'] not in ('house', 'hut') or entry.get('arrow') or at in own_doors:
         return None
-    x, z = entry['at']
-    near = sorted((abs(a[0] - x) + abs(a[1] - z), a) for a in (tuple(o['at']) for o in entries if o['kind'] in ('house', 'hut'))
-                  if a != (x, z) and a in own_doors and own_doors[a][1]['node'].startswith(world_fit.MADE_FRONT + 'row:'))
-    return own_doors[near[0][1]] if near else None
+    block = block_fit.building_block(fm, entry, entries, ours)
+    return next((o for o in entries if o is not entry and tuple(o['at']) in own_doors and {tuple(c) for c in o['cells']} & block), None)
 
 
 def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
@@ -3393,6 +3343,61 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
 
 
 _SLIDE_MEMO = dict(fm=None, ground=None, memo={})      # place_building's body-box measure, once per placement in a map
+
+
+_BLOCK_TILES = {}
+
+
+def _block_tiles(maps):
+    """block_fit.building_metatiles, read once for the maps of a run."""
+    key = id(maps)
+    if key not in _BLOCK_TILES:
+        _BLOCK_TILES[key] = block_fit.building_metatiles(maps)
+    return _BLOCK_TILES[key]
+
+
+def fitted_panels(jobs, leaves, floor):
+    """The door panel jobs after the block step (rule d): a fitted building's own doorway keeps its leaf, set at the entry's face; an entry on it with none takes
+    the town's house door there. `leaves`: {entry at: (the fit's stretch, the face, (pl, rec, door) of the building, the entry)}."""
+    out = [j for j in jobs if tuple(j[2]['at']) not in leaves]
+    own = {tuple(j[2]['at']): j for j in jobs if tuple(j[2]['at']) in leaves}
+    for at, (stretch_, face, (pl, rec, _), entry) in leaves.items():
+        j = own.get(at)
+        if j is not None and not j[3]['node'].startswith(world_fit.MADE_FRONT):
+            out.append((block_fit.leaf_place(j[0], j[3], stretch_, face), *j[1:]))
+        else:
+            moved, door = block_fit.town_leaf(pl, face, floor(*face))
+            out.append((moved, rec, entry, door))
+    return out
+
+
+def block_houses(entries, glb_of, pl_of, covers, parts_of, turned=lambda e, door: False):
+    """The placed buildings as block_fit takes them: one a file, with every entry it stands for (its own, and those drawn by it: the cell stands under its
+    cover) and the model's own doorways as they are placed. A cave's mouth is no building of a block."""
+    houses, by_at = {}, {}
+    for e in entries:
+        at = tuple(e['at'])
+        if e['kind'] == 'cave' or at not in glb_of:
+            continue
+        pl, rec, d = pl_of[at]
+        kx, kz = pl.get('axis') or (1.0, 1.0)
+        k = pl['scale']
+        # a doorway of its own: the one it was placed by, when that is drawn and faces the way in (not a blank front, not a donor's door left out)
+        drawn = not d.get('node', '').startswith(world_fit.MADE_FRONT) and {tuple(k_) for k_ in d.get('parts') or ()} <= set(pl['keep']) and not turned(e, d)
+        doors = ([tuple(pl['dst'])] if drawn else []) + [(pl['dst'][0] + (p['centre'][0] - pl['src'][0]) * k * kx, pl['dst'][1] + (p['centre'][1] - pl['src'][1]) * k * kz)
+                                      for p in parts_of(rec, d) if p['kind'] == 'door' and p['key'] in pl['keep'] and not turned(e, d)]
+        by_at[at] = houses[glb_of[at]] = dict(path=glb_of[at], entries=[e], doors=doors)
+    for e in entries:
+        at = tuple(e['at'])
+        if e['kind'] == 'cave' or at in glb_of:
+            continue
+        # its own cells, and for an arrow warp the cells the arrow points into (SF-4f: the walked cell stands before the building)
+        sx, sz = e.get('step') or (0, 0)
+        face_cells = [(c[0] + k * sx, c[1] + k * sz) for c in e['cells'] for k in (0, 1)]
+        host = next((h for a, h in by_at.items() if any(c in covers.get(a, ()) for c in face_cells)), None)
+        if host is not None:
+            host['entries'].append(e)
+    return list(houses.values())
 
 
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
@@ -3907,12 +3912,12 @@ def door_stays(pl, d, e, slide):
     return abs(pl['dst'][axis] + slide[axis] + (d['centre'][axis] - pl['src'][axis]) * pl['scale'] - e['at'][axis]) <= DOOR_OFF + 1e-9
 
 
-def over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log):
+def over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log):
     """Rule B of OVER-WALKED-CELLS-1221 (area_rules.building_over_walked), on a placed building before it is made: its kept parts as they stand (the placement's own
     transform) that stand over a cell FireRed walks (the census's measure, on the final ground; a door's cells, its entry's and the cells cut by pieces are free). A
     porch or steps beyond the door's wall that stand over such a cell go, with the rest of their material; else the whole building slides into its block along
     the door's axis (up to half a cell), then across it (a quarter); the door goes with it. Never cut or hidden: a building that is still over cells is
-    left and one REPORT line names them. A joined pair (`jp`) is not slid (its seam is set by the join's plane). Returns the placement."""
+    left and one REPORT line names them.  Returns the placement."""
     if d['opening'] not in OUTWARD:
         return pl
     orig = {p['key']: p for p in building_parts(models, rec, d) if p['key'] in pl['keep']}
@@ -3929,7 +3934,7 @@ def over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log):
     if res['off']:
         pl = dict(pl, keep=set(pl['keep']) - res['off'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): {len(res["off"])} porch or step part(s) of {rec["name"]} {d["node"]} over cells FireRed walks are not drawn (OVER-WALKED rule B)')
-    if res['slide'] is not None and jp is None:
+    if res['slide'] is not None:
         pl = dict(pl, dst=(pl['dst'][0] + res['slide'][0], pl['dst'][1] + res['slide'][1]))
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): {rec["name"]} {d["node"]} slid ({res["slide"][0]:+.2f}, {res["slide"][1]:+.2f}) into its block, its door with it (OVER-WALKED rule B)')
     elif res['slide'] is not None or res['left']:
@@ -4391,9 +4396,9 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         for _, d, groot, dy, fit, cells in items:
             made = None
             if d['node'].startswith(world_fit.MADE_FRONT):      # the building has no doorway of its own: no frame a panel could hang in
-                # BUG-437c91de: a house of a row of houses is a wall of windows with no way in to be seen (Saffron): it takes the town's own house
-                # door, on the front of its wall. Any other building's front stays as the model has it.
-                if d['node'].startswith(world_fit.MADE_FRONT + 'row:') and d['opening'] == 'down' and d.get('foot') is not None:
+                # BUG-437c91de: a way in the block step opened on a building with no doorway there takes the town's own house door, on the front of its
+                # wall (rule d). Any other building's front stays as the model has it.
+                if d.get('leaf') and d['opening'] == 'down':
                     house = rec['name'].split('_')[0] + '_door01'
                     made = next((k for k, i in enumerate(insts) if i['model'] == house), None)
                 if made is None:
@@ -4471,23 +4476,6 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     rep['doors'].sort(key=lambda r: r['cells'])
     return dict(path='letsgo/%s' % os.path.basename(path), source="placement.gfpak door instances on the buildings' doorways (find-building-doors-black-holes)",
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest(), doors=True), rep
-
-
-def mirrored_parts(parts, pl, axis, plane):
-    """The parts of a placed building as they stand when the placement is mirrored in the plane `axis` (0 = x, 2 = z) = `plane` (the half of a one-door mirror
-    join): the vertices are reflected in the model's own units so that the placement's transform (dst + k * (v - src), per axis) lands on the reflected world
-    point. The winding turns (vertex 1 and 2 swap)."""
-    i = axis // 2      # 0 = x, 1 = z: the index in the (x, z) pairs; the vertex's own index is `axis`
-    k = pl['scale'] * (pl.get('axis') or (1.0, 1.0))[i]
-    off = 2 * pl['src'][i] + (2 * plane - 2 * pl['dst'][i]) / k
-    out = []
-    for p in parts:
-        tris = []
-        for n, tri in p['tris']:
-            m = [tuple(off - c if j == axis else c for j, c in enumerate(v)) for v in tri]
-            tris.append((n, (m[0], m[2], m[1])))
-        out.append(dict(p, tris=tris))
-    return out
 
 
 def shared_panel_job(meet_jobs, own, keep, mid, entry):
@@ -5114,12 +5102,10 @@ def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
     own_grounds = []    # (a building's own cells, its floor): a pit left there is laid with the game's ground (area_rules.lay_own_ground)
     aprons = set()      # the cells a building's floor was set on: finish_walk holds them
     r2_met = set()      # BUG-10a0a278: the blocked cells whose ground R2 set down; its quads lay them as the walkable ones (harbour_rules.plan_walk)
-    for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in jobs]:
+    for pl, rec_m, e_m, d_m in jobs:
         if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
             continue
         parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
-        if mir_m[0]:
-            parts_m = mirrored_parts(parts_m, pl, *mir_m[0])
         if not parts_m:
             continue
         kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
@@ -5362,7 +5348,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         now = time.time()
         bt_marks.append((name, now - bt_last[0]))
         bt_last[0] = now
-    bt_entries, bt_joins = [], [0.0, 0]
+    bt_entries = []
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
@@ -5423,7 +5409,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     glb_of = {}      # BUG-2071c0c1: {an entry's tile: the glb of the building placed for it}
     pl_of = {}      # BUILDING-BACKS-1221: {an entry's tile: (its placement as converted, model record, door)}: a back is made from the host's own parts
-    mirror_jobs = []      # (the same for the half of a one-door mirror join drawn mirrored: (pl, rec, e, d, (axis, plane)); it has no door panel of its own)
     cut_jobs = []      # D-1152: [(its entries_out record, the glb, the cells to cut over)]: a building cut by pieces, once the ground has met it
     footprints = dict(buildings=[], clusters=[], hidden=[])
     standin_tiles = []
@@ -5435,19 +5420,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         return area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
                                       md['rec']['placed'] if tuple(md['root']) == tuple(md['rec']['root']) else None,
                                       tree_of=lambda m_, mesh, mi, n=md['row']['model']: gf2glb.tree_ids(m_, mesh, f'{n} mesh {mi}'))
-    # An entry no door of the model pairs with, with a house of a long decor row over its cell, is the ROW's house (Saffron's (27, 21) wore the generic
-    # stand-in where the row has a house of its own, 1.3.1 tour): no stand-in is drawn for it and decor_houses keeps the house over it.
-    row_claimed = set()
-    if mid in area_rules.DECOR_SLIDE_MAPS and area_rules.decor_on(False):
-        for md in md_list:
-            if md['cave']:
-                continue
-            md['aparts'] = model_aparts(md)
-            keys_ = set().union(*[set(d_.get('parts', [])) for d_ in md['rec']['doors']]) if md['rec'].get('doors') else set()
-            row_claimed |= area_rules.row_claims(md['aparts'], md['gone'], [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in keys_],
-                                                 {tuple(e_['at']) for e_ in all_entries if tuple(e_['at']) not in own_tiles})
-        for c_ in sorted(row_claimed):
-            log(f'{mid}: entry {list(c_)}: no door of the model is paired with it and a house of the decor row stands over it: the row\'s house is its building, no stand-in (1.3.2)')
     drawn = []      # SF-4c: (entry, model name, door node, a stand-in, its footprint) of every entry a building was placed for, in order
     occupied = set()      # SF-4e: the cells the buildings placed so far stand on (area_rules.covered_cells, tall): no stand-in over them
     covers = {}      # SF-4f: each placed building's footprint, by its entry's tile
@@ -5482,9 +5454,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     placed_b.append((pl_b['rec'], set(pl_b['keep']), tuple(e_b['at'])))
         return base_of[tuple(e['at'])]
 
-    join_plans = {}      # BUG-70e70b97: {entry tile: its half of a mirror join (gate_join)}
-    join_tried = set()
-
     def convert_pl(pl, rec, dst):
         """The glb of a placement (the building at its fit, lifted and pinned), written to `dst`."""
         sk = SCALE * pl['scale']
@@ -5496,175 +5465,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         return scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
 
-    def mirror_fit(pa, e2, sealed, opening, opening2, axis, plane, keep2, e):
-        """G3 for ONE door used from both ends: the copy at `e` fits clean (place_building), and its mirror image over the plane covers no cell one walks on on
-        the side `e2` keeps (the cells of the entries and the sealed row are free). The floor follows the ground between the two door faces."""
-        if pa is None or pa['cells'] or pa.get('cut'):
-            return None
-        parts = [p_ for p_ in building_parts(models, pa['rec'], pa['door']) if p_['key'] in pa['keep']]
-        kx_, kz_ = pa.get('axis') or (1.0, 1.0)
-        cover = area_rules.covered_cells(parts, pa['src'], pa['dst'], pa['scale'], ground_final, kx=kx_, kz=kz_, tall=True, fm=fm)
-        free = {tuple(c_) for c_ in e2['cells']} | {tuple(c_) for c_ in sealed}
-        for c_ in cover:
-            m_ = gate_join.mirror_cell(c_, axis, plane)
-            if m_ not in free and gate_join.cell_kept(m_, axis, plane, keep2) and 0 <= m_[0] < w and 0 <= m_[1] < h and area_rules.walkable(fm, m_[0], m_[1]):
-                return None
-        fa, fb = world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2)
-        run = fb[axis // 2] - fa[axis // 2]
-        if run == 0:
-            return None
-        slope = (ground_final(*fb) - ground_final(*fa)) / run
-        if abs(slope) > gate_join.MAX_SLOPE:
-            return None
-        return dict(mid=pa['dy'] + slope * (plane - fa[axis // 2]), slope=slope)
-
-    def make_join(e, own, e2, own2):
-        """G1-G6 of the mirror join for the two entries `e`, `e2` (own doors `own`, `own2`): [the plan of e, the plan of e2] or None (today's outcome stays)."""
-        import tempfile
-        quiet = lambda *a_, **k_: None
-        opening = own[1]['opening']
-        axis = gate_join.AXIS[opening]
-        mirror = own2[1] is own[1]      # ONE door of its own for both entries (Route 16's lower gate): drawn from `e`, and again mirrored for `e2`
-        opening2 = gate_join.OPPOSITE[opening] if mirror else own2[1]['opening']
-        plane, keeps = gate_join.plane_of(world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2), axis)
-        where = f'{mid}: entries {e["at"]} and {e2["at"]} (one building, doors {own[1]["node"]} and {own2[1]["node"]})'
-        cands = candidates(models, md_list, e, own, fm, owned_doors)
-        single = place_building(models, cands, e, fm, ground_final, quiet, pinned=north, taken=occupied) if cands else None
-        if single is not None and single['rec'] is own[0] and single['door'] is own[1]:
-            fit_parts = [p_ for p_ in building_parts(models, own[0], own[1]) if p_['key'] in single['keep']]
-            kx_, kz_ = single.get('axis') or (1.0, 1.0)
-            cover_s = set(area_rules.covered_cells(fit_parts, single['src'], single['dst'], single['scale'], ground_final, kx=kx_, kz=kz_, tall=True, fm=fm))
-            if reaches(fm, e2, cover_s):
-                return None      # G1: one copy stands at both doors: no join
-        sealed = gate_join.sealed_cells(fm, e['cells'], e2['cells'])      # G2
-        options = [(k_, (1.0, 1.0)) for k_ in area_rules.BUILDING_SCALES]
-        if north:
-            options += [(k_, ax_) for k_ in area_rules.BUILDING_SCALES for ax_ in area_rules.pinned_axes()]
-        both, tried = None, 0
-        for opt in options:      # G3: the largest scale (and axes) at which BOTH copies fit clean, forced equal, in place_building's own order
-            pls = []
-            for e_x, own_x in (((e, own),) if mirror else ((e, own), (e2, own2))):
-                e_f = dict(e_x, cells=list(e_x['cells']) + sealed)
-                c_x = candidates(models, md_list, e_f, own_x, fm, owned_doors)
-                pl_x = place_building(models, c_x, e_f, fm, ground_final, quiet, pinned=north, taken=occupied, force=opt) if c_x else None
-                pls.append(pl_x if pl_x is not None and pl_x['rec'] is own_x[0] and pl_x['door'] is own_x[1] else None)
-            tried += 1
-            if mirror:
-                fit = mirror_fit(pls[0], e2, sealed, opening, opening2, axis, plane, keeps[1], e)
-                pls = [pls[0], pls[0]] if fit is not None else pls
-            else:
-                fit = gate_join.common_fit(pls[0], pls[1], world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2), axis)
-            if fit is not None:
-                both = pls
-                break
-        if both is None:
-            log(f'{where}: the mirror join has no common fit (none of {tried} scales and axes fits both copies clean, with a floor no steeper than {gate_join.MAX_SLOPE} per tile): as before')
-            return None
-        tmp = tempfile.mkdtemp()
-        paths = []
-        for i_, (pl_x, own_x) in enumerate(zip(both, (own, own2))):
-            paths.append(os.path.join(tmp, f'half{i_}.glb'))
-            convert_pl(dict(pl_x, dy=fit['mid']), own_x[0], paths[-1])
-        if mirror:
-            scene_ground.mirror_glb(paths[1], axis, plane)
-        tris = [scene_ground.world_tris(p_) for p_ in paths]
-        share = scene_ground.mirror_match(tris[0], tris[1], axis, plane)      # G6 (a)
-        if keeps[0] == 'low':
-            reach = [max(v[axis] for t in tris[0] for v in t) > plane, min(v[axis] for t in tris[1] for v in t) < plane]
-        else:
-            reach = [min(v[axis] for t in tris[0] for v in t) < plane, max(v[axis] for t in tris[1] for v in t) > plane]
-        if share >= gate_join.MIRROR_SHARE and not all(reach):
-            # BUG-70e70b97 (Route 16's lower gate, whose model is shorter between its doors than FireRed's gate): each half is stretched along the door
-            # axis, about its own door, by what it needs to reach the plane (never over D-595's 15%), then proved again like any other join
-            faces_ = [world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2)]
-            ends_ = [(max if keeps[i_] == 'low' else min)(v[axis] for t in tris[i_] for v in t) for i_ in (0, 1)]
-            s_ = [gate_join.stretch_needed(faces_[i_][axis // 2], ends_[i_], plane, keeps[i_]) for i_ in (0, 1)]
-            if None not in s_:
-                s_ = max(s_)
-                stretched = []
-                for i_, pl_x in enumerate(both):
-                    ax_ = list(pl_x.get('axis') or (1.0, 1.0))
-                    ax_[axis // 2] *= s_
-                    stretched.append(dict(pl_x, axis=tuple(ax_)))
-                paths = []
-                for i_, (pl_x, own_x) in enumerate(zip(stretched, (own, own2))):
-                    paths.append(os.path.join(tmp, f'stretched{i_}.glb'))
-                    convert_pl(dict(pl_x, dy=fit['mid']), own_x[0], paths[-1])
-                if mirror:
-                    scene_ground.mirror_glb(paths[1], axis, plane)
-                tris = [scene_ground.world_tris(p_) for p_ in paths]
-                share = scene_ground.mirror_match(tris[0], tris[1], axis, plane)
-                if keeps[0] == 'low':
-                    reach = [max(v[axis] for t in tris[0] for v in t) > plane, min(v[axis] for t in tris[1] for v in t) < plane]
-                else:
-                    reach = [min(v[axis] for t in tris[0] for v in t) < plane, max(v[axis] for t in tris[1] for v in t) > plane]
-                if share >= gate_join.MIRROR_SHARE and all(reach):
-                    both = stretched
-                    log(f'{where}: each half stops short of the plane {plane}: stretched {s_:.3f} along {"xz"[axis // 2]} about its door (D-595: at most {gate_join.STRETCH_MAX}) (BUG-70e70b97)')
-        if share < gate_join.MIRROR_SHARE or not all(reach):
-            log(f'{where}: the mirror join is refused: the model is not symmetric about its middle ({share:.3f} of its cells mirror, '
-                f'need {gate_join.MIRROR_SHARE}) or a half stops short of the plane {plane} {reach}: as before')
-            return None
-        for p_, keep_ in zip(paths, keeps):      # the floor follows the ground between the doors, then G4
-            scene_ground.shear_y(p_, axis, plane, fit['slope'])
-            scene_ground.clip_at_plane(p_, axis, plane, keep_)
-        edges = [scene_ground.open_edges_on_plane(scene_ground.world_tris(p_), axis, plane) for p_ in paths]
-        ok, n = scene_ground.seam_matches(edges[0], edges[1], gate_join.SEAM_TOL)      # G6 (b)
-        if n == 0 or ok < n:
-            log(f'{where}: the mirror join is refused: the seam does not close ({ok} of {n} ends meet): as before')
-            return None
-        log(f'{where}: MIRROR JOIN (BUG-70e70b97): the building drawn from each door at scale {both[0]["scale"]} axes {both[0].get("axis")}, '
-            f'clipped at {"xz"[axis // 2]} = {plane}, floor slope {fit["slope"]:.3f} per tile; mirror {share:.3f}, seam {ok} of {n}' + (f'; sealed cells free {sealed}' if sealed else '')
-            + (f'; the scale is under {gate_join.PORCH_SCALE}: the seam runs through the porch zone, the still decides' if both[0]['scale'] < gate_join.PORCH_SCALE else ''))
-        return [dict(pl=pl_x, mid=fit['mid'], slope=fit['slope'], axis=axis, plane=plane, keep=keep_, seam=(ok, n), mirror=mirror and i_ == 1)
-                for i_, (pl_x, keep_) in enumerate(zip(both, keeps))]
-
-    _make_join = make_join
-
-    def make_join(*args):      # the same join, timed (bt_joins)
-        began = time.time()
-        try:
-            return _make_join(*args)
-        finally:
-            bt_joins[0] += time.time() - began
-            bt_joins[1] += 1
-
-    def join_plan(e):
-        t = tuple(e['at'])
-        if t in join_plans:
-            return join_plans[t]
-        if t in join_tried or t not in own_tiles or not md_list:
-            return None
-        own = own_tiles[t]
-        for e2 in all_entries:
-            t2 = tuple(e2['at'])
-            if t2 == t or t2 in join_tried or t2 not in own_tiles:
-                continue
-            o2 = own_tiles[t2]
-            ext = (lambda o: gate_join.extent(building_parts(models, o[0], o[1]))) if o2[0] is not own[0] else (lambda o: None)
-            if not gate_join.gate_pair(e, e2) or not gate_join.twin_doors(own, o2, ext(own), ext(o2), one_door_both_ends=True):
-                continue
-            if not (one_building(fm, e, e2) and usable_door(fm, e) and usable_door(fm, e2)):
-                continue
-            a_, b_, oa_, ob_, ta_, tb_ = e, e2, own, o2, t, t2
-            if o2[1] is own[1]:
-                # ONE door for both entries (Route 16's lower gate): the building is drawn from the entry whose door faces away from the other
-                # (the building stands behind its door), and mirrored for the other
-                ox_, oz_ = OUTWARD[own[1]['opening']]
-                if (t2[0] - t[0]) * ox_ + (t2[1] - t[1]) * oz_ > 0:
-                    a_, b_, oa_, ob_, ta_, tb_ = e2, e, o2, own, t2, t
-            join_tried.update((t, t2))
-            try:
-                built = make_join(a_, oa_, b_, ob_)
-            except Exception as err:      # a join that cannot be made leaves today's outcome (never a lost import)
-                log(f'{mid}: entries {e["at"]} and {e2["at"]}: the mirror join failed ({type(err).__name__}: {err}): as before')
-                built = None
-            if built:
-                join_plans[ta_], join_plans[tb_] = built
-            return join_plans.get(t)
-        join_tried.add(t)
-        return None
-
     def second_copy_at(e, own):
         if not md_list or not (e.get('doorless') or usable_door(fm, e)):
             return None
@@ -5672,55 +5472,33 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
 
     @step_clock.tally('place entry')
     def place_entry(e, final=False):
-        if tuple(e['at']) in row_claimed:
-            return None      # the row's own house is drawn here (row_claimed, above): no stand-in, nothing listed as left without a building
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
-        jp = join_plan(e) if own is not None else None      # BUG-70e70b97: this entry is half of a mirror join
-        host = door_host(fm, e, own, all_entries, own_tiles, drawn, final=final) if own is None and not e.get('doorless') else None
-        if host == WAIT:
-            return WAIT
+        host = door_host(fm, e, own, all_entries, own_tiles, drawn) if own is None and not e.get('doorless') else None
         if host is not None:
             drawn_by(e, host)
             return None
-        if own is None and usable_door(fm, e):
-            short = next((h for h, _, _, _, _ in drawn if one_building(fm, h, e)), None)
-            if short is not None:
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): the building of entry {short["at"]}, a door of its building, stops short of it: '
-                    f'a stand-in that stands at it, else as on next/0.17.0 (SF-4f)')
         # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
-        # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
-        # one, with its own door slab beside the first's) stands over it. SF-4f: when that building stands at the door; one that stops
-        # short of a door one can go in by (Route 16's gates, three cells and one cell short of their east doors) leaves the door a
-        # stand-in that stands at it, else the game's own pieces (BL-3283), and never a second copy.
+        # entry whose own door is on a building already placed uses that building's door, and no second copy stands over it. One that stops short of
+        # the door is fitted to FireRed's block and opened there by the block step (D-1366).
         mine_door, bound, second = own, False, None
-        if own is not None and jp is None:
+        if own is not None:
             theirs = building_of(models, *own)
             at_p = next((tile_p for rec_p, keep_p, tile_p in placed_buildings if rec_p is own[0] and theirs & keep_p), None)
             if at_p is None and door_key(*own) in joined_doors and not final:
                 return WAIT      # (D-1125: its building is joined to the building of another entry, not placed yet: after every other entry)
             if at_p is not None:
-                if not usable_door(fm, e) or reaches(fm, e, covers[at_p]):
-                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
-                    shared_panel_jobs.append(shared_panel_job(meet_jobs, own, theirs, mid, e))
-                    report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
-                                                    shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
-                    return None
-                second = second_copy_at(e, own)
-                if second is None:
-                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
-                        f'a stand-in that stands at it, else as on next/0.17.0 (SF-4f)')
-                    mine_door = None
-                else:
-                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
-                        f'a second copy of its own building stands at this door (GATE-SLIDE-1221)')
-        row_copy = None      # a house no building of the map belongs to: a second copy of the map's nearest own row house, before any other place's stand-in
-        src = row_house_copy(e, all_entries, own_tiles) if own is None and jp is None and md_list and usable_door(fm, e) else None
-        if e.get('doorless') and md_list:
-            src = doorless_houses.source(e, all_entries, own_tiles, row_house_copy)
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
+                shared_panel_jobs.append(shared_panel_job(meet_jobs, own, theirs, mid, e))
+                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
+                                                shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
+                return None
+        if own is None and md_list and not fm.get('indoor') and not e.get('doorless') and block_mate(fm, e, all_entries, own_tiles, _block_tiles(maps)):
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): a way into its block: the block step opens it on the house there')
+            return None
+        row_copy = None      # a doorless house: a copy of the town's nearest house
+        src = doorless_houses.source(e, all_entries, own_tiles) if e.get('doorless') and md_list else None
         if src is not None:
             second = row_copy = second_copy_at(e, src)
-            if second is not None:
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building of the map stands at it: a copy of its own row house {src[1]["node"]} stands at this door (1.3.3)')
         if e.get('doorless') and second is None and src is not None:
             second = row_copy = doorless_copy(models, src, e, fm, ground_final)
             if second is not None:
@@ -5729,7 +5507,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid}: doorless house at {e["doorless"]}: no house of the town fits its cells: its cells are left to the ground')
             return None
         cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
-        pl = dict(jp['pl']) if jp else (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
+        pl = (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
         if pl is None and mine_door is not None:
             # SF-4c: nothing fits for a door of its own: drawn by a stand-in already drawn for another door of its building (Route 23's
             # (9, 154): its own gate fits only with walls on (9, 153), the way out; the gate stand-in of (8, 153) draws it)
@@ -5778,7 +5556,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
             report['no_building'] = report.get('no_building', []) + [list(e['at'])]
             return None
-        host = door_host(fm, e, mine_door, all_entries, own_tiles, drawn, placed=pl) if mine_door is not None and not bound and jp is None else None
+        host = door_host(fm, e, mine_door, all_entries, own_tiles, drawn, placed=pl) if mine_door is not None and not bound else None
         if host is not None:
             drawn_by(e, host)
             return None
@@ -5792,20 +5570,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 pl = dict(pl, keep=set(pl['keep']) - left)
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): the stand-in {rec["name"]} {d["node"]} is drawn without its building\'s sign '
                     f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
-        pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
+        pl = over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
         sk = SCALE * k
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
-        if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
-            scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
-        if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
-            scene_ground.shear_y(dst, jp['axis'], jp['plane'], jp['slope'])
-            scene_ground.clip_at_plane(dst, jp['axis'], jp['plane'], jp['keep'])
+        info = convert_pl(pl, rec, dst)
+        if tower_back.seen_from_the_north(mid, maps, same_town.PIECE_OF):
+            tower_back.dress(dst, log, f'{mid}: {rec["name"]}')
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info,
                                 **({'mouth': True} if e['kind'] == 'cave' else {})))
         glb_of[tuple(e['at'])] = dst
-        pl_of[tuple(e['at'])] = (dict(pl, dy=jp['mid']) if jp else pl, rec, d)
+        pl_of[tuple(e['at'])] = (pl, rec, d)
         if pl.get('cut'):
             cut_jobs.append((entries_out[-1], dst, pl['cut'], e, rec['name']))
         moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
@@ -5817,31 +5592,24 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if b['door_off'] > DOOR_OFF:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
         face, front = world_fit.door_face(d), world_fit.entry_face(e, d['opening'])
-        if (pl['src'] != face or pl['dst'] != front) and not (jp and jp.get('mirror')):
+        if (pl['src'] != face or pl['dst'] != front):
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): R1 its door is set back {math.hypot(pl["src"][0] - face[0], pl["src"][1] - face[1]):.2f} in its walls, '
                 f'FireRed\'s alcove {math.hypot(pl["dst"][0] - front[0], pl["dst"][1] - front[1]):.0f} row(s): placed by the front of the walls')
         report['buildings'].append(b)
         fp_parts = [p for p in building_parts(models, rec, d) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
         fm_lift = None if pl.get('r15') else fm      # (covered_cells: the map for R-15a's lift; the bound's building keeps R-15's)
-        mir = (jp['axis'], jp['plane']) if jp and jp.get('mirror') else None
-        mir_cell = (lambda c: gate_join.mirror_cell(c, *mir)) if mir else (lambda c: tuple(c))
-        footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in map(mir_cell, area_rules.covered_cells(
-            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift)) if not jp or gate_join.cell_kept(c, jp['axis'], jp['plane'], jp['keep'])]))
-        cover = set(map(mir_cell, area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift)))
-        if jp:
-            cover = {c_ for c_ in cover if gate_join.cell_kept(c_, jp['axis'], jp['plane'], jp['keep'])}      # the half stands on its side of the plane only
+        footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift)]))
+        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift))
         covers[tuple(e['at'])] = cover
         occupied.update(cover)
         placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
-        if not jp and rec['name'] in {m2['row']['model'] for m2 in md_list}:
+        if rec['name'] in {m2['row']['model'] for m2 in md_list}:
             carriers_of.append(dict(model=rec['name'], entry=tuple(e['at']), boxes=[tuple(p_['bbox']) for p_ in fp_parts], cover=set(cover), src=tuple(pl['src']),
                                     dst=tuple(pl['dst']), k=k, axis=tuple(fp_axis), own=bool(mine)))
         drawn.append((e, rec['name'], d['node'], not mine, cover))
-        if mir:
-            mirror_jobs.append((pl, rec, e, d, mir))
-        else:
-            meet_jobs.append((pl, rec, e, d))
+        meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)
             standin_tiles.append((tuple(e['at']), e['kind']))
@@ -5857,57 +5625,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         bt_entries.append((time.time() - began, tuple(e['at']), final))
         return got
     deferred = [e for e in all_entries if timed_place(e) == WAIT]
-    for e in deferred:      # SF-4f: a door whose host was not placed when it came: after every other entry
+    for e in deferred:      # D-1125: a door whose building is joined to one not placed yet: after every other entry
         timed_place(e, final=True)
     def place_doorless(e):
         timed_place(e, final=True)
         return tuple(e['at']) in covers
     doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
-    # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
-    bt('place_entry for every entry')
-    placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
-    for b in report['buildings']:
-        if b.get('host') and tuple(b['host']) in placed_at:
-            b['model'], b['door'] = placed_at[tuple(b['host'])]['model'], placed_at[tuple(b['host'])]['door']
-    # R2 (receipts 12-06 #7): the ground meets each placed building, never covers it: set down to its floor under its foundation and on its door's
-    # apron (the entry's cells and the cell in front of them), nowhere else; the game draws the height map where it changed (`reshaped`).
-    # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
-    report['sunk_parts'] = []
-    reshaped, own_grounds, r2_met, aprons = set_ground_down(fm, mid, models, meet_jobs + mirror_jobs, grid, res, w, h, reshaped, log)
-    for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in meet_jobs + mirror_jobs]:
-        if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
-            continue
-        parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
-        if mir_m[0]:
-            parts_m = mirrored_parts(parts_m, pl, *mir_m[0])
-        kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
-        for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], lambda x, z: terrain.sample_lerp(res, grid, x, z), kx_m, kz_m):
-            report['sunk_parts'].append(dict(tile=list(e_m['at']), kind=e_m['kind'], model=rec_m['name'], node=node_m, depth=round(depth_m, 3)))
-    if report['sunk_parts']:
-        log(f'{mid}: R3 {len(report["sunk_parts"])} part(s) of a placed building below the ground: ' + ', '.join(f'{x["node"]} {x["depth"]}' for x in report['sunk_parts'][:6]))
-    # D-1152: a building cut by pieces over the cells it still covered at its best pinned fit (cut_cells_ok): what stands between a quarter tile and the
-    # clearance over them goes, the edges closed (the deck's cut), read against the ground as the buildings left it
-    if cut_jobs:
-        blocked_c = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
-        ground_c = lambda x, z: terrain.sample(res, grid, x, z)
-        for rec_c, dst_c, cells_c, e_c, name_c in cut_jobs:
-            gone_c, closed_c = scene_ground.cut_over_cells(dst_c, cells_c, blocked_c, ground_c, world_fit.HIGH, world_fit.CLEARANCE)
-            rec_c['sha256'] = hashlib.sha256(open(dst_c, 'rb').read()).hexdigest()
-            log(f'{mid}: entry {e_c["at"]} ({e_c["kind"]}): {name_c} CUT by pieces over {list(cells_c)}: {sum(gone_c.values())} piece(s) taken, '
-                f'{sum(closed_c.values())} edge(s) closed (D-1152)')
-            report.setdefault('cut_buildings', []).append(dict(tile=list(e_c['at']), model=name_c, cells=[list(c_) for c_ in cells_c],
-                                                              pieces=sum(gone_c.values()), closed=sum(closed_c.values())))
-    # BUG-2071c0c1 (the owner: Cerulean's burgled house shows an intact back wall where its back exit is): a back way in (an arrow warp) of a building
-    # that SF-4c leaves to another door's building, or that no stand-in fits, has no doorway of its own. It gets an opening flush on the host's wall
-    # at the cell the arrow points to: the wall cut over that cell, the kit's doorway frame (the door of a house model, as a stand-in uses), and a
-    # dark inside; no building behind it.
-    bt('meeting the ground (sunk parts, cuts)')
     def make_donor_of(e_o, o_):
         """BUILDING-BACKS-1221 B4: a way in with no building of its own on its map (the Safari Zone's way out) takes the building Let's Go draws at the OTHER outdoor way into
         the same room (Fuchsia's Safari building): whole, unscaled, its rear wall on the face, its middle on the middle of the arrows; the door and the sign left out. The donor's
         model and door are the pairing of that map's own fit (paired_doors: the world table, the plan and Let's Go's files alone, never another map's result or scenery.json, so a made file is
         the same on a first install and in any order the maps are made); a way in with no such building stays as today (D-1128).
-        Returns the glb of the donor's placement, or None."""
+        Returns (the glb, pl, rec, door) of the donor's placement, or None."""
         side_o = o_['side']
         for mid2, fm2 in maps.items():
             if mid2 == mid or fm2.get('indoor'):
@@ -5941,135 +5670,68 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 report['no_building'] = [t_ for t_ in report.get('no_building', []) if tuple(t_) != tuple(e_o['at'])]
                 report.setdefault('backs', []).append(dict(tile=list(e_o['at']), donor=list(e2['at']), donor_map=mid2, pieces=1, gap=None))
                 log(f'{mid}: entry {e_o["at"]}: a back from the building of {mid2} {list(e2["at"])} ({rec_d["name"]}), whole, its rear wall on the face (BUILDING-BACKS-1221 B4)')
-                return dst_d
-        log(f'{mid}: entry {e_o["at"]}: no donor building for the way in (the other outdoor way into room {e_o["map"]} has no model door paired with it): the kit door stays (BUILDING-BACKS-1221 B4)')
+                return dst_d, pl_d, rec_d, door_d
+        log(f'{mid}: entry {e_o["at"]}: no donor building for the way in (the other outdoor way into room {e_o["map"]} has no model door paired with it): nothing placed (BUILDING-BACKS-1221 B4)')
         return None
-
-    def make_back_of(e_o, o_, host_o, host_glb):
-        """BUILDING-BACKS-1221 B1 to B3, B6: the back of a short way in, from the host's own placement; the glb of the piece whose wall stands on the face, or None (the way in
-        is not short, no placement to read, the kit door stays, or more than 2 walked cells lie under the back)."""
-        got = pl_of.get(tuple(host_o['at']))
-        if got is None:
-            return None
-        pl_h, rec_h, d_h = got
-        gap_, rear_, depth_ = building_backs.host_extent(host_glb, o_['face'], o_['side'])
-        if not building_backs.is_short(gap_):
-            return None
-        sx_b, sz_b = _OPENING_VECTOR[o_['side']]
-        keep_b = set(pl_h['keep']) - {tuple(k_) for k_ in d_h.get('parts') or ()} - set(standin_signs(building_parts(models, rec_h, d_h), pl_h['keep']))
-        if not keep_b:
-            return None
-        parts_b = [p_ for p_ in building_parts(models, rec_h, d_h) if p_['key'] in keep_b]
-        kx_b, kz_b = pl_h.get('axis') or (1.0, 1.0)
-        walked_b = set()
-        for m_ in building_backs.moves(gap_, depth_):
-            dst_m = (pl_h['dst'][0] - sx_b * m_, pl_h['dst'][1] - sz_b * m_)
-            for c_ in area_rules.covered_cells(parts_b, pl_h['src'], dst_m, pl_h['scale'], ground_final, kx=kx_b, kz=kz_b, tall=True, fm=fm):
-                if area_rules.walkable(fm, c_[0], c_[1]) and c_ != tuple(o_['cell']):
-                    walked_b.add(tuple(c_))
-        if len(walked_b) > 2:
-            log(f'{mid}: entry {e_o["at"]}: back not made: {len(walked_b)} walked cells under it (BUILDING-BACKS-1221)')
-            return None
-        infos = []
-
-        def make_piece(m_):
-            dst_p = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out) + len(infos)))
-            info_p = convert_pl(dict(pl_h, dst=(pl_h['dst'][0] - sx_b * m_, pl_h['dst'][1] - sz_b * m_), keep=keep_b), rec_h, dst_p)
-            infos.append((dst_p, info_p))
-            return dst_p
-        gap_, pieces_ = building_backs.make_back(host_glb, o_['face'], o_['side'], make_piece)
-        if not pieces_:
-            return None
-        blocked_b = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
-        for (dst_p, info_p), (m_, _) in zip(infos, pieces_):
-            if walked_b:
-                scene_ground.cut_over_cells(dst_p, sorted(walked_b), blocked_b, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
-            entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_p), source='bin/archive/field/%s/%s.gfpak' % (rec_h['area'], rec_h['name']),
-                                    sha256=hashlib.sha256(open(dst_p, 'rb').read()).hexdigest(), building=True, **info_p))
-        report['no_building'] = [t_ for t_ in report.get('no_building', []) if tuple(t_) != tuple(e_o['at'])]
-        report.setdefault('backs', []).append(dict(tile=list(e_o['at']), host=list(host_o['at']), pieces=len(pieces_), gap=round(gap_, 3)))
-        log(f'{mid}: entry {e_o["at"]}: a back of {len(pieces_)} piece(s), gap {gap_:.2f}, from {rec_h["name"]} (BUILDING-BACKS-1221)')
-        return pieces_[0][1]
-
-    bt('donors, backs: defined')
-    back_cells = []
-    for e_o in all_entries:
+    for e_o in all_entries:      # a back way in with no building on the map at all takes one first: the block step opens it as any other
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
-        if o_ is None:
+        if o_ is None or tuple(e_o['at']) in glb_of or any(set(map(tuple, o_['cells'])) & set(cov) for cov in covers.values()):
             continue
-        drawn_ = tuple(e_o['at']) in glb_of
-        if drawn_ and not turned_away(fm, e_o, pl_of[tuple(e_o['at'])][2]):
+        if any(one_building(fm, h_, e_o) and tuple(h_['at']) in glb_of for h_ in all_entries if h_ is not e_o):
             continue
-        host_o = e_o if drawn_ else next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
-                                          and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
-        donor_glb = None
-        if host_o is None:
-            donor_glb = make_donor_of(e_o, o_)      # BUILDING-BACKS-1221 B4: the building of the room's other way in, from the other map
-            if donor_glb is None:
-                log(f'{mid}: entry {e_o["at"]}: a back way in with no building of its own door standing: no opening drawn (BUG-2071c0c1)')
-                continue
-        opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[o_['side']]
-        # (Let's Go's houses open to the south only: a back way in takes the kit's doorway frame of the opposite opening and sets its rear face on the wall's:
-        # a frame is the same from either side.)
-        cands_o = [(r_, d_) for r_, d_, *_ in candidates(models, md_list or stand, e_o, None, fm, owned_doors) if d_.get('parts')]
-        door_o = back_opening_frame(cands_o, o_['side'])
-        if door_o is None:
-            log(f'{mid}: entry {e_o["at"]}: no doorway frame of the kit: no opening drawn (BUG-2071c0c1)')
+        got = make_donor_of(e_o, o_)
+        if got is not None:
+            at = tuple(e_o['at'])
+            glb_of[at], pl_of[at], covers[at] = got[0], got[1:], set()
+    leaves = {}
+    if md_list and not fm.get('indoor'):      # rule B (D-1363): every building on a FireRed block stands on the block, its doorway cut at the entry
+        stepped = [dict(e_, step=block_fit.way_in(fm, e_, e_['cells'][0])) if e_.get('arrow') else e_ for e_ in all_entries]
+        houses = block_houses(stepped, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d), turned=lambda e_, d_: turned_away(fm, e_, d_))
+        housed = {tuple(e_['at']) for h_ in houses for e_ in h_['entries']}
+        blocked, refitted = block_fit.run(mid, fm, houses, log=log, ours=_block_tiles(maps),
+                                          unhoused=[e_ for e_ in stepped if e_['kind'] != 'cave' and tuple(e_['at']) not in housed])
+        doorless |= blocked      # rule e: no cell of a block is a fill cell
+        for h_ in refitted:
+            own_at = tuple(h_['entries'][0]['at'])
+            leaves.update({tuple(e_['at']): (h_.get('stretch') or (1.0, 1.0, 0.0, 0.0), block_fit.faces(fm, e_)[0], pl_of[own_at], e_) for e_ in h_['entries']})
+        if refitted:
+            shas = {os.path.basename(h['path']) for h in refitted}
+            for e_ in entries_out:
+                if os.path.basename(e_['path']) in shas:
+                    e_['sha256'] = hashlib.sha256(open(os.path.join(out, os.path.basename(e_['path'])), 'rb').read()).hexdigest()
+    # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
+    bt('place_entry for every entry')
+    placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
+    for b in report['buildings']:
+        if b.get('host') and tuple(b['host']) in placed_at:
+            b['model'], b['door'] = placed_at[tuple(b['host'])]['model'], placed_at[tuple(b['host'])]['door']
+    # R2 (receipts 12-06 #7): the ground meets each placed building, never covers it: set down to its floor under its foundation and on its door's
+    # apron (the entry's cells and the cell in front of them), nowhere else; the game draws the height map where it changed (`reshaped`).
+    # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
+    report['sunk_parts'] = []
+    reshaped, own_grounds, r2_met, aprons = set_ground_down(fm, mid, models, meet_jobs, grid, res, w, h, reshaped, log)
+    for pl, rec_m, e_m, d_m in meet_jobs:
+        if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
-        rec_o, d_o, turns_o = door_o
-        keys_o = {tuple(k_) for k_ in d_o['parts']}
-        parts_o = [p_ for p_ in building_parts(models, rec_o, d_o) if p_['key'] in keys_o]
-        if not parts_o:
-            continue
-        x0_, x1_, z0_, z1_ = d_o['bbox']
-        cx_, cz_ = d_o['centre']
-        src_o = world_fit.door_face(d_o) if d_o['opening'] == opp or turns_o else {'down': (cx_, z0_), 'up': (cx_, z1_), 'left': (x1_, cz_), 'right': (x0_, cz_)}[d_o['opening']]
-        low_o = min(v_[1] for p_ in parts_o for _, tri_ in p_['tris'] for v_ in tri_)
-        # celadon-condo-safari-entrance: a way in two arrow cells wide takes a frame on each cell (the kit's frame is one cell wide)
-        sx_, sz_ = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}[o_['side']]
-        wall_c = (o_['cell'][0] + sx_, o_['cell'][1] + sz_)
-        wall_cs = [(c_[0] + sx_, c_[1] + sz_) for c_ in o_['cells']]
-        host_glb = donor_glb or glb_of[tuple(host_o['at'])]
-        host_at = (host_o or e_o)['at']
-        # BUILDING-BACKS-1221 B1-B3: a host that stops short of the face the arrow walks into is carried back to it (its own parts, unscaled, cut where they meet it);
-        # the opening is then cut in the piece whose wall stands on the face, in place of a frame and a dark inside standing alone in front of nothing
-        back_o = make_back_of(e_o, o_, host_o, host_glb) if host_o is not None else None
-        if back_o is not None:
-            host_glb = back_o
-        gap_o = building_backs.host_extent(host_glb, o_['face'], o_['side'])[0] if host_o is not None else 0.0
-        if not building_backs.opening_wanted(gap_o, back_o is not None):
-            # standing-slabs: the host stops short of the face and got no back: the frame just drawn and a dark pocket would stand alone in front of nothing
-            log(f'{mid}: entry {e_o["at"]}: the host stops {gap_o:.2f} short of the face and no back was made: no frame and no dark pocket drawn (standing-slabs)')
-            continue
-        # door-slab-loose (BUG-9580f001): the frame and the dark inside start at the house's own wall (it may stand behind the face the arrow walks into,
-        # under an eave) and go inward; at the face they stood out in front of it as a black box.
-        floor_o = ground_final(*o_['face'])
-        back_in = building_backs.wall_at(host_glb, o_['face'], (sx_, sz_), floor_o) if host_o is not None else 0.0
-        back_in = max(0.0, min(back_in, 1.0))
-        moved_ = lambda f_: (f_[0] + sx_ * back_in, f_[1] + sz_ * back_in)
-        frame_w_ = (x1_ - x0_) if o_['side'] in ('down', 'up') else (z1_ - z0_)
-        faces_o = building_backs.frame_faces(o_['cells'], o_['face'], frame_w_, lambda c_: world_fit.tile_face(c_, o_['side']))
-        frames_o = []
-        for dst_o in map(moved_, faces_o):
-            dy_o = area_rules.sill_dy(parts_o, src_o, dst_o, 1.0, ground_final, low_o, area_rules.walked(fm))
-            pl_o = dict(rec=rec_o, door=d_o, keep=keys_o, scale=1.0, dy=dy_o, src=src_o, dst=dst_o, axis=None)
-            dst_f = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-            info_o = convert_pl(pl_o, rec_o, dst_f)
-            if turns_o:      # a frame the kit has no sideways one of: turned about the vertical through its door face on the wall's face, to face the wall
-                scene_ground.turn_glb(dst_f, turns_o, dst_o)
-            entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_f), source='bin/archive/field/%s/%s.gfpak' % (rec_o['area'], rec_o['name']),
-                                    sha256=hashlib.sha256(open(dst_f, 'rb').read()).hexdigest(), building=True, **info_o))
-            frames_o.append(dst_f)
-        blocked_o = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
-        gone_o, closed_o = scene_ground.cut_over_cells(host_glb, wall_cs, blocked_o, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
-        scene_ground.dark_pocket(host_glb, moved_(o_['face']), (sx_, sz_), 0.9, floor_o, world_fit.CLEARANCE, half=len(wall_cs) / 2.0)
-        for r_ in entries_out:
-            if r_['path'].endswith(os.path.basename(host_glb)):
-                r_['sha256'] = hashlib.sha256(open(host_glb, 'rb').read()).hexdigest()
-        log(f'{mid}: entry {e_o["at"]}: a back opening at {list(wall_c)} ({o_["side"]}): {rec_o["name"]} {d_o["node"]} doorway frame, the wall of entry {host_at}\'s building cut '
-            f'({sum(gone_o.values())} piece(s) taken, {sum(closed_o.values())} edge(s) closed), a dark inside (BUG-2071c0c1)')
-        report.setdefault('back_openings', []).append(dict(tile=list(e_o['at']), cell=list(wall_c), side=o_['side'], model=rec_o['name'], door=d_o['node'],
-                                                           host=list(host_at), pieces=sum(gone_o.values())))
+        parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
+        kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
+        for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], lambda x, z: terrain.sample_lerp(res, grid, x, z), kx_m, kz_m):
+            report['sunk_parts'].append(dict(tile=list(e_m['at']), kind=e_m['kind'], model=rec_m['name'], node=node_m, depth=round(depth_m, 3)))
+    if report['sunk_parts']:
+        log(f'{mid}: R3 {len(report["sunk_parts"])} part(s) of a placed building below the ground: ' + ', '.join(f'{x["node"]} {x["depth"]}' for x in report['sunk_parts'][:6]))
+    # D-1152: a building cut by pieces over the cells it still covered at its best pinned fit (cut_cells_ok): what stands between a quarter tile and the
+    # clearance over them goes, the edges closed (the deck's cut), read against the ground as the buildings left it
+    if cut_jobs:
+        blocked_c = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
+        ground_c = lambda x, z: terrain.sample(res, grid, x, z)
+        for rec_c, dst_c, cells_c, e_c, name_c in cut_jobs:
+            gone_c, closed_c = scene_ground.cut_over_cells(dst_c, cells_c, blocked_c, ground_c, world_fit.HIGH, world_fit.CLEARANCE)
+            rec_c['sha256'] = hashlib.sha256(open(dst_c, 'rb').read()).hexdigest()
+            log(f'{mid}: entry {e_c["at"]} ({e_c["kind"]}): {name_c} CUT by pieces over {list(cells_c)}: {sum(gone_c.values())} piece(s) taken, '
+                f'{sum(closed_c.values())} edge(s) closed (D-1152)')
+            report.setdefault('cut_buildings', []).append(dict(tile=list(e_c['at']), model=name_c, cells=[list(c_) for c_ in cells_c],
+                                                              pieces=sum(gone_c.values()), closed=sum(closed_c.values())))
+    bt('meeting the ground (sunk parts, cuts)')
     # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
     # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
     # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
@@ -6190,7 +5852,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     log(f"{mid}: field buildings time: " + ', '.join('%s %.1f s' % (n, t) for n, t in bt_marks))
     for t_, at_, final_ in sorted(bt_entries, reverse=True)[:5]:
         log(f"{mid}: field buildings time: entry {at_}{' (final)' if final_ else ''} took {t_:.1f} s of {len(bt_entries)} entries")
-    log(f"{mid}: field buildings time: {bt_joins[1]} mirror join(s) made, {bt_joins[0]:.1f} s")
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
     forced_tree_cells = set()      # forest-crownless: the cells the bare tall trunks stood on (area_rules.bare_trunk); the fill's tree cells
@@ -6209,11 +5870,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()
             door_boxes = [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in door_keys]
             decor, follow = area_rules.decor_houses(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_boxes,
-                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries} - row_claimed, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS, slide=mid in area_rules.DECOR_SLIDE_MAPS,
-                                                    claimed=row_claimed)
+                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries}, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS)
             area_rules.house_with_its_other_kinds(md.get('whole', []), {p_['key'] for p_ in md['aparts']}, decor, follow)      # OB-7
             for w_ in why_:
-                log(f'{mid}: decor house {"slid" if w_[0].startswith("slid ") else "left out"} ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
+                log(f'{mid}: decor house left out ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
             if os.environ.get('FR3D_DECOR_DEBUG'):
                 for c_ in carriers_of:
                     if c_['model'] == md['row']['model']:
@@ -7125,7 +6785,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         os.remove(fills_path)
     clock.mark('fill_meshes')
     # find-building-doors-black-holes: the doors' panels, one more scene of the map.
-    panel_scene, report['door_panels'] = map_door_panels(mid, meet_jobs + shared_panel_jobs, models, out, log, fm)
+    panels = fitted_panels(meet_jobs + shared_panel_jobs, leaves, ground_final)
+    panel_scene, report['door_panels'] = map_door_panels(mid, panels, models, out, log, fm)
     if panel_scene:
         entries_out.append(panel_scene)
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
@@ -7192,6 +6853,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if stand:
         # SV-8: past an edge that meets no map lies the sea, to the horizon (as ssanne_exterior's)
         sea_edges = [d for d in ('up', 'down', 'left', 'right') if d not in {c['direction'] for c in fm['connections']}]
+    for e_ in entries_out:      # indigo-plank-stacks: Let's Go's pillars end at their flat caps
+        piece_ = os.path.join(out, os.path.basename(e_['path']))
+        if piece_.endswith('.glb') and os.path.exists(piece_) and flat_caps.cut(piece_, log, f'{mid}: {os.path.basename(piece_)}') and 'sha256' in e_:
+            e_['sha256'] = hashlib.sha256(open(piece_, 'rb').read()).hexdigest()
     entry = dict(scenes=entries_out, overlay=firered and not stand, heights='letsgo/%s_height.json' % mid, kept='letsgo/%s_kept.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'], buildings_left_out=report.get('buildings_left_out', []),

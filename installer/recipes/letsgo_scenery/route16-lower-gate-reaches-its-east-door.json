@@ -1,9 +1,0 @@
-{
-  "id": "route16-lower-gate-reaches-its-east-door",
-  "areas": [
-    "route16"
-  ],
-  "changes": "Route 16's lower gate (one Let's Go model whose two doors are 1.66 apart where FireRed's are 6.0) stopped 0.31 tile short of the middle on each side, so the mirror join of its two halves was refused and its east door had no building; each half is now stretched along the door axis, about its own door, by what it needs to reach the middle (about 1.12, never over 15%) and joined as the other gates are",
-  "gains": "Route 16's lower gate is one building with both its doors set in it: no bare opening and invisible wall at its east door",
-  "at": "1.1.0"
-}

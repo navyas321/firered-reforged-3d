@@ -399,7 +399,7 @@ def is_gate_house(parts):
     return any(w in seg.lower() for p in parts for seg in (p['path'] or '').split('/')[1:2] for w in OWN_GATE_NODES)
 
 
-def front_door(verts, side, near=None):
+def front_door(verts, side):
     """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
     Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
     dict as `doors()` makes them (found False, no parts of its own)."""
@@ -413,8 +413,6 @@ def front_door(verts, side, near=None):
     lo, hi = min(v[ax] for v in front), max(v[ax] for v in front)
     mid = (lo + hi) / 2
     hw = OWN_DOOR_WIDTH / 2
-    if near is not None and hi - lo > 2 * OWN_DOOR_WIDTH:
-        mid = min(max(near, lo + hw), hi - hw)      # a row of houses: the door is at the entry's own house
     if side == 'down':
         box = (mid - hw, mid + hw, at - 0.1, at)
     elif side == 'up':
@@ -517,7 +515,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
                 dx, dz = tiles[j][0] - cx, tiles[j][1] - cz
                 inside = x0 <= tiles[j][0] <= x1 and z0 <= tiles[j][1] <= z1
                 side = 'down' if inside else (('right' if dx > 0 else 'left') if abs(dx) > abs(dz) else ('down' if dz > 0 else 'up'))
-            d = front_door(bverts[r], side, near=(tiles[j][0] if side in ('up', 'down') else tiles[j][1]) if r >= OWN_ROW_ID else None)
+            d = front_door(bverts[r], side)
             d.update(node=MADE_FRONT + (','.join(str(g) for g in sorted(buildings[r])) or 'row:%d' % (r - OWN_ROW_ID)), kind=kinds[j],
                      parts=[(p['group'], p['first']) for p in (all_parts if buildings[r] else bparts[r]) if p['group'] in buildings[r] and is_building(p)] if buildings[r]
                      else [(p['group'], p['first']) for p in bparts[r]])
