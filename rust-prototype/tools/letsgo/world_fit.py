@@ -428,7 +428,7 @@ def front_door(verts, side, near=None):
 MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); no panel hangs in it
 
 
-def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id):
+def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id, bars=None):
     """OB-2 (OWN-BUILDINGS-1221): after the doors are paired as they are, each entry still unmatched takes the nearest building of the map's own model that
     no door holds, by the gap between the entry's cell and the building's box, nearest first, one to one, within `limit`. A building is the building
     parts that touch (a quarter tile) of the groups no paired door holds. Its door, in this order (OB-3): (a) a drawn door of the model no entry took,
@@ -499,6 +499,8 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
         if kinds[j] == 'gate' and not is_gate_house(bparts[r]):
             continue      # (a gate's entry takes the map's own gate house or none: another route's gate is a stand-in)
         x0, x1, z0, z1 = boxes[r]
+        if bars and any(x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0 and bars(d, entry_rows[j]) for d in found):
+            continue      # (landmark-own-kind: a house's entry takes no landmark's building)
         # (a) a drawn door no entry took, standing in the building's box (however far from the entry)
         own = [i for i, d in enumerate(found) if i not in pairs and x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0
                and not refuses(kinds[j], d.get('kind'))]
@@ -531,7 +533,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
 
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False):
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False, bars=None):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -551,19 +553,20 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
     # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
     # hut and again, as a stand-in, on the Saffron gate: one building twice).
-    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')))
+    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')) and not (bars and bars(found[i], entry_rows[j])))
     drawn_n = len(found)      # found[drawn_n:]: the spare doors paired below
     if spare:
         free = [j for j in range(len(tiles)) if j not in pairs.values()]
         taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
-                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]]))
+                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]])
+                       and not (bars and bars(spare[i], entry_rows[free[j]])))
         found = list(found)
         for i, j in sorted(taken.items()):
             pairs[len(found)] = free[j]
             found.append(spare[i])
             log(f"{map_id}: entry tile {tiles[free[j]]} takes the door Let's Go sets with no doorway of its own ({spare[i]['node']} at "
                 f"{spare[i]['centre'][0]:.2f},{spare[i]['centre'][1]:.2f}): its building is the one round it")
-    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id) if own_buildings else []
+    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id, bars) if own_buildings else []
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
                   gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[], own_buildings=[], gone_buildings=[])
