@@ -508,3 +508,16 @@ def test_an_outer_corner_keeps_the_grass_bevel_so_the_rock_never_notches_the_wal
     assert not [q for q in lips if sum(abs(p[1] - top) < 1e-6 for p in q) != 2], 'a lip quad that falls away to nothing'
     assert max(p[1] for ts in meshes.values() for verts, _ in ts for p in verts) <= top - cliff_mesh.LIP + 1e-6, 'rock stands up into the grass edge'
     _lips_are_bevels(made)
+
+
+def test_a_gateways_jambs_keep_the_grass_bevel_too_and_their_faces_stay_on_the_wall_plane():
+    """navel-rock-exterior-133: the four notches were the gateway's jamb corners, which stand plain: the lid drew no bevel there. The lid steps in by the
+    bevel's depth, so the face stays on the plane and the grass edge runs on."""
+    rows = ['.......', '.......', 'XX...XX', '.......', '.......']
+    fm = dict(tiles=['.' * 7 for _ in rows])
+    t, (made, meshes, grid) = build(fm, lambda x, z: rows[z][x] == 'X')
+    assert cliff_mesh.gateway_jambs(7, 5, lambda x, z: rows[z][x] == 'X'), 'the two faces over the gap are jambs'
+    top = max(p[1] for q in made['top'] for p in q)
+    assert max(p[1] for p in _verts(meshes)) <= top - cliff_mesh.LIP + 1e-6, 'rock stands up into the grass edge'
+    _lips_are_bevels(made)
+    assert not [p for p in _verts(meshes) if 1.5 + 1e-6 < p[0] < 4.5 - 1e-6 and 1.5 < p[2] < 2.5], 'a jamb face stands out into the way'
