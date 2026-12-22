@@ -1178,7 +1178,7 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
 /// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
 /// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, shift: Vec2) {
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, chair: bool, shift: Vec2) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
@@ -1186,7 +1186,7 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else { 1. };
+        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else if chair && is_pokemon { firered_native_prototype::people_models::chair_scale(t.foot_of_key(key)) } else { 1. };
         let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
         c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
@@ -6806,7 +6806,7 @@ pub(super) fn rebuild(
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
         if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
-            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, Vec2::ZERO);
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, false, Vec2::ZERO);
             continue;
         }
         let pkey = (map_tag(&p.map), p.local_id);
@@ -6842,10 +6842,13 @@ pub(super) fn rebuild(
                 if n.is_doll() { firered_native_prototype::rooms::doll_rest(p, n.at) } else { firered_native_prototype::rooms::surface_at(p, n.at).map(|piece| (piece, n.at)) }
             });
             let rest = under.map_or(0., |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
+            // seel-in-armchair: a Pokemon on a chair sits on the cushion, not on the chair's back
+            let chair = !n.is_doll() && under.is_some_and(|(piece, _)| piece.kind.ends_with("chair")) && people.row(&n.graphics).is_some_and(|r| r.kind == firered_native_prototype::people_models::Kind::Pokemon);
+            let rest = if chair { firered_native_prototype::people_models::CHAIR_SEAT } else { rest };
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
             let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), shift);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), chair, shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
