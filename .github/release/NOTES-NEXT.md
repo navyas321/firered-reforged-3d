@@ -65,6 +65,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - A rare graphics-driver fault while the screen is covered no longer loses the display.
 - Sounds as FireRed plays them in the Bag, the Summary and the POKéDEX, and the Pokémon that comes out for a field move cries; a level from a RARE CANDY plays the level-up fanfare.
 - A crash when crossing between maps, or when the Cerulean gym fight began, is fixed.
+- Eggs hatch as they should: walking no longer sets them back.
 - Sevii dusk keeps its colour: a lilac and rose sky, warm light on the ground, and no black skylights on roofs.
 
 **Maps: ground and paths**
