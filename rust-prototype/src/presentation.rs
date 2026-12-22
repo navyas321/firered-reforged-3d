@@ -2090,6 +2090,22 @@ fn pond_foam_strips(cells: &[(i32, i32)], level: f32) -> Vec<([[f32; 3]; 4], [[f
     }
     out
 }
+/// The foam strips of a body as one mesh (`pond_foam_strips`), facing up.
+fn pond_foam_mesh(cells: &[(i32, i32)], level: f32) -> Mesh {
+    let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for (q, t) in pond_foam_strips(cells, level) {
+        let first = pos.len() as u32;
+        pos.extend(q);
+        uv.extend(t);
+        idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);      // facing up
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
 /// The bank walls of a body as one mesh, each wall facing the water (`pond_bank_quads`), for the earth colour the kit's path has.
 fn pond_bank_mesh(cells: &[(i32, i32)], top: f32, floor: f32) -> Mesh {
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -2192,6 +2208,11 @@ fn sea_uv(x: f32, z: f32) -> [f32; 2] {
 pub(super) struct OuterWater {
     pub map: String,
     pub bed: bool,
+}
+/// water-edge-unmade-maps: the foam ring laid round a pond of a map with no made files; `outer_water_look` gives it the donor's foam look (hidden until then).
+#[derive(Component)]
+pub(super) struct OuterFoam {
+    pub map: String,
 }
 /// The sea sheet and its bed as meshes: `pos` as drawn, `local` the same points in the owner map's frame (the picture's coordinates).
 fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (Mesh, Mesh) {
@@ -3371,6 +3392,9 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     for (level, cells) in &own_water {
         // water-edge-unmade-maps: the bank round the sunk sheet, from the kit's grass top down to the bed under it (the sand the made water's bed shows)
         c.spawn((geo(), Mesh3d(meshes.add(pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER))), MeshMaterial3d(a.colors[PATH].clone()), Transform::from_translation(origin())));
+        // the foam ring just inside the shore: the donor's foam look, hidden until it is drawn
+        c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
+                 OuterFoam { map: pond_water_donor(&m.id).to_string() }, Transform::from_translation(origin())));
     }
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
@@ -6145,13 +6169,17 @@ fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &Ha
             continue;
         }
         for file in scenes.get(donor).into_iter().flatten() {
-            if super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) && !out.contains(file) {
+            if (super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) || super::letsgo_material::foam_file(file) == Some(donor)) && !out.contains(file) {
                 out.push(file.clone());
             }
         }
     }
     out.sort();
     out
+}
+#[cfg(test)]
+pub(super) fn donor_water_files_for_test(maps: &[String], scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+    donor_water_files(maps, scenes)
 }
 /// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
 /// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
