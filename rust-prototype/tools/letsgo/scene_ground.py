@@ -3,6 +3,7 @@ does not cover get one floor quad each, of the one part that covers the most wal
 glb as one more mesh under its root node, in the part's own material and picture coordinates (the part's least-squares map from position to picture).
 The quads are laid at the part's own floor height. What the scene holds under such a cell (sea, hull, nothing) is returned, so a quad that hangs over
 open sea is listed and not hidden."""
+import glb_stage
 import json
 import math
 import struct
@@ -28,7 +29,7 @@ def _write(path, j, blob):
     body += b" " * (-len(body) % 4)
     out = bytearray(b"glTF") + struct.pack("<II", 2, 12 + 8 + len(body) + 8 + len(blob))
     out += struct.pack("<I", len(body)) + b"JSON" + body + struct.pack("<I", len(blob)) + b"BIN\0" + blob
-    open(path, "wb").write(bytes(out))
+    glb_stage.put(path, bytes(out))
 
 
 def _add(j, blob, raw, kind, comp, target, count, minmax=None):

@@ -4884,7 +4884,7 @@ def released_bank_end(out, log=print):
     old = open(path, 'rb').read()
     new = bank_end.square_glb(old, **bank_end.PALLET_END)
     if new != old:
-        open(path, 'wb').write(new)
+        glb_stage.put(path, new)
         log('pallet_0.glb: the bank end piece matched to the lip and its toe squared')
 
 
@@ -4918,7 +4918,7 @@ def tree_cut_one(out, models, fms, mid):
             before = open(path, 'rb').read()
             after = released_trees.cut_by_primitive(before, decide)
             if after != before:
-                open(path, 'wb').write(after)
+                glb_stage.put(path, after)
                 lines.append(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
     return lines
 
@@ -7702,7 +7702,7 @@ def wrap_glb(src, dst, translation, yaw, name='dock_door'):
     body = json.dumps(j, separators=(',', ':')).encode()
     body += b' ' * (-len(body) % 4)
     out = struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest
-    open(dst, 'wb').write(out)
+    glb_stage.put(dst, out)
 
 
 def dock_door(out, mid, y, hull_north):
@@ -8087,8 +8087,7 @@ def big_tree_scene(out, mid, fm, trees, places, ground, work, piece):
         cut = released_trees.cut_triangles(data, doomed)
         if cut not in files:
             path = os.path.join(work, 'bigtree_%s_%d.glb' % (mid, len(files)))
-            with open(path, 'wb') as f:
-                f.write(cut)
+            glb_stage.put(path, cut)
             files[cut] = (path, [])
         files[cut][1].append(at + (scale,))
     path = os.path.join(out, '%s_bigtrees.glb' % mid)

@@ -1,6 +1,7 @@
 """Rule T (reports/design-no-plan-1222.md section 5, BUG-fe5e733b): a tree ends in leaves. Let's Go's forest has no crown for its thick trunk (its camera never
 shows the tops), so a trunk its leaves do not close is cut and given a crown made from leaf fans by rule. Pure geometry in tiles, y up: a triangle is three
 (x, y, z) points."""
+import glb_stage
 import json
 import math
 import statistics
@@ -294,4 +295,4 @@ def _save(path, j, b):
     js += b' ' * ((4 - len(js) % 4) % 4)
     out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(b))
     out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(b), 0x004E4942) + bytes(b)
-    open(path, 'wb').write(out)
+    glb_stage.put(path, out)

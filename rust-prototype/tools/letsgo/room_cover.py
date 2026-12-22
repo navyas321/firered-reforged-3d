@@ -16,6 +16,7 @@ tools/world_gaps_report.py (a): "blocked tiles with nothing drawn").
 `bare_cells(...)` is the one function the importer (which writes each room's `fill` list into rooms.json for the game to cover)
 and the audit (tools/letsgo/room_cover_audit.py) both call. Pure Python, no numpy.
 """
+import glb_stage
 import json
 import math
 import os
@@ -456,8 +457,7 @@ def lift_vertex_colours(path, floor=0.8):
                     r = g = b = floor
                 struct.pack_into("<3f", data, o, r, g, b)
                 lifted += 1
-    with open(path, "wb") as f:
-        f.write(data)
+    glb_stage.put(path, data)
     return lifted
 
 
@@ -532,8 +532,7 @@ def open_low_end(path):
                 for k in range(3):
                     struct.pack_into(fmt, data, ioff + size * (t + k), idx[t])
                 cut += 1
-    with open(path, "wb") as f:
-        f.write(data)
+    glb_stage.put(path, data)
     return cut
 
 
@@ -785,8 +784,7 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     js = json.dumps(doc, separators=(",", ":")).encode()
     js += b" " * (-len(js) % 4)
     out = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
-    with open(dst, "wb") as f:
-        f.write(out)
+    glb_stage.put(dst, out)
     w = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
     d = cross
     return [round(w, 3), round(max(ys) - floor, 3), round(d, 3)]      # (a bar of no size is turned away above)
@@ -872,8 +870,7 @@ def _write_glb(dst, j, binary, prims, name):
     js = json.dumps(doc, separators=(",", ":")).encode()
     js += b" " * (-len(js) % 4)
     data = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
-    with open(dst, "wb") as f:
-        f.write(data)
+    glb_stage.put(dst, data)
 
 
 def back_cover(tris, depth=0.1, grid=0.04):
