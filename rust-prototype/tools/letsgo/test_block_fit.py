@@ -336,3 +336,18 @@ def test_the_pocket_is_drawn_only_from_the_side_one_goes_in_by(tmp_path):
         n = block_fit._normal(t)
         at = [sum(v[k] for v in t) / 3.0 for k in range(3)]
         assert sum(n[k] * (middle[k] - at[k]) for k in range(3)) > 0, f'faces into the pocket: {t}'
+
+
+def test_a_block_cell_the_model_does_not_cover_takes_no_rock(tmp_path):
+    """mounds-in-buildings (BUG-d4e4501a, Viridian's Mart): the front left corner of its block was under half covered and drawn with a metatile the map lists as
+    stone, so the fill stood a rock there. Every cell of a block is the building's, whatever its model covers, and the importer takes them out before it fills."""
+    import inspect
+    import import_letsgo_field as F
+    fm = _map(['........', '..XXXX..', '..XXXX..', '..XXXX..', '........'])
+    path = _glb(tmp_path / 'mart.glb', _house(3.0, 5.0, 1.0, 3.6))      # drawn two cells wide on a block four wide
+    way_in = _entry([(4, 3)])
+    cells, _ = block_fit.run('made_up', fm, [dict(path=path, entries=[way_in], doors=[])], log=lambda *a: None)
+    assert {(x, z) for x in range(2, 6) for z in range(1, 4)} <= cells, sorted(cells)
+    src = inspect.getsource(F)
+    taken = src.index('doorless |= blocked')
+    assert taken < src.index("heights['cover'][z][x] = 1.0      # doorless-houses", taken) < src.index("heights['fill'] = area_rules.fill(", taken)
