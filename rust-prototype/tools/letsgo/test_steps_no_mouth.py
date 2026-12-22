@@ -23,3 +23,12 @@ def test_a_way_between_two_maps_under_the_sky_is_open_ground_and_one_into_a_cave
     cave = dict(up=dict(indoor=False, map_type='MAP_TYPE_UNDERGROUND', connections=[], tilesets=[]))
     assert world_fit.entries(fm(False), MAPS) == []
     assert [e['kind'] for e in world_fit.entries(fm(False), cave)] == ['cave']
+
+
+def test_firereds_cave_door_under_the_sky_is_a_cave_mouth_also_on_a_map_no_other_joins():
+    """V10 (BUG-ba8e76dc): Mt. Ember, Four Island's and Navel Rock's cave doors had no mouth: their map is joined to no other."""
+    door = dict(fm(False), connections=[], map_type='MAP_TYPE_ROUTE')
+    door['behaviors'] = [0x60 if i == 2 * 5 + 2 else 0 for i in range(25)]
+    cave = dict(up=dict(indoor=False, map_type='MAP_TYPE_UNDERGROUND', connections=[], tilesets=[]))
+    assert [(e['kind'], e['cells']) for e in world_fit.entries(door, cave)] == [('cave', [(2, 2)])]
+    assert world_fit.entries(dict(door, behaviors=[0] * 25), cave) == []
