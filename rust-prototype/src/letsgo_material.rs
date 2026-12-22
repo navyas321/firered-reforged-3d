@@ -1253,14 +1253,23 @@ pub(super) fn fade_made_rock(
 pub(super) struct MadeWater {
     sea: HashMap<String, Handle<FieldMaterial>>,
     bed: HashMap<String, Handle<StandardMaterial>>,
+    /// the foam strip's material of a map's made `<map>_foam.glb` (water-edge-unmade-maps: a pond of a map with no made files wears its donor's)
+    foam: HashMap<String, Handle<FieldMaterial>>,
 }
 impl MadeWater {
+    pub(super) fn foam_of(&self, map: &str) -> Option<&Handle<FieldMaterial>> {
+        self.foam.get(map)
+    }
     pub(super) fn sea_of(&self, map: &str) -> Option<&Handle<FieldMaterial>> {
         self.sea.get(map)
     }
     pub(super) fn bed_of(&self, map: &str) -> Option<&Handle<StandardMaterial>> {
         self.bed.get(map)
     }
+}
+/// The map of a made foam file: `letsgo/route22_foam.glb` is the foam of `route22`.
+pub(super) fn foam_file(path: &str) -> Option<&str> {
+    path.rsplit(['/', '\\']).next()?.strip_suffix(".glb")?.strip_suffix("_foam")
 }
 /// The map and the kind of a made water file: `letsgo/route20_water.glb` is the sea sheet of `route20` (false), `..._bed.glb` its bed (true).
 pub(super) fn water_file(path: &str) -> Option<(&str, bool)> {
@@ -1304,6 +1313,9 @@ pub(super) fn record_made_water(
 /// berry-pond-again: notes the material of a made water file's mesh: a sheet's field material, a bed's own material (a made bed has no Let's Go extras, so `swap` never
 /// marks it and it keeps the glTF's standard material: it is noted when it is spawned, not only when `swap` marks it). First one of a map wins.
 pub(super) fn note_made_water(made: &mut MadeWater, path: &str, field: Option<&Handle<FieldMaterial>>, standard: Option<&Handle<StandardMaterial>>) {
+    if let (Some(map), Some(h)) = (foam_file(path), field) {
+        made.foam.entry(map.to_string()).or_insert_with(|| h.clone());
+    }
     match (water_file(path), field, standard) {
         (Some((map, false)), Some(h), _) => {
             made.sea.entry(map.to_string()).or_insert_with(|| h.clone());
@@ -1325,10 +1337,17 @@ pub(super) fn look_pictures_loaded(m: &FieldMaterial, images: &Assets<Image>) ->
 pub(super) fn outer_water_look(
     mut c: Commands,
     laid: Query<(Entity, &super::presentation::OuterWater), Without<LgSeen>>,
+    foam: Query<(Entity, &super::presentation::OuterFoam), Without<LgSeen>>,
     made: Res<MadeWater>,
     field: Res<Assets<FieldMaterial>>,
     images: Res<Assets<Image>>,
 ) {
+    // the foam ring of a pond with no made files: hidden until its donor's foam look is recorded and its pictures are in
+    for (entity, ring) in &foam {
+        if let Some(h) = made.foam_of(&ring.map).filter(|h| field.get(*h).is_some_and(|m| look_pictures_loaded(m, &images))) {
+            c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(h.clone()), Visibility::Inherited, LgSeen, bevy::light::NotShadowReceiver));
+        }
+    }
     for (entity, water) in &laid {
         if water.bed {
             if let Some(h) = made.bed_of(&water.map) {
@@ -4052,6 +4071,21 @@ mod made_water_look_tests {
         assert_eq!(made.bed_of("route22"), Some(&s), "the bed's plain material is its look");
         assert_eq!(made.sea_of("route22"), Some(&f));
         assert!(made.sea_of("route20").is_none() && made.bed_of("route20").is_none(), "the ground file of a map notes nothing");
+    }
+
+    /// water-edge-unmade-maps: a donor's foam strip is noted by its file's field material, a foam file's map is read from its name, and the donor's foam file is held with its water.
+    #[test]
+    fn a_made_foam_file_is_noted_by_its_field_material() {
+        let mut made = MadeWater::default();
+        let fields = Assets::<FieldMaterial>::default();
+        let f = fields.reserve_handle();
+        assert_eq!(foam_file("letsgo/route22_foam.glb"), Some("route22"));
+        assert_eq!(foam_file("letsgo/route22_water.glb"), None);
+        note_made_water(&mut made, "letsgo/route22_foam.glb", Some(&f), None);
+        assert_eq!(made.foam_of("route22"), Some(&f));
+        assert!(made.sea_of("route22").is_none(), "foam is not the sheet's look");
+        let scenes: std::collections::HashMap<String, Vec<String>> = [("route22".to_string(), vec!["letsgo/route22_0.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()])].into();
+        assert!(super::super::presentation::donor_water_files_for_test(&["berry_forest".to_string()], &scenes).contains(&"letsgo/route22_foam.glb".to_string()), "the donor's foam file is held with its water");
     }
 
     #[test]
