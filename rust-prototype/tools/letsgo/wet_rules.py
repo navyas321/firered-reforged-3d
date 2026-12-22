@@ -2328,27 +2328,6 @@ def bare_quarters(tiles, ponds, foam):
 
 
 FOAM_HAD = 1.5     # cells: foam this near the middle of a shore edge before W5 means the edge had foam
-FOAM_REACH = 0.25  # foam-off-shore: foam of a sea's shore edge that comes no nearer than this to the edge's line does not serve it
-
-
-def off_shore_quarters(tiles, ponds, foam):
-    """foam-off-shore (Route 11's north bank): the quarter cells beside a sea edge (not a pond's: `bare_quarters` has those) whose foam, had within FOAM_HAD,
-    comes nowhere within FOAM_REACH of the edge's line: Let's Go's water began further out than FireRed's, and the cut to the shore half would leave a ragged
-    ribbon of its wave off the bank. It is taken (take_foam `bare`) and W6 lays a strip on the line. A quarter beside an edge the foam does reach is kept."""
-    w, h = len(tiles[0]), len(tiles)
-    water = {(x, z) for z in range(h) for x in range(w) if tiles[z][x] == 'W'} - set(ponds)
-    off, kept = set(), set()
-    for (x, z), (dx, dz) in pond_edges(tiles, water):
-        mx, mz = x + dx * 0.5, z + dz * 0.5
-        if not any(math.hypot(t[0] - mx, t[1] - mz) <= FOAM_HAD for t in foam):
-            continue
-        near, out = sorted((mx if dx else mz, (mx if dx else mz) - (dx or dz) * FOAM_REACH))
-        across, along = (0, 2) if dx else (2, 0)          # the box's items across the edge and along it
-        lo = (mz if dx else mx) - 0.5
-        reaches = any(t[7][across] < out and t[7][across + 1] > near - 1e-6 and t[7][along] < lo + 1 and t[7][along + 1] > lo for t in foam)
-        qs = {(2 * x + a, 2 * z + b) for a in (0, 1) for b in (0, 1) if (not dx or a == (1 if dx > 0 else 0)) and (not dz or b == (1 if dz > 0 else 0))}
-        (kept if reaches else off).update(qs)
-    return frozenset(off - kept)
 
 
 def shore_strips(tiles, before, after, ponds=(), donor=None):
@@ -3140,8 +3119,6 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
     pond_cells = frozenset(ponds or ())
     bare = bare_quarters(fm['tiles'], pond_cells, foam_before) if pond_cells and foam_before else frozenset()      # BANK-RING K4
-    if level is None and foam_before:      # a harbour's foam rings its docks by its own rule
-        bare |= off_shore_quarters(fm['tiles'], pond_cells, foam_before)
     foam = [0 if sea else take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare, level)[0] for f in files]
     sliv = [take_slivers(f, fm['tiles'], beyond) if any('W' in row for row in fm['tiles']) else 0 for f in files]
     # lawn-water-notches: a made Sevii island has no foam of Let's Go's: its water edges take Kanto's (the donor), as a Kanto pond's edge does.
