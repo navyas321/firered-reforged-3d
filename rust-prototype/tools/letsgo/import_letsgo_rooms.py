@@ -8091,6 +8091,20 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for e in far:
                         os.remove(file_of(e["path"]))
                     log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
+            sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
+            stood = []
+            for e in extras:
+                if e["source"].startswith("made:"):
+                    continue
+                path = os.path.join(dest, os.path.basename(e["path"]))
+                (ax, az), s = e["at"], e.get("scale", 1.0)
+                laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
+                if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
+                    stood.append(e)
+                    os.remove(path)
+            if stood:
+                extras = [e for e in extras if e not in stood]
+                log(f"rooms: {name}: not drawn, standing on floor RED walks on (D-1403): {sorted({e['source'] for e in stood})}")
             if extras:
                 entry["extras"] = extras
                 log(f"rooms: {name}: {len(extras)} thing(s) FireRed has no cell for: {[e['source'] for e in extras]}")

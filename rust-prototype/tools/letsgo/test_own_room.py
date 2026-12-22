@@ -689,3 +689,21 @@ def test_what_stands_wholly_beyond_the_walls_is_not_made(monkeypatch):
     kept, gone = R.beyond_the_walls(extras, (10, 8), boxes.__getitem__)
     assert [e["source"] for e in kept] == ["on the floor", "on the wall's edge", "a backdrop round the room"], kept
     assert [e["source"] for e in gone] == ["east", "north", "west", "south", "small far off"], gone
+
+
+def test_nothing_of_lets_gos_stands_in_reds_way():
+    """12 readings (12-22): counters, drums, shelves and machines of Let's Go's stood on floor FireRed walks on, and RED walked through them."""
+    def box(x0, x1, z0, z1, low, high, mat="drumcan01"):
+        top = [((x0, high, z0), (x1, high, z0), (x1, high, z1)), ((x0, high, z0), (x1, high, z1), (x0, high, z1))]
+        side = [((x0, low, z0), (x1, low, z0), (x1, high, z0)), ((x0, low, z0), (x1, high, z0), (x0, high, z0))]
+        return [(mat, t) for t in top + side]
+    walkable = {(x, z) for x in range(1, 8) for z in range(2, 8)}
+    stands = R.own_room.in_the_way
+    assert stands(box(3, 4, 3, 4, 0, 0.8), walkable, set()), "a drum on a walked cell"
+    assert not stands(box(0, 1, 3, 4, 0, 0.8), walkable, set()), "on the wall"
+    assert not stands(box(3, 4, 3, 4, 0, 0.8), walkable, {(3, 3)}), "on a seat of the plan RED sits on"
+    assert not stands(box(3, 4, 3, 4, 0, 0.05), walkable, set()), "a mat"
+    assert not stands(box(3, 4, 3, 4, 0.8, 0.82), walkable, set()), "over his head's height: not in his way"
+    assert not stands(box(3, 3.15, 1, 6, 0, 0.9), walkable, set()), "a thin rail or screen keeps its place"
+    assert not stands(box(2, 5, 3, 6, 0, 0.8, "stairs01_step"), walkable, set()), "steps are walked"
+    assert not stands(box(0.1, 1.2, 3, 4, 0, 0.8), walkable, set()), "an edge over a walked cell is not in the way"
