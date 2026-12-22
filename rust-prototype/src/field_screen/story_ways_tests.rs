@@ -131,6 +131,11 @@ thread_local! {
     static VISITED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+// A scene that warps him away the moment he arrives (the Lost Cave's Room 10) has ended the walk: `go` is done when this var holds this value.
+thread_local! {
+    static SCENE_ENDS: std::cell::Cell<Option<(&'static str, u16)>> = const { std::cell::Cell::new(None) };
+}
+
 fn key(app: &mut App, k: Option<KeyCode>) {
     app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_micros(16_667));
     let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -919,7 +924,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
             shoved.retain(|(m, _, _)| m != &cur);
             detoured_from.remove(&cur);
         }
-        if (cur == map && (cell == ANY || pos == cell)) || (fight && battle_on(app)) {
+        if (cur == map && (cell == ANY || pos == cell)) || (fight && battle_on(app)) || SCENE_ENDS.with(std::cell::Cell::get).is_some_and(|(v, n)| var_of(app, v) == n) {
             return Ok(Way { maps: VISITED.with(|v| v.borrow().clone()) });
         }
         let world = app.world().resource::<Simulation>().world.clone();
@@ -1933,7 +1938,9 @@ fn the_lost_cave_leads_through_its_rooms_to_selphy_who_is_taken_home() {
     let mut said = vec![];
     let none = |_: &str| false;
     unbeat(&mut app, "FiveIsland_LostCave_Room10_EventScript_FindSelphyScene");
+    SCENE_ENDS.with(|s| s.set(Some(("VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10", 1))));
     go(&mut app, "lost_cave_room10", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("to Room 10: {e}"));
+    SCENE_ENDS.with(|s| s.set(None));
     settle_all(&mut app, &mut said);
     assert_eq!(var_of(&app, "VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10"), 1, "Selphy is found: {said:?}");
     assert!(has(&app, "FLAG_HIDE_LOST_CAVE_SELPHY"), "she has left the cave");
