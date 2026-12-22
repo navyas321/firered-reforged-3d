@@ -5822,8 +5822,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 continue
             src_o, dst_o, k_o = pl_o['src'], pl_o['dst'], pl_o['scale']
             kx_o, kz_o = pl_o.get('axis') or (1.0, 1.0)
-            tris_o = [tuple((dst_o[0] + k_o * kx_o * (v[0] - src_o[0]), v[1], dst_o[1] + k_o * kz_o * (v[2] - src_o[1])) for v in tri)
-                      for p_o in building_parts(models, rec_o, d_o) if p_o['key'] in pl_o['keep'] for _, tri in p_o['tris']]
+            tris_o = gate_opening.placed([tri for p_o in building_parts(models, rec_o, d_o) if p_o['key'] in pl_o['keep'] for _, tri in p_o['tris']],
+                                         src_o, dst_o, k_o, pl_o['dy'], kx_o, kz_o)
             op_o = gate_opening.opening_of(tris_o, at_o, d_o['opening'])
             if op_o is None:
                 continue
