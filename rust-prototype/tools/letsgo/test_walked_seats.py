@@ -114,3 +114,22 @@ def test_no_seat_cuts_through_red():
     for how in ("armchair", "settee", "lounger"):      # the made ones: their backs stay under his waist, whichever way they face
         _, ys = rooms.MAKERS[how](os.devnull, 1, 1)
         assert ys[1] - 0.12 <= rooms.RED_WAIST, (how, ys)
+
+
+def test_every_maker_for_a_walked_cell_stays_in_its_cells_and_under_red_s_waist(tmp_path):
+    """The kinds no Let's Go model holds (reports/walkable-furniture.md's "no" lines) and the low seats: in the cells, nothing over the waist of one who walks there."""
+    for kind, w, d, top in (("walked yellow stool", 1, 1, 0.3), ("walked blue stool", 1, 1, 0.3), ("walked telephone", 1, 1, 0.45), ("walked bed", 1, 2, 0.35),
+                            ("walked chair", 1, 1, 0.55), ("walked sofa", 1, 3, 0.55), ("walked deck chair", 1, 2, 0.55)):
+        how = rooms.made_how_for(kind)
+        size, ys = rooms.MAKERS[how](str(tmp_path / (how + ".glb")), w, d)
+        assert size[0] <= w and size[2] <= d and ys[0] >= 0 and ys[1] <= top <= 0.55, (kind, how, size, ys)
+
+
+def test_the_centers_stools_are_named_one_kind_a_colour():
+    rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/pokemon_center" for i in r["ids"]}
+    assert (rows.get("2f5"), rows.get("2fd")) == ("walked yellow stool", "walked blue stool")
+
+
+def test_the_fan_club_s_table_is_not_the_part_its_tv_stands_on():
+    """The 1.3.2 rooms run ended with "a base is drawn twice in one room (RC-13a)" and wrote no manifest: a player's Setup would stop."""
+    assert rooms.made_how(load("rooms.json"), "SaffronCity_PokemonTrainerFanClub", "table") == "table"

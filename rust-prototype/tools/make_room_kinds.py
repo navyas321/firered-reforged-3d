@@ -298,6 +298,11 @@ def make(names, root):
         if name in ("chair", "stool", "sofa", "deck chair", "bed"):
             walked["stand"] = True      # RED steps onto it
         kinds["walked " + name] = walked
+    # The Pokemon Centers' pairs of square stools, one kind a colour (the made piece takes its kind's tile colour); no Let's Go room has one.
+    for name in ("walked yellow stool", "walked blue stool"):
+        kinds[name] = {"class": "cushion", "letsgo": [], "made": "stool", "stand": True}
+    if "telephone" in kinds:
+        kinds["walked telephone"] = {"class": "piece", "letsgo": kinds["telephone"]["letsgo"]}
     for ts, ids, kind, note in WALKABLE:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]

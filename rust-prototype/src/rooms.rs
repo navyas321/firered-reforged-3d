@@ -217,7 +217,7 @@ pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
 
 pub const WALKED: &str = "walked ";
 /// The kinds that are a thing standing in the room wherever FireRed draws them, on a blocked cell or a walked one.
-pub const WALKED_FURNITURE: [&str; 14] = ["chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"];
+pub const WALKED_FURNITURE: [&str; 15] = ["telephone", "chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"];
 
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {

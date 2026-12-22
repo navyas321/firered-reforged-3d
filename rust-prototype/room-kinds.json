@@ -151,6 +151,9 @@
   }
  },
  "kinds": {
+  "walked yellow stool": {"class": "cushion", "letsgo": [], "made": "stool", "stand": true},
+  "walked blue stool": {"class": "cushion", "letsgo": [], "made": "stool", "stand": true},
+  "walked telephone": {"class": "piece", "letsgo": ["telephone", "phone", "extension"]},
   "stool": {"class": "piece", "letsgo": ["chair", "stool"]},
   "deck chair": {"class": "piece", "letsgo": ["chair"]},
   "register": {"class": "piece", "letsgo": ["cashtray", "register"]},
@@ -830,6 +833,22 @@
   }
  },
  "rows": [
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2f5"
+   ],
+   "kind": "walked yellow stool",
+   "note": "yellow cushioned stool (walkable)"
+  },
+  {
+   "tileset": "secondary/pokemon_center",
+   "ids": [
+    "2fd"
+   ],
+   "kind": "walked blue stool",
+   "note": "blue cushioned stool (walkable)"
+  },
   {
    "tileset": "secondary/restaurant_hotel",
    "ids": [
