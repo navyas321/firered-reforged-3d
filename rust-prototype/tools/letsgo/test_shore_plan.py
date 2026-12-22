@@ -1,0 +1,105 @@
+"""shore-one-plan (design-banks-1222, D-1349): one outline per water body, one drawer per side, one material per run, one bed height. Made-up maps, no game file."""
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harbour_rules as hr  # noqa: E402
+import shore  # noqa: E402
+
+LEVEL = -0.5
+RES = 4
+
+
+def scene(name, walls=(), tops=()):
+    """A scene file: `walls` [(material, x0, z0, x1, z1, foot, top)] as two steep triangles each, `tops` [(material, cell)] flat quads at 0."""
+    import wet_rules
+    folder = tempfile.mkdtemp()
+    out = []
+    for n, (mat, x0, z0, x1, z1, foot, top) in enumerate(walls):
+        p = os.path.join(folder, '%s_w%d.glb' % (name, n))
+        src = os.path.join(folder, 's%d.glb' % n)
+        hr.write_walk(src, [((0, 0), mat)], {}, [], [[0.0] * 8], 1)
+        wet_rules.write_bank(p, [((x0, z0), (x1, z1), top, top, foot, (0, 1) if z0 == z1 else (1, 0))], src, mat)
+        out.append(p)
+    for n, (mat, cell) in enumerate(tops):
+        p = os.path.join(folder, '%s_t%d.glb' % (name, n))
+        hr.write_walk(p, [(cell, mat)], {}, [], [[0.0] * (16 * RES) for _ in range(16 * RES)], RES)
+        out.append(p)
+    return out
+
+
+def fm_of(rows):
+    return dict(id='made_up', tiles=list(rows))
+
+
+def heights_of(rows, lift=()):
+    grid = [[0.0] * (len(rows[0]) * RES) for _ in range(len(rows) * RES)]
+    for (x, z), y in lift:
+        for j in range(z * RES, (z + 1) * RES):
+            for i in range(x * RES, (x + 1) * RES):
+                grid[j][i] = y
+    return dict(res=RES, grid=grid)
+
+
+def run_plan(rows, files, land, lift=(), decked=None):
+    fm = fm_of(rows)
+    levels = {(x, z): LEVEL for z, r in enumerate(rows) for x, c in enumerate(r) if c == 'W'}
+    return shore.plan(fm, files, heights_of(rows, lift), levels, land, decked=decked)
+
+
+POND = ['.....', '.WWW.', '.WWW.', '.....']
+SOIL = 'soil05_com|soil01_com_soil'
+
+
+def land_of(rows, name):
+    return {(x, z): name for z, r in enumerate(rows) for x, c in enumerate(r) if c != 'W'}
+
+
+def test_every_shore_edge_has_one_drawer_and_the_beds_are_at_one_height():
+    got = run_plan(POND, scene('a', walls=[(SOIL.split('|')[0], 0.5, 0.5, 3.5, 0.5, -1.0, 0.0)]), land_of(POND, 'grass01_com'))
+    assert len(got['edges']) == 10
+    assert {e['source'] for e in got['edges'] if e['d'] == (0, -1)} == {'model'}, 'the whole north side is shut by the model: nothing is made there'
+    assert {e['source'] for e in got['edges'] if e['d'] != (0, -1)} == {'made'}
+    assert set(got['beds'].values()) == {LEVEL - 0.3}
+    assert all(e['bottom'] == LEVEL - 0.3 for e in got['edges'])
+
+
+def test_a_side_the_model_shuts_only_in_part_is_made_whole():
+    got = run_plan(POND, scene('b', walls=[(SOIL.split('|')[0], 0.5, 0.5, 2.5, 0.5, -1.0, 0.0)]), land_of(POND, 'grass01_com'))
+    assert {e['source'] for e in got['edges'] if e['d'] == (0, -1)} == {'made'}, 'two of three edges shut: the side is made, never half and half'
+
+
+def test_a_run_goes_round_the_corners_with_one_material_and_its_faces_share_their_ends():
+    got = run_plan(POND, scene('c', walls=[('cliff01_com', 0.5, 0.5, 0.5, 2.5, -1.0, 0.0)]), land_of(POND, 'grass01_com'))
+    made = [r for r in got['runs'] if r['source'] == 'made']
+    assert len(made) == 1 and made[0]['material']
+    ends = {}
+    for e in made[0]['edges']:
+        for p, t in zip((e['a'], e['b']), e['tops']):
+            ends.setdefault((round(p[0], 3), round(p[1], 3)), set()).add(t)
+    assert all(len(v) == 1 for v in ends.values()), 'two faces at one point have one top there'
+
+
+def test_sand_wears_sand_however_much_cliff_the_map_has():
+    rows = ['.....', '.WWW.', '.....']
+    files = scene('d', walls=[('cliff01_com', 9.0, 9.0, 12.0, 9.0, -1.0, 0.0), ('cliff01_com', 9.0, 11.0, 12.0, 11.0, -1.0, 0.0)],
+                  tops=[('sevii_floor_sand', (0, 0))])
+    got = run_plan(rows, files, land_of(rows, 'sevii_floor_sand'))
+    assert [r['material'][1].split('|')[0] for r in got['runs'] if r['source'] == 'made'] == ['sevii_floor_sand']
+
+
+def test_a_ledge_breaks_the_run_and_the_step_is_closed_by_the_higher_top():
+    rows = ['......', '.WWWW.', '......']
+    files = scene('e', walls=[('cliff01_com', 9.0, 9.0, 12.0, 9.0, -1.0, 0.0)])
+    got = run_plan(rows, files, land_of(rows, 'soil05_com'), lift=[((3, 0), 1.0), ((4, 0), 1.0)])
+    north = sorted((e for e in got['edges'] if e['d'] == (0, -1)), key=lambda e: e['water'][0])
+    assert [max(e['tops']) for e in north] == [0.0, 0.0, 1.0, 1.0]
+    assert len([r for r in got['runs'] if r['source'] == 'made']) >= 2
+
+
+def test_a_decked_edge_has_no_face_and_keeps_its_bed():
+    got = run_plan(POND, scene('f', walls=[('cliff01_com', 9.0, 9.0, 12.0, 9.0, -1.0, 0.0)]), land_of(POND, 'soil05_com'),
+                   decked=lambda x, z: z < 0.5)
+    assert {e['source'] for e in got['edges'] if e['d'] == (0, -1)} == {'none'}
+    assert (1, 1) in got['beds']
