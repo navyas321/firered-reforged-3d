@@ -3477,8 +3477,8 @@ def fill_kind(fm, x, z):
     if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
-    if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()) or line_kind(fm, x, z) == 'fence':
-        return 'fence'      # R17: and a lane map's rail; D-716: and any metatile that draws a post or railing (the map's `fence_metatiles`, as world_fill.rs is_fence reads it)
+    if metatile in world_fit.FENCES or metatile in set(fm.get('fence_metatiles') or []) or (x, z) in (fm.get('rails') or ()) or line_kind(fm, x, z) in ('fence',) + POSTS:
+        return 'fence'      # BUG-023393bd: and FireRed's brown posts; R17: and a lane map's rail; D-716: and any metatile that draws a post or railing (the map's `fence_metatiles`, as world_fill.rs is_fence reads it)
     for p in fm.get('props', []):
         if p.get('kind') in ('house', 'lab') and p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1]:
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a

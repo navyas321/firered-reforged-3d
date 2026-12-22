@@ -224,7 +224,8 @@ def test_fill_kind_on_the_real_maps_route18_rail_and_three_island_rows():
         assert r18['tiles'][z][17] == 'X' and area_rules.fill_kind(r18, 17, z) == 'fence' and area_rules.fill_kind(dict(r18, fence_metatiles=[]), 17, z) == 'rock', z
     t3 = maps['three_island']
     for x, z in ((16, 6), (17, 6), (20, 8), (20, 9), (20, 10)):
-        assert area_rules.fill_kind(t3, x, z) == 'fence' and area_rules.fill_kind(dict(t3, fence_metatiles=[]), x, z) == 'rock', (x, z)
+        assert area_rules.fill_kind(t3, x, z) == 'fence' and (area_rules.line_kind(t3, x, z) in area_rules.POSTS      # (BUG-023393bd: a brown post is a fence by the kind table itself)
+                or area_rules.fill_kind(dict(t3, fence_metatiles=[]), x, z) == 'rock'), (x, z)
 
 
 def test_a_sevii_map_draws_a_fence_metatile_cell_as_ground_not_as_a_cliff_wall():
