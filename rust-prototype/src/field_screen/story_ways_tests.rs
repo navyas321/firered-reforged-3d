@@ -940,7 +940,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     // No way on from here by the maps: out through a door that has one back, and in again by another, then the way is planned anew.
                     let warps_of = |m: &str| world.map(m).warps.iter().filter(|w| takes_him(world.map(m), w.at)).map(|w| (w.at, w.map.clone())).collect::<Vec<_>>();
                     let Some((at, x)) = detour_warp(&warps_of, &cur, &dead, &detours) else {
-                        return Err(format!("no warp leads from {cur} to {map} (given up on {dead:?}; the last: {last_err})"));
+                        return Err(format!("no warp leads from {cur} to {map} (given up on {dead:?}; the last: {last_err}; maps walked {maps:?}; detours taken {detours:?}; failed warps {failed_warps:?})"));
                     };
                     detours.insert((cur.clone(), at));
                     detoured_from.insert(cur.clone());
@@ -955,7 +955,11 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
             match (door, here_map.connections.iter().find(|c| &c.map == next)) {
                 (Some(at), _) => (at, Goal::At(at)),
                 (None, Some(c)) => (Cell(-1, -1), Goal::Edge(c.direction.clone())),
-                _ => return Err(format!("{cur}: no warp or connection to {next}")),
+                _ => return Err(format!(
+                    "{cur}: no warp or connection to {next} from part {} at {pos:?}; its warps to it (cell, takes him, part): {:?}; failed warps {failed_warps:?}; maps walked {maps:?}",
+                    part_of(here_map, pos),
+                    here_map.warps.iter().filter(|w| &w.map == next).map(|w| (w.at, takes_him(here_map, w.at), part_of(here_map, w.at))).collect::<Vec<_>>()
+                )),
             }
         };
         match walk_goal(app, &goal) {
@@ -1144,7 +1148,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
     }
     let field = app.world().resource::<Field>();
     let game = &app.world().resource::<Simulation>().game;
-    Err(format!("the way to {map} {cell:?} never ends; he is at {:?}; active {} sighting {} battle {} pending {:?} waiting {} label {} said {said:?}", here(app), field.active(), field.sighting(), battle_on(app), game.pending_script, field.waiting_on(), field.script_label))
+    Err(format!("the way to {map} {cell:?} never ends; he is at {:?}; active {} sighting {} battle {} pending {:?} waiting {} label {} said {said:?}; maps walked {maps:?}; failed warps {failed_warps:?}; given up on {dead:?}", here(app), field.active(), field.sighting(), battle_on(app), game.pending_script, field.waiting_on(), field.script_label))
 }
 
 /// To a cell beside `target` on `map`, the first of them he reaches.
