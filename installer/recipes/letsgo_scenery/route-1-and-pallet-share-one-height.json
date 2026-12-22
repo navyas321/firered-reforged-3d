@@ -1,0 +1,9 @@
+{
+  "id": "route-1-and-pallet-share-one-height",
+  "areas": [
+    "route1"
+  ],
+  "changes": "Where Pallet Town meets Route 1, the blocked ground along their shared edge stood at two heights; it has one height",
+  "gains": "one height along the edge between Pallet Town and Route 1",
+  "at": "1.4.0"
+}
