@@ -279,3 +279,40 @@ def faces(found, solids):
             free = [v for lo, hi in taken for v in (lo - half, hi + half) if line - 0.5 + half <= v <= line + 0.5 - half and not holds(v)]
             out[c] = round(min(free, key=lambda v: abs(v - line)), 3) if free else None
     return out
+
+
+def donor_from(tris, post_max=area_rules.FENCE_RAIL_MIN):
+    """Rule c: one donor out of a whole fence's triangles (((x, y, z) x3), standing on y = 0): {post, span, length} as `lay` takes them. The posts are the
+    vertex-joined groups shorter than a rail; the span is every rail triangle between the middles of the first two posts, turned along +x. A fence with no posts
+    of its own (a one-mesh panel, a flat card) is one span with no post: it is used whole."""
+    xs, zs = [v[0] for t in tris for v in t], [v[2] for t in tris for v in t]
+    a = 0 if max(xs) - min(xs) >= max(zs) - min(zs) else 2
+    b = 2 - a
+    parent = list(range(len(tris)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    seen = {}
+    for i, t in enumerate(tris):
+        for v in t:
+            j = seen.setdefault(tuple(round(c, 3) for c in v), i)
+            parent[find(i)] = find(j)
+    groups = {}
+    for i, t in enumerate(tris):
+        groups.setdefault(find(i), []).append(t)
+    size = lambda g: max(v[a] for t in g for v in t) - min(v[a] for t in g for v in t)
+    posts = sorted((g for g in groups.values() if size(g) < post_max), key=lambda g: min(v[a] for t in g for v in t))
+    rails = [t for g in groups.values() if size(g) >= post_max for t in g]
+    mid = lambda g, k: (min(v[k] for t in g for v in t) + max(v[k] for t in g for v in t)) / 2
+    turned = lambda t, a0, b0: tuple((v[a] - a0, v[1], v[b] - b0) for v in t)
+    if len(posts) < 2:
+        lo = min(v[a] for t in tris for v in t)
+        return dict(post=[], span=[turned(t, lo, mid(tris, b)) for t in tris], length=size(tris))
+    first, second = mid(posts[0], a), mid(posts[1], a)
+    across = mid(posts[0], b)
+    span = [turned(t, first, across) for t in rails if first - 1e-6 <= sum(v[a] for v in t) / 3 <= second + 1e-6]
+    span = [tuple((min(max(x, 0.0), second - first), y, z) for x, y, z in t) for t in span]      # cut at the posts' middles, where the cut is hidden
+    return dict(post=[turned(t, first, across) for t in posts[0]], span=span, length=second - first)

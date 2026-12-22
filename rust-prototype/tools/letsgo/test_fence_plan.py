@@ -114,3 +114,14 @@ def test_the_face_of_a_thing_in_the_line_is_found_inside_the_cell_and_a_full_cel
     whole_cell = (2.5, 3.5, 0.4, 1.6)         # over all of cell (3, 1)
     beside = (3.5, 4.5, 1.2, 1.6)             # in cell (4, 1), clear of the line
     assert F.faces(found, [half_cell, whole_cell, beside]) == {(2, 1): 1.3, (3, 1): None}
+
+
+def test_a_donor_is_a_post_and_one_span_cut_at_the_post_middles():
+    post = lambda x: [((x - 0.1, 0.0, 5.0), (x + 0.1, 0.0, 5.0), (x, 0.4, 5.0))]
+    rail_tris = [((0.9, 0.3, 5.0), (4.1, 0.3, 5.0), (4.1, 0.32, 5.0))]      # one long rail past both end posts
+    d = F.donor_from(post(1.0) + post(2.5) + post(4.0) + rail_tris)
+    assert d['length'] == 1.5 and len(d['post']) == 1
+    assert sorted({v[0] for t in d['span'] for v in t}) <= [0.0, 1.5] and max(v[0] for t in d['span'] for v in t) == 1.5
+    assert sorted(round(v[0], 3) for v in d['post'][0]) == [-0.1, 0.0, 0.1], 'the post about its own foot'
+    panel = F.donor_from([((2.0, 0.0, 3.0), (4.0, 0.0, 3.0), (4.0, 0.4, 3.0))])
+    assert panel['post'] == [] and panel['length'] == 2.0
