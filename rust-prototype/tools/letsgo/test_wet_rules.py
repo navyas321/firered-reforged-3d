@@ -216,6 +216,44 @@ class Wet(unittest.TestCase):
         got = wet_rules.plan(fm_of(tiles), [path, water], grid, 1)
         self.assertEqual(sorted((c, y) for c, y, _ in got['raised']), [((2, 2), 0.0), ((3, 2), 0.0)])
 
+    def test_the_wall_cells_in_the_pens_pit_come_up_with_it(self):
+        # pit-walls (BUG-f9d22097): Fuchsia's pens are one hole, walls and all; the pocket raised alone left a black ditch along the walls
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7 for _ in range(7)]
+        for z in (1, 2, 3):
+            for x in (1, 2, 3):
+                grid[z][x] = -1.0
+        path = os.path.join(folder, 'ground.glb')
+        hr.write_walk(path, [((x, z), 'grass01_com') for z in range(5) for x in range(5)], {}, [], grid, 1)
+        got = wet_rules.plan(fm_of(self.WALLED), [path], grid, 1)
+        self.assertEqual(sorted((c, y) for c, y, _ in got['raised']), [((x, z), 0.0) for x in (1, 2, 3) for z in (1, 2, 3)])
+
+    def test_a_walled_pool_in_a_pit_has_its_walls_raised_and_its_sheet_brought_under_the_land(self):
+        folder = tempfile.mkdtemp()
+        tiles = ['.....', '.XXX.', '.XWX.', '.XXX.', '.....']
+        grid = [[0.0] * 7 for _ in range(7)]
+        for z in (1, 2, 3):
+            for x in (1, 2, 3):
+                grid[z][x] = -1.0
+        path = os.path.join(folder, 'ground.glb')
+        hr.write_walk(path, [((x, z), 'grass01_com') for z in range(5) for x in range(5)], {}, [], grid, 1)
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+        pos = [(1.5, 0.5, 1.5), (2.5, 0.5, 1.5), (2.5, 0.5, 2.5), (1.5, 0.5, 2.5)]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc([(p[0], p[2]) for p in pos], 'VEC2')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='water', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        water = os.path.join(folder, 'water.glb')
+        g.save(water)
+        fm = fm_of(tiles)
+        walls = wet_rules.pit_walls(fm, grid, 1, wet_rules.walled_pools(fm))
+        self.assertEqual(sorted(walls), sorted((x, z) for x in (1, 2, 3) for z in (1, 2, 3) if (x, z) != (2, 2)), "the pool's floor is its bed")
+        self.assertEqual(wet_rules.sink_pool_water(fm, [path, water], grid, 1, lambda *a: None), [water])
+        self.assertEqual({round(v[1], 3) for _, t in hr.triangles(water) for v in t} if hasattr(hr, 'triangles') else {round(v[1], 3) for _, t, _uv in hr.triangles_uv(water) for v in t}, {-0.1})
+        self.assertEqual(wet_rules.sink_pool_water(fm, [path, water], grid, 1, lambda *a: None), [], 'once under the land, it stays')
+
     def test_a_walled_pocket_that_is_not_under_the_land_beyond_is_left_alone(self):
         self.assertEqual(self.pen(self.WALLED, 0.05)['raised'], [])
         self.assertEqual(self.pen(self.WALLED, -0.05)['raised'], [], "a hair under the land: not a pit")
