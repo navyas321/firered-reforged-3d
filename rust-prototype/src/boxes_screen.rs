@@ -252,6 +252,10 @@ impl BoxesScreen {
         if self.release.is_some() {
             return false;
         }
+        // B that leaves the storage is SE_PC_OFF alone (`controls`).
+        if hook == "menu.back" && self.item_menu.is_none() && self.actions.is_none() {
+            return self.held.is_none() && !self.choosing;
+        }
         hook == "menu.confirm" && (self.item_menu.is_some() || self.actions == Some(ITEM))
     }
     /// The BAG picked (or B went back): the boxes are back as they were. GIVE says nothing (GiveChosenBagItem,
@@ -513,6 +517,10 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         if screen.held.is_some() {
             screen.held = None;
         } else {
+            if !screen.choosing {
+                // Task_OnBPressed (pokemon_storage_system_tasks.c 2025): leaving the storage.
+                super::sound_device::ask("pc.off");
+            }
             screen.open = false;
             screen.just_closed = true;
         }
@@ -1343,5 +1351,11 @@ pub(crate) mod tests {
         assert_eq!(press(&mut app, KeyCode::Space), vec!["SE_SELECT"]);
         assert_eq!(screen(&app), (None, None, None, Some(hi::PLACED_IN_BAG_LINE.to_string())));
         assert_eq!((app.world().resource::<Session>().state.party[0].held_item, potions(&app)), (0, vec![(potion, 999)]), "TAKE for a party place");
+        // BUG-11adf03a: leaving the storage is heard (Task_OnBPressed, pokemon_storage_system_tasks.c 2025: SE_PC_OFF), alone; a trade's chooser is no PC.
+        app.world_mut().resource_mut::<BoxesScreen>().open_from_menu();
+        assert_eq!(press(&mut app, KeyCode::ShiftLeft), vec!["SE_PC_OFF"]);
+        assert!(!app.world().resource::<BoxesScreen>().open);
+        app.world_mut().resource_mut::<BoxesScreen>().open_for_choice();
+        assert!(!press(&mut app, KeyCode::ShiftLeft).contains(&"SE_PC_OFF"));
     }
 }
