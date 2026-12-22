@@ -41,6 +41,7 @@ from collections.abc import Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
+import glb_stage
 import gf2glb  # noqa: E402
 import material_anim  # noqa: E402
 import gfbmdl  # noqa: E402
@@ -3860,10 +3861,76 @@ def beam_piece(out, w, d):
     return [round(2 * half, 3), round(max(ys) - min(ys), 3), round(max(p[2] for p in pos) - min(p[2] for p in pos), 3)], [round(min(ys), 3), round(max(ys), 3)]
 
 
-def _made_parts(out, parts, tops_out=False):
+SKIN = [None]   # rule 1 (ROOMS-WHOLE): the pictures of the room being made, {role: png}, that its made pieces wear (`room_skins`)
+BEVEL = 0.03    # the cut on a made box's four top edges, in cells
+
+
+def skin_for(mdl, texdir, role):
+    """The picture of the room's own model's material with the most surface among those whose name holds a word of `role` (room_rules.json made_skins);
+    None where the model has none (the piece then keeps FireRed's tile colour)."""
+    words = _RULES["made_skins"][role]["words"]
+    named = lambda name: any(t == w or (len(w) > 3 and t.startswith(w)) for t in re.findall("[a-z]+", name.lower()) for w in words)
+    area = collections.defaultdict(float)
+    for tri in mdl.triangles(range(len(mdl.m["bones"]))):
+        area[tri[0]] += surface_area([tri])
+    for mi in sorted(area, key=lambda m: -area[m]):
+        mat = mdl.m["materials"][mi]
+        if not named(mat.get("name", "")):
+            continue
+        sampler = gf2glb.choose(mat["shader"] or "", mat, mdl.m, 1.0, 0.0)[0]
+        picture = gf2glb.tex_name(mdl.m, mat, sampler) if sampler else None
+        if picture and os.path.exists(os.path.join(texdir, picture + ".png")):
+            return os.path.join(texdir, picture + ".png")
+    return None
+
+
+def room_skins(mdl, texdir):
+    """{role: png} of the roles the room's model has a material for."""
+    found = {role: skin_for(mdl, texdir, role) for role in _RULES["made_skins"] if role != "_comment"}
+    return {role: picture for role, picture in found.items() if picture}
+
+
+def _skinned(parts, skin):
+    """`parts` with each part of a role the room has a picture for laid with it, the parts of one role keeping how light they are beside each other."""
+    role = {key: r for r, v in _RULES["made_skins"].items() if r != "_comment" for key in v["parts"]}
+    light = lambda rgba: 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+    top = {}
+    for key, rgba, *_ in parts:
+        top[role.get(key)] = max(top.get(role.get(key), 0.0), light(rgba))
+    out = []
+    for part in parts:
+        key, rgba, solids, *picture = part
+        r = role.get(key)
+        if picture or r not in skin:
+            out.append(part)
+            continue
+        k = max(0.4, light(rgba) / top[r]) if top[r] else 1.0
+        out.append((key, (k, k, k, rgba[3]), solids, skin[r]))
+    return out
+
+
+def _bevelled(lo, hi):
+    """The faces [(corners, normal)] of a box whose four top edges are cut BEVEL wide: bottom, sides up to the cut, the four cuts, the top inside them."""
+    (x0, y0, z0), (x1, y1, z1), b = lo, hi, BEVEL
+    low = [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)]
+    mid = [(x, y1 - b, z) for x, _, z in low]
+    top = [(x0 + b, y1, z0 + b), (x1 - b, y1, z0 + b), (x1 - b, y1, z1 - b), (x0 + b, y1, z1 - b)]
+    out = [(low, (0.0, -1.0, 0.0)), (top, (0.0, 1.0, 0.0))]
+    r = math.sqrt(0.5)
+    for i, (nx, nz) in enumerate(((0.0, -1.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0))):
+        j = (i + 1) % 4
+        out.append(([low[i], low[j], mid[j], mid[i]], (nx, 0.0, nz)))
+        out.append(([mid[i], mid[j], top[j], top[i]], (nx * r, r, nz * r)))
+    return out
+
+
+def _made_parts(out, parts, tops_out=False, skin=None):
     """The pieces of the rooms that Let's Go has no part for: one glb of flat-coloured solids. `parts` is a list of
     (material key, rgba, [(lo, hi) boxes] or [("disc", cx, cy, cz, radius, depth, sides)]) made facing south (+z front), centred on
     x and z, one cell to a metre. Returns the size and the y range, as `beam_piece` does."""
+    skin = SKIN[0] if skin is None else skin
+    if skin:
+        parts = _skinned(parts, skin)
     g = gf2glb.GLB()
     prims = []
     allpos = []
@@ -3960,6 +4027,15 @@ def _made_parts(out, parts, tops_out=False):
                 idx += [base + i for i in tris]
                 continue
             lo, hi = solid
+            if hi[0] - lo[0] > 0.2 and hi[2] - lo[2] > 2 * BEVEL and hi[1] - lo[1] > 2 * BEVEL:
+                for corners, n in _bevelled(lo, hi):
+                    u, v = [corners[1][k] - corners[0][k] for k in range(3)], [corners[2][k] - corners[0][k] for k in range(3)]
+                    facing = sum(c * a for c, a in zip((u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]), n))
+                    base = len(pos)
+                    pos += corners if facing > 0 else corners[::-1]
+                    nr += [n] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
             for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
                 n = [0.0, 0.0, 0.0]
                 n[axis] = float(sign)
@@ -4548,21 +4624,27 @@ def _escalator(out, w, d, colour, up, treads=None, rise=None, picture=None):
         rails = [("prism", x - 0.06, x + 0.06, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, front - 0.05, hz - 0.08), (x + 0.03, front + 0.56, hz - 0.02)) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, back - 0.05, -hz + 0.02), (x + 0.03, back + 0.56, -hz + 0.08)) for x in (-hx * 0.9, hx * 0.9)]
-        parts = [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
-                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
+        if rise is None:      # rule 1: an escalator is glass sides as high as its rail, a dark handrail on them, no grey body; a flight of stairs is as it was
+            sides = [("prism", x - 0.02, x + 0.02, hz, 0.0, front + 0.55, -hz, 0.0, back + 0.55) for x in (-hx * 0.9, hx * 0.9)]
+            rails = [("prism", x - 0.04, x + 0.04, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
+        parts = [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads),
+                 ("glass" if rise is None else "sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+                 ("handrail" if rise is None else "rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
         if picture:      # BUG-1f1cbd9d: the room's own picture on the flight; the colour only shades it
             parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (1.0, 0.7, 0.5))]
         return _made_parts(out, parts)
-    treads, rails = [], []
+    high = rise or ESCALATOR_RISE
+    treads = []
     for i in range(n):
         z1 = hz - i * dz
-        z0 = z1 - dz
-        top = sign * (rise or ESCALATOR_RISE) * (i + 1) / n
+        top = sign * high * (i + 1) / n
         lo = min(0.0, top - 0.12) if up else top - 0.12
-        treads.append(((-hx * 0.8, lo if up else top - 0.12, z0), (hx * 0.8, top, z1)))
-        for sx in (-1, 1):
-            rails.append(((sx * hx * 0.9 - 0.04, top, z0), (sx * hx * 0.9 + 0.04, top + 0.85, z1)))
-    return _made_parts(out, [("treads", tone(colour, (0.62, 0.62, 0.66, 1.0), 0.9), treads), ("rails", tone(colour, (0.30, 0.30, 0.34, 1.0), 0.6), rails)])
+        treads.append(((-hx * 0.8, lo if up else top - 0.12, z1 - dz), (hx * 0.8, top, z1)))
+    front, back = sign * high / n, sign * high      # the treads' line, front to back
+    glass = [("prism", x - 0.02, x + 0.02, hz, front - 0.12, 0.55, -hz, back - 0.12, back + 0.55) for x in (-hx * 0.9, hx * 0.9)]
+    rails = [("prism", x - 0.04, x + 0.04, hz, 0.55, 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
+    return _made_parts(out, [("treads", tone(colour, (0.62, 0.62, 0.66, 1.0), 0.9), treads), ("glass", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), glass),
+                             ("handrail", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)])
 
 
 def escalator_up_piece(out, w, d, colour=None):
@@ -4594,7 +4676,7 @@ def stairs_down_piece(out, w, d, colour=None, picture=None):
     return _made_parts(out, parts)
 
 
-def counter_piece(out, w, d, colour=None, h=0.70, long=1.0, deep=None):
+def counter_piece(out, w, d, colour=None, h=0.70, long=1.0, deep=None, skin=None):
     """borrowed-furn (12-21): a counter made by rule where the room's own model has none that fits its rows (a Center's upper floor, a gate, the Pokemon Tower): ONE straight cell of it,
     which a kind that repeats lays side by side along each run (RC-19 i), `h` high (0.7): a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
     slab a little proud of it. Floor at y = 0."""
@@ -4602,7 +4684,7 @@ def counter_piece(out, w, d, colour=None, h=0.70, long=1.0, deep=None):
     hx = long / 2
     body = [((-hx, 0.0, -hz), (hx, h - 0.04, hz))]
     top = [((-hx, h - 0.04, -hz * 1.06), (hx, h, hz * 1.06))]
-    return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)])
+    return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)], skin=skin)
 
 
 def counter_runs(dest, stem, sizes, colour=None):
@@ -5160,7 +5242,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
     rest = bytes(data[20 + jlen:])
     new = bytearray(data[:12]) + struct.pack("<I", len(body)) + bytes(data[16:20]) + body + rest
     struct.pack_into("<I", new, 8, len(new))
-    open(path, "wb").write(bytes(new))
+    glb_stage.put(path, bytes(new))
     return out
 
 
@@ -5629,8 +5711,7 @@ def two_sided(path):
     j["buffers"][0]["byteLength"] = len(blob)
     head = json.dumps(j, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+    glb_stage.put(path, struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
 
 
 def seen_from_behind(laid, kind, blocked):
@@ -5687,8 +5768,7 @@ def screen_in_frame(path, colour=(0.08, 0.08, 0.14, 1.0)):
     j["buffers"][0]["byteLength"] = len(blob)
     head = json.dumps(j, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+    glb_stage.put(path, struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
     return True
 
 
@@ -6524,6 +6604,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             continue
         own = model(room["letsgo"])
         texdir = textures_for(romfs, own.folder, work)
+        SKIN[0] = room_skins(own, texdir) if own.m.get("bones") else None      # rule 1: what this room's made pieces wear
         if own.m.get("bones"):
             fit_box(own, texdir)
         entry = {"letsgo": room["letsgo"], "pieces": {}}
@@ -6559,8 +6640,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file), "wall"))      # vermilion-gym-machines: copied by plain_wall
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
-            if tint_of(own, t):
-                entry["wall"]["tint"] = tint_of(own, t)
+            if wall_tinted(rooms_data, name, tint_of(own, t)):
+                entry["wall"]["tint"] = wall_tinted(rooms_data, name, tint_of(own, t))
             entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
             for side, (picture, along, up) in side_walls(own, texdir, t).items():
                 other = f"{own.folder}_{picture}.png"
@@ -7578,6 +7659,7 @@ def make_rooms(run, rooms, log=print, announce=None):
 
     while WAY_NOTES:
         log(WAY_NOTES.pop(0))
+    SKIN[0] = None
     return dict(rooms=manifest["rooms"], scaled=scaled, walls=walls, left=left, unbound=unbound, copies=copies)
 
 
@@ -7896,6 +7978,14 @@ MAKERS.update({"round_window": round_window_piece, "quay_rail": quay_rail_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
+
+
+def wall_tinted(rooms_data, name, tint):
+    """The room's wall tint: the model's own `tint` (or None) times the colour a `wall_tints` row gives the room (the Pokemon Tower's purple)."""
+    row = rooms_data.get("wall_tints", {}).get(name)
+    if not row:
+        return tint
+    return [round(a * b, 3) for a, b in zip(tint or (1.0, 1.0, 1.0), row)]
 
 
 def made_how(rooms_data, name, kind):
