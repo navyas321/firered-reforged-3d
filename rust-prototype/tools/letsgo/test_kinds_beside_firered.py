@@ -70,6 +70,7 @@ def test_the_pieces_that_were_another_thing_are_made_as_firereds():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rooms.json"), encoding="utf-8") as f:
         data = json.load(f)
     pins = [("CeladonCity_Condominiums_1F", "machine", "table_computer"), ("CeladonCity_Condominiums_2F", "machine", "table_computer"), ("SilphCo_3F", "machine", "console"), ("SilphCo_4F", "machine", "console"), ("SilphCo_5F", "machine", "console"), ("SilphCo_6F", "machine", "console"), ("SilphCo_9F", "machine", "console"), ("RocketHideout_B4F", "machine", "console"), ("SaffronCity_CopycatsHouse_2F", "machine", "game_box"), ("SilphCo_11F", "counter", "table"), ("PokemonMansion_1F", "shelf", "rack"), ("PokemonMansion_B1F", "shelf", "rack"), ("CeruleanCity_BikeShop", "shelf", "rack"), ("CeladonCity_DepartmentStore_3F", "display case", "console"), ("Route12_NorthEntrance_1F", "counter", "counter"), ("Route5_SouthEntrance", "counter", "counter"), ("Route6_NorthEntrance", "counter", "counter"), ("CeladonCity_Hotel", "counter", "counter"), ("CeruleanCity_BikeShop", "counter", "counter"), ("CinnabarIsland_PokemonLab_Entrance", "counter", "counter"), ("PewterCity_Museum_2F", "counter", "counter")]
+    pins += [("PewterCity_Museum_1F", "notice", "plaque"), ("PewterCity_Museum_1F", "chair", "plinth")]  # BUG-c35956a7
     for name, kind, how in pins:
         assert R.made_how(data, name, kind) == how and how in R.MAKERS, (name, kind, how)
     assert R.made_how(data, "TrainerTower_Lobby", "statue") is None, "the Lobby takes a Pokemon statue"

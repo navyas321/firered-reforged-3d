@@ -552,6 +552,8 @@
     {"map": "CeladonCity_Hotel", "kind": "counter", "how": "counter", "colour": [0.88, 0.84, 0.9], "why": "pieces-another-thing: seen beside FireRed's drawing; a pale lilac counter"},
     {"map": "CeruleanCity_BikeShop", "kind": "counter", "how": "counter", "colour": [0.74, 0.9, 0.98], "why": "pieces-another-thing: seen beside FireRed's drawing; a white and pale blue counter"},
     {"map": "CinnabarIsland_PokemonLab_Entrance", "kind": "counter", "how": "counter", "colour": [0.74, 0.9, 0.98], "why": "pieces-another-thing: seen beside FireRed's drawing; a pale blue counter"},
-    {"map": "PewterCity_Museum_2F", "kind": "counter", "how": "counter", "colour": [0.87, 0.8, 0.3], "why": "pieces-another-thing: seen beside FireRed's drawing; a yellow counter"}
+    {"map": "PewterCity_Museum_2F", "kind": "counter", "how": "counter", "colour": [0.87, 0.8, 0.3], "why": "pieces-another-thing: seen beside FireRed's drawing; a yellow counter"},
+    {"map": "PewterCity_Museum_1F", "kind": "notice", "how": "plaque", "why": "BUG-c35956a7: FireRed draws two small gold plaques on the back wall; the pamphlet lay as a brown square"},
+    {"map": "PewterCity_Museum_1F", "kind": "chair", "how": "plinth", "colour": [0.85, 0.72, 0.3], "why": "BUG-c35956a7: FireRed draws a gold stand under the OLD AMBER, which hung over an office chair's seat"}
  ]
 }
