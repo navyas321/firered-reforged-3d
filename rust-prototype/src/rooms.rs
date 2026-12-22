@@ -2931,11 +2931,24 @@ mod tests {
                 assert!(p.pieces.iter().any(|q| q.kind == kind && q.stand && q.cells.contains(&Cell(x, z))), "{source}: no {kind} at ({x}, {z})");
             }
         }
-        for (source, cells) in [("CeladonCity_Gym", &[(4, 5), (6, 6)][..]), ("CeruleanCity_Gym", &[(3, 4), (7, 6), (13, 17)])] {
+        for (source, cells) in [("CeladonCity_Gym", &[(4, 5), (6, 6)][..]), ("CeruleanCity_Gym", &[(3, 4), (7, 6), (13, 17)]),
+            ("PokemonTower_5F", &[(9, 8), (10, 9), (11, 10)]), ("Route25_SeaCottage", &[(2, 6), (3, 7), (11, 5), (12, 6)]),
+            ("CeruleanCity_House2", &[(7, 3), (8, 4), (9, 4), (5, 2), (7, 6)]), ("CeruleanCity_BikeShop", &[(2, 4), (9, 6)]),
+            ("CeladonCity_DepartmentStore_1F", &[(6, 2)]), ("CeladonCity_DepartmentStore_5F", &[(6, 2)])] {
             let p = of(source);
             for &(x, z) in cells {
                 assert!(p.marked.contains(&Cell(x, z)), "{source}: no floor mark at ({x}, {z})");
             }
+        }
+    }
+
+    /// The Cinnabar Lab's yellow slatted tables with stools round them are tables, not crates.
+    #[test]
+    fn the_labs_yellow_tables_are_tables() {
+        let w = world();
+        for (source, cell) in [("CinnabarIsland_PokemonLab_Lounge", Cell(7, 5)), ("CinnabarIsland_PokemonLab_ExperimentRoom", Cell(11, 6))] {
+            let p = plan(w.maps.iter().find(|m| m.source == source).expect(source));
+            assert!(p.pieces.iter().any(|q| q.kind == "table" && q.cells.contains(&cell)), "{source}: no table at {cell:?}");
         }
     }
 
