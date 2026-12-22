@@ -1348,6 +1348,21 @@ def ledge_ground(fm, grid, res, log=print, covered=()):
                     best[(j, i)] = (wt, high if along <= 0.5 else high - LEDGE_STEP)
     for (j, i), (wt, target) in best.items():
         grid[j][i] = round(old[j][i] * (1 - wt) + target * wt, 3)
+    # route17-18-kerb-133 (BUG-445face1): one plain cell between two cells that got the drop is FireRed's way through. The drop of both sides' blend stood in
+    # it as a step across the road: the whole of it is walked as a slope over that cell. (A released map keeps its ground.)
+    built = {(x, z): d for x, z, d in todo}
+    gaps = set()
+    for (x, z), d in built.items():
+        a = (abs(d[1]), abs(d[0]))      # along the run
+        c = (x + a[0], z + a[1])
+        if c not in built and built.get((c[0] + a[0], c[1] + a[1])) == d and area_rules.walkable(fm, *c) and not fm.get('steps_kept'):
+            gaps.add((c, d))
+    for (x, z), d in sorted(gaps):
+        high = terrain.sample(res, old, x - d[0], z - d[1])
+        for j in range(z * res, (z + 1) * res):
+            for i in range(x * res, (x + 1) * res):
+                along = ((i + 0.5) / res - 0.5 - x) * d[0] + ((j + 0.5) / res - 0.5 - z) * d[1]
+                grid[j][i] = round(high - LEDGE_STEP * min(1.0, max(0.0, along + 0.5)), 3)
     log(f"{fm['id']}: {len(todo)} ledge cell(s) the ground did not step at get FireRed's drop")
     return len(todo)
 
