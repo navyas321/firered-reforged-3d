@@ -53,7 +53,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Game**
 
 - The help system is in: press F (RT on a controller), or choose HELP in the START menu, for FireRed's own answers about the place you stand in.
-- TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, from the bag or SELECT.
+- TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, with its own music, from the bag or SELECT.
 - The GRAND MASTER title can be won: the eight Master Trainers missing from Route 23 and Victory Road stand there now.
 - Two crashes are fixed: when crossing between maps, and when the Cerulean gym fight began.
 - Eggs hatch as they should: walking no longer sets them back.
