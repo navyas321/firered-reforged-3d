@@ -6,6 +6,8 @@
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
+    {"match": "^check\\|C11\\|", "entry": "update-stands-still"},
+    {"match": "^look\\|route14-entrance-fix-did-not-hold$", "entry": "route14-entrance-torn"},
     {"match": "^look\\|route21-sand-wedges$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^look\\|pewter-museum-rocks$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^look\\|saffron-row-stand-ins$", "not_a_fault": "mended in 1.3.2"},
