@@ -103,6 +103,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
 - Cave floors lie level with no ragged plates or gaps, cave stairs wear the floor's picture, and cave gates are dark inside.
 - Cave walls have no black gaps at their foot.
+- No fence is drawn across open ground you walk through.
 
 **Maps: Sevii Islands**
 
