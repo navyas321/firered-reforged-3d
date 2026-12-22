@@ -7749,8 +7749,9 @@ def finish_keys(out, romfs, maps_, remade=()):
         print(f'field: no keys written: {e}', flush=True)
         map_keys.forget(out, map_keys.load(out))
         return
-    entries = map_keys.load(out)
-    for m in remade:      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
+    # remade None: the run made EVERY map, so no old key stands: a map whose part raised or wrote no fragment is keyed by its reach below, never by its old files' key
+    entries = {} if remade is None else map_keys.load(out)
+    for m in remade or ():      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
         entries.pop(m, None)
     entries.update({m: map_keys.rekey(e, g, r) for m, e in map_keys.take_fragments(out).items()})
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'scenery.json')) else {}
