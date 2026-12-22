@@ -811,15 +811,10 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
-def _jitter(x, z, side):
-    """A repeatable number in [0, 1) for one wall side: neighbouring sides do not step alike."""
-    return ((x * 73856093) ^ (z * 19349663) ^ (side[0] * 83492791 + side[1] * 2654435)) % 1000 / 1000.0
-
-
 def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
-    by TERRACE_STEP (a little more or less by cell: `_jitter`), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
+    by TERRACE_STEP (the same on every side: two faces that meet at a corner meet edge to edge, no slot between them), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
     rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
     made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
@@ -829,19 +824,25 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     made.setdefault('top', [])
     made.update(wall2=[], ledge=[], lip=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
-    for x, z, side in wall_runs(fm, is_wall):
-        if side is None:
-            continue
+    def ends(x, z, side):
         sx, sz = side
-        a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
-        b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+        return (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5), (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+
+    sides = [(x, z, side) for x, z, side in wall_runs(fm, is_wall) if side is not None]
+    # icefall-fall-panels: the ways the faces at each corner of the grid stand out; a corner is pushed out along all of them (a mitre), so a face and its
+    # neighbour end on the same edge at an outer and at an inner corner.
+    turned = {}
+    for x, z, side in sides:
+        for p in ends(x, z, side):
+            turned.setdefault(p, set()).add(side)
+    out = [(n - 1 - k) * TERRACE_STEP for k in range(n)]                      # how far band k stands out of the top band's face
+    for x, z, side in sides:
+        a, b = ends(x, z, side)
         top = ground(x, z) + looks['wall_height']
         ya, yb = ground(*a), ground(*b)
-        j = 0.6 + 0.8 * _jitter(x, z, side)
-        out = [(n - 1 - k) * TERRACE_STEP * j for k in range(n)]            # how far band k stands out of the top band's face
         ysa = [ya + (top - ya) * k / n for k in range(n + 1)]
         ysb = [yb + (top - yb) * k / n for k in range(n + 1)]
-        at = lambda p, o, y: (p[0] + sx * o, y, p[1] + sz * o)
+        at = lambda p, o, y: (p[0] + sum(s[0] for s in turned[p]) * o, y, p[1] + sum(s[1] for s in turned[p]) * o)
         for k in range(n):
             kind = 'wall2' if k % 2 else 'wall'
             made[kind].append([at(a, out[k], ysa[k]), at(b, out[k], ysb[k]), at(b, out[k], ysb[k + 1]), at(a, out[k], ysa[k + 1])])
