@@ -134,7 +134,8 @@ def test_the_old_trunk_rules_are_gone():
 def test_the_importer_runs_the_tree_step_on_the_maps_scenes_and_on_each_fills_copy():
     """From test_fill_trunks: the copy a fill plants ends as the map's own trees do."""
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'tree_tops.apply_glb(tmp, ' in src and "for e in entries_out:\n            tree_tops.apply_glb(" in src
+    scenes = "for e in entries_out:\n            made_path = os.path.join(out, os.path.basename(e['path']))\n            if tree_tops.apply_glb(made_path, "
+    assert 'tree_tops.apply_glb(tmp, ' in src and scenes in src
 
 
 def test_a_forests_grass_cards_fence_and_plants_are_no_trunk_and_no_leaf():
