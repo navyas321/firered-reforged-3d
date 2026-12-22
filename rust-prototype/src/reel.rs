@@ -436,7 +436,7 @@ pub(super) fn join_frames(frames: u32, fps: u32, bar: f64) -> u32 {
 /// The release tour's two scripted takes (promo/next/tour-takes.md): not reel shots (no cut, no card), filmed by name with `--reel` like them.
 /// door-open-anim: from two cells south of the Viridian Center's door (26,26) in, to the cell inside two rows above its exit warps (6..8,8), and back out
 /// to the cell south of the door. battle-wild-freeze: Route 1's battle (as route1-battle) with the battle screen held up 240 frames before the first move.
-pub(super) const TAKES: [Shot; 15] = [
+pub(super) const TAKES: [Shot; 16] = [
     Shot {
         name: "door-open-anim",
         start: ("viridian", Cell(26, 28)),
@@ -788,6 +788,31 @@ pub(super) const TAKES: [Shot; 15] = [
         lead: None,
         end: End::Hit,
         camera: Some((-std::f32::consts::FRAC_PI_2, POND_PITCH)),
+        event_frames: 0,
+        battle: false,
+        hold: 0,
+        max_frames: 4000,
+    },
+    // reel 2 W1 (pictures agent's spec, reel2-film-order.md): RED walks south down the path column x = 8 to (8,16), the pond's bank, and stands facing south; the camera
+    // behind him is turned half a turn (it looks south) and low (pitch POND_PITCH), so the pond and the open water past the map's edge fill the lower picture. The
+    // game's own camera distance is kept (the game has no setting for it).
+    Shot {
+        name: "pallet-pond-water",
+        start: ("pallet", Cell(8, 13)),
+        waypoints: &[("pallet", Cell(8, 16))],
+        hour: 12.,
+        follower: Some("SPECIES_PIKACHU"),
+        roaming: false,
+        turn: None,
+        tail: 160,
+        cut_seconds: 5,
+        sound: Sound::Effects,
+        event: Event::None,
+        party_extra: None,
+        moves: &[],
+        lead: None,
+        end: End::Hit,
+        camera: Some((std::f32::consts::PI, POND_PITCH)),
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -1155,6 +1180,8 @@ pub(super) fn drive(
                     let mon = firered_native_prototype::encounter::create_land_mon(data, state, species, level)?;
                     state.party.insert(0, mon);
                 }
+                // A take that names moves has them land: no miss roll (the reel shows the move, never "its attack missed!").
+                firered_native_prototype::battle::set_reel_lead_lands(take_lands_its_moves(shot));
                 if !shot.moves.is_empty() {
                     let mut ids = [0; 4];
                     for (slot, mv) in shot.moves.iter().take(4).enumerate() {
@@ -1408,6 +1435,11 @@ pub(super) fn shot_problems(world: &World, shot: &Shot) -> Vec<String> {
 
 /// The film mode's own setting: a shot with no battle in its plan is filmed with roamer contact off (a touch would open a battle the shot
 /// has no part for and stop the walk under it); a battle shot keeps it, its battle opens by a touch.
+/// Whether a take's lead never misses: when the take names the moves it plays (REEL-2-PLAN section 5), the film shows each one land.
+pub(super) fn take_lands_its_moves(shot: &Shot) -> bool {
+    !shot.moves.is_empty() /*RED*/
+}
+
 pub(super) fn contact_off(shot: &Shot) -> bool {
     !shot.battle
 }
@@ -2379,7 +2411,7 @@ mod tests {
     #[test]
     fn the_tour_takes_are_found_by_name_and_their_rows_hold() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt", "gym-misty", "route1-flame", "route1-beam", "nugget-pump", "cerulean-night", "sevii-dusk", "pallet-pond-low", "pallet-pond-low-e", "pallet-pond-low-w"] {
+        for name in ["door-open-anim", "battle-wild-freeze", "nugget-bridge", "nugget-bridge-bolt", "gym-misty", "route1-flame", "route1-beam", "nugget-pump", "cerulean-night", "sevii-dusk", "pallet-pond-low", "pallet-pond-low-e", "pallet-pond-low-w", "pallet-pond-water"] {
             assert!(SHOTS.iter().all(|s| s.name != name) && TAKES.iter().any(|s| s.name == name), "{name}");
             let take = shot_named(name).unwrap();
             assert_eq!(shot_problems(&world, take), Vec::<String>::new(), "{name}");
@@ -2495,6 +2527,41 @@ mod tests {
         let own = (prefs.angle, prefs.pitch);
         set_prefs(&mut prefs, pond);
         assert_eq!((prefs.angle, prefs.pitch), own, "a take with no camera keeps the game's own");
+    }
+
+    /// The takes that name the lead's moves have them land (no miss roll): every battle take of the second reel names its moves, the walking takes none.
+    #[test]
+    fn a_take_that_names_moves_has_them_land() {
+        for shot in SHOTS.iter() {
+            assert_eq!(take_lands_its_moves(shot), !shot.moves.is_empty(), "{}", shot.name);
+        }
+        for name in ["route1-beam", "route1-flame", "nugget-pump", "nugget-bridge-bolt"] {
+            assert!(take_lands_its_moves(shot_named(name).unwrap()), "{name}");
+        }
+        assert!(!take_lands_its_moves(shot_named("pallet-pond-water").unwrap()));
+    }
+
+    /// reel 2 W1 (pictures agent): the pond take stands RED at the pond's bank (8,16) facing south on the path column he walks down, with the camera behind him
+    /// (half a turn) and low, and the take is longer than the 154 frames the cut keeps.
+    #[test]
+    fn the_pond_water_take_walks_south_down_x_8_and_looks_south_over_the_pond() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let take = shot_named("pallet-pond-water").unwrap();
+        assert_eq!((take.start, take.waypoints), (("pallet", Cell(8, 13)), &[("pallet", Cell(8, 16))][..]));
+        assert_eq!(take.camera, Some((std::f32::consts::PI, POND_PITCH)));
+        assert_eq!(take.hour, 12.);
+        let pallet = world.map("pallet");
+        for z in 13..=16 {
+            assert!(pallet.walkable(Cell(8, z)), "(8,{z}) is walked on");
+        }
+        for x in 7..=10 {
+            for z in 17..=19 {
+                assert!(firered_native_prototype::surfable_behavior(pallet.behavior(Cell(x, z))), "({x},{z}) is the pond");
+            }
+        }
+        let steps = walk_steps(&world, take).0.unwrap() as u32;
+        assert_eq!(steps, 3);
+        assert!(steps * REEL_FPS / 3 + take.tail >= 154 + 30, "the cut's 154 frames lie inside the take");
     }
 
     /// The Nugget Bridge take: RED is set down and walks to his stand without any trainer but ETHAN being able to see him (a trainer sees
