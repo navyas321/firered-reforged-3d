@@ -7482,19 +7482,6 @@ def pier_props(mid, pier, root, log=print):
     return shift, set(r['gone']), trim
 
 
-def harbour_apron(out, mid, sea_dst, sides):
-    """sea-past-the-edge (BUG-bb4a0f42): past the sides a harbour's sea belongs to the import (`sides`: the game lays nothing there) the donor's rectangle ended in a hard
-    straight line with the sky beyond (south of Vermilion's harbour, 50 tiles out): it is carried on to the horizon as the other maps' is. [] with no such side."""
-    if not sides:
-        return []
-    far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
-    far = wet_rules.write_sea_apron(far_dst, sea_dst, sides)
-    if not far:
-        return []
-    return [dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the sides the import draws",
-                 sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far)]
-
-
 def make_ship(mid, rows, models, out, work, wet=None):
     """The ship's scene (`<map>_ship.glb`) and its manifest entry, at the root the map's pier model stands on. R1 (0.18.0): `wet` (SF-9's cells) are
     the cells the map's own water file already draws: the harbour sea leaves them out, so one sea lies over a cell, never two."""
@@ -7549,7 +7536,7 @@ def make_ship(mid, rows, models, out, work, wet=None):
     return [dict(path='letsgo/%s' % os.path.basename(pier_dst), source='bin/archive/field/%s/%s.gfpak (the pier)' % spec['pier'], pier=True,
                  sha256=hashlib.sha256(open(pier_dst, 'rb').read()).hexdigest()),
             dict(path='letsgo/%s' % os.path.basename(sea_dst), source='bin/archive/field/%s/%s.gfpak (the harbour sea)' % spec['sea'], sea=True,
-                 sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())] + harbour_apron(out, mid, sea_dst, spec['sea_edges']), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
+                 sha256=hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest())], dict(path='letsgo/%s' % os.path.basename(dst), source='bin/demo/res/ev0440_ship (the S.S. ANNE)', ship=True,
                 gone_with=dict(map=spec['object'][0], graphics=spec['object'][1]),
                 berth=dict(at=[spec['berth'][0], spec['berth'][1]], length=round(length, 3), depth=round(depth, 3), top=round(top, 3)),
                 leaving=dict(path='letsgo/%s' % os.path.basename(leave_dst), sha256=hashlib.sha256(open(leave_dst, 'rb').read()).hexdigest()),
