@@ -1054,6 +1054,16 @@ impl Field {
         }
         Ok(())
     }
+    /// Whether a coordinate trigger or a trainer's sight waits on the cell he stands on.
+    fn waits_here(&self, simulation: &Simulation, session: &Session) -> bool {
+        let game = &simulation.game;
+        if game.motion.is_some() || game.sky.is_some() {
+            return false;
+        }
+        let trigger = self.actor_data.maps.get(&game.map).is_some_and(|m| !matches!(m.coord_at(game.position, game.elevation, &session.state), Ok(None)));
+        let seen = self.actors.map == game.map && first_seeing(&self.actors, &self.data, &simulation.world, &game.map, game.position, &session.state).is_some();
+        trigger || seen
+    }
     fn target(&self, map: Option<[u8; 2]>) -> Result<(), String> {
         if let Some(number) = map {
             if self.actor_data.map_id(number)? != self.actors.map {
@@ -4015,6 +4025,24 @@ pub(super) fn sweet_tint_plain(
 /// The step-event block of `update` (FireRed field_control_avatar.c: what runs when a step ends, on the cell he stands on).
 /// The resources come as `&mut ResMut` so that only a real write marks one changed, as in the block before it moved.
 /// Returns whether it started something that ends the frame: a script, a dialogue, a battle, or an error (the block's early returns).
+/// `step_events` as the tick loop asks it: true, too, where the step ended on a cell the field's own frame has something to look at (a coordinate
+/// trigger, a trainer's sight), so the frame's ticks stop there: a held key would walk on before the look (C19: the Cycling Road's gates).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tick_step_events(
+    field: &mut ResMut<Field>,
+    simulation: &mut ResMut<Simulation>,
+    session: &mut ResMut<Session>,
+    prefs: &Preferences,
+    replay: &Replay,
+    battle: &mut ResMut<super::battle_screen::Screen>,
+    roamers: &super::roaming::Roamers,
+    sound: &mut ResMut<super::sound_device::SoundPlayer>,
+    started: bool,
+) -> bool {
+    let waits = field.waits_here(simulation, session);
+    step_events(field, simulation, session, prefs, replay, battle, roamers, sound, started) || waits
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn step_events(
     mut field: &mut ResMut<Field>,
@@ -4235,8 +4263,10 @@ pub(super) fn step_events(
             }
         }
         // Wild encounters are their own setting (on by default), not part of the partial original
-        // field scripts or the rival-battle shortcut (BL-2864).
+        // field scripts or the rival-battle shortcut (BL-2864). A trigger or a sight on this cell comes first (ProcessPlayerFieldInput): the
+        // step then counts no Repel step and rolls no wild Pokemon.
         if walked
+            && !field.waits_here(simulation, session)
             && prefs.wild_encounters
             && !field.active()
             && !started
