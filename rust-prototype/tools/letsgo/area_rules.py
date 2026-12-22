@@ -3299,6 +3299,29 @@ def line_kind(fm, x, z):
     return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
 
 
+# BUG-9f8873ae: FireRed draws a rock in the sea over four water cells (top left, top right, bottom left, bottom right); every fill pass reads blocked land ('X') only, so
+# none stood. primary/general's three pictures of it.
+SEA_ROCKS = ((0x110, 0x111, 0x118, 0x119), (0x1CB, 0x1CC, 0x1D3, 0x1D4), (0x212, 0x213, 0x21A, 0x21B))
+
+
+def sea_rocks(fm):
+    """Where FireRed's sea rocks stand, as (x, z) in cell coordinates: the common corner of each rock's four cells."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    mid = lambda x, z: fm['cells'][z * w + x] & 0x3ff
+    return [(x + 0.5, z + 0.5) for z in range(h - 1) for x in range(w - 1)
+            if fm['tiles'][z][x] == 'W' and (mid(x, z), mid(x + 1, z), mid(x, z + 1), mid(x + 1, z + 1)) in SEA_ROCKS]
+
+
+def sea_rock_source(fm, level, path):
+    """The sea rocks of a map as a source of the fills scene: the made rock written to `path` and its places (x, y, z, scale) at the water's `level`; None without any."""
+    at = sea_rocks(fm)
+    if not at:
+        return None
+    import import_letsgo_rooms as rooms
+    rooms.sea_rock_piece(path, 1.0, 1.0)
+    return path, [(x, level, z, 1.0) for x, z in at]
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""

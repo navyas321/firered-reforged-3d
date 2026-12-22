@@ -6532,6 +6532,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             else:
                 sources.append((path, [(float(x), y, float(z), kk)]))
             f['drawn'] = True
+        # BUG-9f8873ae: FireRed's rocks in the sea, at the water's level
+        rocks = area_rules.sea_rock_source(fm, heights.get('sea_level', 0.0), os.path.join(models.work, 'fill_%s_sea_rock.glb' % mid))
+        if rocks:
+            sources.append(rocks)
+            log(f"{mid}: sea rocks: {len(rocks[1])} stand where FireRed draws them")
         return [(p, pts) for p, pts in sources if pts]      # (a thing every placement of which is a moved copy is not written itself)
 
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
