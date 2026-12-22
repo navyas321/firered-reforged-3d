@@ -1005,6 +1005,86 @@ def scaled_piece(src, dst, scale):
     return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3), round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
 
 
+# mansion-rubble: one stone of a heap: the rubble's own rock drawn this wide and deep, its height between the two; stones this far apart, in cells
+HEAP_STONE, HEAP_HIGH, HEAP_STEP = 0.72, (0.32, 0.78), 0.38
+
+
+def heap_piece(src, dst, want):
+    """mansion-rubble (BUG-05ef721b): the run `want` (width, depth) as a heap: copies of the piece `src` (the rubble's one tall slab) made into stones, each
+    turned, tipped and as high as its place says (lower at the run's edge), laid over all of the run's cells and none past them. The same run gives the same
+    heap. Returns its size [width, height, depth]."""
+    j, binary, prims = _glb_prims(src)
+    pts = [v for _, _, _, _, tris in prims for t in tris for v in t]
+    lo = [min(v[i] for v in pts) for i in range(3)]
+    size = [max(v[i] for v in pts) - lo[i] for i in range(3)]
+    w, d = want
+    nx, nz = max(2, math.ceil(w / HEAP_STEP)), max(2, math.ceil(d / HEAP_STEP))
+    out = [(pr, names, comps, []) for pr, _, names, comps, _ in prims]
+    for k in range(nx * nz):
+        ix, iz = k % nx, k // nx
+        chance = [(math.sin((k + 1) * a) * 43758.5453) % 1.0 for a in (12.9898, 78.233, 37.719, 4.581, 93.989)]
+        inner = min(1.0, min(ix, nx - 1 - ix, iz, nz - 1 - iz) / 2)
+        high = HEAP_HIGH[0] + (HEAP_HIGH[1] - HEAP_HIGH[0]) * (0.6 * inner + 0.4 * chance[0])
+        scale = [HEAP_STONE * (0.8 + 0.4 * chance[1]) / size[0], high / size[1], HEAP_STONE * (0.8 + 0.4 * chance[2]) / size[2]]
+        yaw, tip = chance[3] * 2 * math.pi, (chance[4] - 0.5) * 0.7
+        cy, sy, ct, st = math.cos(yaw), math.sin(yaw), math.cos(tip), math.sin(tip)
+
+        def turned(x, y, z):      # tipped about x, then turned about y
+            y, z = y * ct - z * st, y * st + z * ct
+            return x * cy + z * sy, y, z * cy - x * sy
+
+        def placed_at(v):
+            return turned((v[0] - lo[0] - size[0] / 2) * scale[0], (v[1] - lo[1]) * scale[1], (v[2] - lo[2] - size[2] / 2) * scale[2])
+
+        moved = [placed_at(v) for v in pts]
+        low = [min(v[i] for v in moved) for i in range(3)]
+        top = [max(v[i] for v in moved) for i in range(3)]
+        fit = min(1.0, w / (top[0] - low[0]), d / (top[2] - low[2]))
+        cell = (-w / 2 + (ix + 0.5) * w / nx, -d / 2 + (iz + 0.5) * d / nz)
+        at = []
+        for axis, c, half in ((0, cell[0], w / 2), (2, cell[1], d / 2)):
+            mid, reach = (low[axis] + top[axis]) / 2 * fit, (top[axis] - low[axis]) / 2 * fit
+            if axis == (0 if k % 2 else 2):
+                c += (chance[1] - 0.5) * 0.12
+            c = -half + reach if ix * (axis == 0) + iz * (axis == 2) == 0 else half - reach if (ix == nx - 1 and axis == 0) or (iz == nz - 1 and axis == 2) else c
+            at.append(min(max(c, -half + reach), half - reach) - mid)
+        for (_, _, names, comps, tris), (_, _, _, made) in zip(prims, out):
+            offs = {n: sum(comps[:i]) for i, n in enumerate(names)}
+            for t in tris:
+                tri = []
+                for v in t:
+                    v = list(v)
+                    x, y, z = placed_at(v)
+                    v[0:3] = [x * fit + at[0], (y - low[1]) * fit, z * fit + at[1]]
+                    if "NORMAL" in offs:
+                        o = offs["NORMAL"]
+                        n = turned(v[o] / scale[0], v[o + 1] / scale[1], v[o + 2] / scale[2])
+                        length = math.sqrt(sum(a * a for a in n)) or 1.0
+                        v[o:o + 3] = [a / length for a in n]
+                    tri.append(tuple(v))
+                made.append(tuple(tri))
+    _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
+    all_pts = [v for _, _, _, tris in out for t in tris for v in t]
+    return [round(max(v[0] for v in all_pts) - min(v[0] for v in all_pts), 3), round(max(v[1] for v in all_pts), 3), round(max(v[2] for v in all_pts) - min(v[2] for v in all_pts), 3)]
+
+
+def heap_runs(item, src, dest, stem, runs):
+    """The rubble's manifest entry: a heap file for each of its runs (`fitted`, the game lays the one of the run), and no `repeat`, which laid the one
+    slab as N pieces in rows. `src` (the slab) is removed."""
+    made = []
+    for r in sorted(dict.fromkeys((round(w, 3), round(d, 3)) for w, d in runs), key=lambda r: -r[0] * r[1]):
+        file = f"{stem}_heap_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+        got = heap_piece(src, os.path.join(dest, file), r)
+        made.append({"want": [r[0], r[1]], "path": "letsgo/rooms/" + file, "size": got})
+    os.remove(src)
+    item["path"], item["size"], item["fitted"] = made[0]["path"], made[0]["size"], made
+    for k in ("repeat", "tops", "base_back", "whole"):
+        item.pop(k, None)
+    item["counted"], item["worst"] = [1.0, 1.0], 1.0
+    item["y"] = [0.0, max(v["size"][1] for v in made)]
+    item["rest"] = item["y"][1]
+
+
 def single_runs_of_whole(item, src, dest, stem, singles):
     """furn-fill-true-size (C iii): a piece laid whole over a group (`whole`) is the art of that group only. The single runs of its kind elsewhere in the room (`singles`: each
     (width, depth) of a plan piece with no group) each take a variant of the piece at that run's own size (`run_pieces`), set as the entry's `fitted` as the game reads it; the
