@@ -556,6 +556,8 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     for k in made_faces_:
         picture = looks['floor'] if k.startswith('floor') else looks['cliff']
         pictures[k], rates[k] = picture
+        if k == 'floor_ice' or (k.startswith('floor_thin_') and not k.endswith('_crack')):
+            pictures[k] = ice_picture(os.path.join(out, '%s_floor_ice.png' % mid), fm, pictures[k])
         if k == 'floor_patch':
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
         if k.endswith('_crack'):
@@ -569,6 +571,15 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     on = filled(grid)
     stand_in.write_faces(path, made_faces_, pictures, rates, foot=stand_in.foot_of(lambda x, z: terrain.sample(RES, on, x, z)))
     return grid, water, path
+
+
+def ice_picture(path, fm, floor):
+    """cave-ice (Icefall Cave): FireRed's ice cells wear the floor's picture in the colour FireRed draws its ice in (its light and shade kept);
+    the floor's own picture where the table holds no ice colour for this map."""
+    import import_letsgo_rooms as rooms
+    import tile_colour
+    want = tile_colour.cave_rgb(rooms.PROTO, fm.get('id', '')).get('ice')
+    return stand_in.tinted(floor, want, path) if want else floor
 
 
 def patch_picture(path, fm, floor):
