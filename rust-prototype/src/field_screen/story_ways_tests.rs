@@ -2164,6 +2164,8 @@ fn sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins() {
     let opens = |l: &str| l.contains("CutTree");
     let way = go(&mut app, "tanoby_key", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the Tanoby Key: {e}"));
     assert!(way.maps.contains(&"sevault_canyon".to_string()), "through the canyon: {:?}", way.maps);
+    // STRENGTH is turned on as a player turns it on: the field takes it from the flag each frame, so a boulder does not move without it.
+    use_strength(&mut app, &mut said);
     // FireRed counts each switch once (VAR_TEMP_1..7 = 100 on its first press; NUM_SWITCHES_PRESSED = 7 solves it), in any order and whether or not the boulder stays: so one
     // switch at a time, each a reachable target for the search, the nearest first.
     let switches: Vec<Cell> = {
