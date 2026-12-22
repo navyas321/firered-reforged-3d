@@ -91,3 +91,10 @@ def test_a_towns_back_is_seen_where_its_piece_has_a_map_to_the_north():
                 alone=dict(connections=[dict(direction='down', map='route6')]))
     piece = dict(saffron_connection='saffron')
     assert tower_back.seen_from_the_north('saffron', maps, piece) and not tower_back.seen_from_the_north('alone', maps, piece)
+
+
+def test_a_house_on_a_hill_is_not_a_tower(tmp_path):
+    """Cerulean, measured: houses 3.8 high on ground 8.9 came over 9.0 and got side windows on their backs."""
+    path = _glb(tmp_path / 'hill.glb', [('wall', [_north(8.9, 12.7), _west(8.9, 12.7)]), ('house_window', [_west(9.5, 10.5, 22.0, 26.0)])])
+    before = open(path, 'rb').read()
+    assert not tower_back.dress(path, log=lambda *a: None) and open(path, 'rb').read() == before
