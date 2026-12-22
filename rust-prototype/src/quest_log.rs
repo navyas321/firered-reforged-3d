@@ -74,12 +74,32 @@ pub const ACTION_SCENE_END: u8 = 255;
 
 /// A script command's size in bytes, header included (quest_log_events.c sQuestLogEventCmdSizes); None for an id that has no command.
 pub fn cmd_size(id: u16) -> Option<usize> {
-    None
+    let payload = |n: usize| Some(CMD_HEADER_SIZE + n);
+    match id {
+        ev::INPUT | ev::GFX_CHANGE | ev::MOVEMENT => Some(8),
+        ev::SWITCHED_PARTY_ORDER | ev::GAVE_HELD_ITEM | ev::GAVE_HELD_ITEM_BAG | ev::GAVE_HELD_ITEM_PC | ev::TOOK_HELD_ITEM => payload(4),
+        ev::USED_ITEM | ev::SWAPPED_HELD_ITEM | ev::SWAPPED_HELD_ITEM_PC => payload(6),
+        ev::USED_PKMN_CENTER | ev::USED_UNION_ROOM | ev::USED_UNION_ROOM_CHAT => payload(0),
+        ev::LINK_TRADED | ev::LINK_TRADED_UNION => payload(12),
+        ev::LINK_BATTLED_SINGLE | ev::LINK_BATTLED_DOUBLE | ev::LINK_BATTLED_UNION => payload(8),
+        ev::LINK_BATTLED_MULTI => payload(22),
+        ev::SWITCHED_MONS_BETWEEN_BOXES | ev::SWITCHED_MONS_WITHIN_BOX | ev::SWITCHED_PARTY_MON_FOR_PC_MON => payload(6),
+        ev::MOVED_MON_BETWEEN_BOXES | ev::MOVED_MON_WITHIN_BOX | ev::WITHDREW_MON_PC | ev::DEPOSITED_MON_PC => payload(4),
+        ev::SWITCHED_MULTIPLE_MONS | ev::DEPOSITED_ITEM_PC | ev::WITHDREW_ITEM_PC => payload(2),
+        ev::DEFEATED_GYM_LEADER | ev::DEFEATED_WILD_MON | ev::DEFEATED_E4_MEMBER | ev::DEFEATED_TRAINER => payload(8),
+        ev::DEFEATED_CHAMPION => payload(6),
+        ev::DEPARTED | ev::ARRIVED => payload(2),
+        ev::USED_FIELD_MOVE | ev::OBTAINED_STORY_ITEM => payload(4),
+        ev::BOUGHT_ITEM | ev::SOLD_ITEM => payload(10),
+        ev::SCENE_END => Some(2),
+        ev::WAIT => Some(4),
+        _ => None,
+    }
 }
 
 /// Whether the id is one an event record may carry (constants/quest_log.h IS_VALID_QL_EVENT).
 pub fn is_valid_event(id: u16) -> bool {
-    false
+    (ev::SWITCHED_PARTY_ORDER..=ev::ARRIVED).contains(&id)
 }
 
 /// One recorded action (include/quest_log.h QuestLogAction): its kind, how many frames it lasts, and its four data bytes (an object's local id, map number, map
@@ -116,47 +136,169 @@ impl Script {
     /// quest_log.c QL_IsRoomToSaveEvent / QL_IsRoomToSaveAction: a command of `size` bytes fits when its first byte is not before the script and not past the
     /// script's end less `size`.
     pub fn is_room(&self, at_word: usize, size: usize) -> bool {
-        false
+        size <= SCRIPT_BYTES && at_word * 2 <= SCRIPT_BYTES - size
+    }
+
+    fn put_bytes(&mut self, at: usize, b: [u8; 4]) {
+        self.words[at] = u16::from_le_bytes([b[0], b[1]]);
+        self.words[at + 1] = u16::from_le_bytes([b[2], b[3]]);
+    }
+
+    fn get_bytes(&self, at: usize) -> [u8; 4] {
+        let (a, b) = (self.words[at].to_le_bytes(), self.words[at + 1].to_le_bytes());
+        [a[0], a[1], b[0], b[1]]
     }
 
     /// QL_RecordAction_Input / _MovementOrGfxChange (a movement or a graphics change is a movement command, an input and every other kind an input command),
     /// at the cursor: false (and nothing written) when there is no room.
     pub fn record_action(&mut self, a: &Action) -> bool {
-        false
+        let at = self.cursor;
+        if !self.is_room(at, 8) {
+            return false;
+        }
+        self.words[at] = match a.kind {
+            ACTION_MOVEMENT => ev::MOVEMENT,
+            ACTION_GFX_CHANGE => ev::GFX_CHANGE,
+            _ => ev::INPUT,
+        };
+        self.words[at + 1] = a.duration;
+        self.put_bytes(at + 2, a.data);
+        self.cursor = at + 4;
+        true
     }
 
     /// QL_RecordAction_Wait: command 41, the duration; 4 bytes.
     pub fn record_wait(&mut self, duration: u16) -> bool {
-        false
+        let at = self.cursor;
+        if !self.is_room(at, 4) {
+            return false;
+        }
+        self.words[at] = ev::WAIT;
+        self.words[at + 1] = duration;
+        self.cursor = at + 2;
+        true
     }
 
     /// QL_RecordAction_SceneEnd: command 39 alone; 2 bytes.
     pub fn record_scene_end(&mut self) -> bool {
-        false
+        let at = self.cursor;
+        if !self.is_room(at, 2) {
+            return false;
+        }
+        self.words[at] = ev::SCENE_END;
+        self.cursor = at + 1;
+        true
     }
 
     /// quest_log.c ReadQuestLogScriptFromSav1 for one command at word `at`: the action it holds and the word after it; None for an event record (use
     /// `skip_command`), for a command that does not fit (QL_IsRoomToSaveAction) or one that is not a command.
     pub fn load_action(&self, at: usize) -> Option<(Action, usize)> {
-        None
+        if at >= SCRIPT_WORDS {
+            return None;
+        }
+        let id = self.words[at] & CMD_EVENT_MASK;
+        match id {
+            ev::INPUT | ev::GFX_CHANGE | ev::MOVEMENT => {
+                if !self.is_room(at, 8) {
+                    return None;
+                }
+                let kind = match id {
+                    ev::INPUT => ACTION_INPUT,
+                    ev::MOVEMENT => ACTION_MOVEMENT,
+                    _ => ACTION_GFX_CHANGE,
+                };
+                Some((Action { kind, duration: self.words[at + 1], data: self.get_bytes(at + 2) }, at + 4))
+            }
+            ev::WAIT => {
+                if !self.is_room(at, 4) {
+                    return None;
+                }
+                Some((Action { kind: ACTION_WAIT, duration: self.words[at + 1], data: [0; 4] }, at + 2))
+            }
+            ev::SCENE_END => {
+                if !self.is_room(at, 2) {
+                    return None;
+                }
+                Some((Action { kind: ACTION_SCENE_END, duration: 0, data: [0; 4] }, at + 1))
+            }
+            _ => None,
+        }
     }
 
     /// quest_log_events.c QL_SkipCommand: an event record at word `at`: (event id, repeat count, the word after it). The champion's has no repeats;
     /// None for an id no event record has.
     pub fn skip_command(&self, at: usize) -> Option<(u16, u16, usize)> {
-        None
+        if at >= SCRIPT_WORDS {
+            return None;
+        }
+        let id = self.words[at] & CMD_EVENT_MASK;
+        let mut count = self.words[at] >> CMD_COUNT_SHIFT;
+        if id == ev::DEFEATED_CHAMPION {
+            count = 0;
+        }
+        if !is_valid_event(id) {
+            return None;
+        }
+        let size = cmd_size(id)?;
+        Some((id, count, at + (size + (size - CMD_HEADER_SIZE) * count as usize) / 2))
     }
 
     /// quest_log_events.c RecordEventHeader plus the payload: the event `id` of `payload` words at the cursor, on action index `action_idx`, under the repeat
     /// `tracker` (which `update_repeat` has just moved). A repeat goes under the first one's header; a fifth repeat shifts the oldest out. false when there is no
     /// room or the payload's size is not the event's.
     pub fn record_event(&mut self, tracker: &Tracker, id: u16, action_idx: u16, payload: &[u16]) -> bool {
-        false
+        let Some(size) = cmd_size(id).filter(|_| is_valid_event(id)) else { return false };
+        if payload.len() * 2 != size - CMD_HEADER_SIZE {
+            return false;
+        }
+        let repeats = tracker.num_repeats as usize;
+        // The room check asks for a whole command for a first record and for the payload alone for a repeat (its header is already there).
+        let need = if repeats == 0 { size } else { size - CMD_HEADER_SIZE };
+        let dest = self.cursor;
+        if !self.is_room(dest, need) {
+            return false;
+        }
+        let each = size - CMD_HEADER_SIZE;
+        let mut start = dest;
+        if repeats != 0 {
+            let back = (repeats * each + CMD_HEADER_SIZE) / 2;
+            if back > dest {
+                return false;
+            }
+            start = dest - back;
+        }
+        let count = if repeats == MAX_CMD_REPEAT as usize + 1 {
+            // Shift back one, replacing the oldest.
+            for i in 0..MAX_CMD_REPEAT as usize {
+                let (from, to) = ((start + (i + 1) * each / 2 + CMD_HEADER_SIZE / 2), (start + i * each / 2 + CMD_HEADER_SIZE / 2));
+                for w in 0..each / 2 {
+                    self.words[to + w] = self.words[from + w];
+                }
+            }
+            MAX_CMD_REPEAT as usize
+        } else {
+            repeats
+        };
+        self.words[start] = id + ((count as u16) << CMD_COUNT_SHIFT);
+        self.words[start + 1] = action_idx;
+        let at = start + (count * each + CMD_HEADER_SIZE) / 2;
+        for (i, w) in payload.iter().enumerate() {
+            self.words[at + i] = *w;
+        }
+        self.cursor = at + payload.len();
+        true
     }
 }
 
 /// quest_log_events.c UpdateRepeatEventCounter: the same event on the same action index counts as a repeat; any other starts a new run.
-pub fn update_repeat(tracker: &mut Tracker, id: u16, action_idx: u16) {}
+pub fn update_repeat(tracker: &mut Tracker, id: u16, action_idx: u16) {
+    if tracker.id != id as u8 || tracker.counter != action_idx {
+        *tracker = Tracker { id: id as u8, num_repeats: 0, counter: action_idx };
+    } else if u16::from(tracker.num_repeats) < MAX_CMD_REPEAT + 1 {
+        // Allow one over the maximum: it is recorded for a moment and then replaces the oldest.
+        tracker.num_repeats += 1;
+    }
+}
 
 #[cfg(test)]
 mod tests {
