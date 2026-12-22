@@ -6111,8 +6111,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
         # D-890: on a cave floor the cells a ladder left (its opening in the model's ground, once the ladder stands on its warp cell) are floor like any
-        # other hole; the opening round a ladder that stands on its warp cell, and its rim, stay the game's own fill on purpose.
-        keep = ({(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells) if cave else ()
+        # other hole, and so are the cells round a ladder (area_rules.ladder_keep: only its own cell and a moved opening are left out).
+        keep = area_rules.ladder_keep(ladders_kept, open_cells) if cave else ()
         decks = set()       # bank-loose-parts: the samples a model's own deck covers: the walk surface keeps off them (its edge on the deck's edge)
         walk_covered = {}      # BUG-ff9383fb: the samples of a laid cell the map's own ground covers (never a second layer over it)
         quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met, decks=decks, covered=walk_covered)
@@ -6198,9 +6198,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 log(mid, 'hole samples with the model\'s own soil weight:', sum(1 for r in soil_rows for ch in r if ch != '.'))
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
-            # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
-            # and soil, never grass (presentation::ground_kind); it is the ladder's rim, not a floor that should have been Let's Go's.
-            rim = {(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells
+            # A ladder's own cell and a moved opening are not floor that should have been Let's Go's.
+            rim = area_rules.ladder_keep(ladders_kept, open_cells)
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
                                  and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in rim})
             heights['hole_cells'] = [list(c) for c in hole_cells]
