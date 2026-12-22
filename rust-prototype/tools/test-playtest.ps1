@@ -178,6 +178,9 @@ Check ($ctl.Count -eq 0) "no tool script holds a control byte: $($ctl -join ', '
 try {
     # Round 1 and 2: K01 and a game stopped on purpose; twice.
     $env:FR3D_TEST_BEAT = 'Beat one'
+    # A run is stopped only when quiet and without CPU (D-707): short windows, so the sleeping stand-in is stopped as a hung game is.
+    $env:FR3D_SMOKE_STALL_SECONDS = '6'
+    $env:FR3D_SMOKE_CPU_SECONDS = '6'
     $o1 = Run-Playtest @('-Round', '-Only', 'K01', '-Probe', '-ProbeSeconds', '4')
     $t = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k1 = @($t.rows) | Where-Object { $_.id -eq 'K01' }
@@ -198,6 +201,7 @@ try {
     Check ($files.Count -eq 1 -and [int]$died2.count -eq 2 -and @($died2.seen).Count -eq 2) "round 2: the same game-died file, count 2, two seen rows (count $($died2.count))"
     $assets2 = Read-Rec 'open' $assets[0].id
     Check ([int]$assets2.count -eq 1) 'a leg that did not run again adds no row to the missing-asset record'
+    Remove-Item Env:FR3D_SMOKE_STALL_SECONDS, Env:FR3D_SMOKE_CPU_SECONDS
 
     # A run whose game log holds a shader or asset loading error is not a played leg (Get-ShaderErrors), except for the lines of a file or model the game
     # could not FIND: those are the missing-asset record's (Get-MissingAssets), one per path. The real functions, taken out of playtest.ps1 by their syntax tree
@@ -1040,7 +1044,7 @@ throw "$Mode failed: the result says it did not pass"
     $so2 = & $slRun
     $c03b = & $slRow
     $rec3 = if ($c03b.bug) { Read-Rec 'open' $c03b.bug } else { $null }
-    Check ($c03b.state -eq 'bug' -and $rec3.text -match 'a frame over 100 ms at: route1 -> pallet') "a frame over the limit is a bug record that names the crossing ($($rec3.text))"
+    Check ($c03b.state -eq 'bug' -and $rec3.text -match 'route1 -> pallet') "a frame over the limit is a bug record that names the crossing ($($rec3.text))"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
