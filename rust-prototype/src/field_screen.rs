@@ -3202,12 +3202,23 @@ pub(super) struct TvPlay {
     battling: bool,
     /// B was held in the lesson's battle (battle_main.c 1454): the battle was quit, the outcome a draw.
     quit: bool,
+    /// The POKe DUDE's walk and his grass on the TV's screen (teachy_tv_host.rs), and which of its steps the flow waits for: he walks in before he speaks (`arriving`),
+    /// walks into the grass before the battle (`walking`), and walks home after the lesson's last words (`leaving`).
+    choreo: firered_native_prototype::teachy_tv_host::Choreo,
+    arriving: bool,
+    walking: bool,
+    leaving: bool,
 }
 
 impl Field {
     /// The TEACHY TV is on (its list, a lesson's text or its battle): its screen is drawn (teachy_tv_screen.rs).
     pub(super) fn tv_on(&self) -> bool {
         self.tv.is_some()
+    }
+
+    /// What the TV's screen draws now behind its frame (`Choreo::draws`), and whether the title's picture is over it (the 134 frames after the first 64 of a lesson's start).
+    pub(super) fn tv_scene(&self) -> Option<(Vec<firered_native_prototype::teachy_tv_host::Draw>, bool)> {
+        self.tv.as_ref().map(|tv| (tv.choreo.draws(), tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::TitleShown))
     }
 }
 
@@ -3216,6 +3227,9 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
     use super::teachy_tv::Out;
     let Some(tv) = field.tv.as_ref() else { return };
     field.messages += 1;
+    if tv.arriving || tv.leaving {
+        return;      // (the host walks in before he speaks, and home after his last words: tv_step shows the next thing when he is there)
+    }
     match tv.flow.out() {
         Out::Say(pages) => {
             field.choice = None;
@@ -3243,7 +3257,8 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
 /// The TEACHY TV is asked for (the key item): its list comes up and the field holds.
 fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
-    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false });
+    let choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false });
     simulation.game.script_locked = true;
     // PlayNewMapMusic(MUS_TEACHY_TV_MENU) as the list comes up (teachy_tv.c TeachyTvMainCallback, mode 0)
     field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
@@ -3258,6 +3273,35 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv_open(field, simulation, session);
     }
     let Some(mut tv) = field.tv.take() else { return false };
+    if tv.arriving || tv.leaving {
+        // teachy_tv.c TTVcmd_TransitionRender... to NpcMoveAndSetupTextPrinter: the title, then he walks in; DudeTurnLeft and DudeMoveLeft: he walks home
+        use firered_native_prototype::teachy_tv_host::{Choreo, Step};
+        tv.choreo.tick();
+        if tv.arriving && tv.choreo.step == Step::Talk {
+            tv.arriving = false;
+            field.tv = Some(tv);
+            tv_show(field, simulation);
+            return true;
+        }
+        if tv.leaving && tv.choreo.step == Step::End {
+            tv.leaving = false;
+            tv.flow.said();
+            tv.choreo = Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+            field.tv = Some(tv);
+            tv_show(field, simulation);
+            return true;
+        }
+        field.tv = Some(tv);
+        return true;
+    }
+    if tv.walking {
+        tv.choreo.tick();
+        if tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::Battle {
+            tv.walking = false;
+        }
+        field.tv = Some(tv);
+        return true;
+    }
     if tv.battling {
         // BATTLE_TYPE_POKEDUDE: B held in the lesson's battle quits it (battle_main.c 1454); the party is put back as after any lesson.
         if battle.active && keys.any_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]) {
@@ -3277,7 +3321,16 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         }
         simulation.game.script_locked = true;
         field.tv_song = super::teachy_tv::after_lesson_song(tv.quit);
-        tv.flow.battle_ended(std::mem::take(&mut tv.quit));
+        let drew = std::mem::take(&mut tv.quit);
+        tv.choreo = if drew {
+            // B: the TV is back on its list at once, the host put away with his grass (TeachyTvRenderMsgAndSwitchClusterFuncs)
+            firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern())
+        } else {
+            let mut c = std::mem::replace(&mut tv.choreo, firered_native_prototype::teachy_tv_host::Choreo::new(vec![]));
+            c.battle_over();      // TeachyTvSetupPostBattleWindowAndObj: he stands at the talking place again, the picture put back
+            c
+        };
+        tv.flow.battle_ended(drew);
         field.tv = Some(tv);
         tv_show(field, simulation);
         return true;
@@ -3304,6 +3357,12 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
                 }
             }
             None => {
+                if tv.flow.at_last_words() {
+                    tv.leaving = true;
+                    tv.choreo.walk_back();
+                    field.tv = Some(tv);
+                    return true;
+                }
                 tv.flow.said();
                 field.tv = Some(tv);
                 tv_show(field, simulation);
@@ -3315,10 +3374,19 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
                 field.choice = None;
                 field.waiting = None;
                 tv.flow.answer((value != firered_native_prototype::choice_list::SCR_MENU_CANCEL).then_some(usize::from(value)));
+                tv.arriving = tv.flow.in_lesson();      // a lesson was chosen: the title, then he walks in and says hello
+                if tv.arriving {
+                    tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+                }
                 field.tv = Some(tv);
                 tv_show(field, simulation);
                 return true;
             }
+        }
+        Out::Battle(_) if tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::Talk => {
+            // StartAnimNpcWalkIntoGrass, DudeMoveUp, DudeMoveRight: he walks into the grass, then the battle begins
+            tv.choreo.walk_into_grass();
+            tv.walking = true;
         }
         Out::Battle(lesson) => {
             simulation.game.dialogue = None;

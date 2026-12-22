@@ -407,6 +407,14 @@ impl Flow {
             self.step = Step::List;
         }
     }
+    /// The lesson's last words are the text now up (the host walks home when they are read).
+    pub fn at_last_words(&self) -> bool {
+        matches!(self.step, Step::Outro(_))
+    }
+    /// A lesson was chosen (its greeting is next or it is running), not the list or the TV turned off.
+    pub fn in_lesson(&self) -> bool {
+        matches!(self.step, Step::Intro(_) | Step::Lesson(_) | Step::Outro(_))
+    }
     /// The list was answered with this row (None: B).
     pub fn answer(&mut self, row: Option<usize>) {
         if self.step != Step::List {

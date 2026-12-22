@@ -3,6 +3,8 @@
 //! a pixel is a character of `alphabet` (the colour's number in `colors`) or '.' for clear.
 use serde::Deserialize;
 
+use crate::teachy_tv_host::{Draw, Piece};
+
 /// The picture's size in FireRed's pixels (30 x 20 cells).
 pub const WIDTH: u32 = 240;
 pub const HEIGHT: u32 = 160;
@@ -13,6 +15,62 @@ pub struct Art {
     colors: Vec<[u8; 3]>,
     screen: Vec<String>,
     title: Vec<String>,
+    route1: Route1,
+    sprites: Sprites,
+}
+
+/// The Route 1 piece BG3 holds behind the frame: `rows` hold two hex digits a pixel, the number of a colour of `colors`; `scroll` is the BG's hardware offset at the TV's start.
+#[derive(Deserialize)]
+struct Route1 {
+    width: u32,
+    height: u32,
+    scroll: [i32; 2],
+    colors: Vec<[u8; 3]>,
+    rows: Vec<String>,
+}
+
+/// A sprite sheet: `rows` hold a hex digit a pixel, the number of a colour of `colors` ('.' clear), frames of `frame_width` x `frame_height` side by side
+/// or one over the other.
+#[derive(Deserialize)]
+struct Sheet {
+    frame_width: u32,
+    frame_height: u32,
+    colors: Vec<[u8; 3]>,
+    rows: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Sprites {
+    host: Sheet,
+    grass: Sheet,
+    grass_pattern: Vec<u8>,
+}
+
+impl Sheet {
+    fn width(&self) -> u32 {
+        self.rows[0].chars().count() as u32
+    }
+
+    /// Frame `n` (counted along the sheet, left to right then top to bottom) as RGBA, `hflip` mirrored across (the east-facing frames of the host).
+    fn frame(&self, n: u32, hflip: bool) -> (u32, u32, Vec<u8>) {
+        let (fw, fh) = (self.frame_width, self.frame_height);
+        let per_row = self.width() / fw;
+        let (ox, oy) = ((n % per_row) * fw, (n / per_row) * fh);
+        let mut rgba = vec![0u8; (fw * fh * 4) as usize];
+        for y in 0..fh {
+            let row: Vec<char> = self.rows[(oy + y) as usize].chars().collect();
+            for x in 0..fw {
+                let c = row[(ox + x) as usize];
+                if c == '.' {
+                    continue;
+                }
+                let [r, g, b] = self.colors[c.to_digit(16).expect("a hex digit") as usize];
+                let dx = if hflip { fw - 1 - x } else { x };
+                rgba[((y * fw + dx) * 4) as usize..][..4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+        (fw, fh, rgba)
+    }
 }
 
 impl Art {
@@ -42,6 +100,87 @@ impl Art {
         self.picture(&self.screen)
     }
 
+    /// The Route 1 piece (256 x 144) as RGBA, opaque everywhere (colour 0 is the backdrop's black where both of its layers are clear).
+    pub fn route1(&self) -> (u32, u32, Vec<u8>) {
+        let r = &self.route1;
+        let mut rgba = vec![0u8; (r.width * r.height * 4) as usize];
+        for (y, row) in r.rows.iter().enumerate() {
+            for x in 0..r.width as usize {
+                let n = usize::from_str_radix(&row[2 * x..2 * x + 2], 16).expect("two hex digits");
+                let [cr, cg, cb] = r.colors[n];
+                rgba[(y * r.width as usize + x) * 4..][..4].copy_from_slice(&[cr, cg, cb, 255]);
+            }
+        }
+        (r.width, r.height, rgba)
+    }
+
+    /// The BG's hardware offset when the screen starts (the picture's corner lies at its negative on the 240 x 160 screen).
+    pub fn route1_scroll(&self) -> (i32, i32) {
+        (self.route1.scroll[0], self.route1.scroll[1])
+    }
+
+    /// The POKe DUDE host's frame `n` (0 to 8, 16 x 32) as RGBA; `hflip` for the animation's flipped frames (sAnim_FaceEast, sAnim_GoEast).
+    pub fn host_frame(&self, n: u32, hflip: bool) -> (u32, u32, Vec<u8>) {
+        self.sprites.host.frame(n, hflip)
+    }
+
+    /// The tall grass's frame `n` (0 to 4, 16 x 16) as RGBA.
+    pub fn grass_frame(&self, n: u32) -> (u32, u32, Vec<u8>) {
+        self.sprites.grass.frame(n, false)
+    }
+
+    /// sGrassAnimArray's cells.
+    pub fn grass_pattern(&self) -> Vec<u8> {
+        self.sprites.grass_pattern.clone()
+    }
+
+    /// The whole 240 x 160 picture the TV shows as RGBA, all opaque: the backdrop's black, then each of `draws` (back to front: `Choreo::draws`), then the frame over them
+    /// (BG1 is in front of the picture and the sprites that run behind its bars), then the title's cells over all of it when `title` is set.
+    pub fn scene(&self, draws: &[Draw], title: bool) -> Vec<u8> {
+        let mut out = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
+        out.chunks_mut(4).for_each(|p| p[3] = 255);
+        for d in draws {
+            let ((w, h, rgba), rows, x, y) = match d.piece {
+                Piece::Route => (self.route1(), (0, self.route1.height), d.x, d.y),
+                Piece::Host { frame, hflip } => (self.host_frame(frame, hflip), (0, 32), d.x, d.y),
+                Piece::Grass { frame, rows } => (self.grass_frame(frame), rows, d.x, d.y),
+            };
+            let top = match d.piece {
+                Piece::Grass { rows, .. } => rows.0 as i32,
+                _ => 0,
+            };
+            for sy in rows.0..rows.1.min(h) {
+                let py = y + sy as i32 - top;
+                if !(0..HEIGHT as i32).contains(&py) {
+                    continue;
+                }
+                for sx in 0..w {
+                    let px = x + sx as i32;
+                    if !(0..WIDTH as i32).contains(&px) {
+                        continue;
+                    }
+                    let src = ((sy * w + sx) * 4) as usize;
+                    if rgba[src + 3] == 255 {
+                        let dst = ((py as u32 * WIDTH + px as u32) * 4) as usize;
+                        out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+                    }
+                }
+            }
+        }
+        let mut over = vec![self.frame().2];
+        if title {
+            over.push(self.title().2);
+        }
+        for layer in over {
+            for (dst, src) in out.chunks_mut(4).zip(layer.chunks(4)) {
+                if src[3] == 255 {
+                    dst.copy_from_slice(src);
+                }
+            }
+        }
+        out
+    }
+
     /// The title's cells as RGBA (the same size, clear where the title has nothing).
     pub fn title(&self) -> (u32, u32, Vec<u8>) {
         self.picture(&self.title)
@@ -61,7 +200,8 @@ mod tests {
 
     #[test]
     fn the_picture_fits_the_window_in_the_middle_at_three_to_two() {
-        assert_eq!(fit(1920., 1080.), (240., 0., 1620., 1080.));
+        // (1920 - 1620) / 2 = 150: the old 240 was an arithmetic slip in this test, the function is unchanged
+        assert_eq!(fit(1920., 1080.), (150., 0., 1620., 1080.));
         assert_eq!(fit(960., 1080.), (0., 270., 960., 640.));
         assert_eq!(fit(240., 160.), (0., 0., 240., 160.));
     }
@@ -82,9 +222,92 @@ mod tests {
     }
 
     #[test]
+    fn the_route_1_piece_is_256_by_144_all_opaque_and_the_scroll_is_the_cs() {
+        let art = Art::source();
+        let (w, h, rgba) = art.route1();
+        assert_eq!((w, h, rgba.len()), (256, 144, 256 * 144 * 4));
+        assert!(rgba.chunks(4).all(|p| p[3] == 255));
+        assert!(rgba.chunks(4).any(|p| p[..3] != [0, 0, 0]), "it is a picture, not a black sheet");
+        assert_eq!(art.route1_scroll(), (-16, 40));
+    }
+
+    #[test]
+    fn the_host_sheet_has_nine_frames_of_16_by_32_each_a_figure_on_a_clear_ground() {
+        let art = Art::source();
+        for n in 0..9 {
+            let (w, h, rgba) = art.host_frame(n, false);
+            assert_eq!((w, h, rgba.len()), (16, 32, 16 * 32 * 4));
+            let drawn = rgba.chunks(4).filter(|p| p[3] == 255).count();
+            assert!(drawn > 40 && drawn < 400, "frame {n} draws {drawn} pixels");
+        }
+        let (_, _, a) = art.host_frame(2, false);
+        let (_, _, b) = art.host_frame(2, true);
+        assert_ne!(a, b, "the flipped frame is the mirror");
+        let mirror = |rgba: &[u8], x: usize, y: usize| rgba[(y * 16 + x) * 4..][..4].to_vec();
+        assert!((0..32).all(|y| (0..16).all(|x| mirror(&a, x, y) == mirror(&b, 15 - x, y))));
+    }
+
+    #[test]
+    fn the_grass_sheet_has_five_frames_of_16_by_16_and_the_pattern_144_cells() {
+        let art = Art::source();
+        for n in 0..5 {
+            let (w, h, rgba) = art.grass_frame(n);
+            assert_eq!((w, h), (16, 16));
+            assert!(rgba.chunks(4).any(|p| p[3] == 255), "grass frame {n} draws something");
+        }
+        let pattern = art.grass_pattern();
+        assert_eq!(pattern.len(), 144);
+        assert!(pattern.iter().all(|&c| c <= 1));
+    }
+
+    #[test]
     fn the_title_is_the_same_size_and_not_empty() {
         let (w, h, rgba) = Art::source().title();
         assert_eq!((w, h), (WIDTH, HEIGHT));
         assert!(rgba.chunks(4).any(|p| p[3] == 255), "the title draws something");
+    }
+
+    #[test]
+    fn the_scene_is_opaque_the_route_picture_shows_through_the_frames_screen_and_the_frame_stays_over_it() {
+        let art = Art::source();
+        let route = vec![Draw { piece: Piece::Route, x: 16, y: -40 }];
+        let scene = art.scene(&route, false);
+        assert_eq!(scene.len() as u32, WIDTH * HEIGHT * 4);
+        assert!(scene.chunks(4).all(|p| p[3] == 255));
+        let (rw, _, rgba) = art.route1();
+        // a pixel in the open middle of the screen is the route picture's pixel under it
+        let at = |buf: &[u8], x: u32, y: u32, w: u32| buf[((y * w + x) * 4) as usize..][..3].to_vec();
+        assert_eq!(at(&scene, 120, 60, WIDTH), at(&rgba, 120 - 16, 60 + 40, rw));
+        // a pixel the frame draws is the frame's, not the picture's
+        let (_, _, frame) = art.frame();
+        let (fx, fy) = (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (x, y))).find(|&(x, y)| frame[((y * WIDTH + x) * 4 + 3) as usize] == 255).unwrap();
+        assert_eq!(at(&scene, fx, fy, WIDTH), at(&frame, fx, fy, WIDTH));
+    }
+
+    #[test]
+    fn the_host_and_his_grass_are_drawn_over_the_picture_and_under_the_frame() {
+        let art = Art::source();
+        let mut c = crate::teachy_tv_host::Choreo::new(art.grass_pattern());
+        let bare = art.scene(&c.draws(), false);
+        for _ in 0..(64 + 134 + 35 + 1 + 112 + 1) {
+            c.tick();
+        }
+        let talking = art.scene(&c.draws(), false);
+        let changed = |a: &[u8], b: &[u8]| a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p != q).count();
+        let host = changed(&bare, &talking);
+        assert!(host > 60 && host < 16 * 32, "the host changes {host} pixels, a figure that fits his 16 x 32 sprite");
+        // every changed pixel lies inside the host's 16 x 32 box (112, 40)
+        for (i, (p, q)) in bare.chunks(4).zip(talking.chunks(4)).enumerate() {
+            if p != q {
+                let (x, y) = ((i as u32 % WIDTH) as i32, (i as u32 / WIDTH) as i32);
+                assert!((112..128).contains(&x) && (40..72).contains(&y), "pixel ({x}, {y}) changed outside his box");
+            }
+        }
+        c.walk_into_grass();
+        for _ in 0..20 {
+            c.tick();
+        }
+        let walking = art.scene(&c.draws(), false);
+        assert_ne!(walking, talking, "he walks and the picture goes by");
     }
 }
