@@ -490,6 +490,17 @@ def harbour_posts(fm):
     return [(i % w, i // w) for i in range(len(c) - w - 1) if i % w < w - 1 and (c[i], c[i + 1], c[i + w], c[i + w + 1]) in HARBOUR_POSTS]
 
 
+AWNING = (0x2D4, 0x2D5, 0x2D6)      # FireRed's striped awning, three cells wide (secondary/vermilion_city); its posts are drawn on the row below
+
+
+def awnings(fm):
+    """gangway-awning: [(x, z)] of the left cell of each striped awning FireRed draws on `fm`: two over Vermilion's way to the S.S. ANNE, one on her dock."""
+    if 'secondary/vermilion_city' not in (fm.get('tilesets') or []):
+        return []
+    w = len(fm['tiles'][0])
+    return [(i % w, i // w) for i in range(len(fm['cells']) - 2) if i % w <= w - 3 and tuple(c & 0x3FF for c in fm['cells'][i:i + 3]) == AWNING]
+
+
 def dry_cells(fm):
     """E4 (BUG-f1e51c63): the dock's cells that are not FireRed water: the cells one walks on and the pier's own blocked cells (its edges and rails,
     metatiles 0x302 / 0x303, and the gangway's top rows, Vermilion's walkway the dock shows). FireRed draws all of them as pier, none as grass."""
