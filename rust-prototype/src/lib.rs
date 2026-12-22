@@ -192,6 +192,7 @@ pub mod people_models;
 pub mod pokerus;
 pub mod quest_log;
 pub mod quest_log_record;
+pub mod quest_log_play;
 pub mod rules_rows;
 pub mod ma0;
 pub mod answers;

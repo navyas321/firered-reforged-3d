@@ -504,7 +504,7 @@ mod tests {
         for id in [ql::ev::LINK_TRADED, ql::ev::LINK_BATTLED_SINGLE, ql::ev::LINK_BATTLED_MULTI, ql::ev::LINK_BATTLED_UNION, ql::ev::DEPARTED] {
             assert_eq!(start_type_for(id), START_WARP, "{id}");
         }
-        for id in [ql::ev::USED_ITEM, ql::ev::USED_UNION_ROOM, ql::ev::LINK_TRADED - 1, ql::ev::LINK_BATTLED_UNION + 1, ql::ev::ARRIVED, ql::ev::DEFEATED_WILD_MON] {
+        for id in [ql::ev::USED_ITEM, ql::ev::SWITCHED_PARTY_ORDER, ql::ev::LINK_TRADED - 1, ql::ev::LINK_BATTLED_UNION + 1, ql::ev::ARRIVED, ql::ev::DEFEATED_WILD_MON] {
             assert_eq!(start_type_for(id), START_NORMAL, "{id}");
         }
     }
