@@ -307,3 +307,15 @@ def test_the_four_cells_of_seafoam_are_water_and_wear_no_ladder_or_hole():
         water = area_rules.cave_water(fm)
         for c, (look, _) in stand_in.warp_looks(fm).items():
             assert not (c in water and look in ('ladder', 'hole', 'arrow', 'opening')), (mid, c, look)
+
+
+def test_a_head_pool_lifted_from_under_rock_banks_lies_over_the_foot():
+    """Seafoam B3F: with low rock round the head pool its level came out 0.12 under the fall's foot and stopped the import."""
+    rows = ['XXXXX', 'XWWWX', 'XWWWX', 'XXFXX', 'XXFXX', 'XXXXX']
+    w = len(rows[0])
+    fm = dict(id='made_up_fall', tiles=[''.join('W' if c in 'WF' else c for c in r) for r in rows],
+              behaviors=[0x13 if c == 'F' else 0 for r in rows for c in r], cells=[3 << 12] * (w * len(rows)), warps=[], tilesets=['primary/general', 'secondary/cave'])
+    pools = area_rules.cave_pools(fm, {}, lambda x, z: -3.0)
+    plan = area_rules.cave_fall_plan(fm, pools, {}, lambda x, z: -3.0)[0]
+    assert (plan['head'], plan['foot']) == (round(-3.0 + area_rules.FALL_RISE, 3), -3.0)
+    assert [p['level'] for p in pools if (2, 2) in p['set']] == [plan['head']], 'the water drawn there is the lifted one'
