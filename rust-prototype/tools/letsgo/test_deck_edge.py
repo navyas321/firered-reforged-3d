@@ -61,6 +61,21 @@ def test_the_edge_moves_out_to_planks_laid_past_the_deck(tmp_path):
     assert len(points(path, "mast")) == 6, "what stands above stays"
 
 
+def test_a_half_covered_cell_beside_the_sea_is_planked_whole_and_the_old_rim_cut(tmp_path):
+    """S.S. Anne, west side: the model's deck ends on a slant; a cell it covered half of got no planks, kept the rim across it and showed the sea."""
+    path = str(tmp_path / "h.glb")
+    rim = [(1.2, 0.0, -0.5), (1.2, 0.0, 0.5), (1.2, 0.3, 0.5), (1.2, 0.3, -0.5)]
+    made_deck(path, [("body_white", "hull", rim), ("floor", "wood", flat(-0.5, 1.2, -0.5, 0.5))])
+    said = []
+    filled, _, laid = scene_ground.lay_deck(path, {(0, 0), (1, 0)}, 0, (0, 0), 0.0, sea=1, log=said.append)
+    assert [tuple(c) for c, _, _ in filled] == [(1, 0)]
+    assert laid() == {(0, 0), (1, 0)}
+    assert not [v for v in points(path, "body_white") if 0.05 < v[1]], "the old rim no longer crosses the planks"
+    assert points(path, "deck_edge") and "side(s)" in said[0]
+    made_deck(path, [("body_white", "hull", rim), ("floor", "wood", flat(-0.5, 1.2, -0.5, 0.5))])
+    assert scene_ground.lay_deck(path, {(0, 0), (1, 0)}, 0, (0, 0), 0.0, sea=0, log=said.append)[0] == [], "away from the sea half a cell is ground"
+
+
 def test_planks_past_the_deck_are_railed_whatever_fire_red_draws_beyond():
     import import_letsgo_rooms as R
     walk, hull = {(0, 0), (1, 0)}, lambda c: "hull"

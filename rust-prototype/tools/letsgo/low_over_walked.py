@@ -58,11 +58,17 @@ def _has_area(poly, tri):
 
 def take_cell(polys, tri, cell, top):
     """`polys` without what lies over `cell` under the height `top`: each split at the cell's four sides, and what is inside them at `top`."""
-    out = []
     cx, cz = cell
+    return take_box(polys, tri, (cx - 0.5 - EDGE, cx + 0.5 + EDGE, cz - 0.5 - EDGE, cz + 0.5 + EDGE), top, True)
+
+
+def take_box(polys, tri, box, level, above_stays):
+    """`polys` without what lies inside `box` (x0, x1, z0, z1) on one side of the height `level`: under it where `above_stays`, else over it."""
+    out = []
+    x0, x1, z0, z1 = box
     for poly in polys:
         inside = poly
-        for axis, bound, above in ((0, cx - 0.5 - EDGE, True), (0, cx + 0.5 + EDGE, False), (2, cz - 0.5 - EDGE, True), (2, cz + 0.5 + EDGE, False)):
+        for axis, bound, above in ((0, x0, True), (0, x1, False), (2, z0, True), (2, z1, False)):
             gone = _half(inside, tri, axis, bound, not above)
             if _has_area(gone, tri):
                 out.append(gone)
@@ -71,9 +77,9 @@ def take_cell(polys, tri, cell, top):
                 inside = []
                 break
         if inside:
-            over = _half(inside, tri, 1, top, True)
-            if _has_area(over, tri):
-                out.append(over)
+            rest = _half(inside, tri, 1, level, above_stays)
+            if _has_area(rest, tri):
+                out.append(rest)
     return out
 
 
@@ -202,8 +208,43 @@ def _under(tri, cells):
     return sorted(c for c in cells if x0 < c[0] + 0.5 and x1 > c[0] - 0.5 and z0 < c[1] + 0.5 and z1 > c[1] - 0.5)
 
 
-def cut_file(path, cells, ground, whole=False):
-    """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken."""
+ROCK_OVER = 0.25      # square cells of a sea rock's box over an open cell: it stands there (FireRed's own two-cell rock only meets its neighbours)
+
+
+def open_cells(fm, doors=()):
+    """The cells he walks or surfs: neither blocked nor, on water, closed to surfing (FireRed's sea rocks stand on water cells with collision bits)."""
+    w, cells = len(fm['tiles'][0]), fm.get('cells') or []
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c != 'X' and not (c == 'W' and (not cells or cells[z * w + x] & 0xc00)) and (x, z) not in doors}
+
+
+def rock_cells(fm):
+    """FireRed's own rocks in the water: water cells with collision bits."""
+    w, cells = len(fm['tiles'][0]), fm.get('cells') or []
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c == 'W' and cells and cells[z * w + x] & 0xc00}
+
+
+def _rocks(pos, idx, cells, rocks=frozenset()):
+    """{triangle: (0, 0) it stays whole, None it goes} for a sea rock: each rock is one piece, and a rock over a cell he walks or surfs goes whole (BUG-d7776c1a:
+    one sliced at a cell's edge left slabs and blades)."""
+    out = {}
+    for g in _pieces(pos, idx):
+        ps = [pos[idx[t + q]] for t in g for q in range(3)]
+        x0, x1, z0, z1 = min(p[0] for p in ps), max(p[0] for p in ps), min(p[2] for p in ps), max(p[2] for p in ps)
+        over = any((min(x1, x + 0.5) - max(x0, x - 0.5)) * (min(z1, z + 0.5) - max(z0, z - 0.5)) >= ROCK_OVER
+                   and min(x1, x + 0.5) > max(x0, x - 0.5) and min(z1, z + 0.5) > max(z0, z - 0.5)
+                   for x in range(int(x0 - 0.5), int(x1 + 1.5)) for z in range(int(z0 - 0.5), int(z1 + 1.5)) if (x, z) in cells)
+        # a piece that holds a cell where FireRed has a rock (its middle) stays: nothing of FireRed's goes bare
+        over = over and not any(x0 <= x <= x1 and z0 <= z <= z1 for x, z in rocks)
+        for t in g:
+            out[t] = None if over else (0.0, 0.0)
+    return out
+
+
+def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing, surfed=frozenset(), rocks=frozenset()):
+    """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken.
+    `boxes` ({(x0, x1, z0, z1): height}) with `pick` (which primitives, as `_standing` gives them): what of those lies over a box above its height goes.
+    `surfed`, `rocks`: the cells he walks or surfs and FireRed's own rocks in the water (a sea rock over the former goes whole)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     uses = collections.Counter(nd['mesh'] for nd in j['nodes'] if 'mesh' in nd)
@@ -213,11 +254,13 @@ def cut_file(path, cells, ground, whole=False):
         prims = [dict(p, attributes=dict(p['attributes'])) for p in j['meshes'][nd['mesh']]['primitives']]
         touched = False
         for p in prims:
-            got = _standing(j, b, start, p, m)
+            got = pick(j, b, start, p, m)
             if got is None:
                 continue
             pos, idx, mat = got
             posts = _posts(pos, idx, cells) if scenery_kinds.kind(mat) == 'fence' else {}
+            if surfed and scenery_kinds.is_sea_rock(mat):
+                posts = _rocks(pos, idx, surfed, rocks)
             keep, made = [], []      # made: (corners, weights, move) of each new vertex
 
             def vertex(ks, ws, move=None):
@@ -241,14 +284,18 @@ def cut_file(path, cells, ground, whole=False):
                         keep += [vertex(ks, ONES[q], local) for q in range(3)]
                     continue
                 tri = [pos[k] for k in ks]
-                over = _under(tri, cells) if whole else sorted(c for c in _cells_of(tri, ground) if c in cells)
+                if boxes is not None:
+                    over = sorted(k for k in boxes if min(v[0] for v in tri) < k[1] and max(v[0] for v in tri) > k[0] and min(v[2] for v in tri) < k[3]
+                                  and max(v[2] for v in tri) > k[2] and max(v[1] for v in tri) > boxes[k])
+                else:
+                    over = _under(tri, cells) if whole else sorted(c for c in _cells_of(tri, ground) if c in cells)
                 if not over:
                     keep += ks
                     continue
                 cut += 1
                 polys = [list(ONES)]
                 for c in over:
-                    polys = take_cell(polys, tri, c, math.inf if whole else _top(ground, c))
+                    polys = take_box(polys, tri, c, boxes[c], False) if boxes is not None else take_cell(polys, tri, c, math.inf if whole else _top(ground, c))
                 for poly in polys:
                     ids = [vertex(ks, w) for w in poly]
                     for k in range(1, len(ids) - 1):
@@ -308,11 +355,11 @@ def apply(out, mid, fm, entry, log=print, doors=(), maps=None):
     if maps is not None and fm.get('warps'):      # FireRed's ways in keep what stands on them (a door in its wall)
         doors |= {tuple(c) for e in world_fit.entries(fm, maps) for c in e['cells']}
     cells = named([f for _, f in scenes], fm, ground, doors)
-    if not cells:
-        return False
+    surfed = open_cells(fm, doors)
+    rocks = rock_cells(fm)
     total = 0
     for e, f in scenes:
-        n = cut_file(f, cells, ground)
+        n = cut_file(f, cells, ground, surfed=surfed, rocks=rocks)
         if n:
             total += n
             with open(f, 'rb') as fh:

@@ -1,0 +1,13 @@
+{
+ "id": "no-bush-in-a-cave",
+ "areas": [
+  "cerulean_cave_1f",
+  "kindle_road_ember_spa",
+  "rock_tunnel_1f",
+  "seafoam_islands_b3f",
+  "victory_road_1f"
+ ],
+ "changes": "No green bush stands in a cave beside its own stones.",
+ "gains": "Caves of rock only.",
+ "at": "1.4.0"
+}

@@ -22,6 +22,14 @@ def test_a_chair_is_stood_on_at_its_seat_and_not_at_the_top_of_its_back():
     assert item == {"stand": 0.4}
 
 
+def test_a_bench_is_stood_on_at_its_seat_and_not_at_its_back():
+    """D-1364: the Centers' benches: a seat 0.40 high, its back to 0.90 over a quarter of its depth."""
+    bench = quad(-0.9, 0.9, -0.3, 0.3, 0.4) + quad(-0.9, 0.9, -0.3, -0.15, 0.9)
+    item = {}
+    rooms.stood_on(item, {"stand": True}, bench)
+    assert item == {"stand": 0.4}
+
+
 def test_a_stool_made_by_rule_is_stood_on_at_its_pad(tmp_path):
     path = str(tmp_path / "stool.glb")
     rooms.MAKERS["stool"](path, 1, 1)

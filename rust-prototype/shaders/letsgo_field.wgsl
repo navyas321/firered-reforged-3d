@@ -375,6 +375,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
 // so an eye material has none (and no specular, set where the material is made).
+// cutaway::rock_amount: how much of made rock at `p` stands in front of RED (`head`) as the camera at `eye` sees him.
+fn rock_near(eye: vec3<f32>, head: vec3<f32>, p: vec3<f32>) -> f32 {
+    let line = head - eye;
+    let rel = p - eye;
+    let c = clamp(dot(rel, line) / max(dot(line, line), 1e-4), 0.0, 1.0);
+    let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(max(dot(line.xz, line.xz), 1e-4));
+    let y = eye.y + line.y * c;
+    let gap = max(max(p.y - (y + 0.15 * c), (y - 0.9 * c) - p.y), 0.0);
+    let r = max(0.5 * c, 0.01);
+    return 1.0 - smoothstep(0.8 * r, r, length(vec2<f32>(aside, gap)));
+}
+
 fn eye_rim(flags: u32) -> f32 {
     return select(1.0, 0.0, (flags & F_EYE) != 0u);
 }
@@ -640,7 +652,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let house = building && fade_data.f.x < 1.0;
         let radius = select(fade_data.b.w, fade_data.b.w * 0.45, house);
         let most = select(fade_data.f.x, 0.6, house);
-        let near = 1.0 - smoothstep(0.6 * radius, radius, off);
+        // Made rock only where it stands in front of him (cutaway::rock_amount).
+        let rock = (lg.flags & F_PLAIN) != 0u;
+        var near = 1.0 - smoothstep(0.6 * radius, radius, off);
+        if (rock) {
+            near = rock_near(eye, head, in.world_position.xyz);
+        }
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * most;
         // lost-cave-ladder (cutaway::ladder_in_the_way): on a ladder's cell (f.z), the cell's part between him and the camera gives way, so the
@@ -658,7 +675,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let aside = length(in.world_position.xyz - (eye + ray * clamp(along, 0.0, 1.0)));
                 let high = smoothstep(other.y - 1.2, other.y - 0.6, in.world_position.y);
                 let within = smoothstep(0.02, 0.1, along) * (1.0 - smoothstep(0.85, 0.95, along));
-                amount = max(amount, fade_data.a.w * high * (1.0 - smoothstep(0.6 * radius, radius, aside)) * within * most);
+                var open = 1.0 - smoothstep(0.6 * radius, radius, aside);
+                if (rock) {
+                    open = rock_near(eye, other.xyz, in.world_position.xyz);
+                }
+                amount = max(amount, fade_data.a.w * high * open * within * most);
             }
         }
         // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
@@ -669,6 +690,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if ((in.world_position.y > eye.y - 0.5 || leaves) && (!building || fade_data.f.y > 0.5)) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
+        }
+        // BUG-d9bee3db (cutaway.rs EAVE_ASIDE): a roof's eave under a raised camera is cleared at the lens.
+        let under = in.world_position.y;
+        if (building && under > head.y + 1.2 && under < eye.y - 1.0) {
+            let rel = in.world_position.xyz - eye;
+            let flat_len = max(dot(line.xz, line.xz), 1e-4);
+            let along = dot(rel.xz, line.xz) / flat_len;
+            let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(flat_len);
+            if (along > 0.0 && along < 1.05 && aside <= 2.5) {
+                amount = max(amount, fade_data.a.w * (1.0 - smoothstep(3.0, 3.8, length(rel))));
+            }
         }
         // BUG-45096817: the building just left is taken whole between the eye and him (cutaway.rs LENS_HALF_WIDTH).
         if (building && fade_data.f.y > 0.5) {

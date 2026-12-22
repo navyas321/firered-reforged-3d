@@ -109,7 +109,8 @@ def table(decomp, maps):
 def maps_with_rooms(world):
     """The maps a room's made piece can stand on: every indoor map, and every map rooms.json names."""
     rooms = {r['map'] for r in json.loads((PROTO / 'rooms.json').read_text(encoding='utf-8'))['rooms']}
-    return [m for m in world['maps'] if m.get('indoor') or m.get('source') in rooms]
+    # (and the rule-made islands: the colour of FireRed's roofs picks their houses, sevii-own-houses)
+    return [m for m in world['maps'] if m.get('indoor') or m.get('source') in rooms or any('sevii' in t for t in m.get('tilesets') or ())]
 
 
 def add_kerbs(made, decomp, maps):

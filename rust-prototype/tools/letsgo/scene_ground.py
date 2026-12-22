@@ -226,6 +226,25 @@ def fill(path, parts, runs, turn, slide):
 
 
 
+def lay_deck(path, walk, turn, slide, floor_y, sea, log=print):
+    """The deck rule's floor: planks under every walked cell the scene's ground does not cover, then the deck's edge moved out to them (BUG-eb16ea34). Beside
+    the sea (`sea`) a cell is covered only when all of it is: the model's deck ends on a slant, and a half covered cell kept the old rim across it with the
+    sea under the rest. Elsewhere half a cell is ground. Returns (the filled cells as `fill` lists them, a function giving the walked cells covered now)."""
+    need = 16 if sea else 8
+    mine = {unturned(c, turn, slide): c for c in walk}
+
+    def laid():
+        return {mine[c] for c in scene_fit.well_covered(path, mine, need=need)}
+    parts = scene_fit.ground_parts(path)
+    runs = scene_fit.fill_parts(parts, walk, laid() & walk, turn, slide)
+    filled = fill(path, parts, runs, turn, slide) if runs else []
+    over = [c for c, _, _ in filled]
+    beside = {unturned((c[0] + dx, c[1] + dz), turn, slide): (c[0] + dx, c[1] + dz) for c in over for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    floored = {beside[c] for c in scene_fit.well_covered(path, beside)} - set(over)
+    log(f"{deck_edge(path, over, walk, floored, turn, slide, floor_y)} side(s) of the filled planks got the deck's edge board")
+    return filled, floored, laid
+
+
 def cut_walk_band(path, walk, blocked, turn, slide, floor_y, head, clearance):
     """BUG-53dbaa31, deck rule 4: nothing of the scene stands in the walk band over a walkable cell. FireRed's grid says where the player walks; a part of
     the scene that stands lower than the player's clearance there (the hull's bulwark along the bow, the cabin wall on the east walkway, a lamp, the wall
@@ -573,153 +592,9 @@ def world_tris(path):
     return out
 
 
-def clip_at_plane(path, axis, plane, keep):
-    """BUG-70e70b97 (G4 of the mirror join): a placed building's glb cut by the plane `axis` (0 = x, 2 = z) = `plane` (tile coordinates): every triangle is split
-    on it and the side not kept goes (`keep` 'low': the side under the plane, 'high': over it); no closing quad (the twin half is the closure). A part with
-    nothing left keeps one degenerate triangle (no area, so nothing counts it). Returns (triangles before, triangles after)."""
-    j, blob = _read(path)
-    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
-    if root is None:
-        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not clipped")
-    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
-    sc = root.get("scale", [1.0])[0]
-    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
-    body = bytes(blob)
-    to_world = lambda v: [tx + sc * v[0], sc * v[1], tz + sc * v[2]] + list(v[3:])
-    to_local = lambda v: [(v[0] - tx) / sc, v[1] / sc, (v[2] - tz) / sc] + list(v[3:])
-    before = after = 0
-    for mi, mesh in enumerate(j["meshes"]):
-        if mi not in drawn:
-            continue
-        for prim in mesh["primitives"]:
-            attrs = prim["attributes"]
-            keys = ["POSITION"] + [k for k in sorted(attrs) if k != "POSITION"]
-            cols = {}
-            for k in keys:
-                if j["accessors"][attrs[k]]["componentType"] != 5126:
-                    raise SystemExit(f"scene_ground: the part has {k} that is not floats: not clipped")
-                cols[k] = scene_fit._accessor(j, body, attrs[k])
-            widths = [len(cols[k][0]) for k in keys]
-            n_old = len(cols["POSITION"])
-            flat = [[c for k in keys for c in cols[k][i]] for i in range(n_old)]
-            idx = [i[0] for i in scene_fit._accessor(j, body, prim["indices"])] if "indices" in prim else list(range(n_old))
-            verts, out_idx = [], []
-            for t in range(0, len(idx) - 2, 3):
-                before += 1
-                lo, hi = scene_fit._split([to_world(flat[i]) for i in idx[t:t + 3]], axis, plane)
-                piece = lo if keep == "low" else hi
-                if piece is None or scene_fit._area(piece) < 1e-9:
-                    continue
-                base = len(verts)
-                verts.extend(to_local(v) for v in piece)
-                for k in range(1, len(piece) - 1):
-                    out_idx += [base, base + k, base + k + 1]
-                    after += 1
-            if not verts:
-                verts, out_idx = [list(flat[0])] * 3, [0, 1, 2]
-            pos_i = 0
-            for k, wd in zip(keys, widths):
-                raw = b"".join(struct.pack("<%df" % wd, *v[pos_i:pos_i + wd]) for v in verts)
-                kind = {2: "VEC2", 3: "VEC3", 4: "VEC4"}[wd]
-                mm = ([min(v[c] for v in verts) for c in range(3)], [max(v[c] for v in verts) for c in range(3)]) if k == "POSITION" else None
-                attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(verts), mm)
-                pos_i += wd
-            prim["indices"] = _add(j, blob, struct.pack("<%dI" % len(out_idx), *out_idx), "SCALAR", 5125, 34963, len(out_idx))
-    _write(path, j, blob)
-    return before, after
-
-
-def open_edges_on_plane(tris, axis, plane, eps=1e-4):
-    """The edges of `tris` that lie on the plane `axis` = `plane` and belong to one triangle only: a cut's edge (a polyline of (other axis, y) pairs)."""
-    other = 2 if axis == 0 else 0
-    count = {}
-    for t in tris:
-        if scene_fit._area([list(v) for v in t]) < 1e-9:
-            continue
-        for a, b in ((0, 1), (1, 2), (2, 0)):
-            p, q = t[a], t[b]
-            if abs(p[axis] - plane) < eps and abs(q[axis] - plane) < eps:
-                key = tuple(sorted(((round(p[other], 3), round(p[1], 3)), (round(q[other], 3), round(q[1], 3)))))
-                count[key] = count.get(key, 0) + 1
-    return [k for k, n in count.items() if n == 1 and k[0] != k[1]]
-
-
-def _near_segment(p, seg, tol):
-    (ax, ay), (bx, by) = seg
-    dx, dy = bx - ax, by - ay
-    ll = dx * dx + dy * dy
-    t = 0.0 if ll == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / ll))
-    return math.hypot(p[0] - (ax + t * dx), p[1] - (ay + t * dy)) <= tol
-
-
-def seam_matches(edges_a, edges_b, tol=0.02):
-    """G6 (b): every end of every open edge of one half lies on an open edge of the other within `tol` (and the other way round). Returns (matched ends, ends)."""
-    ok = n = 0
-    for mine, theirs in ((edges_a, edges_b), (edges_b, edges_a)):
-        for seg in mine:
-            for p in seg:
-                n += 1
-                ok += any(_near_segment(p, o, tol) for o in theirs)
-    return ok, n
-
-
-def mirror_match(tris_a, tris_b, axis, plane, cell=0.15):
-    """G6 (a): the copy `tris_a` mirrored about the plane `axis` = `plane` is the copy `tris_b`: the share of occupied cells (of side `cell`, a neighbour
-    counts) of each that the other occupies; returns the lower of the two shares."""
-    def occupied(tris, mirror):
-        cells = set()
-        for t in tris:
-            if scene_fit._area([list(v) for v in t]) < 1e-9:
-                continue
-            for a in range(5):
-                for b in range(5 - a):
-                    w = (a / 4.0, b / 4.0, 1.0 - a / 4.0 - b / 4.0)
-                    p = [sum(w[k] * t[k][c] for k in range(3)) for c in range(3)]
-                    if mirror:
-                        p[axis] = 2 * plane - p[axis]
-                    cells.add(tuple(math.floor(c / cell) for c in p))
-        return cells
-    a, b = occupied(tris_a, True), occupied(tris_b, False)
-    near = lambda s, o: sum(any((c[0] + i, c[1] + j, c[2] + k) in o for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)) for c in s) / max(1, len(s))
-    return min(near(a, b), near(b, a))
-
-
-def shear_y(path, axis, plane, slope):
-    """BUG-70e70b97 (the mirror join on a slope): a placed building's glb sheared in height about the plane `axis` (0 = x, 2 = z) = `plane`: every vertex moves up by
-    `slope` (tiles of height per tile along the axis) times its distance from the plane, so a floor that rose with the ground at one door and fell with it at the
-    other follows it between them. The plane itself stays where it is."""
-    if not slope:
-        return
-    j, blob = _read(path)
-    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
-    if root is None:
-        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not sheared")
-    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
-    sc = root.get("scale", [1.0])[0]
-    origin = tx if axis == 0 else tz
-    body = bytes(blob)
-    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
-    done = {}      # old POSITION accessor -> its sheared copy (parts may share one)
-    for mi, mesh in enumerate(j["meshes"]):
-        if mi not in drawn:
-            continue
-        for prim in mesh["primitives"]:
-            acc = prim["attributes"]["POSITION"]
-            if acc in done:
-                prim["attributes"]["POSITION"] = done[acc]
-                continue
-            pos = [list(v) for v in scene_fit._accessor(j, body, acc)]
-            for v in pos:
-                v[1] += slope * (origin + sc * v[0 if axis == 0 else 2] - plane) / sc
-            raw = b"".join(struct.pack("<3f", *v) for v in pos)
-            mm = ([min(v[c] for v in pos) for c in range(3)], [max(v[c] for v in pos) for c in range(3)])
-            done[acc] = prim["attributes"]["POSITION"] = _add(j, blob, raw, "VEC3", 5126, 34962, len(pos), mm)
-    _write(path, j, blob)
-
-
 def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0.02, 0.02)):
     """BUG-2071c0c1: the dark inside of an opening cut into a building's wall: a floor-to-`height` box of four dark quads (back, two sides, top), open to the
-    front, `depth` cells deep from the wall face `face` (x, z in tiles) along `side` (the unit step into the wall), `half` cells either side of its middle.
+    front, drawn from the inside only, `depth` cells deep from the wall face `face` (x, z in tiles) along `side` (the unit step into the wall), `half` cells either side of its middle.
     Written into the glb under its root node (the building's `letsgo_root`: model units on tile coordinates), one dark material, both sides drawn."""
     j, blob = _read(path)
     root_i = next(i for i, n in enumerate(j["nodes"]) if n.get("name") == "letsgo_root")
@@ -735,7 +610,14 @@ def dark_pocket(path, face, side, depth, floor, height, half=0.5, shade=(0.02, 0
              (pt(-half, 0, y0), pt(-half, depth, y0), pt(-half, depth, y1), pt(-half, 0, y1)),
              (pt(half, 0, y0), pt(half, depth, y0), pt(half, depth, y1), pt(half, 0, y1)),
              (pt(-half, 0, y1), pt(half, 0, y1), pt(half, depth, y1), pt(-half, depth, y1))]
-    _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade)
+    mid = pt(0, depth / 2.0, floor + height / 2.0)
+
+    def facing(q):      # wound so that its front is toward the pocket's middle
+        a, b = [q[1][k] - q[0][k] for k in range(3)], [q[3][k] - q[0][k] for k in range(3)]
+        n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+        return q if sum(n[k] * (mid[k] - q[0][k]) for k in range(3)) > 0 else (q[0], q[3], q[2], q[1])
+    # one side only: from behind (the camera in the house, RED stepping out of it) the box is not there (BUG-2601b098)
+    _write_dark(path, j, blob, root_i, tx, tz, sc, [facing(q) for q in quads], shade, both=False)
 
 
 def dark_sheet(path, a, b, y0, y1, shade=(0.02, 0.02, 0.02)):
@@ -749,7 +631,7 @@ def dark_sheet(path, a, b, y0, y1, shade=(0.02, 0.02, 0.02)):
     _write_dark(path, j, blob, root_i, tx, tz, sc, [quad], shade)
 
 
-def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade):
+def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade, name='dark_inside', both=True):
     pos, idx = [], []
     for q in quads:
         base = len(pos)
@@ -762,10 +644,10 @@ def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade):
                  NORMAL=_add(j, blob, flat([(0.0, 1.0, 0.0)] * len(pos)), "VEC3", 5126, 34962, len(pos)),
                  TEXCOORD_0=_add(j, blob, flat([(0.0, 0.0)] * len(pos)), "VEC2", 5126, 34962, len(pos)))
     ind = _add(j, blob, struct.pack("<%dH" % len(idx), *idx), "SCALAR", 5123, 34963, len(idx))
-    j.setdefault("materials", []).append(dict(name="dark_inside", doubleSided=True, pbrMetallicRoughness=dict(
+    j.setdefault("materials", []).append(dict(name=name, doubleSided=both, pbrMetallicRoughness=dict(
         baseColorFactor=[shade[0], shade[1], shade[2], 1.0], metallicFactor=0.0, roughnessFactor=1.0)))
-    j["meshes"].append(dict(name="dark_inside", primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
-    j["nodes"].append(dict(name="dark_inside", mesh=len(j["meshes"]) - 1))
+    j["meshes"].append(dict(name=name, primitives=[dict(attributes=attrs, indices=ind, material=len(j["materials"]) - 1)]))
+    j["nodes"].append(dict(name=name, mesh=len(j["meshes"]) - 1))
     j["nodes"][root_i].setdefault("children", []).append(len(j["nodes"]) - 1)
     _write(path, j, blob)
 
@@ -817,57 +699,3 @@ def turn_glb(path, turns, pivot):
     _write(path, j, blob)
 
 
-def mirror_glb(path, axis, plane):
-    """BUG-70e70b97 (a gate with ONE door of its own, drawn again from its other door): a placed building's glb reflected in the plane `axis` (0 = x, 2 = z) =
-    `plane` (tile coordinates). Positions are reflected, normals flip along the axis, tangents too (and their handedness), and the triangles' winding turns so
-    the faces still face outward. Heights and picture coordinates stay."""
-    j, blob = _read(path)
-    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
-    if root is None:
-        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not mirrored")
-    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
-    sc = root.get("scale", [1.0])[0]
-    origin = tx if axis == 0 else tz
-    c = 0 if axis == 0 else 2
-    body = bytes(blob)
-    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
-    done_attr, done_idx = {}, {}
-    for mi, mesh in enumerate(j["meshes"]):
-        if mi not in drawn:
-            continue
-        for prim in mesh["primitives"]:
-            attrs = prim["attributes"]
-            for k in ("POSITION", "NORMAL", "TANGENT"):
-                if k not in attrs:
-                    continue
-                acc = attrs[k]
-                if (k, acc) in done_attr:
-                    attrs[k] = done_attr[(k, acc)]
-                    continue
-                if j["accessors"][acc]["componentType"] != 5126:
-                    raise SystemExit(f"scene_ground: the part has {k} that is not floats: not mirrored")
-                vs = [list(v) for v in scene_fit._accessor(j, body, acc)]
-                for v in vs:
-                    if k == "POSITION":
-                        v[c] = 2.0 * (plane - origin) / sc - v[c]
-                    else:
-                        v[c] = -v[c]
-                        if k == "TANGENT":
-                            v[3] = -v[3]
-                raw = b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
-                mm = ([min(v[i] for v in vs) for i in range(3)], [max(v[i] for v in vs) for i in range(3)]) if k == "POSITION" else None
-                kind = {3: "VEC3", 4: "VEC4"}[len(vs[0])]
-                done_attr[(k, acc)] = attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(vs), mm)
-            if "indices" in prim:
-                acc = prim["indices"]
-                if acc not in done_idx:
-                    idx = [i[0] for i in scene_fit._accessor(j, body, acc)]
-                    for t in range(0, len(idx) - 2, 3):
-                        idx[t + 1], idx[t + 2] = idx[t + 2], idx[t + 1]
-                    done_idx[acc] = _add(j, blob, struct.pack("<%dI" % len(idx), *idx), "SCALAR", 5125, 34963, len(idx))
-                prim["indices"] = done_idx[acc]
-            else:
-                n = len(scene_fit._accessor(j, body, attrs["POSITION"]))
-                idx = [i for t in range(0, n - 2, 3) for i in (t, t + 2, t + 1)]
-                prim["indices"] = _add(j, blob, struct.pack("<%dI" % len(idx), *idx), "SCALAR", 5125, 34963, len(idx))
-    _write(path, j, blob)

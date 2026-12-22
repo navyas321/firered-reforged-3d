@@ -16,7 +16,7 @@ Please do not attach any game file: no ROM, no keys, nothing made from one. Requ
 
 ## Which versions get fixes
 
-Only the newest stable version gets fixes. A fault found after a stable release is fixed in the next 1.0.x release. Beta versions, published as prereleases, are for trying what comes next and get no separate fixes: report against the newest stable one when you can.
+Only the newest stable version gets fixes. A fault found after a stable release is fixed in a later release. Beta versions, published as prereleases, are for trying what comes next and get no separate fixes: report against the newest stable one when you can.
 
 ## Known problems
 

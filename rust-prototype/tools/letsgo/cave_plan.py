@@ -53,7 +53,7 @@ def kinds(fm):
             elif mb in LEDGE_DROPS:
                 k = 'ledge'
             elif t[z][x] == 'X':
-                k = 'floor' if stand_in.rock_thing(fm, x, z) else 'rock'      # a boulder or rubble stands on floor (sevii-cave-things)
+                k = 'floor' if stand_in.made_rock(fm, x, z) else 'rock'      # a boulder or rubble stands on floor (sevii-cave-things)
             else:
                 k = {MB_ICE: 'ice', MB_THIN_ICE: 'thin ice'}.get(mb, 'floor')
             out[(x, z)] = k
@@ -236,6 +236,61 @@ def plan(fm, hint=None, own=None, up=()):
     return dict(kind=kind, level=level, height=height, top=top, kept=kept, ladders=ladders)
 
 
+FALL_ROW = 0.5      # BUG-323b9b2b: how far the water falls for each row of FireRed's waterfall (six rows are six terraces)
+
+
+def falls(fm):
+    """BUG-323b9b2b: every fall of the map (the joined cells of behaviour MB_WATERFALL) that parts the water above it, to the north, from what lies south:
+    [dict(cells, upper, north, south, rows, foot, head)], `upper` the cells one reaches from the fall's head without crossing a fall. A fall one walks round
+    (something above it lies at or south of its first row) raises nothing."""
+    import area_rules
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    fallen = {(x, z) for z in range(h) for x in range(w) if fm['behaviors'][z * w + x] == area_rules.MB_WATERFALL}
+    out = []
+    for group in sorted(area_rules.patches(fallen), key=min):
+        z0, z1 = min(z for _, z in group), max(z for _, z in group)
+        upper, queue = set(), [(x, z0 - 1) for x, z in group if z == z0]
+        while queue:
+            x, z = queue.pop()
+            if (x, z) in upper or (x, z) in fallen or not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] == 'X':
+                continue
+            upper.add((x, z))
+            queue += [(x + a, z + b) for a, b in SIDES]
+        if upper and all(z < z0 for _, z in upper):
+            rows = z1 - z0 + 1
+            out.append(dict(cells=group, upper=upper, north=z0 - 0.5, south=z1 + 0.5, rows=rows, foot=0.0, head=FALL_ROW * rows))
+    return out
+
+
+def raised(p, plans):
+    """The plan `p` with the floor above each fall of `plans` at the fall's head (a copy); the foot is the level south of the fall."""
+    top = dict(p['top'])
+    for f in plans:
+        for c in f['upper']:
+            if c in top:
+                top[c] = (round(top[c][0] + f['head'], 3), round(top[c][1] + f['head'], 3))
+    return dict(p, top=top)
+
+
+def fall_heights(fm, grid, plans, res=None):
+    """The filled grid with each fall on the straight line from its head to its foot, and the walls beside it on one terrace a row (a copy)."""
+    res = res or RES
+    out = [row[:] for row in grid]
+    for f in plans:
+        for j, row in enumerate(out):
+            z = (j + 0.5) / res - 0.5
+            if not f['north'] <= z < f['south']:
+                continue
+            step = f['head'] * (f['south'] - 0.5 - int(z + 0.5) + 1) / f['rows']
+            for i in range(len(row)):
+                c = (i // res, j // res)
+                if c in f['cells']:
+                    row[i] = round(f['head'] * (f['south'] - z) / (f['south'] - f['north']), 3)
+                elif fm['tiles'][c[1]][c[0]] == 'X':
+                    row[i] = round(step, 3)
+    return out
+
+
 def same_heights(p, main):
     """Dunsparce Tunnel's two layouts are one place (BUG: review of #1697): `p`, the plan of another layout, takes the heights of `main`, the plan the height grid is made
     from, on every cell `main` has a top or a level for."""
@@ -328,6 +383,47 @@ def grid_of(fm, p):
     return [[at(i, j) for i in range(w * RES)] for j in range(h * RES)]
 
 
+HOLE_RADIUS, RIM_WIDE, RIM_HIGH, HOLE_SIDES = 0.36, 0.1, 0.04, 16      # sevii-cave-things: a hole one falls through (sides: four a cell side)
+
+
+def round_hole(add, cx, cz, y, low, floor):
+    """A fall cell: the floor (kind `floor`) whole round a round hole, a rock rim on its edge, dark sides and a dark bottom at `low`."""
+    step = 4.0 / HOLE_SIDES      # round the cell's own edge, from the middle of its east side: the floor beside meets it point for point
+    line = ([(0.5, k * step) for k in range(HOLE_SIDES // 8)] + [(0.5 - k * step, 0.5) for k in range(HOLE_SIDES // 4)] + [(-0.5, 0.5 - k * step) for k in range(HOLE_SIDES // 4)]
+            + [(-0.5 + k * step, -0.5) for k in range(HOLE_SIDES // 4)] + [(0.5, -0.5 + k * step) for k in range(HOLE_SIDES // 8)])
+    turn = [math.atan2(dz, dx) for dx, dz in line]
+    turn.append(turn[0])
+    at = lambda a, r, h: (cx + r * math.cos(a), h, cz + r * math.sin(a))
+    sides = {a: (cx + dx, y, cz + dz) for a, (dx, dz) in zip(turn, line)}
+    edge = sides.__getitem__
+    out = HOLE_RADIUS + RIM_WIDE
+    for a, b in zip(turn, turn[1:]):
+        add(floor, [at(a, HOLE_RADIUS, y), edge(a), edge(b), at(b, HOLE_RADIUS, y)])
+        add('wall_shaft', [at(a, HOLE_RADIUS, low), at(b, HOLE_RADIUS, low), at(b, HOLE_RADIUS, y), at(a, HOLE_RADIUS, y)])
+        top = y + RIM_HIGH
+        add('wall', [at(a, HOLE_RADIUS, top), at(b, HOLE_RADIUS, top), at(b, out, top), at(a, out, top)])
+        add('wall', [at(a, HOLE_RADIUS, y), at(b, HOLE_RADIUS, y), at(b, HOLE_RADIUS, top), at(a, HOLE_RADIUS, top)])      # seen from the hole
+        add('wall', [at(b, out, y), at(a, out, y), at(a, out, top), at(b, out, top)])      # seen from the floor
+    for k in range(0, HOLE_SIDES, 2):
+        add('floor_shaft', [(cx, low, cz), at(turn[k], HOLE_RADIUS, low), at(turn[k + 1], HOLE_RADIUS, low), at(turn[k + 2], HOLE_RADIUS, low)])
+
+
+# D-1401: FireRed's thin ice is a dark oval with a slash across it: the same shape as cracks, lines in the cell's own units from its middle
+CRACKS = (((-.26, .0), (-.2, -.2), (.02, -.28), (.2, -.2), (.28, .02), (.18, .22), (-.04, .28), (-.2, .18), (-.26, .0)),
+          ((-.38, .36), (-.12, .1), (.0, .06), (.14, -.14), (.38, -.36)), ((.0, .06), (.12, .14)), ((-.12, .1), (-.16, -.06)))
+CRACK_WIDE, CRACK_OVER, CRACK_DARK = 0.04, 0.012, (32, 92, 170)
+
+
+def cracks(add, kind, cx, cz, y):
+    """The crack lines of one cell of thin ice, each a narrow strip just over the floor at `y`."""
+    for line in CRACKS:
+        for (ax, az), (bx, bz) in zip(line, line[1:]):
+            long_ = math.hypot(bx - ax, bz - az)
+            nx, nz = -(bz - az) / long_ * CRACK_WIDE / 2, (bx - ax) / long_ * CRACK_WIDE / 2
+            h = y + CRACK_OVER
+            add(kind, [(cx + ax - nx, h, cz + az - nz), (cx + bx - nx, h, cz + bz - nz), (cx + bx + nx, h, cz + bz + nz), (cx + ax + nx, h, cz + az + nz)])
+
+
 def wall_cells(kind, cells):
     """Which of `cells` are wall: rock cells beside rock or the map's edge. A lone blocked cell in open floor is a rock standing there, no wall."""
     return {c for c in cells if kind.get(c) == 'rock' and any(kind.get((c[0] + dx, c[1] + dz), 'rock') == 'rock' for dx, dz in SIDES)}
@@ -370,6 +466,11 @@ def faces(fm, p, rock=None, made=False, walls=()):
     for c, y in sorted(bottom.items()):
         if kind[c] == 'shaft':
             continue
+        if kind[c] == 'pit':
+            round_hole(add, c[0], c[1], p['height'][p['level'][c]], y, 'floor')
+            continue
+        if kind[c] == 'thin ice':
+            cracks(add, 'floor_thin_%d_%d_crack' % c, c[0], c[1], p['height'][p['level'][c]])
         add('wall2', [(c[0] + dx, y, c[1] + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for j in range(h * RES):
         for i in range(w * RES):
@@ -391,6 +492,10 @@ def faces(fm, p, rock=None, made=False, walls=()):
                 elif ny is not None:
                     if y - ny > 1e-6 or (q in p['kept'] and ny - y > 1e-6):
                         upright('wall', i, j, side, ny, y)
+                elif kind.get(q) == 'pit' and q in bottom:      # the round hole has its own sides; the floor goes on at its level to the cell's edge
+                    level_y = p['height'][p['level'][q]]
+                    if y - level_y > 1e-6:
+                        upright('wall', i, j, side, level_y, y)
                 elif q in bottom:
                     upright('wall', i, j, side, bottom[q], y)
                 elif kind.get(q) == 'water':
@@ -453,6 +558,9 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
         pictures[k], rates[k] = picture
         if k == 'floor_patch':
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
+        if k.endswith('_crack'):
+            pictures[k] = os.path.join(out, 'ice_crack.png')
+            Image.new('RGB', (4, 4), CRACK_DARK).save(pictures[k])
         if k.endswith('_shaft'):
             pictures[k] = os.path.join(out, 'shaft_dark.png')
             Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])

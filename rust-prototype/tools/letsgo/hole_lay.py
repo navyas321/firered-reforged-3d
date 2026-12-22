@@ -70,6 +70,29 @@ class ModelGround:
             yield u * a[1] + v * b[1] + (1 - u - v) * c[1], name
 
 
+LEDGE_NEAR = 0.15      # a ledge's lip lies this far under the walked height at the most where the model draws the ledge itself (Route 7: 0.1)
+LEDGE_SHARE = 0.95     # ... at this share of the run's samples at the least (Route 7's run: 94 of 96; a fence bumps the other two)
+
+
+def keep_models_ledges(mark, walk_holes, ground, grid, res, runs):
+    """Route 7's flat dark plank strip: a ledge run the model steps itself (its ground lies on the walked height, lip and all, at LEDGE_SHARE of the samples
+    of the run's cells) stays the model's: its samples leave `mark` and `walk_holes`. Cut, the game drew a bare cliff-picture face for the ledge. `runs` as
+    ground_cut.ledge_runs. Returns a new mark."""
+    out = [list(r) for r in mark]
+    for d, row, first, last in runs:
+        cells = [(i, row) if d[1] else (row, i) for i in range(first, last + 1)]
+        samples = [(i, j) for x, z in cells for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)]
+
+        def on_it(i, j):
+            got = ground.at((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
+            return got is not None and abs(got[0] - grid[j][i]) <= LEDGE_NEAR
+        if sum(on_it(i, j) for i, j in samples) >= LEDGE_SHARE * len(samples):
+            for i, j in samples:
+                out[j][i] = False
+                walk_holes.discard((i, j))
+    return out
+
+
 def lay_model(mark, ground, grid, never, res, walked=lambda cx, cz: True, walk_holes=()):
     """G2: the samples of `mark` that are laid, a boolean grid. Each has ground of the model's under its middle no further from the walk than LAY_FAR
     (HOLE_FAR at a walk hole, where rule W found no walk ground: what is there may be a cliff top or a terrace), is not in `never` (Let's Go's water,

@@ -17,6 +17,7 @@ import view_set
 import world_fit
 
 RISE = 0.6          # a piece this far above the neighbour's ground is no ground of that map (a step is 0.5)
+LIP = 0.25          # over a cell the neighbour walks, where this map's piece is cut, nothing of it stays more than this over the ground (riser_skirt.CENTRE_STEP)
 COVERED = 0.5       # a blocked cell the neighbour's height file covers at least this much is drawn by the neighbour itself
 
 
@@ -49,6 +50,34 @@ def levels(fm, maps, heights, rise=RISE, owners=None):
                     out[cell] = top + rise
                     if owners is not None:
                         owners[cell] = c['map']
+    return out
+
+
+def walked_past_edge(fm, maps):
+    """The cells past `fm`'s edge, in its frame, that a neighbour's player walks on."""
+    out = set()
+    wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
+    for c in fm.get('connections') or []:
+        nb = maps.get(c['map'])
+        if nb is None:
+            continue
+        wb, hb, off = len(nb['tiles'][0]), len(nb['tiles']), c.get('offset', 0)
+        for zb in range(hb):
+            for xb in range(wb):
+                if area_rules.walkable(nb, xb, zb):
+                    out.add({'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c.get('direction', 'down')])
+    return out
+
+
+def no_lips(level_of, walked, ground, rise=RISE):
+    """viridian-west-exit-lips: `level_of` with the level of every walked cell that has a piece to cut brought down to LIP over the neighbour's ground: cut at
+    `rise`, a block left its lower part standing on the walked cell as a torn step. `ground`: wet_rules.GroundAt of this map's files, before the cut."""
+    out = dict(level_of)
+    for c in walked & set(level_of):
+        x, z = c
+        tris = [t for i in (x - 1, x) for j in (z - 1, z) for t in ground.cells.get((i, j), ())]
+        if any(abs(v[0] - x) <= 0.5 and abs(v[2] - z) <= 0.5 and v[1] > level_of[c] + 1e-6 for t in tris for v in t):
+            out[c] = level_of[c] - rise + LIP
     return out
 
 
