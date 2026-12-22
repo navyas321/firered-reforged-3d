@@ -3585,6 +3585,17 @@ def machine_piece(out, w, d, colour=None):
                              ("strip", (0.45, 0.95, 0.60, 1.0), strip), ("vent", (0.30, 0.32, 0.36, 1.0), top)])
 
 
+def lab_machine_piece(out, w, d):
+    """BUG-c0f42b3f: Oak's Lab's machine made by rule on its cells, the glass and what holds it as ONE thing: Let's Go's `anm_machine` is panes and a moving picture
+    alone, and its body is a stretch of a part 4.4 cells long. A metal plinth, a pale green tank on it under a metal cap, two collars round the tank. Floor at y = 0."""
+    hx, hz = max(w - 0.3, 0.4) / 2, max(d - 0.3, 0.4) / 2
+    plinth = [((-hx, 0.0, -hz), (hx, 0.35, hz)), ((-hx * 0.82, 0.35, -hz * 0.82), (hx * 0.82, 0.45, hz * 0.82))]
+    tank = [((-hx * 0.6, 0.45, -hz * 0.6), (hx * 0.6, 1.05, hz * 0.6))]
+    metal = [((-hx * 0.66, 1.05, -hz * 0.66), (hx * 0.66, 1.17, hz * 0.66)), ((-hx * 0.64, 0.62, -hz * 0.64), (hx * 0.64, 0.68, hz * 0.64)),
+             ((-hx * 0.64, 0.86, -hz * 0.64), (hx * 0.64, 0.92, hz * 0.64))]
+    return _made_parts(out, [("plinth", (0.55, 0.57, 0.61, 1.0), plinth), ("tank", (0.55, 0.80, 0.76, 1.0), tank), ("metal", (0.38, 0.40, 0.45, 1.0), metal)])
+
+
 def firstaid_piece(out, w, d, colour=None):
     """The Pokemon Centers' first-aid box (FireRed's red-cross box on the counter; Let's Go has none, D-1288 drew nothing, the owner 16:15 reversed it): made by rule on
     its cell, a white case 0.6 of the cell wide and 0.3 high standing on the counter (0.9 up), a red cross on its south face and a darker lid. `w`, `d` are the cells."""
@@ -5975,7 +5986,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece})

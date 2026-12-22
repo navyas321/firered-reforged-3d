@@ -260,7 +260,6 @@
  ],
  "corrections": [
   {"map": "CeladonCity_Hotel", "at": [8, 5], "kind": "register", "why": "walkable-furniture (owner 12-21): FireRed draws a till at the end of the reception counter; MB_COUNTER made it one more cell of counter"},
-  {"map": "PalletTown_ProfessorOaksLab", "at": [2, 5], "piece": "t001r03/t001r0301_00:anm_machine", "over_pin": true, "why": "D-1285: the Lab's own animated machine, not another laboratory's (t011r04 machine_anm_03, pinned as released): the hand row takes it over the pin"},
   {"map": "PalletTown_ProfessorOaksLab", "at": [8, 0], "piece": "t001r03/t001r0301_00:window#outline1", "over_pin": true, "why": "D-1290: the Lab's own east-wall window (one of the two things of its `window` part), not the Champion room's shutter (pinned as released): the hand row takes it over the pin"},
   {"map": "Route25_SeaCottage", "at": [3, 1], "piece": "r025r01/r025r0101_00:r025r0101_ma01", "half": "left", "door_part": "machine_door", "lamp_material": "machine01_r025r01_ball", "leave_materials": ["machine01_r025r01_ball"], "include_support": false, "why": "RC-27: both pods are one part (r025r0101_ma01: two mirror twins, 358..645 and 817..1083 across); one twin is the pod for each. Its own door (machine_door, both doors in one part) and its lamp (the machine01_r025r01_ball dome) are cut at the same x as their own parts: the door slides in the scene, the lamp takes the scene's colour"},
   {"map": "Route25_SeaCottage", "at": [5, 1], "piece": "r025r01/r025r0101_00:r025r0101_cable_set", "include_support": false, "why": "RC-27: the room's own cable and pipes (material cable01_r025r01); the kind's word cable names no part"},
@@ -353,6 +352,8 @@
 
 ],
  "made_by_rule": [
+  {"map": "PalletTown_ProfessorOaksLab", "kind": "lab machine", "how": "lab_machine", "why": "BUG-c0f42b3f: the lab's own anm_machine is panes and a moving picture with no body of its own (loose curved glass); made by rule on its cells, glass and body as one"},
+  {"map": "SilphCo_2F", "kind": "machine", "how": "machine", "why": "BUG-c0f42b3f: the part taken (machine04_grp#lumps0) drew as loose panels over the desks; made by rule on FireRed's cells"},
   {"map": "TrainerTower_Lobby", "kind": "statue", "how": "statue", "why": "kp-room-furniture: the lobby's own model has no statue part (it holds fountain_L and fountain_R, which stand as the model has them); the Champion room's statue, pinned there from the release, was a stand-in from another room. The statue is made by rule on its plinth cell."},
   {"map": "VermilionCity_Gym", "kind": "machine", "how": "machine", "why": "kp-room-furniture: the gym's own model has no machine part; the search took the Trainer Tower's machine_08 ('anywhere', worst 0.55), a stand-in from another room with a part hung 0.63 to 1.59 m up. The machine is made by rule on FireRed's cells."},
   {"map": "Route5_PokemonDayCare", "kind": "PC", "how": "pc", "why": "rooms-wrong-furniture: the Day Care's own model has no computer part; the search took Cerulean's computer with its desk (r025r01 pc01 + bm_desk02), a stand-in from another house. It is made by rule on FireRed's cells, never cut from another room"},
