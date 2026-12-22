@@ -79,10 +79,20 @@ mod min_checks_tests {
 
 #[cfg(test)]
 mod flight_checks_tests {
-    use super::{flight_script, Step};
+    use super::{flight_script, old_screens_script, Step};
 
     /// The flight smoke asks for seven checks (`min_checks`): its script must record all seven, the last the closed sky turning him round.
     /// (D-565 took the held-X landing out of the game: its eighth check stayed in the smoke and a run could never reach eight.)
+    #[test]
+    fn the_old_screens_script_takes_each_screens_still_and_makes_its_checks() {
+        let script = old_screens_script();
+        let shots: Vec<&str> = script.iter().filter_map(|s| if let Step::Shot(n) = s { Some(*n) } else { None }).collect();
+        for want in ["ride-help-01-welcome", "ride-help-02-topics", "ride-ttv-01-lessons", "ride-recap-01", "ride-recap-02", "ride-recap-03-field"] {
+            assert!(shots.contains(&want), "{want}: {shots:?}");
+        }
+        assert!(script.iter().all(|s| !matches!(s, Step::Check(n) if !n.starts_with("old: "))), "every check has its arm");
+    }
+
     #[test]
     fn the_flight_script_records_the_seven_checks_it_asks_for() {
         let names: Vec<&str> = flight_script().iter().filter_map(|s| if let Step::Check(n) = s { Some(*n) } else { None }).collect();
@@ -230,6 +240,16 @@ enum Step {
     PushBoulder(KeyCode, &'static str),
     /// 0.17.0 (`FR3D_RIDE_SMOKE=seeker`): a Story game on Route 3 beside BEN (fought), the VS SEEKER in the bag, its battery full.
     SetupSeeker,
+    /// `FR3D_RIDE_SMOKE=oldscreens` (BUG-60070986): a Story game in Pallet Town with the TEACHY TV in the KEY ITEMS pocket.
+    SetupOld,
+    /// The BAG, to the TEACHY TV and USE (as `UseSeeker`).
+    UseTv,
+    /// Hold a direction until the field is on this map (a door walked through).
+    HoldToMap(KeyCode, &'static str),
+    /// The quest log's recap begins, as Continue begins it.
+    Recap,
+    /// Until the recap has ended.
+    UntilRecapOver,
     /// The BAG, to the VS SEEKER and USE (the start menu's own rows, then the pocket, A, A on USE).
     UseSeeker,
     /// Wait until the device's scene has ended and the field is free (A on any line it says).
@@ -470,6 +490,11 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("surf") {
             return Self { result: enabled.then_some(result), script: surf_script(), min_checks: 5, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("oldscreens") {
+            let script = old_screens_script();
+            let min_checks = signal_checks(&script) + script.iter().filter(|s| matches!(s, Step::Check(_))).count();
+            return Self { result: enabled.then_some(result), script, min_checks, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("seeker") {
             return Self { result: enabled.then_some(result), script: seeker_script(), min_checks: 5, ..default() };
         }
@@ -633,6 +658,22 @@ fn surf_script() -> Vec<Step> {
 /// 0.17.0, the VS SEEKER from the player's own keys: the BAG's USE on the device on Route 3 beside BEN; the marks over the trainers and the
 /// battery emptied; used again (the battery refilled as a save's value) until BEN wants a rematch; A on him begins his stronger team's battle;
 /// its win sets that team's flag and takes his readiness away. Pictures ride-seeker-*.png.
+/// BUG-60070986: the three screens of FireRed no other script opens, one still each: the HELP SYSTEM by its key, the TEACHY TV from the KEY ITEMS
+/// pocket, and the quest log's recap of two doors walked. Pictures ride-help-*, ride-ttv-*, ride-recap-*.png.
+fn old_screens_script() -> Vec<Step> {
+    vec![
+        Step::Wait(40), Step::SetupOld, Step::Wait(60), Step::Scenery,
+        Step::Press(KeyCode::KeyF), Step::Wait(60), Step::Shot("ride-help-01-welcome"), Step::Press(KeyCode::Space), Step::Wait(60), Step::Shot("ride-help-02-topics"),
+        Step::Press(KeyCode::Escape), Step::Wait(20), Step::Press(KeyCode::Escape), Step::Wait(60),
+        Step::UseTv, Step::Wait(120), Step::Shot("ride-ttv-01-lessons"), Step::Press(KeyCode::Escape), Step::Wait(40), Step::Press(KeyCode::Escape), Step::Wait(40),
+        Step::Press(KeyCode::Escape), Step::Wait(60),
+        Step::Place("pallet", 6, 8, Cell(0, -1)), Step::Scenery, Step::HoldToMap(KeyCode::ArrowUp, "home"), Step::Wait(90), Step::Check("old: through the door of his house"),
+        Step::HoldToMap(KeyCode::ArrowDown, "pallet"), Step::Wait(90), Step::Check("old: out in Pallet Town again"),
+        Step::Recap, Step::Wait(90), Step::Check("old: the quest log's recap plays"), Step::Shot("ride-recap-01"), Step::Wait(150), Step::Shot("ride-recap-02"),
+        Step::UntilRecapOver, Step::Wait(90), Step::Shot("ride-recap-03-field"), Step::Wait(10),
+    ]
+}
+
 fn seeker_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupSeeker, Step::Wait(60), Step::ScriptsOn, Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::StandByBen, Step::Scenery,
         Step::Shot("ride-seeker-01-before"), Step::UseSeeker, Step::Wait(30), Step::Shot("ride-seeker-02-using"), Step::UntilEmpty, Step::UntilMarked, Step::ShotMark("ride-seeker-03-marks"), Step::Check("the use empties the battery and marks BEN"), Step::Dismiss];
@@ -1754,6 +1795,43 @@ pub(super) fn drive(
                 sm.next();
             }
         }
+        Step::SetupOld => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            member(&mut session, "SPECIES_CHARMANDER");
+            let persistence::Session { data, state, .. } = &mut *session;
+            let id = data.ids["ITEM_TEACHY_TV"];
+            let _ = state.bag.add(data, &mut state.events, id, 1);
+            s.place("pallet", Cell(6, 8), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::HoldToMap(k, map) => {
+            if s.game.map == map && s.game.motion.is_none() {
+                sm.next();
+            } else if sm.t > 600 {
+                sm.ran_out(format!("not on {map}: at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if s.game.map != map {
+                keys.press(k);
+            }
+        }
+        Step::Recap => {
+            let mut recap = std::mem::take(&mut session.recap);
+            recap.begin(&mut s, &mut session);
+            session.recap = recap;
+            sm.next();
+        }
+        Step::UntilRecapOver => {
+            if !session.recap.active() {
+                sm.next();
+            } else if sm.t > 3600 {
+                sm.ran_out(format!("the recap has not ended: at {:?} on {}", s.game.position, s.game.map));
+                sm.next();
+            } else if sm.t % 60 == 0 {
+                keys.press(KeyCode::Space);
+            }
+        }
         Step::SetupSeeker => {
             session.state.play = Some(Play::Story);
             p.wild_encounters = false;
@@ -1934,8 +2012,8 @@ pub(super) fn drive(
                 sm.next();
             }
         }
-        Step::UseSeeker => {
-            let item = session.data.ids["ITEM_VS_SEEKER"];
+        step @ (Step::UseSeeker | Step::UseTv) => {
+            let item = session.data.ids[if matches!(step, Step::UseTv) { "ITEM_TEACHY_TV" } else { "ITEM_VS_SEEKER" }];
             let on_item = bag_screen::items(&session, bag.pocket).iter().any(|(id, _)| *id == item);
             if !beat {
                 return;
@@ -3065,6 +3143,16 @@ pub(super) fn drive(
                 "a closed sky turns him round" => (s.game.map == "pallet" && s.game.sky.is_some() && said == "You have not been there on foot yet.", format!("on {} at {:?}, said {said:?}", s.game.map, s.game.position)),
                 other => (false, format!("no such check {other}")),
             };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("old: ") => {
+            let ok = match name {
+                "old: through the door of his house" => s.game.map == "home",
+                "old: out in Pallet Town again" => s.game.map == "pallet",
+                _ => session.recap.active(),
+            };
+            let detail = format!("on {} at {:?}, {} scene(s) logged", s.game.map, s.game.position, session.state.quest_log.scenes.len());
             sm.check(name, ok, detail);
             sm.next();
         }
