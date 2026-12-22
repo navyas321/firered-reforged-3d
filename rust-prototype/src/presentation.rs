@@ -10715,7 +10715,10 @@ mod pond_foam_tests {
         let (u0, u1) = (north.1[0][0], north.1[1][0]);
         assert!(((u1 - u0).abs() - FOAM_U_PER_TILE).abs() < 1e-5, "0.69 of picture along one tile of shore");
         assert!(!strips.iter().any(|(q, _)| q.iter().take(2).all(|p| p[0] == 3.5 && p[2] >= 3.5 && p[2] <= 4.5)), "no strip on the line between the cells");
+    }
+}
 
+#[cfg(test)]
 mod fill_true_size {
     use super::*;
 
