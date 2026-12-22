@@ -1,4 +1,5 @@
 """Tests for tools/import_teachy_tv.py: the tilemap's entry bits (tile, flips, palette) and the reference's own TV frame."""
+import json
 import os
 import sys
 
@@ -191,3 +192,13 @@ def test_the_noise_tile_is_tile_1f_of_palette_3_and_clear_where_its_index_is_zer
     assert len(rows) == 8 and all(len(r) == 8 for r in rows)
     assert set(seen) == {0x1F}, 'tile 0x1F of tiles.png (teachy_tv.c TeachyTvBg2AnimController: 0x301F)'
     assert rows[0][0] == '.' and rows[0][1] == t.ALPHABET[48 + 14], 'palette 3 is colours 48 to 63'
+
+
+def test_the_importer_runs_to_its_end_and_writes_both_files(tmp_path, monkeypatch):
+    # the whole step, on the FireRed reference tree, written into a made-up folder
+    (tmp_path / 'data').mkdir()
+    monkeypatch.setattr(t, 'ROOT', tmp_path)
+    t.main()
+    out = json.loads((tmp_path / 'data/teachy_tv.json').read_text(encoding='utf-8'))
+    assert out['screen'] and out['sprites']['grass_pattern'] and out['route1']['rows']
+    assert json.loads((tmp_path / 'data/teachy_tv-provenance.json').read_text(encoding='utf-8'))['sources']

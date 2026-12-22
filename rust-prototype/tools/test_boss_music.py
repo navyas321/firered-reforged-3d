@@ -56,8 +56,9 @@ class BossMusic(unittest.TestCase):
         self.assertEqual(len(music), 1)
         self.assertIn('boss-battle-songs', [r['id'] for r in music[0]['rows']])
         ids = [r['id'] for r in music[0]['rows']]
-        # CHANGED at 1.3.3: the-teachy-tvs-song is a newer row of the group, so the every-song row is no longer the last; the order by version still holds.
-        self.assertEqual(ids[-3:], ['boss-battle-songs', 'every-song-firered-can-reach', 'the-teachy-tvs-song'], 'the newest version is the last row of the group')
+        # Later rows join the group (the Teachy TV's song at 1.3.3): what is held is the order by version.
+        self.assertLess(ids.index('boss-battle-songs'), ids.index('every-song-firered-can-reach'), 'the boss songs row comes before the four songs')
+        self.assertLess(ids.index('every-song-firered-can-reach'), ids.index('the-teachy-tvs-song'), "the Teachy TV's song is a later version")
 
 
 if __name__ == '__main__':

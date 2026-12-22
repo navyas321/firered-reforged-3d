@@ -388,6 +388,14 @@ def wall_foot_beside(fm, corners):
     return False
 
 
+def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz):
+    """SF-10: whether a cave wall's triangle goes because it stands on the walked `cell`: `c` is what the drop step is given (the middle in model units and, fourth, its corners
+    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside)."""
+    if not walkable(fm, *cell) or (round(c[0], 3), round(c[1], 3), round(c[2], 3)) in floor_keys:
+        return False
+    return not (len(c) >= 4 and wall_foot_beside(fm, [(p[0] * s + tx, p[1] * s + tz) for p in c[3]]))
+
+
 def part_kind(p, cave):
     """What a part is: a door (by its node), else the most common standing kind of its triangles, else water, walk
     or ground."""
