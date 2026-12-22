@@ -638,10 +638,22 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
         got = ground.at(x * s + tx, z * s + tz)
         return None if got is None else (got[0] - offset) / s
 
-    md['lay'] = dict(squares=hole_lay.lay_squares(laid, res, root), ground=ground.wears, up=terrain.STAND_NORMAL, layer=layer, tol=hole_lay.ONE_LAYER / s,
+    md['lay'] = dict(samples=[(i, j) for j, row in enumerate(laid) for i, on in enumerate(row) if on], squares=hole_lay.lay_squares(laid, res, root), ground=ground.wears, up=terrain.STAND_NORMAL, layer=layer, tol=hole_lay.ONE_LAYER / s,
                      y=lambda x, z: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
                                      if hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying) else None))
     return staying
+
+
+def give_back(md):
+    """A laid sample no face of the model covers once the model is written (`lay['covered']`, gf2glb.lay_ground_faces) goes back to the game's sheet: it
+    is marked in `md['cut_mark']` again, so it is a hole the sheet fills and never one nothing fills. How many went back."""
+    lay = md.get('lay')
+    if not lay:
+        return 0
+    bare = [at for at, sq in zip(lay['samples'], lay['squares']) if sq not in lay.get('covered', ())]
+    for i, j in bare:
+        md['cut_mark'][j][i] = True
+    return len(bare)
 
 
 def bare_card_squares(fm, md_list, res):
@@ -6429,6 +6441,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+        back = give_back(md)
+        if back:
+            log(f"{mid}: lay by default: {back} laid sample(s) no face of the model covers: left to the game's sheet")
         for line in gf2glb.FOLD_LINES:
             log(line)
         del gf2glb.FOLD_LINES[:]
