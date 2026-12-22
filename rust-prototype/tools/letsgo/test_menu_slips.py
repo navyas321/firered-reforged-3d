@@ -57,9 +57,9 @@ def test_the_vermilion_bin_stands_on_the_columns_firered_draws_it_on():
     wide = len(fr['tiles'][0])
     pictures = make_tile_colours.Pictures(decomp)
     cupboard = pictures.picture(fr['tilesets'], fr['cells'][wide + 3] & 0x3FF)
-    # the bin's own two shades, white and its grey side: the cupboard beside it (wood, dark edges, blue glass) has neither
+    # the bin's own two shades, white and its grey side; the cupboard's glass has a white shine too, left of its dark side, so the last run is the bin
     drawn = [x for x in range(16) if any(cupboard[y][x] in ((255, 255, 255), (180, 180, 164)) for y in range(8, 16))]
-    assert drawn == list(range(drawn[0], drawn[-1] + 1)), drawn
+    drawn = [x for x in drawn if all(c in drawn for c in range(x, drawn[-1] + 1))]
     first, last = drawn[0], drawn[-1] + 1
     rooms = json.load(open(os.path.join(HERE, '..', '..', 'rooms.json'), encoding='utf-8'))
     for n in (1, 2, 3):
