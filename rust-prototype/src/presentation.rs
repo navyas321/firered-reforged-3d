@@ -4621,6 +4621,12 @@ fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_nati
 }
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
+/// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
+/// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
+fn step_blocks<M: Clone>(up: &[(Cell, &str)], skins: &std::collections::HashMap<String, M>) -> Vec<(M, Vec<firered_native_prototype::rooms::Rect>)> {
+    let _ = (up, skins);
+    Vec::new()
+}
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     let (_, sway, transform) = piece_parts(scene, at + origin(), seed, size, sway);
     spawn_scene(c, scene, (geo(), sway, transform));
@@ -7472,6 +7478,17 @@ mod tests {
         assert!(whole.is_none(), "not its whole piece: the game leaves that out");
         assert_eq!(run.map(|(_, size)| size), Some(bar.1));
         assert!(super::fill_art(&look, "desk").is_none(), "no piece and no bar: blocks");
+    }
+
+    #[test]
+    fn the_first_step_is_one_block_in_the_stairs_material() {
+        use std::collections::HashMap;
+        let skins = HashMap::from([("stairs up".to_string(), "tread")]);
+        let got = super::step_blocks(&[(Cell(9, 2), "stairs up"), (Cell(10, 2), "stairs up"), (Cell(3, 5), "stairs")], &skins);
+        assert_eq!(got.len(), 1, "a step of a kind with no stairs piece gets no block");
+        assert_eq!(got[0].0, "tread", "the stairs piece's own material, not the wall's picture");
+        assert_eq!(got[0].1.len(), 1, "one block to a run");
+        assert!((got[0].1[0].size()[0] - 2.0).abs() < 1e-6);
     }
 
     #[test]

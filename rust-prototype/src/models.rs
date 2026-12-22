@@ -1617,6 +1617,12 @@ fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Resu
     }
 }
 
+/// The material of a piece file's widest level face (its treads, of a stairs): what the step before a flight wears. None for a file with none.
+fn tread_material(glb: &[u8]) -> Option<usize> {
+    let _ = glb;
+    None
+}
+
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
@@ -4563,6 +4569,24 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stairs_step_takes_the_treads_material() {
+        // a piece of two parts: its side wall (tall and narrow) and its treads (the widest level face)
+        let json = br#"{"asset":{"version":"2.0"},"accessors":[{"min":[0.8,0.0,-1.5],"max":[1.0,1.9,1.3]},{"min":[-1.0,0.0,-1.5],"max":[0.8,1.3,1.2]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0},{"attributes":{"POSITION":1},"material":2}]}]}"#;
+        let mut j = json.to_vec();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut b = b"glTF".to_vec();
+        for n in [2u32, (20 + j.len()) as u32, j.len() as u32] {
+            b.extend_from_slice(&n.to_le_bytes());
+        }
+        b.extend_from_slice(b"JSON");
+        b.extend_from_slice(&j);
+        assert_eq!(super::tread_material(&b), Some(2));
+        assert_eq!(super::tread_material(b"glTF"), None);
+    }
+
     /// D-1272: a battle stops the clips of the field's people and followers and the player, never the battle's own models, and never the wild
     /// Pokemon that roam beside it: their idle and walk clips play on.
     #[test]

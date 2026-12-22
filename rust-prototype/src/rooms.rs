@@ -3240,6 +3240,28 @@ mod tests {
         }
     }
 
+    /// room-partition-ends (BUG-046d69a9): a wall going north to south is no wall's foot: its last cell is as high as the rest, and the back wall has no gap
+    /// where it meets it. A made-up room: a second partition put into Lavender's volunteer house (its own two cells, two columns east).
+    #[test]
+    fn a_partition_keeps_its_height_to_its_end() {
+        let w = world();
+        let mut m = w.maps.iter().find(|m| m.source == "LavenderTown_VolunteerPokemonHouse").unwrap().clone();
+        let width = m.width();
+        for z in [2_usize, 3] {
+            m.cells[z * width + 10] = m.cells[z * width + 8];
+            m.tiles[z].replace_range(10..11, "X");
+        }
+        let p = plan(&m);
+        let drawn = drawn_walls(&m, &p);
+        let high = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
+        for pz in [1.6, 2.0, 2.6, 3.0, 3.4] {
+            assert!(high(10.0, pz), "the partition is low or gone at z {pz}");
+        }
+        for px in [9.6, 10.0, 10.4] {
+            assert!(high(px, 0.5 - PARTITION / 2.), "a gap in the back wall at x {px}");
+        }
+    }
+
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
     #[test]
     fn the_outer_wall_goes_on_past_a_thick_wall_that_ends_on_the_maps_edge() {
