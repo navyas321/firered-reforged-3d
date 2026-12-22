@@ -862,6 +862,31 @@
     "ring_in",
     "eye"
    ]
+  },
+  "MOVE_POUND": {
+   "forms": [
+    "fist",
+    "splat"
+   ]
+  },
+  "MOVE_DOUBLE_SLAP": {
+   "forms": [
+    "paw",
+    "splat"
+   ]
+  },
+  "MOVE_MIRROR_MOVE": {
+   "forms": [
+    "afterimage",
+    "ring_user"
+   ]
+  },
+  "MOVE_POWER_TRIP": {
+   "forms": [
+    "glow_user",
+    "shade",
+    "splat"
+   ]
   }
  },
  "templates": {
