@@ -3710,14 +3710,14 @@ def escalator_down_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, False)
 
 
-def counter_piece(out, w, d, colour=None):
+def counter_piece(out, w, d, colour=None, h=0.70):
     """borrowed-furn (12-21): a counter made by rule where the room's own model has none that fits its rows (a Center's upper floor, a gate, the Pokemon Tower): ONE straight cell of it,
-    which a kind that repeats lays side by side along each run (RC-19 i), 0.7 high: a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
+    which a kind that repeats lays side by side along each run (RC-19 i), `h` high (0.7): a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
     slab a little proud of it. Floor at y = 0."""
     hz = max(min(d, 1.0) - 0.1, 0.3) / 2
     hx = 0.5
-    body = [((-hx, 0.0, -hz), (hx, 0.66, hz))]
-    top = [((-hx, 0.66, -hz * 1.06), (hx, 0.70, hz * 1.06))]
+    body = [((-hx, 0.0, -hz), (hx, h - 0.04, hz))]
+    top = [((-hx, h - 0.04, -hz * 1.06), (hx, h, hz * 1.06))]
     return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)])
 
 
@@ -4187,13 +4187,14 @@ def left_out(art, released):
     return "unbound" in art and not released
 
 
-def counter_bars(name, laid, entry, bare_kinds, dest, released):
+def counter_bars(name, laid, entry, bare_kinds, dest, released, colour=None, must=False):
     """A counter's straight bar (room_cover.straight_run, `art["run"]`): a straight part of its own mesh, with its picture and colours, for
     each kind with blocking cells to cover (`bare_kinds`; the game lengthens a counter's run with it, never by stretching the whole curved
     piece) and for each counter FireRed draws round a corner (an L or a U, laid by the game as one row of pieces per rectangle, rooms.rs
     `rectangles`) and not as one whole piece: the game closes each corner with that bar, from the end of one rectangle's row to the side of
     the next one's (0.19.0, the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"). A cornered counter the game draws
-    with no bar to cut stops the import, naming the room and the piece: its corner would stay open. A counter the game leaves out
+    with no bar to cut (a piece with no depth, a U) has one made by rule at the counter's own height and in its colour (`colour`, FireRed's
+    on its cells; `must`: a counter that can only be laid as a bar), so its corner closes: no stop for a player. A counter the game leaves out
     (`left_out`, RC-19) lays no rows and so no corner (its cells show blocks like the rest of it): it needs no bar. `released`: the room
     is released (frozen).
     furn-fill-true-size: the bar is cut for every kind with cells to cover, so a run of fill cells is one bar and never one whole piece stretched or crushed to it."""
@@ -4210,9 +4211,12 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
             else:
                 if os.path.exists(os.path.join(dest, run_file)):
                     os.remove(os.path.join(dest, run_file))
-                # (only a counter's open corner stops the import: another kind's cells with no bar take whole copies of its piece, furn-fill-true-size)
-                if k in cornered and k == "counter":
-                    raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
+                # (another kind's cells with no bar take whole copies of its piece, furn-fill-true-size; a counter's corner is closed by a bar made by rule)
+                if k == "counter" and (k in cornered or must):
+                    ys = art.get("y") or [0.0, art.get("size", [0, 0.7])[1]]
+                    size, _ = counter_piece(os.path.join(dest, run_file), 1.0, 1.0, colour=colour, h=ys[1] - ys[0])
+                    art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
+                    print(f"rooms: {name}: counter: no straight bar is cut from {os.path.basename(src)}: made by rule, {size}", flush=True)
 
 
 def _seat(out, colour, hx, hz, pad, back=0.0, arms=False):
@@ -4310,16 +4314,14 @@ def stands_across(e, quarter, want):
     return min(squeeze(e, quarter, want)[:2]) < 0.5 <= min(squeeze(e, quarter + 1, want)[:2])
 
 
-def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log):
+def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log, colour=None):
     """A counter that is not one piece over its group and would be drawn under half its length in a run (a U or a frame squeezed into each arm: the torn
     counters) is laid as its own straight bar at true size, run by run (counter_bars cuts the bar; the game repeats it, as every counter)."""
     art = entry["pieces"].get("counter", {})
     if not art.get("path") or art.get("whole") or art.get("scene") or "joined_into" in art or art.get("worst", 1.0) >= 0.5:
         return
-    counter_bars(name, laid, entry, {"counter"}, dest, released)
-    run = art.get("run")
-    if not run:
-        raise SystemExit(f"rooms: {name}: the counter is drawn at {art['worst']} of its length and no straight bar is cut from it: it would be torn")
+    counter_bars(name, laid, entry, {"counter"}, dest, released, colour=colour, must=True)
+    run = art["run"]
     w, _, d = run["size"]
     bar = [(0.0, w * UNIT), (0.0, 0.0), (0.0, d * UNIT)]
     wants = [p["size"] for p in laid if p["kind"] == "counter"] or [art["want"]]
@@ -5385,11 +5387,12 @@ def make_rooms(run, rooms, log=print, announce=None):
         # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         # (A piece the game leaves out, RC-19 `unbound`, covers none of its cells: they are covered with blocks, as its own log says.)
-        bars_for_crushed_counters(name, laid, entry, wants_of, dest, frozen(name), log)
+        counter_tone = cell_tone(proto, world.get(name), [c for p in laid if p["kind"] == "counter" for c in p["cells"]] or None)
+        bars_for_crushed_counters(name, laid, entry, wants_of, dest, frozen(name), log, colour=counter_tone)
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
-        counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name))
+        counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
