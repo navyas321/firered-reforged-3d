@@ -1332,6 +1332,28 @@ fn the_ss_anne_leads_to_the_captain_and_hm01_cut() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// HM05 (FLASH), asked before Rock Tunnel: from Vermilion City over Route 11 into DIGLETT's Cave, out on Route 2 and into its east building, where OAK's aide gives it to a trainer
+/// who has caught ten kinds. The ten caught are the walk's entry state (they are caught on the routes before); the HM05 in the bag is the one he hands over.
+#[test]
+fn digletts_cave_leads_from_vermilion_to_the_aide_who_gives_flash() {
+    let (mut app, dir) = story("vermilion", spawn_of("vermilion"), &BADGES[..3]);
+    {
+        let mut session = app.world_mut().resource_mut::<Session>();
+        for species in 1..=10 {
+            session.state.pokedex.set_caught(species, 0).unwrap();
+        }
+    }
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    assert!(!holds(&app, "ITEM_HM05"), "the bag starts without it");
+    let way = go_beside(&mut app, "route2_gate_east", Cell(4, 6), &none, false, &mut said).unwrap_or_else(|e| panic!("to the aide: {e}"));
+    assert!(way.maps.iter().any(|m| m == "digletts_cave_b1f"), "the way goes through DIGLETT's Cave: {:?}", way.maps);
+    talk(&mut app, Cell(4, 6), false, &mut said);
+    assert!(holds(&app, "ITEM_HM05") && has(&app, "FLAG_GOT_HM05"), "FLASH is handed over: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Rock Tunnel in the dark (no FLASH is used): from Route 10's north door through the 1F and the B1F, down one ladder and up the other, out of the south door onto
 /// Route 10's south end. The way must go through the tunnel's B1F (the ladders), not round it.
 #[test]
