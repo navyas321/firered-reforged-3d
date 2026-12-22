@@ -896,6 +896,9 @@ fn boulder_cells(app: &App) -> Vec<Cell> {
 /// He walks from where he stands to `cell` on `map`: over the walkable cells to the warp that leads on, through each map by the warps, with the signs whose script
 /// `opens` names read from beside them when nothing else leaves a way (a card key door, a switch, a quiz), and every script the way starts run to its end. With
 /// `fight`, the way ends where a battle begins. `Err` names where the way stops.
+/// The most times `go` leaves one part of a map for the same other before it gives that link up.
+const GOES_ROUND: u32 = 6;
+
 pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> bool, fight: bool, said: &mut Vec<String>) -> Result<Way, String> {
     let mut maps = vec![here(app).0];
     VISITED.with(|v| *v.borrow_mut() = maps.clone());
@@ -913,9 +916,22 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
     let mut shoved: HashSet<(String, Cell, Cell)> = HashSet::new();
     let mut pushes: Vec<String> = Vec::new();
     let mut throughs: HashSet<(String, Cell, Cell)> = HashSet::new();
+    // How often one part of a map was left for one other: a way planned that way again and again goes round between two maps (route22 and viridian, Seafoam's
+    // two floors), since a link is only given up when a walk fails and these walks do not.
+    let mut crossed: HashMap<(Part, String), u32> = HashMap::new();
+    let mut left = here(app).1;
     for _ in 0..600 {
         let (cur, pos) = here(app);
         if maps.last() != Some(&cur) {
+            if let Some(prev) = maps.last().cloned() {
+                let part = part_of(app.world().resource::<Simulation>().world.map(&prev), left);
+                let times = crossed.entry(((prev.clone(), part), cur.clone())).or_insert(0);
+                *times += 1;
+                if *times > GOES_ROUND {
+                    dead_parts.insert(((prev.clone(), part), cur.clone()));
+                    dead.insert((prev, cur.clone()));
+                }
+            }
             if maps.last().is_some_and(|prev| detoured_from.contains(prev)) {
                 avoid = Some((cur.clone(), pos)); // landed from a detour: the door beside this cell leads back where he came from
             }
@@ -925,6 +941,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
             pushed.retain(|(m, _)| m != &cur);
             stepped_off.retain(|(m, _)| m != &cur);
         }
+        left = pos;
         if detoured_from.contains(&cur) && maps.len() > 1 && maps[maps.len() - 2] != cur {
             // Back in a map left by a detour, at another landing: what was given up from here is tried again.
             dead.retain(|(m, _)| m != &cur);
@@ -1330,8 +1347,16 @@ fn the_mansion_gives_the_secret_key_and_cinnabars_gym_leads_to_blaine() {
         assert_eq!(here(app).0, map, "the Mansion: after {to:?} he is at {:?}, said {:?}", here(app), said.iter().rev().take(5).collect::<Vec<_>>());
     };
     step(&mut app, "pokemon_mansion_2f", Cell(10, 13), &mut said);
-    let r = walk_to(&mut app, Cell(2, 17));
-    assert!(r.is_ok() && here(&app).1 == Cell(2, 17), "to the 2F statue: {r:?} {:?}", here(&app));
+    // (A scientist who sees him on the way takes the walk over: it goes on from where he stands once the scene is played.)
+    let mut r = Ok(false);
+    for _ in 0..8 {
+        r = walk_to(&mut app, Cell(2, 17));
+        settle_all(&mut app, &mut said);
+        if here(&app).1 == Cell(2, 17) {
+            break;
+        }
+    }
+    assert!(here(&app).1 == Cell(2, 17), "to the 2F statue: {r:?} {:?}", here(&app));
     talk(&mut app, Cell(2, 16), false, &mut said);
     assert!(has(&app, "FLAG_POKEMON_MANSION_SWITCH_STATE"), "the 2F statue turns the switch on: {said:?}");
     // (The 2F's (27, 17) is where the 3F's hole lets him down, no stairs up: the way up is found, to beside the 3F's hole.)
@@ -1376,11 +1401,19 @@ fn the_league_leads_from_its_center_through_five_rooms_to_the_hall_of_fame() {
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.starts_with("PokemonLeague_") || l.contains("Champion");
-    let way = go(&mut app, "hall_of_fame", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
-    eprintln!("league: {:?}", way.maps);
-    for room in ["league_lorelei", "league_bruno", "league_agatha", "league_lance", "league_champion"] {
-        assert!(way.maps.contains(&room.to_string()), "{room}: {:?}", way.maps);
+    // Each room's way on is shut until its own is beaten (the script's setmetatile opens it), so there is no way to plan past it: room by room.
+    for (room, leader) in [("league_lorelei", Some(Cell(6, 5))), ("league_bruno", Some(Cell(6, 5))), ("league_agatha", Some(Cell(6, 5))), ("league_lance", Some(Cell(6, 8))), ("league_champion", None)] {
+        go(&mut app, room, ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into {room}: {e}"));
+        settle_all(&mut app, &mut said);
+        if let Some(at) = leader {
+            go_beside(&mut app, room, at, &opens, true, &mut said).unwrap_or_else(|e| panic!("to {room}'s own: {e}"));
+            if !battle_on(&app) {
+                talk(&mut app, at, true, &mut said);
+            }
+            win(&mut app, &mut said);
+        }
     }
+    go(&mut app, "hall_of_fame", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the Hall of Fame: {e}"));
     // The Hall of Fame's scene runs to its end.
     settle_all(&mut app, &mut said);
     assert!(has(&app, "FLAG_SYS_GAME_CLEAR"), "the credits' flag is set at the end: {said:?}");
@@ -1656,8 +1689,8 @@ fn the_ss_anne_leads_to_the_captain_and_hm01_cut() {
     let (mut app, dir) = story("ssanne_1f_corridor", spawn_of("ssanne_1f_corridor"), &["FLAG_GOT_SS_TICKET"]);
     winning();
     let mut said = vec![];
-    go_beside(&mut app, "ssanne_captains_office", Cell(5, 5), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the Captain: {e}"));
-    talk(&mut app, Cell(5, 5), false, &mut said);
+    go_beside(&mut app, "ssanne_captains_office", Cell(5, 4), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the Captain: {e}"));
+    talk(&mut app, Cell(5, 4), false, &mut said);
     assert!(has(&app, "FLAG_GOT_HM01"), "the Captain's HM01: {said:?}");
     assert!(holds(&app, "ITEM_HM01"), "HM01 (CUT) in the bag: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
