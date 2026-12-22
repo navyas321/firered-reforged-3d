@@ -47,3 +47,14 @@ def test_a_house_with_no_door_of_its_own_is_first_a_copy_of_its_own_towns_house(
     assert imp.own_town_houses([dict(rec=rec)], dict(at=(5, 5), kind='shop')) == [], 'a Mart, Center or Gym keeps its own kind rule'
     src = open(imp.__file__, encoding='utf-8').read()
     assert 'own_town_houses(md_list, e)' in src
+
+
+def test_an_own_house_that_fits_at_no_scale_is_sized_to_its_block(monkeypatch):
+    """BUG-b232e688: where no copy of the own town's house stands (the placement's bounds), it is fitted to FireRed's block before another town's is lent."""
+    town = [('rec', 'up'), ('rec', 'down')]
+    seen = []
+    monkeypatch.setattr(imp, 'doorless_copy', lambda models, c, e, fm, ground: seen.append((c[1], e['doorless'])) or (dict(door=c[1]) if c[1] == 'down' else None))
+    assert imp.own_town_fit(None, town, dict(at=(5, 5)), (3, 7, 2, 4), None, None) == dict(door='down')
+    assert seen == [('up', (3, 7, 2, 4)), ('down', (3, 7, 2, 4))]
+    assert imp.own_town_fit(None, town, dict(at=(5, 5)), None, None, None) is None, 'no share of a block'
+    assert 'own_town_fit(models, town, e, share' in open(imp.__file__, encoding='utf-8').read()

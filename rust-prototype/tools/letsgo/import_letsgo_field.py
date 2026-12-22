@@ -2629,6 +2629,14 @@ def own_town_houses(md_list, entry):
     return sorted(got, key=lambda c: math.hypot(c[1]['centre'][0] - entry['at'][0], c[1]['centre'][1] - entry['at'][1]))
 
 
+def own_town_fit(models, town, entry, share, fm, ground):
+    """BUG-b232e688, rule B: the first of the town's own houses that stands sized to this way in's share of FireRed's block (doorless_copy's bounds: never larger,
+    neither axis too narrow, never under half); None when there is no share or none stands."""
+    if not share:
+        return None
+    return next((p for p in (doorless_copy(models, c, dict(entry, doorless=share), fm, ground) for c in town) if p), None)
+
+
 def of_its_kind(rec, door, entry):
     """Whether a building is of the entry's own kind (landmark-own-kind): the Game Corner's and the Tower's are LANDMARK_DOORS'; a Center, Mart or Gym is one
     whose walls are a Center's, Mart's or Gym's (Route 5's Day Care calls its door a shop's and stood as Fuchsia's Mart); any other entry takes its kind as before."""
@@ -5604,6 +5612,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             town = own_town_houses(md_list, e)
             if town:
                 pl = place_building(models, town, e, fm, ground_final, log, pinned=north, taken=occupied)
+                if not pl:
+                    ways_ = [e_ for e_ in all_entries if e_['kind'] != 'cave']
+                    here_ = next((e_ for e_ in ways_ if tuple(e_['at']) == tuple(e['at'])), e)
+                    share = landmark_share(block_fit.building_block(fm, e, ways_, _block_tiles(maps)), here_, ways_)
+                    pl = own_town_fit(models, town, e, share, fm, ground_final)
                 if pl:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): a copy of the town\'s own house {pl["door"]["node"]}')
         pl = pl or (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
