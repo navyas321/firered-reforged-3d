@@ -37,6 +37,17 @@ def row_order(row):
     return (1, 0, version_key(at), row['id'])
 
 
+KEYED_FROM = (1, 3, 2)      # SETUP-MAP-CACHE: a row made for 1.3.2 or later is keyed unless it says "keyed": false (a map whose key stands is not made again for it)
+
+
+def keyed(row):
+    """The row's `keyed` as the table carries it: its own word, else true for a row made for KEYED_FROM or later (the rows with a place number are older)."""
+    if 'keyed' in row:
+        return bool(row['keyed'])
+    at = row['at']
+    return isinstance(at, str) and version_key(at) >= KEYED_FROM
+
+
 def dumps(value):
     return json.dumps(value, ensure_ascii=False)
 
@@ -61,6 +72,8 @@ def join(root=ROWS):
         lines = []
         for row in rows:
             body = {k: v for k, v in row.items() if k != 'at'}
+            if keyed(row):
+                body['keyed'] = True
             lines.append('      ' + dumps(body))
         end = ',' if g < len(groups) - 1 else ''
         if lines:
