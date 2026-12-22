@@ -377,7 +377,9 @@ def level_from_models(fm, md_list, offset, grid, res, firered):
     roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water, as `apply` reads them
     if roofed:
         fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
-    got = plan_from(fm, layers, rates, kinds.get, grid, res)
+    got = plan_from(fm, layers, rates, kinds.get, grid, res, strict=False)
+    if got.get('walled'):
+        print('%s: wet rules: %d walkable cell(s) under water take no level (no ground beside them, or one with no picture rate): %s' % (fm.get('id', '?'), len(got['walled']), got['walled'][:4]), flush=True)
     for (x, z), lv, _ in got['raised'] + [r for r in got.get('water', ()) if r[0] in roofed]:      # a roofed cell stands at the water's level
         for j, i in _cell_samples(x, z, res):
             grid[j][i] = lv
@@ -398,9 +400,10 @@ def levelled(got, saved):
     return out
 
 
-def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
+def plan_from(fm, layers, rates, kind_of, grid, res, lakes=(), strict=True):
     """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
-    water with no dry walkable cell to take its level from stops with its name."""
+    water with no dry walkable cell to take its level from stops with its name; with `strict` False (the import's own call) they are left as they are and
+    listed in `walled`, and a raised cell whose material has no rate is left too."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
 
     def any_sunk(x, z):
@@ -437,6 +440,7 @@ def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
+    walled = []      # not strict: the cells left as they are
 
     def ground_name(x, z):
         """The material of the ground of Let's Go's the cell wears, or None."""
@@ -499,6 +503,12 @@ def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
             wet -= todo
             dug -= todo
             break
+        if not ring and not strict:
+            walled.extend(sorted(todo))
+            level.update({c: ground_of[c] for c in todo})
+            wet -= todo
+            dug -= todo
+            break
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
         # shore-ground: a walked cell takes the land beside it, never the water's top while a walked cell beside it is still to take the land's level (Pallet's
@@ -543,7 +553,10 @@ def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
         elif inland:
             raised.append((c, round(wl + 0.12, 3), material[c]))
     missing = sorted({m for _, _, m in raised if m not in rates})
-    if missing:
+    if missing and not strict:
+        walled.extend(c for c, _, m in raised if m not in rates)
+        raised = [r for r in raised if r[2] in rates]
+    elif missing:
         raise ValueError("%s: the ground material(s) %s of the raised cells have no picture rate in the files" % (fm.get('id', '?'), missing))
     # W2: the FireRed water cells Let's Go's water does not cover in every sample. They are drawn with the map's own water material (the body
     # of its sea: the water kind of the importer's own shader table, its textures and parameters from the file) at the level of the nearest sample of that water; a map that has
@@ -624,7 +637,7 @@ def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
     for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
         if c in material:
             raised.append((c, lv, material[c]))
-    return dict(raised=raised, sunk=sunk, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
+    return dict(raised=raised, sunk=sunk, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material), walled=walled)
 
 
 def past_water(fm, maps):
@@ -3573,6 +3586,10 @@ def record_tops(out, mid, fm, log=print):
         return False
     heights = json.load(open(hpath, encoding='utf-8'))
     tops = water_tops([os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', [])], fm)
+    sea = heights.get('sea') or {}      # one-sea: files already stripped of their sea draw no top there
+    for x, z in sea.get('cells', []):
+        if (x, z) not in tops and fm['tiles'][z][x] == 'W':
+            tops[(x, z)] = sea['level']
     rows = [[x, z, lv] for (x, z), lv in sorted(tops.items())]
     if heights.get('water_top') == (rows or None):
         return False

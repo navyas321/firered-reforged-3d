@@ -860,6 +860,9 @@ pub(super) struct Heights {
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
     /// in the files' frame: what a surfer and a swimmer float on (`Scenery::afloat`). Empty for an older import and a map that draws none.
     pub water_top: HashMap<(i32, i32), f32>,
+    /// one-sea: the import's `sea` (one_sea_files.sea_of): the only thing that says where the game's one sheet of sea lies. None for a map without sea and
+    /// for an older import, whose files draw their own water.
+    pub sea: Option<SeaKey>,
     /// S-16: the importer that made this file lays the ground picture on every walkable quad (field `walked_ground`); a file
     /// made before it (the released maps) is drawn by the old rules.
     pub walked_ground: bool,
@@ -871,11 +874,17 @@ pub(super) struct Heights {
     /// (`presentation::settle_scene`): the same field, so what stands on the ground stays on it.
     pub moved: Vec<f32>,
 }
+/// The `sea` of a height file: the cells of the map the sheet lies on, at `level` in the map's files; `open`: past the map's edges lies the sea.
+pub(super) struct SeaKey {
+    pub level: f32,
+    pub open: bool,
+    pub cells: std::collections::HashSet<(i32, i32)>,
+}
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1135,6 +1144,13 @@ impl Scenery {
     /// The level of a map's sea, on the level its scene stands at: the height most of the water its own files draw stands at (`Heights::water_top`),
     /// else its harbour's sea (`Heights::water`); None where the map draws no water it knows of, or the Let's Go scenery is off. The border fill's
     /// sea (`presentation::fill_kind`) lies at it.
+    /// The map's `sea` key, with the Let's Go scenery on.
+    pub fn sea(&self, enabled: bool, map: &str) -> Option<&SeaKey> {
+        if !enabled {
+            return None;
+        }
+        self.heights.get(map)?.sea.as_ref()
+    }
     pub fn sea_level(&self, enabled: bool, map: &str) -> Option<f32> {
         if !enabled {
             return None;
@@ -2461,6 +2477,11 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
         let water_top = h["water_top"].as_array().into_iter().flatten()
             .filter_map(|r| Some(((r[0].as_i64()? as i32, r[1].as_i64()? as i32), r[2].as_f64()? as f32)))
             .collect();
+        let sea = h["sea"]["level"].as_f64().map(|level| SeaKey {
+            level: level as f32,
+            open: h["sea"]["open"].as_bool() == Some(true),
+            cells: h["sea"]["cells"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect(),
+        });
         let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
             .map(|b| {
                 let v = |i: usize| b[i].as_f64().map(|v| v as f32);
@@ -2497,6 +2518,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,
+                sea,
                 walked_ground: h["walked_ground"].as_bool() == Some(true),
                 lift: 0.,
                 moved: vec![],

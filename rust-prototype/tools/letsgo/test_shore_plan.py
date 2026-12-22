@@ -180,3 +180,21 @@ def test_a_quays_wall_wears_one_picture_where_the_models_lawn_lies_under_its_pav
     north = [e for e in got['edges'] if e['water'][1] == 1 and e['d'] == (0, -1)]
     assert len(north) == 4 and {e['class'] for e in north} == want, [(e['water'], e['class']) for e in north]
 
+
+
+def test_the_banks_plan_runs_over_every_water_map_of_the_game():
+    """Review of #1699: the plan was tried on the first 11 water maps only. Every map with water: its own cells, one level, flat heights, no model."""
+    import json
+    import game_data
+    with open(game_data.data_file('world.json', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), encoding='utf-8') as f:
+        maps = json.load(f)['maps']
+    ran = 0
+    for fm in maps:
+        w, d = len(fm['tiles'][0]), len(fm['tiles'])
+        levels = {(x, z): LEVEL for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+        if not levels:
+            continue
+        got = shore.plan(fm, [], dict(res=1, grid=[[0.0] * w for _ in range(d)]), levels, {})
+        assert set(got['beds']) == set(levels), fm['id']
+        ran += 1
+    assert ran > 11, ran
