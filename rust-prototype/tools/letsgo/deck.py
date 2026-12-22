@@ -7,13 +7,22 @@ import wet_rules
 # The side a water cell shows under a deck (general 0x1cd..0x1cf) is water and no deck cell. A tileset's row counts on every map that wears it.
 DECK_TILES = {
     'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)),      # planks
-    'secondary/vermilion_city': frozenset((0x1C1, 0x302, 0x303)) | frozenset(range(0x31B, 0x320)) | frozenset(range(0x2D4, 0x2DF)),      # dock, rims, gangway
-    'secondary/lavender_town': frozenset((0x2F3, 0x2F4, 0x2F5, 0x2FC, 0x2FD, 0x304, 0x305)),
+    'secondary/vermilion_city': frozenset((0x1C1, 0x302, 0x303)) | frozenset(range(0x31B, 0x320)) | frozenset(range(0x2D4, 0x2DF))      # dock, rims, gangway
+    | frozenset(range(0x2EB, 0x2EE)) | frozenset(range(0x308, 0x30B)),      # the gangway's stone end and the planks up to it
+    'secondary/lavender_town': frozenset((0x2F0, 0x2F1, 0x2F2, 0x2F3, 0x2F4, 0x2F5, 0x2FC, 0x2FD, 0x300, 0x301, 0x302, 0x304, 0x305))
+    | frozenset(range(0x310, 0x316)) | frozenset((0x343, 0x345, 0x347, 0x34A, 0x34F)),      # Route 12's platforms, the gate house's deck, its plank walks
     'secondary/sevii_islands_123': frozenset((692, 693, 694)),
     'secondary/sevii_islands_45': frozenset((760, 761, 762)),
     'secondary/sevii_islands_67': frozenset((739, 740, 741)),
 }
-BEACH = (0x17, 0x21)      # MB_SHALLOW_WATER, MB_SAND: a sand bar with water on two sides is shore, never a pier
+# Walked cells with water on two sides that FireRed draws as no deck (read by eye the same way): by behaviour, sand and shallow water, a waterfall and a
+# current; by tile, necks of lawn, tall grass and sand, and in Vermilion the awning and the paved square.
+BEACH = (0x17, 0x21, 0x13, 0x50)
+LAND_TILES = {
+    'primary/general': frozenset((0x8, 0x9, 0xD, 0x10, 0x11, 0xD3, 0xD4, 0xD9, 0xDC, 0xE3, 0xE4, 0x132, 0x133, 0x134)),
+    'secondary/vermilion_city': frozenset((0x2C9, 0x2CD)),
+    'secondary/cinnabar_island': frozenset((0x285, 0x287)),
+}
 
 
 def cells(fm):
@@ -45,9 +54,12 @@ def sea_cells(fm):
     """(cells sea and bed lie under, those of them the table does not name): every deck cell, and a walked cell with water on two opposite sides that is no
     beach (`wet_rules.pier_sea_cells`: a bridge whose tiles the table does not name yet keeps its sea rather than showing the void)."""
     named = cells(fm)
+    land = set().union(*(LAND_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    got = fm.get('cells') or []
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
-    unnamed = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if (x, z) not in named and not (behaviours and behaviours[z * w + x] in BEACH)]
+    unnamed = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if (x, z) not in named
+               and not (behaviours and behaviours[z * w + x] in BEACH) and not (got and got[z * w + x] & 0x3FF in land)]
     return sorted(named | set(unnamed)), unnamed
 
 
