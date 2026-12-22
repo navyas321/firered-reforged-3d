@@ -108,7 +108,8 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
-SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
+SCOPED = {"drinks fridge": {"Mart": {"own_parts": ["objset03"]}},
+          "monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
