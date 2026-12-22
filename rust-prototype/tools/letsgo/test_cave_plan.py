@@ -246,3 +246,12 @@ def test_rock_tunnels_ladder_at_45_21_goes_down_into_an_opening():
     deep = [f for f in faces['floor'] if all(44.5 <= q[0] <= 45.5 and 20.5 <= q[2] <= 21 + cave_plan.OPENING_END + 1e-6 and q[1] < y - 0.5 for q in f)]
     assert deep, 'the north part of the cell is open and has its bottom far below'
     assert cave_plan.ladder_place((45, 21), 0.2)[1] < 21 + cave_plan.OPENING_END, 'the ladder stands in the opening, north of where one stands'
+
+
+def test_the_ceiling_over_a_walked_cell_is_left_where_the_model_has_it():
+    # pole-across-the-cave (Mt. Moon B2F): ceiling corners pulled down to the floor stood as a pale pole from floor to sky; the plan moves no corner
+    fm = shapes(['XXXXX', 'X...X', 'XXXXX'])
+    p = cave_plan.plan(fm)
+    y = p['height'][p['level'][(2, 1)]]
+    ceiling = ((1.6, y + 4.6, 0.7), (2.4, y + 5.5, 0.9), (2.1, y + 4.9, 1.3))
+    assert cave_plan.cut_pieces(ceiling, cave_plan.bands(p)) is None
