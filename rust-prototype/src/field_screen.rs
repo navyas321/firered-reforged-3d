@@ -4379,6 +4379,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
     }
+    // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
+    for hook in std::mem::take(&mut simulation.game.step_sounds) {
+        sound.sounds.hook(hook);
+    }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");
@@ -5316,6 +5320,10 @@ pub(super) fn update(
                             field.warp_then = Some((number, x, y, Some(facing)));
                             field.waiting = Some(Host::WaitWarpFx);
                             return Ok(());
+                        }
+                        // ScrCmd_warp is DoWarp, which plays SE_EXIT as the screen fades; warpsilent is DoDiveWarp, which does not.
+                        if how.plays_exit() {
+                            sound.sounds.hook("exit");
                         }
                         warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
                         if how == WarpHow::SpinEnter {

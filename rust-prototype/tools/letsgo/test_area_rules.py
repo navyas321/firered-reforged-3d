@@ -749,6 +749,33 @@ def test_neighbouring_mounds_are_not_the_same_rock_and_a_second_call_gives_the_s
     assert run() == out, 'stable per cell: two imports give the same result'
 
 
+def test_a_run_of_mounds_is_turned_too_no_two_cells_that_share_an_edge_alike():
+    # D-1282 (stone-rows-turn): the owner asked for the rocks of a stone row to differ in source rock, size AND turn. One whole rock, 6 x 3 stone cells: every mound
+    # carries a quarter-turn in degrees (`turn`, 0 90 180 270), the cells that share an edge differ in it, all four turns are used, and a second call gives the same.
+    fm = stone_map(['XXXXXX'] * 3, [105] * 18)
+    rocks = [rock_slab((2.5, 1), 0.9, 0.3, depth=0.5, key=(1, 1))]
+    cells = {(x, z) for x in range(6) for z in range(3)}
+    run = lambda: area_rules.fill(fm, [[0.0] * 6] * 3, [], [('own', rocks)], ground=lambda x, z: 0.0, mound=cells)
+    out = run()
+    turn = {tuple(f['cell']): f['source']['turn'] for f in out}
+    assert len(turn) == 18 and set(turn.values()) == {0, 90, 180, 270}, turn
+    for (x, z), t_ in turn.items():
+        for a, b in ((1, 0), (0, 1)):
+            assert turn.get((x + a, z + b), -1) != t_, ((x, z), (x + a, z + b))
+    assert run() == out, 'stable per cell: two imports give the same result'
+
+
+def test_a_quarter_turn_swaps_a_rock_s_sides_about_its_middle_and_four_make_it_whole():
+    rock = dict(kind='rock', centre=(2.5, 1.0), parts=[rock_slab((2.5, 1), 1.0, 0.3, depth=0.5, key=(1, 1))])
+    one = area_rules.turn_thing(rock, 1)
+    x0, x1, z0, z1 = one['parts'][0]['bbox']
+    assert (round(x1 - x0, 3), round(z1 - z0, 3)) == (0.5, 1.0) and one['centre'] == rock['centre']
+    assert (round((x0 + x1) / 2, 3), round((z0 + z1) / 2, 3)) == (2.5, 1.0)
+    assert area_rules.turn_thing(rock, 0) is rock
+    four = area_rules.turn_thing(area_rules.turn_thing(area_rules.turn_thing(one, 1), 1), 1)
+    assert [[[round(c, 6) for c in v] for v in tri] for _, tri in four['parts'][0]['tris']] == [[[round(c, 6) for c in v] for v in tri] for _, tri in rock['parts'][0]['tris']]
+
+
 def test_with_two_rocks_the_cells_that_share_an_edge_still_differ():
     fm = stone_map(['XXXXXX'] * 3, [105] * 18)
     rocks = [rock_slab((0.5, 1), 1.0, 0.3, key=(1, 1)), rock_slab((4.5, 1), 1.0, 0.3, key=(1, 2))]
@@ -1075,6 +1102,19 @@ def test_saffron_road_squares_a_shadow_decal_is_no_part_of_a_thing_a_fill_plants
     pool = area_rules.sources([('m', made)], 'tree')
     names = [n for _, t in pool for p in t['parts'] for n, _ in p['tris']]
     assert names and not any('shadow' in n for n in names), names
+    assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
+
+
+def test_a_tree_thing_of_a_trunk_alone_is_no_tree_a_fill_plants():
+    # vforest-crownless-trunks: Let's Go's forest holds trunks whose crown is another piece of the model (108 stand 2.3 to 5.5 tiles over their own crown). The cut leaves a trunk of
+    # them cut at 5.5 over its foot, and a fill that took it as the nearest "tree" planted bare poles on the forest's blocked cells (66 of them on Viridian Forest). A thing a fill
+    # plants as a tree has a crown: a thing of trunk parts alone is no source.
+    trunk = part('tree', (0, 0), ('area02_tree1_tree_miki',))
+    crown = part('tree', (0.2, 0.1), ('area02_tree1_leaf',))
+    pole = part('tree', (9, 9), ('area02_tree2_tree_miki',))
+    made = [t for t in area_rules.things([trunk, crown, pole]) if t['kind'] == 'tree']
+    assert any(p is pole for t in made for p in t['parts']), 'the trunk alone is a thing (a tree) today'
+    pool = area_rules.sources([('m', made)], 'tree')
     assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
 
 
