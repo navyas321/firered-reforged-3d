@@ -7107,6 +7107,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped), '(%d of them take a low thing of the map)' % len(now))
         if sources or cliff_bridges or fence_sources:
             glb_merge.merge(sources + cliff_bridges + fence_sources, fills_path)
+            glb_merge.join_flat(fills_path)      # BUG-20df8f14: the trees' flat shadows are one mesh a square
             lifted = decal_ground.conform(fills_path, fill_ground)    # BUG-37debd39: a shadow decal lies on the drawn ground, 2 cm over it
             if lifted:
                 log(mid, 'shadow decals laid on the ground:', lifted, 'vertices')
