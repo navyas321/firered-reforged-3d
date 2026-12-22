@@ -5,7 +5,7 @@ import os
 
 import deck
 
-PLANK, RIM, SIDE, SAND, LAWN = 0x1C5, 0x303, 0x1CD, 0x115, 0x008
+PLANK, RIM, SIDE, SAND, LAWN, UNKNOWN = 0x1C5, 0x303, 0x1CD, 0x115, 0x008, 0x3FE
 
 
 def fm():
@@ -24,7 +24,8 @@ def fm():
         put(x, 5, SIDE, 'W')
     for x in range(2, 9):      # the sand bar
         put(x, 10, SAND, '.', 0x21)
-    put(12, 10, LAWN)      # a plank-less crossing the table does not name (Safari's bridges): water on both sides
+    put(12, 10, UNKNOWN)      # a crossing whose tile neither table names: water on both sides
+    put(16, 10, LAWN)      # a neck of lawn between two waters: named land, no deck
     return dict(id='a', tiles=[''.join(r) for r in tiles], behaviors=behaviours, cells=cells, tilesets=['primary/general', 'secondary/vermilion_city'])
 
 
@@ -58,3 +59,17 @@ def test_one_source_per_deck_lets_gos_own_only_when_it_fits():
     assert deck.source(run, quad(1.0, 3.5, 0.5, 3.5), walk) == 'made', 'half a cell off, over the water'
     assert deck.source(run, quad(1.5, 3.5, 0.5, 3.5, y=0.6), walk) == 'made', 'not at the walked height'
     assert deck.source(run, [], walk) == 'made'
+
+
+def test_no_walked_crossing_over_water_is_left_unnamed():
+    """Every walked cell with water on two opposite sides, over the game's maps, is named: a deck by its tile, or land (a neck of lawn or sand, a current)."""
+    import register_areas
+    under, unnamed = deck.sea_cells(fm())
+    assert (16, 10) not in under and unnamed == [(12, 10)]
+    left = {}
+    for mid, m in register_areas.world().items():
+        if not m.get('indoor') and m.get('cells'):
+            got = deck.sea_cells(m)[1]
+            if got:
+                left[mid] = sorted({hex(m['cells'][z * len(m['tiles'][0]) + x] & 0x3FF) for x, z in got})
+    assert not left, left
