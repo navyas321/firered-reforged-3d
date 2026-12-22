@@ -73,6 +73,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In Rock Tunnel parts of the walls hang in torn sheets, and a plain grey block stands on the sand.
+- Maps: On Route 10 the round bushes beside the Pokémon Center are drawn as flat green blocks.
 - Maps: In Diglett's Cave rocks with grass on top stand on the walls, and the floor is torn round the ladder.
 - Maps: In Mt. Moon B2F the stones wear grass tops.
 - Maps: The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, and the sea there lies in sheets with straight edges.
