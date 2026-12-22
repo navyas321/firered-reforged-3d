@@ -244,7 +244,7 @@ def _row_offset(post, lo, up, r):
     if post['plain']:
         return 0.0
     if r in ('lid', 'lip'):
-        o = LID_IN + _wander(post, up, 0, (-0.10, 0.0, 0.10))
+        o = LID_IN      # BUG-48d7ae15: the grass edge runs straight along the wall's top; wandering posts tore it into points
         return o - LIP if r == 'lip' else o
     if r == 0 and post['kind'] == 'outer':
         o = OUTER_FOOT

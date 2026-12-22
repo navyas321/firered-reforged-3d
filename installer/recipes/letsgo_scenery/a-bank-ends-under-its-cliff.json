@@ -1,0 +1,31 @@
+{
+  "id": "a-bank-ends-under-its-cliff",
+  "areas": [
+    "one_island",
+    "kindle_road",
+    "treasure_beach",
+    "two_island",
+    "cape_brink",
+    "bond_bridge",
+    "three_isle_port",
+    "four_island",
+    "five_island",
+    "five_isle_meadow",
+    "memorial_pillar",
+    "resort_gorgeous",
+    "six_island",
+    "ruin_valley",
+    "green_path",
+    "outcast_island",
+    "water_path",
+    "seven_island",
+    "sevault_canyon_entrance",
+    "tanoby_ruins",
+    "seven_island_trainer_tower",
+    "navel_rock_exterior",
+    "birth_island_exterior"
+  ],
+  "changes": "Where a cliff already stood on a shore edge, the flat bank face ran to the cliff's top through its rock: at Navel Rock a dark slit stood down the wall and grey wedges showed beside the player. The bank face now ends just over the cliff's foot.",
+  "gains": "No slit or grey wedges in the cliffs by the water at Navel Rock",
+  "at": "1.3.3"
+}

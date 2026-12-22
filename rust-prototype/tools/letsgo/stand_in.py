@@ -3,6 +3,7 @@ from a Let's Go donor model chosen by FireRed's own data. This module decides, f
 Sevii rules make it (SV-1), its donor (SV-2), whether it has sky (SV-7) and how each of its warp cells is drawn (SV-6).
 Pure Python: no game file is read here.
 """
+import collections
 import math
 import re
 import statistics
@@ -614,6 +615,7 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far out past the wall's foot, its top just over the floor
 
 
 def terrace_looks(mat_tris, looks):
@@ -787,7 +789,7 @@ def ladder_stand(width=LADDER_SIZE[0], depth=LADDER_SIZE[1]):
 STEP_FACE_MIN = 0.01     # tiles: a difference of two walls' tops below this is no step
 
 
-def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
@@ -805,6 +807,8 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         if side is None:
             (tops if 'top' in looks else wall).append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
             continue
+        if not side_faces:
+            continue
         sx, sz = side
         # the side's two corners, seen from the cell it meets (counter-clockwise from outside)
         a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
@@ -812,11 +816,16 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     # sevii-cave-slabs: a ladder's cell (`shafts`) is an open shaft, as Let's Go's own caves have: no floor on it (above), its four sides from the floor down to
     # SHAFT_DEPTH, facing in (each is the side of the neighbouring cell that looks at the shaft), and a bottom.
-    for x, z in sorted(shafts):
+    # made-cave-walls-133: a fall warp's cell (`holes`) is a pit too: without sides and a bottom one looked under the floor at what lies there. Its bottom is no
+    # floor (a wall's picture, dark at that depth); between two pit cells no side stands.
+    pits = set(shafts) | set(holes)
+    for x, z in sorted(pits):
         g = ground(x, z)
-        floor.append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+        (floor if (x, z) in shafts else wall).append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
         for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             nx, nz = x - sx, z - sz     # the neighbour whose side faces the shaft
+            if (nx, nz) in pits:
+                continue
             a = (nx + sx * .5 - sz * .5, nz + sz * .5 + sx * .5)
             b = (nx + sx * .5 + sz * .5, nz + sz * .5 - sx * .5)
             wall.append([(a[0], g - SHAFT_DEPTH, a[1]), (b[0], g - SHAFT_DEPTH, b[1]), (b[0], g, b[1]), (a[0], g, a[1])])
@@ -846,10 +855,11 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     by TERRACE_STEP (the same on every side: two faces that meet at a corner meet edge to edge, no slot between them), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
     rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
-    made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
+    # made-cave-walls-133: the terraces stand in the place of the walls' sides only: the faces of a shaft, a pit and of a step between two walls stay (all were
+    # thrown away with the sides, which left a ladder's shaft, and under a higher wall's top, open).
+    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks)
     if 'band_height' not in looks:
         return made
-    made['wall'] = []
     made.setdefault('top', [])
     made.update(wall2=[], ledge=[], lip=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
@@ -865,6 +875,11 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         for p in ends(x, z, side):
             turned.setdefault(p, set()).add(side)
     out = [(n - 1 - k) * TERRACE_STEP for k in range(n)]                      # how far band k stands out of the top band's face
+    # ember-spa-rim: the faces over a hot spring; their rim is pushed out on the wall's own corners (`at`), so two pieces meet at a corner as the faces do
+    behaviours, width = fm.get('behaviors') or [], len(fm['tiles'][0])
+    spring = lambda x, z: bool(behaviours) and 0 <= x < width and 0 <= z < len(fm['tiles']) and behaviours[z * width + x] == MB_HOT_SPRINGS
+    rimmed = [(x, z, side) for x, z, side in sides if spring(x + side[0], z + side[1])]
+    met = collections.Counter(p for x, z, side in rimmed for p in ends(x, z, side))      # a point one rim face alone has is where the rim ends
     for x, z, side in sides:
         a, b = ends(x, z, side)
         top = ground(x, z) + looks['wall_height']
@@ -880,6 +895,14 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         o = TERRACE_LIP_OUT
         made['lip'].append([at(a, o, top - TERRACE_LIP), at(b, o, top - TERRACE_LIP), at(b, o, top), at(a, o, top)])
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
+        if (x, z, side) in rimmed:
+            o, up, foot = out[0] + SPRING_RIM_OUT, ground(x, z) + SPRING_RIM_UP, ground(x + side[0], z + side[1])
+            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            for p in (a, b):
+                if met[p] == 1:
+                    end = [at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)]
+                    made['lip'] += [end, end[::-1]]
     return made
 
 

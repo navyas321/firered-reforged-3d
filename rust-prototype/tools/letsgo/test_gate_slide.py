@@ -25,13 +25,13 @@ def solid(key, x0, x1, z0, z1, top, y0=0.0):
     return dict(key=key, kind='building', tris=tris, bbox=(x0, x1, z0, z1))
 
 
-def place(wing_z1=5.6, pinned=True, taken=(), roof=True, wing_x=(5.0, 8.0), second=False):
+def place(wing_z1=5.6, pinned=True, taken=(), roof=True, wing_x=(5.0, 8.0), second=False, wing_top=2.0):
     """A wall x 0..8 z 1..4.5 with its door at the front, a jetty beside the door (it hangs 0.2 over the floor, so the walls' front is not its end) that starts inside the walls (z 3.0, so it is no deck in front of the door)
     and stands out to `wing_z1` over the open rows, and a roof over the whole depth (it holds the building at its entry once slid)."""
     fm = made_map(ROWS)
     door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
     rec = dict(doors=[door], name='own')
-    parts = [box_building(0.0, 8.0, 1.0, 4.5), solid((2, 0), wing_x[0], wing_x[1], 3.0, wing_z1, 2.0, y0=0.2)]
+    parts = [box_building(0.0, 8.0, 1.0, 4.5), solid((2, 0), wing_x[0], wing_x[1], 3.0, wing_z1, wing_top, y0=0.2)]
     if roof:
         parts.append(solid((3, 0), 0.0, 8.0, 1.0, 6.5, 2.8, y0=2.8))
 
@@ -60,9 +60,11 @@ def test_walls_on_the_way_out_at_every_scale_slide_the_own_building_back_and_it_
 
 
 def test_a_building_that_fits_by_a_smaller_scale_is_placed_by_that_scale_not_slid():
-    chosen, lines = place(wing_z1=4.9)      # the scale clears row 4: the scales come first
+    # a wing under head height: its top counts at every scale, whatever the clearance, so the smaller scale truly clears it (a wing 2.0 high passed only while
+    # its top, scaled to 1.5, counted as overhead, and the building then slid for RED's body all the same)
+    chosen, lines = place(wing_z1=4.85, wing_top=1.4)
     assert chosen is not None and chosen['cells'] == [] and chosen['scale'] < 1.0, (chosen and chosen['scale'], lines)
-    assert not any('GATE-SLIDE' in l for l in lines), lines
+    assert not any('slid' in l for l in lines), lines
 
 
 def test_the_slide_never_takes_the_building_off_its_entry():

@@ -1,0 +1,18 @@
+{
+  "id": "silph-work-tables-are-desks",
+  "areas": [
+    "SilphCo_2F",
+    "SilphCo_3F",
+    "SilphCo_4F",
+    "SilphCo_5F",
+    "SilphCo_6F",
+    "SilphCo_7F",
+    "SilphCo_8F",
+    "RocketHideout_B1F",
+    "RocketHideout_B4F",
+    "FiveIsland_RocketWarehouse"
+  ],
+  "changes": "The white work tables of Silph Co. and the Rocket floors were read as blinds and a notice on a wall and stood as white blocks in the wall's stripes; they are desks on FireRed's cells.",
+  "gains": "Desks in place of white blocks on Silph Co.'s floors and the Rocket floors",
+  "at": "1.3.3"
+}

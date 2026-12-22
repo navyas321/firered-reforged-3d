@@ -887,6 +887,101 @@ mod tests {
         assert!(app.world().resource::<SceneryLoaded>().is(route), "false once nothing is on its way: {:?}", app.world().resource::<SceneryLoaded>().waiting);
     }
 
+    /// flower-beds: a map drawn by its own model has no blocks, so its flower cells get the kit's flower from `spawn_scenery`, on every one (Celadon's
+    /// beds stood bare).
+    #[test]
+    fn a_map_drawn_by_its_own_model_has_a_flower_on_every_flower_cell() {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-model-beds-test-{}", firered_native_prototype::test_run_id()));
+        for f in ["letsgo/kit/flower.glb", "fx/celadon_0.glb"] {
+            std::fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(f), b"fixture").unwrap();
+        }
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "celadon");
+        let session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut prefs = Preferences::load(Default::default());
+        prefs.letsgo_scenery = true;
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("celadon".into(), vec!["fx/celadon_0.glb".into()]);
+        let beds = world.map("celadon").tiles.iter().flat_map(|row| row.bytes()).filter(|tile| *tile == b'f').count();
+        assert!(beds > 0, "Celadon has flower beds");
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin, bevy::transform::TransformPlugin))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_asset_loader::<FixtureScenes>()
+            .register_type::<Name>()
+            .register_type::<Mesh3d>()
+            .register_type::<Transform>()
+            .register_type::<GlobalTransform>()
+            .register_type::<bevy::transform::components::TransformTreeChanged>()
+            .register_type::<Visibility>()
+            .register_type::<bevy::camera::visibility::InheritedVisibility>()
+            .register_type::<bevy::camera::visibility::ViewVisibility>()
+            .register_type::<bevy::camera::visibility::VisibilityClass>()
+            .insert_resource(Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: true,
+            })
+            .insert_resource(session)
+            .insert_resource(prefs)
+            .insert_resource(scenery)
+            .insert_resource(models::Kit { ready: true })
+            .insert_resource(field_screen::Field::new(0))
+            .init_resource::<Time<Real>>()
+            .init_resource::<ClearColor>()
+            .init_resource::<models::SceneResidency>()
+            .init_resource::<models::RoomArt>()
+            .init_resource::<presentation::WorldShift>()
+            .init_resource::<presentation::SettledMeshes>()
+            .init_resource::<presentation::BorderTrees>()
+            .init_resource::<presentation::TerrainAhead>()
+            .init_resource::<presentation::SceneAhead>()
+            .init_resource::<presentation::BorderAhead>()
+            .init_resource::<daynight_scene::DayLook>()
+            .init_resource::<fade::Fade>()
+            .init_resource::<SceneryLoaded>()
+            .add_systems(Startup, presentation::setup)
+            .add_systems(
+                Update,
+                (
+                    presentation::keep_scenes,
+                    presentation::rebuild,
+                    presentation::release_pieces,
+                    scenery_fit::fit,
+                    track,
+                )
+                    .chain(),
+            );
+        let server = app.world().resource::<AssetServer>().clone();
+        app.insert_resource(models::Catalog::empty(server));
+        app.update();
+        let spawn = world.map("celadon").spawn;
+        app.world_mut().resource_mut::<Simulation>().place("celadon", spawn, Some(Cell(0, 1)));
+        for _ in 0..30 {
+            app.update();
+        }
+        let tag = presentation::map_tag("celadon");
+        let w = app.world_mut();
+        let flowers = w.query::<(&SceneRoot, &presentation::MapPiece)>().iter(w)
+            .filter(|(scene, piece)| piece.0 == tag && scene.0.path().is_some_and(|p| p.to_string().starts_with("letsgo/kit/flower.glb")))
+            .count();
+        assert_eq!(flowers, beds, "a flower on every flower cell");
+    }
+
     #[test]
     fn a_scenes_unloaded_pictures_are_named_in_the_shot_log() {
         assert_eq!(pictures_line("viridian", 2, "viridian_1.glb", 4, 1), "scenery viridian[2] viridian_1.glb: materials with a picture still loading 4, failed 1");

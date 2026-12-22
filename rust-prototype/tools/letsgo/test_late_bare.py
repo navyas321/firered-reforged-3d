@@ -180,3 +180,13 @@ def test_the_hole_soil_key_stays_and_a_new_hole_or_a_removed_mark_has_none():
     assert 'hole_soil' in h and len(h['hole_soil']) == 2 * RES
     assert h['hole_soil'][0][0] == '5', 'an old mark keeps its picture'
     assert h['hole_soil'][0][1 * RES] == '.' and h['holes'][0][1 * RES] == '1', 'the new hole (cell (1, 0)) has no soil picture'
+
+
+def test_a_walked_cell_whose_ground_lies_a_step_under_the_walking_height_is_marked():
+    # Route 7 (12, 8): a lawn 0.3 under the walking height and no hole mark: the game drew no ground at the height RED walks on
+    for height, want in ((0.3, [(0, 0), (1, 0), (1, 1), (2, 0)]), (0.2, [(1, 0)])):
+        out = made(ground=[(0, 0), (2, 0), (1, 1)], deck=[(2, 1)])
+        path = os.path.join(out, 'm_height.json')
+        heights = json.load(open(path))
+        json.dump(dict(heights, grid=[[height] * (3 * RES) for _ in range(2 * RES)]), open(path, 'w'))
+        assert cells_of(late_bare.apply(out, 'm', dict(tiles=TILES), write=False)) == want, height
