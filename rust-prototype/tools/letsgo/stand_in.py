@@ -186,6 +186,30 @@ MB_CURRENTS = range(0x50, 0x54)     # the four sea currents (MB_EASTWARD_CURRENT
 POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (area_rules.ponds, S-17)
 
 
+# sevii-cave-things (BUG-a8589920): the blocked cave cells FireRed draws as a rock or a rubble pile, read from the tiles of every made cave. Such a cell is floor
+# with a rock of that size on it, never a piece of the wall, whatever stands beside it.
+_ICE_BOULDERS = (642, 643, 831, 836, 839, 847, 860, 862, 863, 866, 867, 880, 881, 882, 883)
+BOULDERS = {'secondary/cave': (642,), 'secondary/mt_ember': (642, 671, 679), 'secondary/sevii_islands_123': (855,), 'secondary/navel_rock': (642, 688),
+            'secondary/digletts_cave': (695,), 'secondary/seafoam_islands': _ICE_BOULDERS}
+RUBBLE = {'secondary/mt_ember': (643,), 'secondary/navel_rock': (643,), 'secondary/rock_tunnel': (643,)}
+
+
+def rock_thing(fm, x, z):
+    """'boulder', 'rubble' or None for a blocked cell, by FireRed's tile."""
+    if fm['tiles'][z][x] != 'X':
+        return None
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    tilesets = fm.get('tilesets') or []
+    index = 0 if metatile < 640 else 1
+    name = tilesets[index] if len(tilesets) > index else None
+    return 'boulder' if metatile in BOULDERS.get(name, ()) else 'rubble' if metatile in RUBBLE.get(name, ()) else None
+
+
+def made_wall(fm, open_, water, x, z):
+    """Whether a made cave's wall stands on the cell: blocked, no way out, no water and no rock of its own."""
+    return fm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water and rock_thing(fm, x, z) is None
+
+
 def cave_water(fm):
     """SV-11: the cells of a cave FireRed draws water on: area_rules.cave_water (one definition for every cave, CAVE-FALLS-STAIRS part W)."""
     import area_rules

@@ -4186,6 +4186,18 @@ def sea_rock_piece(out, w, d, colour=None):
     return _made_parts(out, [("sea_rock", tuple(colour) if colour else (0.60, 0.63, 0.68, 1.0), low + side), ("sea_rock_top", (0.74, 0.77, 0.82, 1.0), high)])
 
 
+def cave_rock_piece(out, size, colour=None):
+    """sevii-cave-things: a cave's rock on its cell's floor (foot at y 0): a 'boulder' of three lumps 0.7 high, or 'rubble', four stones up to a quarter."""
+    if size == 'boulder':
+        low = [((-0.4, 0.0, -0.34), (0.4, 0.38, 0.36))]
+        high = [((-0.3, 0.38, -0.26), (0.22, 0.58, 0.24)), ((-0.18, 0.58, -0.16), (0.1, 0.7, 0.12))]
+    else:
+        low = [((-0.36, 0.0, -0.1), (-0.06, 0.2, 0.2)), ((0.04, 0.0, -0.34), (0.3, 0.16, -0.08)), ((0.1, 0.0, 0.1), (0.38, 0.12, 0.36))]
+        high = [((-0.3, 0.2, -0.04), (-0.12, 0.26, 0.14))]
+    base = tuple(colour) if colour else (0.55, 0.50, 0.46, 1.0)
+    return _made_parts(out, [("cave_rock", base, low), ("cave_rock_top", tone(base, base, 1.15), high)])
+
+
 def mailbox_piece(out, w, d, colour=None):
     """every-thing-has-maker: a mailbox: a thin post and a box on it, a third of a cell wide and 0.8 high, the box in the colour of FireRed's metatile."""
     post = [((-0.05, 0.0, -0.05), (0.05, 0.45, 0.05))]

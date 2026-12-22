@@ -251,6 +251,35 @@ def test_the_inside_of_a_ladders_shaft_is_dark_never_a_lit_board(tmp_path):
     assert max(Image.open(tmp_path / 'shaft_dark.png').convert('RGB').getpixel((0, 0))) < 30
 
 
+def test_a_boulder_and_the_rubble_beside_it_stand_as_rocks_of_their_size_never_as_wall(tmp_path):
+    """sevii-cave-things (BUG-a8589920): Dotted Hole B2F's boulder over a rubble pile touched each other, so both were wall, a block as high as the room."""
+    import import_letsgo_rooms as rooms
+    import stand_in
+    import glb_merge
+    rows = ['XXXXX', 'X...X', 'X.X.X', 'X.X.X', 'X...X', 'XXXXX']
+    fm = dict(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', tiles=rows, behaviors=[0] * 30, cells=[3 << 12] * 30, warps=[],
+              tilesets=['primary/general', 'secondary/navel_rock'])
+    fm['cells'][2 * 5 + 2] |= 642      # the boulder
+    fm['cells'][3 * 5 + 2] |= 643      # the rubble under it
+    assert [stand_in.rock_thing(fm, 2, z) for z in (2, 3)] == ['boulder', 'rubble'] and stand_in.rock_thing(fm, 0, 0) is None
+    p = cave_plan.plan(fm)
+    assert p['kind'][(2, 2)] == p['kind'][(2, 3)] == 'floor' and not cave_plan.wall_cells(p['kind'], {(2, 2), (2, 3)})
+    assert (2, 2) in p['top'] and not stand_in.made_wall(fm, set(), set(), 2, 2) and stand_in.made_wall(fm, set(), set(), 0, 0)
+    high = {}
+    for size in ('boulder', 'rubble'):
+        out = str(tmp_path / (size + '.glb'))
+        rooms.cave_rock_piece(out, size, (0.7, 0.7, 0.7, 1.0))
+        j, b = glb_merge.read(out)
+        pts = []
+        for mesh in j['meshes']:
+            for prim in mesh['primitives']:
+                vals, _, _ = glb_merge.accessor_values(j, b, prim['attributes']['POSITION'])
+                pts += [vals[i:i + 3] for i in range(0, len(vals), 3)]
+        assert min(v[1] for v in pts) == 0 and max(max(abs(v[0]), abs(v[2])) for v in pts) <= 0.5, 'on the floor, inside its cell'
+        high[size] = max(v[1] for v in pts)
+    assert 0.5 <= high['boulder'] <= 0.9 and high['rubble'] <= 0.3, high
+
+
 def test_rock_tunnels_ladder_at_45_21_goes_down_into_an_opening():
     # tunnel-ladder-frame: seen from (43,24) it stood as a low wooden frame on a brown patch; the plan opens a shaft under it
     world = json.load(open(game_data.data_file('world.json', PROTO), encoding='utf-8'))['maps']

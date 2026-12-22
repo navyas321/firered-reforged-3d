@@ -53,7 +53,7 @@ def kinds(fm):
             elif mb in LEDGE_DROPS:
                 k = 'ledge'
             elif t[z][x] == 'X':
-                k = 'rock'
+                k = 'floor' if stand_in.rock_thing(fm, x, z) else 'rock'      # a boulder or rubble stands on floor (sevii-cave-things)
             else:
                 k = {MB_ICE: 'ice', MB_THIN_ICE: 'thin ice'}.get(mb, 'floor')
             out[(x, z)] = k

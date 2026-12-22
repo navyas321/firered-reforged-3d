@@ -7909,6 +7909,14 @@ def make_sevii(mid, fm, models, out, log=print):
                            skip_parts=keys - {p['key'] for p in thing['parts']}, lift=lambda x, z, low=low: -low / SCALE,
                            place=((0.0, 0.0, 0.0), yaw), soft=scenery_kinds.is_soft_card, leave_out=gf2glb.is_edge_card)
         return dst_
+    def rock_piece(size, cell, lfm):
+        import import_letsgo_rooms as rooms
+        import tile_colour
+        colour = tile_colour.cell_rgb(rooms.PROTO, lfm, cell)
+        dst_ = os.path.join(work, 'cave_%s_%s.glb' % (size, lfm['cells'][cell[1] * len(lfm['tiles'][0]) + cell[0]] & 0x3ff))
+        if not os.path.exists(dst_):
+            rooms.cave_rock_piece(dst_, size, tuple(colour) + (1.0,) if colour and len(colour) == 3 else colour)
+        return dst_
     scenes = []
     log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
     for k, (lname, lfm) in enumerate(shown):
@@ -7916,7 +7924,7 @@ def make_sevii(mid, fm, models, out, log=print):
         warps = stand_in.warp_looks(lfm)
         open_ = stand_in.opened(lfm, warps)       # SV-6: an arrow warp's or a cave door's way out
         holes = {c for c, (look, _) in warps.items() if look == 'hole'}
-        is_wall = lambda x, z, lfm=lfm, open_=open_: lfm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water
+        is_wall = lambda x, z, lfm=lfm, open_=open_: stand_in.made_wall(lfm, open_, water, x, z)
         dst = os.path.join(out, '%s_%d.glb' % (mid, 2 * k - 1 if k else 0))
         ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
         going_up = set(cave_plan.up_ladders(lfm))
@@ -7937,6 +7945,11 @@ def make_sevii(mid, fm, models, out, log=print):
         if open_ and card is None:
             raise stand_in.SeviiError(f'{mid}: ways out {[list(c) for c in sorted(open_)]} and no light card in the donor {area}/{name}')
         placed = {}
+        for z in range(h):      # sevii-cave-things: FireRed's boulders and rubble, each a rock of its size
+            for x in range(w):
+                size = stand_in.rock_thing(lfm, x, z)
+                if size:
+                    placed.setdefault(rock_piece(size, (x, z), lfm), []).append((float(x), round(ground(x, z), 3), float(z)))
         for x, z in ladders:
             lx, lz = cave_plan.ladder_place((x, z), stand_in.LADDER_SIZE[1])       # D-1353: north of where one stands; its foot in the opening, or on the floor
             foot = 0.0 if (x, z) in going_up else stand_in.LADDER_FOOT
