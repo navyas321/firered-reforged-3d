@@ -73,6 +73,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
 - Maps: Silph Co.'s desks on 2F to 8F and the two grey tables on 10F are drawn as plain white blocks.
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
