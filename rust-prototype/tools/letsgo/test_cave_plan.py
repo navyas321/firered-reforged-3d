@@ -380,3 +380,18 @@ def test_a_hole_one_falls_through_is_round_and_dark_in_a_rock_rim_with_the_floor
     rim = [q for q in out['wall'] if inside(q) and max(v[1] for v in q) > y + 1e-6]
     assert len(rim) >= 12 and all(far(v) <= cave_plan.HOLE_RADIUS + cave_plan.RIM_WIDE + 1e-6 for q in rim for v in q), 'a rock rim'
     assert not any(inside(q) for q in out.get('wall2', ())), 'no lit pit floor'
+
+
+def test_thin_ice_is_marked_with_cracks_on_its_own_cells_alone():
+    """D-1401: a player has to see where one falls through; the floor itself stays as it was."""
+    fm = made_up()
+    plain = cave_plan.faces(fm, cave_plan.plan(fm))[0]
+    w = len(ROWS[0])
+    fm['behaviors'][4 * w + 1] = cave_plan.MB_THIN_ICE
+    p = cave_plan.plan(fm)
+    out, _ = cave_plan.faces(fm, p)
+    y = p['height'][p['level'][(1, 4)]]
+    assert [k for k in out if k.endswith('_crack')] == ['floor_thin_1_4_crack'] and not [k for k in plain if k.endswith('_crack')]
+    cracks = out['floor_thin_1_4_crack']
+    assert len(cracks) >= 8 and all(abs(v[0] - 1) < 0.5 and abs(v[2] - 4) < 0.5 and y < v[1] < y + 0.05 for q in cracks for v in q), 'on the cell, just over the floor'
+    assert len(out['floor_thin_1_4']) == 16, 'the floor itself is whole'

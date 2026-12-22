@@ -408,6 +408,22 @@ def round_hole(add, cx, cz, y, low, floor):
         add('floor_shaft', [(cx, low, cz), at(turn[k], HOLE_RADIUS, low), at(turn[k + 1], HOLE_RADIUS, low), at(turn[k + 2], HOLE_RADIUS, low)])
 
 
+# D-1401: FireRed's thin ice is a dark oval with a slash across it: the same shape as cracks, lines in the cell's own units from its middle
+CRACKS = (((-.26, .0), (-.2, -.2), (.02, -.28), (.2, -.2), (.28, .02), (.18, .22), (-.04, .28), (-.2, .18), (-.26, .0)),
+          ((-.38, .36), (-.12, .1), (.0, .06), (.14, -.14), (.38, -.36)), ((.0, .06), (.12, .14)), ((-.12, .1), (-.16, -.06)))
+CRACK_WIDE, CRACK_OVER, CRACK_DARK = 0.04, 0.012, (32, 92, 170)
+
+
+def cracks(add, kind, cx, cz, y):
+    """The crack lines of one cell of thin ice, each a narrow strip just over the floor at `y`."""
+    for line in CRACKS:
+        for (ax, az), (bx, bz) in zip(line, line[1:]):
+            long_ = math.hypot(bx - ax, bz - az)
+            nx, nz = -(bz - az) / long_ * CRACK_WIDE / 2, (bx - ax) / long_ * CRACK_WIDE / 2
+            h = y + CRACK_OVER
+            add(kind, [(cx + ax - nx, h, cz + az - nz), (cx + bx - nx, h, cz + bz - nz), (cx + bx + nx, h, cz + bz + nz), (cx + ax + nx, h, cz + az + nz)])
+
+
 def wall_cells(kind, cells):
     """Which of `cells` are wall: rock cells beside rock or the map's edge. A lone blocked cell in open floor is a rock standing there, no wall."""
     return {c for c in cells if kind.get(c) == 'rock' and any(kind.get((c[0] + dx, c[1] + dz), 'rock') == 'rock' for dx, dz in SIDES)}
@@ -453,6 +469,8 @@ def faces(fm, p, rock=None, made=False, walls=()):
         if kind[c] == 'pit':
             round_hole(add, c[0], c[1], p['height'][p['level'][c]], y, 'floor')
             continue
+        if kind[c] == 'thin ice':
+            cracks(add, 'floor_thin_%d_%d_crack' % c, c[0], c[1], p['height'][p['level'][c]])
         add('wall2', [(c[0] + dx, y, c[1] + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for j in range(h * RES):
         for i in range(w * RES):
@@ -540,6 +558,9 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
         pictures[k], rates[k] = picture
         if k == 'floor_patch':
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
+        if k.endswith('_crack'):
+            pictures[k] = os.path.join(out, 'ice_crack.png')
+            Image.new('RGB', (4, 4), CRACK_DARK).save(pictures[k])
         if k.endswith('_shaft'):
             pictures[k] = os.path.join(out, 'shaft_dark.png')
             Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])
