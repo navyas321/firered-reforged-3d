@@ -225,6 +225,8 @@ pub(super) struct Team {
     pub relearn: Relearn,
     /// The Move Reminder's list has taught a move: the screen closes when its line is read, answering VAR_0x8004 = 1.
     pub relearned: bool,
+    /// A move was learned from the Bag: its fanfare (MUS_LEVEL_UP, party_menu.c 4827) plays once the line "learned X!" is on the screen (`ui_cries::learned_fanfare`).
+    pub fanfare_pending: bool,
     /// What the Move Reminder's list has answered this press (1 learned, 0 none), for `controls` to put in VAR_0x8004.
     pub relearn_answer: Option<u16>,
     /// The JUDGE is on (JE-1): the SKILLS page shows each stat's word in place of its number. A on SKILLS turns it on and off (once

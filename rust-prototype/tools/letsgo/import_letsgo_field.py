@@ -68,6 +68,7 @@ import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 import import_cache  # noqa: E402
+import map_keys  # noqa: E402
 from ledge_rule import CLIFF_MATERIAL, LEDGE_DROPS, TOWN_NO_STEP, ledge_edge_falls, ledge_step_off_the_face, ledge_stepped, model_steps, spanning_ledge_cells, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 import ledge_rule  # noqa: E402
 
@@ -6001,9 +6002,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # other hole; the opening round a ladder that stands on its warp cell, and its rim, stay the game's own fill on purpose.
         keep = ({(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells) if cave else ()
         decks = set()       # bank-loose-parts: the samples a model's own deck covers: the walk surface keeps off them (its edge on the deck's edge)
-        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met, decks=decks)
+        walk_covered = {}      # BUG-ff9383fb: the samples of a laid cell the map's own ground covers (never a second layer over it)
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met, decks=decks, covered=walk_covered)
         walk_dst = os.path.join(out, '%s_walk.glb' % mid)
-        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, decks=decks)
+        info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, decks=decks, covered=walk_covered)
         if info:
             entries_out.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the nearest walk surface's own picture, on the walkable cells with no ground or with water over it (R2)",
                                     sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **info))
@@ -6994,9 +6996,10 @@ def make_exterior(mid, models, out):
     # walk surface too, and land under the sea's level is the sea's bed, not ground (the game drew its own grass on those cells, squares on the sea).
     files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
     decks = set()       # bank-loose-parts: as for the field maps' walk surface
-    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, dry=True, bed=sea_y, decks=decks)
+    walk_covered = {}      # BUG-ff9383fb
+    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, dry=True, bed=sea_y, decks=decks, covered=walk_covered)
     walk_dst = os.path.join(out, '%s_walk.glb' % mid)
-    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, decks=decks)
+    winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res, tiles=fm["tiles"], closed=harbour_rules.WALK_CLOSED, decks=decks, covered=walk_covered)
     if winfo:
         extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the dock's dry cells with no ground or with water over it (R2, E4)",
                           sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))
@@ -7493,6 +7496,7 @@ class Cascade:
         changed = [n for n in reads if n in made and self.differs(r, n, (snapshots or {}).get(n))]
         if changed:
             self.made_again.append(r)
+            map_keys.forget(self.out, [r], fragments=False)      # its old key goes with its old files
             self.log(f'field: {r} is made again: what it reads of {", ".join(changed)} changed')
             for f in sorted(os.listdir(os.path.join(self.held, r))):
                 self.log(f'field: {f} is made again')
@@ -7514,6 +7518,91 @@ class Cascade:
                  f'{len(self.kept)} kept for nothing they read changed')
         shutil.rmtree(self.before, ignore_errors=True)
         shutil.rmtree(self.held, ignore_errors=True)
+
+
+def map_sources(mid, rows, maps):
+    """The map's own sources as one text (map_keys): the Let's Go rows it is made from, FireRed's layout of it and its row of MAPS."""
+    try:      # the neighbours' own rows too: the passes read their tiles from the table (S4)
+        near = [[n, maps.get(n), MAPS.get(n)] for n in sorted(neighbours_of(mid, maps))]
+    except (KeyError, TypeError, AttributeError):
+        near = []
+    return json.dumps([rows, maps.get(mid), MAPS.get(mid), near], sort_keys=True, default=str)
+
+
+_KEY_GLOBALS = {}
+
+
+def key_globals(romfs, out):
+    """(the global inputs' digest as the folders stand now, the reach digest: the parent computes it once and hands it to its parts, FR3D_MAP_KEYS_REACH)."""
+    if 'r' not in _KEY_GLOBALS:
+        _KEY_GLOBALS['r'] = os.environ.get('FR3D_MAP_KEYS_REACH') or map_keys.reach_digest()
+    return map_keys.global_digest(os.path.dirname(os.path.abspath(__file__)), romfs, out), _KEY_GLOBALS['r']
+
+
+def record_key(mid, rows, maps, out, romfs):
+    """The key of the map just made, written whole as <map>_key.json beside its files (the parent gathers them into maps.keys.json: finish_keys)."""
+    refs = map_keys.RECORDED.pop(mid, None)
+    if refs is None:
+        return
+    refs = refs or [map_keys.REACH_REF]      # nothing named ran: a key that ignores all code is no key (S1)
+    try:
+        # the global part of the key is put in when the run is over (finish_keys): the kit and door table a part sees are not the final ones
+        map_keys.write_fragment(out, mid, map_keys.entry(map_sources(mid, rows, maps), refs, global_digest='', reach=_KEY_GLOBALS.get('r') or os.environ.get('FR3D_MAP_KEYS_REACH') or map_keys.reach_digest()))
+    except map_keys.Uncomputable as e:      # no key for this map: the next update makes it again
+        print(f'field: no key for {mid}: {e}', flush=True)
+
+
+def keyed_plan(out, romfs, named, maps_):
+    """An update with keys in the install (SETUP-MAP-CACHE): the maps to make again, from the maps the rows name (`named`; FR3D_LETSGO_KEYED_MAPS: those
+    named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
+    (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
+    old = map_keys.load(out)
+    if not old and map_keys.format_changed(out):      # a keys file of another version, cut off or damaged: every covered map is made again (S3)
+        print('field key: the keys file is not readable as this version\'s: every map is made again', flush=True)
+        rows = plan()
+        return named + [m for m in field_order(None)[0] if m in rows and m in maps_ and m not in named]
+    if not old:
+        return named
+    rows = plan()
+    covered = [m for m in field_order(None)[0] if m in rows and m in maps_]
+    held = [m for m in covered if m in old]
+    try:
+        g, r = key_globals(romfs, out)
+    except map_keys.Uncomputable as e:      # the global inputs cannot be told: every map the keys cover is made again
+        print(f'field key: every map is made again: {e}', flush=True)
+        return named + [m for m in held if m not in named]
+    keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m]
+    result = map_keys.plan({m: old[m] for m in held}, {m: {'sources': map_sources(m, rows[m], maps_)} for m in held}, global_digest=g,
+                           forced=[m for m in named if m in held], keyed=keyed, reach=r)
+    for m, why in sorted(result['why'].items()):
+        print(f'field key: {m} made again: {why}', flush=True)
+    print(f'field key: {len(result["kept"])} maps kept by their keys', flush=True)
+    return [m for m in named if m not in held] + result['remake']
+
+
+def finish_keys(out, romfs, maps_, remade=()):
+    """After the parts: the keys of the maps just made gathered into maps.keys.json, and a key for every other map the install holds that has none: its
+    refs are the whole reach of the make (`*reach`), so any change to what the make can run moves it (the first update after the keys begin)."""
+    try:
+        g, r = key_globals(romfs, out)
+    except map_keys.Uncomputable as e:      # no keys at all: the next update goes by the rows
+        print(f'field: no keys written: {e}', flush=True)
+        map_keys.forget(out, map_keys.load(out))
+        return
+    entries = map_keys.load(out)
+    for m in remade:      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
+        entries.pop(m, None)
+    entries.update({m: map_keys.rekey(e, g, r) for m, e in map_keys.take_fragments(out).items()})
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'scenery.json')) else {}
+    rows = plan()
+    covered = [m for m in field_order(None)[0] if m in rows and m in maps_ and m in manifest]
+    for m in covered:
+        if m not in entries:
+            try:
+                entries[m] = map_keys.entry(map_sources(m, rows[m], maps_), ['*reach'], global_digest=g, reach=r)
+            except map_keys.Uncomputable as e:
+                print(f'field: no key for {m}: {e}', flush=True)
+    map_keys.save(out, {m: e for m, e in entries.items() if m in covered})
 
 
 def update_plan(out, named, whole, maps):
@@ -8131,6 +8220,7 @@ def main(romfs, out, work, only=None, log=print):
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
         named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
+        os.environ['FR3D_MAP_KEYS_REACH'] = key_globals(romfs, out)[1]      # computed once here, read by every part
         whole = None
         cascade = None      # an update: the maps that read a named map, made only when what they read of it changed (Cascade)
         say = lambda line: print(line, flush=True)      # noqa: E731
@@ -8143,6 +8233,13 @@ def main(romfs, out, work, only=None, log=print):
                 raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS: scenery.json holds no entry for the released maps {gone}; make the whole scenery')
             whole = field_order(None)[1]
             maps_ = world()
+            # SETUP-MAP-CACHE: with keys in the install, the maps a row names are made again only when their key moved (a keyed row), or the row says so.
+            named = keyed_plan(out, romfs, named, maps_)
+            if not named:
+                say('field: no map to make again: every key stands')
+                finish_keys(out, romfs, maps_)
+                timeline.end()
+                return
             named, readers = update_plan(out, named, whole, maps_)
             if readers and cascade_wanted():
                 say(f'field: made again only if what they read changed, for they read {", ".join(named)}: {", ".join(readers)}')
@@ -8206,6 +8303,7 @@ def main(romfs, out, work, only=None, log=print):
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
             for f in clear_maps(out, [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]):
                 print(f'field: {f} is made again', flush=True)
+            map_keys.forget(out, cascade.named if cascade else named)      # a map made again never keeps the key of its old files, whatever stops the run
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
         # the maps are put into parts, and how many parts run at once, changes no file.
@@ -8241,6 +8339,7 @@ def main(romfs, out, work, only=None, log=print):
             timeline.to('whole order')
             if whole:
                 in_whole_order(out, whole)
+            finish_keys(out, romfs, maps_, made)      # the one-part run keys its maps as the several-part run does
             timeline.end()
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
@@ -8272,6 +8371,7 @@ def main(romfs, out, work, only=None, log=print):
         timeline.to('whole order')
         if whole:
             in_whole_order(out, whole)
+        finish_keys(out, romfs, maps_, made_maps(named, cascade, released_ran))
         timeline.end()
         return
     maps = world()
@@ -8307,13 +8407,14 @@ def main(romfs, out, work, only=None, log=print):
             del made[k]
         t0 = time.time()
         # R1: levelled to the maps before it in the table, never to one after it, whatever this run makes.
-        ok, entry = field_parts.attempt(mid, lambda: import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order)))
+        ok, entry = field_parts.attempt(mid, lambda: map_keys.traced(mid, lambda: import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order))))
         # Nothing this map held is left for the next one: a lone run of the next map starts with none of it (reset_process_state).
         reset_process_state(models, made, mid, out, stopped=not ok)
         if not ok:
             part_stopped.append(mid)      # said as "STOP <map>: ..."; the next map goes on
             continue
         manifest[mid] = entry
+        record_key(mid, rows, maps, out, romfs)
         seconds = time.time() - t0
         log(f'{mid}: {seconds:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
@@ -8333,12 +8434,13 @@ def main(romfs, out, work, only=None, log=print):
     for k, mid in enumerate(isles):
         if want is None or mid in want:
             next(counter.each([mid]))
-            ok, entry = field_parts.attempt(mid, lambda: import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid])))
+            ok, entry = field_parts.attempt(mid, lambda: map_keys.traced(mid, lambda: import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))))
             reset_process_state(models, made, mid, out, stopped=not ok)
             if not ok:
                 part_stopped.append(mid)
                 continue
             manifest[mid] = entry
+            record_key(mid, [], maps, out, romfs)
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:

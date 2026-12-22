@@ -101,6 +101,9 @@ MAP_SONGS+=[340]
 # Recipe 15 (1.2.0, row "boss-battle-songs"): the songs FireRed picks by the trainer's class (music.rs trainer_battle_song, trainer_victory_song):
 # MUS_VS_GYM_LEADER (296: a Gym Leader and the Elite Four), MUS_VS_CHAMPION (299) and MUS_VICTORY_GYM_LEADER (312: after a Gym Leader or the Champion).
 MAP_SONGS+=[296,299,312]
+# Recipe 16 (1.3.2, row "every-song-firered-can-reach"): the four songs FireRed reaches that none of the lists above render: MUS_SCHOOL (267, the Sevault Canyon house's
+# scripts), MUS_TITLE (278, the title screen), MUS_HALL_OF_FAME (286) and MUS_VS_DEOXYS (339, DEOXYS's battle song). Each is a whole song; any length over 10 s is believable.
+MAP_SONGS+=[267,278,286,339]
 # Recipe 8's scene songs include jingles shorter than a map's loop (MUS_JIGGLYPUFF is a few seconds): any length over a
 # second is believable for them; 10 s stopped Setup's music on the player's own file (0.11.0). script_songs.py reads the
 # MAP_SONGS lines above as written, so they stay plain lists.
