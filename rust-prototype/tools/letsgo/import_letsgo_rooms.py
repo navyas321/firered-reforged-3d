@@ -3623,11 +3623,12 @@ def door_piece(out, w, d):
 
 def doorway_piece(out, w, d, colour=None):
     """back-doorway-not-drawn: the doorway FireRed draws in a back wall with no way through it (the Four Island Day Care, the Two Island Game Corner): a grey
-    frame round the dark of the opening, `w` cells wide, a door's height."""
-    hx, t = max(w, 1.0) / 2 - 0.05, 0.05
-    frame = [((-hx - 0.07, 0.0, -t), (-hx, 2.1, t)), ((hx, 0.0, -t), (hx + 0.07, 2.1, t)), ((-hx - 0.07, 2.03, -t), (hx + 0.07, 2.1, t))]
-    dark = [((-hx, 0.0, -t * 0.6), (hx, 2.03, t * 0.4))]
-    return _made_parts(out, [("frame", (0.66, 0.66, 0.66, 1.0), frame), ("dark", (0.32, 0.32, 0.42, 1.0), dark)])
+    frame standing out from the wall round the dark of the opening, `w` cells wide, a door's height. The colours are linear light: FireRed's opening is
+    (82, 81, 106), which written as it reads came out a pale panel (BUG-ea96b250)."""
+    hx, t, deep = max(w, 1.0) / 2 - 0.05, 0.05, 0.2
+    frame = [((-hx - 0.09, 0.0, -t), (-hx, 2.12, deep)), ((hx, 0.0, -t), (hx + 0.09, 2.12, deep)), ((-hx - 0.09, 2.03, -t), (hx + 0.09, 2.12, deep))]
+    dark = [((-hx, 0.0, -t), (hx, 2.03, 0.01))]
+    return _made_parts(out, [("frame", (0.40, 0.40, 0.38, 1.0), frame), ("dark", (0.03, 0.028, 0.05, 1.0), dark)])
 
 
 def shelf_piece(out, w, d):
