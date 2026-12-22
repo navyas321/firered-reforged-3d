@@ -94,6 +94,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Berry Forest's pond lies sunk in its ground, with a bank, a bed and foam at its shore.
 - Vermilion City's pier and quay, Route 12's pier and the S.S. ANNE's dock have no torn orange wedges, gaps or double paving.
 - Past a map's edge, a step in the land wears the cliff's picture, not green stripes (seen on Route 24).
+- Rocks stand in the sea where FireRed has them.
 
 **Maps: trees, fences, buildings and caves**
 
@@ -137,7 +138,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
 - Saffron City: Some houses without a door are rock mounds, and mounds line the streets.
 - Maps: Most flower beds have no flowers.
-- Maps: Most rocks in the sea, and Vermilion City's two harbour posts, are not drawn.
+- Vermilion City: Vermilion City's two harbour posts are not drawn.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts.
 
 **Not built yet:**
