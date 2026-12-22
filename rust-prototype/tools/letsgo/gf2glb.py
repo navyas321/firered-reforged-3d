@@ -1719,6 +1719,11 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
     return opened
 
 
+def keeping(drop, kept):
+    """`drop` but for the triangles `kept` names, by what tri_info says of them: (top y, the corners' x, z)."""
+    return lambda name, info: (info[2], info[3]) not in kept and drop(name, info)
+
+
 def cut_owners(owner, polys, n_old, opened, face_cuts, cuts):
     """`owner` (crown_owners) with the corners the cuts added to a crown's faces: each hangs from the trunk its face's old corners hang from."""
     out = dict(owner)
@@ -1954,6 +1959,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
     own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over or lay) else set()
+    drop_all = drop
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -2002,6 +2008,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # its trunk's), model units before any move, so the model whose side of a seam holds the foot draws the piece whole and the other none.
         whole_at = {}
         drawn_pieces = None
+        drop = drop_all
         if drop is not None or stand is not None:
             gone0 = set()
             if skip_here and any(k[0] == gi for k in skip_here):
@@ -2024,10 +2031,20 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             for _, _, tri, key in tris0:
                 fv = feet0[tri[0]]
                 whole_at[key] = (cols[0][fv][0], cols[0][fv][2]) + centre0[tri[0]]
+            # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
+            drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
+            drawn_v = {v for x in drawn for v in x[2]}
+            trunk_of = scenery_kinds.trunk_pieces(pieces0)
+            # A crown that is drawn over a trunk that would go whole: the tree is seen, so it keeps both.
+            bare = {trunk_of[owner[v]] for v in drawn_v if v in owner and owner[v] in trunk_of} - {trunk_of[v] for v in drawn_v if v in trunk_of}
+            if bare:
+                stay = [x for x in tris0 if trunk_of.get(x[2][0]) in bare]
+                drop = keeping(drop, {(i[2], i[3]) for i in (tri_info(cols, x[2], whole_at.get(x[3])) for x in stay)})
+                drawn += stay
+                drawn_v.update(v for x in stay for v in x[2])
             if stand is not None or lift is not None:
-                # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
-                drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
-                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v], owner)
+                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v],
+                                                             scenery_kinds.owners_on(owner, trunk_of, drawn_v))
         bent_all = False
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
@@ -2544,6 +2561,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if crowns else {}
         if owner:
             owner = cut_owners(owner, mesh['polys'], n_old, opened, face_cuts, cuts)
+            written = {v for _, idx in pieces for v in idx}
+            if any(v in written and t not in written for v, t in owner.items()):
+                # The corner a crown hangs from is not in the file (its face dropped, or cut away): another corner of its trunk that is.
+                slim = whole_standing(m, mesh)[1]
+                trunk_of = scenery_kinds.trunk_pieces(scenery_kinds.standing_pieces(slim, lambda v: tuple(cols[0][v][:3]), owner))
+                for (pi, t), tris in face_cuts.items():
+                    i = trunk_of.get(mesh['polys'][pi]['faces'][t])
+                    if i is not None:
+                        trunk_of.update((v, i) for tri in tris for v in tri)
+                owner = scenery_kinds.owners_on(owner, trunk_of, written)
         if owner or (source is not None and source['owner']):      # (the whole mesh's crowns are named even where the kept parts hold none)
             # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
             # vertex numbers.
