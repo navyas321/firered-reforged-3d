@@ -29,11 +29,11 @@ def floor(path, quads):
     g.save(path)
 
 
-def made(quads, grid_y=0.0):
+def made(quads, grid_y=0.0, holes=None):
     out = tempfile.mkdtemp()
     floor(os.path.join(out, 't_0.glb'), quads)
     with open(os.path.join(out, 't_height.json'), 'w') as f:
-        json.dump(dict(res=1, grid=[[grid_y] * 5 for _ in range(3)]), f)
+        json.dump(dict(res=1, grid=[[grid_y] * 5 for _ in range(3)], holes=holes or []), f)
     entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
     changed = hung_layers.apply(out, 't', dict(tiles=TILES, map_type='MAP_TYPE_TOWN'), entry, log=lambda s: None)
     tris = [t for _, _, t in world_fit.glb_triangles(os.path.join(out, 't_0.glb'), materials=True)]
@@ -70,3 +70,15 @@ def test_the_wet_pass_runs_it_on_every_map():
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
         src = f.read()
     assert 'hung_layers.apply(out, mid, maps_[mid], ' in src
+
+
+def test_a_lip_over_part_of_a_walked_cell_goes_at_the_cells_edge():
+    # walked-sheet: the cliff top of the blocked row south of the way reaches 0.45 of a cell into it: neither the face's middle nor the cell's middle is under it
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 2.5, 0.0), (2.5, 4.5, 0.2, 1.4, 0.5)])
+    left = over(tris, 0.5)
+    assert changed and left and all(min(v[2] for v in t) >= 0.5 - 1e-6 for t in left), left      # (what stands over the blocked row stays)
+
+
+def test_a_sheet_with_nothing_under_it_goes_where_the_game_draws_the_ground():
+    changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)], holes=[[True] * 5 for _ in range(3)])
+    assert changed and over(tris, 0.5) == [], over(tris, 0.5)
