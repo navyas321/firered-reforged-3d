@@ -17,13 +17,16 @@ def table():
         return json.load(f)
 
 
-def test_the_table_has_the_lobby_statue_and_the_gym_machine_made_by_rule_and_nothing_else_of_theirs():
+def test_the_table_has_the_lobbys_computer_and_the_gym_machine_made_by_rule_and_nothing_else_of_theirs():
     t = table()
-    assert rooms.made_how(t, "TrainerTower_Lobby", "statue") == "statue"
+    assert rooms.made_how(t, "TrainerTower_Lobby", "computer") == "pc"
+    # (pieces-another-thing: the lobby's statue is Let's Go's own gym statue, over its pin, no longer made)
+    assert rooms.made_how(t, "TrainerTower_Lobby", "statue") is None
+    assert any(c["map"] == "TrainerTower_Lobby" and c.get("over_pin") and "statue" in c["piece"] for c in t["corrections"])
     assert rooms.made_how(t, "VermilionCity_Gym", "machine") == "machine"
     assert rooms.made_how(t, "TrainerTower_Lobby", "counter") is None, "only the kind the row names"
-    assert rooms.made_how(t, "TrainerTower_Elevator", "statue") is None, "only the room the row names"
-    assert rooms.made_how({}, "TrainerTower_Lobby", "statue") is None
+    assert rooms.made_how(t, "TrainerTower_Elevator", "computer") is None, "only the room the row names"
+    assert rooms.made_how({}, "TrainerTower_Lobby", "computer") is None
 
 
 def test_nothing_is_left_out_by_the_table():
@@ -81,7 +84,7 @@ def test_a_furniture_kind_that_stays_unbound_is_made_by_rule_except_where_the_ru
 
 def test_the_unbound_branch_asks_the_rule_before_it_marks_the_kind_unbound():
     src = open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8").read()
-    ask = src.index("elif made_when_unbound(info, kind, stairs, frozen(name)):")
+    ask = src.index("elif made_when_unbound(info, kind, stairs, frozen(name))")
     mark = src.index("unbound[(name, kind)] = whole_s")
     assert ask < mark
 

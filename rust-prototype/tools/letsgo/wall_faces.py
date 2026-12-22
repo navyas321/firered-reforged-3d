@@ -151,11 +151,16 @@ def map_samples(out, entry, fm, ground, bridge_cover):
     # CE-3: a bridge's rails stand on cells FireRed blocks and cover them (the importer's cover says so too); CE-3b: so does its deck.
     cells |= set(bridge_cover(fm, [t for _, m_, t in mats if scenery_kinds.is_bridge(m_)], ground,
                               decks=[t for _, m_, t in mats if scenery_kinds.is_bridge_deck(m_)]))
+    # BUG-39d0632d (Three Isle Port): a cell the gate drawn at a way in stands on is no invisible wall: listed, the game stood a stone on it, out of the gate
+    cells |= world_fit.mouth_door_cells(fm, by_scene)
     return whole_cells(drawn_samples(node_tris, ground), cells)
 
 
 def write_walls(out, mid, entry, fm, ground, bridge_cover):
     """Writes <mid>_walls.json: the blocked cells of this map that still show no cover on a side one meets them from."""
-    cells = bare_cells(fm, map_samples(out, entry, fm, ground, bridge_cover))
+    samples = map_samples(out, entry, fm, ground, bridge_cover)
+    cells = bare_cells(fm, samples)
+    if entry.get('cave'):      # BUG-d497c68c: the game's filler in a cave is a leafy bush: never beside a stone that already stands on the cell
+        cells = [c for c in cells if not stood_on(samples, *c)]
     json.dump({'cells': [list(c) for c in cells]}, open(os.path.join(out, walls_name(mid)), 'w'))
     return cells

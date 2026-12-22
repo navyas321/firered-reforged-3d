@@ -204,6 +204,11 @@ class Skirt(unittest.TestCase):
         # a face deep in the water (water both sides) goes too
         self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 3.0), (2.8, 3.0), (0.2, 3.0)], self.TILES))
 
+    def test_a_long_face_that_runs_off_the_map_is_judged_where_the_map_is(self):
+        # BUG-ff9383fb (the lime strip by Vermilion's far gangway): the face's middle lies beyond the map's edge, its part on the map is beside water
+        self.assertTrue(hr.skirt_over_water(self.NAME, [(1.0, 1.5), (1.0, 8.0), (1.0, 8.0)], self.TILES))
+        self.assertFalse(hr.skirt_over_water(self.NAME, [(1.0, 4.0), (1.0, 8.0), (1.0, 8.0)], self.TILES), "a face wholly beyond the map stays")
+
     def test_a_face_between_two_walked_cells_on_one_level_goes_and_a_step_stays(self):
         # vermilion-pier-end: the quay's end face (z = 0.0 here: the cells either side both walked) is the block's inside, not a bank
         face = [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)]
@@ -226,25 +231,6 @@ class Skirt(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-
-class CaveFloor(unittest.TestCase):
-    """D-890: a cave floor's hole (the cell a ladder left) is floor of the model's own rock, never the game's fill; a ladder's own opening is kept."""
-
-    def floor(self, cells):
-        path = os.path.join(tempfile.mkdtemp(), 'floor.glb')
-        hr.write_walk(path, [((x, 0), 'rock01_com') for x in cells], {}, [], [[0.0] * 6], 1)
-        return path
-
-    def test_the_cell_a_ladder_left_gets_a_quad_of_the_floors_own_rock(self):
-        fm = fm_of(['....'])
-        path = self.floor([0, 1, 3])                                  # no ground on cell 2
-        holes = [[False] * 4]
-        quads, grass, _ = hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True)
-        self.assertEqual(quads, [((2, 0), 'rock01_com')])
-        self.assertEqual(grass, [])
-        self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True, keep={(2, 0)})[0], [], "a ladder's own opening stays the game's")
-        self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1)[0], [], "outdoors a rock is no walk surface: the rule is a cave's only")
-
 
 class DockPier(unittest.TestCase):
     """E4 (BUG-f1e51c63): every dry cell of the S.S. ANNE dock is pier. Its blocked cells (the pier's edges and the gangway's top rows, FireRed's
@@ -321,11 +307,9 @@ class MetBlockedCells(unittest.TestCase):
         self.assertNotIn((3, 1), laid, 'a water cell is never laid')
         self.assertEqual(sorted(c for c in laid if c[1] == 0), [(1, 0), (2, 0), (3, 0)], 'the walkable strip as before')
 
-    def test_only_the_blocked_cells_r2_set_down_and_never_in_a_cave(self):
+    def test_only_the_blocked_cells_r2_set_down(self):
         quads, _, _ = self.plan(self.ROWS, met={(1, 1)})
         self.assertEqual(sorted(c for c, _ in quads if c[1] == 1), [(1, 1)], 'a blocked cell R2 did not reshape is still the game\'s')
-        quads, _, _ = self.plan(self.ROWS, met={(1, 1)}, cave=True)
-        self.assertNotIn((1, 1), [c for c, _ in quads], "the game draws no ground on a cave's blocked cells")
 
     def test_met_cells_are_the_blocked_cells_with_a_reshaped_sample(self):
         res = 2

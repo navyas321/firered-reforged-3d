@@ -7,6 +7,7 @@ node of the scene whose name holds one of the words is a candidate; the candidat
 `size_cost` measure: the ratio of each side) is taken, ties by name. A piece whose kind has no words (a made piece, `made`) or no candidate in this
 scene is LISTED, never guessed. This module is the rule on the scene's own node boxes: `node_boxes` reads them, `take` chooses."""
 
+import glb_stage
 import os
 import scene_fit
 
@@ -260,7 +261,7 @@ def _write_glb(path, j, blob):
     body += b" " * (-len(body) % 4)
     out = b"glTF" + struct.pack("<II", 2, 12 + 8 + len(body) + 8 + len(blob)) + struct.pack("<I", len(body)) + b"JSON" + body \
         + struct.pack("<I", len(blob)) + b"BIN\0" + blob
-    open(path, "wb").write(out)
+    glb_stage.put(path, out)
 
 
 def cut_part(src, part, dst):

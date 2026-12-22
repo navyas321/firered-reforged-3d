@@ -1,0 +1,17 @@
+{
+  "id": "the-ferry-harbours-are-docks",
+  "areas": [
+    "BirthIsland_Harbor",
+    "FiveIsland_Harbor",
+    "FourIsland_Harbor",
+    "NavelRock_Harbor",
+    "OneIsland_Harbor",
+    "SevenIsland_Harbor",
+    "SixIsland_Harbor",
+    "ThreeIsland_Harbor",
+    "TwoIsland_Harbor"
+  ],
+  "changes": "The island ferry halls are docks: the red wall with its windows, the railings, the stone floor, the sea and the ferry",
+  "gains": "the nine harbour rooms as FireRed has them",
+  "at": "1.4.0"
+}

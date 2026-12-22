@@ -698,9 +698,10 @@ def real_half_cell_entries():
     return out
 
 
-def test_the_seventeen_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_with_every_cell_kept():
+def test_the_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_with_every_cell_kept():
     """#964 stopped the import at each of these ('the entry at [8.5, 5.0] ... is not a whole cell'): the mean of a gate's two cells is a half cell.
-    The 17 entries on 11 outdoor maps (the maps the Let's Go field import draws) now give each job both cells, as the world data has them."""
+    The 13 entries on 8 outdoor maps (the maps the Let's Go field import draws) give each job both cells, as the world data has them. (WAY-KIND: the four
+    arrow warps between two maps under the sky, to Mt. Ember, Berry Forest and Pattern Bush, are open ground and no entry.)"""
     want = [
         ('route22', 'route22_gate_north', [(8, 5), (9, 5)]),
         ('route2', 'route2_gate_north', [(5, 13), (6, 13)]), ('route2', 'route2_gate_south', [(5, 51), (6, 51)]),
@@ -709,12 +710,10 @@ def test_the_seventeen_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_wit
         ('route5', 'route5_gate_south', [(24, 32), (25, 32)]), ('route6', 'route6_gate_north', [(12, 5), (13, 5)]),
         ('route12', 'route12_gate_1f', [(14, 15), (15, 15)]), ('fuchsia', 'fuchsia_house2', [(39, 28), (39, 29)]),
         ('saffron', 'route5_gate_south', [(34, 5), (35, 5)]), ('saffron', 'route6_gate_north', [(34, 46), (35, 46)]),
-        ('kindle_road', 'mt_ember_exterior', [(11, 6), (12, 6)]), ('bond_bridge', 'berry_forest', [(12, 6), (13, 6)]),
-        ('green_path', 'pattern_bush', [(63, 10), (64, 10)]), ('green_path', 'pattern_bush', [(45, 10), (46, 10)]),
     ]
     got = real_half_cell_entries()
-    assert sorted(got) == sorted(want), 'the 17 entries on 11 maps'
-    assert len({m for m, _, _ in got}) == 11
+    assert sorted(got) == sorted(want), 'the 13 entries on 8 maps'
+    assert len({m for m, _, _ in got}) == 8
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0)
     for mid, target, cells in got:
@@ -880,18 +879,20 @@ def test_a_fault_of_the_importers_own_wiring_still_stops_the_map():
 
 
 def test_a_house_of_a_row_with_no_doorway_takes_the_towns_house_door_on_its_front(tmp_path, monkeypatch):
-    """BUG-437c91de: Saffron's houses taken from a row are a wall of windows with no door: the town's house door stands on the wall's front."""
+    """BUG-437c91de: a way in the block step opened on a house with no doorway there takes the town's house door on the wall's front (rule d)."""
     monkeypatch.setitem(CENTRE_X, 'town011_door01', -50.0)
     monkeypatch.setattr(field.glb_merge, 'merge', lambda sources, path: (open(path, 'wb').write(b'glb'), [list(range(len(pts))) for _, pts in sources])[1])
     rec = dict(name='town011_00', root=(0.0, 0.0, field.SCALE), doors=[])
-    door = field.world_fit.front_door([(2.0, 1.0, 6.0), (12.0, 1.0, 6.0), (12.0, 1.0, 3.0), (2.0, 4.0, 6.0)], 'down', near=5.0)
-    job = lambda node: (rec, dict(door, node=node), (10.0, 20.0, field.SCALE), 0.5, None, ((3, 4),))
-    scene, rep = field.door_panel_entry('saffron', [job(field.world_fit.MADE_FRONT + 'row:1')], FakeModels([inst('town011_door01', 0.0, 0.0)]),
+    door = field.world_fit.front_door([(2.0, 1.0, 6.0), (12.0, 1.0, 6.0), (12.0, 1.0, 3.0), (2.0, 4.0, 6.0)], 'down')
+    job = lambda node, **kw: (rec, dict(door, node=node, **kw), (10.0, 20.0, field.SCALE), 0.5, None, ((3, 4),))
+    import inspect
+    assert 'near' not in inspect.signature(field.world_fit.front_door).parameters, 'the made door is the middle of the front; the block step sets the way in'
+    scene, rep = field.door_panel_entry('saffron', [job(field.world_fit.MADE_FRONT + 'leaf', leaf=True)], FakeModels([inst('town011_door01', 0.0, 0.0)]),
                                         str(tmp_path), lambda *a: None, door_fm(normal=[(3, 4)]))
     assert scene and rep['paired'] == 1 and rep['no_doorway'] == []
     lo, hi = rep['doors'][0]['box']['lo'], rep['doors'][0]['box']['hi']
-    assert [round((lo[0] + hi[0]) / 2, 3), lo[1], hi[2]] == [15.0, 1.5, 26.03], (lo, hi)
-    # a gate house's own front stays as the model has it
+    assert [round((lo[0] + hi[0]) / 2, 3), lo[1], hi[2]] == [17.0, 1.5, 26.03], (lo, hi)
+    # a front no way in was opened on stays as the model has it
     scene, rep = field.door_panel_entry('saffron', [job(field.world_fit.MADE_FRONT + '45,46')], FakeModels([inst('town011_door01', 0.0, 0.0)]),
                                         str(tmp_path), lambda *a: None, door_fm(normal=[(3, 4)]))
     assert scene is None and len(rep['no_doorway']) == 1

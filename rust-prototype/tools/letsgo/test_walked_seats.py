@@ -74,7 +74,7 @@ def test_every_walked_seat_of_every_room_has_a_piece_in_the_plan():
     kinds = load("room-kinds.json")["kinds"]
     seats = walked_seats()
     assert any(r == "CeladonCity_Hotel" for r, _ in seats) and any(r == "SSAnne_Deck" for r, _ in seats)
-    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])
+    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS + ("blue stool", "yellow stool")] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])
                # (changed: a walked cell right under a blocked seat is its foot, drawn by the piece behind it: a two-row sofa is one sofa)
                and not any([c[0], c[1] - 1] in p["cells"] and p["kind"] in SEATS for p in plans[r])]
     assert not missing, (len(missing), missing[:24])
@@ -107,22 +107,26 @@ def test_the_hotel_s_till_is_a_register_not_one_more_cell_of_counter():
 
 
 def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up():
-    """The row's list is by the rule, never by hand: FR3D_WRITE_ROW=1 writes it from the plans."""
+    """The rows' lists are by the rule, never by hand. The first row shipped and is never written again; the rooms the rule has found since are a row
+    of their own (FR3D_WRITE_ROW=1 writes it from the plans)."""
     plans = load("room-plans.json")["rooms"]
     want = sorted({r for r, ps in plans.items() if any(p["kind"].startswith("walked ") or p["kind"] in WALK_ON + ("register",) for p in ps)}
                   | {r for r, kinds in rooms.STAIRS_CUT.items() if "stairs up" in kinds})
-    path = os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", "furniture-on-walked-cells.json")
+    path = lambda name: os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", name + ".json")
+    with open(path("furniture-on-walked-cells"), encoding="utf-8") as f:
+        shipped = json.load(f)["areas"]
+    later = [r for r in want if r not in shipped]
     if os.environ.get("FR3D_WRITE_ROW"):
-        row = {"id": "furniture-on-walked-cells", "areas": want, "at": "1.3.2",
-               "changes": "Furniture FireRed draws on cells one walks on (chairs, sofas, deck chairs, stools, desks and more) stands there, and no way up is left out",
-               "gains": "the rooms' chairs, sofas and the rest of their furniture"}
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
+        row = {"id": "furniture-on-walked-cells-since", "areas": later, "at": "1.4.0",
+               "changes": "Benches and stools FireRed draws where one walks, in rooms the first furniture row did not name, stand there",
+               "gains": "the Department Store's benches and stools"}
+        with open(path(row["id"]), "w", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row, indent=2) + "\n")
-    with open(path, encoding="utf-8") as f:
-        assert json.load(f)["areas"] == want
+    with open(path("furniture-on-walked-cells-since"), encoding="utf-8") as f:
+        assert json.load(f)["areas"] == later and set(shipped) <= set(want), sorted(set(shipped) - set(want))
 
 
-def test_no_seat_cuts_through_red():
+def test_no_seat_cuts_through_red(tmp_path):
     """RED stands on the seat (the piece's `stand`: its highest point over its middle), and the camera looks from the south: a seat facing north has its back before him."""
     plans = load("room-plans.json")["rooms"]
     north, other = plans["SSAnne_2F_Room1"], plans["CeladonCity_Hotel"]
@@ -130,7 +134,7 @@ def test_no_seat_cuts_through_red():
     assert rooms.cuts_red("walked chair", 1.2, north) and not rooms.cuts_red("walked chair", 0.8, north)
     assert not rooms.cuts_red("walked chair", 1.2, other)
     for how in ("armchair", "settee", "lounger"):      # the made ones: their backs stay under his waist, whichever way they face
-        _, ys = rooms.MAKERS[how](os.devnull, 1, 1)
+        _, ys = rooms.MAKERS[how](str(tmp_path / 'seat.glb'), 1, 1)
         assert ys[1] - 0.12 <= rooms.RED_WAIST, (how, ys)
 
 
@@ -161,7 +165,8 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
     released = load("room-plans-released.json")["rooms"]
     plans = load("room-plans.json")["rooms"]
     # indoor-wall-details added three wall kinds after release; a released room chooses a kind it did not ship with (the importer thaws it), so none stops.
-    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk")
+    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk", "stair panel", "round window", "rubble",
+             "window")      # (Pewter Gym's four, in an open row no one reaches)
     bad = sorted({(r, p["kind"]) for r, pin in released.items() for p in plans.get(r, []) if not rooms.shipped_with(pin, p["kind"])
                   and not (p["kind"].startswith("walked ") or p["kind"] in added)})
     assert not bad, bad

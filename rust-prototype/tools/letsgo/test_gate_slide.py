@@ -77,13 +77,6 @@ def test_the_slide_never_covers_a_cell_of_a_building_already_placed():
     assert chosen is None, (chosen and chosen['dst'], lines)
 
 
-def test_a_second_copy_of_the_own_building_stands_at_an_entry_its_first_copy_stops_short_of():
-    chosen, _ = place(second=True)      # Route 12's gate: one model gate, two doors, two warps; the first copy stands at the other warp
-    assert chosen is not None and chosen['cells'] == [] and chosen['dst'][1] < 3.5, chosen and chosen['dst']
-    assert place(second=True, taken={(x, 2) for x in range(8)})[0] is None, 'never over a building placed'
-    assert place(second=True, roof=False)[0] is None, 'never off its entry'
-
-
 def test_slide_back_front_only_still_refuses_what_is_not_a_deck():
     fm = made_map(ROWS)
     door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door')

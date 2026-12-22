@@ -1,0 +1,10 @@
+{
+  "id": "a-stairwells-end-panel-is-its-own-railing",
+  "areas": [
+    "PewterCity_Museum_1F",
+    "PewterCity_Museum_2F"
+  ],
+  "changes": "The panel that closes the museum's stairwell stood as a block of low wall. It is the end of the stairwell's own railing",
+  "gains": "The museum's stairwell has a railing all round",
+  "at": "1.4.0"
+}

@@ -40,26 +40,6 @@ def holes_of_mark(mark):
     return [[bool(on) for on in row] for row in mark]
 
 
-def keep_covered(mark, covered):
-    """holes-paving: the mark with every sample `covered` (terrain.stood_on: the model's own ground surface already stands at the height the game walks on
-    there) taken out: paving, stone steps and the like stay, the game draws no ground over them. A copy."""
-    return [[bool(on) and not bool(cov) for on, cov in zip(row, crow)] for row, crow in zip(mark, covered)]
-
-
-def one_drawer(walk_holes, covered, mark):
-    """HOLE-STRIP-1221 rule 2 (one drawer a sample): rule W's walk holes (a set of samples (i, j)) are holes the game draws over, but the cut mark did not cover
-    them, so the model's own ground quad stayed under the game's ground at the same place (two grounds on one place, z-fighting along their edge: Saffron
-    Connection's asphalt, 62 of 68 triangles within 0.05 of the game's grid). A walk hole the model's surface already stands on at the walking height
-    (`covered`, terrain.stood_on) is no hole: the model draws it (holes-paving's rule for the mark, now for walk holes too). The others stay holes and join the
-    mark, so the model's ground is cut exactly there: the game is the one drawer. Returns (the walk holes left, a copy of `mark` with them in it)."""
-    left = {(i, j) for i, j in walk_holes if not (j < len(covered) and i < len(covered[j]) and covered[j][i])}
-    out = [row[:] for row in mark]
-    for i, j in left:
-        if j < len(out) and i < len(out[j]):
-            out[j][i] = True
-    return left, out
-
-
 def leave_cells(mark, walk_holes, cells, res):
     """Sheets over stairs (BUG-028f73a1, Cerulean's steps by the water): in a cell where the model has its own stairs the model is the one drawer: none of its samples is
     cut out of the model or drawn by the game. A hole the model itself has there stays one (it is not the mark's). -> (a copy of `mark`, the walk holes left)."""
@@ -289,17 +269,6 @@ RIM_STEP = 0.125    # the most the drawn ground may fall from one sample to the 
 RIM_MOST = 0.5      # the model's ground stands over the walked height by this much at most for a rim to meet it: paving is laid from that far off (lay_paving_holes)
 
 
-def rim_cap(i, j, res, walked):
-    """GROUND-STEPS: the most the drawn ground may stand over the walked height at sample (i, j): where one walks (`walked((cx, cz))` true for the cell) the four middle samples of a
-    cell rise at most NEAR and each sample outward from the cell's middle lines RIM_STEP more (feet, tufts and things must not sink: D-318); None (no cap) on a cell one does not walk."""
-    cell = (i // res, j // res)
-    if walked is None or not walked(cell):
-        return None
-    mid = (res - 1) / 2
-    k = max(int(abs(i % res - mid)), int(abs(j % res - mid)))
-    return 0.125 + RIM_STEP * k
-
-
 def ring_heights(holes, over, never=(), low=-0.125, most=RIM_MOST):
     """GROUND-STEPS: the ring of kept samples round the holes: a sample that is no hole and touches one, listed with its own height over the walked height (0 when under it)
     when `low` <= over <= `most` and no sample of `never` lies within one sample of it. -> {(i, j): height}."""
@@ -321,14 +290,16 @@ def ring_heights(holes, over, never=(), low=-0.125, most=RIM_MOST):
 def hole_rim_rows(holes, over, never=(), res=None, walked=None, near=0.125, step=RIM_STEP, most=RIM_MOST):
     """pits (Viridian's west exit, Pallet): where the game draws a hole of its own ground, the walked height can lie under the model's own ground round the cut
     (`over[j][i]`: how far the model's highest ground stands over the walked height at the sample, terrain.stand_off, None where none), and the drawn ground starts a step
-    below where the model's ends. A hole sample on the rim (touching a sample that is no hole) with `near` < over <= `most` is drawn at that height over the walked one
-    (at most `rim_cap` where one walks); the drawn height then falls from sample to sample inward by `step` (an eased bank, never a wall), to the walked height. The ring
+    below where the model's ends. ON A CELL ONE WALKS ON NOTHING IS LIFTED (route18-wedges: a ring sample over a seam line one sample wide stood 0.2 up in the path as
+    a wedge): `walked((cx, cz))` true for the cell; its hole samples stay at the walked height and its ring samples are listed at 0 (the game's joint reads the
+    list). On a cell one does not walk, a hole sample on the rim (touching a sample that is no hole) with `near` < over <= `most` is drawn at that height over the walked one
+    ; the drawn height then falls from sample to sample inward by `step` (an eased bank, never a wall), to the walked height. The ring
     samples (`ring_heights`) carry their own height too. A sample of `never` (a set of (i, j): walk holes, water, ledge and stairs cells, paving, a bridge's deck) gives
     nothing within one sample of it, and the rest of the hole is served. Nothing else changes: the walk, the cells and the collision read the walked height. Rows of
     characters, '.' where the sample is drawn at the walked height or is not listed, else chr(48 + n) for n * RIM_UNIT tiles over it; None when none is."""
     H = len(holes)
     W = len(holes[0]) if H else 0
-    cap = lambda i, j: None if res is None else rim_cap(i, j, res, walked)
+    level = lambda i, j: res is not None and walked is not None and walked((i // res, j // res))
     off = [[0.0] * W for _ in range(H)]
     for j in range(H):
         for i in range(W):
@@ -338,23 +309,19 @@ def hole_rim_rows(holes, over, never=(), res=None, walked=None, near=0.125, step
                 continue
             if any((i + di, j + dj) in never for dj in (-1, 0, 1) for di in (-1, 0, 1)):
                 continue
-            c = cap(i, j)
-            off[j][i] = over[j][i] if c is None else min(over[j][i], c)
+            off[j][i] = 0.0 if level(i, j) else over[j][i]
     changed = True
     while changed:
         changed = False
         for j in range(H):
             for i in range(W):
-                if not holes[j][i]:
+                if not holes[j][i] or level(i, j):
                     continue
                 best = max((off[j + dj][i + di] - step for dj in (-1, 0, 1) for di in (-1, 0, 1) if 0 <= j + dj < H and 0 <= i + di < W and holes[j + dj][i + di]), default=0.0)
-                c = cap(i, j)
-                if c is not None:
-                    best = min(best, c)
                 if best > off[j][i] + 1e-9:
                     off[j][i] = best
                     changed = True
-    ring = ring_heights(holes, over, never, -near, most)
+    ring = {(i, j): 0.0 if level(i, j) else v for (i, j), v in ring_heights(holes, over, never, -near, most).items()}
     rows = []
     for j in range(H):
         row = []
@@ -437,45 +404,6 @@ def fill_hole_soil(holes, rows):
     return [''.join(r) for r in grid]
 
 
-NEAR = 0.125      # ground-holes-uncut: half of the riser easing's CENTRE_STEP: a ramp laid through steps no higher than that stays this near them
-
-
-def near_holes(mark, off, never, near=NEAR):
-    """ground-holes-uncut (design GROUND-HOLES-1221): the samples of every hole (a group of marked samples touching by an edge or a corner) the model's own
-    ground already stands near enough under: a boolean grid like `mark`, True on every sample of a hole freed. A hole is freed whole or not at all: freed
-    when, under each of its samples, `off[j][i]` is `(off, over)` (terrain.stand_off) with off <= near and over <= near (no ground over the walked
-    height by more than `near`), and no sample is in `never` (a set of (i, j): walk holes, samples under the model's water, ledge and stairs cells).
-    `mark` is not changed."""
-    h = len(mark)
-    w = len(mark[0]) if h else 0
-    seen = [[False] * w for _ in range(h)]
-    freed = [[False] * w for _ in range(h)]
-    eps = 1e-9
-    for j0 in range(h):
-        for i0 in range(w):
-            if not mark[j0][i0] or seen[j0][i0]:
-                continue
-            seen[j0][i0] = True
-            stack, hole = [(i0, j0)], []
-            while stack:
-                i, j = stack.pop()
-                hole.append((i, j))
-                for dj in (-1, 0, 1):
-                    for di in (-1, 0, 1):
-                        a, b = i + di, j + dj
-                        if 0 <= b < h and 0 <= a < w and mark[b][a] and not seen[b][a]:
-                            seen[b][a] = True
-                            stack.append((a, b))
-            ok = True
-            for i, j in hole:
-                v = off[j][i] if j < len(off) and i < len(off[j]) else None
-                if (i, j) in never or v is None or v[0] > near + eps or v[1] > near + eps:
-                    ok = False
-                    break
-            if ok:
-                for i, j in hole:
-                    freed[j][i] = True
-    return freed
 
 
 def without_freed(mark, freed):

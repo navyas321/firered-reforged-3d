@@ -5,6 +5,7 @@ Pure Python: no game file is read here.
 """
 import collections
 import math
+import os
 import re
 import statistics
 
@@ -186,6 +187,49 @@ MB_CURRENTS = range(0x50, 0x54)     # the four sea currents (MB_EASTWARD_CURRENT
 POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (area_rules.ponds, S-17)
 
 
+# sevii-cave-things (BUG-a8589920): the blocked cave cells FireRed draws as a rock or a rubble pile, read from the tiles of every made cave. Such a cell is floor
+# with a rock of that size on it, never a piece of the wall, whatever stands beside it.
+_ICE_BOULDERS = (642, 643, 831, 836, 839, 847, 860, 862, 863, 866, 867, 880, 881, 882, 883)
+BOULDERS = {'secondary/cave': (642,), 'secondary/mt_ember': (642, 671, 679), 'secondary/sevii_islands_123': (855,), 'secondary/navel_rock': (642, 688),
+            'secondary/digletts_cave': (695,), 'secondary/seafoam_islands': _ICE_BOULDERS}
+RUBBLE = {'secondary/mt_ember': (643,), 'secondary/navel_rock': (643,), 'secondary/rock_tunnel': (643,)}
+
+
+def rock_thing(fm, x, z):
+    """'boulder', 'rubble' or None for a blocked cell, by FireRed's tile."""
+    if fm['tiles'][z][x] != 'X':
+        return None
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    tilesets = fm.get('tilesets') or []
+    index = 0 if metatile < 640 else 1
+    name = tilesets[index] if len(tilesets) > index else None
+    return 'boulder' if metatile in BOULDERS.get(name, ()) else 'rubble' if metatile in RUBBLE.get(name, ()) else None
+
+
+# FireRed's sand or earth patch on a walked cave floor, by tile, for the two made caves that draw one. By map, not by tile set: the same tile numbers
+# are the plain floor of Rock Tunnel and Diglett's entrances.
+PATCHES = {'altering_cave': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
+           'tanoby_key': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
+
+
+def floor_patch(fm, x, z):
+    """Whether the walked cell is a floor patch."""
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    return fm['tiles'][z][x] != 'X' and metatile >= 640 and metatile in PATCHES.get(fm.get('id'), ())
+
+
+def made_rock(fm, x, z):
+    """The stone a made cave stands on a blocked cell: FireRed's boulder or rubble, or a boulder for a rock that stands free (no blocked cell beside it), or None."""
+    free = fm.get('lone_rocks') and fm['tiles'][z][x] == 'X' and all(
+        0 <= z + dz < len(fm['tiles']) and 0 <= x + dx < len(fm['tiles'][0]) and fm['tiles'][z + dz][x + dx] != 'X' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    return rock_thing(fm, x, z) or ('boulder' if free else None)
+
+
+def made_wall(fm, open_, water, x, z):
+    """Whether a made cave's wall stands on the cell: blocked, no way out, no water and no rock of its own."""
+    return fm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water and made_rock(fm, x, z) is None
+
+
 def cave_water(fm):
     """SV-11: the cells of a cave FireRed draws water on: area_rules.cave_water (one definition for every cave, CAVE-FALLS-STAIRS part W)."""
     import area_rules
@@ -285,15 +329,43 @@ PIER_GROUND = {
 }
 
 
+def spring_rim_picture(dst):
+    """The hot spring's rim: FireRed's red-brown stone as a small square picture, a darker joint between the stones."""
+    from PIL import Image
+    out = Image.new('RGB', (64, 64), SPRING_RIM_RGB)
+    joint = tuple(int(v * 0.7) for v in SPRING_RIM_RGB)
+    for y in range(64):
+        for x in range(64):
+            if y % 32 < 2 or (x + 16 * (y // 32)) % 32 < 2:
+                out.putpixel((x, y), joint)
+    out.save(dst)
+    return dst
+
+
+def save_picture(img, path):
+    """gf2glb.save_picture: a derived picture, whole or not at all."""
+    import gf2glb
+    gf2glb.save_picture(img, path)
+
+
+def put_picture(data, path):
+    """A picture's own bytes (a KTX2 file out of a made glb: read it with picture_rgba) put at `path` whole or not at all."""
+    import bntx
+    tmp = '%s.%d.part' % (path, os.getpid())
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    bntx.put_whole(tmp, path)
+
+
 def plank_picture(src, dst):
     """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
     from PIL import Image
-    with Image.open(src) as im:
-        top = im.convert('RGBA').crop((0, 0, im.width, im.height // 2))
+    im = picture_rgba(src)
+    top = im.crop((0, 0, im.width, im.height // 2))
     out = Image.new('RGBA', (top.width, top.height * 2))
     out.paste(top, (0, 0))
     out.paste(top, (0, top.height))
-    out.save(dst)
+    save_picture(out, dst)
     return dst
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
@@ -304,6 +376,10 @@ def plank_picture(src, dst):
 # FireRed's plain grass and its flowers, so the plain grass wore Cinnabar's soil and the yellow paths of Three Island and the Water
 # Labyrinth's yellow patch wore grass, BUG-7a94a54c.)
 YELLOW = (238, 230, 139)       # FireRed's sand yellow: 9 in 10 of the pixels of the islands' MB_SAND metatiles (the census)
+SAND_TILES = frozenset((0xD9,))      # FireRed draws it as sand with no sand behaviour (BUG-48d7ae15: Navel Rock's ground)
+# the bare rock walls of Navel Rock, Mt. Ember and Kindle Road (secondary/sevii_islands_123): FireRed draws no grass on them
+BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359, 0x35B,
+                                                       0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 YELLOW_GROUND = {
     'primary/general': frozenset((126, 127, 151, 152, 153, 154, 160, 162, 163, 164, 165, 166, 168, 170, 171, 172, 173, 174, 175, 188, 192,
                                   193, 200, 201, 212, 219, 220, 221, 228, 258, 259, 260, 261, 268, 269, 270, 276, 277, 278, 284, 285, 286,
@@ -317,6 +393,18 @@ YELLOW_GROUND = {
     # card sevii-berry-pattern: the forests' tilesets, worked out the same way (test_the_yellow_ground_table_is_firered_s_own_tiles holds them to the decomp)
     'secondary/berry_forest': frozenset((652, 659, 661, 668, 671)),
     'secondary/viridian_forest': frozenset((652, 659, 661, 668, 681)),
+    # Kanto's outdoor tilesets, worked out the same way (test_every_outdoor_tileset_s_yellow_ground_is_firered_s_own): a wall's grass check asks every map
+    'secondary/cave': frozenset(), 'secondary/cerulean_cave': frozenset(), 'secondary/digletts_cave': frozenset(), 'secondary/island_harbor': frozenset(),
+    'secondary/lavender_town': frozenset(), 'secondary/mt_ember': frozenset(), 'secondary/navel_rock': frozenset(), 'secondary/pallet_town': frozenset(),
+    'secondary/pewter_city': frozenset(), 'secondary/rock_tunnel': frozenset(), 'secondary/saffron_city': frozenset(),
+    'secondary/seafoam_islands': frozenset(), 'secondary/viridian_city': frozenset(),
+    'secondary/celadon_city': frozenset((825, 832, 833, 834, 841, 847)),
+    'secondary/cerulean_city': frozenset((669, 670, 671, 679, 686, 687, 691, 692, 693, 744)),
+    'secondary/cinnabar_island': frozenset((640,)),
+    'secondary/fuchsia_city': frozenset((650, 670, 685, 686, 724, 725, 731, 732, 733, 739, 740, 815, 816, 817)),
+    'secondary/indigo_plateau': frozenset((656, 666, 667, 674, 676, 679, 708, 709, 790, 791, 802, 803, 804)),
+    'secondary/ss_anne': frozenset((938, 961)),
+    'secondary/vermilion_city': frozenset((641, 647, 648, 649, 704, 705, 754, 758, 759, 768, 769)),
 }
 
 
@@ -349,7 +437,7 @@ def cell_class(fm, x, z, yellow=None):
     cells = fm.get('cells') or []
     if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in PIER_GROUND.get(t, ()) for t in fm.get('tilesets') or []):
         return 'plank'
-    if b in (MB_SAND, MB_SHALLOW_WATER):
+    if b in (MB_SAND, MB_SHALLOW_WATER) or len(cells) == len(behaviours) and cells[z * w + x] & 0x3ff in SAND_TILES and 'primary/general' in (fm.get('tilesets') or []):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
         return 'rock'
@@ -395,38 +483,35 @@ def shown_picture_of(shown, names):
     return of
 
 
+# no-flat-strip (BUG-03882d61), rule P: a class's picture that is DATA, not searched: the donor only says how many of it lie on a tile. The rock's was
+# searched among the donor's flat faces, and one donor showed none but a cliff's side strip flat: brown planks on 15 to 121 cells of an island.
+CLASS_PICTURE_NAMES = {'rock': 'rock01_com'}
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
     (SeviiError, naming the map and the class)."""
-    area, by_material, steep = {}, {}, {}
+    area, by_material = {}, {}
     for m, t in faces:
-        ny = _normal_y(t)
-        if abs(ny) < FLOOR_NORMAL:
-            for pic in picture_of(m):
-                steep[pic] = steep.get(pic, 0.0) + _area(t)
-        if ny < FLOOR_NORMAL:
+        if _normal_y(t) < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
-    # BUG-305f1886: a cliff or rock picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
-    # Only a cliff's or rock's picture is judged so: the ground pictures (grass, soil, sand) are ground whatever a cliff of the donor wears them on (Cinnabar's grass01_com shows
-    # on more steep area than flat on the made files, its cliffs' grassy sides, and is every island's grass).
-    rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
-    area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
             continue
-        got = [(a, p) for p, a in area.items() if re.match(pat, p)]
-        if not got:
-            raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        # h04 316/325: a cliff picture, however flat its donor shows it, is a strip made for a side (cliff01_com: 512 by 128): the rock floor takes a rock picture when there is one
-        pic = max(got, key=lambda ap: (not ap[1].startswith('cliff'), ap))[1]
-        out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
+        pic = CLASS_PICTURE_NAMES.get(cls)
+        if pic is None:
+            got = [(a, p) for p, a in area.items() if re.match(pat, p)]
+            if not got:
+                raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
+            pic = max(got)[1]
+        out[cls] = (pic, max(((a, m) for (p, m), a in by_material.items() if p == pic), default=(0.0, None))[1])
     return out
 
 
@@ -555,7 +640,21 @@ def raised_wall_height(runs):
     return min(CAVE_WALL_MAX, max(CAVE_WALL_MIN, p90))
 
 
-def donor_looks(mat_tris, cliffs=False):
+# tanoby-built-stone: the tileset FireRed builds of cut stone, and Let's Go's nearest: Route 23's (area, model, material).
+BUILT_TILESETS = ('secondary/tanoby_ruins',)
+BUILT_STONE = ('area01', 'road023_00', 'stone01_area01')
+
+
+def built_stone(fm):
+    return secondary(fm) in BUILT_TILESETS
+
+
+def built_looks(looks):
+    """A built room's walls: one straight stone face, no cliff pieces, terraces or second picture."""
+    return dict(floor=looks['floor'], wall=BUILT_STONE[2], wall_height=looks['wall_height'])
+
+
+def donor_looks(mat_tris, cliffs=False, own=None):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
     stand on, of how high they reach above the lowest of them in that cell; for `cliffs`, D-1159: the 90th percentile of each cell's stacked steep run, from
@@ -579,6 +678,9 @@ def donor_looks(mat_tris, cliffs=False):
             lo, hi = cells.get(c, (math.inf, -math.inf))
             cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
             spans.setdefault(c, []).append((min(v[1] for v in t), max(v[1] for v in t)))
+    if own:      # donors-own-floor: the floor (and top) named for the donor's own pack, where it has one, before a shared sheet of more area
+        floor = {m: a for m, a in floor.items() if m and '_' + own in m} or floor
+        top = {m: a for m, a in top.items() if '_' + own in m} or top
     if not floor or not wall:
         raise SeviiError(f"the donor has no {'floor' if not floor else 'cliff wall' if cliffs else 'wall'} faces")
     looks = dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
@@ -599,14 +701,14 @@ def ceiling_material(mat_tris):
     return max(area, key=area.get) if area else None
 
 
-def outdoor_looks(mat_tris):
+def outdoor_looks(mat_tris, own=None):
     """BUG-a30905d0 (as BUG-9880a27e for the caves): a Sevii island map's walls are the donor's cliff, as its caves' are: the wall is the donor's largest steep
     cliff material, its top the largest up-facing cliff material (not the wall's side picture laid flat), the height D-1159's. A donor that draws no cliff
     keeps `donor_looks`' outdoor reading (its largest steep material, the median height): no map stops for it."""
     try:
-        looks = donor_looks(mat_tris, cliffs=True)
+        looks = donor_looks(mat_tris, cliffs=True, own=own)
     except SeviiError:
-        return donor_looks(mat_tris)
+        return donor_looks(mat_tris, own=own)
     looks.update(terrace_looks(mat_tris, looks))
     return looks
 
@@ -615,7 +717,9 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
-SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far out past the wall's foot, its top just over the floor
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.2      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far into the pool, its top this far over the floor
+SPRING_STEP_UP = 0.1      # tiles: the rim on a side one walks in from: a low step, not a wall
+SPRING_RIM_RGB = (166, 131, 120)      # FireRed's own: the mean of the red-brown stone round Ember Spa's water (its metatiles' pictures)
 
 
 def terrace_looks(mat_tris, looks):
@@ -743,7 +847,7 @@ def material_picture(path, material, dest):
         if tex is None:
             return None
         view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
-        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        put_picture(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']], dest)
         return dest
     return None
 
@@ -763,7 +867,7 @@ def named_picture(path, name, dest):
         if tex is None:
             return None
         view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
-        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        put_picture(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']], dest)
         return dest
     return None
 
@@ -789,17 +893,18 @@ def ladder_stand(width=LADDER_SIZE[0], depth=LADDER_SIZE[1]):
 STEP_FACE_MIN = 0.01     # tiles: a difference of two walls' tops below this is no step
 
 
-def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True):
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True, floors=True):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
     names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it. A cell of
-    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed."""
+    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed. `floors` False: a cave, whose floors,
+    shafts and pits the plan lays (cave_plan.py): of the floors only the pond beds' are made here."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall, tops = [], [], []
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts:
+            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds):
                 continue
             floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):
@@ -818,7 +923,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     # SHAFT_DEPTH, facing in (each is the side of the neighbouring cell that looks at the shaft), and a bottom.
     # made-cave-walls-133: a fall warp's cell (`holes`) is a pit too: without sides and a bottom one looked under the floor at what lies there. Its bottom is no
     # floor (a wall's picture, dark at that depth); between two pit cells no side stands.
-    pits = set(shafts) | set(holes)
+    pits = set(shafts) | set(holes) if floors else set()
     for x, z in sorted(pits):
         g = ground(x, z)
         (floor if (x, z) in shafts else wall).append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
@@ -849,7 +954,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
-def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), floors=True):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
     by TERRACE_STEP (the same on every side: two faces that meet at a corner meet edge to edge, no slot between them), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
@@ -857,11 +962,11 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
     # made-cave-walls-133: the terraces stand in the place of the walls' sides only: the faces of a shaft, a pit and of a step between two walls stay (all were
     # thrown away with the sides, which left a ladder's shaft, and under a higher wall's top, open).
-    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks)
+    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks, floors=floors)
     if 'band_height' not in looks:
         return made
     made.setdefault('top', [])
-    made.update(wall2=[], ledge=[], lip=[])
+    made.update(wall2=[], ledge=[], lip=[], rim=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
     def ends(x, z, side):
         sx, sz = side
@@ -897,12 +1002,33 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
         if (x, z, side) in rimmed:
             o, up, foot = out[0] + SPRING_RIM_OUT, ground(x, z) + SPRING_RIM_UP, ground(x + side[0], z + side[1])
-            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
-            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            made['rim'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            back = [at(a, 0, foot), at(b, 0, foot), at(b, 0, up), at(a, 0, up)]      # the cell's edge, both ways round: the water's sheet and its bed end inside the rim
+            made['rim'] += [back, back[::-1]]
+            made['rim'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
             for p in (a, b):
                 if met[p] == 1:
                     end = [at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)]
-                    made['lip'] += [end, end[::-1]]
+                    made['rim'] += [end, end[::-1]]
+    height = len(fm['tiles'])
+    for z in range(height):
+        for x in range(width):
+            if not spring(x, z):
+                continue
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):      # the sides one walks in from: FireRed's steps
+                nx, nz = x + dx, z + dz
+                if spring(nx, nz) or not (0 <= nx < width and 0 <= nz < height) or is_wall(nx, nz):
+                    continue
+                a, b = ends_of_step = ((x + dx * .5 - dz * .5, z + dz * .5 + dx * .5), (x + dx * .5 + dz * .5, z + dz * .5 - dx * .5))
+                up, foot = ground(nx, nz) + SPRING_STEP_UP, ground(x, z)
+                edge = lambda p, y: (p[0], y, p[1])
+                into = lambda p, y: (p[0] - dx * SPRING_RIM_OUT, y, p[1] - dz * SPRING_RIM_OUT)
+                back = [edge(a, foot), edge(b, foot), edge(b, up), edge(a, up)]
+                face = [into(a, foot), into(b, foot), into(b, up), into(a, up)]
+                made['rim'] += [back, back[::-1], face, face[::-1], [edge(a, up), into(a, up), into(b, up), edge(b, up)]]
+                for p in ends_of_step:
+                    end = [edge(p, foot), into(p, foot), into(p, up), edge(p, up)]
+                    made['rim'] += [end, end[::-1]]
     return made
 
 
@@ -984,15 +1110,122 @@ def rock_faces(cells, open_sides, ground, height, least):
     return dict(wall=quads)
 
 
-def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
+WHITE_STEPS = frozenset((0x89, 0x91))      # FireRed's grey steps with white edges (Bond Bridge, Water Path, Navel Rock, the Sevii ledges)
+STEP_NOSE = 0.12                             # tiles: how wide a tread's white edge is
+STEP_GREY, STEP_WHITE = (123, 123, 131), (232, 238, 248)      # read from metatile 0x91 of general
+STEP_EDGE = 0.05      # tiles: how high a stone tread's front edge stands over the walked ground
+
+
+def rock_steps(fm, ground, noses=None):
+    """sevii-rock-steps (BUG-9f535b9a): (treads, fronts) for FireRed's rock stairs (MB_ROCK_STAIRS), two treads a cell across the way up, each flat at the
+    ground of its middle and STEP_EDGE over it, with its front edge down to the ground there. The way down is the cell's lowest side; on level ground, south."""
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    treads, fronts = [], []
+    for i, b in enumerate(behaviours):
+        if b != MB_ROCK_STAIRS:
+            continue
+        x, z = i % w, i // w
+        low = min(((0, 1), (0, -1), (1, 0), (-1, 0)), key=lambda d: ground(x + d[0] / 2, z + d[1] / 2))
+        if ground(x, z) - ground(x + low[0] / 2, z + low[1] / 2) <= 0.02:
+            low = (0, 1)
+        dx, dz = low
+        at = lambda s, t: (x + dx * s + abs(dz) * t, z + dz * s + abs(dx) * t)      # s: down the stairs, t: across them
+        for s0, s1 in ((-0.5, 0.0), (0.0, 0.5)):
+            top = ground(*at((s0 + s1) / 2, 0)) + STEP_EDGE
+            corners = [at(s, t) for s in (s0, s1) for t in (-0.5, 0.5)]
+            x0, x1 = min(c[0] for c in corners), max(c[0] for c in corners)
+            z0, z1 = min(c[1] for c in corners), max(c[1] for c in corners)
+            treads.append([(x0, top, z0), (x1, top, z0), (x1, top, z1), (x0, top, z1)])
+            if noses is not None:      # the white edge along the tread's lower side
+                edge = [at(sn, t) for sn in (s1 - STEP_NOSE, s1) for t in (-0.5, 0.5)]
+                x0, x1 = min(c[0] for c in edge), max(c[0] for c in edge)
+                z0, z1 = min(c[1] for c in edge), max(c[1] for c in edge)
+                y = top + 0.004
+                noses.append([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
+            # the edge's two ends, so ordered that its face looks down the stairs
+            a, c = at(s1, -0.5 * (dz - dx)), at(s1, 0.5 * (dz - dx))
+            ya, yc = min(ground(*a), top), min(ground(*c), top)
+            if top - min(ya, yc) > 0.005:
+                fronts.append([(a[0], top, a[1]), (a[0], ya, a[1]), (c[0], yc, c[1]), (c[0], top, c[1])])
+    return treads, fronts
+
+
+def picture_size(path):
+    """(width, height) of a picture file: a PNG, or the KTX2 a glb holds (material_picture writes a donor's picture out as it lies there)."""
+    import struct
+
+    import mips
+    with open(path, 'rb') as f:
+        head = f.read(28)
+    if mips.is_ktx2(head):
+        return struct.unpack_from('<II', head, 20)
+    from PIL import Image
+    with Image.open(path) as im:
+        return im.size
+
+
+def is_strip(path):
+    """Rule P's strip: a picture three or more times wider than high (a cliff's side picture)."""
+    wide, high = picture_size(path)
+    return wide >= 3 * high
+
+
+def up_picture(measured, faces, looks, kind, dest):
+    """top-strip: the picture for a face that looks up (`kind`: 'top' or 'ledge') of a made cliff, written to `dest`, and the material it is of. `looks[kind]`'s
+    where that is no strip; else the donor's soil band, else its floor, the first that is no strip (Road007's cliff top is 512 by 128, and route7 stopped on it);
+    where every one is a strip, a square cut out of the middle of the first."""
+    first = None
+    for material in (looks[kind], looks.get('ledge'), looks.get('floor')):
+        path = material and material_picture(measured, material, dest)
+        if not path:
+            continue
+        if not os.path.exists(path) or not is_strip(path):      # (rule P reads the files that are there)
+            return path, material
+        first = first or material
+    if first is None:
+        return None, looks[kind]
+    path = material_picture(measured, first, dest)
+    wide, high = picture_size(path)
+    left = (wide - high) // 2
+    save_picture(picture_rgba(path).crop((left, 0, left + high, high)), dest)
+    return dest, first
+
+
+def write_steps(out, fm, ground, colour=None):
+    """BUG-9f535b9a on Let's Go's own maps: the treads of `rock_steps` as stone blocks down to the ground, one glb at `out`; how many (none: no file)."""
+    treads, _ = rock_steps(fm, ground)
+    if treads:
+        import import_letsgo_rooms as rooms
+        boxes = []
+        for t in treads:
+            (x0, top, z0), (x1, _, z1) = t[0], t[2]
+            low = min(ground(x, z) for x in (x0, x1) for z in (z0, z1))
+            boxes.append(((x0, min(low, top) - 0.02, z0), (x1, top, z1)))
+        rooms._made_parts(out, [('stone_step', colour or (0.66, 0.62, 0.55, 1.0), boxes)])
+    return len(treads)
+
+
+def foot_of(ground):
+    """Rule C (BUG-74a32a17): the ground a made-rock vertex stands over, the highest floor that touches its place: the game lowers the rock toward it and never
+    under it, so a side whose top edge carries a walked floor stays."""
+    return lambda x, z: max(ground(x + dx, z + dz) for dx in (-0.05, 0.05) for dz in (-0.05, 0.05))
+
+
+def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, foot=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
-    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
+    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height. `foot` (foot_of): every mesh that is
+    no floor carries in a second UV set the ground under each vertex, the mark of made rock the camera lowers."""
     from gf2glb import GLB
     g = GLB()
     g.j['nodes'].append(dict(name='sevii', children=[]))
     for kind, quads in sorted(faces.items()):
         if not quads:
             continue
+        if (kind.startswith('floor') or kind in ('top', 'ledge')) and pictures[kind] and os.path.exists(pictures[kind]):      # rule P: a strip cannot reach a face that looks up, whatever chose it
+            wide, high = picture_size(pictures[kind])
+            if wide >= 3 * high:
+                raise SeviiError(f'{os.path.basename(path)}: the kind {kind} looks up and its picture {os.path.basename(pictures[kind])} is a strip ({wide} by {high})')
         pos, nrm, uv, idx = [], [], [], []
         r = rates[kind]
         for q in quads:
@@ -1000,7 +1233,7 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind in ('wall', 'wall2', 'top', 'ledge') and ny / ln >= FLOOR_NORMAL:
+            if kind in ('wall', 'wall2', 'top', 'ledge', 'rim') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):
@@ -1018,6 +1251,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         mid = g.material('sevii_' + kind, pictures[kind], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        if foot and not kind.startswith('floor'):
+            prim['attributes']['TEXCOORD_1'] = g.acc([(foot(p[0], p[2]), 0.0) for p in pos], 'VEC2')
         g.j['meshes'].append(dict(name=kind, primitives=[prim]))
         g.j['nodes'].append(dict(name=kind, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
@@ -1041,6 +1276,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         mid = g.material('sevii_cliff_%d' % n_, mesh_pictures[mat], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        if foot:
+            prim['attributes']['TEXCOORD_1'] = g.acc([(foot(p[0], p[2]), 0.0) for p in pos], 'VEC2')
         g.j['meshes'].append(dict(name='cliff_%d' % n_, primitives=[prim]))
         g.j['nodes'].append(dict(name='cliff_%d' % n_, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
@@ -1050,3 +1287,101 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
             del g.j[k]
     g.save(path)
     return path
+
+
+def step_faces(fm, ground, rock, rate, work):
+    """(faces, pictures, rates) of a made island's stairs for write_faces: FireRed's white-edged step tiles (WHITE_STEPS) as grey treads with a white edge, its
+    other rock stairs in the island's rock picture `rock` (its rate `rate`); empty where the map has no stairs. kindle-road-steps (BUG-26a22704)."""
+    from PIL import Image
+    cells = fm.get('cells') or []
+    faces, pictures, rates = {}, {}, {}
+    for white in (True, False):
+        mine = dict(fm, behaviors=[b if (white == (i < len(cells) and cells[i] & 0x3ff in WHITE_STEPS)) else 0 for i, b in enumerate(fm.get('behaviors') or [])])
+        noses = [] if white else None
+        treads, fronts = rock_steps(mine, ground, noses)
+        if not treads:
+            continue
+        if not white:
+            faces.update(floor_step=treads, stepfront=fronts)
+            for kind in ('floor_step', 'stepfront'):
+                pictures[kind], rates[kind] = rock, rate
+            continue
+        faces.update(floor_greystep=treads, greyfront=fronts, floor_nose=noses)
+        for kind, rgb in (('floor_greystep', STEP_GREY), ('greyfront', STEP_GREY), ('floor_nose', STEP_WHITE)):
+            png = os.path.join(work, 'step_%s.png' % kind)
+            Image.new('RGB', (16, 16), rgb).save(png)
+            pictures[kind], rates[kind] = png, 1.0
+    return faces, pictures, rates
+
+
+def bare_rock_tops(fm):
+    """Whether most of the map's rock walls are FireRed's bare rock (BARE_ROCK)."""
+    ids = set().union(*(BARE_ROCK.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    w = len(fm['tiles'][0])
+    walls = [c & 0x3ff for i, c in enumerate(fm.get('cells') or []) if fm['tiles'][i // w][i % w] == 'X' and c & 0x3ff >= 640]
+    return 2 * sum(c in ids for c in walls) > len(walls)
+
+
+def rock_tops(fm, faces, pictures, rates):
+    """navel-rock-exterior-133: on a map of bare rock the tops and the lips of its walls wear the donor's rock ground, not its grass."""
+    if 'floor_rock' in pictures and bare_rock_tops(fm):
+        for kind in ('top', 'lip', 'ledge'):
+            if faces.get(kind):
+                pictures[kind], rates[kind] = pictures['floor_rock'], rates['floor_rock']
+
+
+# cave-own-colours (BUG-227b642e, BUG-c9bb7c76): how far (Euclidean, 0..255 a channel) a made cave's floor or wall may lie from the mean colour of its own
+# FireRed tileset before it takes another of Let's Go's cave pictures, or its picture is tinted.
+COLOUR_FAR = 48
+# the Let's Go caves whose floor and wall pictures a made cave may take instead of its donor's
+CAVE_DONORS = (('r010d01', 'r010d0101_00'), ('t004d01', 't004d0101_00'), ('r023d01', 'r023d0101_00'), ('r020d01', 'r020d0101_00'), ('r011d01', 'r011d0101_00'))
+
+
+def colour_far(a, b):
+    return math.dist(a, b)
+
+
+def pick_colour(own, others, target):
+    """(index into `others` or None for the cave's own, whether to tint): the own picture within COLOUR_FAR of FireRed's colour `target` stays; else
+    the nearest of `others`, tinted to `target` when even that one is far."""
+    if colour_far(own, target) <= COLOUR_FAR:
+        return None, False
+    best = min(range(len(others)), key=lambda i: colour_far(others[i], target), default=None)
+    if best is not None and colour_far(others[best], target) <= colour_far(own, target):
+        return best, colour_far(others[best], target) > COLOUR_FAR
+    return None, True
+
+
+def picture_rgba(path):
+    """A material picture (png, or the KTX2 the importers write) as a PIL RGBA image."""
+    from PIL import Image
+    import mips
+    data = open(path, 'rb').read()
+    if mips.is_ktx2(data):
+        return Image.fromarray(mips.levels_of(data)[0], 'RGBA')
+    with Image.open(path) as im:
+        return im.convert('RGBA')
+
+
+def mean_colour(path):
+    """The mean (r, g, b), 0..255, of the picture's texels that are not clear."""
+    import numpy as np
+    px = np.asarray(picture_rgba(path), dtype=np.float64)
+    seen = px[..., 3] > 127
+    return tuple((px[..., :3][seen] if seen.any() else px[..., :3].reshape(-1, 3)).mean(axis=0))
+
+
+def tinted(path, target, dest):
+    """The picture at `path` moved so that its mean is `target`, its light and shade kept (each channel scaled toward black, or toward white where
+    FireRed's is lighter), written to `dest` as a png."""
+    import numpy as np
+    from PIL import Image
+    px = np.asarray(picture_rgba(path), dtype=np.float64).copy()
+    mean = mean_colour(path)
+    for i in range(3):
+        if target[i] <= mean[i]:
+            px[..., i] *= target[i] / max(mean[i], 1e-9)
+        else:
+            px[..., i] = 255 - (255 - px[..., i]) * (255 - target[i]) / max(255 - mean[i], 1e-9)
+    save_picture(Image.fromarray(np.clip(np.rint(px), 0, 255).astype(np.uint8), 'RGBA'), dest)
+    return dest

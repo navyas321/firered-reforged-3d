@@ -20,7 +20,7 @@ def test_the_stalls_things_keep_their_own_colours_whatever_the_tiles_average(mon
     for made in ("crate", "pot", "basket", "awning", "pole"):
         got, plain = str(tmp_path / (made + ".glb")), str(tmp_path / (made + "_plain.glb"))
         rooms.made_fill(made, got, fm, (0, 0))
-        {"crate": rooms.crate_piece, "pot": rooms.barrel_piece, "basket": rooms.basket_piece, "awning": rooms.awning_piece, "pole": rooms.pole_piece}[made](
+        {"crate": rooms.crate_piece, "pot": rooms.pot_piece, "basket": rooms.basket_piece, "awning": rooms.awning_piece, "pole": rooms.pole_piece}[made](
             plain, *(2 * [0.8 if made in ("crate", "pot") else 1.0]))
         assert colours(got) == colours(plain), made
     kerb = str(tmp_path / "kerb.glb")

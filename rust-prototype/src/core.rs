@@ -1874,6 +1874,12 @@ pub struct State {
     /// for a game that recorded nothing: none.
     #[serde(default, skip_serializing_if = "crate::quest_log_book::QuestLogBook::is_unused")]
     pub quest_log: crate::quest_log_book::QuestLogBook,
+    /// The player was carried off (whiteout, Teleport, Dig, an Escape Rope, FLY): the building left is forgotten on the field's next frame.
+    #[serde(skip)]
+    pub quest_warped: bool,
+    /// Item uses waiting to be told to the quest log (RecordEvent_UsedItem: id and words), taken by the field's next frame; never saved.
+    #[serde(skip)]
+    pub quest_events: Vec<(u16, Vec<u16>)>,
 }
 /// struct DaycareMon (global.h) of the Route 5 Day Care, without the mail slot (no Pokemon holds mail in this game): the
 /// Pokemon as it went in (a box Pokemon: its level and stats are worked out when it comes out) and `steps`, one for every
@@ -2888,6 +2894,8 @@ impl State {
             masters: Default::default(),
             duel_team: None,
             quest_log: Default::default(),
+            quest_warped: false,
+            quest_events: Vec::new(),
         }
     }
     /// IsOtherTrainer for one of the player's Pokemon: its original trainer's number or name is not the save's.

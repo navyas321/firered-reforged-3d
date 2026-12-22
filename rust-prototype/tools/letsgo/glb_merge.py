@@ -1,6 +1,6 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
-merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
+merge([(source.glb, [(x, y, z[, scale[, rotation]]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
 about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes), and
 of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
 (gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
@@ -10,6 +10,7 @@ of a Let's Go model (gf2glb.convert skip_parts), and its primitives index into t
 (v0.18.6) held 221 MB of vertex data of which 27 MB was distinct: 96 meshes each carried a 63,529-vertex list (3.4 MB) and
 drew 29 to 355 of its vertices. The used vertices keep their order, and the indices are renumbered to them. Standard library only.
 """
+import glb_stage
 import hashlib
 import json
 import struct
@@ -52,7 +53,7 @@ class Out:
         js += b' ' * ((4 - len(js) % 4) % 4)
         out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
         out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
-        open(path, 'wb').write(out)
+        glb_stage.put(path, out)
 
 
 COMPONENT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
@@ -293,8 +294,7 @@ def trim(path):
     js += b' ' * ((4 - len(js) % 4) % 4)
     blob = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(out))
     blob += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(out), 0x004E4942) + out
-    with open(path, 'wb') as f:
-        f.write(blob)
+    glb_stage.put(path, blob)
 
 
 def merge(sources, path):
@@ -324,6 +324,8 @@ def merge(sources, path):
             scale = list(k) if isinstance(k, (tuple, list)) else [k, k, k]
             if scale != [1.0, 1.0, 1.0]:
                 node['scale'] = scale
+            if len(pt) > 4:      # fences-one-rule: a fence's span turned onto its line (a quaternion; glTF applies the scale first)
+                node['rotation'] = list(pt[4])
             out.j['nodes'].append(node)
             out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
             nodes_of[-1].append(len(out.j['nodes']) - 1)

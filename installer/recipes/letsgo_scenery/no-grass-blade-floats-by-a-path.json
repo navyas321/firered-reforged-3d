@@ -1,0 +1,7 @@
+{
+  "id": "no-grass-blade-floats-by-a-path",
+  "areas": ["route10"],
+  "changes": "A green blade stood at RED's waist beside the path: it is gone",
+  "gains": "a clear view of the path",
+  "at": "1.4.0"
+}

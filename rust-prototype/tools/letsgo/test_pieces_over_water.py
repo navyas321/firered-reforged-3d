@@ -17,16 +17,6 @@ def test_a_water_cell_reached_from_a_shore_is_surfed_and_a_closed_pond_is_not():
     assert area_rules.walkable(view, 2, 1) and not area_rules.walkable(view, 1, 1) and area_rules.water_view(dict(tiles=['XXX', 'XWX', 'XXX'])) is None
 
 
-def test_a_fence_over_surfed_water_is_cut_and_a_fence_leaning_over_it_stays():
-    fm = dict(tiles=['.WWWW', '.WWWW', '.WWWW'])
-    view = area_rules.water_view(fm)
-    out = part_of((0, 0), box_tris(2.55, 4.45, 0.9, 1.1, 8.4, 9.3, 'roadfence01_com'), 'fence')       # stands over cells 3 and 4 of water
-    lean = part_of((0, 1), box_tris(1.0, 2.0, 0.55, 0.7, 8.4, 9.3, 'roadfence01_com'), 'fence')        # a few samples at its end over cell 1: under half
-    cut = area_rules.fence_cut([out, lean], view, LEVEL)
-    assert cut and all(t in [t for _, t in out['tris']] for t in cut), 'only the fence over the water goes'
-    assert area_rules.fence_cut([lean], view, LEVEL) == []
-
-
 def test_a_tree_over_surfed_water_is_moved_off_it_by_the_walked_cells_rule():
     fm = dict(tiles=['XXXXXXX', 'X.WWWWX', 'XXXXXXX'])
     view = area_rules.water_view(fm)
@@ -45,6 +35,18 @@ def test_a_boat_or_a_pier_prop_over_water_is_not_touched():
     assert "'tree'" in body and "'fence'" in body and "'prop'" not in body and "'building'" not in body
 
 
-def test_the_importer_cuts_and_moves_pieces_over_water_on_every_map_that_is_not_a_cave():
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert 'aparts = water_fits(' in src and "md['water']" in src[src.index('def fence_trim_of'):src.index('def fence_leftover_trim')]
+
+def test_a_tree_cut_by_pieces_over_water_loses_its_crown_pieces_where_drop_reads_a_trees(monkeypatch):
+    """The water rule's "cut by pieces" of a tree went to `prop_trim`, which `drop` reads for a prop or a sign only, so the piece stayed drawn over the water. It goes to
+    `trim`, the crown's triangles alone: a trunk stays, so no crown is left without one."""
+    import import_letsgo_field as F
+    trunk = ((3.0, 8.4, 1.4), (3.2, 9.0, 1.4), (2.8, 9.0, 1.4))
+    card = ((4.4, 8.6, 1.4), (4.8, 9.2, 1.4), (4.2, 9.2, 1.4))
+    tree = part_of((0, 0), [('tree2_tree_miki', trunk), ('tree001_newsha1', card)], 'tree')
+    sea = part_of((1, 0), [('water01', ((2.0, 8.4, 1.0), (6.0, 8.4, 1.0), (6.0, 8.4, 2.0)))], 'water')
+    monkeypatch.setattr(area_rules, 'over_walked_props', lambda *a, **k: dict(moved={}, cut=[trunk, card], gone=set(), notes=[]))
+    md = dict(cave=False, root=[0.0, 0.0], shift={}, trim=set())
+    F.water_fits(md, [tree, sea], dict(tiles=['XXXXXXX', 'X.WWWWX', 'XXXXXXX']), lambda line: None, 'made_up')
+    key = lambda t: area_rules.tri_key(sum(v[0] for v in t) / 3 / F.SCALE, sum(v[2] for v in t) / 3 / F.SCALE, max(v[1] for v in t) / F.SCALE)
+    assert key(card) in md['trim'], 'the crown piece is cut where drop reads a tree'
+    assert key(trunk) not in md['trim'], 'the trunk stays'

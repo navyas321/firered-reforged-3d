@@ -1,0 +1,7 @@
+{
+  "id": "pewters-own-fence-stands",
+  "areas": ["pewter"],
+  "changes": "Pewter's own fence was taken for one long building with no door and left out: it stands",
+  "gains": "the town's own fence",
+  "at": "1.4.0"
+}

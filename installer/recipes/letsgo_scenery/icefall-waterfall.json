@@ -1,0 +1,9 @@
+{
+ "id": "icefall-waterfall",
+ "areas": [
+  "icefall_cave_entrance"
+ ],
+ "changes": "The waterfall stands at Icefall Cave: the water above it lies higher.",
+ "gains": "The way up with WATERFALL is seen.",
+ "at": "1.4.0"
+}

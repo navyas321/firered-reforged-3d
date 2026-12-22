@@ -126,7 +126,7 @@ struct FadeData {
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
     f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
-    others: array<vec4<f32>, 4>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
+    others: array<vec4<f32>, 12>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -196,6 +196,8 @@ const KIND_FIRE: u32 = 9u;
 const F_T2: u32 = 4u;
 const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
+// Rule C: made rock whose vertex stage lowers it (letsgo_lowered.wgsl); the camera-line fade never thins it.
+const F_LOWERED: u32 = 64u;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -373,6 +375,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
 // so an eye material has none (and no specular, set where the material is made).
+// cutaway::rock_amount: how much of made rock at `p` stands in front of RED (`head`) as the camera at `eye` sees him.
+fn rock_near(eye: vec3<f32>, head: vec3<f32>, p: vec3<f32>) -> f32 {
+    let line = head - eye;
+    let rel = p - eye;
+    let c = clamp(dot(rel, line) / max(dot(line, line), 1e-4), 0.0, 1.0);
+    let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(max(dot(line.xz, line.xz), 1e-4));
+    let y = eye.y + line.y * c;
+    let gap = max(max(p.y - (y + 0.15 * c), (y - 0.9 * c) - p.y), 0.0);
+    let r = max(0.5 * c, 0.01);
+    return 1.0 - smoothstep(0.8 * r, r, length(vec2<f32>(aside, gap)));
+}
+
 fn eye_rim(flags: u32) -> f32 {
     return select(1.0, 0.0, (flags & F_EYE) != 0u);
 }
@@ -624,7 +638,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
+    if (fade_data.a.w > 0.0 && (lg.flags & F_LOWERED) == 0u && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
@@ -638,7 +652,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let house = building && fade_data.f.x < 1.0;
         let radius = select(fade_data.b.w, fade_data.b.w * 0.45, house);
         let most = select(fade_data.f.x, 0.6, house);
-        let near = 1.0 - smoothstep(0.6 * radius, radius, off);
+        // Made rock only where it stands in front of him (cutaway::rock_amount).
+        let rock = (lg.flags & F_PLAIN) != 0u;
+        var near = 1.0 - smoothstep(0.6 * radius, radius, off);
+        if (rock) {
+            near = rock_near(eye, head, in.world_position.xyz);
+        }
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * most;
         // lost-cave-ladder (cutaway::ladder_in_the_way): on a ladder's cell (f.z), the cell's part between him and the camera gives way, so the
@@ -648,7 +667,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             amount = max(amount, fade_data.a.w * fade_data.f.x);
         }
         // What stands between the camera and a person or an item near RED gives way as for him (cutaway::amount_all); never flat ground or paving.
-        for (var i = 0u; i < 4u; i++) {
+        for (var i = 0u; i < 12u; i++) {
             let other = fade_data.others[i];
             if (other.w > 0.0 && (lg.flags & F_FLAT) == 0u) {
                 let ray = other.xyz - eye;
@@ -656,7 +675,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let aside = length(in.world_position.xyz - (eye + ray * clamp(along, 0.0, 1.0)));
                 let high = smoothstep(other.y - 1.2, other.y - 0.6, in.world_position.y);
                 let within = smoothstep(0.02, 0.1, along) * (1.0 - smoothstep(0.85, 0.95, along));
-                amount = max(amount, fade_data.a.w * high * (1.0 - smoothstep(0.6 * radius, radius, aside)) * within * most);
+                var open = 1.0 - smoothstep(0.6 * radius, radius, aside);
+                if (rock) {
+                    open = rock_near(eye, other.xyz, in.world_position.xyz);
+                }
+                amount = max(amount, fade_data.a.w * high * open * within * most);
             }
         }
         // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
@@ -667,6 +690,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if ((in.world_position.y > eye.y - 0.5 || leaves) && (!building || fade_data.f.y > 0.5)) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
+        }
+        // BUG-d9bee3db (cutaway.rs EAVE_ASIDE): a roof's eave under a raised camera is cleared at the lens.
+        let under = in.world_position.y;
+        if (building && under > head.y + 1.2 && under < eye.y - 1.0) {
+            let rel = in.world_position.xyz - eye;
+            let flat_len = max(dot(line.xz, line.xz), 1e-4);
+            let along = dot(rel.xz, line.xz) / flat_len;
+            let aside = abs(rel.x * line.z - rel.z * line.x) / sqrt(flat_len);
+            if (along > 0.0 && along < 1.05 && aside <= 2.5) {
+                amount = max(amount, fade_data.a.w * (1.0 - smoothstep(3.0, 3.8, length(rel))));
+            }
         }
         // BUG-45096817: the building just left is taken whole between the eye and him (cutaway.rs LENS_HALF_WIDTH).
         if (building && fade_data.f.y > 0.5) {

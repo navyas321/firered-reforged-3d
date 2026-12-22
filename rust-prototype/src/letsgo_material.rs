@@ -19,6 +19,16 @@ pub(super) type FieldMaterial = ExtendedMaterial<StandardMaterial, LgExt>;
 
 /// The material's slot 4 holds a picture (bit i of the flags is slot i); the masked flame's first mask picture.
 const F_T4: u32 = 16;
+/// Rule C (BUG-74a32a17): made rock that carries the ground under it (the importer's second UV set) is lowered in the camera's way, never thinned.
+const F_LOWERED: u32 = 64;
+/// How high a lowered wall stands over its ground at the line.
+#[cfg(test)]
+const STUMP: f32 = 0.3;
+const LOWERED: Handle<Shader> = bevy::asset::uuid_handle!("5a0c7d31-9e24-4b8f-a1d6-3c58e0f2b946");
+pub(super) fn lowered_shader(mut shaders: ResMut<Assets<Shader>>) {
+    // (inserted by hand, as mosaic.rs: it is part of the program, no file of an install)
+    let _ = shaders.insert(LOWERED.id(), Shader::from_wgsl(include_str!("../shaders/letsgo_lowered.wgsl"), "letsgo_lowered.wgsl"));
+}
 const F_ON: u32 = 256;
 const F_BLEND5: u32 = 512;
 const F_SIDE_UV1: u32 = 1024;
@@ -169,6 +179,23 @@ fn casts_no_shadow(flags: u32) -> bool {
     flags & F_CARD != 0
 }
 
+/// Light laid on a floor (Cerulean Cave's pools of crystal light, extras.lg.blend "add", BUG-2ade1ce1) casts no shadow.
+fn lights_only(mode: AlphaMode) -> bool {
+    matches!(mode, AlphaMode::Add)
+}
+
+#[cfg(test)]
+mod light_pool_tests {
+    use super::*;
+
+    #[test]
+    fn a_pool_of_light_is_added_and_casts_no_shadow() {
+        let (mode, whole) = lg_blend(&serde_json::json!({"shader": "FieldObjectShader_Emission", "blend": "add"})).unwrap().unwrap();
+        assert!(lights_only(mode) && !whole, "added with its alpha, on top of the floor");
+        assert!(!lights_only(AlphaMode::Mask(0.5)) && !lights_only(AlphaMode::Blend));
+    }
+}
+
 /// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
 fn card_shadow(c: &mut Commands, entity: Entity, flags: u32) {
     if casts_no_shadow(flags) {
@@ -246,7 +273,7 @@ pub(super) fn fade_most(closed_over: bool) -> f32 {
     if closed_over { 1. } else { 0.85 }
 }
 
-/// The buffer's bytes (a fixed 176: eleven vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 304: nineteen vectors, twelve of them the lines to the people near RED), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -344,11 +371,12 @@ pub(super) struct LgExt {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct LgKey {
     decal: bool,
+    lowered: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0 }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0 }
     }
 }
 
@@ -446,6 +474,10 @@ impl MaterialExtension for LgExt {
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialExtensionKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        // (the forward pass, the shadows and the depth prepass alike)
+        if key.bind_group_data.lowered {
+            descriptor.vertex.shader = LOWERED;
+        }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
                 depth.bias = DECAL_BIAS;
@@ -541,14 +573,17 @@ impl GlbTextures {
 
     /// Holds each file of `wanted` and each one still waiting whose facts are known (the file under `root`); a file whose facts are being
     /// read waits for them, and one whose read failed is not held (its materials ask by label, as before). The number of files held now.
-    fn hold_new(&mut self, wanted: HashSet<String>, root: &std::path::Path) -> usize {
+    /// `root` is asked only when there is a file to take in: a frame with nothing new asks for nothing (BUG-24511ded).
+    fn hold_new(&mut self, wanted: HashSet<String>, root: &dyn Fn() -> std::path::PathBuf) -> usize {
         let mut all = wanted;
         all.extend(std::mem::take(&mut self.waiting));
         let mut held = 0;
+        let mut at = None;
         for f in all {
             if self.files.contains_key(&f) {
                 continue;
             }
+            let root = at.get_or_insert_with(root);
             match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
                 Some(info) => {
                     held += 1;
@@ -658,6 +693,8 @@ struct HeldFile {
     tries: u8,
     /// A field material waits for one of the textures not taken.
     needed: bool,
+    /// The last look at its slots took nothing: it is not looked at again until something changes (`slots_are_looked_up`).
+    quiet: bool,
     /// The textures the file's Let's Go materials name, and the light ramps among them (from the file's JSON chunk: no scene
     /// of the file need be spawned to know them).
     named: Vec<usize>,
@@ -687,10 +724,13 @@ fn register(file: &mut HeldFile, lg: &mut LgImages) {
 }
 
 /// Whether a held file's texture slots are looked up this frame: not while the server is still reading the file (nothing of it has landed; the lookups only take the
-/// asset server's lock, which a crossing's loads hold, and find nothing).
-pub(super) fn slots_are_looked_up(file_is_being_read: bool) -> bool {
-    !file_is_being_read
+/// asset server's lock, which a crossing's loads hold, and find nothing). And not while it is `quiet`: the last look took nothing and no read has been seen
+/// since (BUG-24511ded: four files with 23 textures no material ever asked for were looked up every frame for minutes, 10 ms a frame). A quiet file is looked
+/// at again when a material waits for it and may still read it again (`wanted_again`), and every `QUIET_LOOK` frames.
+pub(super) fn slots_are_looked_up(file_is_being_read: bool, quiet: bool, wanted_again: bool, tick: u32) -> bool {
+    !file_is_being_read && (!quiet || wanted_again || tick % QUIET_LOOK == 0)
 }
+const QUIET_LOOK: u32 = 120;
 
 /// How many more reads of a file may be made to take a texture that was let go before it was taken.
 const GLB_TRIES: u8 = 1;
@@ -775,7 +815,7 @@ pub(super) fn hold_textures(
     held.keep_roots(&server, &wanted, None);
     let t_count = std::time::Instant::now();
     // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
-    let counted = held.hold_new(wanted, &super::models::asset_root());
+    let counted = held.hold_new(wanted, &super::models::asset_root);
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
     let (mut asked, mut files) = (0usize, 0usize);
@@ -802,14 +842,18 @@ pub(super) fn hold_textures(
         // (three takings of the server's one lock each) frame after frame while the read runs: the read is asked about once, and the slots when it has landed.
         let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
         let busy = reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone()));
-        if !slots_are_looked_up(busy) {
+        let wanted_again = file.needed && file.again.is_none() && file.tries < GLB_TRIES;
+        if !slots_are_looked_up(busy, file.quiet, wanted_again, *tick) {
+            file.quiet &= !busy;      // a read seen: its textures are taken in the frame it lands
             continue;
         }
         let lost_now = file.lost.clone();
         let mut failed_now = Vec::new();
+        let mut took = 0;
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
             asked += 1;
             *slot = take_texture(&server, f, i);
+            took += usize::from(slot.is_some());
             if slot.is_none() && texture_failed(&server, f, i) {
                 failed_now.push(i);
             }
@@ -833,6 +877,7 @@ pub(super) fn hold_textures(
             file.again = Some(crate::models::load_glb(&server, f.clone().into()));
             again_ms += t_again.elapsed().as_secs_f32() * 1000.;
         }
+        file.quiet = took == 0 && file.again.is_none();
     }
     let total = t_count.elapsed().as_secs_f32() * 1000.;
     if total > 3. {
@@ -1008,6 +1053,9 @@ pub(super) fn swap(
         if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
             put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
+            if field.get(handle).is_some_and(|m| lights_only(m.base.alpha_mode)) {
+                c.entity(entity).try_insert(bevy::light::NotShadowCaster);
+            }
             if *kind == KIND_SKY {
                 c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
@@ -1136,6 +1184,7 @@ pub(super) fn swap(
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
             flags |= F_CARD;
         }
+        let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -1174,6 +1223,9 @@ pub(super) fn swap(
         cache.insert(material.0.id(), (handle.clone(), kind, flags));
         put_field_material(&mut c, entity, handle);
         card_shadow(&mut c, entity, flags);
+        if light {
+            c.entity(entity).try_insert(bevy::light::NotShadowCaster);
+        }
         if kind == KIND_SKY {
             c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
@@ -1200,16 +1252,19 @@ pub(super) fn is_made_rock(material: &str) -> bool {
 /// transform, sidedness, alpha mode): lit by the same `apply_pbr_lighting`, with no rim, gain, scent or weather shade, so it draws as it did, and the fade (S-12) thins it like any wall.
 pub(super) fn fade_made_rock(
     mut c: Commands,
-    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &bevy::gltf::GltfMaterialName), (Without<GltfMaterialExtras>, Without<LgSeen>, Without<LgUnswappable>)>,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &bevy::gltf::GltfMaterialName, Option<&Mesh3d>), (Without<GltfMaterialExtras>, Without<LgSeen>, Without<LgUnswappable>)>,
+    geometry: Res<Assets<Mesh>>,
     standard: Res<Assets<StandardMaterial>>,
     mut field: ResMut<Assets<FieldMaterial>>,
     fade_buffer: Res<FadeBuffer>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
-    for (entity, material, name) in &meshes {
-        if !is_made_rock(&name.0) {
+    for (entity, material, name, mesh) in &meshes {
+        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) && !firered_native_prototype::cutaway::made_dark(&name.0) {
             continue;
         }
+        // (a file made before the row carries no ground: its rock is thinned as before)
+        let marked = mesh.and_then(|m| geometry.get(&m.0)).is_some_and(|m| m.contains_attribute(Mesh::ATTRIBUTE_UV_1));
         let handle = match cache.get(&material.0.id()) {
             Some(h) => h.clone(),
             None => {
@@ -1219,7 +1274,7 @@ pub(super) fn fade_made_rock(
                     extension: LgExt {
                         p: LgParams {
                             kind: 0,
-                            flags: F_PLAIN,
+                            flags: if marked { F_PLAIN | F_LOWERED } else { F_PLAIN },
                             discard: 0.,
                             light_ref: LIGHT_REF,
                             shadow: Vec4::ONE,
@@ -1748,7 +1803,8 @@ pub(super) fn fade(
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
     let most = fade_most(s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
-    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
+    // BUG-da09eb6a: and the building he stands under is cleared the same way.
+    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye) || super::presentation::stands_under(&scenery, &s.game.map, head);
     // The people and items near RED (on foot, a battle's line is its own): the point looked at is a person's head, a ball's top.
     let heads: Vec<[f32; 3]> = field.as_ref().filter(|_| !clearing && *strength > 0.).map_or_else(Vec::new, |field| {
         field.actors.actors.iter().filter_map(|actor| {
@@ -2488,7 +2544,7 @@ mod tests {
             app.update();
             let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
             let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 176), "{map}: the fade is on and its cap is {cap}");
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 304), "{map}: the fade is on and its cap is {cap}");
         }
     }
 
@@ -2562,7 +2618,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 176), "the shade the weather wrote stays, in the sixth vector of 176 bytes");      // (176: the lines to the people near RED, four vectors more)
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 304), "the shade the weather wrote stays, in the sixth vector of 304 bytes");      // (304: the lines to the people near RED, twelve vectors)
         assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
@@ -2759,12 +2815,12 @@ mod texture_count_tests {
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{}],"materials":[{"extras":{"lg":{"kind":8,"tex":[0,1,-1,-1,-1,-1]}}}]}  "#, &dir.join("geodude.glb"));
         let mut held = super::GlbTextures::default();
         let new_scene: HashSet<String> = ["geodude.glb".to_string()].into();
-        assert_eq!(held.hold_new(new_scene, &dir), 0, "its facts are not known in the frame its scene is new");
+        assert_eq!(held.hold_new(new_scene, &|| dir.to_path_buf()), 0, "its facts are not known in the frame its scene is new");
         assert!(held.waiting.contains("geodude.glb"), "the file waits for its facts");
         assert!(matches!(super::texture_source(held.files.get("geodude.glb"), held.waiting.contains("geodude.glb"), 1), Tex::Wait), "swap waits: no label read");
         read_done(&held.infos, "geodude.glb");
         // The frames after: the scene is not new any more, and nothing else wants the file.
-        assert_eq!(held.hold_new(HashSet::new(), &dir), 1, "held the frame its facts are known");
+        assert_eq!(held.hold_new(HashSet::new(), &|| dir.to_path_buf()), 1, "held the frame its facts are known");
         assert!(held.waiting.is_empty());
         let file = held.files.get("geodude.glb").expect("the file is held");
         assert_eq!((file.tex.len(), file.named.clone()), (3, vec![0, 1]));
@@ -2772,9 +2828,9 @@ mod texture_count_tests {
         assert_eq!(held.infos.reads, 1, "one read of its facts");
         // A file whose facts cannot be read is not held and waits no more: its textures are asked for by label, as before.
         std::fs::write(dir.join("broken.glb"), b"not a glb file").unwrap();
-        assert_eq!(held.hold_new(["broken.glb".to_string()].into(), &dir), 0);
+        assert_eq!(held.hold_new(["broken.glb".to_string()].into(), &|| dir.to_path_buf()), 0);
         read_done(&held.infos, "broken.glb");
-        assert_eq!(held.hold_new(HashSet::new(), &dir), 0);
+        assert_eq!(held.hold_new(HashSet::new(), &|| dir.to_path_buf()), 0);
         assert!(!held.waiting.contains("broken.glb") && !held.files.contains_key("broken.glb"), "a failed file waits no more");
         assert!(matches!(super::texture_source(None, false, 0), Tex::Ask), "a file not held: asked for by label");
         let _ = std::fs::remove_dir_all(&dir);
@@ -3826,7 +3882,7 @@ mod made_rock_tests {
             assert!(!super::is_made_rock(other), "{other:?}");
         }
         let mut app = App::new();
-        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().insert_resource(FadeBuffer(Handle::default()));
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
         let picture: Handle<Image> = Handle::default();
         let top = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color_texture: Some(picture.clone()), ..default() });
         let floor = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
@@ -3844,6 +3900,34 @@ mod made_rock_tests {
         let base = app.world().resource::<Assets<StandardMaterial>>().get(&top).unwrap();
         assert_eq!((made.base.base_color_texture.clone(), made.base.perceptual_roughness, made.base.double_sided, made.base.uv_transform), (base.base_color_texture.clone(), base.perceptual_roughness, base.double_sided, base.uv_transform), "the plain material's own values");
         assert!(w.get::<MeshMaterial3d<StandardMaterial>>(f).is_some() && w.get::<MeshMaterial3d<FieldMaterial>>(f).is_none(), "the floor stays plain");
+    }
+
+    /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.
+    #[test]
+    fn made_rock_with_its_ground_is_lowered_never_thinned() {
+        use bevy::gltf::GltfMaterialName;
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
+        let wall = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let mesh = Mesh::from(Rectangle::new(1., 1.)).with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; 4]);
+        let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
+        let e = app.world_mut().spawn((MeshMaterial3d(wall), GltfMaterialName("sevii_wall".into()), Mesh3d(mesh))).id();
+        app.add_systems(Update, super::fade_made_rock);
+        app.update();
+        let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material").0.clone();
+        let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
+        assert_eq!(made.extension.p.flags, F_PLAIN | F_LOWERED);
+        assert!(LgKey::from(&made.extension).lowered, "its pipelines take the lowering vertex stage");
+        // a wall 2.0 high over ground 0.5: at the line a stump, out of the way untouched, and two vertices at one place keep their order
+        let low = |y: f32, a: f32| y.min(0.5 + STUMP + (1. - a) * (y - 0.5));
+        assert!(low(2.0, 1.0) <= 0.5 + STUMP + 1e-6 && low(2.0, 0.0) == 2.0 && low(0.5, 1.0) == 0.5);
+        assert!(low(2.0, 0.6) > low(1.88, 0.6));
+        let shader = include_str!("../shaders/letsgo_lowered.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("local.y = min(local.y, foot + STUMP + (1.0 - amount_at(over.xz)) * (local.y - foot));") && shader.contains(&format!("const STUMP: f32 = {STUMP};")));
+        let field = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(field.contains("(lg.flags & F_LOWERED) == 0u && lg.kind != KIND_CHAR") && field.contains(&format!("const F_LOWERED: u32 = {F_LOWERED}u;")));
+        let data = |s: &str| s[s.find("struct FadeData {").unwrap()..].split("\n}\n").next().unwrap().to_owned();
+        assert_eq!(data(&shader), data(&field), "one layout for the one buffer");
     }
 
     /// The Options row for Let's Go shading turns F_ON on every field material; the made rock is not drawn the Let's Go way, so it keeps its plain look.
@@ -4041,8 +4125,28 @@ mod crossing_lookup_tests {
     /// A file still being read has its slots left alone (the crossing frame, with the next map's files in flight, takes no lookup of its own for them); a file whose read has landed is looked up.
     #[test]
     fn a_file_being_read_is_not_looked_up_and_a_landed_one_is() {
-        assert!(!slots_are_looked_up(true));
-        assert!(slots_are_looked_up(false));
+        assert!(!slots_are_looked_up(true, false, true, 0));
+        assert!(slots_are_looked_up(false, false, false, 1));
+    }
+
+    /// BUG-24511ded: with nothing new, a held file costs a look every `QUIET_LOOK` frames and the folder is not asked for at all.
+    #[test]
+    fn a_frame_with_nothing_new_makes_no_call() {
+        let looks = (1..=480).filter(|&t| slots_are_looked_up(false, true, false, t)).count();
+        assert_eq!(looks, 4, "a file whose last look took nothing");
+        assert!(slots_are_looked_up(false, true, true, 1), "a material waits and the file may be read again");
+        let asked = std::cell::Cell::new(0);
+        let root = || {
+            asked.set(asked.get() + 1);
+            std::path::PathBuf::from("assets")
+        };
+        let mut held = GlbTextures::default();
+        held.files.insert("kept.glb".to_string(), HeldFile::default());
+        for _ in 0..100 {
+            assert_eq!(held.hold_new(["kept.glb".to_string()].into(), &root), 0);
+            assert_eq!(held.hold_new(Default::default(), &root), 0);
+        }
+        assert_eq!(asked.get(), 0, "the asset folder was asked for in a frame with no new file");
     }
 }
 

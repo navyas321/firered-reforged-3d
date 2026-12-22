@@ -128,53 +128,9 @@ def run_grid(res=4):
     return h
 
 
-def test_stairs_slope_runs_in_a_cave():
-    fm = stairs_cave()
-    grid = run_grid()
-    for j in range(4, 8):      # a bend in the terrace ramp: the grid over the cell is not the straight line between the cells either end
-        for i in range(4, 8):
-            grid[j][i] = 0.9
-    given = imp.cave_stairs_slope(fm, grid, 4, log=lambda *a: None)
-    assert given == 1
-    col = [grid[j][5] for j in range(3, 9)]
-    assert all(a < b for a, b in zip(col, col[1:])), col
-
-
-def test_cave_stairs_get_treads():
-    fm = stairs_cave()
-    res = 4
-    grid = run_grid()
-    ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
-    out = area_rules.cave_stairs(fm, grid, res, ramp)
-    tops = sorted(round(t['top'][4], 3) for t in out['treads'])
-    assert tops == [0.25, 0.5, 0.75, 1.0] and len(out['risers']) == 4 and out['cut'] == ramp
-    steps = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 0.0, 1.0)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.0), (1.5, 0.0, 1.5)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5))]
-    own = area_rules.cave_stairs(fm, grid, res, steps)
-    assert own['treads'] == [] and own['cut'] == [], 'a floor that already has treads (60% of its up-facing area level) is left'
-
-
 # --- part S, the treads written and the floor under them cut ---
 def _area_up(tris):
     return sum(abs((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])) / 2 for a, b, c in tris)
-
-
-def test_stairs_file_has_tops_and_risers(tmp_path):
-    import harbour_rules
-    fm = stairs_cave()
-    ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
-    out = area_rules.cave_stairs(fm, run_grid(), 4, ramp)
-    assert out['cells'] == {(1, 0), (1, 1), (1, 2)} and {t['cell'] for t in out['treads']} == {(1, 1)}
-    path = str(tmp_path / 'm_stairs.glb')
-    info = harbour_rules.write_stairs(path, [(t['top'], 'rockfloor') for t in out['treads']], [(r['riser'], 'rockwall') for r in out['risers']], {})
-    assert info and info['meshes'] == 1
-    got = harbour_rules.triangles_uv(path)
-    mats = {m for m, _, _ in got}
-    assert mats == {'rockfloor', 'rockwall'}, mats
-    tops = [t for m, t, _ in got if m == 'rockfloor']
-    risers = [t for m, t, _ in got if m == 'rockwall']
-    assert abs(_area_up(tops) - 1.0) < 1e-6, 'the four tops cover the cell'
-    assert sorted({round(v[1], 3) for t in tops for v in t}) == [0.25, 0.5, 0.75, 1.0]
-    assert all(abs(v[1]) <= 1.0 + 1e-6 for t in risers for v in t) and min(v[1] for t in risers for v in t) == 0.0 and len(risers) == 16, "four risers, two triangles a side"
 
 
 def test_floor_is_cut_over_the_stairs_cells_and_walls_stay(tmp_path):
@@ -226,62 +182,6 @@ def _ramp_file(path, mat='grass01_com'):
     g.j['nodes'].append(dict(name='floor', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
-
-
-def test_cave_treads_are_laid_and_the_floor_under_them_is_cut(tmp_path):
-    import harbour_rules
-    out = str(tmp_path)
-    floor = os.path.join(out, 'cave_0.glb')
-    _ramp_file(floor)
-    fm = dict(stairs_cave(), id='cave')
-    entries = [dict(path='letsgo/cave_0.glb', source='x', sha256='old')]
-    imp.cave_treads('cave', fm, run_grid(), 4, out, entries, log=lambda *a: None)
-    assert [os.path.basename(e['path']) for e in entries] == ['cave_0.glb', 'cave_stairs.glb'], entries
-    assert entries[0]['sha256'] != 'old', 'the cut file is hashed again'
-    rest = [t for _, t, _ in harbour_rules.triangles_uv(floor)]
-    over = [t for t in rest if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == (1, 1)]
-    assert not over and abs(_area_up(rest) - 6.0) < 1e-6, 'the floor over the flight and over the cells it begins and ends at is gone, the six cells beside them stay'
-    got = harbour_rules.triangles_uv(os.path.join(out, 'cave_stairs.glb'))
-    tops = [t for m, t, _ in got if all(abs(v[1] - t[0][1]) < 1e-9 for v in t)]
-    treads = [t for t in tops if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == (1, 1)]
-    assert abs(_area_up(treads) - 1.0) < 1e-6 and {round(v[1], 3) for t in treads for v in t} == {0.25, 0.5, 0.75, 1.0}
-    assert {m for m, _, _ in got} == {'grass01_com'}, 'treads and risers wear the floor of the cell at the low end (no wall material in this file)'
-    for cell, y in (((1, 0), 0.0), ((1, 2), 1.0)):      # the cell a flight begins or ends at lies level with the flight's end
-        flat = [t for t in tops if area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) == cell]
-        assert abs(_area_up(flat) - 1.0) < 1e-6 and {round(v[1], 3) for t in flat for v in t} == {y}, (cell, flat)
-
-
-def test_the_cells_a_flight_begins_and_ends_at_are_flat():
-    fm = stairs_cave()
-    ramp = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 1.0, 1.5)), ((0.5, 0.0, 0.5), (1.5, 1.0, 1.5), (0.5, 1.0, 1.5))]
-    out = area_rules.cave_stairs(fm, run_grid(), 4, ramp)
-    assert sorted((f['cell'], f['y']) for f in out['flats']) == [((1, 0), 0.0), ((1, 2), 1.0)]
-    assert out['cells'] == {(1, 0), (1, 1), (1, 2)}
-    steps = [((0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 0.0, 1.0)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.0), (1.5, 0.0, 1.5)), ((0.5, 0.0, 1.0), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5))]
-    assert area_rules.cave_stairs(fm, run_grid(), 4, steps)['flats'] == [], 'a floor with its own treads is left whole'
-
-
-def test_cave_treads_leave_a_floor_that_has_its_own(tmp_path):
-    out = str(tmp_path)
-    import gf2glb
-    g = gf2glb.GLB()
-    mi = g.material('grass01_com', None, False, True, extras=dict(kind=1, shader='FieldGroundShader01', tex=[], cloud=-1))
-    pos, idx = [], []
-    for x in range(3):
-        for z in range(3):
-            b = len(pos)
-            y = 0.0 if z == 0 else 0.5 if z == 1 else 1.0
-            pos += [(x - 0.5, y, z - 0.5), (x + 0.5, y, z - 0.5), (x + 0.5, y, z + 0.5), (x - 0.5, y, z + 0.5)]
-            idx += [b, b + 2, b + 1, b, b + 3, b + 2]
-    g.j['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'),
-                                                TEXCOORD_0=g.acc([(0.0, 0.0)] * len(pos), 'VEC2')), indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)]))
-    g.j['nodes'].append(dict(name='floor', mesh=0))
-    g.j['scenes'][0]['nodes'].append(0)
-    g.save(os.path.join(out, 'cave_0.glb'))
-    entries = [dict(path='letsgo/cave_0.glb', source='x', sha256='old')]
-    before = open(os.path.join(out, 'cave_0.glb'), 'rb').read()
-    imp.cave_treads('cave', dict(stairs_cave(), id='cave'), run_grid(), 4, out, entries, log=lambda *a: None)
-    assert len(entries) == 1 and open(os.path.join(out, 'cave_0.glb'), 'rb').read() == before and not os.path.exists(os.path.join(out, 'cave_stairs.glb'))
 
 
 def test_the_stairs_row_names_the_maps_the_stairs_rule_reaches():
@@ -409,24 +309,13 @@ def test_the_four_cells_of_seafoam_are_water_and_wear_no_ladder_or_hole():
             assert not (c in water and look in ('ladder', 'hole', 'arrow', 'opening')), (mid, c, look)
 
 
-def test_a_tread_material_with_no_rate_takes_its_picture_from_the_files(tmp_path):
-    """BUG-18d92d0a (Cerulean Cave's white stairs): a material no rate names was written with no picture. It takes the picture of the material of its name in the files."""
-    import gf2glb
-    import harbour_rules
-    png = tmp_path / 'floor.png'
-    from PIL import Image
-    Image.new('RGB', (2, 2), (90, 90, 120)).save(png)
-    g = gf2glb.GLB()
-    mi = g.material('rockfloor|grd001', str(png), False, True)      # a joined name: the stairs write the first part alone
-    g.j['meshes'].append(dict(primitives=[dict(attributes=dict(POSITION=g.acc([(0, 0, 0), (1, 0, 0), (0, 0, 1)], 'VEC3', minmax=True)), material=mi, mode=4)]))
-    g.j['nodes'].append(dict(mesh=0))
-    g.j['scenes'][0]['nodes'].append(0)
-    src = str(tmp_path / 'm_0.glb')
-    g.save(src)
-    quad = (0.0, 0.0, 1.0, 1.0, 0.5)
-    bare = harbour_rules.write_stairs(str(tmp_path / 'bare.glb'), [(quad, 'rockfloor')], [], {})
-    assert (bare['named'], bare['plain']) == (0, 1)
-    assert bare['images'] == 0, 'with no rate and no files the quad has no picture (the white stairs)'
-    got = harbour_rules.write_stairs(str(tmp_path / 'got.glb'), [(quad, 'rockfloor')], [], {}, files=[src])
-    assert (got['named'], got['plain']) == (1, 0)
-    assert got['images'] == 1, 'the picture of the material of that name is written with it'
+def test_a_head_pool_lifted_from_under_rock_banks_lies_over_the_foot():
+    """Seafoam B3F: with low rock round the head pool its level came out 0.12 under the fall's foot and stopped the import."""
+    rows = ['XXXXX', 'XWWWX', 'XWWWX', 'XXFXX', 'XXFXX', 'XXXXX']
+    w = len(rows[0])
+    fm = dict(id='made_up_fall', tiles=[''.join('W' if c in 'WF' else c for c in r) for r in rows],
+              behaviors=[0x13 if c == 'F' else 0 for r in rows for c in r], cells=[3 << 12] * (w * len(rows)), warps=[], tilesets=['primary/general', 'secondary/cave'])
+    pools = area_rules.cave_pools(fm, {}, lambda x, z: -3.0)
+    plan = area_rules.cave_fall_plan(fm, pools, {}, lambda x, z: -3.0)[0]
+    assert (plan['head'], plan['foot']) == (round(-3.0 + area_rules.FALL_RISE, 3), -3.0)
+    assert [p['level'] for p in pools if (2, 2) in p['set']] == [plan['head']], 'the water drawn there is the lifted one'

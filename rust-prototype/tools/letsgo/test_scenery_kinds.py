@@ -187,3 +187,16 @@ def test_fill_things_blend_a_shadow_decal_outdoors_and_a_light_card_in_a_cave():
     # the fills (trees, signs) were written without the test, so their shadow01 stayed a cut-out at one half: black squares round a tree's foot
     assert scenery_kinds.soft_of(False)('shadow01_01_2') and not scenery_kinds.soft_of(False)('bm_comlight01')
     assert scenery_kinds.soft_of(True)('bm_comlight01') and not scenery_kinds.soft_of(True)('shadow01_01_2')
+
+
+def test_a_fence_nodes_house_material_is_a_fence():
+    """pewter-own-fence: Pewter's fence wears a house material (t01_house015) under the node fence_all, so it was taken for one long building with no door."""
+    import area_rules
+    post = lambda x: [('t01_house015', ((x, 0.0, 0.5), (x + 1.0, 0.0, 0.5), (x + 1.0, 0.6, 0.5))), ('t01_house015', ((x, 0.0, 0.5), (x + 1.0, 0.6, 0.5), (x, 0.6, 0.5)))]
+    p = dict(path='town003_00_obj/fence_all/fence_a', tris=post(0.0))
+    assert area_rules.part_kind(p, False) == 'fence'
+    assert area_rules.part_kind(dict(p, path='town003_00_obj/house_a/wall'), False) == 'building', 'the material elsewhere is still a house'
+    fm = dict(id='m', tiles=['X', '.'], cells=[0, 0], behaviors=[0, 0], warps=[], connections=[], props=[])
+    part = dict(p, kind=area_rules.part_kind(p, False), key=(0, 0), group=0, first=0, bbox=(0.0, 1.0, 0.45, 0.55), centre=(0.5, 0.5), low=0.0, high=0.6)
+    gone, kept, n = area_rules.cull([part], fm, lambda x, z: 0.0)
+    assert not gone and [t['kind'] for t in kept] == ['fence']

@@ -3,6 +3,7 @@
  "cave_materials": [
   {"kind": "ground", "patterns": ["^shadowtable"], "why": "a cave's floor (Seafoam's floors, r020d01): its own floor material is the shadow table over its ground picture (shadowtable02_t|grass01_r020d01, |grd002_01_r020d01_soil); outdoors the same material is the shade under a tree (the tree kind's row below)"}
  ],
+ "fence_nodes": ["^fence"],
  "materials": [
   {"kind": "bridge", "patterns": ["^bridge", "^roadbrige"]},
   {"kind": "water", "patterns": ["^sea", "^wave", "water", "^river"]},
@@ -26,6 +27,7 @@
  "foliage_props": ["^plant", "^bm_plant"],
  "bridge_deck": ["^bridge02", "^bridge01_.*_02$"],
  "encounter_grass": ["^grass_s"],
+ "stepping_stones": ["^roadstone", "^common_land_komono_roadstone"],
  "door_nodes": ["inndoor", "doorway", "door_frame", "_entrance", "cave_gate", "tower005_00_018"],
  "door_kinds": [
   {"kind": "gate", "patterns": ["road016_2_00_gate02_entrance"]},

@@ -29,6 +29,9 @@ pub struct Page {
     /// A Sevii page's own list of sections (region_map.c sSeviiMapsecs): a player standing in one is on this page when the map opens. Kanto's
     /// page has an empty list; the import writes it for every page, and a world without it does not load.
     pub sections: Vec<String>,
+    /// LAYER_DUNGEON, the same 22 by 15 cells: the dungeon on each (MAPSEC_NONE: none). Empty in a world made before it was written.
+    #[serde(default)]
+    pub dungeons: Vec<Vec<String>>,
 }
 
 /// The flags that open the Sevii pages.
@@ -55,6 +58,9 @@ pub struct TownMap {
     pub unlock: Unlock,
     /// Navel Rock and Birth Island are no section to the cursor until this flag (GetMapsecUnderCursor, region_map.c 2932).
     pub hidden_until: HashMap<String, u16>,
+    /// The dungeons that are none to the cursor until a flag (GetDungeonMapsecUnderCursor: the Cerulean Cave).
+    #[serde(default)]
+    pub dungeon_hidden: HashMap<String, u16>,
     /// The words of each section (region_map_sections.json "name").
     pub names: HashMap<String, String>,
     /// The flag that makes a section VISITED (GetMapsecType).
@@ -103,6 +109,11 @@ impl TownMap {
             return NONE;
         }
         page.grid.get(y as usize).and_then(|r| r.get(x as usize)).map_or(NONE, String::as_str)
+    }
+    /// GetDungeonMapsecUnderCursor (region_map.c 2937): whether the cell has a dungeon on it.
+    pub fn dungeon_at(&self, page: usize, x: i32, y: i32, flag: impl Fn(u16) -> bool) -> bool {
+        let cell = (x >= 0 && y >= 0).then(|| self.pages.get(page)?.dungeons.get(y as usize)?.get(x as usize)).flatten();
+        cell.is_some_and(|s| s != NONE && self.dungeon_hidden.get(s).is_none_or(|f| flag(*f)))
     }
     /// InitRegionMapType (region_map.c 1007-1050): the page the map opens on is Kanto's for a section before SEVII_MAPSEC_START, else the Sevii
     /// page whose sSeviiMapsecs list holds it (the loop at 1032-1045). A section from SEVII_MAPSEC_START on that is in no list would run that
@@ -437,7 +448,7 @@ mod tests {
     use super::*;
 
     fn map() -> TownMap {
-        let mut m = TownMap { pages: vec![Page { id: "kanto".into(), grid: vec![vec![NONE.into(); 3]; 2], sections: vec![] }], ..Default::default() };
+        let mut m = TownMap { pages: vec![Page { id: "kanto".into(), grid: vec![vec![NONE.into(); 3]; 2], sections: vec![], dungeons: Vec::new() }], ..Default::default() };
         m.pages[0].grid[0][1] = "MAPSEC_PALLET_TOWN".into();
         m.pages[0].grid[1][2] = "MAPSEC_ROUTE_1".into();
         m.pages[0].grid[1][0] = "MAPSEC_ROUTE_4_POKECENTER".into();

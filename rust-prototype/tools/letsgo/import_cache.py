@@ -112,6 +112,7 @@ DOOR_TABLE_FUNCTIONS = (
     ('scenery_kinds', 'door_node'),
     ('scenery_kinds', 'is_building_sign'),
     ('scenery_kinds', 'is_door_node'),
+    ('scenery_kinds', 'is_fence_node'),
     ('scenery_kinds', '_node_says'),
     ('scenery_kinds', 'is_foot_part'),
     ('scenery_kinds', 'is_sign_node'),
@@ -172,6 +173,7 @@ RELEASED_FUNCTIONS = (
     ('glb_stage', 'key'),
     ('glb_stage', 'read'),
     ('glb_stage', 'staged'),
+    ('glb_stage', 'put'),
     # the released maps' tree cut (c7f94c15)
     ('area_rules', 'cell_of'),
     ('area_rules', 'low_crown_cut'),
@@ -362,6 +364,7 @@ RELEASED_FUNCTIONS = (
     ('scenery_kinds', 'door_node'),
     ('scenery_kinds', 'is_building_sign'),
     ('scenery_kinds', 'is_door_node'),
+    ('scenery_kinds', 'is_fence_node'),
     ('scenery_kinds', '_node_says'),
     ('scenery_kinds', 'is_foot_part'),
     ('scenery_kinds', 'is_sign_node'),

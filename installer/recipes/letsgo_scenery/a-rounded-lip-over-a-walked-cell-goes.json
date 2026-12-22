@@ -1,0 +1,27 @@
+{
+ "id": "a-rounded-lip-over-a-walked-cell-goes",
+ "areas": [
+  "celadon",
+  "fuchsia",
+  "lavender",
+  "pallet",
+  "pewter",
+  "route10",
+  "route14",
+  "route15",
+  "route22",
+  "route23",
+  "route24",
+  "route25",
+  "route3",
+  "route4",
+  "route9",
+  "saffron",
+  "saffron_connection",
+  "viridian",
+  "viridian_forest"
+ ],
+ "changes": "A rounded lawn or cliff lip no longer hangs over part of a cell one walks on.",
+ "gains": "RED's feet are seen.",
+ "at": "1.4.0"
+}

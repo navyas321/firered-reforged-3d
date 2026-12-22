@@ -1,0 +1,16 @@
+{
+ "id": "a-free-rock-in-a-made-cave-is-a-stone",
+ "areas": [
+  "mt_ember_ruby_path_1f",
+  "mt_ember_ruby_path_b4f",
+  "mt_ember_ruby_path_b5f",
+  "dotted_hole_b1f",
+  "dotted_hole_b2f",
+  "dotted_hole_b3f",
+  "dotted_hole_b4f",
+  "dotted_hole_sapphire_room"
+ ],
+ "changes": "A rock that stands free in a cave is a stone on the floor, not a block of wall.",
+ "gains": "Rocks you can walk round.",
+ "at": "1.4.0"
+}

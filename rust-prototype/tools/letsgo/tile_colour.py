@@ -21,6 +21,12 @@ def _table(proto):
     return _tables[proto]
 
 
+def cave_rgb(proto, map_id):
+    """{'floor': (r, g, b), 'wall': (r, g, b), 'ice': ... where it has ice} in 0..255: the underground map's own FireRed colours (make_tile_colours.add_caves); {} when the table
+    holds none."""
+    return {k: tuple(round(v * 255) for v in c) for k, c in _table(proto).get('cave:' + map_id, {}).items()}
+
+
 def metatile_rgb(proto, tilesets, mid):
     """(r, g, b) in 0..1 of metatile `mid` of a map whose tilesets are `tilesets` [primary, secondary] (as world.json holds them), or None where the picture is
     all clear or the table does not hold it."""

@@ -16,9 +16,8 @@
 //!
 //! Not built yet, and where it plugs in (`map_loaded`): the songs of surfing (MUS_SURF) and of the bicycles
 //! (Overworld_MusicCanOverrideMapMusic), which wait for surf and the bicycle; FLAG_DONT_TRANSITION_MUSIC (set by the Pallet Town
-//! script that walks OAK's player into the lab and by the Cinnabar Pokemon Center's, cleared in the lab and in Cinnabar) only stops
-//! the fade-out of the old map's song before a warp and on a map connection, which this game does not do (a map load changes songs
-//! at the load).
+//! script that walks OAK's player into the lab and by the Cinnabar Pokemon Center's, cleared in the lab and in Cinnabar), which keeps
+//! the old map's song from fading out on the way.
 //!
 //! The screen side is `BeginNormalPaletteFade(all, delay, 0, 16 or 16, 0, black or white)`: the blend steps by two sixteenths
 //! (more with a negative delay), a step costs two frames and `delay` waiting frames, and the fade is over five frames after its
@@ -120,8 +119,13 @@ impl ScriptMusic {
             return;
         }
         if self.map != map || other_game {
+            let walked = !other_game && !self.map.is_empty();
             self.map = map.to_string();
-            self.map_loaded(default);
+            if walked {
+                self.map_changed(default);
+            } else {
+                self.map_loaded(default);
+            }
         }
     }
 
@@ -147,7 +151,12 @@ impl ScriptMusic {
     /// the song is picked again, so a `savebgm` of the entry script (OAK's lab saves OAK's song) is what plays.
     pub fn settle(&mut self) {
         if self.tail.is_none() && !self.in_battle {
-            self.map_loaded(self.default);
+            // (a song that is fading out for a new map's keeps fading: the entry script only changes which song follows)
+            if self.next.is_some() {
+                self.map_changed(self.default);
+            } else {
+                self.map_loaded(self.default);
+            }
         }
     }
 
@@ -156,12 +165,28 @@ impl ScriptMusic {
         self.tail.is_some()
     }
 
+    /// BUG-11adf03a: from one map to another the old song fades out over sixteen steps of eight frames, then the new one starts
+    /// (TryFadeOutOldMapMusic, Overworld_TryMapConnectionMusicTransition); the same song goes on.
+    fn map_changed(&mut self, default: u16) {
+        let (song, from_script) = if self.saved != 0 { (self.saved, true) } else { (default, false) };
+        if self.sounding == 0 {
+            return self.map_loaded(default);
+        }
+        self.temporary = None;
+        self.paused = false;
+        self.quiet = 0.;
+        if song == self.sounding {
+            (self.current, self.from_script, self.next) = (song, from_script, None);
+        } else if self.next.map(|n| n.0) != Some(song) {
+            self.fade_out_and_play(song, from_script);
+        }
+    }
+
     fn map_loaded(&mut self, default: u16) {
         // Overworld_PlaySpecialMapMusic (overworld.c 1014): the saved song, else (not built yet: surfing, MUS_SURF; the
         // bicycles' own songs, Overworld_MusicCanOverrideMapMusic) the location's own. Surf and the bicycle plug in here, when
         // the player can surf and ride; `gDisableMapMusicChangeOnMapLoad` too. FLAG_DONT_TRANSITION_MUSIC is not read: it only
-        // stops the fade-out of the old map's song before a warp and on a map connection (TryFadeOutOldMapMusic,
-        // Overworld_TryMapConnectionMusicTransition), and this game changes songs at the load.
+        // stops the fade-out of the old map's song (TryFadeOutOldMapMusic), in the two places its scripts set it.
         let (song, from_script) = if self.saved != 0 { (self.saved, true) } else { (default, false) };
         self.tail = None;
         self.current = song;
@@ -481,6 +506,7 @@ mod tests {
         m.command(Cmd::Save(302), 300);
         assert_eq!(m.field_song(300), (300, false), "saving plays nothing yet");
         m.sync("route", 291, false, m.saved());
+        run(&mut m, 128);
         assert_eq!(m.field_song(291), (302, true));
         m.sync("route", 291, true, m.saved());
         m.sync("route", 291, false, m.saved());
@@ -488,7 +514,24 @@ mod tests {
         assert_eq!(m.field_song(291), (302, true), "after a battle too");
         m.command(Cmd::Save(0), 291);
         m.sync("home", 300, false, m.saved());
+        run(&mut m, 128);
         assert_eq!(m.field_song(300), (300, false));
+    }
+
+    /// BUG-11adf03a: walking to a map with another song fades the old one out first; the same song goes on untouched.
+    #[test]
+    fn a_new_maps_song_comes_after_the_old_one_has_faded() {
+        let mut m = ScriptMusic::new();
+        m.sync("town", 300, false, 0);
+        m.sync("route", 291, false, 0);
+        run(&mut m, 64);
+        assert_eq!(m.field_song(291), (300, false), "the town's song is still fading");
+        assert!(m.volume() < 0.6 && m.volume() > 0.4, "{}", m.volume());
+        m.settle();
+        run(&mut m, 64);
+        assert_eq!((m.field_song(291), m.volume()), ((291, false), 1.), "128 frames");
+        m.sync("route2", 291, false, 0);
+        assert_eq!((m.field_song(291), m.volume()), ((291, false), 1.), "the same song goes on");
     }
 
     /// `fadeoutbgm` pauses the song after sixteen steps of 4 x speed frames (4 for speed 0) and the script waits for that;

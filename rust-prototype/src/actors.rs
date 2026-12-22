@@ -911,7 +911,10 @@ impl Actors {
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
                 elevation: a.current_elevation(here),
                 movement: format!("{}", a.object.movement),
-                graphics: own_class_graphics(&self.map, &a.object, crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok())),
+                graphics: own_class_graphics(&self.map, &a.object, {
+                    let table = crate::people_models::table();
+                    table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
+                }),
                 local_id: a.object.local_id,
                 leaving: a.also(),
                 invisible: !a.visible,
@@ -1104,6 +1107,10 @@ impl Actors {
                 Some(s) if a.task.is_none() => (between(s.from, s.to, s.remaining, s.duration), a.facing),
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
+    }
+    /// Whether the person stands: present, no step under way and no movement left to play (a waiting wanderer stands).
+    pub fn standing(&self, id: u16) -> bool {
+        self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none())
     }
     /// Where a person is DRAWN (C35): `displayed`, eased a little away from a standing person it would overlap (people_spacing.rs).
     /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.

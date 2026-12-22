@@ -221,7 +221,9 @@ def entries(fm, maps, ports=False):
         port = ports and is_gangway(to) and (behaviours[w['at'][1] * width + w['at'][0]] if behaviours else None) in ARROW_WARPS
         if is_gangway(to) and not port:
             continue
-        if not (port or to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
+        # V10 (BUG-ba8e76dc): FireRed's cave door (MB_CAVE_DOOR) under the sky is a mouth, also on an island's map no other map joins
+        door = _under_sky(fm) and behaviours and behaviours[w['at'][1] * width + w['at'][0]] == MB_CAVE_DOOR and to.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+        if not (port or door or to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
             continue
         x, z = w['at']
         e = next((e for e in out if e['map'] == w['map'] and any(abs(x - a) + abs(z - b) == 1 for a, b in e['cells'])), None)
@@ -235,8 +237,16 @@ def entries(fm, maps, ports=False):
         # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
         arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
         e['arrow'] = arrows.pop() if len(arrows) == 1 else None
-    return out
+    # WAY-KIND (BUG-26a22704, BUG-1664c46c): an arrow warp into another map under the sky is open ground (stone steps, or a gap between trees or rocks, which
+    # FireRed's own cells draw): no mouth and no building. A way into a cave or a room keeps its own.
+    return [e for e in out if not (e['arrow'] and _under_sky(maps.get(e['map'], {})))]
 
+
+def _under_sky(fm):
+    return fm.get('map_type') in ('MAP_TYPE_TOWN', 'MAP_TYPE_CITY', 'MAP_TYPE_ROUTE', 'MAP_TYPE_OCEAN_ROUTE')
+
+
+MB_CAVE_DOOR = 0x60
 
 # pokefirered include/constants/metatile_behaviors.h:74-77: the arrow warps, each with the step that takes one through it.
 ARROW_WARP_STEP = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
@@ -304,10 +314,9 @@ def is_sign(p, cave=False):
 
 
 def sign_cells(fm, cave=False):
-    """FireRed's sign cells: its sign props; in a cave also its `signs` (a cave's sign is a bg event, not a prop)."""
+    """FireRed's sign cells: its sign props and its `signs` (bg events: outdoors too, where props name the signs of Pallet and Route 1 alone; OWN-SIGN)."""
     cells = [tuple(p['at']) for p in fm.get('props', []) if p.get('kind') == 'sign']
-    if cave:
-        cells += [tuple(s['at']) for s in fm.get('signs', []) if tuple(s['at']) not in cells]
+    cells += [tuple(s['at']) for s in fm.get('signs', []) if s.get('at') and tuple(s['at']) not in cells]
     return cells
 
 
@@ -399,7 +408,7 @@ def is_gate_house(parts):
     return any(w in seg.lower() for p in parts for seg in (p['path'] or '').split('/')[1:2] for w in OWN_GATE_NODES)
 
 
-def front_door(verts, side, near=None):
+def front_door(verts, side):
     """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
     Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
     dict as `doors()` makes them (found False, no parts of its own)."""
@@ -413,8 +422,6 @@ def front_door(verts, side, near=None):
     lo, hi = min(v[ax] for v in front), max(v[ax] for v in front)
     mid = (lo + hi) / 2
     hw = OWN_DOOR_WIDTH / 2
-    if near is not None and hi - lo > 2 * OWN_DOOR_WIDTH:
-        mid = min(max(near, lo + hw), hi - hw)      # a row of houses: the door is at the entry's own house
     if side == 'down':
         box = (mid - hw, mid + hw, at - 0.1, at)
     elif side == 'up':
@@ -517,7 +524,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
                 dx, dz = tiles[j][0] - cx, tiles[j][1] - cz
                 inside = x0 <= tiles[j][0] <= x1 and z0 <= tiles[j][1] <= z1
                 side = 'down' if inside else (('right' if dx > 0 else 'left') if abs(dx) > abs(dz) else ('down' if dz > 0 else 'up'))
-            d = front_door(bverts[r], side, near=(tiles[j][0] if side in ('up', 'down') else tiles[j][1]) if r >= OWN_ROW_ID else None)
+            d = front_door(bverts[r], side)
             d.update(node=MADE_FRONT + (','.join(str(g) for g in sorted(buildings[r])) or 'row:%d' % (r - OWN_ROW_ID)), kind=kinds[j],
                      parts=[(p['group'], p['first']) for p in (all_parts if buildings[r] else bparts[r]) if p['group'] in buildings[r] and is_building(p)] if buildings[r]
                      else [(p['group'], p['first']) for p in bparts[r]])
@@ -921,6 +928,19 @@ def cover(tris, ground, width, height):
 
 def mat_mul(a, b):
     return [[sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+
+
+def mesh_matrix(data):
+    """The matrix that places the first mesh of a binary glTF (its node's and every parent's): a thing's file has its meshes under one root."""
+    n = struct.unpack_from('<I', data, 12)[0]
+    nodes = json.loads(data[20:20 + n])['nodes']
+    parent = {c: i for i, nd in enumerate(nodes) for c in nd.get('children', [])}
+    i = next(i for i, nd in enumerate(nodes) if 'mesh' in nd)
+    out = node_matrix(nodes[i])
+    while i in parent:
+        i = parent[i]
+        out = mat_mul(node_matrix(nodes[i]), out)
+    return out
 
 
 def node_matrix(n):

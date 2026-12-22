@@ -1,0 +1,7 @@
+{
+  "id": "island-houses-by-their-roof",
+  "areas": ["birth_island_exterior", "cape_brink", "five_island", "five_isle_meadow", "four_island", "navel_rock_exterior", "one_island", "resort_gorgeous", "sevault_canyon", "seven_island", "seven_island_trainer_tower", "six_island", "three_island", "three_isle_port", "two_island", "water_path"],
+  "changes": "The islands houses were a mix of other towns two storey and gate houses: each is a one storey town house with a roof the colour of FireRed's",
+  "gains": "island houses that match their roofs",
+  "at": "1.4.0"
+}

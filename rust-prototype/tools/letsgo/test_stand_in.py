@@ -144,7 +144,7 @@ def test_a_cell_one_walks_on_shows_its_firered_class_in_the_donors_picture_of_th
             'cliff01_com_sand01_com': ['cliff01_com', 'sand01_com'], 'wall': ['cliff09_com']}
     faces = [('grass01_com_soil01_com', up), ('grass02_com', big), ('cliff01_com_sand01_com', up), ('wall', side), ('wall', side)]
     assert stand_in.class_pictures(faces, pics.get, 'm') == dict(grass=('grass02_com', 'grass02_com'), path=('soil01_com', 'grass01_com_soil01_com'),
-                                                                 sand=('sand01_com', 'cliff01_com_sand01_com'), rock=('cliff01_com', 'cliff01_com_sand01_com'))
+                                                                 sand=('sand01_com', 'cliff01_com_sand01_com'), rock=('rock01_com', None))
     assert stand_in.pictures_in('grass01_com_soil01_com', ['soil01_com', 'grass01_com', 'grass01', 'sand01_com']) == ['grass01_com', 'soil01_com']
     try:
         stand_in.class_pictures(faces[:2], pics.get, 'one_island')
@@ -450,6 +450,33 @@ def test_a_stand_in_caves_wall_height_is_the_donors_ninetieth_percentile_run_cla
     assert stand_in.donor_looks(tris)['wall_height'] == statistics_median([2.0] * 5 + [2.8] * 5), 'the outdoor reading is the median still'
 
 
+def test_the_floor_is_the_stand_ins_own_floor_not_a_shared_blend_sheet():
+    """donors-own-floor: all 67 made caves wore greenblend01_com, the sheet with the most area."""
+    big = [((0, 0, 0), (0, 0, 9), (9, 0, 0)), ((9, 0, 0), (0, 0, 9), (9, 0, 9))]
+    small = [((x, 0, 0), (x, 0, .5), (x + .5, 0, 0)) for x in range(40)]
+    wall = [((0, 0, 3), (1, 0, 3), (1, 2.0, 3)), ((0, 0, 3), (1, 2.0, 3), (0, 2.0, 3))]
+    tris = [('greenblend01_com', t) for t in big] + [('grd007_01_r010d01', t) for t in small] + [('cliff001_01_r010d01', t) for t in wall]
+    for looks in (stand_in.donor_looks(tris, cliffs=True, own='r010d01'), stand_in.outdoor_looks(tris, own='r010d01')):
+        assert looks['floor'] == 'grd007_01_r010d01'
+    assert stand_in.donor_looks(tris, cliffs=True, own='r023d01')['floor'] == 'greenblend01_com', 'no floor of its own: the sheet, as before'
+
+
+def test_a_built_stone_tileset_gets_straight_block_walls():
+    """tanoby-built-stone: the chambers' blocks were leaning cave cliff; FireRed cuts them of stone."""
+    import import_letsgo_field as field
+    fm = made(['XXXXXX', 'X....X', 'X.XX.X', 'X.XX.X', 'X....X', 'XXXXXX'], 'secondary/tanoby_ruins')
+    assert stand_in.built_stone(fm) and not stand_in.built_stone(made(['X.'], 'secondary/navel_rock'))
+    looks = stand_in.built_looks(dict(floor='f', wall='cliff01', top='cliff02', wall_height=2.0, band_height=1.0))
+    assert looks == dict(floor='f', wall=stand_in.BUILT_STONE[2], wall_height=2.0)
+    rock = lambda x, z: fm['tiles'][z][x] == 'X'
+    faces, meshes = field.sevii_wall_faces('made_up', fm, lambda x, z: 0.0, looks, rock, None, lambda *a: None, floors=False)
+    assert not meshes and not faces.get('wall2') and not faces.get('lip') and faces['wall']
+    for q in faces['wall']:
+        level = len({round(v[1], 3) for v in q}) == 1
+        upright = len({round(v[0], 3) for v in q}) == 1 or len({round(v[2], 3) for v in q}) == 1
+        assert level or upright, ('a face leans', q)
+
+
 def statistics_median(v):
     import statistics
     return statistics.median(v)
@@ -461,22 +488,20 @@ if __name__ == '__main__':
     print('ok')
 
 
-def test_a_sevii_cave_s_ground_has_no_riser_and_each_ledge_still_drops():
-    # BUG-f351f9b6 over world.json: a side ledge's row (Dotted Hole 1F's, Icefall Cave 1F's, Mt. Ember Ruby Path 1F's) made the whole row a
-    # step of half a tile, so cells one walks on at one level stood half a tile apart (S-31's risers: 26, 26 and 17). The Sevii caves' ground
-    # takes the rules of every map on FireRed's ground (firered_levels): no riser, and every ledge falls enough for the game to draw its lip.
+def test_a_sevii_cave_s_ledges_still_drop():
+    # D-1352 over world.json: a made cave's ground is the plan's (cave_plan.py): one height a level, so cells of one level never stand apart (the risers
+    # BUG-f351f9b6 mended), and every ledge still falls enough for the game to draw its lip.
     import import_letsgo_field as field
     maps = field.world()
-    risers, shallow = {}, {}
+    shallow = {}
     for m in field.sevii_maps(maps):
         fm = maps[m]
-        res, grid = field.sevii_cave_ground(fm, log=lambda *a: None)
-        if field.riser_pairs(fm, grid, res):
-            risers[m] = field.riser_pairs(fm, grid, res)
-        low = [c for c, (top, foot) in field.ledge_drops(fm, res, grid).items() if top - foot < field.LIP_MIN_DROP]
+        res, grid = field.sevii_cave_ground(fm)
+        way = {(x, z): d for x, z, d in field.ledge_cells(fm)}
+        jumped = lambda c: all(fm['tiles'][c[1] + k * way[c][1]][c[0] + k * way[c][0]] != 'X' for k in (-1, 1))      # rock at an end: nobody jumps it
+        low = [c for c, (top, foot) in field.ledge_drops(fm, res, grid).items() if jumped(c) and top - foot < field.LIP_MIN_DROP]
         if low:
             shallow[m] = low
-    assert not risers, risers
     assert not shallow, shallow
 
 
@@ -645,13 +670,8 @@ def test_a_class_never_wears_a_picture_the_donor_shows_on_more_steep_area_than_f
     faces = [('cliff02_area02_grass01_com', big), ('cliff02_area02', up), ('cliff02_area02', side), ('cliff02_area02', side), ('cliff02_area02', side), ('rock01_com', small), ('grass01_com', up), ('soil01_com', up), ('sand01_com', up)]
     got = stand_in.class_pictures(faces, of, 'm')
     assert got['rock'][0] == 'rock01_com'
-    # without a flat rock picture the import stops and names the class: no side picture is laid flat
-    try:
-        stand_in.class_pictures([f for f in faces if f[0] != 'rock01_com'], of, 'm')
-    except stand_in.SeviiError as e:
-        assert 'rock' in str(e)
-    else:
-        raise AssertionError('a class whose only picture is a cliff side must stop the import')
+    # with no flat rock face on the donor the rock's picture is still the named one: no side picture is laid flat
+    assert stand_in.class_pictures([f for f in faces if f[0] != 'rock01_com'], of, 'm')['rock'] == ('rock01_com', None)
     assert stand_in.CLASS_DONORS['rock'] == ('area02', 'town001_00') and stand_in.CLASS_DONORS['sand'] == ('area02', 'road020_00')
     assert stand_in.CLASS_DONORS['path'] == ('area02', 'road022_00'), 'the islands\' paths wear a Kanto route\'s light soil'
 
