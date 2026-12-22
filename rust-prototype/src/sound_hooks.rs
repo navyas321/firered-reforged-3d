@@ -111,6 +111,12 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("bike.bell", Sound::Effect("SE_BIKE_BELL")),
     ("ice.crack", Sound::Effect("SE_ICE_CRACK")),
     // The town map's cursor (region_map.c PlaySEForSelectedMapsec 1168, 3934) and the level-up window coming in (battle_controller_player.c 1228).
+    ("map.open", Sound::Effect("SE_CARD_OPEN")),
+    ("map.open_gate", Sound::Effect("SE_ROTATING_GATE")),
+    ("map.close", Sound::Effect("SE_CARD_FLIPPING")),
+    ("map.turn", Sound::Effect("SE_BAG_CURSOR")),
+    ("map.page", Sound::Effect("SE_M_SWIFT")),
+    ("map.press", Sound::Effect("SE_M_HYPER_BEAM2")),
     ("map.place", Sound::Effect("SE_DEX_SCROLL")),
     ("map.fly_place", Sound::Effect("SE_DEX_PAGE")),
     ("map.button", Sound::Effect("SE_M_SPIT_UP")),

@@ -252,6 +252,10 @@ impl BoxesScreen {
         if self.release.is_some() {
             return false;
         }
+        // B that leaves the storage is SE_PC_OFF alone (`controls`).
+        if hook == "menu.back" && self.item_menu.is_none() && self.actions.is_none() {
+            return self.held.is_none() && !self.choosing;
+        }
         hook == "menu.confirm" && (self.item_menu.is_some() || self.actions == Some(ITEM))
     }
     /// The BAG picked (or B went back): the boxes are back as they were. GIVE says nothing (GiveChosenBagItem,
@@ -513,6 +517,10 @@ pub(super) fn controls(mut screen: ResMut<BoxesScreen>, mut session: ResMut<Sess
         if screen.held.is_some() {
             screen.held = None;
         } else {
+            if !screen.choosing {
+                // Task_OnBPressed (pokemon_storage_system_tasks.c 2025): leaving the storage.
+                super::sound_device::ask("pc.off");
+            }
             screen.open = false;
             screen.just_closed = true;
         }
