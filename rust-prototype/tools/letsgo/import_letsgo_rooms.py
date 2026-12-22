@@ -4496,6 +4496,14 @@ def binoculars_piece(out, w, d, colour=None):
     return _made_parts(out, [("foot", (0.30, 0.32, 0.36, 1.0), feet), ("post", (0.55, 0.57, 0.62, 1.0), posts), ("tube", tone(colour, (0.72, 0.24, 0.22, 1.0)), tubes)])
 
 
+def diary_piece(out, w, d, colour=None):
+    """The Pokemon Mansion's diaries, which no part of Let's Go's names: an open book on a small wooden stand on FireRed's cell (a plain block before)."""
+    stand = [((-0.3, 0.62, -0.24), (0.3, 0.7, 0.24)), ((-0.07, 0.04, -0.07), (0.07, 0.62, 0.07)), ((-0.22, 0.0, -0.18), (0.22, 0.04, 0.18))]
+    cover = [((-0.27, 0.7, -0.19), (0.27, 0.73, 0.19))]
+    pages = [((-0.25, 0.73, -0.17), (-0.01, 0.77, 0.17)), ((0.01, 0.73, -0.17), (0.25, 0.77, 0.17))]
+    return _made_parts(out, [("stand", (0.45, 0.30, 0.18, 1.0), stand), ("cover", (0.55, 0.16, 0.14, 1.0), cover), ("pages", (0.93, 0.90, 0.80, 1.0), pages)])
+
+
 def gold_grave_piece(out, w, d, colour=None):
     """rooms-causes row 19: FireRed's gold grave (the Pokemon Tower), one to a cell: a low base, an upright stone with a rounded head and a darker plate on its face."""
     base, stone, plate = [], [], []
@@ -4994,6 +5002,8 @@ def maker_for(info, kind):
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k == "diary":
+        return "diary"
     if k == "stair panel":
         return "stair_panel"
     if k in ("armchair", "settee"):
@@ -5820,6 +5830,15 @@ def cuts_red(kind, height, plan):
     """walkable-furniture: a walked seat (a chair, a stool, a sofa) whose back would stand between RED and the camera (it faces north: the camera looks from the south) and reaches over his
     waist as he sits on it: such a seat is not used; the low one made by rule is."""
     return kind in ("walked chair", "walked stool", "walked sofa", "armchair", "stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
+
+
+def swallows_its_cells(kind, width, depth, plan):
+    """A seat walked on (`width` x `depth` cells as the part stands) that is over twice FireRed's largest of the kind and more: the part is a whole group of seats
+    (Silph Co. 9F's sofas, 21 x 6 cells, taken for one chair), and it would stand over the floor."""
+    if not (kind.startswith("walked ") or kind in ("armchair", "stool")):
+        return False
+    wants = [max(p["size"]) for p in plan if p["kind"] == kind]
+    return bool(wants) and max(width, depth) > 2 * max(wants) + 0.5
 
 
 def stood_on(item, info, surface):
@@ -7630,6 +7649,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                 made_here[kind] = want
                 made_by_how[kind] = maker_for(scoped(table["kinds"][kind], name), kind)
                 continue
+            if found and swallows_its_cells(kind, (found[2][0][1] - found[2][0][0]) / UNIT, (found[2][2][1] - found[2][2][0]) / UNIT, plans[name]):
+                log(f"rooms: {name}: {kind}: the part found is a whole group of seats, far over its cells: made by rule")
+                made_here[kind] = want
+                made_by_how[kind] = maker_for(scoped(table["kinds"][kind], name), kind)
+                continue
             if found and made_instead_of_anywhere(kind, found[-1], info["class"], stairs, frozen(name)):
                 made_here[kind] = want
                 made_by_how[kind] = maker_for(scoped(table["kinds"][kind], name), kind)
@@ -8401,7 +8425,7 @@ def quay_rail_piece(out, w, d, colour=None):
 MAKERS.update({"rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "papers": papers_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
-               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
+               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "diary": diary_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
 
 
 def wall_tinted(rooms_data, name, tint):
