@@ -6621,8 +6621,8 @@
     "2ae",
     "2af"
    ],
-   "kind": "unclear",
-   "note": "knocked-over plant and objects on the floor (burglary mess)"
+   "kind": "plant",
+   "note": "RC-27: knocked-over plant and objects on the floor (burglary mess)"
   },
   {
    "tileset": "secondary/fuchsia_gym",

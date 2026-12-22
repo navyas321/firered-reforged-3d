@@ -137,7 +137,7 @@ WALKABLE = [
 
 
 CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,)): "boxes",
-                    ("BurgledHouse", (0x2ae, 0x2af, 0x2b0)): "plant"}
+                    ("BurgledHouse", (0x2ae, 0x2af)): "plant"}
 
 # RC-28 (Vermilion City, the S.S. ANNE, Routes 5, 6, 11): the "unclear" metatiles of these rooms are named from FireRed's
 # pictures of them (research/furniture-work/rooms/SSAnne_*.png and the others) by the builder, for the planning session

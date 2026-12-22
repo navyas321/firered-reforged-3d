@@ -8833,6 +8833,25 @@
           0.9200000166893005,
           0.9200000166893005
         ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            7
+          ],
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "plant",
+        "side": "north",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
       }
     ],
     "CeruleanCity_House3": [
@@ -51852,6 +51871,21 @@
     ],
     "SSAnne_1F_Room1": [
       {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -51954,6 +51988,21 @@
       }
     ],
     "SSAnne_1F_Room2": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "against_wall": true,
         "cells": [
@@ -52058,6 +52107,21 @@
     ],
     "SSAnne_1F_Room3": [
       {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -52160,6 +52224,21 @@
       }
     ],
     "SSAnne_1F_Room4": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "against_wall": true,
         "cells": [
@@ -52264,6 +52343,21 @@
     ],
     "SSAnne_1F_Room5": [
       {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -52367,6 +52461,21 @@
     ],
     "SSAnne_1F_Room6": [
       {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -52469,6 +52578,21 @@
       }
     ],
     "SSAnne_1F_Room7": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "against_wall": true,
         "cells": [
@@ -52624,6 +52748,81 @@
         "size": [
           2.0,
           3.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            20,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            24,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -53601,6 +53800,66 @@
       }
     ],
     "SSAnne_B1F_Corridor": [
+      {
+        "cells": [
+          [
+            4,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "cells": [
           [
@@ -54726,6 +54985,36 @@
         "cells": [
           [
             2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "porthole",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
             1
           ]
         ],
