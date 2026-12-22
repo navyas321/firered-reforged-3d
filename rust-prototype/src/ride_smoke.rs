@@ -1669,9 +1669,9 @@ pub(super) fn drive(
                 Some((Hs::Scene, frame)) if frame >= firered_native_prototype::hatch::starts().wobbles[0] + 40 && !sm.shots.iter().any(|f| f == "ride-daycare-10-hatch-wobbles.png") => shot(sm, &mut c, "ride-daycare-10-hatch-wobbles"),
                 Some((Hs::Hatched, _)) if !sm.shots.iter().any(|f| f == "ride-daycare-11-hatched.png") => shot(sm, &mut c, "ride-daycare-11-hatched"),
                 Some((Hs::Hatched, _)) if sm.t % 30 == 0 => keys.press(KeyCode::Space),
-                // The nickname question: the cursor is on YES; down, then A answers NO.
+                // The nickname question: the cursor is on YES; down, then A answers NO (never on YES: that opens the naming screen, C04 12-22).
                 Some((Hs::Ask(0), _)) if sm.t % 30 == 0 => keys.press(KeyCode::ArrowDown),
-                Some((Hs::Ask(_), _)) if sm.t % 30 == 15 => keys.press(KeyCode::Space),
+                Some((Hs::Ask(1), _)) if sm.t % 30 == 15 => keys.press(KeyCode::Space),
                 Some(_) if sm.t > 6000 => {
                     sm.ran_out("the hatching scene never ended".to_string());
                     sm.next();

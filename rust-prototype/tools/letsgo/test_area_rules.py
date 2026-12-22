@@ -1322,7 +1322,7 @@ def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_
     assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
 
 
-def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=()):
+def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=(), gate_tris=()):
     """mountain_step run to its end on a mountain of 4 by 3 cells; (its answer, the cells that take the made mass)."""
     import import_letsgo_field as field
     import stand_in
@@ -1344,6 +1344,9 @@ def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=()):
     fm['tilesets'] = ['primary/general', 'secondary/x']
     fm['cells'] = [113 if ch == 'X' else 0 for row in fm['tiles'] for ch in row]
     heights = dict(fill=[], cover=[[0.0] * 6 for _ in range(5)])
+    if gate_tris:      # import_map's order: the placed gate takes its cells first
+        import gate_opening
+        gate_opening.cover_gate_cells(heights, gate_opening.covered_cells(gate_tris, fm['tiles']))
     got = field.mountain_step(str(tmp_path), 'made_up', fm, heights, lambda x, z: 0.0, [], md_list, str(tmp_path), {}, lambda s: None, gates=gates, trees=trees)
     return got, made
 
@@ -1361,3 +1364,39 @@ def test_the_made_mountain_stays_off_a_gate_and_off_the_models_trees(tmp_path, m
     tree = [((3.4, 1.5, 2.4), (4.6, 1.5, 2.4), (4.6, 1.5, 3.6)), ((3.4, 1.5, 2.4), (4.6, 1.5, 3.6), (3.4, 1.5, 3.6))]      # over cell (4,3)
     got, made = mountain_made(tmp_path, monkeypatch, MD, gates=[gate], trees=tree)
     assert got and made == {(x, z) for x in range(1, 5) for z in range(1, 4)} - {(1, 1), (2, 1), (4, 3)}, sorted(made)
+
+
+def test_a_prop_with_its_middle_on_a_walked_cell_is_seated_on_the_nearest_blocked_cell():
+    """RE-SEAT: a lamp of the map's own model standing on a cell FireRed walks was taken away; it is moved to the nearest free blocked cell."""
+    fm = made_map(['......', 'XXXXXX', '......', '......', '......'])
+    ground = lambda x, z: 0.0
+    lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
+    res = area_rules.reseat([lamp], fm, ground)
+    assert not res['left_out'], res
+    moved = area_rules.moved_part(lamp, res['moved'][lamp['key']])
+    assert area_rules.cell_of(*moved['centre']) == (3, 1), moved['centre']
+    assert not any(area_rules.walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in area_rules.standing_samples_of(dict(kind='prop', parts=[moved], centre=moved['centre'], bbox=moved['bbox']), ground))
+    gone, kept, n = area_rules.cull([moved], fm, ground)
+    assert lamp['key'] not in gone and len(kept) == 1
+
+
+def test_a_prop_with_no_place_is_named_not_lost():
+    fm = made_map(['......'] * 5)
+    lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
+    res = area_rules.reseat([lamp], fm, lambda x, z: 0.0)
+    assert not res['moved'] and [r['thing'] for r in res['left_out']] == ['lamp01_x'] and res['left_out'][0]['why'], res
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.reseat(" in src and "props_left_out=report.get('props_left_out', [])" in src
+
+
+def test_a_cave_gate_in_a_mountain_keeps_no_made_mass_between_its_posts(tmp_path, monkeypatch):
+    """Review of #1703, M2: the gate covers its cells and the mountain comes after it, in import_map's order, to the walls file."""
+    import json
+    import import_letsgo_field as field
+    post = lambda x: [((x, 0.0, 1.6), (x + 0.2, 0.0, 1.6), (x, 2.0, 1.6)), ((x, 0.0, 2.4), (x + 0.2, 0.0, 2.4), (x, 2.0, 2.4))]
+    got, made = mountain_made(tmp_path, monkeypatch, MD, gate_tris=post(1.6) + post(3.2))      # posts beside the way in: cells (2,2) and (3,2) between them
+    assert got and not {(2, 2), (3, 2)} & made and (1, 1) in made, sorted(made)
+    hj = dict(gate_cells=[[2, 2], [3, 2]], mountain=[[1, 1]])
+    assert field.walls_without_no_cube(str(tmp_path), 'made_up', [[2, 2], [1, 1], [4, 3]], hj) == [[4, 3]]
+    src = open(field.__file__, encoding='utf-8').read()
+    assert src.index('gate_opening.cover_gate_cells(heights') < src.index('cliff_face = mountain_step(') and 'card_bare=' not in src

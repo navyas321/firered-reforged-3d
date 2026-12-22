@@ -1,0 +1,7 @@
+{
+  "id": "lamps-and-benches-take-a-free-cell",
+  "areas": ["celadon", "cerulean", "cinnabar_island", "fuchsia", "lavender", "pewter", "route17", "route23", "safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west", "saffron", "saffron_connection", "vermilion", "victory_road_1f", "victory_road_2f", "victory_road_3f", "viridian"],
+  "changes": "Lamps, benches, flower beds and cans Let's Go stands where FireRed walks were left out: they stand on the nearest free cell",
+  "gains": "each town's own lamps and benches",
+  "at": "1.4.0"
+}

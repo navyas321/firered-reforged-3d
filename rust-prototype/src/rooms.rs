@@ -1190,6 +1190,8 @@ pub struct FittedRun {
     pub want: [f32; 2],
     pub path: String,
     pub size: [f32; 3],
+    /// Design own rooms (O4): the first cell (by row, then column) of the one run this file is for; None: every run of its size.
+    pub at: Option<[i32; 2]>,
 }
 /// BUG-cf3f1557: the fitted files of a kind's entry in rooms.json (`fitted`). Empty when the entry has none (every entry before, and every kind
 /// the import did not fit): the game then lays the kind's own file on every run, as before. An entry of the list that is not whole is skipped.
@@ -1204,14 +1206,77 @@ pub fn fitted_runs(piece: &serde_json::Value) -> Vec<FittedRun> {
                 want: [num(&f["want"], 0)?, num(&f["want"], 1)?],
                 path: f["path"].as_str()?.to_owned(),
                 size: [num(&f["size"], 0)?.max(0.01), num(&f["size"], 1)?.max(0.01), num(&f["size"], 2)?.max(0.01)],
+                at: num(&f["at"], 0).zip(num(&f["at"], 1)).map(|(x, y)| [x as i32, y as i32]),
             })
         })
         .collect()
 }
 /// BUG-cf3f1557: which fitted file a run of `want_w` x `want_d` cells (its side's frame) lays: the one made for that run, within FIT_MATCH;
-/// None when there is none (no `fitted`, or no file for this run), and the kind's own file is laid.
-pub fn fitted_index(runs: &[[f32; 2]], want_w: f32, want_d: f32) -> Option<usize> {
-    runs.iter().position(|r| (r[0] - want_w).abs() < FIT_MATCH && (r[1] - want_d).abs() < FIT_MATCH)
+/// None when there is none (no `fitted`, or no file for this run), and the kind's own file is laid. `runs`: each file's size and place; `first`:
+/// the run's first cell. A file made for this very place is taken before one made for any run of the size; another place's file never.
+pub fn fitted_index(runs: &[([f32; 2], Option<[i32; 2]>)], want_w: f32, want_d: f32, first: [i32; 2]) -> Option<usize> {
+    let sized = |r: &[f32; 2]| (r[0] - want_w).abs() < FIT_MATCH && (r[1] - want_d).abs() < FIT_MATCH;
+    runs.iter().position(|(r, at)| sized(r) && *at == Some(first)).or_else(|| runs.iter().position(|(r, at)| sized(r) && at.is_none()))
+}
+
+/// Design own rooms (O6, O7): the room's own shell and the things FireRed has no cell for, as rooms.json holds them (`shell`, `extras`). The
+/// import's boxes and places are in cells edge to edge (cell x spans x..x+1); the game's cell x is centred on x.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shell {
+    /// The box of the floor: (west, north, east, south), edge to edge.
+    pub bounds: Option<[f32; 4]>,
+    /// The file of the floor.
+    pub floor: Option<String>,
+    /// The files of the north, west and east sides.
+    pub sides: [Option<String>; 3],
+    /// (file, where its middle stands, in the game's cells, quarter turns, scale).
+    pub extras: Vec<(String, [f32; 2], i32, f32)>,
+}
+
+pub const SHELL_SIDES: [&str; 3] = ["N", "W", "E"];
+
+impl Shell {
+    /// The shell of a room's entry in rooms.json; empty for an entry without one. `bounds` comes with the floor or, with sides alone, `shell.box`.
+    pub fn of(room: &serde_json::Value) -> Shell {
+        let shell = &room["shell"];
+        let num = |v: &serde_json::Value| v.as_f64().map(|x| x as f32);
+        let corner = |v: &serde_json::Value| Some([num(&v.get(0)?.clone())?, num(&v.get(1)?.clone())?]);
+        let at_box = |v: &serde_json::Value| {
+            let (a, b) = (corner(v.get(0)?)?, corner(v.get(1)?)?);
+            Some([a[0], a[1], b[0], b[1]])
+        };
+        let path = |v: &serde_json::Value| v["path"].as_str().map(str::to_owned);
+        Shell {
+            bounds: at_box(&shell["box"]).or_else(|| at_box(&shell["floor"]["box"])),
+            floor: path(&shell["floor"]),
+            sides: SHELL_SIDES.map(|side| path(&shell["sides"][side])),
+            extras: room["extras"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| {
+                    let at = corner(&e["at"])?;
+                    Some((path(e)?, [at[0] - 0.5, at[1] - 0.5], e["turn"].as_i64().unwrap_or(0) as i32, num(&e["scale"]).unwrap_or(1.)))
+                })
+                .collect(),
+        }
+    }
+    /// Where the shell's files stand: the middle of its box, in the game's cells.
+    pub fn middle(&self) -> [f32; 2] {
+        self.bounds.map_or([0., 0.], |b| [(b[0] + b[2]) / 2. - 0.5, (b[1] + b[3]) / 2. - 0.5])
+    }
+    /// Whether the shell's floor lies on `cell`: the game's own tile is not drawn there.
+    pub fn covers_floor(&self, cell: Cell) -> bool {
+        let (x, y) = (cell.0 as f32, cell.1 as f32);
+        self.floor.is_some() && self.bounds.is_some_and(|b| x >= b[0] && x < b[2] && y >= b[1] && y < b[3])
+    }
+    /// Whether a side of the shell stands where `wall` (a drawn wall's box) is: beyond that side's edge of the floor box, along it.
+    pub fn covers_wall(&self, wall: Rect) -> bool {
+        let Some(b) = self.bounds else { return false };
+        let (x, z) = (wall.centre()[0] + 0.5, wall.centre()[1] + 0.5);
+        let (inside_x, inside_z) = (x > b[0] && x < b[2], z > b[1] && z < b[3]);
+        (self.sides[0].is_some() && inside_x && z < b[1]) || (self.sides[1].is_some() && inside_z && x < b[0]) || (self.sides[2].is_some() && inside_z && x > b[2])
+    }
 }
 
 /// room-low-blocks (a): the cap of a ledge box in a built room, in the wall's own picture (never the plain WOOD colour): the box's rectangle a
@@ -3313,6 +3378,41 @@ mod tests {
         assert_eq!(on_wall_face(&[wall(2.9, 3.1)], Side::West, west).lo, [2.9, 0.5], "from the west side too");
     }
 
+    fn made_shell() -> Shell {
+        Shell::of(&serde_json::json!({"shell": {"floor": {"path": "f.glb", "box": [[0, 1], [13, 13]]}, "sides": {"N": {"path": "n.glb"}}},
+            "extras": [{"path": "e.glb", "at": [2.0, 3.5], "turn": 1, "scale": 0.5}]}))
+    }
+
+    #[test]
+    fn a_shell_floor_is_drawn_in_place_of_the_tiles_inside_its_box() {
+        let s = made_shell();
+        assert_eq!((s.floor.as_deref(), s.middle()), (Some("f.glb"), [6., 6.5]));
+        assert!(s.covers_floor(Cell(0, 1)) && s.covers_floor(Cell(12, 12)));
+        assert!(!s.covers_floor(Cell(13, 5)) && !s.covers_floor(Cell(5, 0)));
+        assert!(!Shell::default().covers_floor(Cell(5, 5)));
+    }
+
+    #[test]
+    fn a_shell_side_is_drawn_in_place_of_that_sides_strip() {
+        let s = made_shell();
+        assert!(s.covers_wall(Rect::of_cell(Cell(5, 0))), "the north wall's cell");
+        assert!(!s.covers_wall(Rect::of_cell(Cell(-1, 5))) && !s.covers_wall(Rect::of_cell(Cell(13, 5))), "no west or east file: those strips stay");
+        assert!(!s.covers_wall(Rect::of_cell(Cell(5, 6))), "a wall inside the room stays");
+    }
+
+    #[test]
+    fn an_extra_is_laid_at_its_place() {
+        assert_eq!(made_shell().extras, vec![("e.glb".to_string(), [1.5, 3.0], 1, 0.5)]);
+    }
+
+    #[test]
+    fn a_fitted_row_is_taken_by_its_place() {
+        let runs = [([2.0, 1.0], Some([0, 8])), ([2.0, 1.0], Some([8, 8])), ([1.0, 1.0], None)];
+        assert_eq!(fitted_index(&runs, 2.0, 1.0, [8, 8]), Some(1));
+        assert_eq!(fitted_index(&runs, 2.0, 1.0, [4, 8]), None, "another place's own thing is not laid here");
+        assert_eq!(fitted_index(&runs, 1.0, 1.0, [4, 8]), Some(2));
+    }
+
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
     #[test]
     fn the_outer_wall_goes_on_past_a_thick_wall_that_ends_on_the_maps_edge() {
@@ -4405,14 +4505,14 @@ mod tests {
         ]});
         let runs = fitted_runs(&with);
         assert_eq!(runs.len(), 2, "the entry that is not whole is skipped");
-        assert_eq!(runs[1], FittedRun { want: [0.92, 1.92], path: "letsgo/rooms/silphco_2f_telephone_fit_92x192.glb".into(), size: [0.92, 0.823, 1.92] });
-        let wants: Vec<[f32; 2]> = runs.iter().map(|r| r.want).collect();
-        assert_eq!(fitted_index(&wants, 0.92, 1.92), Some(1), "the run into the room lays its own file");
-        assert_eq!(fitted_index(&wants, 1.92, 0.92), Some(0), "the run along the wall lays its own file");
-        assert_eq!(fitted_index(&wants, 2.92, 0.92), None, "a run with no file of its own lays the kind's own");
+        assert_eq!(runs[1], FittedRun { want: [0.92, 1.92], path: "letsgo/rooms/silphco_2f_telephone_fit_92x192.glb".into(), size: [0.92, 0.823, 1.92], at: None });
+        let wants: Vec<([f32; 2], Option<[i32; 2]>)> = runs.iter().map(|r| (r.want, r.at)).collect();
+        assert_eq!(fitted_index(&wants, 0.92, 1.92, [3, 3]), Some(1), "the run into the room lays its own file");
+        assert_eq!(fitted_index(&wants, 1.92, 0.92, [3, 3]), Some(0), "the run along the wall lays its own file");
+        assert_eq!(fitted_index(&wants, 2.92, 0.92, [3, 3]), None, "a run with no file of its own lays the kind's own");
         let without = serde_json::json!({"path": "letsgo/rooms/silphco_9f_telephone.glb", "size": [2.946, 0.823, 0.92]});
         assert!(fitted_runs(&without).is_empty());
-        assert_eq!(fitted_index(&[], 0.92, 1.92), None, "no fitted files: the kind's own file on every run");
+        assert_eq!(fitted_index(&[], 0.92, 1.92, [3, 3]), None, "no fitted files: the kind's own file on every run");
     }
 
     /// D-1122 (BUG-a75f8d23, the other half): LORELEI's house on Four Island is built. Her dolls (FireRed's doll script, Npc::is_doll) rest on
