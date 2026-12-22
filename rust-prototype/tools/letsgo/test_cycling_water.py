@@ -26,3 +26,12 @@ def test_the_cycling_roads_inner_water_is_drawn_as_water_and_its_lawn_cut():
         assert over(x, 'sea'), 'water on cell %d' % x
         assert not [t for t in over(x, 'grass') if all(v[1] > -0.45 for v in t)], 'no lawn over the water of cell %d' % x
     assert over(0, 'grass'), 'the lane keeps its ground'
+
+
+def test_the_last_pass_marks_no_ground_of_the_games_on_that_water():
+    import late_bare
+    folder = tempfile.mkdtemp()
+    ground = ground_scene(folder, [0], [[0.0] * 3])
+    fm = dict(fm_of(['...']), behaviors=[0, 0x1B, 0])
+    add, _ = late_bare.plan([ground], fm, [['0'] * 3], 1)
+    assert add == [(0, 2)], 'the bare lane cell is marked, the water cell is not'

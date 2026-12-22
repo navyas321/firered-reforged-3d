@@ -34,6 +34,15 @@ def cell_hash(x, z):
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
+MB_CYCLING_ROAD_WATER = 0x1B
+
+
+def cycling_water(fm):
+    """route17-canals (BUG-18d92d0a): the water under the Cycling Road: open cells of this behaviour, which FireRed draws as water and RED surfs."""
+    behaviours, w = fm.get('behaviors') or [], len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(behaviours) if b == MB_CYCLING_ROAD_WATER}
+
+
 def roofed_water(fm):
     """BUG-1aadb31e (Vermilion (11..15,14)): the cells under a roof that stands out over the water: passable cells at the water's own elevation (1, behaviour 0) with no
     way to them from land. FireRed draws water under the roof; a walk deck laid on them stood apart in the sea."""
