@@ -213,8 +213,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Not built yet:**
 
 - Sevii Islands: Made from Let's Go's pieces by rule, as Let's Go has none. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) have a Let's Go cave's floor, rock walls two to three tiles high and no ceiling. Berry Forest and Pattern Bush are simple ground with trees. Outdoors, cells you cannot walk on are low, flat-topped cliff blocks.
-- Game: The help system, the quest log and Teachy TV are coming in a later version.
-- Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
+- Game: The quest log is coming in a later version.
 
 **Left out on purpose:**
 
