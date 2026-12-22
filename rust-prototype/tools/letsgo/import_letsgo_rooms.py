@@ -733,7 +733,8 @@ _ASKED = set()                           # (romfs, key) this worker has been ask
 class Model:
     """A Let's Go room model: its parts (named bones) with the vertices under each."""
 
-    def __init__(self, romfs, key):
+    def __init__(self, romfs, key, data=None):
+        """`data`: the model file's bytes where it lies in no room folder (a harbour pier in an area pack)."""
         global _SHARED_BYTES
         folder, name = key.split("/")
         self.key, self.folder = key, folder
@@ -742,7 +743,9 @@ class Model:
             _SHARED.move_to_end((romfs, key))
             self.m, self.children, self.meshes, self.decoded, self.placed, self.rests = held[0]
         else:
-            if folder == KIT:
+            if data is not None:
+                self.m = gfbmdl.load(data)
+            elif folder == KIT:
                 self.m = kit_model(romfs, name)
             else:
                 self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
@@ -5880,6 +5883,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         return [folder + "/" + f[:-len(".gfbmdl")] for f in sorted(os.listdir(base)) if f.endswith(".gfbmdl")]
 
     manifest = {"rooms": {}}
+    cache_quay = {}
     scaled = []
     alts_of = {}   # furn-never-left-out: (room, kind) -> {run: the piece that fits that run}
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
@@ -6913,7 +6917,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         for kind, cells in unaccounted(plans[name], entry):
             log(f"rooms: {name}: ACCOUNT: FireRed's {kind} at {cells} has no piece")
-        if own_room_named(name) and fr_box:
+        if own_room_named(name) and fr_box and not room.get("quay"):
             # O6, O7: the room's own floor and sides, and what FireRed has no cell for.
             taken = set()
             for ch in chosen.values():
@@ -6934,6 +6938,12 @@ def make_rooms(run, rooms, log=print, announce=None):
             if extras:
                 entry["extras"] = extras
                 log(f"rooms: {name}: {len(extras)} thing(s) FireRed has no cell for: {[e['source'] for e in extras]}")
+        if room.get("quay"):
+            # D-1389: a harbour is a quay hall (quay_room): the quay's floor, red wall, rails, sea, rocks, gangway and ferry, over the gate's hall
+            import quay_room
+            if "quay" not in cache_quay:
+                cache_quay["quay"] = quay_room.sources(sys.modules[__name__], romfs, work, pier=room["quay"])
+            quay_room.dress(entry, fr, plans[name], cache_quay["quay"], dest, name, log=log)
         manifest["rooms"][name] = entry
 
     while WAY_NOTES:
@@ -7236,7 +7246,12 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"round_window": round_window_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+def quay_rail_piece(out, w, d, colour=None):
+    """D-1389: stands for a run of a harbour's rail until the room is dressed (quay_room.dress lays the handrail at its place and takes this file's place)."""
+    return _made_parts(out, [("rail", tone(colour, (0.22, 0.61, 0.45, 1.0)), [((-w / 2, 0.6, -0.1), (w / 2, 0.72, 0.1))])])
+
+
+MAKERS.update({"round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece})

@@ -828,6 +828,11 @@
    "letsgo": [],
    "made": "office_desk"
   },
+  "quay rail": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "quay_rail"
+  },
   "cabin door": {
    "class": "wall",
    "letsgo": [],
@@ -6277,6 +6282,7 @@
    "tileset": "secondary/island_harbor",
    "ids": [
     "28c",
+    "28d",
     "28e",
     "28f",
     "294",
@@ -6284,13 +6290,21 @@
     "296",
     "297",
     "29d",
+    "2a5"
+   ],
+   "kind": "quay rail",
+   "note": "the quay's green railings and posts, standing on floor"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
     "2ac",
     "2ad",
     "2ae",
     "2af"
    ],
-   "kind": "pier",
-   "note": "walkable pier with rails and a ladder into the sea"
+   "kind": "sea",
+   "note": "the sea at the pier's end: its rock rim and the gangway's cell (MB_OCEAN_WATER)"
   },
   {
    "tileset": "secondary/island_harbor",
@@ -6298,10 +6312,8 @@
     "288",
     "289",
     "28a",
-    "28d",
     "290",
     "298",
-    "2a5",
     "2c3",
     "2c4",
     "2cb",
@@ -6310,7 +6322,7 @@
     "2cd"
    ],
    "kind": "wall",
-   "note": "harbor building walls, pillars and the railing along the quay"
+   "note": "harbor building walls and pillars"
   },
   {
    "tileset": "secondary/island_harbor",
