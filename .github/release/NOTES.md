@@ -235,6 +235,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Cerulean City torn sheets of dirt lie over the steps by the water and beside the Pokémon Center.
 - Maps: On Route 4 a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: The ends of ledge rows are torn in Pewter City and on Routes 1 and 22.
+- Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
 - Maps: Silph Co.'s desks on 2F to 8F and the two grey tables on 10F are drawn as plain white blocks.
