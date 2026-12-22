@@ -1,0 +1,9 @@
+{
+  "id": "fuchsias-zoo-pens-have-ground",
+  "areas": [
+    "fuchsia"
+  ],
+  "changes": "The ground of Fuchsia City's zoo pens was a deep black pit; the pens have grass floors level with the zoo",
+  "gains": "zoo pens with ground",
+  "at": "1.3.3"
+}

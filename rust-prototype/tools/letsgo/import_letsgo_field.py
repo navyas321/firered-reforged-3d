@@ -150,7 +150,7 @@ MAPS = {
     'route17': dict(north=True, own_ground=True, lane=True, lane_no_fence={(6, 137): _R17_RAIL_NO_FENCE, (18, 137): _R17_RAIL_NO_FENCE},
                     lane_no_ground=_R17_NO_GROUND),
     'route18': dict(north=True),
-    'fuchsia': dict(north=True),
+    'fuchsia': dict(north=True, pens=((5, 7, 18, 10),)),      # fuchsia-pens-black: the zoo's pens (x0, z0, x1, z1), pits in Let's Go's model
     'route15': dict(north=True),
     'route14': dict(north=True),
     'route13': dict(north=True),
@@ -4175,6 +4175,23 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
+def pen_floors(fm, grid, holes, res, pens):
+    """fuchsia-pens-black (BUG-f9d22097): inside each rectangle of cells of `pens`, a dry sample well under the ground round the rectangle takes that
+    ground and is drawn by the game (in place: `grid` heights, `holes` True). Water cells keep the model's: their floor is a pond's bed."""
+    H, W = len(grid), len(grid[0])
+    for x0, z0, x1, z1 in pens:
+        a, b, c, d = x0 * res, z0 * res, (x1 + 1) * res, (z1 + 1) * res
+        ring = [grid[j][i] for j in range(max(b - 1, 0), min(d + 1, H)) for i in range(max(a - 1, 0), min(c + 1, W)) if not (a <= i < c and b <= j < d)]
+        inside = [(i, j) for j in range(b, min(d, H)) for i in range(a, min(c, W))]
+        if not ring or not inside:
+            continue
+        level = sorted(ring)[3 * len(ring) // 4]      # the upper quarter: the pit may run under part of the ring
+        for i, j in inside:
+            if grid[j][i] < level - terrain.SUNKEN and fm['tiles'][j // res][i // res] != 'W':
+                grid[j][i] = level
+                holes[j][i] = True
+
+
 def sunken_holes(mid, fm, grid, holes, res, bridge_cells, entries, out, log):
     """route23-sign-hole: at a sign's seat, a sample the map's written scenes draw only well under its walking height, beside one the game draws, is a square pit
     (Route 23's sign at the gate): `holes` with those samples added (terrain.sunken_samples). Only a sign's cell: elsewhere a low patch can be a cliff's foot,
@@ -5145,6 +5162,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # can, the entry keeps the kind's stand-in (never below a quarter). Each is a scene of its own; the parts of every
     # paired building leave their model's scene.
     bt('pass 1: doors paired with entries')
+    if holes is not None:
+        pen_floors(fm, grid, holes, res, MAPS.get(mid, {}).get('pens', ()))
     ground_final = terrain.GridGround(res, grid)      # (= lambda x, z: terrain.sample(res, grid, x, z); place_building asks it frozen, in arrays)
     report['buildings'] = []
     # (set before any building of the map is judged: join_split_buildings judges its buildings by this map's measure, not the last map's)
