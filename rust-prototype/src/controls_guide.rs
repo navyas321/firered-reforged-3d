@@ -26,6 +26,8 @@ pub enum Role {
     Save,
     /// Hiding and showing the text box.
     TextBox,
+    /// The HELP SYSTEM (FireRed's R button), opened in the field.
+    Help,
     /// The team screen.
     Team,
     /// SELECT: FireRed's registered item.
@@ -140,6 +142,7 @@ pub const PAGES: [Page; 7] = [
             c(Role::Option, Words::Own("Opens OPTION from the field. On a controller, MENU leads to it.")),
             c(Role::Save, Words::Own("Saves at once. On a controller, SAVE is in the MENU.")),
             c(Role::TextBox, Words::Own("Hides the text box, or shows it again.")),
+            c(Role::Help, Words::Own("Opens the HELP SYSTEM: what to do, how, and what a word means. MENU also leads to it.")),
         ],
     },
     Page {
