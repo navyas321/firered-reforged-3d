@@ -6237,7 +6237,7 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
                 box = (min(q[0] for q in pts), max(q[0] for q in pts), min(q[2] for q in pts), max(q[2] for q in pts))
                 lumps.append((box, (min(q[1] for q in pts), max(q[1] for q in pts)), [(i, side, t) for t in tris]))
     things = []
-    for t in own_room.things_apart(lumps, UNIT):
+    for t in own_room.things_apart(lumps, UNIT, FLOOR_Y):
         x0, x1, z0, z1 = t["box"]
         parts = sorted({i for i, _, _ in t["tris"]})
         (a, b), (c, d) = outline((x0, x1), (z0, z1))

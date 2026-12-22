@@ -464,6 +464,18 @@ def test_a_part_holding_things_apart_is_several_things_and_what_lies_on_one_is_o
     assert sorted(sorted(t["tris"]) for t in got) == [["a", "flower"], ["b"], ["rug"]]
 
 
+def test_a_lamp_of_flat_caps_and_a_post_is_one_thing_and_so_is_a_pot_with_its_base_disc():
+    """The Center's ball lamps are caps (flat lumps, off the floor) on posts; a pot stands with a flat disc under it on the floor, inside its outline.
+    Cut apart, each lost parts: the lamps were gone and the counter's ends stood as loose flaps."""
+    U = 100.0
+    lamp = [((0, 20, 0, 20), (68.0, 110.0), ["post"]), ((2, 18, 2, 18), (118.0, 120.0), ["cap"]), ((5, 15, 5, 15), (111.0, 112.0), ["ring"]),
+            ((0, 20, 0, 20), (140.0, 144.0), ["knob"])]
+    pot = [((500, 560, 0, 60), (2.0, 50.0), ["wall"]), ((505, 555, 5, 55), (0.0, 1.0), ["base"])]
+    rug = [((900, 1200, 0, 300), (0.0, 1.0), ["rug"]), ((1000, 1100, 100, 200), (0.0, 40.0), ["table"])]
+    got = R.own_room.things_apart(lamp + pot + rug, U)
+    assert sorted(sorted(t["tris"]) for t in got) == [["base", "wall"], ["cap", "knob", "post", "ring"], ["rug"], ["table"]]
+
+
 def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
     blocked = lambda x, z: x <= 0
     assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)
