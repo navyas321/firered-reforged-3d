@@ -3688,7 +3688,7 @@ ESCALATOR_RISE = 2.6      # an escalator reaches what it leads to: 0.9 of the wa
 ESCALATOR_TREADS = 13
 
 
-def _escalator(out, w, d, colour, up, treads=None):
+def _escalator(out, w, d, colour, up, treads=None, rise=None):
     """borrowed-furn-b (the Pokemon Centers' escalators): Let's Go's Center is one floor and no model draws a way between floors, so none is taken from a house or a gate (a flight of
     stairs is another kind of thing): a belt of 13 treads made on FireRed's cells (`w` wide, `d` long, a hand's width less across), rising (up) from the front (+z, y = 0) to the back
     to ESCALATOR_RISE, or (down) sinking from y = 0 to -ESCALATOR_RISE; a rail on each side stepped with the treads. Facing south."""
@@ -3700,7 +3700,7 @@ def _escalator(out, w, d, colour, up, treads=None):
     for i in range(n):
         z1 = hz - i * dz
         z0 = z1 - dz
-        top = sign * ESCALATOR_RISE * (i + 1) / n
+        top = sign * (rise or ESCALATOR_RISE) * (i + 1) / n
         lo = min(0.0, top - 0.12) if up else top - 0.12
         treads.append(((-hx * 0.8, lo if up else top - 0.12, z0), (hx * 0.8, top, z1)))
         for sx in (-1, 1):
@@ -3763,8 +3763,9 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
 def stairs_up_piece(out, w, d, colour=None):
     """borrowed-furn-b (the Route gates' stairs, 1F): the gate's own model draws no flight that fits and a house's stairs are another kind of building's, so none is taken: a flight made
     over FireRed's cells (`w` wide, `d` long), a step to every 0.45 of its run, rising from the front (+z, where one steps on, y = 0) to the height it leads to (ESCALATOR_RISE), a
-    banister each side stepped with the treads. Facing south."""
-    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)))
+    banister each side stepped with the treads. Facing south. A flight rises no more than its run (BUG-d147ac5c: 2.6 in the one cell of the
+    Celadon Hotel's flight stood as a ladder, taller than the wall)."""
+    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d))
 
 
 def made_when_unbound(info, kind, stairs, released):

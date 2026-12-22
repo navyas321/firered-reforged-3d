@@ -194,6 +194,14 @@ def test_a_gates_stairs_are_a_flight_that_starts_where_one_steps_on_and_reaches_
         assert b[0][2] >= -2.5 - 1e-9 and b[1][2] <= 2.5 + 1e-9 and b[0][0] >= -1.5 and b[1][0] <= 1.5, "every step lies on the flight's cells"
 
 
+def test_a_flight_on_one_cell_of_run_is_stairs_not_a_ladder(monkeypatch):
+    """BUG-d147ac5c: the Celadon Hotel's flight is 2 cells wide and 1 deep (room-plans.json); raised to the full 2.6 in that one cell it stood as a ladder,
+    taller than the wall. A flight rises no more than its run: 45 degrees at the steepest."""
+    treads = _treads(rooms.stairs_up_piece, 2.0, 1.0, monkeypatch)
+    top = max(b[1][1] for b in treads)
+    assert len(treads) >= 3 and 0.5 <= top <= 1.0 + 1e-9, top
+
+
 def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_makes_it():
     t = table()
     plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
