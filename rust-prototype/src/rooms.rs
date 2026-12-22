@@ -1347,6 +1347,11 @@ pub fn thing_lift(rest: f32) -> f32 {
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
 }
+/// What a thing FireRed places on cell `c` rests on: the piece of furniture standing there, or the seat one stands on there
+/// (a walked chair is a cushion, which `surface_at` passes over: the Fan Club's SEEL stood on the floor inside its chair).
+pub fn rest_under(plan: &Plan, c: Cell) -> Option<&Piece> {
+    surface_at(plan, c).or_else(|| plan.pieces.iter().find(|p| p.stand && p.cells.contains(&c)))
+}
 /// D-1122: what a doll at `c` rests on, and the cell it is drawn on: the piece standing on its cell, or, for a doll in the wall row, the piece
 /// standing against that wall on the cell below. FireRed draws that piece's top in the wall row, where the doll sits (LORELEI's PIDGEOT and
 /// FEAROW on her bookshelf); in three dimensions the row is wall and the piece stands on the cell below it (FA-6), so the doll is drawn there.
@@ -4459,6 +4464,15 @@ mod tests {
     /// wall row of the back wall's tables) over the front, its orange panel with slats (3f8 3f9, FireRed's map.bin). The kind table called the
     /// front a railing, a structure no rule lays, so its 14 blocked cells had no place and the room waited with a status. The front is the
     /// table's: every one of the 14 cells is in a table piece, and the room's plan is complete.
+    #[test]
+    fn what_fire_red_places_on_a_chair_rests_on_the_chair() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "VermilionCity_PokemonFanClub").expect("the fan club");
+        let p = plan(m);
+        let under = rest_under(&p, Cell(4, 6)).expect("SEEL's cell has its chair");
+        assert!(under.stand && under.kind.ends_with("chair"), "{}", under.kind);
+    }
+
     #[test]
     fn the_rocket_warehouse_is_built_with_its_tables_two_cells_deep() {
         let w = world();

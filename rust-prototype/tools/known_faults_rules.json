@@ -71,6 +71,7 @@
     {"match": "^look\\|sea-rocks-not-drawn$", "not_a_fault": "mended for 1.3.3 (sea-rocks-missing left the known list)"},
     {"match": "^look\\|low-nontree-pieces\\|1\\.1\\.0$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^look\\|lawn-sheets-hanging-over-path$", "not_a_fault": "fixed by the hung-lawn mend (BUG-d6780992)"},
+    {"match": "^check\\|C19\\|cycling-road-gate-lets-a-walker-through$", "entry": "triggers-missed-when-slow"},
     {"match": "^build\\|sevii-made-by-rule$", "entry": "sevii-made-by-rule"},
     {"match": "^build\\|help-quest-log-teachy-tv$", "entry": "quest-log"},
     {"match": "^build\\|generic-move-looks$", "not_a_fault": "mended in 1.3.2"},

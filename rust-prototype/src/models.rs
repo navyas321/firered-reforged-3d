@@ -116,6 +116,8 @@ pub(super) struct Character {
     rider_lift: f32,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
     pub(super) asleep: bool,
+    /// A person on a chair or a stool this frame: drawn with his feet on the floor, playing his chair loop.
+    seated: bool,
 }
 pub(super) struct Model {
     /// The .glb under assets/. Loaded the first time something needs it (151 Pokémon would be a
@@ -210,6 +212,12 @@ const MISSING: &str = "models/missing/missing.glb";
 
 /// The assets folder beside the exe (else ./assets).
 pub(super) fn asset_root() -> std::path::PathBuf {
+    // BUG-24511ded: asked once. Each call asked the file system whether the folder is there, and `hold_textures` called it every frame: 240 and 427 ms in
+    // frames with nothing new, on a busy disk. The folder stays where the program is.
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(find_asset_root).clone()
+}
+fn find_asset_root() -> std::path::PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into())
 }
 
@@ -854,6 +862,8 @@ pub(super) struct Heights {
     pub fences_planned: bool,
     /// BUG-247379e8: the ledge cells a Let's Go cliff piece lies over (the importer's `ledge_covered`): the game draws no cliff face of its own there.
     pub ledge_covered: std::collections::HashSet<(i32, i32)>,
+    /// BUG-445face1: the ledge cells in FireRed's paving (the importer's `ledge_paved`): the game draws no grass lip on them.
+    pub ledge_paved: std::collections::HashSet<(i32, i32)>,
     /// BUG-2561de2a: the cells a Sevii island's made cliff stands on (the importer's `made_rock`). The camera boom stops at them: their cover would let it pass as a
     /// thing that fades, and the made cliff is no such thing. Empty on every other map.
     pub made_rock: std::collections::HashSet<(i32, i32)>,
@@ -862,6 +872,9 @@ pub(super) struct Heights {
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
     /// in the files' frame: what a surfer and a swimmer float on (`Scenery::afloat`). Empty for an older import and a map that draws none.
     pub water_top: HashMap<(i32, i32), f32>,
+    /// one-sea: the import's `sea` (one_sea_files.sea_of): the only thing that says where the game's one sheet of sea lies. None for a map without sea and
+    /// for an older import, whose files draw their own water.
+    pub sea: Option<SeaKey>,
     /// S-16: the importer that made this file lays the ground picture on every walkable quad (field `walked_ground`); a file
     /// made before it (the released maps) is drawn by the old rules.
     pub walked_ground: bool,
@@ -873,11 +886,17 @@ pub(super) struct Heights {
     /// (`presentation::settle_scene`): the same field, so what stands on the ground stays on it.
     pub moved: Vec<f32>,
 }
+/// The `sea` of a height file: the cells of the map the sheet lies on, at `level` in the map's files; `open`: past the map's edges lies the sea.
+pub(super) struct SeaKey {
+    pub level: f32,
+    pub open: bool,
+    pub cells: std::collections::HashSet<(i32, i32)>,
+}
 impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ledge_paved: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1137,6 +1156,13 @@ impl Scenery {
     /// The level of a map's sea, on the level its scene stands at: the height most of the water its own files draw stands at (`Heights::water_top`),
     /// else its harbour's sea (`Heights::water`); None where the map draws no water it knows of, or the Let's Go scenery is off. The border fill's
     /// sea (`presentation::fill_kind`) lies at it.
+    /// The map's `sea` key, with the Let's Go scenery on.
+    pub fn sea(&self, enabled: bool, map: &str) -> Option<&SeaKey> {
+        if !enabled {
+            return None;
+        }
+        self.heights.get(map)?.sea.as_ref()
+    }
     pub fn sea_level(&self, enabled: bool, map: &str) -> Option<f32> {
         if !enabled {
             return None;
@@ -1194,10 +1220,12 @@ impl Scenery {
         }
         self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
     }
+    fn stood_at(&self, map: &str, x: f32, z: f32) -> f32 {
+        self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1)
+    }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
-        let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
-        stand + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
+        self.stood_at(map, x, z) + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
     }
     /// C32 (map-seam-lines): the ground of a map the game draws (`own_ground`) meets every neighbour's ground at their shared edge, sample for
     /// sample, and the drawn grid and the ground stood on are one grid. Once the levels and ramps are in, each such map takes its level into its
@@ -2440,7 +2468,7 @@ fn load_scenery() -> Scenery {
     scenery_from(&path)
 }
 /// One map's height file (and its walls file beside it) read and parsed: the part of `scenery_from` that `parse_heights` runs on worker threads.
-fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
+pub(crate) fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
     let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     if let Some(h) = heights {
@@ -2494,6 +2522,11 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
         let water_top = h["water_top"].as_array().into_iter().flatten()
             .filter_map(|r| Some(((r[0].as_i64()? as i32, r[1].as_i64()? as i32), r[2].as_f64()? as f32)))
             .collect();
+        let sea = h["sea"]["level"].as_f64().map(|level| SeaKey {
+            level: level as f32,
+            open: h["sea"]["open"].as_bool() == Some(true),
+            cells: h["sea"]["cells"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect(),
+        });
         let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
             .map(|b| {
                 let v = |i: usize| b[i].as_f64().map(|v| v as f32);
@@ -2529,8 +2562,10 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 fences_planned: h["fence"].is_array(),
                 made_rock: h["made_rock"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
+                ledge_paved: h["ledge_paved"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,
+                sea,
                 walked_ground: h["walked_ground"].as_bool() == Some(true),
                 lift: 0.,
                 moved: vec![],
@@ -2688,7 +2723,7 @@ pub(super) struct Playback {
     /// Idle, Walk, Run, then Attack (the physical clip), Hurt, Faint and Special (the special clip), and a person's
     /// Throw, LoseStart and Lose. A pack that lacks one uses the other attack clip, then its Idle (W-1, WS-3). A
     /// trainer's Idle is its BattleIdle where the model has it.
-    clips: [AnimationNodeIndex; 14],
+    clips: [AnimationNodeIndex; 15],
     current: usize,
     /// The model's riding motions by name (every clip called `Ride...`), and the one playing now (Character::ride).
     named: Vec<(String, AnimationNodeIndex)>,
@@ -2696,7 +2731,7 @@ pub(super) struct Playback {
     /// Where a warped Walk or Run is in its cycle (gait::Warp).
     phase: f32,
 }
-const MOTIONS: [&str; 14] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep"];
+const MOTIONS: [&str; 15] = ["Idle", "Walk", "Run", "Attack", "Hurt", "Faint", "Special", "Throw", "LoseStart", "Lose", "BattlePose", "Talk", "Bow", "Sleep", "Sit"];
 /// A sleeping battler's own motion (Let's Go's kw21_sleepA, 19 kinds). A pack without one has its Idle in that place and the battler idles
 /// slowly instead (`sleep_motion`). (kw20_drowseA is not used: its pose has the eyes open, picture-checked.)
 const SLEEP: usize = 13;
@@ -2725,6 +2760,16 @@ pub(super) fn bow_clip_frame(f: f32) -> f32 {
 /// A person's talking move (Let's Go's speak01 loop), played while the line they say is printing; a pack without one
 /// has its Idle in this place and the person just stands (talk.rs).
 const TALK: usize = 11;
+/// A person's chair loop (Let's Go's fi0032_chairwait01_loop), played by one who is on a seat (BUG-e08b971d).
+const SIT: usize = 14;
+/// The seat a person sits down on, of the height one stands at on a piece (`Scenery::stands`): a stool's pad or a chair's seat, not a bed or a floor cushion.
+fn seat_under(stand: f32) -> Option<f32> {
+    (0.2..=0.6).contains(&stand).then_some(stand)
+}
+/// The seat a person is lowered onto: the chair or stool under him while he stands; none while he walks.
+fn seat_for(stand: f32, standing: bool) -> Option<f32> {
+    seat_under(stand).filter(|_| standing)
+}
 const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
@@ -3126,7 +3171,7 @@ fn idle_mode(role: Role, key: &str, catalog: &Catalog) -> u8 {
 
 /// One animation graph per kind and idle (battle, field or trainer's), shared by every model of it.
 #[derive(Resource, Default)]
-pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 14], Vec<(String, AnimationNodeIndex)>)>);
+pub(super) struct KindGraphs(HashMap<(String, u8), (Handle<AnimationGraph>, [AnimationNodeIndex; 15], Vec<(String, AnimationNodeIndex)>)>);
 
 /// Gives the model's animation player its clips (Idle, Walk, Run, Attack, Hurt, Faint) and starts Idle.
 /// `field`: a roaming Pokemon idles with Let's Go's field idle when the importer chose it (D-36): fliers
@@ -3179,6 +3224,7 @@ fn attach_clips(
                 named("Talk").unwrap_or_else(|| base[0].clone()),
                 named("Bow").unwrap_or_else(|| base[0].clone()),
                 named("Sleep").unwrap_or_else(|| base[0].clone()),
+                named("Sit").unwrap_or_else(|| base[0].clone()),
             ];
             // The riding motions (RD-6) follow the twelve, each under its own name.
             let mut ride: Vec<String> = gltf.named_animations.keys().filter(|n| n.starts_with("Ride")).map(|n| n.to_string()).collect();
@@ -3300,7 +3346,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -3402,6 +3448,13 @@ pub(super) fn update(
                         };
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
+                        // BUG-e08b971d: a person on a chair or a stool sits, where his model has the chair loop (an older import's has none: he stands on it as before).
+                        let sits = thing.is_none() && p.character_animation && gltfs.get(&catalog.gltf(&root.key)).is_some_and(|g| g.named_animations.contains_key("Sit"));
+                        // (Only while he stands: one who walks over a chair walks over its seat, never through it; review of #1702.)
+                        let standing = field.actors.standing(id);
+                        let seat = (sits && p.letsgo_scenery).then(|| seat_for(scenery.stood_at(&s.game.map, at[0], at[1]), standing)).flatten();
+                        root.seated = seat.is_some();
+                        transform.translation.y -= seat.unwrap_or(0.);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         // A swimmer or tuber lies forward at the surface instead (swim::lies), his hip at the water line.
                         let mut lying = None;
@@ -3754,6 +3807,10 @@ pub(super) fn update(
         if matches!(root.role, Role::Npc(id) if talking == Some(id)) && thing.is_none() && root.motion == 0 && enabled && p.character_animation && !still && !battle.active {
             root.motion = TALK;
         }
+        // A person on a seat sits (and stays sitting while he talks: the talking move is made standing).
+        if root.seated && (root.motion == 0 || root.motion == TALK) {
+            root.motion = SIT;
+        }
         // A person bows (the Bow clip, once) for each bow a script's movement made them take: the action 0x5b of FireRed's movement
         // scripts, for anyone, not the nurse alone. The nurse's own Movement_Bow is also counted when no actors are loaded.
         if let Role::Npc(id) = root.role {
@@ -3860,7 +3917,7 @@ pub(super) fn update(
                 else if field_clips { Duration::from_millis(120) }
                 else { Duration::from_millis(140) };
             let active = transitions.play(&mut player, playback.clips[want], duration);
-            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP { active.repeat(); }
+            if want < 3 || want == LOSE || want == POSE || want == TALK || want == SLEEP || want == SIT { active.repeat(); }
             if (1..=2).contains(&want) && root.action.is_none() {
                 active.seek_to(catalog.0.get(&root.key).map_or(0., |m| m.plant[want]));
                 playback.phase = catalog.0.get(&root.key).and_then(|m| m.warp[want].as_ref().map(|w| w.phase_of(m.plant[want] / w.dur))).unwrap_or(0.);
@@ -3963,6 +4020,46 @@ pub(super) fn ride_mount(
     if let (false, Some(r), Some((at, _, _, _, lift))) = (found, wanted, player) {
         let e = spawn(&mut c, &catalog, &r.key, Role::Mount, at.translation - Vec3::Y * lift);
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
+    }
+}
+/// The pair moves on one clock (BUG-63a0ecd6): RED's riding clip and the mount's are one take of Let's Go's, the same length, and
+/// each bobs (10 cm idle, 21 cm moving, on LAPRAS). The mount's player starts its clip when its own model is ready, later than
+/// RED's, so left to itself it runs out of step and there is air under him, or he sinks into it. It is put at RED's moment of the clip.
+pub(super) fn ride_clock(roots: Query<&Character>, mut playback: Query<(&mut AnimationPlayer, &Playback)>) {
+    let riding = |pb: &Playback| pb.riding.as_ref().and_then(|name| pb.named.iter().find(|(n, _)| n == name)).map(|&(_, node)| node);
+    let of = |pb: &Playback, mount: bool| roots.get(pb.owner).is_ok_and(|r| matches!((r.role, mount), (Role::Player, false) | (Role::Mount, true)));
+    let Some(at) = playback.iter().filter(|(_, pb)| of(pb, false)).find_map(|(player, pb)| Some(player.animation(riding(pb)?)?.seek_time())) else { return };
+    for (mut player, pb) in &mut playback {
+        if let Some(active) = riding(pb).filter(|_| of(pb, true)).and_then(|node| player.animation_mut(node)) {
+            active.seek_to(at);
+        }
+    }
+}
+#[cfg(test)]
+mod ride_clock_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::ecs::world::World;
+
+    /// A model of this role playing its riding clip `at` seconds in.
+    fn playing(world: &mut World, role: Role, at: f32) -> Entity {
+        let owner = world.spawn(Character::new("x", role)).id();
+        let node = AnimationNodeIndex::new(1);
+        let mut player = AnimationPlayer::default();
+        player.play(node).repeat().seek_to(at);
+        let playback = Playback { owner, clips: [node; 15], current: 0, named: vec![("RideIdle".to_owned(), node)], riding: Some("RideIdle".to_owned()), phase: 0. };
+        world.spawn((player, playback)).id()
+    }
+
+    #[test]
+    fn the_mount_is_at_the_riders_moment_of_the_clip() {
+        let mut world = World::new();
+        let rider = playing(&mut world, Role::Player, 2.25);
+        let mount = playing(&mut world, Role::Mount, 0.75);
+        let other = playing(&mut world, Role::Follower, 0.5);
+        world.run_system_once(ride_clock).unwrap();
+        let at = |e: Entity, world: &World| world.get::<AnimationPlayer>(e).unwrap().animation(AnimationNodeIndex::new(1)).unwrap().seek_time();
+        assert_eq!([at(rider, &world), at(mount, &world), at(other, &world)], [2.25, 2.25, 0.5]);
     }
 }
 /// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds, how
@@ -4255,7 +4352,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4590,6 +4687,27 @@ pub(super) fn sleep_zzz(
                 RenderLayers::from_layers(&[0, i + 1]),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod seated_tests {
+    use super::*;
+
+    #[test]
+    fn one_on_a_chair_or_a_stool_sits_and_one_on_the_floor_or_a_bed_does_not() {
+        assert_eq!(seat_under(0.4), Some(0.4), "a chair");
+        assert_eq!(seat_under(0.26), Some(0.26), "a stool");
+        assert_eq!(seat_under(0.), None, "the floor");
+        assert_eq!(seat_under(0.1), None, "a floor cushion");
+        assert_eq!(seat_under(0.8), None, "a tall piece");
+        assert_eq!(MOTIONS[SIT], "Sit");
+    }
+
+    #[test]
+    fn one_who_walks_over_a_chair_is_neither_lowered_nor_seated() {
+        assert_eq!(seat_for(0.4, true), Some(0.4));
+        assert_eq!(seat_for(0.4, false), None);
     }
 }
 

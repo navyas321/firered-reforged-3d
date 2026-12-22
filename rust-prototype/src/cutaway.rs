@@ -66,6 +66,26 @@ pub fn house_strip(building: bool, scenery_most: f32) -> bool {
     building && scenery_most < 1.
 }
 
+/// Made rock (the caves' and islands' walls) gives way only where it stands in front of RED as the camera sees him: a cone from the eye
+/// ROCK_HALF wide either side at him, from ROCK_ABOVE over the line to his head to ROCK_BODY under it. Not by the round FADE_RADIUS:
+/// the walls of the blocks beside him thinned to dithered slabs with nothing to hide (Altering Cave).
+pub const ROCK_HALF: f32 = 0.5;
+pub const ROCK_ABOVE: f32 = 0.15;
+pub const ROCK_BODY: f32 = 0.9;
+pub fn rock_amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, most: f32) -> f32 {
+    let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
+    let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    let t = (rel[0] * line[0] + rel[1] * line[1] + rel[2] * line[2]) / (line[0] * line[0] + line[1] * line[1] + line[2] * line[2]).max(1e-4);
+    let c = t.clamp(0., 1.);
+    let aside = (rel[0] * line[2] - rel[2] * line[0]).abs() / (line[0] * line[0] + line[2] * line[2]).max(1e-4).sqrt();
+    let y = eye[1] + line[1] * c;
+    let gap = (p[1] - (y + ROCK_ABOVE * c)).max((y - ROCK_BODY * c) - p[1]).max(0.);
+    let r = (ROCK_HALF * c).max(0.01);
+    let above = smoothstep(head[1] - 1.2, head[1] - 0.6, p[1]);
+    let between = smoothstep(0.02, 0.1, t) * (1. - smoothstep(0.85, 0.95, t));
+    strength * above * (1. - smoothstep(0.8 * r, r, aside.hypot(gap))) * between * most
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -260,6 +280,30 @@ mod tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
         assert!(line.contains("(lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6"), "the shader spares flat ground only under his waist: {line}");
+    }
+
+    /// BUG cave-wall-slabs (Altering Cave, RED on an open row): the walls of the blocks beside him thinned to dithered slabs although
+    /// nothing stood between him and the camera. Made rock gives way only where it stands in front of him as the camera sees him.
+    #[test]
+    fn made_rock_gives_way_only_where_it_stands_between_the_camera_and_red() {
+        let (eye, head) = ([14.3, 2.7, 6.0], [10.0, 1.15, 6.0]);
+        let line_y = |x: f32| eye[1] + (head[1] - eye[1]) * (eye[0] - x) / (eye[0] - head[0]);
+        for z in [5.5, 6.5] {
+            for i in 0..=45 {
+                for j in 0..=20 {
+                    let p = [9.5 + i as f32 * 0.1, j as f32 * 0.1, z];
+                    assert_eq!(rock_amount(eye, head, p, 1.0, SCENERY_MOST), 0.0, "a wall beside him stays whole at {p:?}");
+                }
+            }
+        }
+        // a cliff's face across the line, and a wall's flat top on it, open
+        assert_eq!(rock_amount(eye, head, [11.5, line_y(11.5), 6.0], 1.0, SCENERY_MOST), SCENERY_MOST, "a cliff in front of him");
+        assert_eq!(rock_amount(eye, head, [11.5, line_y(11.5) - 0.3, 6.0], 1.0, SCENERY_MOST), SCENERY_MOST, "in front of his body");
+        let x = eye[0] - (eye[0] - head[0]) * (2.0 - eye[1]) / (head[1] - eye[1]);
+        assert_eq!(rock_amount(eye, head, [x, 2.0, 6.0], 1.0, SCENERY_MOST), SCENERY_MOST, "the top that hides him");
+        assert_eq!(rock_amount(eye, head, [9.0, 1.0, 6.0], 1.0, SCENERY_MOST), 0.0, "behind him");
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("let rock = (lg.flags & F_PLAIN) != 0u;") && shader.contains(&format!("let r = max({ROCK_HALF:?} * c, 0.01);")), "the shader holds the same rule");
     }
 
     /// A point of a house roof/wall a given way along and off the line.

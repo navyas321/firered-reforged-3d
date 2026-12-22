@@ -509,4 +509,17 @@ def test_the_banks_material_is_read_once_for_a_level_not_once_for_a_face():
         assert asked == [0.0, 1.5]      # today's code: five calls, one for each face
     finally:
         wet_rules.bank_material = real
-    assert 'fallback = bank_pick_by_level(files)' in open(rs.__file__, encoding='utf-8').read()
+    assert 'fallback = bank_pick_by_level(files, ' in open(rs.__file__, encoding='utf-8').read()
+
+
+def test_a_skirt_face_by_a_planned_shore_wears_that_runs_material(tmp_path):
+    import harbour_rules as hr
+    import riser_skirt as rs
+    import wet_rules
+    src, bank = str(tmp_path / 'src.glb'), str(tmp_path / 'm_bank.glb')
+    hr.write_walk(src, [((0, 0), 'soil05_com'), ((1, 0), 'sand01_com')], {}, [], [[0.0] * 3], 1)
+    wet_rules.write_banks(bank, [([((0.0, 0.5), (1.0, 0.5), 0.0, 0.0, -0.8, (0, 1))], src, 'soil05_com', None),
+                                 ([((8.0, 0.5), (9.0, 0.5), 0.0, 0.0, -0.8, (0, 1))], src, 'sand01_com', None)])
+    pick = rs.bank_pick_by_level([], bank)
+    assert pick(((0.0, 1.0), (1.0, 1.0), 0.0, 0.0, -0.8)) == (bank, 'soil05_com')
+    assert pick(((8.0, 1.0), (9.0, 1.0), 0.0, 0.0, -0.8)) == (bank, 'sand01_com')

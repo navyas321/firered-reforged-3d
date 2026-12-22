@@ -205,21 +205,28 @@ def rock_thing(fm, x, z):
     return 'boulder' if metatile in BOULDERS.get(name, ()) else 'rubble' if metatile in RUBBLE.get(name, ()) else None
 
 
-# FireRed's sand or earth patch on a walked cave floor, by tile (Altering Cave, Tanoby Key).
-PATCHES = {'secondary/rock_tunnel': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
-           'secondary/digletts_cave': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
+# FireRed's sand or earth patch on a walked cave floor, by tile, for the two made caves that draw one. By map, not by tile set: the same tile numbers
+# are the plain floor of Rock Tunnel and Diglett's entrances.
+PATCHES = {'altering_cave': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
+           'tanoby_key': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
 
 
 def floor_patch(fm, x, z):
     """Whether the walked cell is a floor patch."""
     metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
-    tilesets = fm.get('tilesets') or []
-    return fm['tiles'][z][x] != 'X' and metatile >= 640 and len(tilesets) > 1 and metatile in PATCHES.get(tilesets[1], ())
+    return fm['tiles'][z][x] != 'X' and metatile >= 640 and metatile in PATCHES.get(fm.get('id'), ())
+
+
+def made_rock(fm, x, z):
+    """The stone a made cave stands on a blocked cell: FireRed's boulder or rubble, or a boulder for a rock that stands free (no blocked cell beside it), or None."""
+    free = fm.get('lone_rocks') and fm['tiles'][z][x] == 'X' and all(
+        0 <= z + dz < len(fm['tiles']) and 0 <= x + dx < len(fm['tiles'][0]) and fm['tiles'][z + dz][x + dx] != 'X' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    return rock_thing(fm, x, z) or ('boulder' if free else None)
 
 
 def made_wall(fm, open_, water, x, z):
     """Whether a made cave's wall stands on the cell: blocked, no way out, no water and no rock of its own."""
-    return fm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water and rock_thing(fm, x, z) is None
+    return fm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water and made_rock(fm, x, z) is None
 
 
 def cave_water(fm):

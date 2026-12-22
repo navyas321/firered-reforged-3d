@@ -1,0 +1,32 @@
+{
+ "id": "the-way-into-a-cave-is-one-flat-floor",
+ "areas": [
+  "cerulean",
+  "cinnabar_island",
+  "four_island",
+  "kindle_road",
+  "lavender",
+  "mt_ember_exterior",
+  "navel_rock_exterior",
+  "outcast_island",
+  "pewter",
+  "resort_gorgeous",
+  "route10",
+  "route11",
+  "route12",
+  "route2",
+  "route20",
+  "route23",
+  "route4",
+  "route6",
+  "saffron",
+  "sevault_canyon",
+  "seven_island_trainer_tower",
+  "tanoby_ruins",
+  "three_isle_port",
+  "viridian_forest"
+ ],
+ "changes": "The ground before a cave mouth and in its door is one flat floor, not a torn ramp.",
+ "gains": "Clean cave mouths.",
+ "at": "1.4.0"
+}

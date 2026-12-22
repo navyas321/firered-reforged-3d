@@ -103,7 +103,7 @@
    ],
    "steps": [],
    "settled_at": 2,
-   "signature": "c8a8018629f2"
+   "signature": "8f746e7da89e"
   },
   "MOVE_AMNESIA": {
    "type": "PSYCHIC",
@@ -511,8 +511,8 @@
     "leaves"
    ],
    "steps": [],
-   "settled_at": 6,
-   "signature": "93bf51eba9e3"
+   "settled_at": 2,
+   "signature": "100180cf0a91"
   },
   "MOVE_CALM_MIND": {
    "type": "PSYCHIC",
@@ -540,7 +540,7 @@
     "AnimTask_AttackerFadeFromInvisible",
     "AnimTask_AttackerFadeToInvisible"
    ],
-   "settled_at": 3,
+   "settled_at": 5,
    "signature": "b91dd75864ac"
   },
   "MOVE_CHARGE": {
@@ -670,7 +670,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "3eeff0101b70"
+   "signature": "8cb729ee6459"
   },
   "MOVE_COTTON_SPORE": {
    "type": "GRASS",
@@ -834,7 +834,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "9421a075d3e4"
+   "signature": "0bbebc3a7e69"
   },
   "MOVE_DIG": {
    "type": "GROUND",
@@ -1427,7 +1427,7 @@
     "charge_orb"
    ],
    "steps": [],
-   "settled_at": 5,
+   "settled_at": 7,
    "signature": "5ffe9a288661"
   },
   "MOVE_FOCUS_PUNCH": {
@@ -1520,7 +1520,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "f8bc7246cc33"
+   "signature": "259a1cc4d7c5"
   },
   "MOVE_FURY_SWIPES": {
    "type": "NORMAL",
@@ -1586,7 +1586,7 @@
     "notes"
    ],
    "steps": [],
-   "settled_at": 2,
+   "settled_at": 1,
    "signature": "8bf207ea9ade"
   },
   "MOVE_GROWL": {
@@ -1651,7 +1651,7 @@
     "splat"
    ],
    "steps": [],
-   "settled_at": 1,
+   "settled_at": 5,
    "signature": "ddc0c7fc4c5b"
   },
   "MOVE_HAIL": {
@@ -1745,7 +1745,7 @@
    "steps": [
     "AnimTask_HelpingHandAttackerMovement"
    ],
-   "settled_at": 2,
+   "settled_at": 5,
    "signature": "e574e52fbe9f"
   },
   "MOVE_HIDDEN_POWER": {
@@ -1983,7 +1983,7 @@
     "orb_homing"
    ],
    "steps": [],
-   "settled_at": 1,
+   "settled_at": 5,
    "signature": "f78a1bb4ad52"
   },
   "MOVE_IRON_DEFENSE": {
@@ -2520,7 +2520,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "451b7f1087c6"
+   "signature": "bdc11ccca488"
   },
   "MOVE_MORNING_SUN": {
    "type": "NORMAL",
@@ -2532,7 +2532,7 @@
    ],
    "steps": [],
    "settled_at": 2,
-   "signature": "be440c1b40c8"
+   "signature": "77a422c700d9"
   },
   "MOVE_MUDDY_WATER": {
    "type": "WATER",
@@ -3359,7 +3359,7 @@
    ],
    "steps": [],
    "settled_at": 3,
-   "signature": "582fe20676f6"
+   "signature": "f4730ea1e245"
   },
   "MOVE_SCRATCH": {
    "type": "NORMAL",
@@ -3820,7 +3820,7 @@
     "thread"
    ],
    "steps": [],
-   "settled_at": 2,
+   "settled_at": 5,
    "signature": "a0e1b01e4c86"
   },
   "MOVE_SPIKES": {
@@ -3833,7 +3833,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "677f9754db7a"
+   "signature": "909770212be2"
   },
   "MOVE_SPIKE_CANNON": {
    "type": "NORMAL",
@@ -4038,7 +4038,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "4507936cc3b2"
+   "signature": "f46cf641708f"
   },
   "MOVE_SUPERPOWER": {
    "type": "FIGHTING",
@@ -4146,7 +4146,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "0ccd706a4b64"
+   "signature": "794ab3bb1452"
   },
   "MOVE_SWIFT": {
    "type": "NORMAL",
@@ -4184,7 +4184,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "8237d1ab316f"
+   "signature": "eb64600cdcc5"
   },
   "MOVE_TACKLE": {
    "type": "NORMAL",
@@ -4267,7 +4267,7 @@
    "steps": [
     "AnimTask_TeeterDanceMovement"
    ],
-   "settled_at": 2,
+   "settled_at": 7,
    "signature": "c9c9ee40a84c"
   },
   "MOVE_TELEPORT": {
@@ -4624,7 +4624,7 @@
     "bubbles"
    ],
    "steps": [],
-   "settled_at": 1,
+   "settled_at": 5,
    "signature": "d41b25c24bf9"
   },
   "MOVE_WATER_SPOUT": {
@@ -4680,7 +4680,7 @@
     "AnimTask_SlideOffScreen",
     "AnimTask_TranslateMonEllipticalRespectSide"
    ],
-   "settled_at": 7,
+   "settled_at": 2,
    "signature": "cdcd58dd79ad"
   },
   "MOVE_WILL_O_WISP": {
@@ -4723,7 +4723,7 @@
    ],
    "steps": [],
    "settled_at": 2,
-   "signature": "94f0a948ef3d"
+   "signature": "a9ee3c5b7332"
   },
   "MOVE_WITHDRAW": {
    "type": "WATER",
@@ -4817,15 +4817,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "charge_orb"
    ],
-   "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
-   ],
-   "settled_at": 5,
-   "signature": "9865e3ce167b",
-   "like": "MOVE_WHIRLWIND"
+   "steps": [],
+   "settled_at": 7,
+   "signature": "8a6b0d3f64c7",
+   "like": "MOVE_FOCUS_ENERGY"
   },
   "MOVE_AFTER_YOU": {
    "type": "NORMAL",
@@ -4833,15 +4830,14 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "fist"
    ],
    "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
+    "AnimTask_HelpingHandAttackerMovement"
    ],
-   "settled_at": 7,
-   "signature": "25c18fa036e2",
-   "like": "MOVE_WHIRLWIND"
+   "settled_at": 5,
+   "signature": "721c3985714f",
+   "like": "MOVE_HELPING_HAND"
   },
   "MOVE_AIR_SLASH": {
    "type": "FLYING",
@@ -4952,12 +4948,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "needle"
+    "ring"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "540a7daf0055",
-   "like": "MOVE_SPIKES"
+   "signature": "8707008e82ae",
+   "like": "MOVE_SAFEGUARD"
   },
   "MOVE_AUTOTOMIZE": {
    "type": "STEEL",
@@ -5084,12 +5080,13 @@
    "power": 60,
    "by_damage": false,
    "forms": [
-    "slash"
+    "fang",
+    "splat"
    ],
    "steps": [],
-   "settled_at": 7,
-   "signature": "faa9267e7ef1",
-   "like": "MOVE_FURY_CUTTER"
+   "settled_at": 1,
+   "signature": "d7e0849f923e",
+   "like": "MOVE_BITE"
   },
   "MOVE_BUG_BUZZ": {
    "type": "BUG",
@@ -5375,12 +5372,12 @@
    "power": 80,
    "by_damage": false,
    "forms": [
-    "slash"
+    "charge_orb"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "4826bb8fea57",
-   "like": "MOVE_RAZOR_WIND"
+   "signature": "42ebbf32a75b",
+   "like": "MOVE_SHOCK_WAVE"
   },
   "MOVE_DOUBLE_HIT": {
    "type": "NORMAL",
@@ -5653,12 +5650,11 @@
     "notes"
    ],
    "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
+    "AnimTask_TeeterDanceMovement"
    ],
    "settled_at": 7,
-   "signature": "ba2c91e15b76",
-   "like": "MOVE_WHIRLWIND"
+   "signature": "29e55ed1aba2",
+   "like": "MOVE_TEETER_DANCE"
   },
   "MOVE_FAIRY_WIND": {
    "type": "FAIRY",
@@ -5694,12 +5690,13 @@
    "power": 50,
    "by_damage": false,
    "forms": [
-    "slash"
+    "needle",
+    "splat"
    ],
    "steps": [],
-   "settled_at": 5,
-   "signature": "e973f032a0ef",
-   "like": "MOVE_FURY_CUTTER"
+   "settled_at": 1,
+   "signature": "5c322af324c9",
+   "like": "MOVE_PIN_MISSILE"
   },
   "MOVE_FINAL_GAMBIT": {
    "type": "FIGHTING",
@@ -5912,12 +5909,13 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "leaves"
+    "leaves",
+    "orb_homing"
    ],
    "steps": [],
    "settled_at": 5,
-   "signature": "b013a4115410",
-   "like": "MOVE_LEECH_SEED"
+   "signature": "20867d08f0af",
+   "like": "MOVE_INGRAIN"
   },
   "MOVE_GRASS_KNOT": {
    "type": "GRASS",
@@ -6072,12 +6070,13 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "leaves"
+    "charge_orb",
+    "sparkles"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "7824c11fc759",
-   "like": "MOVE_LEECH_SEED"
+   "signature": "040e13b3cd67",
+   "like": "MOVE_RECOVER"
   },
   "MOVE_HEAVY_SLAM": {
    "type": "STEEL",
@@ -6324,9 +6323,9 @@
     "leaves"
    ],
    "steps": [],
-   "settled_at": 6,
-   "signature": "f6fdfd481006",
-   "like": "MOVE_BULLET_SEED"
+   "settled_at": 2,
+   "signature": "43bc71d50d0d",
+   "like": "MOVE_RAZOR_LEAF"
   },
   "MOVE_LEAF_STORM": {
    "type": "GRASS",
@@ -6408,12 +6407,16 @@
    "power": 80,
    "by_damage": false,
    "forms": [
-    "slash"
+    "horn",
+    "splat"
    ],
-   "steps": [],
-   "settled_at": 5,
-   "signature": "5490a0a71ec7",
-   "like": "MOVE_FURY_CUTTER"
+   "steps": [
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
+   "settled_at": 1,
+   "signature": "c936743516c2",
+   "like": "MOVE_MEGAHORN"
   },
   "MOVE_MAGIC_ROOM": {
    "type": "PSYCHIC",
@@ -6607,12 +6610,17 @@
    "power": 90,
    "by_damage": false,
    "forms": [
-    "leaves"
+    "leaves",
+    "splat"
    ],
-   "steps": [],
-   "settled_at": 2,
-   "signature": "26e7e43a53e4",
-   "like": "MOVE_RAZOR_LEAF"
+   "steps": [
+    "AnimTask_TranslateMonEllipticalRespectSide",
+    "gSlideMonToOffsetSpriteTemplate",
+    "gSlideMonToOriginalPosSpriteTemplate"
+   ],
+   "settled_at": 1,
+   "signature": "a16d21316097",
+   "like": "MOVE_PETAL_DANCE"
   },
   "MOVE_PHANTOM_FORCE": {
    "type": "GHOST",
@@ -6897,12 +6905,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "needle"
+    "wall"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "2814b2f6a58a",
-   "like": "MOVE_SPIKES"
+   "signature": "fec063204f61",
+   "like": "MOVE_BARRIER"
   },
   "MOVE_QUIVER_DANCE": {
    "type": "BUG",
@@ -6985,15 +6993,15 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "glow"
    ],
    "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
+    "AnimTask_AttackerFadeFromInvisible",
+    "AnimTask_AttackerFadeToInvisible"
    ],
-   "settled_at": 7,
-   "signature": "bce3a7d1726d",
-   "like": "MOVE_WHIRLWIND"
+   "settled_at": 5,
+   "signature": "65623cb84525",
+   "like": "MOVE_CAMOUFLAGE"
   },
   "MOVE_RETALIATE": {
    "type": "NORMAL",
@@ -7092,12 +7100,13 @@
    "power": 80,
    "by_damage": false,
    "forms": [
-    "leaves"
+    "orb_arc",
+    "flame_burst"
    ],
    "steps": [],
-   "settled_at": 2,
-   "signature": "4395a34273db",
-   "like": "MOVE_BULLET_SEED"
+   "settled_at": 1,
+   "signature": "1c20bd2e048e",
+   "like": "MOVE_EGG_BOMB"
   },
   "MOVE_SHADOW_CLAW": {
    "type": "GHOST",
@@ -7164,15 +7173,14 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "ring"
    ],
    "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
+    "AnimTask_SwayMon"
    ],
-   "settled_at": 7,
-   "signature": "ff927a16bd1c",
-   "like": "MOVE_WHIRLWIND"
+   "settled_at": 2,
+   "signature": "dfd0d75f2de9",
+   "like": "MOVE_PSYBEAM"
   },
   "MOVE_SLUDGE_WAVE": {
    "type": "POISON",
@@ -7252,15 +7260,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "bubbles"
    ],
-   "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
-   ],
-   "settled_at": 1,
-   "signature": "09cf40499b75",
-   "like": "MOVE_WHIRLWIND"
+   "steps": [],
+   "settled_at": 5,
+   "signature": "c7399b9864ae",
+   "like": "MOVE_WATER_SPORT"
   },
   "MOVE_SPIKY_SHIELD": {
    "type": "GRASS",
@@ -7284,7 +7289,7 @@
     "needle"
    ],
    "steps": [],
-   "settled_at": 5,
+   "settled_at": 1,
    "signature": "d006d4918fa5",
    "like": "MOVE_SPIKES"
   },
@@ -7294,12 +7299,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "needle"
+    "thread"
    ],
    "steps": [],
-   "settled_at": 1,
-   "signature": "23c4176ae3eb",
-   "like": "MOVE_SPIKES"
+   "settled_at": 5,
+   "signature": "3e07a28bac0f",
+   "like": "MOVE_SPIDER_WEB"
   },
   "MOVE_STOMPING_TANTRUM": {
    "type": "GROUND",
@@ -7369,12 +7374,14 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "leaves"
+    "splat",
+    "charge_orb",
+    "sparkles"
    ],
    "steps": [],
-   "settled_at": 5,
-   "signature": "9d5a92d5be3a",
-   "like": "MOVE_LEECH_SEED"
+   "settled_at": 2,
+   "signature": "2b32958c8649",
+   "like": "MOVE_GIGA_DRAIN"
   },
   "MOVE_STRUGGLE_BUG": {
    "type": "BUG",
@@ -7429,12 +7436,13 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "needle"
+    "notes",
+    "splat"
    ],
    "steps": [],
-   "settled_at": 1,
-   "signature": "fdca4aafbedf",
-   "like": "MOVE_SPIKES"
+   "settled_at": 5,
+   "signature": "491f84e17bc6",
+   "like": "MOVE_GUST"
   },
   "MOVE_TEARFUL_LOOK": {
    "type": "NORMAL",
@@ -7491,7 +7499,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "8ff607413383",
+   "signature": "2728b0b1f13f",
    "like": "MOVE_SPIKES"
   },
   "MOVE_TOXIC_THREAD": {
@@ -7549,8 +7557,8 @@
     "slash"
    ],
    "steps": [],
-   "settled_at": 7,
-   "signature": "aa0b9eb3b6dd",
+   "settled_at": 1,
+   "signature": "4e01d89d3ee9",
    "like": "MOVE_FURY_CUTTER"
   },
   "MOVE_VACUUM_WAVE": {
@@ -7632,12 +7640,13 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "needle"
+    "wall",
+    "sparkles"
    ],
    "steps": [],
-   "settled_at": 5,
-   "signature": "337a680b9bc4",
-   "like": "MOVE_SPIKES"
+   "settled_at": 1,
+   "signature": "ee24f005a85c",
+   "like": "MOVE_LIGHT_SCREEN"
   },
   "MOVE_WILD_CHARGE": {
    "type": "ELECTRIC",
@@ -7702,15 +7711,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "notes"
+    "leaves"
    ],
-   "steps": [
-    "AnimTask_SlideOffScreen",
-    "AnimTask_TranslateMonEllipticalRespectSide"
-   ],
-   "settled_at": 2,
-   "signature": "e69370cb1639",
-   "like": "MOVE_WHIRLWIND"
+   "steps": [],
+   "settled_at": 5,
+   "signature": "959ca2bdcfa7",
+   "like": "MOVE_LEECH_SEED"
   },
   "MOVE_X_SCISSOR": {
    "type": "BUG",
@@ -7721,8 +7727,8 @@
     "slash"
    ],
    "steps": [],
-   "settled_at": 5,
-   "signature": "159a5dd0ca0f",
+   "settled_at": 1,
+   "signature": "1cf11c4e3d94",
    "like": "MOVE_FURY_CUTTER"
   },
   "MOVE_ZEN_HEADBUTT": {
