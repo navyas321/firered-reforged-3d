@@ -673,6 +673,59 @@ def riser_pairs(fm, grid, res, cap=RISER_LIMIT, skip=()):
     return found
 
 
+TERRACE_RUN_SPREAD = 0.2     # a run of one level whose cell heights stand further apart than this is a ramp laid on FireRed's flat terrace
+
+
+def terrace_runs(fm):
+    """BUG-32280478: the runs of FireRed's one level in a cave: walked cells (no wall, no ledge, no stairs, no water) joined side by side when both are at
+    the same elevation (bits 12 to 15 of the map's cell word) and no_step_pairs does not part them. [[(x, z)]], each run in reading order."""
+    tiles = fm['tiles']
+    H, W = len(tiles), len(tiles[0])
+    cells = fm.get('cells')
+    if not cells:
+        return []
+    touch = ledge_touch(tiles, stairs_cells(fm))
+    apart = no_step_pairs(fm)
+    on = lambda c: tiles[c[1]][c[0]] not in 'XWL' and c not in touch
+    level = lambda c: cells[c[1] * W + c[0]] >> 12
+    seen, runs = set(), []
+    for z in range(H):
+        for x in range(W):
+            if (x, z) in seen or not on((x, z)):
+                continue
+            run, todo = [], [(x, z)]
+            seen.add((x, z))
+            while todo:
+                c = todo.pop()
+                run.append(c)
+                for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+                    if 0 <= n[0] < W and 0 <= n[1] < H and n not in seen and on(n) and level(n) == level(c) and frozenset((c, n)) not in apart:
+                        seen.add(n)
+                        todo.append(n)
+            runs.append(sorted(run, key=lambda c: (c[1], c[0])))
+    return runs
+
+
+def level_terrace_runs(fm, grid, res, log=print):
+    """BUG-32280478 (Seafoam B3F's steep floor): FireRed's flat terrace is drawn on Let's Go's ramps, so two cells of one level stood up to a whole tile apart.
+    Every run of one level (terrace_runs) whose cell heights spread over more than TERRACE_RUN_SPREAD takes one height, the median of its cells' centres, over every
+    sample of its cells. A run that is flat already is left as it is. Changes `grid` in place; returns the number of runs levelled."""
+    n = 0
+    for run in terrace_runs(fm):
+        mids = sorted(terrain.sample(res, grid, x, z) for x, z in run)
+        if mids[-1] - mids[0] <= TERRACE_RUN_SPREAD + 0.005:
+            continue
+        level = round(mids[len(mids) // 2] if len(mids) % 2 else (mids[len(mids) // 2 - 1] + mids[len(mids) // 2]) / 2, 3)
+        for x, z in run:
+            for j in range(z * res, (z + 1) * res):
+                for i in range(x * res, (x + 1) * res):
+                    grid[j][i] = level
+        n += 1
+    if n:
+        log(f"{fm['id']}: {n} run(s) of one FireRed level take one height each (terrace on a ramp)")
+    return n
+
+
 def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
     """MC-11: a cave's walkable cell that touches a wall and stands more than `cap` from the open cells it joins is on a rock crest (Let's
     Go's bank reaches into FireRed's cell). Every sample of it takes the median centre height of those open cells (stairs, one-way
@@ -1159,7 +1212,9 @@ def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
     tops += [((f['cell'][0] - 0.5, f['cell'][1] - 0.5, f['cell'][0] + 0.5, f['cell'][1] + 0.5, f['y']), tread(f['cell'])) for f in got['flats']]      # level with the flight's end
     risers = [(r['riser'], wall or tread(r['cell'])) for r in got['risers']]
     dst = os.path.join(out, '%s_stairs.glb' % mid)
-    info = harbour_rules.write_stairs(dst, tops, risers, rates)
+    info = harbour_rules.write_stairs(dst, tops, risers, rates, files=files)
+    named, plain = info.pop('named', 0), info.pop('plain', 0)      # the manifest keeps its own keys
+    log(f"{mid}: cave stairs pictures: {named} quad(s) took their picture by the material's name, {plain} stayed plain")
     entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source="the cave's stairs (CAVE-FALLS-STAIRS part S): treads laid where the model's floor over a flight has none",
                             sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     log(f"{mid}: cave stairs: {len(got['treads'])} tread(s) on {len(got['cells'])} cell(s) {sorted(got['cells'])[:6]}, {cut} floor triangle(s) cut under them (CAVE-FALLS-STAIRS S)")
@@ -4545,6 +4600,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         soften_edges(fm, grid, res, maps, made, log=log)
         if cave and MAPS.get(mid, {}).get('terraced'):
             snap_wall_foot(fm, grid, res, log=log)      # MC-11
+            if mid != 'mt_moon_b2f':      # that floor is kept as it is (MC-10)
+                level_terrace_runs(fm, grid, res, log=log)      # BUG-32280478
             # MC-10: the floor keeps its levels (no cell is eased toward another: a drop of a level between two cells is a ramp of that
             # cell's width, at most 0.25 a quarter tile for a drop of one level); see terrace_ground.
             # CAVE-FALLS-STAIRS part W: the cave's water (every wet behaviour, currents and falls too) is water here as in a Sevii cave: its pools have their floor
