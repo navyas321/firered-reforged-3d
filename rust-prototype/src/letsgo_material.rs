@@ -3902,6 +3902,23 @@ mod made_rock_tests {
         assert!(w.get::<MeshMaterial3d<StandardMaterial>>(f).is_some() && w.get::<MeshMaterial3d<FieldMaterial>>(f).is_none(), "the floor stays plain");
     }
 
+    /// gate-grey-slab: the black doorway of a cave gate (and the dark box behind a building's way) drew as a grey slab: its plain material took the sun's
+    /// sheen over its near-black colour. The doorway is black at every hour: nothing of it answers the light.
+    #[test]
+    fn a_ways_dark_inside_is_black_under_any_light() {
+        use bevy::gltf::GltfMaterialName;
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>().init_resource::<Assets<FieldMaterial>>().init_resource::<Assets<Mesh>>().insert_resource(FadeBuffer(Handle::default()));
+        let file = StandardMaterial { base_color: Color::linear_rgb(0.02, 0.02, 0.02), perceptual_roughness: 1., double_sided: true, ..default() };
+        let dark = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(file);
+        let e = app.world_mut().spawn((MeshMaterial3d(dark), GltfMaterialName("dark_inside".into()))).id();
+        app.add_systems(Update, super::fade_made_rock);
+        app.update();
+        let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material: the fade still thins it").0.clone();
+        let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
+        assert_eq!((made.base.base_color.to_linear(), made.base.reflectance, made.base.double_sided), (LinearRgba::BLACK, 0., true));
+    }
+
     /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.
     #[test]
     fn made_rock_with_its_ground_is_lowered_never_thinned() {
