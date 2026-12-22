@@ -226,8 +226,13 @@ def test_no_process_state_is_left_between_maps():
     pickles) and which maps the RUN makes after it (`later` from the run's list). Neither exists any more."""
     import inspect
     src = inspect.getsource(imp)
-    for gone in ('kept_by_model', 'FR3D_FIELD_KEPT', 'FR3D_FIELD_LATER', 'FR3D_FIELD_PLAN', 'pickle'):
+    for gone in ('kept_by_model', 'FR3D_FIELD_KEPT', 'FR3D_FIELD_LATER', 'FR3D_FIELD_PLAN'):
         assert gone not in src, gone
+    # Changed 12-21 (setup-speed): the run's area share pickles what a Let's Go area's own files hold (decoded textures, ground sums). It depends on the area
+    # alone, never on which maps the process made before (test_area_things_shared.py), so it is no coupling between maps. Pickle stays forbidden everywhere else.
+    for share in (imp._shared_things_path, imp.shared_things, imp.share_things):
+        src = src.replace(inspect.getsource(share), '')
+    assert 'pickle' not in src.replace('\nimport pickle\n', '\n'), 'pickle'
     # `donor` (SV-B) is the map's own stand-in model, an argument of the map and not of the process: a Sevii island map with no row of its own.
     assert list(inspect.signature(imp.import_map).parameters) == ['mid', 'rows', 'maps', 'models', 'out', 'made', 'log', 'later', 'donor']
 
