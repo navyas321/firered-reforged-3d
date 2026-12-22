@@ -3251,7 +3251,7 @@ impl Field {
             return None;      // the TV is still fading out
         }
         match (&tv.tm, &tv.bag) {
-            (Some(tm), _) => Some(super::teachy_tv_bag::Shown::TmCase { cursor: tm.cursor }),
+            (Some(tm), _) => Some(super::teachy_tv_bag::Shown::TmCase { cursor: tm.cursor, shaded: tm.shaded() }),
             (None, Some(d)) => Some(super::teachy_tv_bag::Shown::Bag(d.view().clone())),
             _ => None,
         }

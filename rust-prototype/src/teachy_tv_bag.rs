@@ -204,6 +204,12 @@ impl TmCase {
     pub fn done(&self) -> bool {
         self.state >= 22
     }
+
+    /// The blue around the description window is darkened (tm_case.c SetDescriptionWindowShade): dark from the start (state 0) through the first text, lightened when
+    /// A or B closes it (state 10), dark again for the second text (state 18).
+    pub fn shaded(&self) -> bool {
+        self.state <= 10 || self.state >= 18
+    }
 }
 
 /// BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK) and back: a fade between the TV and the BAG (and the BAG and the TM CASE) is 16 steps, one a game frame.
@@ -286,7 +292,7 @@ impl Curtain {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Bag(View),
-    TmCase { cursor: usize },
+    TmCase { cursor: usize, shaded: bool },
 }
 
 #[cfg(test)]
@@ -413,6 +419,28 @@ mod tests {
         d.tick();
         d.interrupt();
         assert_eq!(d.tick(), TmEvent::Done, "and from the very start");
+    }
+
+    /// SetDescriptionWindowShade: 1 at state 0 and again at state 8 (the first text), 0 when A or B closes it (state 10), 1 at state 18 (the second text).
+    #[test]
+    fn the_description_window_is_shaded_through_the_first_text_light_between_and_shaded_for_the_second() {
+        let mut c = TmCase::new();
+        let mut shade = Vec::new();
+        let mut f = 0;
+        while !c.done() && f < 5000 {
+            let e = c.tick();
+            shade.push((f, c.shaded(), e));
+            if matches!(e, TmEvent::Say(_)) {
+                assert!(c.shaded(), "shaded while he speaks");
+                c.ack();
+            }
+            f += 1;
+        }
+        let first_say = shade.iter().position(|s| s.2 == TmEvent::Say(1)).unwrap();
+        let second_say = shade.iter().position(|s| s.2 == TmEvent::Say(2)).unwrap();
+        assert!(shade[..=first_say].iter().all(|s| s.1), "dark from the start through the first text");
+        assert!(shade[first_say + 1..second_say].iter().all(|s| !s.1), "light between the texts, while the cursor moves");
+        assert!(shade[second_say..].iter().all(|s| s.1), "dark again for the second text");
     }
 
     #[test]

@@ -287,8 +287,10 @@ pub const MUS_FOLLOW_ME: u16 = 272;
 /// MUS_TEACHY_TV_MENU (songs.h 346, MUS_TVNOIZE): the song of the list (teachy_tv.c TeachyTvMainCallback: PlayNewMapMusic as the list comes up). Setup's music
 /// rows render the songs the scripts name; without `song-346` the lookup finds no file and the map's song goes on (script_song_file).
 pub const MUS_TEACHY_TV_MENU: u16 = 346;
+/// A quit (B in the battle, outcome DREW) sets the resume mode, which comes back to the LIST, not the post-battle screen: the list's start plays MUS_TEACHY_TV_MENU
+/// (TeachyTvMainCallback case 1, mode 0: PlayNewMapMusic(MUS_TEACHY_TV_MENU)) and no static comes first.
 pub fn after_lesson_song(drew: bool) -> Option<u16> {
-    (!drew).then_some(MUS_FOLLOW_ME)
+    Some(if drew { MUS_TEACHY_TV_MENU } else { MUS_FOLLOW_ME })
 }
 
 /// A window of the TV's screen (teachy_tv.c sWindowTemplates 145-165): where the POKe DUDE's text and the list of lessons are drawn, in tiles.
@@ -621,7 +623,8 @@ mod tests {
             assert!(matches!(done.out(), Out::Say(_)), "{l:?}: a battle that ran to its end says its last text");
         }
         assert_eq!(after_lesson_song(false), Some(272));
-        assert_eq!(after_lesson_song(true), None);
+        // (this said None: the quit comes back to the list, whose start plays the list's song)
+        assert_eq!(after_lesson_song(true), Some(MUS_TEACHY_TV_MENU));
     }
 
     #[test]
