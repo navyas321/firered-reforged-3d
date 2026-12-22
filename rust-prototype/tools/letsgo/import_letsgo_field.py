@@ -498,8 +498,9 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
     under the walked cells either side of it (2.7 to 3.0, FireRed's elevation 3, the same on both maps), so the rock beside the neighbour's stood 3.4 lower.
     A blocked border cell whose neighbour across the border is blocked too takes the level of the walked cell that ends its run along the border (both
     maps' cells open there), the neighbour's own level where it is made and within ROCK_STEP of that (the seam stays level), or that walked cell's where
-    the neighbour is not made yet; a neighbour made off that level leaves the cell. Every map's (kanto-steps: Fuchsia | Route 19 and Route 14 | Route 15
-    stood 1.1 to 1.3 apart at single cells). Returns the cells set."""
+    the neighbour is not made yet; a neighbour made off that level leaves the cell. A Sevii map's; any other map: level_shared_rock. Returns the cells set."""
+    if not stand_in.is_sevii(fm):
+        return level_shared_rock(fm, grid, res, maps, made, log=log)
     tiles = fm['tiles']
     set_cells = 0
     for c in fm['connections']:
@@ -537,6 +538,30 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
             k = j
     if set_cells:
         log(f"{fm['id']}: {set_cells} blocked border cell(s) stood on the model's ground far from FireRed's level: set to the level of the walked cell beside them")
+    return set_cells
+
+
+def level_shared_rock(fm, grid, res, maps, made, log=print):
+    """kanto-steps: two neighbouring maps give their shared border one height. A blocked border cell whose neighbour across the border is blocked too,
+    in a map already made, and stands more than ROCK_STEP from it takes its height (Fuchsia | Route 19 stood 1.26 apart, Route 14 | Route 15 1.13).
+    Rock within ROCK_STEP on both sides is not moved, however far from the walk. Returns the cells set."""
+    set_cells = 0
+    for c in fm['connections']:
+        nm, nb = maps.get(c['map']), made.get(c['map'])
+        if nm is None or nb is None:
+            continue
+        for a, b, _ in world_fit.shared_edge(fm, nm, c):
+            if fm['tiles'][a[1]][a[0]] != 'X' or nm['tiles'][b[1]][b[0]] != 'X':
+                continue
+            theirs = terrain.sample(nb['res'], nb['grid'], b[0], b[1])
+            if abs(terrain.sample(res, grid, a[0], a[1]) - theirs) <= ROCK_STEP:
+                continue
+            for q in range(res):
+                for p in range(res):
+                    grid[a[1] * res + q][a[0] * res + p] = round(theirs, 3)
+            set_cells += 1
+    if set_cells:
+        log(f"{fm['id']}: {set_cells} blocked border cell(s) stood more than {ROCK_STEP} from the map beside: set to its height")
     return set_cells
 
 
