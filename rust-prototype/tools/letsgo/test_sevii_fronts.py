@@ -35,3 +35,13 @@ def test_a_house_of_another_tileset_or_another_picture_is_no_warehouse():
     fm = made_fm()
     assert sevii_fronts.warehouse_block(dict(fm, tilesets=['primary/general', 'secondary/sevii_islands_67']), (5, 4)) is None
     assert sevii_fronts.warehouse_block(fm, (1, 6)) is None
+
+
+def test_the_shut_stone_door_stands_on_its_cell_and_is_named_shut(tmp_path):
+    fm = dict(tiles=['XXXX', '....'], cells=[0, 0x357, 0, 0, 0, 0, 0, 0], tilesets=['primary/general', 'secondary/sevii_islands_67'])
+    got = sevii_fronts.stone_doors(str(tmp_path), 'made', fm, lambda x, z: 0.0)
+    assert [e['while_shut'] for e in got] == [dict(at=[1, 0], metatile=0x357)]
+    pts = [v for _, _, t in world_fit.glb_triangles(str(tmp_path / 'made_stone_door_0.glb'), materials=True) for v in t]
+    assert (round(min(v[0] for v in pts), 2), round(max(v[0] for v in pts), 2)) == (0.5, 1.5)
+    assert 0.3 < min(v[2] for v in pts) and max(v[2] for v in pts) <= 0.53 and round(max(v[1] for v in pts), 2) == 1.3
+    assert sevii_fronts.stone_doors(str(tmp_path), 'made', dict(fm, tilesets=['primary/general', 'secondary/cave']), lambda x, z: 0.0) == []

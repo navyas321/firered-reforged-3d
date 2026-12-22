@@ -1,0 +1,9 @@
+{
+  "id": "the-dotted-holes-stone-door-is-there",
+  "areas": [
+    "ruin_valley"
+  ],
+  "changes": "The Dotted Hole's way in was an open cave mouth before it was opened",
+  "gains": "Its stone door is shut until CUT opens it",
+  "at": "1.4.0"
+}

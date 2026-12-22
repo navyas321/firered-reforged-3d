@@ -68,3 +68,44 @@ def warehouse(out, mid, block, at, ground):
     with open(dst, 'rb') as f:
         sha = hashlib.sha256(f.read()).hexdigest()
     return dict(path='letsgo/%s' % os.path.basename(dst), source="made by rule (sevii_fronts.warehouse) on FireRed's own cells", sha256=sha, building=True)
+
+
+DOOR_TILESET, DOOR_SHUT = 'secondary/sevii_islands_67', 0x357      # the Dotted Hole's stone door, shut (opened by CUT: the script's setmetatile)
+STONE = (0.62, 0.66, 0.72, 1.0)
+STONE_SEAM = (0.36, 0.39, 0.47, 1.0)
+STONE_STUD = (0.86, 0.89, 0.93, 1.0)
+
+
+def stone_door_cells(fm):
+    """[(x, z)]: the cells FireRed draws the shut stone door on."""
+    tilesets = fm.get('tilesets') or []
+    if len(tilesets) < 2 or tilesets[1] != DOOR_TILESET:
+        return []
+    w = len(fm['tiles'][0])
+    return [(i % w, i // w) for i, v in enumerate(fm['cells']) if v & 0x3ff == DOOR_SHUT]
+
+
+def stone_door_parts():
+    """Two stone leaves with a seam and three studs each, one cell wide, facing south (+z)."""
+    studs = [((x - 0.04, y - 0.04, 0.06), (x + 0.04, y + 0.04, 0.1)) for x in (-0.25, 0.25) for y in (0.3, 0.65, 1.0)]
+    return [('door', STONE, [((-0.5, 0.0, -0.06), (0.5, 1.3, 0.06))]),
+            ('seam', STONE_SEAM, [((-0.025, 0.0, 0.06), (0.025, 1.3, 0.08))]),
+            ('studs', STONE_STUD, studs)]
+
+
+def stone_doors(out, mid, fm, ground):
+    """The scene entry of each shut stone door, at the front of its cell; the game draws it while the cell stays shut (`while_shut`)."""
+    import import_letsgo_rooms as rooms
+    from import_letsgo_field import wrap_glb
+    got = []
+    for n, (x, z) in enumerate(stone_door_cells(fm)):
+        raw = os.path.join(out, '%s_stone_door_raw.glb' % mid)
+        dst = os.path.join(out, '%s_stone_door_%d.glb' % (mid, n))
+        rooms._made_parts(raw, stone_door_parts())
+        wrap_glb(raw, dst, (float(x), round(float(ground(x, z + 1)), 3), z + 0.42), 0.0, name='stone_door')
+        os.remove(raw)
+        with open(dst, 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        got.append(dict(path='letsgo/%s' % os.path.basename(dst), source="made by rule (sevii_fronts.stone_doors) on FireRed's own cell",
+                        sha256=sha, while_shut=dict(at=[x, z], metatile=DOOR_SHUT)))
+    return got

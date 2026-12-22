@@ -7132,6 +7132,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     entries_out.extend(harbour_post_scenes(out, mid, fm, models))
+    entries_out.extend(sevii_fronts.stone_doors(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z)))
     entries_out.extend(awning_scenes(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z)))
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     if stand:
