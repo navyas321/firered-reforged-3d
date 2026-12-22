@@ -597,6 +597,43 @@ def kit_model(romfs, name):
     return gfbmdl.load(first[name])
 
 
+BACK = 0.004 * UNIT      # a wall slab's face that lies on a flight's own side is set this far behind it
+
+
+def walls_set_back(tris):
+    """stairs-jagged-edge (Rocket Hideout B2F): Let's Go's flight and the stairwell's wall behind it have a side face in one plane, and the two were drawn through each
+    other in a saw-toothed edge. Where upright faces of two materials lie in one plane (facing the same way) and over each other, those of the taller one are set BACK
+    behind it. `tris`: [(material, (vertex, vertex, vertex), columns)], columns 0 the positions; the columns are not changed, a moved face reads its own copy."""
+    faces = {}
+    for k, t in enumerate(tris):
+        p = [t[2][0][v] for v in t[1]]
+        u, w = [p[1][i] - p[0][i] for i in range(3)], [p[2][i] - p[0][i] for i in range(3)]
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        size = math.sqrt(sum(c * c for c in n))
+        for axis in (0, 2):
+            if size and abs(n[axis]) > 0.999 * size:
+                along = [q[2 - axis] for q in p]
+                box = (min(along), max(along), min(q[1] for q in p), max(q[1] for q in p))
+                faces.setdefault((axis, round(p[0][axis] / BACK), n[axis] > 0), {}).setdefault(t[0], []).append((k, box))
+    moved = {}
+    for (axis, _, outward), by_material in faces.items():
+        tall = {m: max(b[3] for _, b in rows) for m, rows in by_material.items()}
+        for m, rows in by_material.items():
+            lower = [b for o, others in by_material.items() if tall[o] < tall[m] - BACK for _, b in others]
+            if any(min(a[1], b[1]) - max(a[0], b[0]) > BACK and min(a[3], b[3]) - max(a[2], b[2]) > BACK for _, a in rows for b in lower):
+                for k, _ in rows:
+                    moved[k] = (axis, -BACK if outward else BACK)
+    out = list(tris)
+    for k, (axis, by) in moved.items():
+        t = tris[k]
+        positions = list(t[2][0])
+        for v in t[1]:
+            positions[v] = tuple(c + by if i == axis else c for i, c in enumerate(positions[v]))
+        cols = t[2].moved(positions) if hasattr(t[2], 'moved') else {**t[2], 0: positions}
+        out[k] = (t[0], t[1], cols) + tuple(t[3:])
+    return out
+
+
 def write_piece(mdl, texdir, tris, out, centre):
     """A piece cut from `mdl` written as a GLB (piece_from_tris). A model of the field kit (KIT: the Strength boulder the Power Plant's rock is
     drawn with) counts V from the bottom of its pictures, as every model of that pack does (import_letsgo_kit.whole_model, BUG-ba92c067), so its
@@ -3506,6 +3543,22 @@ def _made_parts(out, parts):
                     nr += [nn] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
+            if solid[0] == "prism":      # a box sheared in y: from z `za` (bottom ya0, top ya1) to z `zb` (bottom yb0, top yb1), x0 to x1
+                _, x0, x1, za, ya0, ya1, zb, yb0, yb1 = solid
+                c = [(x, y, z) for x in (x0, x1) for z, ys in ((za, (ya0, ya1)), (zb, (yb0, yb1))) for y in ys]      # index 4*x + 2*z + y
+                for face in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (1, 5, 7, 3), (0, 2, 6, 4)):
+                    q = [c[i] for i in face]
+                    u, v = [q[2][k] - q[0][k] for k in range(3)], [q[3][k] - q[1][k] for k in range(3)]
+                    nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    mid = [sum(p[k] for p in q) / 4 - sum(p[k] for p in c) / 8 for k in range(3)]
+                    if sum(a * b for a, b in zip(nn, mid)) < 0:
+                        q, nn = q[::-1], [-a for a in nn]
+                    ln = math.hypot(*nn) or 1.0
+                    base = len(pos)
+                    pos += q
+                    nr += [tuple(a / ln for a in nn)] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
             lo, hi = solid
             for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
                 n = [0.0, 0.0, 0.0]
@@ -3832,7 +3885,7 @@ ESCALATOR_RISE = 2.6      # an escalator reaches what it leads to: 0.9 of the wa
 ESCALATOR_TREADS = 13
 
 
-def _escalator(out, w, d, colour, up, treads=None):
+def _escalator(out, w, d, colour, up, treads=None, rise=None):
     """borrowed-furn-b (the Pokemon Centers' escalators): Let's Go's Center is one floor and no model draws a way between floors, so none is taken from a house or a gate (a flight of
     stairs is another kind of thing): a belt of 13 treads made on FireRed's cells (`w` wide, `d` long, a hand's width less across), rising (up) from the front (+z, y = 0) to the back
     to ESCALATOR_RISE, or (down) sinking from y = 0 to -ESCALATOR_RISE; a rail on each side stepped with the treads. Facing south."""
@@ -3840,11 +3893,24 @@ def _escalator(out, w, d, colour, up, treads=None):
     n = treads or ESCALATOR_TREADS
     dz = d / n
     sign = 1.0 if up else -1.0
+    if up:
+        # BUG-1f1cbd9d: the treads between two smooth sides that slope with the flight, a rail over each. Blocks to the floor with a rail block over
+        # each tread stood as a bare saw tooth.
+        high = rise or ESCALATOR_RISE
+        step = high / n
+        treads = [((-hx * 0.8, max(0.0, step * i - 0.04), hz - (i + 1) * dz), (hx * 0.8, step * (i + 1), hz - i * dz)) for i in range(n)]
+        front, back = step + 0.02, high + step + 0.02      # the sides' tops: a line over every tread's nose
+        sides = [("prism", x - 0.06, x + 0.06, hz, 0.0, front, -hz, 0.0, back) for x in (-hx * 0.9, hx * 0.9)]
+        rails = [("prism", x - 0.06, x + 0.06, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
+        rails += [((x - 0.03, front - 0.05, hz - 0.08), (x + 0.03, front + 0.56, hz - 0.02)) for x in (-hx * 0.9, hx * 0.9)]
+        rails += [((x - 0.03, back - 0.05, -hz + 0.02), (x + 0.03, back + 0.56, -hz + 0.08)) for x in (-hx * 0.9, hx * 0.9)]
+        return _made_parts(out, [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+                                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)])
     treads, rails = [], []
     for i in range(n):
         z1 = hz - i * dz
         z0 = z1 - dz
-        top = sign * ESCALATOR_RISE * (i + 1) / n
+        top = sign * (rise or ESCALATOR_RISE) * (i + 1) / n
         lo = min(0.0, top - 0.12) if up else top - 0.12
         treads.append(((-hx * 0.8, lo if up else top - 0.12, z0), (hx * 0.8, top, z1)))
         for sx in (-1, 1):
@@ -3907,8 +3973,9 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
 def stairs_up_piece(out, w, d, colour=None):
     """borrowed-furn-b (the Route gates' stairs, 1F): the gate's own model draws no flight that fits and a house's stairs are another kind of building's, so none is taken: a flight made
     over FireRed's cells (`w` wide, `d` long), a step to every 0.45 of its run, rising from the front (+z, where one steps on, y = 0) to the height it leads to (ESCALATOR_RISE), a
-    banister each side stepped with the treads. Facing south."""
-    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)))
+    banister each side stepped with the treads. Facing south. A flight rises no more than its run (BUG-d147ac5c: 2.6 in the one cell of the
+    Celadon Hotel's flight stood as a ladder, taller than the wall)."""
+    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d))
 
 
 def made_when_unbound(info, kind, stairs, released):
@@ -4155,7 +4222,25 @@ def glb_box(path):
 # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells. BUG-dea40d13: Let's Go names the deck's six chairs
 # t006r0301_00_ship_chair_001..006 (under t006r0301_00_ship_chair_group), with an underscore the pattern once lacked: they stayed in the
 # scene, over walkable cells (14, 11) and (13, 13) where FireRed's people stand and walk. FireRed's deck has no chair.
-LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass", re.I)
+# BUG-eb16ea34: `back_plane1..5` are the backdrop cards of Let's Go's fixed camera (light cards up to 100 cells tall): behind the player they stood
+# as a dark panel with straight edges in the sky.
+LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass|^back_plane", re.I)
+
+
+# "glass" means the drinking glasses on the tables. The ship's own windows (`glass2`, `glassframe`: tens of cells long) carry the word too; a
+# drinking glass is under this many units (a cell is 100).
+GLASS_MOST = 200.0
+
+
+def _the_ships_own(j, i):
+    """Whether node `i` matched only the word "glass" and draws something far bigger than a drinking glass."""
+    nd = j["nodes"][i]
+    name = nd.get("name", "")
+    if not LOOSE_DECK.search(name) or LOOSE_DECK.sub("", name) == name or re.search(r"table|ship_?chair|cafejuice|dish|^back_plane", name, re.I):
+        return False
+    spans = [a["max"][k] - a["min"][k] for m in scene_pieces.subtree_meshes(j, i) for pr in j["meshes"][j["nodes"][m]["mesh"]]["primitives"]
+             for a in [j["accessors"][pr["attributes"]["POSITION"]]] if "max" in a for k in (0, 2)]
+    return bool(spans) and max(spans) > GLASS_MOST
 
 
 def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
@@ -4175,7 +4260,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
         for c in nodes[i].get("children", []):
             mark(c)
     for i, nd in enumerate(nodes):
-        if pattern.search(nd.get("name", "")) or nd.get("name") in names:
+        if (pattern.search(nd.get("name", "")) and not (pattern is LOOSE_DECK and _the_ships_own(j, i))) or nd.get("name") in names:
             mark(i)
     for i in sorted(gone):
         if "mesh" in nodes[i]:
@@ -4272,15 +4357,19 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     if ground and walk:
         parts = scene_fit.ground_parts(dst)
         # The ground the file holds NOW: the parts the pieces were cut from are left out above, so a cell only such a part covered has none and is filled.
-        ground_now, _ = scene_fit.ground_cells(dst)
-        held = {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(ground_now, turn)}
+        slid = (round(at[0]), round(at[2]))
+
+        def laid():
+            # a cell has ground when the scene covers half of it, not when a plank's corner touches it (the sailor who walked on air beside the deck)
+            mine = {scene_ground.unturned(c, turn, slid): c for c in walk}
+            return {mine[c] for c in scene_fit.well_covered(dst, mine)}
+        held = laid()
         runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
         filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
         # The census is read back from the written glb: its ground now, not the fill's own list.
-        after, _ = scene_fit.ground_cells(dst)
-        without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
+        without = len(walk - laid())
         # Rule 4 (BUG-53dbaa31): what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell is cut out of the scene
         # (the player never walks through a drawn wall; the cabin wall over the door cells opens); the census below reads the file back.
         blocked = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "X"}
@@ -5581,6 +5670,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: left out its home room's wall {[mdl.name(d) for d in drop]} (RC-16)")
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
+            if stairs:
+                tris = walls_set_back(tris)
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]

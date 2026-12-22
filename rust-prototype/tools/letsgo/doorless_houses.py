@@ -38,14 +38,34 @@ def edges(fm, entries):
     return roofs, fronts
 
 
-def _runs(fm, pairs, z, skip):
+def wide_ends(fm, entries):
+    """FireRed's wide house (Cerulean: six cells, its door the third; drawn five or six wide without a door): the two ends of its roof row and of its front row,
+    read where two or more of the map's own door houses have the same ends there: ({roof pairs}, {front pairs})."""
+    w = len(fm['tiles'][0])
+    out = []
+    for row in (-3, 0):
+        seen = {}
+        for e in entries:
+            x, z = e['cells'][0]
+            if e['kind'] != 'house' or x - 2 < 0 or x + 3 >= w or z + row < 0:
+                continue
+            if all(fm['tiles'][z + row][i] == 'X' for i in (x - 2, x + 3)):
+                pair = (_meta(fm, x - 2, z + row), _meta(fm, x + 3, z + row))
+                if pair[0] != pair[1]:
+                    seen[pair] = seen.get(pair, 0) + 1
+        out.append({pair for pair, n in seen.items() if n >= 2})
+    return tuple(out)
+
+
+def _runs(fm, pairs, z, skip, wide=()):
     """The stretches (x0, x1) of row z that run from a left end to its right end with solid cells between, the narrowest first."""
     out, x = [], 0
     while x < len(fm['tiles'][0]):
         got = None
         if _solid(fm, x, z, skip):
-            for n in WIDTHS:
-                if all(_solid(fm, x + i, z, skip) for i in range(n)) and (_meta(fm, x, z), _meta(fm, x + n - 1, z)) in pairs:
+            # a wide house's ends first: its first cells can also be a narrow house's two ends
+            for n, ends in [(n, wide) for n in (6, 5)] + [(n, pairs) for n in WIDTHS]:
+                if all(_solid(fm, x + i, z, skip) for i in range(n)) and (_meta(fm, x, z), _meta(fm, x + n - 1, z)) in ends:
                     got = n
                     break
         if got:
@@ -63,12 +83,13 @@ def blocks(fm, entries, taken=()):
         return []
     skip = _skip(fm)
     roofs, fronts = edges(fm, entries)
+    wide_roofs, wide_fronts = wide_ends(fm, entries)
     ways = {tuple(c) for e in entries for c in e['cells']}
     taken = set(map(tuple, taken))
     out, held = [], set()
-    for pairs, step in ((roofs, 1), (fronts, -1)):
+    for pairs, wide, step in ((roofs, wide_roofs, 1), (fronts, wide_fronts, -1)):
         for z in range(len(fm['tiles'])):
-            for x0, x1 in _runs(fm, pairs, z, skip):
+            for x0, x1 in _runs(fm, pairs, z, skip, wide):
                 rows = [z]
                 while len(rows) < TALL:
                     nz = rows[-1] + step

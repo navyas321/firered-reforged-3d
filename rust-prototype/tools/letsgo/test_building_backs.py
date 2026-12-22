@@ -203,3 +203,10 @@ def test_a_dark_pocket_never_stands_in_front_of_a_host_that_stops_short_and_got_
     assert B.opening_wanted(path_gap, back_made=False) is False
     assert B.opening_wanted(path_gap, back_made=True) is True
     assert B.opening_wanted(0.04, back_made=False) is True
+
+
+def test_a_host_beside_the_way_ins_row_is_no_host():
+    """route16-black-panels (BUG-23a37e5d): the south way in took the north gate house, rows 3 to 9, as its host and hung a frame and a dark inside at row 13."""
+    path = made_building([((21.0, 0.0, 3.0), (25.5, 3.0, 3.0), (25.5, 0.0, 9.0))])
+    assert B.spans(path, (26.5, 6.0), 'left')
+    assert not B.spans(path, (26.5, 13.0), 'left')

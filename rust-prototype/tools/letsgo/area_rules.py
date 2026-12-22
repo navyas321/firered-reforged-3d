@@ -2713,6 +2713,29 @@ def loose_box_groups(tris, group, boxcells, dy, foot, total):
     return out
 
 
+def fence_lines(fm):
+    """The lines FireRed's fences run along: [(axis, at, from, to)] - through the middle of each fence cell (a blocked cell of a fence metatile) along the run of its
+    fence neighbours; axis 0 a line of one x, axis 1 of one z."""
+    fence = set(fm.get('fence_metatiles') or ())
+    cells, tiles = fm.get('cells'), fm['tiles']
+    if not fence or not cells:
+        return []
+    w = len(tiles[0])
+    on = {(x, z) for z, row in enumerate(tiles) for x, t in enumerate(row) if t == 'X' and cells[z * w + x] & 0x3ff in fence}
+    out = []
+    for x, z in sorted(on):
+        if (x, z - 1) in on or (x, z + 1) in on:
+            out.append((0, x, z - 0.5, z + 0.5))
+        if (x - 1, z) in on or (x + 1, z) in on:
+            out.append((1, z, x - 0.5, x + 0.5))
+    return out
+
+
+def _astride(box, lines):
+    """The fence lines a box (x0, x1, z0, z1) stands astride of."""
+    return {ln for ln in lines if box[2 * ln[0]] < ln[1] < box[2 * ln[0] + 1] and box[2 - 2 * ln[0]] < ln[3] and box[3 - 2 * ln[0]] > ln[2]}
+
+
 def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True, movable=('prop', 'sign')):
     """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
     (`over_walked`'s measure, over every thing that stays) is
@@ -2734,6 +2757,7 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
     sets = [standing_samples_of(t, ground, lift, thing_dy) for t in ts]
     res = dict(moved={}, cut=[], gone=set(), notes=[])
     cell_of_sample = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
+    fences = fence_lines(fm)
     held = {}           # sample -> how many things hold it
     in_cell = {}        # cell -> the samples of all things there
     for ss in sets:
@@ -2784,6 +2808,8 @@ def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep
         for dx, dz in PROP_SHIFTS:
             if x0 + dx < -0.5 or x1 + dx > w - 0.5 or z0 + dz < -0.5 or z1 + dz > h - 0.5:
                 continue
+            if t['kind'] == 'prop' and _astride((x0 + dx, x1 + dx, z0 + dz, z1 + dz), fences) - _astride((x0, x1, z0, z1), fences):
+                continue      # cerulean-planter: a prop is never moved across a fence
             fit = dict(cx=t['centre'][0], cz=t['centre'][1], kx=1.0, kz=1.0, dx=dx, dz=dz)
             q = dict(t, parts=[moved_part(p, fit) for p in t['parts']])
             q['centre'] = (t['centre'][0] + dx, t['centre'][1] + dz)
@@ -2904,6 +2930,32 @@ def block_fit(cluster, fm, ground, free=(), lift=None):
     if over_walked([moved_part(p, fit) for p in parts], fm, ground, free, lift):
         return None
     return fit
+
+
+def fountain_fit(cluster, aparts, fm):
+    """BUG-079e801d (Celadon's fountain): the basin of a fountain takes the whole block of cells FireRed blocks under its middle, with its water, by
+    itself: what stands round it in the model (benches) is no part of its box, and the water sheets, which are no standing thing, go with the basin.
+    Returns (fit as moved_part takes it, the parts it moves, the box (x0, x1, z0, z1) the model has the basin in) or None."""
+    basin = [p for p in cluster if any(scenery_kinds.is_fountain(n) for n, _ in p['tris'])]
+    if not basin:
+        return None
+    x0, x1 = min(p['bbox'][0] for p in basin), max(p['bbox'][1] for p in basin)
+    z0, z1 = min(p['bbox'][2] for p in basin), max(p['bbox'][3] for p in basin)
+    group = _blocked_group(fm, cell_of((x0 + x1) / 2, (z0 + z1) / 2))
+    if not group:
+        return None
+    bx0, bx1 = min(c[0] for c in group) - 0.5, max(c[0] for c in group) + 0.5
+    bz0, bz1 = min(c[1] for c in group) - 0.5, max(c[1] for c in group) + 0.5
+    if len(group) != round((bx1 - bx0) * (bz1 - bz0)):
+        return None      # no rectangle of cells: not a basin's own block
+    kx, kz = (bx1 - bx0) / (x1 - x0), (bz1 - bz0) / (z1 - z0)
+    if not all(BLOCK_FIT_MIN <= k <= 1 / BLOCK_FIT_MIN for k in (kx, kz)):
+        return None
+    water = [p for p in aparts if p['kind'] == 'water' and p['bbox'][0] >= x0 - 0.05 and p['bbox'][1] <= x1 + 0.05
+             and p['bbox'][2] >= z0 - 0.05 and p['bbox'][3] <= z1 + 0.05]
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    fit = dict(cx=cx, cz=cz, kx=kx, kz=kz, dx=(bx0 + bx1) / 2 - cx, dz=(bz0 + bz1) / 2 - cz, group=sorted(group))
+    return fit, basin + water, (x0, x1, z0, z1)
 
 
 def building_over_walked(parts, fm, ground, free, out, beyond, allow=None):

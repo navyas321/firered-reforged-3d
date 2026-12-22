@@ -99,3 +99,24 @@ def test_a_pond_that_had_no_foam_gets_none():
 
 def covered_pond(strips):
     return {e for e in wet_rules.pond_edges(POND, POND_CELLS) if wet_rules.edge_served(e[0], e[1], strips)}
+
+
+def test_foam_that_lies_only_on_the_land_beside_a_kept_pond_serves_no_edge_and_the_edge_takes_a_strip():
+    # BUG-82ee5a9a (Kindle Road (1,127), Trainer Tower (45,29)): the foam counted for the edge lay on the land side of the line; the cut of a kept pond's sheet and
+    # waves to its water cells took all of it afterwards, and the shore was left bare. The whole step, to its end.
+    import harbour_rules as hr
+    from test_wet_rules import ground_scene, water_scene
+    tiles = ['..WWW.']
+    folder = tempfile.mkdtemp()
+    dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+    bed = os.path.join(folder, 'bed.glb')
+    hr.write_walk(bed, [((2, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+    water = water_scene(folder, [2, 3, 4], -0.5)
+    foam_quad(folder, 'waves.glb', 1.2, 1.48, -0.5, 0.5)
+    foam = os.path.join(folder, 'waves.glb')
+    json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+    json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, water, foam)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+    assert wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None, ponds={(2, 0), (3, 0), (4, 0)})
+    scenes = json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes']
+    left = wet_rules.foam_triangles([os.path.join(folder, os.path.basename(e['path'])) for e in scenes])
+    assert any(t[7][0] < 1.75 and t[7][1] > 1.52 for t in left), 'foam stands on the water side of the west shore'

@@ -974,31 +974,8 @@ class Rules(unittest.TestCase):
         self.assertEqual([c["at"] for c in rows if not (0 <= c["at"][0] < len(world[c["map"]]["tiles"][0]) and 0 <= c["at"][1] < len(world[c["map"]]["tiles"]))], [], "a row off its map")
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
-    def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):
-        """RC-19: the S.S. Anne kitchen's hand row gives every counter of the room one piece, laid once per cell; the galley's own unit (2.55 m) was
-        drawn at 0.36 across its two counters one cell wide. The row's piece, as the row takes it (`hand_part`: what touches its lumps comes with it),
-        is squeezed to half or more on every counter the plan lays (`repeat_squeeze`), and its top stands at the galley's counters' 0.70 m."""
-        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
-        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t002r02")):
-            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-        import piece_tops
-        R = self.R
-        name = "SSAnne_Kitchen"
-        row = [c for c in load("rooms.json")["corrections"] if c["map"] == name and c.get("piece")]
-        self.assertEqual(len(row), 1)
-        key, part = row[0]["piece"].split(":")
-        m = R.Model(romfs, key)
-        R.ROOM[0] = name
-        R.TIDY[0] = True
-        bone = R.hand_part(m, part, row[0]["piece_cells"], True)
-        tris, e, q, _ = R.made(m, [bone], False)
-        sizes = [tuple(p["size"]) for p in load("room-plans.json")["rooms"][name] if p["kind"] == "counter" and not p.get("group")]
-        self.assertEqual(len(sizes), 9)
-        worst = min(min(R.repeat_squeeze(e, q, w)[:2]) for w in sizes)
-        self.assertGreaterEqual(worst, 0.5, f"{row[0]['piece']} on the kitchen's counters: {worst:.3f}")
-        centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
-        surface = [tuple((p[0] / R.UNIT, p[1] / R.UNIT, p[2] / R.UNIT) for p in (t[2][0][v] for v in t[1])) for t in R.turned(tris, q, centre)]
-        self.assertAlmostEqual(piece_tops.rest(surface), 0.70, places=2)
+    # (The kitchen counter's test is test_room_borrowed_made.test_the_ss_anne_kitchens_counter_is_a_closed_cabinet_not_a_loose_top: the hand row it
+    # tested is gone, BUG-76f6efa9.)
 
     def test_the_safari_zone_entrances_counter_is_a_counter_standing_over_its_cells(self):
         """BUG-e80b5066: the Safari Zone's own model (s001r01) holds no counter. Its part named counter is one mesh of the zone's ground layers

@@ -18,6 +18,11 @@ pub const BUILDING_STRIP: f32 = 0.45;
 pub const SCENERY_MOST: f32 = 0.85;
 pub const BUILDING_MOST: f32 = 0.6;
 
+/// The building he has just come out of (`lens_building`) is taken whole where it stands between the eye and him: within this many cells of
+/// the line to him on the ground, at any height, up to 0.9 of the way (BUG-45096817: at Viridian Forest's gate the house near the eye was
+/// cleared and its dark doorway panel, 3.6 from the eye, stood loose before him as one black slab).
+pub const LENS_HALF_WIDTH: f32 = 2.0;
+
 /// The kinds of piece the fade never takes (the importer's material kinds, gf2glb.KIND_*; the shader's KIND_WATER, KIND_WAVE, KIND_SKY and
 /// KIND_CHAR, KIND_FIRE): water (5) and its waves (6), the sky (7), a person or Pokemon (8) and a fire Pokemon's flame (9: part of the Pokemon, it follows 8). BUG-3d7a0fff: RED surfs on the water and is drawn on
 /// the ground under it, with his carrier, so the water lay in the band above his waist (`amount`'s `above`): the dither cut a soft-edged
@@ -102,6 +107,14 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
         let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
         amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
     }
+    if building && lens_building {
+        let flat = line[0] * line[0] + line[2] * line[2];
+        let along = (rel[0] * line[0] + rel[2] * line[2]) / flat.max(1e-4);
+        let aside = (rel[0] * line[2] - rel[2] * line[0]).abs() / flat.max(1e-4).sqrt();
+        if along > 0. && along < 0.9 && aside <= LENS_HALF_WIDTH {
+            amount = amount.max(strength);
+        }
+    }
     amount
 }
 
@@ -178,6 +191,25 @@ mod tests {
     /// The cutaway takes only what hides RED and never opens a house he is not in: a house beside him, behind him or behind the camera
     /// is not touched; one in his way is seen through (never past 60 percent); the scenery's own tree in the way thins more; a house's
     /// piece level with the eye is not cleared whole as a bush is; indoors (strength 0) nothing is taken.
+    #[test]
+    fn the_doorway_panel_of_the_house_he_just_left_goes_whole_with_the_rest_of_it() {
+        // BUG-45096817, door-viridian_forest-gate (the tour's camera): the gate's dark inside panel (x 27.6 to 30.4, y 0.3 to 2.0, z 63).
+        let (eye, head) = ([29., 3.0287, 66.2002], [29., 1.153, 62.]);
+        for x in [27.6, 29., 30.4] {
+            for y in [0.3, 1.15, 2.0] {
+                let a = amount_with(eye, head, [x, y, 63.], 1., true, false, true);
+                assert!(a >= 1., "the panel at ({x}, {y}) is taken whole: {a}");
+            }
+        }
+        // Only the house he has just left: a house he walks past is seen through as before; what stands behind him or far aside stays.
+        assert!(amount_with(eye, head, [30.4, 0.3, 63.], 1., true, false, false) < 0.01);
+        assert!(amount_with(eye, head, [29., 1., 61.], 1., true, false, true) < 0.01, "behind him");
+        assert!(amount_with(eye, head, [26., 1., 63.], 1., true, false, true) < 0.01, "the gate's side wall");
+        assert!(amount_with(eye, head, [29., 1., 63.], 0., true, false, true) < 0.01, "indoors the fade is off");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("aside <= 2.0") && shader.contains("along < 0.9"), "the shader takes the same strip");
+    }
+
     #[test]
     fn a_building_thins_only_where_it_hides_red_and_never_opens() {
         let roof = |t: f32, side: f32| amount(EYE, HEAD, on_line(t, side, 2.6), 1., true, false);

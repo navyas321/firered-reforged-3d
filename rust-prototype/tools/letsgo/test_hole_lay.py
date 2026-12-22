@@ -224,7 +224,8 @@ def test_the_importer_lays_by_cell_and_eases_the_edge_against_the_hole_that_stay
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     a = src.index('def lay_paving_holes')
     body = src[a:src.index('def stairs_cells')]
-    assert 'lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res)' in body
+    # route14-entrance-again: the call also hands on the height without the seams (`still`).
+    assert 'lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res, still=still)' in body
     assert 'hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying)' in body
 
 
@@ -275,3 +276,27 @@ def test_a_cut_card_of_grass_is_never_the_ground_a_hole_is_laid_with():
 
     assert laid(False) == 2 * RES        # the model's lawn a quarter over the walk: laid, as before
     assert laid(True) == 0               # the same picture as a card: the hole stays, the game draws its ground
+
+
+def test_a_road_that_the_seam_eased_down_is_laid_on_the_walk_as_the_model_stands_without_the_seam():
+    # Route 14's way out to Route 15 (cells 0..2, rows 47..54): the walk goes down 1.27 to Route 15's height over three cells, the model's road stays flat, and every
+    # sample more than a level under it was left a hole (the game's striped sheet). Measured against the height without the seams it is one level with the model.
+    import import_letsgo_field as ilf
+    from test_stood_on_ground import model
+    md = dict(rec=dict(m=model([(LAWN, -0.5, 3.5, 0.0, 0.0, True)])), root=ROOT)
+    fm = dict(tiles=['....'])
+    walk = [-1.27] * RES + [-1.0] * RES + [-0.73] * RES + [-0.43] * RES
+    grid = [walk[:] for _ in range(RES)]
+    still = [[0.0] * (4 * RES) for _ in range(RES)]
+    mark = [[True] * (4 * RES) for _ in range(RES)]
+
+    def lay(**more):
+        left, laid = ilf.lay_paving_holes(md, fm, 4, 1, RES, grid, 0.0, mark, set(), lambda *_: None, 'm', kind=hole_lay.lawn_kind, what='lawn or soil ground', **more)
+        return {i // RES for row in left for i, on in enumerate(row) if on}, laid
+
+    assert lay()[0] == {0, 1, 2}, 'by the walked height alone the three eased cells stay holes'
+    stays, laid = lay(still=still)
+    assert stays == set()
+    assert abs(laid['y'](-0.3, 0.0) + 1.27) < 1e-9, 'laid on the walk, not on the height without the seam'
+    far = [[-3.0] * (4 * RES) for _ in range(RES)]
+    assert lay(still=far)[0] == {0, 1, 2}, 'a model that stands off both heights is another thing (a deck, a cliff top) and is not pulled down'

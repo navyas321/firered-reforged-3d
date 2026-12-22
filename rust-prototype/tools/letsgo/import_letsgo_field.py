@@ -574,12 +574,12 @@ def bridge_offset(md):
     return (md.get('bridge_lead') or md)['offset']
 
 
-def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid, kind=None, what='paving and stone'):
+def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid, kind=None, what='paving and stone', still=None):
     """paving-holes-laid: (`cut_mark` less the holes `hole_lay.lay_holes` lays, the `lay` for gf2glb.convert or None): paving and stone over a staying hole is
     cut at the sample lines and laid on the walked height instead of dropped for the game's sheet."""
     root = md['root']
     info = hole_lay.layers(md['rec']['m'], root, w, h, res, offset, kind=kind)
-    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res)
+    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res, still=still)
     n = sum(map(sum, laid))
     if not n:
         return cut_mark, None
@@ -3888,6 +3888,18 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
     free_parts = [p for p in aparts if p['key'] not in placed and p['key'] not in md['shift']]
     strict = map_generation(mid) >= 4
     for cluster in area_rules.building_clusters(free_parts, strict=strict):
+        ff = area_rules.fountain_fit(cluster, aparts, fm)
+        if ff is not None:      # BUG-079e801d: the basin and its water, whole, on the block of cells that is its own
+            bf, taken, was = ff
+            tx, tz = md['root'][0], md['root'][1]
+            md.setdefault('block_cells', []).extend(bf['group'])
+            md.setdefault('fountain_water_boxes', []).append((was[0] - 0.05, was[1] + 0.05, was[2] - 0.05, was[3] + 0.05))
+            for p in taken:
+                moved[p['key']] = area_rules.moved_part(p, bf)
+                md['shift'][p['key']] = (bf['dx'] / SCALE, bf['dz'] / SCALE, bf['kx'], bf['kz'], (bf['cx'] - tx) / SCALE, (bf['cz'] - tz) / SCALE)
+            log(f'{mid}: the fountain at x {was[0]:.1f}..{was[1]:.1f} z {was[2]:.1f}..{was[3]:.1f} is fitted onto its block of blocked cells with its water, '
+                f'moved ({bf["dx"]:+.2f}, {bf["dz"]:+.2f}) scale x {bf["kx"]:.2f} z {bf["kz"]:.2f}')
+            continue
         f = area_rules.footprint_fit(cluster, fm, ground, free, strict=strict)
         if f is None:
             if footprints is not None:
@@ -4315,11 +4327,18 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame if i not in set_alone]
         by_frame = dict(pairs)
         for _, d, groot, dy, fit, cells in items:
+            made = None
             if d['node'].startswith(world_fit.MADE_FRONT):      # the building has no doorway of its own: no frame a panel could hang in
-                rep['no_doorway'].append([rec['name'], [list(c) for c in cells]])
-                continue
-            alone = d.get('instance')
-            if alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
+                # BUG-437c91de: a house of a row of houses is a wall of windows with no way in to be seen (Saffron): it takes the town's own house
+                # door, on the front of its wall. Any other building's front stays as the model has it.
+                if d['node'].startswith(world_fit.MADE_FRONT + 'row:') and d['opening'] == 'down' and d.get('foot') is not None:
+                    house = rec['name'].split('_')[0] + '_door01'
+                    made = next((k for k, i in enumerate(insts) if i['model'] == house), None)
+                if made is None:
+                    rep['no_doorway'].append([rec['name'], [list(c) for c in cells]])
+                    continue
+            alone = made if made is not None else d.get('instance')
+            if made is None and alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
                 raise door_panels.DoorPanelBug('the door %s of %s at %s is no door instance without a frame of its zone' % (d['node'], rec['name'], d['centre']))
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
             fi = None if alone is not None else next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
@@ -4340,7 +4359,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             rep['not_animated'] += [list(c) for c in still]
             door_panels.check_rotation(inst)
             facing, sliding = list(door_panels.OUT_STEP[d['opening']]), sound == 'sliding'
-            panel = (id(rec), tuple(groot), dy, fit, which)
+            panel = (id(rec), tuple(groot), dy, fit, which, None if made is None else tuple(d['centre']))
             if panel in panel_of:      # another frame of the same doorway, drawn for another entry at the same place: the one panel opens for both
                 record = panel_of[panel]
                 if (record['facing'], record['sliding']) != (facing, sliding):
@@ -4350,7 +4369,15 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
                 continue
             sk = groot[2]
             dm = models.door_model(mid, inst['model'])
-            if fit is None:
+            if made is not None:
+                # the door's bottom middle on the wall's foot, its face 0.03 cells proud of the wall's front
+                (lo_x, lo_y, _), (hi_x, _, hi_z) = dm['bounds']
+                scale = tuple(sk / SCALE * c for c in inst['scale'])
+                face_x, face_z = world_fit.door_face(d)
+                face_x, face_z = groot[0] + sk * (face_x - rec['root'][0]) / SCALE, groot[1] + sk * (face_z - rec['root'][1]) / SCALE
+                point = (face_x - scale[0] * dm['unit'] * (lo_x + hi_x) / 2, round(sk / SCALE * d['foot'] + dy - scale[1] * dm['unit'] * lo_y, 3),
+                         face_z + 0.03 - scale[2] * dm['unit'] * hi_z, scale)
+            elif fit is None:
                 point = (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale']))
             else:
                 # the building's fit along one axis (scene_convert's pin: model x' = ux + kx * (x - ux), z' = uz + kz * (z - uz)) moves the door's
@@ -5808,7 +5835,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
         if o_ is None or tuple(e_o['at']) in glb_of:
             continue
-        host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)), None)
+        host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
+                       and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
         donor_glb = None
         if host_o is None:
             donor_glb = make_donor_of(e_o, o_)      # BUILDING-BACKS-1221 B4: the building of the room's other way in, from the other map
@@ -6138,6 +6166,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 culled = culled | {p['key'] for p in water_parts}
             else:
                 fountain_boxes.append((x0 - 0.05, x1 + 0.05, z0 - 0.05, z1 + 0.05))
+        fountain_boxes += md.get('fountain_water_boxes', [])      # (a drop judges the model's own triangles, where the fountain stood before its fit)
         log(f'{mid} {md["row"]["model"]}: {n_culled} thing(s) standing on cells one walks on taken away (SF-5); '
             f'{len(gone)} part(s) with no FireRed place (SF-4)')
         houses = {}
@@ -6227,10 +6256,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
             # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
             cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
-            cut_mark, lay_p = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
+            still = None if seam_grid is None else [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, seam_grid)]      # the walk without what the seams did to it
+            cut_mark, lay_p = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, still=still)
             # lawn-holes-laid (the README's Cerulean lawn): the same for a lawn or soil hole, whose model ground each sample has (the game's flat sheet of the hole
             # wore a stair of one dirt weight a sample): the model's own ground, vertex weights and all, on the walked height
-            cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground')
+            cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground', still=still)
             md['lay'] = hole_lay.merge_lays(lay_p, lay_l)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
@@ -6998,6 +7028,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['water_floor'] = round(low, 3)
     record_water_levels(heights, water_written)
     kept_clear = area_rules.line_no_cube(fm, heights.get('fill', []))      # kerb-mounds: no game block on a line cell
+    kept_clear = list(kept_clear) + [c for m in md_list for c in m.get('block_cells', ())]      # nor on a cell a fountain's basin was fitted onto
     if kept_clear:
         heights['no_cube'] = sorted({tuple(c) for c in heights.get('no_cube', [])} | set(kept_clear))
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
@@ -7415,10 +7446,15 @@ def make_ship(mid, rows, models, out, work, wet=None):
     pier_tiles = world()[mid]['tiles']
     pier_shift, pier_gone, pier_trim = pier_props(mid, pier, root)      # rule P (OVER-WALKED-CELLS-1221): the pier's props over cells FireRed walks
     # BUG-1aadb31e: the block's side faces over FireRed water (a lime bar on the water) are not drawn.
+    # The dock's pier is cut to FireRed's cells after it is written (wet_rules.cut_pier_past_walk); a town's pier loses its walk surfaces near the walk here.
+    if mid in HARBOURS:
+        pier_far = lambda name, cell: False
     gf2glb.convert(pier['tmp'], pier['texdir'], pier_dst, root=root, shift=pier_shift or None, skip_parts=pier_gone or None,
                    drop=lambda n, c, tx=root[0], tz=root[1]: 'truck' in n.lower() or pier_far(n, area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz))
                    or harbour_rules.skirt_over_water(n, [(k[0] * SCALE + tx, k[1] * SCALE + tz) for k in c[3]], pier_tiles)
                    or (scenery_kinds.kind(n) in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in pier_trim))
+    if mid in HARBOURS:
+        wet_rules.cut_pier_past_walk(pier_dst, world()[mid])
     sea = models.get(spec['sea'][0], spec['sea'][1], root)
     sea_dst = os.path.join(out, '%s_sea.glb' % mid)
     gf2glb.convert(sea['tmp'], sea['texdir'], sea_dst, root=root,
