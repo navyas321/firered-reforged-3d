@@ -66,3 +66,21 @@ def test_the_importers_step_takes_a_nearer_cave_or_tints(tmp_path, monkeypatch):
         F.own_colours('made_up', {}, pictures, rates, None, str(tmp_path), said.append)
         assert stand_in.colour_far(stand_in.mean_colour(pictures['floor']), target) <= stand_in.COLOUR_FAR, target
         assert ('tinted' in said[0]) is tint, said
+
+
+def test_what_the_wall_file_wears_is_coloured_after_it_is_read_again(tmp_path, monkeypatch):
+    """The walls' pictures were read from the donor's file again after the colouring, so the walls kept the donor's colour."""
+    want = (187, 201, 195)
+    monkeypatch.setattr(tile_colour, 'cave_rgb', lambda proto, mid: dict(floor=want, wall=want))
+    monkeypatch.setattr(stand_in, 'CAVE_DONORS', ())
+    pictures, mesh_pics = {}, {}
+    for held, names in ((pictures, ('wall', 'top', 'wall2', 'ledge', 'lip')), (mesh_pics, ('cliff_piece',))):
+        for name in names:
+            path = str(tmp_path / (name + '.png'))
+            Image.new('RGBA', (4, 4), (59, 64, 94, 255)).save(path)
+            held[name] = path
+    F.colour_walls('made_up', {}, pictures, {}, mesh_pics, None, str(tmp_path), lambda line: None)
+    for name, path in list(pictures.items()) + list(mesh_pics.items()):
+        assert stand_in.colour_far(stand_in.mean_colour(path), want) <= 2, name
+    src = open(F.__file__, encoding='utf-8').read()
+    assert src.index('sevii_wall_pictures(made_,') < src.index('colour_walls(mid, fm, pics_') < src.index('stand_in.write_faces(dst, faces_out, pics_')
