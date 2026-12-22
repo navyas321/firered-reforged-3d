@@ -156,6 +156,8 @@ def rings(tris):
             k = nxt[0]
             seen.add(k)
             chain.append(k)
+        if len(chain) < 2:      # pewter-key-stop: its one neighbour is a junction an earlier walk took: no edge to read
+            continue
         verts = {}
         segs = []
         for c0, c1 in zip(chain, chain[1:]):

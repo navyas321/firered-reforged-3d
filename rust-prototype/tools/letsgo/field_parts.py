@@ -15,6 +15,7 @@ Which keys of those two files a map's import reads is pinned in import_letsgo_fi
 reader's turn comes, whether that changed (run_parts' `keep`, import_letsgo_field.Cascade).
 """
 import json
+import traceback
 import errno
 import os
 import re
@@ -71,6 +72,9 @@ def attempt(mid, make, say=lambda line: print(line, flush=True)):
                 raise par.out_of_memory(f'field: {mid}') from stop      # Setup's stop shows this line, not a bare "MemoryError"
             raise
         say(f'STOP {mid}: {type(stop).__name__}: {stop}')
+        if not isinstance(stop, SystemExit):      # an error no rule named: where it happened, so that the next run's line names itself
+            for f in traceback.extract_tb(stop.__traceback__)[-4:]:
+                print(f'  at {os.path.basename(f.filename)}:{f.lineno} in {f.name}: {f.line}', flush=True)
         return False, None
 
 
