@@ -3402,6 +3402,17 @@ def porthole_piece(out, w, d):
                              ("glass", (0.20, 0.34, 0.48, 1.0), [("disc", 0.0, cy, 0.0, glass, depth + 0.012, 20)])])
 
 
+HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's hedge bush when no colour is given)
+
+
+def hedge_piece(out, w, d, colour=None):
+    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge a single blocked cell takes where the map's own bush would have to shrink to a toy: one block the
+    cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
+    lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
+    top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
+    return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct

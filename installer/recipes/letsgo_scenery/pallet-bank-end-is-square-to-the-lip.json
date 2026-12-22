@@ -1,0 +1,9 @@
+{
+  "id": "pallet-bank-end-is-square-to-the-lip",
+  "areas": [
+    "pallet"
+  ],
+  "changes": "The end of Pallet Town's bank, cut a step under the lip beside it with its toe slanted, is raised to the lip and its toe squared, so the corner no longer looks torn.",
+  "gains": "Pallet Town's bank ends without a torn corner",
+  "at": "1.3.2"
+}
