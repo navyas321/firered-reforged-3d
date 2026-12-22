@@ -196,6 +196,8 @@ const KIND_FIRE: u32 = 9u;
 const F_T2: u32 = 4u;
 const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
+// Rule C: made rock whose vertex stage lowers it (letsgo_lowered.wgsl); the camera-line fade never thins it.
+const F_LOWERED: u32 = 64u;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -636,7 +638,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
     // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
     // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
+    if (fade_data.a.w > 0.0 && (lg.flags & F_LOWERED) == 0u && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE && lg.kind != KIND_FIRE && ((lg.flags & F_FLAT) == 0u || in.world_position.y > fade_data.b.y - 0.6)) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;

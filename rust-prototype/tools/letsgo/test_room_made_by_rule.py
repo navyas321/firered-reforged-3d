@@ -81,7 +81,7 @@ def test_a_furniture_kind_that_stays_unbound_is_made_by_rule_except_where_the_ru
 
 def test_the_unbound_branch_asks_the_rule_before_it_marks_the_kind_unbound():
     src = open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8").read()
-    ask = src.index("elif made_when_unbound(info, kind, stairs, frozen(name)):")
+    ask = src.index("elif made_when_unbound(info, kind, stairs, frozen(name))")
     mark = src.index("unbound[(name, kind)] = whole_s")
     assert ask < mark
 
