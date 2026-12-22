@@ -6115,40 +6115,6 @@ mod tests {
     }
 }
 
-/// One piece of the deck's handrail (D-587): where it stands (cell units from the map's origin), its turn about Y (radians), and whether
-/// it is an end post.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RailPlace {
-    pub x: f32,
-    pub z: f32,
-    pub turn: f32,
-    pub cap: bool,
-}
-
-/// The pieces of a handrail hung on `edges` ((x, z, side) of a walkable cell: 0 north, 1 east, 2 south, 3 west): one bar for each edge,
-/// turned so its outside faces away from the cell, and, when `caps`, an end post at each end of a run (where the next cell along the same
-/// side has no edge).
-pub fn rail_places(edges: &[(i32, i32, u8)], caps: bool) -> Vec<RailPlace> {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    const SIDE: [((f32, f32), f32); 4] = [((0., -1.), 0.), ((1., 0.), -FRAC_PI_2), ((0., 1.), PI), ((-1., 0.), FRAC_PI_2)];
-    let mut out = Vec::new();
-    for &(x, z, side) in edges {
-        let ((dx, dz), turn) = SIDE[usize::from(side) % 4];
-        let (cx, cz) = (x as f32 + dx * 0.5, z as f32 + dz * 0.5);
-        out.push(RailPlace { x: cx, z: cz, turn, cap: false });
-        if caps {
-            // Along the edge: east-west for a north or south side, north-south for an east or west one.
-            let (tx, tz) = if dx == 0. { (1, 0) } else { (0, 1) };
-            for sign in [-1, 1] {
-                if !edges.contains(&(x + tx * sign, z + tz * sign, side)) {
-                    out.push(RailPlace { x: cx + tx as f32 * sign as f32 * 0.5, z: cz + tz as f32 * sign as f32 * 0.5, turn, cap: true });
-                }
-            }
-        }
-    }
-    out
-}
-
 /// One piece of the deck cut from the scene's own parts (the importer's `deck_pieces`, tools/letsgo/scene_pieces.py `place`): the cut glb,
 /// the middle of FireRed's cells it stands on (cell units from the map's origin, x and z) and the one scale that fits it into those cells.
 #[derive(Clone, Debug, PartialEq)]
@@ -6160,6 +6126,9 @@ pub struct DeckPieceEntry {
     /// The scene's turn to FireRed's cells in degrees (the piece was cut in the scene's own frame and is turned as the scene is).
     pub turn: f32,
     pub scale: f32,
+    /// The floor outline [x0, z0, x1, z1] (cells from the map's origin) of a piece the camera cuts away while it stands between the eye and RED
+    /// (BUG-eb16ea34: the cabin's boxes and what hangs on them).
+    pub cut: Option<[f32; 4]>,
 }
 
 /// Reads the manifest's `deck_pieces` list. An entry that lacks a field, or whose scale is not above zero, is an error that names it: a
@@ -6176,7 +6145,14 @@ pub fn deck_piece_entries(list: &serde_json::Value) -> Result<Vec<DeckPieceEntry
             let (Some(x), Some(z)) = (x, z) else { return Err(format!("deck_pieces[{i}] ({kind}): at is not two numbers")) };
             let scale = e["scale"].as_f64().filter(|s| *s > 0.).ok_or(format!("deck_pieces[{i}] ({kind}) has no scale above zero"))?;
             let turn = e["turn"].as_f64().ok_or(format!("deck_pieces[{i}] ({kind}) has no turn"))?;
-            Ok(DeckPieceEntry { kind: kind.to_string(), path: path.to_string(), x: x as f32, z: z as f32, turn: turn as f32, scale: scale as f32 })
+            let cut = match &e["cut"] {
+                serde_json::Value::Null => None,
+                v => {
+                    let n: Vec<f32> = v.as_array().into_iter().flatten().filter_map(|x| x.as_f64().map(|x| x as f32)).collect();
+                    Some(<[f32; 4]>::try_from(n).map_err(|_| format!("deck_pieces[{i}] ({kind}): cut is not four numbers"))?)
+                }
+            };
+            Ok(DeckPieceEntry { kind: kind.to_string(), path: path.to_string(), x: x as f32, z: z as f32, turn: turn as f32, scale: scale as f32, cut })
         })
         .collect()
 }
@@ -6187,6 +6163,18 @@ mod deck_piece_tests {
 
     /// The importer's own manifest shape reads to one entry per piece, each with its file, its place and its scale exactly as written.
     #[test]
+    fn a_deck_piece_reads_the_outline_it_is_cut_by_and_one_with_none() {
+        let list = serde_json::json!([
+            {"kind": "cabin", "cells": [], "at": [0, 0], "turn": 0, "scale": 1.0, "path": "a.glb", "cut": [16.5, 4.5, 53.5, 12.5]},
+            {"kind": "ship", "cells": [], "at": [0, 0], "turn": 0, "scale": 1.0, "path": "b.glb"}
+        ]);
+        let got = deck_piece_entries(&list).unwrap();
+        assert_eq!((got[0].cut, got[1].cut), (Some([16.5, 4.5, 53.5, 12.5]), None));
+        let three = serde_json::json!([{"kind": "cabin", "at": [0, 0], "turn": 0, "scale": 1.0, "path": "a.glb", "cut": [1, 2, 3]}]);
+        assert_eq!(deck_piece_entries(&three).unwrap_err(), "deck_pieces[0] (cabin): cut is not four numbers");
+    }
+
+    #[test]
     fn the_importers_deck_pieces_read_back_exactly() {
         let list = serde_json::json!([
             {"kind": "table", "cells": [[3, 4], [4, 4]], "part": "t006r0301_00_ship_table_group", "at": [3.5, 4.0], "turn": 90, "scale": 0.8125, "path": "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"},
@@ -6196,8 +6184,8 @@ mod deck_piece_tests {
         assert_eq!(
             got,
             vec![
-                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_00_table.glb".into(), x: 3.5, z: 4.0, turn: 90., scale: 0.8125 },
-                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_01_table.glb".into(), x: 9.0, z: 2.0, turn: 0., scale: 0.5 },
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_00_table.glb".into(), x: 3.5, z: 4.0, turn: 90., scale: 0.8125, cut: None },
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_01_table.glb".into(), x: 9.0, z: 2.0, turn: 0., scale: 0.5, cut: None },
             ]
         );
         assert_eq!(deck_piece_entries(&serde_json::json!([])).unwrap(), Vec::new(), "a room with no piece taken has none");
@@ -6221,21 +6209,6 @@ mod deck_piece_tests {
 #[cfg(test)]
 mod rail_tests {
     use super::*;
-
-    /// A run of three edges on the north side is three bars and two end posts; a lone edge on the east side is one bar turned a quarter, with
-    /// a post at each end; with no cap piece there are bars only.
-    #[test]
-    fn a_handrail_run_has_a_bar_per_edge_and_a_post_at_each_end() {
-        let run = rail_places(&[(4, 2, 0), (5, 2, 0), (6, 2, 0)], true);
-        assert_eq!(run.iter().filter(|p| !p.cap).count(), 3);
-        let posts: Vec<_> = run.iter().filter(|p| p.cap).map(|p| p.x).collect();
-        assert_eq!(posts.len(), 2);
-        assert!(posts.contains(&3.5) && posts.contains(&6.5), "{posts:?}");
-        let one = rail_places(&[(3, 3, 1)], true);
-        assert_eq!(one.len(), 3);
-        assert!((one[0].x - 3.5).abs() < 1e-6 && (one[0].turn + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-        assert_eq!(rail_places(&[(3, 3, 1)], false).len(), 1);
-    }
 
     /// link-rooms-honest-upstairs: every Pokemon Center's upstairs (19) is a built room whose ways all lead to a map of the world, and whose
     /// two link-room doors (the warps tools/import_world.py deleted by name, world-report.json `deleted_link_warps`: the Union Room's and the
