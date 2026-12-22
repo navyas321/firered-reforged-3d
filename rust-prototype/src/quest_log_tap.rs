@@ -2,7 +2,7 @@
 //! this tick (the keys, a step begun, whether the field is locked) and calls `Tap::tick`; the tap turns them into FireRed's field input word and movement actions
 //! (overworld.c 1408 QL_RecordFieldInput; field_player_avatar.c PlayerSetAnimId's QuestLogRecordPlayerStep) and hands them to the recorder. A scene begins with `begin`
 //! and ends with `end` (an event ends it) or `cut` (the game is saved mid-scene), which keep the scene in the save's book. Nothing here reads the game itself.
-use crate::quest_log::{self as ql, Script};
+use crate::quest_log::{self as ql, update_repeat, Script, Tracker};
 use crate::quest_log_book::QuestLogBook;
 use crate::quest_log_record::{Facing, Recorder, FACE_DOWN};
 
@@ -110,6 +110,12 @@ pub struct Tap {
     scene_num: usize,
     /// Scenes put in the book so far (a hook compares it before and after a call to know one was kept).
     kept: u32,
+    /// quest_log_events.c gQuestLogRepeatEventTracker: the same event again on the same action is a repeat in one record.
+    tracker: Tracker,
+    /// gQuestLogDefeatedWildMonRecord: where the open wild-battle record starts in the script (its header word), rewritten in place by the next wild battle.
+    wild_at: Option<usize>,
+    /// sStepRecordingMode == DISABLED_UNTIL_DEPART: an escape rope was used and the next departure is swallowed.
+    until_depart: bool,
 }
 
 impl Tap {
@@ -117,6 +123,8 @@ impl Tap {
     pub fn begin(&mut self, facing: Facing, start: Start) {
         self.recorder = Some(Recorder::start(facing, self.scene_num % ql::SCENE_COUNT));
         self.start = Some(start);
+        self.tracker = Tracker::default();
+        self.wild_at = None;
     }
 
     pub fn recording(&self) -> bool {
@@ -144,6 +152,50 @@ impl Tap {
             rec.finish();
         }
         self.keep(book);
+    }
+
+    /// SetQuestLogEvent's recording (after the game's own gates): the event goes into the scene's script at the action it happened on. A wild battle while a wild
+    /// record is open rewrites that record's words in place; any other event closes it. The same event on the same action is a repeat of the one record. A record that
+    /// does not fit ends the scene (QL_FinishRecordingScene); any trainer's win (gym leader, Elite Four, Champion, ordinary), whose battle turns step recording off, does too. Returns whether it was
+    /// recorded; false when no scene records.
+    pub fn tell(&mut self, id: u16, payload: &[u16], book: &mut QuestLogBook) -> bool {
+        if id == ql::ev::DEPARTED && self.until_depart {
+            self.until_depart = false;
+            return false;
+        }
+        if id != ql::ev::DEPARTED {
+            self.until_depart = false;
+        }
+        let Some(rec) = self.recorder.as_mut().filter(|r| r.recording) else { return false };
+        if id == ql::ev::DEFEATED_WILD_MON {
+            if let Some(at) = self.wild_at {
+                for (i, w) in payload.iter().enumerate() {
+                    rec.script.words[at + 2 + i] = *w;
+                }
+                return true;
+            }
+        } else {
+            self.wild_at = None;
+        }
+        let idx = rec.cur as u16;
+        update_repeat(&mut self.tracker, id, idx);
+        let at = rec.script.cursor;
+        if !rec.script.record_event(&self.tracker, id, idx, payload) {
+            self.end(book);
+            return false;
+        }
+        if id == ql::ev::DEFEATED_WILD_MON {
+            self.wild_at = Some(at);
+        }
+        let rope = id == ql::ev::USED_ITEM && payload.first() == Some(&85);
+        if rope {
+            self.until_depart = true;
+        }
+        let safari = id == ql::ev::DEPARTED && payload.first().is_some_and(|w| w >> 8 == 36);
+        if rope || safari || matches!(id, ql::ev::DEFEATED_GYM_LEADER | ql::ev::DEFEATED_E4_MEMBER | ql::ev::DEFEATED_CHAMPION | ql::ev::DEFEATED_TRAINER) {
+            self.end(book);
+        }
+        true
     }
 
     /// The game is saved mid-scene (QuestLog_CutRecording): what was recorded so far is kept, ended with a wait.
@@ -252,6 +304,106 @@ mod tests {
         tap.end(&mut book);
         assert_eq!(book.count(), 2);
         assert_eq!(book.playback()[1].start_type, 2);
+    }
+
+    #[test]
+    fn an_event_is_recorded_at_its_action_and_the_gym_leaders_ends_the_scene() {
+        let mut tap = Tap::default();
+        let mut book = QuestLogBook::default();
+        assert!(!tap.tell(ql::ev::USED_ITEM, &[1, 0xFFFF, 0xFFFF], &mut book), "nothing records, nothing is told");
+        tap.begin(Facing::South, START);
+        tap.tick(&TickFacts { step: Some(Step::Walk(Dir::South)), ..Default::default() }, &mut book);
+        assert!(tap.tell(ql::ev::USED_ITEM, &[1, 0xFFFF, 0xFFFF], &mut book));
+        assert!(tap.recording(), "an item does not end the scene");
+        assert!(tap.tell(ql::ev::DEFEATED_GYM_LEADER, &[3, 2, 0, 1], &mut book));
+        assert!(!tap.recording(), "a gym leader's battle does");
+        assert_eq!(book.count(), 1);
+        let ids: Vec<u16> = {
+            let s = &book.playback()[0].script;
+            let l = read_script(s);
+            l.events.iter().map(|&at| s.words[at] & 0x0FFF).collect()
+        };
+        assert_eq!(ids, [ql::ev::USED_ITEM, ql::ev::DEFEATED_GYM_LEADER]);
+    }
+
+    #[test]
+    fn every_told_trainers_win_ends_a_scene() {
+        for (id, ends) in [(ql::ev::DEFEATED_GYM_LEADER, true), (ql::ev::DEFEATED_E4_MEMBER, true), (ql::ev::DEFEATED_CHAMPION, true), (ql::ev::DEFEATED_TRAINER, true)] {
+            let mut tap = Tap::default();
+            let mut book = QuestLogBook::default();
+            tap.begin(Facing::South, START);
+            tap.tick(&TickFacts { step: Some(Step::Walk(Dir::South)), ..Default::default() }, &mut book);
+            let words = vec![1u16; (ql::cmd_size(id).unwrap() - 4) / 2];
+            assert!(tap.tell(id, &words, &mut book), "event {id} is recorded");
+            assert_eq!(!tap.recording(), ends, "event {id}: a scene ends on it for every kind of trainer win: each turns step recording off");
+            assert_eq!(book.count(), u8::from(ends));
+        }
+    }
+
+    #[test]
+    fn the_escape_rope_ends_a_scene_and_swallows_the_next_departure_and_the_safari_zone_ends_one() {
+        let mut tap = Tap::default();
+        let mut book = QuestLogBook::default();
+        tap.begin(Facing::South, START);
+        tap.tick(&TickFacts { step: Some(Step::Walk(Dir::South)), ..Default::default() }, &mut book);
+        assert!(tap.tell(ql::ev::USED_ITEM, &[85, 0xFFFF, 0x59], &mut book));
+        assert!(!tap.recording(), "an escape rope turns step recording off until the next departure");
+        assert_eq!(book.count(), 1);
+        tap.begin(Facing::South, START);
+        assert!(!tap.tell(ql::ev::DEPARTED, &[0x0959], &mut book), "that departure is swallowed");
+        assert!(tap.recording());
+        assert!(tap.tell(ql::ev::DEPARTED, &[0x0959], &mut book), "and only that one");
+        assert!(tap.recording(), "an ordinary departure does not end a scene");
+        assert!(tap.tell(ql::ev::DEPARTED, &[0x2459], &mut book));
+        assert!(!tap.recording(), "the Safari Zone's does");
+        tap.begin(Facing::South, START);
+        assert!(tap.tell(ql::ev::USED_ITEM, &[85, 0xFFFF, 0x59], &mut book));
+        tap.begin(Facing::South, START);
+        assert!(tap.tell(ql::ev::USED_ITEM, &[86, 0xFFFF, 0xFFFF], &mut book), "any other event clears the swallowing");
+        assert!(tap.tell(ql::ev::DEPARTED, &[0x0959], &mut book));
+    }
+
+    #[test]
+    fn two_wild_battles_are_one_record_rewritten_in_place_and_another_event_closes_it() {
+        let mut tap = Tap::default();
+        let mut book = QuestLogBook::default();
+        tap.begin(Facing::South, START);
+        assert!(tap.tell(ql::ev::DEFEATED_WILD_MON, &[4, 0, 1, 2], &mut book));
+        let first = tap.script().cursor;
+        assert!(tap.tell(ql::ev::DEFEATED_WILD_MON, &[4, 0, 2, 2], &mut book));
+        assert_eq!(tap.script().cursor, first, "the second battle added nothing");
+        assert_eq!(tap.script().words[first - 2], 2, "it rewrote the counts of the first");
+        assert!(tap.tell(ql::ev::USED_ITEM, &[1, 0xFFFF, 0xFFFF], &mut book));
+        assert!(tap.tell(ql::ev::DEFEATED_WILD_MON, &[4, 0, 1, 2], &mut book));
+        assert!(tap.script().cursor > first, "after another event a wild battle is a new record");
+    }
+
+    #[test]
+    fn the_same_event_twice_on_one_action_is_one_record_with_a_repeat() {
+        let mut tap = Tap::default();
+        let mut book = QuestLogBook::default();
+        tap.begin(Facing::South, START);
+        let before = tap.script().cursor;
+        assert!(tap.tell(ql::ev::GAVE_HELD_ITEM, &[1, 2], &mut book));
+        let one = tap.script().cursor;
+        assert!(tap.tell(ql::ev::GAVE_HELD_ITEM, &[3, 2], &mut book));
+        assert_eq!(tap.script().cursor - one, 2, "the repeat adds its payload alone, no second header");
+        assert_eq!(one - before, 4);
+    }
+
+    #[test]
+    fn an_event_that_does_not_fit_ends_the_scene() {
+        let mut tap = Tap::default();
+        let mut book = QuestLogBook::default();
+        tap.begin(Facing::South, START);
+        let mut told = 0;
+        while tap.recording() && told < 200 {
+            tap.tick(&TickFacts { step: Some(Step::Walk(Dir::South)), held: Some(Dir::South), ..Default::default() }, &mut book);
+            if tap.tell(ql::ev::BOUGHT_ITEM, &[1, 1, 0, 100, 0x101], &mut book) {
+                told += 1;
+            }
+        }
+        assert!(!tap.recording() && book.count() == 1, "the full script ended the scene after {told} events");
     }
 
     #[test]

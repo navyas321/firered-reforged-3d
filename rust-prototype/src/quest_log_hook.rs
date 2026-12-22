@@ -3,7 +3,7 @@
 //! (standing at the start of the game or after a save, by warp after a map change), a step began (walk, run, bike) or a turn in place, a key was pressed. A map
 //! change ends the scene (it is kept, with its map's name); a save cuts it (`cut`, called by the save) and the next tick begins a new one. Nothing here reads the game.
 use crate::quest_log_book::QuestLogBook;
-use crate::quest_log_record::{Facing, START_NORMAL, START_WARP};
+use crate::quest_log_record::{start_type_for, Facing, START_NORMAL, START_WARP};
 use crate::quest_log_tap::{Dir, Start, Step, Tap, TickFacts};
 
 /// The game's cell offsets as a direction: (0, 1) south, (0, -1) north, (-1, 0) west, (1, 0) east; none for any other.
@@ -43,6 +43,8 @@ pub struct Hook {
     facing: Option<Dir>,
     warped: bool,
     seen: bool,
+    /// FireRed's way: a scene begins at the first event told, never by itself (`Hook::tell`); the steps before it are not recorded.
+    by_events: bool,
 }
 
 fn facing_of(d: Option<Dir>) -> Facing {
@@ -56,11 +58,23 @@ fn facing_of(d: Option<Dir>) -> Facing {
 }
 
 impl Hook {
+    /// A hook whose scenes begin at the first event told (the game's).
+    pub fn by_events() -> Hook {
+        Hook { by_events: true, ..Hook::default() }
+    }
+
     /// One game tick.
     pub fn observe(&mut self, book: &mut QuestLogBook, o: &Observed) {
         if self.seen && o.map != self.map {
             self.finish(book, false);
             self.warped = true;
+        }
+        if !self.tap.recording() && self.by_events {
+            self.moving = o.moving;
+            self.facing = o.facing;
+            self.map = o.map.clone();
+            self.seen = true;
+            return;
         }
         if !self.tap.recording() {
             let start_type = if self.warped { START_WARP } else { START_NORMAL };
@@ -85,6 +99,24 @@ impl Hook {
         self.facing = o.facing;
         self.map = o.map.clone();
         self.seen = true;
+    }
+
+    /// An event the game tells the quest log (SetQuestLogEvent, after its gates: `quest_log_events::is_told`): a scene begins here if none records (a departure
+    /// begins it by warp, any other event standing), and the event goes into it. Returns whether it was recorded.
+    pub fn tell(&mut self, book: &mut QuestLogBook, id: u16, payload: &[u16], o: &Observed) -> bool {
+        if !self.tap.recording() {
+            self.tap.begin(facing_of(o.facing), Start { start_type: start_type_for(id), place: (0, 0, 0xFF, o.x as i16, o.y as i16) });
+            self.map = o.map.clone();
+            self.moving = o.moving;
+            self.facing = o.facing;
+            self.seen = true;
+        }
+        let before = self.tap.kept();
+        let told = self.tap.tell(id, payload, book);
+        if self.tap.kept() != before {
+            book.set_last_map(&self.map);
+        }
+        told
     }
 
     /// The game is saved mid-scene (QuestLog_CutRecording): what was recorded so far is kept and the next tick begins a new scene standing.
@@ -164,6 +196,46 @@ mod tests {
         h.cut(&mut book);
         assert_eq!(book.count(), 2);
         assert_eq!((book.playback()[1].start_type, book.maps()[1].as_str()), (2, "pallet_house"));
+    }
+
+    #[test]
+    fn a_hook_of_the_games_kind_begins_no_scene_by_itself() {
+        let (mut h, mut book) = (Hook::by_events(), QuestLogBook::default());
+        h.observe(&mut book, &at("pallet", 6, false));
+        h.observe(&mut book, &at("pallet", 7, true));
+        h.cut(&mut book);
+        assert!(book.is_unused(), "nothing was told, nothing is kept");
+    }
+
+    #[test]
+    fn the_first_event_told_begins_a_scene_where_the_player_stands_and_a_departure_begins_it_by_warp() {
+        let (mut h, mut book) = (Hook::by_events(), QuestLogBook::default());
+        h.observe(&mut book, &at("pallet", 6, false));
+        assert!(h.tell(&mut book, crate::quest_log::ev::USED_ITEM, &[1, 0xFFFF, 0xFFFF], &at("pallet", 6, false)));
+        h.observe(&mut book, &at("pallet", 6, true));
+        h.observe(&mut book, &at("pallet", 7, false));
+        h.cut(&mut book);
+        assert_eq!(book.count(), 1);
+        let s = &book.playback()[0];
+        assert_eq!((s.start_type, s.x, s.y, book.maps()[0].as_str()), (1, 6, 8, "pallet"));
+        assert!(moves(&book, 0).contains(&0x13), "the steps after the event are recorded");
+        let mut h2 = Hook::by_events();
+        let mut book2 = QuestLogBook::default();
+        assert!(h2.tell(&mut book2, crate::quest_log::ev::DEPARTED, &[0x0502], &at("viridian_city", 3, false)));
+        h2.cut(&mut book2);
+        assert_eq!(book2.playback()[0].start_type, 2, "a departure begins a scene by warp");
+    }
+
+    #[test]
+    fn an_event_told_while_a_scene_records_goes_into_it() {
+        let (mut h, mut book) = (Hook::by_events(), QuestLogBook::default());
+        let o = at("pallet", 6, false);
+        assert!(h.tell(&mut book, crate::quest_log::ev::USED_ITEM, &[1, 0xFFFF, 0xFFFF], &o));
+        assert!(h.tell(&mut book, crate::quest_log::ev::BOUGHT_ITEM, &[1, 1, 0, 100, 0x101], &o));
+        h.cut(&mut book);
+        assert_eq!(book.count(), 1, "two events, one scene");
+        let s = &book.playback()[0].script;
+        assert_eq!(read_script(s).events.len(), 2);
     }
 
     #[test]
