@@ -4046,6 +4046,19 @@ def menu_slips_piece(out, w, d):
     return _made_parts(out, [("slip", (0.95, 0.52, 0.68, 1.0), slips), ("mark", (0.45, 0.20, 0.32, 1.0), marks)])
 
 
+def book_table_piece(out, w, d, colour=None):
+    """The roof room's table: FireRed draws an open book and a red pen on it; a run one cell wide is the same table bare (the small one beside it)."""
+    hx, hz = max(w, 1.0) / 2 - 0.1, max(d, 1.0) / 2 - 0.15
+    top = [((-hx, 0.62, -hz), (hx, 0.72, hz))]
+    legs = [((x, 0.0, z), (x + 0.1, 0.62, z + 0.1)) for x in (-hx + 0.04, hx - 0.14) for z in (-hz + 0.04, hz - 0.14)]
+    parts = [("top", tone(colour, (0.90, 0.80, 0.48, 1.0)), top), ("legs", (0.45, 0.46, 0.50, 1.0), legs)]
+    if w >= 1.5:
+        parts += [("cover", (0.25, 0.55, 0.85, 1.0), [((-0.66, 0.72, -0.22), (0.14, 0.745, 0.22))]),
+                  ("pages", (0.97, 0.97, 0.94, 1.0), [((-0.62, 0.745, -0.19), (-0.28, 0.78, 0.19)), ((-0.24, 0.745, -0.19), (0.10, 0.78, 0.19))]),
+                  ("pen", (0.88, 0.25, 0.20, 1.0), [((0.28, 0.72, -0.2), (0.34, 0.76, 0.2))])]
+    return _made_parts(out, parts)
+
+
 def plinth_piece(out, w, d, colour=None):
     """BUG-c35956a7 (the Pewter Museum's OLD AMBER): FireRed draws the amber on a low gold stand, not on an office chair; its top is a seat's height, where the
     game lays the thing."""
@@ -4610,7 +4623,7 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("plinth", "console", "table_computer", "game_box", "rack", "stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
+COLOURED = ("book_table", "plinth", "console", "table_computer", "game_box", "rack", "stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove", "rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail", "crest", "porthole")      # indoor-wall-details: the makers of a thing flat on a wall
@@ -7878,7 +7891,7 @@ def quay_rail_piece(out, w, d, colour=None):
     return _made_parts(out, [("rail", tone(colour, (0.22, 0.61, 0.45, 1.0)), [((-w / 2, 0.6, -0.1), (w / 2, 0.72, 0.1))])])
 
 
-MAKERS.update({"quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
+MAKERS.update({"quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
