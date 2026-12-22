@@ -13,8 +13,10 @@ const CURSOR: Color = Color::srgb(1.0, 0.85, 0.30);
 /// How many rows the submenu shows at once (FireRed's list shows seven).
 const SHOWN: usize = 7;
 
-/// FireRed's welcome words (the first time).
-pub(super) const WELCOME: &str = "Welcome to the HELP SYSTEM.\nPress the A Button to see the topics.\nPress the B Button to close this window.";
+/// FireRed's words round the list (strings.c: gString_Help in the corner, gText_HelpSystemControls_* under it; up/down is its D-pad sign).
+const TITLE: &str = "HELP";
+const PICK_OK_END: &str = "up/down: PICK  A: OK  B: END";
+const PICK_OK_CANCEL: &str = "up/down: PICK  A: OK  B: CANCEL";
 
 /// What the save tells the help system: flags and items by their C names.
 pub(super) struct SaveKnows<'a>(pub &'a persistence::Session);
@@ -67,20 +69,22 @@ pub(super) fn window(total: usize, cursor: usize) -> std::ops::Range<usize> {
 
 pub(super) fn shown(f: &Flow) -> Shown {
     match f.level {
-        Level::Welcome => Shown { title: "HELP SYSTEM".into(), rows: vec![], body: WELCOME.into(), footer: "A: OK  B: END" },
+        // BUG-60070986: the welcome is FireRed's Help_Text_Greetings (help_system.inc), not words of our own.
+        Level::Welcome => Shown { title: TITLE.into(), rows: vec![], body: flow::pages(super::help_texts::HELP_TEXT_GREETINGS).join("\n"), footer: "A: NEXT" },
         Level::Main => {
             let rows = f.main().iter().enumerate().map(|(i, (_, label))| (label.to_string(), i == f.main_cursor)).collect();
-            Shown { title: "HELP SYSTEM".into(), rows, body: String::new(), footer: "A: OK  B: END" }
+            Shown { title: TITLE.into(), rows, body: String::new(), footer: PICK_OK_END }
         }
         Level::Submenu => {
             let all = f.sub();
             let rows = window(all.len(), f.sub_cursor).map(|i| (all[i].label.to_string(), i == f.sub_cursor)).collect();
-            Shown { title: f.main().iter().find(|(t, _)| *t == f.topic).map_or(String::new(), |(_, l)| l.to_string()), rows, body: String::new(), footer: "A: OK  B: CANCEL" }
+            Shown { title: f.main().iter().find(|(t, _)| *t == f.topic).map_or(String::new(), |(_, l)| l.to_string()), rows, body: String::new(), footer: PICK_OK_CANCEL }
         }
         Level::Answer => {
             let (t, id) = f.answer.unwrap_or((0, 0));
             let pages = flow::pages(flow::answer_of(t, id));
-            Shown { title: String::new(), rows: vec![], body: pages.get(f.page).cloned().unwrap_or_default(), footer: "A: NEXT  B: BACK" }
+            let footer = if f.page + 1 < pages.len() { "A: NEXT  B: CANCEL" } else { "A/B: CANCEL" };
+            Shown { title: String::new(), rows: vec![], body: pages.get(f.page).cloned().unwrap_or_default(), footer }
         }
     }
 }
@@ -231,7 +235,10 @@ mod tests {
     fn the_first_open_shows_the_welcome_then_the_main_topics_with_the_cursor_on_the_first() {
         let mut s = HelpScreen::default();
         s.open(ctx::OVERWORLD);
-        assert_eq!(shown(s.flow.as_ref().unwrap()).body, WELCOME);
+        let w = shown(s.flow.as_ref().unwrap());
+        assert!(w.body.starts_with("Greetings! This is the HELP System.\nCall me up whenever and wherever you\nneed by pressing the L or R Button."), "{}", w.body);
+        assert!(w.body.ends_with("situation, so check them often, please."), "{}", w.body);
+        assert_eq!((w.title.as_str(), w.footer), ("HELP", "A: NEXT"));
         s.flow = None;
         s.open(ctx::OVERWORLD);          // the second time: no welcome
         let v = shown(s.flow.as_ref().unwrap());
