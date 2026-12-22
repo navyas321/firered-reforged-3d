@@ -284,3 +284,11 @@ def test_the_importers_and_the_payload_use_the_patch_and_the_gain():
     payload = (tools.parent.parent / 'installer' / 'make_payload.py').read_text(encoding='utf-8')
     assert 'music_patch.with_gain' in music and 'music_patch.with_gain' in sound
     assert 'music_patch.patch_core' in music and 'music_patch.patch_core' in payload
+
+
+def test_the_patched_copy_the_renderer_is_built_from_goes_when_the_build_ends():
+    """temp-leftovers: each build left a gba-audio-core-* copy in Temp."""
+    for name in ('import_music.py', 'import_sound.py'):
+        text = (HERE / name).read_text(encoding='utf-8')
+        assert 'mkdtemp' not in text, name
+        assert "with tempfile.TemporaryDirectory(prefix='gba-audio-core-')" in text, name

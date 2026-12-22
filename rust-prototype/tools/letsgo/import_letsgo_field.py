@@ -3186,8 +3186,9 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                 break
             keep_k = fenced(parts, keep, src, dst, k)
             kept = [p for p in parts if p['key'] in keep_k]
-            # setup-speed: a stand-in that covers any cell is thrown away whole (its cells are read only for the entry's own building and the bound): stop at the first
-            with area_rules.first_only(not base and not (own and cand is cands[0])):
+            # setup-speed: a stand-in that covers any cell is thrown away whole at this scale (its cells are read here for the entry's own building only, the bound's
+            # too): stop at the first
+            with area_rules.first_only(not (own and cand is cands[0])):
                 cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
             if not cells and d.get('ob2') and on_water(kept, src, dst, k, ground, fm):
                 continue      # OB-5: no water cell under a building an entry took by OB-2: the next scale
@@ -3217,7 +3218,9 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                 keep_k = fenced(parts, keep, src, dst, k)
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in ([tuple(force[1])] if force else area_rules.pinned_axes()):
-                    with area_rules.first_only(not base and not (own and cand is cands[0])):
+                    # setup-speed: the bound keeps any candidate's best pinned fit (D-617), so a stand-in's cells matter up to the best so far: stop there
+                    enough = False if own and cand is cands[0] else True if not base else len(pin_best['cells']) if pin_best else False
+                    with area_rules.first_only(enough):
                         cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
                     if cells and (base or (own and cand is cands[0])) and not way_out & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
@@ -7510,8 +7513,9 @@ def write_walls(out, mids=None, log=print):
         for line in lines:
             log(line)
 
-    for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),)):
-        stopped.note(got)
+    with stopped.keeping(out):
+        for got in par.run_ordered(stopped.Guard('walls', walls_unit, whole=('walls.json', 'blocks.json')), units, started=started, finished=finished, memory=True, initializer=pool_world, gate='walls', initargs=(world(),)):
+            stopped.note(got)
 
 
 def walls_unit(unit):
@@ -8123,12 +8127,13 @@ def water_pass(out, log=print, mids=None):
             log(line)
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
-    for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
-                                              unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
-        if stopped.note(got):
-            continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
-        mid, _, entry, _ = got
-        manifest[mid] = entry
+    with stopped.keeping(out):
+        for got in par.run_ordered(stopped.Guard('wet rules', wet_unit, others=tuple(maps_)), units, started=started, finished=finished, memory=True, gate='wet', initializer=pool_world, initargs=(maps_,), longest_first=lambda unit: water_pass_size(out, unit[2]),
+                                                  unit_key=lambda unit: 'wet:' + unit[1], fresh=True):      # speed review rec 2: each map's own peak, in a process of its own
+            if stopped.note(got):
+                continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
+            mid, _, entry, _ = got
+            manifest[mid] = entry
     path = os.path.join(out, 'scenery.json')
     with open(path + '.part', 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, indent=1)

@@ -12,6 +12,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import game_data  # noqa: E402
 PROTO = os.path.join(HERE, '..', '..')
+sys.path.insert(0, HERE)
+import game_data  # noqa: E402
 RECIPES = os.path.join(PROTO, '..', 'installer', 'recipes')
 SINCE = (1, 3, 2)
 # notes.rs STAGE_AREAS: the scenery's stages a row names beside its maps.
