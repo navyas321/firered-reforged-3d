@@ -3017,6 +3017,38 @@ def harbour_copy(models, cands, entry, fm, ground):
     return None
 
 
+NARROWEST_AXIS = 0.6      # a doorless block's house: no axis under this share of the other (a squeezed house is worse than a small one)
+
+
+def doorless_copy(models, src_door, entry, fm, ground):
+    """doorless-fit (1.3.2): the town's house (`src_door`, (model record, door)) where the plain copy does not fit its doorless block (`entry['doorless']`), as
+    harbour_copy sizes a harbour: made the size of the block's cells, each axis on its own, never larger than it is, neither axis under NARROWEST_AXIS of the other
+    (the narrower takes the smaller house, not a stretched one); the middle of its box on the block's middle from side to side and its front on the block's front
+    row (the street, south); smaller by tenths while it stands on a cell one walks on. None when none stands, or its door does not face south."""
+    rec, d = src_door[0], src_door[1]
+    x0, x1, z0, z1 = entry['doorless']
+    if d.get('opening') != 'down':
+        return None
+    keep = building_of(models, rec, d)
+    parts = building_parts(models, rec, d)
+    vs = [v for p in parts if p['key'] in keep for n, tri in p['tris'] if scenery_kinds.kind(n) != 'walk' for v in tri]
+    if not vs:
+        return None
+    src = world_fit.door_face(d)
+    (lx, hx), (lz, hz) = ((min(v[i] for v in vs), max(v[i] for v in vs)) for i in (0, 2))
+    kx = min(1.0, (x1 - x0 + 1) / max(hx - lx, 1e-6))
+    kz = min(1.0, (z1 - z0 + 1) / max(hz - lz, 1e-6))
+    kx, kz = min(kx, kz / NARROWEST_AXIS), min(kz, kx / NARROWEST_AXIS)
+    for shrink in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
+        ax, az = kx * shrink, kz * shrink
+        # (cell x spans x - 0.5 .. x + 0.5; a hair inside, so that a wall on the block's own edge is not read as standing on the next cell)
+        dst = ((x0 + x1) / 2 - ax * ((lx + hx) / 2 - src[0]), z1 + 0.49 - az * (hz - src[1]))
+        cells, dy = area_rules.placed_cells([p for p in parts if p['key'] in keep], src, dst, 1.0, ground, fm, entry['cells'], kx=ax, kz=az, walked_only=True)
+        if not cells:
+            return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(ax, az))
+    return None
+
+
 def row_house_copy(entry, entries, own_doors):
     """A house entry that no door and no building of its map pairs with (Saffron's Copycat house, (22, 14): Let's Go's town has no door within eight cells of it) takes a
     copy of the map's own row house: the (model record, door) of the nearest house entry whose building was made from a row of houses, else None."""
@@ -5367,6 +5399,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             second = row_copy = second_copy_at(e, src)
             if second is not None:
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building of the map stands at it: a copy of its own row house {src[1]["node"]} stands at this door (1.3.3)')
+        if e.get('doorless') and second is None and src is not None:
+            second = row_copy = doorless_copy(models, src, e, fm, ground_final)
+            if second is not None:
+                log(f'{mid}: doorless house at {e["doorless"]}: the town\'s house {src[1]["node"]} sized to its block, {second["axis"][0]:.2f} wide {second["axis"][1]:.2f} deep')
         if e.get('doorless') and second is None:
             log(f'{mid}: doorless house at {e["doorless"]}: no house of the town fits its cells: its cells are left to the ground')
             return None
