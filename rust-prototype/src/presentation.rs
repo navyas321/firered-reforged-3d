@@ -1699,8 +1699,8 @@ pub(crate) fn hole_rim_corner(rim: &[u8], holes: &[bool], nx: usize, nz: usize, 
         return 0.;
     }
     let (mut sum, mut n) = (0., 0.);
-    for j in cj - 1..=cj {
-        for i in ci - 1..=ci {
+    for j in cj - SOIL_FEATHER..=cj + SOIL_FEATHER - 1 {
+        for i in ci - SOIL_FEATHER..=ci + SOIL_FEATHER - 1 {
             if i < 0 || j < 0 || i as usize >= nx || j as usize >= nz {
                 continue;
             }
@@ -1718,6 +1718,9 @@ pub(crate) fn hole_rim_corner(rim: &[u8], holes: &[bool], nx: usize, nz: usize, 
     }
     if n > 0. { sum / n } else { 0. }
 }
+/// kp-lime-squares: how many samples each way round a lattice corner its soil weight is read from (one was the four samples touching it: lawn and dirt met in stair edges of
+/// one-sample squares; two is a ramp over four samples, a quarter of a cell each).
+const SOIL_FEATHER: i32 = 2;
 /// hole-picture: the soil weight (0 to 1) at a lattice corner (ci, cj) of the samples round it that carry the model's own weight, None when none does.
 fn hole_soil_corner(soil: &[u8], nx: usize, nz: usize, ci: i32, cj: i32) -> Option<f32> {
     let (mut sum, mut n) = (0., 0.);
@@ -1736,15 +1739,21 @@ fn hole_soil_corner(soil: &[u8], nx: usize, nz: usize, ci: i32, cj: i32) -> Opti
     }
     (n > 0.).then(|| sum / n)
 }
+/// kp-lime-squares: a blended soil weight (lawn 2 of 9 .. dirt 9 of 9) as the soil layer's alpha: a smooth ramp from none at the lawn's weight to whole at the dirt's, so
+/// it runs across the samples where lawn meets dirt (the model's own soil_edge saturates within one sample's blend: a stair of one-sample squares).
+fn soil_ramp(w: f32) -> f32 {
+    let t = ((w - 2. / 9.) / (7. / 9.)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 /// hole-picture: the soil weights of the four corners of the ground quad at sample (i, j) in the order (i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j). A hole sample the
-/// model's own ground covered (the import's `hole_soil`) wears that ground's weight through the soil layer's cut (`soil_edge`, the cloud at its middle), so the hole is
+/// model's own ground covered (the import's `hole_soil`) wears that ground's weight as a ramp (`soil_ramp`), so the hole is
 /// lawn where the model's ground was lawn and dirt where it was dirt, with the weight blended across the samples; any other sample keeps `path` (FireRed's cell).
 fn hole_soil_weights(path: [f32; 4], soil: &[u8], nx: usize, nz: usize, i: usize, j: usize) -> [f32; 4] {
     if soil.get(j * nx + i).is_none_or(|d| *d > 9) {
         return path;
     }
     let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
-    std::array::from_fn(|k| hole_soil_corner(soil, nx, nz, at[k].0 as i32, at[k].1 as i32).map_or(path[k], |w| super::letsgo_material::soil_edge(w, 0.5)))
+    std::array::from_fn(|k| hole_soil_corner(soil, nx, nz, at[k].0 as i32, at[k].1 as i32).map_or(path[k], soil_ramp))
 }
 /// The rows of a map's ground lattice (`spawn_ground`'s).
 fn ground_row_count(m: &firered_native_prototype::Map, g: &models::Heights) -> usize {
@@ -10405,6 +10414,25 @@ mod hole_rim_tests {
 #[cfg(test)]
 mod hole_soil_tests {
     use super::*;
+
+    /// kp-lime-squares: lawn meeting dirt across a straight line of samples is a ramp over more than one quad, not a one-sample stair: along the row the weight takes at least
+    /// three distinct values between the lawn's and the dirt's.
+    #[test]
+    fn the_soil_weight_ramps_across_several_samples_where_lawn_meets_dirt() {
+        let path = [0.5; 4];
+        let soil: Vec<u8> = (0..8).map(|i| if i < 4 { 2 } else { 9 }).collect();
+        let mut seen: Vec<i32> = Vec::new();
+        for i in 0..8 {
+            for w in hole_soil_weights(path, &soil, 8, 1, i, 0) {
+                let k = (w * 1000.).round() as i32;
+                if !seen.contains(&k) {
+                    seen.push(k);
+                }
+            }
+        }
+        let between = seen.iter().filter(|k| **k > 0 && **k < 1000).count();
+        assert!(between >= 3, "lawn 0, dirt 1 and at least three weights between: {seen:?}");
+    }
 
     /// hole-picture: a hole sample the model's ground covered wears that ground's weight; a lawn sample no dirt, a dirt sample whole dirt, the weight blended between;
     /// any sample without one keeps FireRed's cell (path_weight).
