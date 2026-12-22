@@ -1,0 +1,7 @@
+{
+ "id": "fill-copies-are-drawn-joined",
+ "areas": "all",
+ "changes": "A place's fences and woods are drawn as a few large pieces, not one piece a part a cell: the same triangles where they stood",
+ "gains": "Fewer pieces to draw in places full of trees and fences.",
+ "at": "1.4.0"
+}

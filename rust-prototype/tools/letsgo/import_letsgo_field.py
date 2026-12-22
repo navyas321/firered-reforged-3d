@@ -49,7 +49,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
+import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons, glb_join  # noqa: E402
 import stand_in  # noqa: E402
 import cave_marks
 import cave_plan  # noqa: E402
@@ -9245,6 +9245,9 @@ def water_pass(out, log=print, mids=None):
     if not stopped.note(got) and got:
         manifest.update(got)
         save()
+    for mid in same_town.PIECE_OF:      # cerulean-pieces: its mounds and trees are taken off by their places first
+        if mid in todo and glb_join.apply(out, mid, manifest[mid], log=log):
+            save()
 
 
 def water_pass_size(out, entry):
@@ -9342,6 +9345,8 @@ def wet_unit_made(unit):
         one_sea_files.apply(out, entry, maps_[mid], maps_, log=lines.append, mid=mid)      # one-sea: the open sea is the game's one sheet
         if not (MAPS.get(mid) or {}).get('released') and not entry.get('cave'):      # the plan lays a cave's floor and no sky is seen there
             lip_close.apply(out, mid, entry, log=lines.append)      # BUG-7c8994d1: no sky between a lip and the face under it
+        if mid not in same_town.PIECE_OF:      # cerulean-pieces: last, after every pass that reads a fill by its place; a town's piece after the towns step
+            glb_join.apply(out, mid, entry, log=lines.append)
     finally:
         wet_rules.MANIFEST = 'scenery.json'
         if os.path.exists(path):
