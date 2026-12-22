@@ -1,0 +1,30 @@
+{
+  "id": "sevii-a-stone-and-a-port-are-no-cliff",
+  "areas": [
+    "birth_island_exterior",
+    "bond_bridge",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "green_path",
+    "kindle_road",
+    "memorial_pillar",
+    "mt_ember_exterior",
+    "mt_ember_summit",
+    "navel_rock_exterior",
+    "one_island",
+    "outcast_island",
+    "resort_gorgeous",
+    "ruin_valley",
+    "seven_island",
+    "six_island",
+    "three_island",
+    "three_isle_port",
+    "treasure_beach",
+    "two_island",
+    "water_path"
+  ],
+  "changes": "On the Sevii islands a group of one or two blocked rock cells is no longer drawn as a 2.55 high cliff pillar with a lawn lid, and the small block of cells a pier's arrow warp opens into (FireRed's port) is no longer drawn as a cliff block that shut the water in beside the pier. A lone stone is now a low stone (half a head high), and the port at each pier is a building like the islands' houses, its door on the pier's end; any bigger group of blocked cells stays a cliff.",
+  "gains": "a low stone where FireRed has one, and a building at each pier's port, instead of thin rock pillars and a square rock rim round the water",
+  "at": "1.3.2"
+}
