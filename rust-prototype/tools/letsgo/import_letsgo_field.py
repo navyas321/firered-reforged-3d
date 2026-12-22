@@ -4226,11 +4226,18 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame if i not in set_alone]
         by_frame = dict(pairs)
         for _, d, groot, dy, fit, cells in items:
+            made = None
             if d['node'].startswith(world_fit.MADE_FRONT):      # the building has no doorway of its own: no frame a panel could hang in
-                rep['no_doorway'].append([rec['name'], [list(c) for c in cells]])
-                continue
-            alone = d.get('instance')
-            if alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
+                # BUG-437c91de: a house of a row of houses is a wall of windows with no way in to be seen (Saffron): it takes the town's own house
+                # door, on the front of its wall. Any other building's front stays as the model has it.
+                if d['node'].startswith(world_fit.MADE_FRONT + 'row:') and d['opening'] == 'down' and d.get('foot') is not None:
+                    house = rec['name'].split('_')[0] + '_door01'
+                    made = next((k for k, i in enumerate(insts) if i['model'] == house), None)
+                if made is None:
+                    rep['no_doorway'].append([rec['name'], [list(c) for c in cells]])
+                    continue
+            alone = made if made is not None else d.get('instance')
+            if made is None and alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
                 raise door_panels.DoorPanelBug('the door %s of %s at %s is no door instance without a frame of its zone' % (d['node'], rec['name'], d['centre']))
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
             fi = None if alone is not None else next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
@@ -4251,7 +4258,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             rep['not_animated'] += [list(c) for c in still]
             door_panels.check_rotation(inst)
             facing, sliding = list(door_panels.OUT_STEP[d['opening']]), sound == 'sliding'
-            panel = (id(rec), tuple(groot), dy, fit, which)
+            panel = (id(rec), tuple(groot), dy, fit, which, None if made is None else tuple(d['centre']))
             if panel in panel_of:      # another frame of the same doorway, drawn for another entry at the same place: the one panel opens for both
                 record = panel_of[panel]
                 if (record['facing'], record['sliding']) != (facing, sliding):
@@ -4261,7 +4268,15 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
                 continue
             sk = groot[2]
             dm = models.door_model(mid, inst['model'])
-            if fit is None:
+            if made is not None:
+                # the door's bottom middle on the wall's foot, its face 0.03 cells proud of the wall's front
+                (lo_x, lo_y, _), (hi_x, _, hi_z) = dm['bounds']
+                scale = tuple(sk / SCALE * c for c in inst['scale'])
+                face_x, face_z = world_fit.door_face(d)
+                face_x, face_z = groot[0] + sk * (face_x - rec['root'][0]) / SCALE, groot[1] + sk * (face_z - rec['root'][1]) / SCALE
+                point = (face_x - scale[0] * dm['unit'] * (lo_x + hi_x) / 2, round(sk / SCALE * d['foot'] + dy - scale[1] * dm['unit'] * lo_y, 3),
+                         face_z + 0.03 - scale[2] * dm['unit'] * hi_z, scale)
+            elif fit is None:
                 point = (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale']))
             else:
                 # the building's fit along one axis (scene_convert's pin: model x' = ux + kx * (x - ux), z' = uz + kz * (z - uz)) moves the door's

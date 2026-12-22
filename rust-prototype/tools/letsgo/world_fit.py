@@ -403,7 +403,8 @@ def front_door(verts, side, near=None):
     """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
     Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
     dict as `doors()` makes them (found False, no parts of its own)."""
-    low = min(v[1] for v in verts) + OWN_FRONT_HEIGHT
+    foot = min(v[1] for v in verts)
+    low = foot + OWN_FRONT_HEIGHT
     walls = [v for v in verts if v[1] <= low]
     ax = 0 if side in ('up', 'down') else 2      # the axis the side runs along
     at = {'down': max(v[2] for v in walls), 'up': min(v[2] for v in walls), 'right': max(v[0] for v in walls), 'left': min(v[0] for v in walls)}[side]
@@ -422,10 +423,10 @@ def front_door(verts, side, near=None):
         box = (at - 0.1, at, mid - hw, mid + hw)
     else:
         box = (at, at + 0.1, mid - hw, mid + hw)
-    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False)
+    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False, foot=foot)
 
 
-MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); no panel hangs in it
+MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); a row of houses gets its town's house door on it
 
 
 def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id):
