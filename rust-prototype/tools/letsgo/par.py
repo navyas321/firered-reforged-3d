@@ -232,13 +232,18 @@ def write_figure(path, figure):
         pass
 
 
+# Left free for the PC's other programs beside every unit started: a game held 14 GB and each compile 3 to 5 GB between two readings, and three maps ran out
+# of memory (12-22). The first unit, with nothing running, still starts whatever is free.
+RESERVE = 6 << 30
+
+
 class MemoryGate:
     """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
     `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of
     those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone, unless a figure kept from an earlier run (below) or shipped with the importer
     (field_peaks.py, the field parts) stands in. Then another
     starts only when the commit free now (free_commit), less what the running workers may still take (each up to the figure, from
-    what it holds now), leaves the figure for it; and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
+    what it holds now), leaves the figure for it and RESERVE over; and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
     runs stages at once), only when what the workers hold, may still take and the new one's figure stay within that share.
     A unit is always let start while none of this importer's runs: an importer never waits for memory other programs hold."""
 
@@ -322,7 +327,7 @@ class MemoryGate:
             else:
                 still = max(0, sum(each) - sum(now for now, _ in held))
             still += begin * max(0, running - len(each)) if len(each) < running else 0
-        if (free_commit() if free is None else free) - still < begin:
+        if (free_commit() if free is None else free) - still < begin + RESERVE:
             return False
         if share is not None and sum(now for now, _ in held) + still + begin > share:
             return False

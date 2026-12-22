@@ -10,6 +10,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import import_all  # noqa: E402
 import par  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def no_reserve(monkeypatch):
+    """The made-up readings here weigh the figures alone; the reserve for other programs has its own test (test_memory_reserve)."""
+    monkeypatch.setattr(par, 'RESERVE', 0)
+
 GB = 1 << 30
 
 
