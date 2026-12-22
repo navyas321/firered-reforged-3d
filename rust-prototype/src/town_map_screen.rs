@@ -37,6 +37,8 @@ pub(super) struct TownMapScreen {
     pub menu_fly: bool,
     /// The page shown, the cursor on it, the START snap and the switch menu (town_map::Nav).
     pub nav: town_map::Nav,
+    /// Frames until the opening's second sound (0: none waiting).
+    gate_in: u8,
     root: Option<Entity>,
     drawn: Option<String>,
 }
@@ -73,7 +75,21 @@ impl TownMapScreen {
     }
 }
 
+/// Task_MapOpenAnim: SE_CARD_OPEN as the edges start (region_map.c 2389), SE_ROTATING_GATE when they stand open (2434): 28 frames of
+/// MoveMapEdgesOutward over the edges' 104 pixels and the five steps after it.
+const GATE_AFTER: u8 = 34;
+
+/// Only the item's map opens and closes with sounds (sRegionMapPermissions, MAPPERM_HAS_OPEN_ANIM: not the wall map, not FLY's).
+fn animates(screen: &TownMapScreen) -> bool {
+    screen.nav.ty == town_map::MapType::Item
+}
+
 fn close(screen: &mut TownMapScreen, field: &mut field_screen::Field, hand: &mut super::hand_back::HandBack) {
+    if animates(screen) {
+        // Task_MapCloseAnim (region_map.c 2604).
+        super::sound_device::ask("map.close");
+    }
+    screen.gate_in = 0;
     screen.open = false;
     screen.just_closed = true;
     field.town_map = 0;
@@ -117,8 +133,19 @@ pub(super) fn controls(
             screen.menu_fly = menu_fly;
             screen.nav = nav;
             field.town_map = 2;
+            screen.gate_in = 0;
+            if animates(&screen) {
+                super::sound_device::ask("map.open");
+                screen.gate_in = GATE_AFTER;
+            }
         }
         return;
+    }
+    if screen.gate_in > 0 {
+        screen.gate_in -= 1;
+        if screen.gate_in == 0 {
+            super::sound_device::ask("map.open_gate");
+        }
     }
     if hand.keys_used() {
         return;
@@ -141,9 +168,16 @@ pub(super) fn controls(
     // The switch menu (Task_SwitchMapMenu): up and down pick a page, A keeps it, B goes back to the player's page.
     if screen.nav.menu.is_some() {
         if dy != 0 {
+            let page = screen.nav.page;
             screen.nav.menu_step(dy > 0);
+            if screen.nav.page != page {
+                // Task_SwitchMapMenu (region_map.c 1796, 1802).
+                super::sound_device::ask("map.turn");
+            }
             hand.by_key();
         } else if pressed(&[KeyCode::Space, KeyCode::Enter]) {
+            // (region_map.c 1808)
+            super::sound_device::ask("map.page");
             screen.nav.menu_ok();
             hand.by_key();
         } else if pressed(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape]) {
@@ -188,10 +222,16 @@ pub(super) fn controls(
         // A on the buttons (HandleRegionMapInput 2788-2806): the cancel button closes the map, the switch button opens its menu.
         match screen.nav.press_a(t, flag) {
             town_map::Pressed::Nothing => {
+                if screen.nav.menu.is_some() {
+                    // The switch button (region_map.c 2805).
+                    super::sound_device::ask("map.press");
+                }
                 hand.by_key();
                 return;
             }
             town_map::Pressed::Cancel => {
+                // The cancel button (region_map.c 2798), then the map closes.
+                super::sound_device::ask("map.press");
                 if screen.fly.is_some() {
                     // As B does: back to the party menu (FreeFlyMap).
                     s.game.script_locked = false;

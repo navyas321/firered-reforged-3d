@@ -124,6 +124,10 @@ fn fly_lands_on_the_heal_location_of_a_visited_town_and_refuses_an_unvisited_one
     use firered_native_prototype::town_map::{self, Refusal};
     let (mut app, dir, _) = route12(false);
     app.init_resource::<EscapeScene>().init_resource::<PlayerLift>().add_systems(Update, drive);
+    app.edit_schedule(Update, |s| {
+        s.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+    });
+    super::super::sound_device::take_asked_here();
     app.world_mut().resource_mut::<Session>().state.events.flag_set(FLAG_WORLD_MAP_PALLET_TOWN);
     let world = app.world().resource::<Simulation>().world.clone();
     assert!(town_map::allows_fly(&world, "route12"), "a route allows FLY");
@@ -159,6 +163,8 @@ fn fly_lands_on_the_heal_location_of_a_visited_town_and_refuses_an_unvisited_one
         high = high.max(app.world().resource::<EscapeScene>().lift);
     }
     assert!(high > 10. && bird_seen, "RED was carried up and away: highest lift {high}, bird seen {bird_seen}");
+    let asked = super::super::sound_device::take_asked_here();
+    assert_eq!(asked.iter().filter(|h| **h == "fly.out").count(), 1, "the take-off is heard once: {asked:?}");
     assert!(app.world().resource::<Field>().fx.is_none(), "the Pokemon is gone when the scene is over");
     assert!(!app.world().resource::<Simulation>().game.script_locked, "RED is free once he has landed");
     let sim = app.world().resource::<Simulation>();

@@ -638,10 +638,22 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
         got = ground.at(x * s + tx, z * s + tz)
         return None if got is None else (got[0] - offset) / s
 
-    md['lay'] = dict(squares=hole_lay.lay_squares(laid, res, root), ground=ground.wears, up=terrain.STAND_NORMAL, layer=layer, tol=hole_lay.ONE_LAYER / s,
+    md['lay'] = dict(samples=[(i, j) for j, row in enumerate(laid) for i, on in enumerate(row) if on], squares=hole_lay.lay_squares(laid, res, root), ground=ground.wears, up=terrain.STAND_NORMAL, layer=layer, tol=hole_lay.ONE_LAYER / s,
                      y=lambda x, z: (terrain.sample(res, grid, x * s + tx, z * s + tz) / s
                                      if hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying) else None))
     return staying
+
+
+def give_back(md):
+    """A laid sample no face of the model covers once the model is written (`lay['covered']`, gf2glb.lay_ground_faces) goes back to the game's sheet: it
+    is marked in `md['cut_mark']` again, so it is a hole the sheet fills and never one nothing fills. How many went back."""
+    lay = md.get('lay')
+    if not lay:
+        return 0
+    bare = [at for at, sq in zip(lay['samples'], lay['squares']) if sq not in lay.get('covered', ())]
+    for i, j in bare:
+        md['cut_mark'][j][i] = True
+    return len(bare)
 
 
 def bare_card_squares(fm, md_list, res):
@@ -6429,6 +6441,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+        back = give_back(md)
+        if back:
+            log(f"{mid}: lay by default: {back} laid sample(s) no face of the model covers: left to the game's sheet")
         for line in gf2glb.FOLD_LINES:
             log(line)
         del gf2glb.FOLD_LINES[:]
@@ -7944,8 +7959,16 @@ def make_exterior(mid, models, out):
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
-    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
-                fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    entry = dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
+                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    return harbour_one_sea(out, entry, fm, maps, mid)
+
+
+def harbour_one_sea(out, entry, fm, maps, mid, log=print):
+    """one-sea (BUG-18d92d0a): a harbour is under the game's one sheet as every sea map is, after every step that reads its sea file is done (the
+    donor's sea ended in a straight edge past the dock, and its waves lay as frames beside the sheet). Returns the entry."""
+    one_sea_files.apply(out, entry, fm, maps, log=log, mid=mid)
+    return entry
 
 
 def sevii_made(maps):
@@ -8494,7 +8517,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
-    json.dump({'cells': [list(c) for c in left]}, open(os.path.join(out, wall_faces.walls_name(mid)), 'w'))
+    glb_stage.put(os.path.join(out, wall_faces.walls_name(mid)), json.dumps({'cells': [list(c) for c in left]}).encode())
     return left
 
 

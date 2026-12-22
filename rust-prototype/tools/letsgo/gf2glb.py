@@ -1624,11 +1624,38 @@ def lay_skips(gi, own, gone, flagged, cuts, opened):
     return lambda pi, t, tri: gi in own or tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened
 
 
-def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip):
+def height_on(corners, x, z):
+    """The height at (x, z) of the triangle with corners (x, y, z), its plane carried on beyond it; the mean for one that stands on edge."""
+    a, b, c = corners
+    d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+    if abs(d) < 1e-9:
+        return (a[1] + b[1] + c[1]) / 3
+    u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+    v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+    return u * a[1] + v * b[1] + (1 - u - v) * c[1]
+
+
+def holds(points, x, z):
+    """Whether the convex polygon with corners `points` ((x, z) each) holds the point, its edge included."""
+    signs = [(q[0] - p[0]) * (z - p[1]) - (q[1] - p[1]) * (x - p[0]) for p, q in zip(points, points[1:] + points[:1])]
+    return all(s >= -1e-6 for s in signs) or all(s <= 1e-6 for s in signs)
+
+
+def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip, redrawn=None, model_y=None, drawn=None):
     """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
     that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
     (`lay['y'](x, z)` a height, not None) takes that height, a vertex on the outline keeps its own (no slit against the ground beside it). Returns {(poly, first
-    index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights)."""
+    index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights).
+
+    `redrawn` ({(poly, first index): [triangles]}): faces the importer re-dressed as ground (a rock's top, `flat`), ground whatever their material is
+    named: they are laid from these triangles, and what is returned under their key replaces them.
+
+    `model_y`: the height of each of the mesh's own vertices as the model has it. `lay['layer']` speaks in those, and `pos` has been moved since (the
+    map's offset, a piece's own lift, the edge's blend): a face is compared where the model has it, whatever height it has been brought to.
+
+    `lay['covered']` gains every square whose middle a laid piece holds (`drawn(poly index, first index)` False: the face is not written, it covers
+    nothing): a laid sample left out of it has no ground of the model's and is the game's sheet's (import_letsgo_field.give_back)."""
+    redrawn = redrawn or {}
     bounds = square_bounds(lay['squares'])
     ground_v, other_v = set(), set()
     for poly in polys:      # `names` are the model's materials, in their own order: a face list names its own by its number
@@ -1636,40 +1663,53 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
     touched, opened = set(), {}
     layer = lay.get('layer')      # G2: (x, z) -> the height of the face that is the ground there; only it is laid, what lies over it goes
     for pi, poly in enumerate(polys):
-        if not lay['ground'](names[poly['material']]):
-            continue
+        named = lay['ground'](names[poly['material']])
         f = poly['faces']
         for t in range(0, len(f) - 2, 3):
-            tri = (f[t], f[t + 1], f[t + 2])
-            if skip(pi, t, tri) or sum(nrm[v][1] for v in tri) / 3 < lay['up']:
+            again = redrawn.get((pi, t))
+            if (again is None and not named) or skip(pi, t, (f[t], f[t + 1], f[t + 2])):
                 continue
-            xz = [(pos[v][0], pos[v][2]) for v in tri]
-            near = squares_near(lay['squares'], bounds, xz)
-            if not near:
-                continue
-            inside_p, outside_p = split_by_squares(xz, near)
-            if not inside_p:
-                continue
-            below = []
-            if layer:
-                laid_p = []
-                for piece in inside_p:
-                    mid = [sum(ws[k] for ws in piece) / len(piece) for k in range(3)]
-                    px, py, pz = (sum(mid[k] * pos[tri[k]][a] for k in range(3)) for a in range(3))
-                    at = layer(px, pz)
-                    if at is None or py < at - lay['tol']:
-                        below.append(piece)      # hidden under the laid ground: left where it is
-                    elif py <= at + lay['tol']:
-                        laid_p.append(piece)
-                lay['pieces'] = lay.get('pieces', 0) + len(laid_p)
-                inside_p = laid_p
-            out_tris = []
-            for k_p, piece in enumerate(inside_p + outside_p + below):
-                ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
-                if k_p < len(inside_p) + len(outside_p):
-                    touched.update(ids)
-                out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
-            opened[(pi, t)] = out_tris
+            own = [(pos[v][0], model_y[v], pos[v][2]) for v in f[t:t + 3]] if model_y else None
+            shown = drawn is None or drawn(pi, t)
+            got, changed = [], False
+            for tri in again if again is not None else [(f[t], f[t + 1], f[t + 2])]:
+                near = None
+                if sum(nrm[v][1] for v in tri) / 3 >= lay['up']:
+                    xz = [(pos[v][0], pos[v][2]) for v in tri]
+                    near = squares_near(lay['squares'], bounds, xz)
+                inside_p, outside_p = split_by_squares(xz, near) if near else ([], [])
+                if not inside_p:
+                    got.append(tri)
+                    continue
+                changed = True
+                below = []
+                if layer:
+                    laid_p = []
+                    for piece in inside_p:
+                        mid = [sum(ws[k] for ws in piece) / len(piece) for k in range(3)]
+                        px, py, pz = (sum(mid[k] * pos[tri[k]][a] for k in range(3)) for a in range(3))
+                        if own:
+                            py = height_on(own, px, pz)
+                        at = layer(px, pz)
+                        if at is None or py < at - lay['tol']:
+                            below.append(piece)      # hidden under the laid ground: left where it is
+                        elif py <= at + lay['tol']:
+                            laid_p.append(piece)
+                    lay['pieces'] = lay.get('pieces', 0) + len(laid_p)
+                    inside_p = laid_p
+                if shown:
+                    laid_xz = [[tuple(sum(ws[k] * pos[tri[k]][a] for k in range(3)) for a in (0, 2)) for ws in piece] for piece in inside_p]
+                    for sq in near:
+                        mx, mz = float(sq[0] + sq[1]) / 2, float(sq[2] + sq[3]) / 2
+                        if any(holds(pts, mx, mz) for pts in laid_xz):
+                            lay.setdefault('covered', set()).add(sq)
+                for k_p, piece in enumerate(inside_p + outside_p + below):
+                    ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
+                    if k_p < len(inside_p) + len(outside_p):
+                        touched.update(ids)
+                    got.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+            if changed:
+                opened[(pi, t)] = got
     for v in touched:
         if v < n_old and (v not in ground_v or v in other_v):
             continue
@@ -1677,6 +1717,11 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
         if y is not None:
             pos[v] = (pos[v][0], y, pos[v][2])
     return opened
+
+
+def keeping(drop, kept):
+    """`drop` but for the triangles `kept` names, by what tri_info says of them: (top y, the corners' x, z)."""
+    return lambda name, info: (info[2], info[3]) not in kept and drop(name, info)
 
 
 def cut_owners(owner, polys, n_old, opened, face_cuts, cuts):
@@ -1914,6 +1959,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
     own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over or lay) else set()
+    drop_all = drop
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -1962,6 +2008,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # its trunk's), model units before any move, so the model whose side of a seam holds the foot draws the piece whole and the other none.
         whole_at = {}
         drawn_pieces = None
+        drop = drop_all
         if drop is not None or stand is not None:
             gone0 = set()
             if skip_here and any(k[0] == gi for k in skip_here):
@@ -1984,10 +2031,20 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             for _, _, tri, key in tris0:
                 fv = feet0[tri[0]]
                 whole_at[key] = (cols[0][fv][0], cols[0][fv][2]) + centre0[tri[0]]
+            # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
+            drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
+            drawn_v = {v for x in drawn for v in x[2]}
+            trunk_of = scenery_kinds.trunk_pieces(pieces0)
+            # A crown that is drawn over a trunk that would go whole: the tree is seen, so it keeps both.
+            bare = {trunk_of[owner[v]] for v in drawn_v if v in owner and owner[v] in trunk_of} - {trunk_of[v] for v in drawn_v if v in trunk_of}
+            if bare:
+                stay = [x for x in tris0 if trunk_of.get(x[2][0]) in bare]
+                drop = keeping(drop, {(i[2], i[3]) for i in (tri_info(cols, x[2], whole_at.get(x[3])) for x in stay)})
+                drawn += stay
+                drawn_v.update(v for x in stay for v in x[2])
             if stand is not None or lift is not None:
-                # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
-                drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
-                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v], owner)
+                drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v],
+                                                             scenery_kinds.owners_on(owner, trunk_of, drawn_v))
         bent_all = False
         if lift is not None:
             # Each object (vertices joined by faces) moves up or down as one, by the ground change under its
@@ -2330,8 +2387,14 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), lambda ids, w: mix_vertex(ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old))
         if lay is not None and lay['squares']:
             # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
-            opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
-                                           lay_skips(gi, own, gone, flagged, cuts, opened)))
+            # a face re-dressed as ground is laid with the rest (its triangles, as the open cut left them)
+            redressed = {k: flag_cut.get(k, [v[0]]) for k, v in flagged.items() if scenery_kinds.standing_piece(m['materials'][mesh['polys'][k[0]]['material']]['name'] or '') is None}
+            laid = lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
+                                    lay_skips(gi, own, gone, {}, cuts, opened), redressed, [v[1] for v in cols[0]],
+                                    lambda pi, t: drop is None or not drop(m['materials'][mesh['polys'][pi]['material']]['name'] or '',
+                                                                           tri_info(cols, tuple(mesh['polys'][pi]['faces'][t:t + 3]), whole_at.get((pi, t)))))
+            flag_cut.update((k, laid.pop(k)) for k in redressed.keys() & laid.keys())
+            opened.update(laid)
         if stones is not None:
             # maps-one-by-one-ground (hole_lay.stone_lay): the road's stepping stones stay over the ground the game redraws
             opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, stones,
@@ -2498,6 +2561,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if crowns else {}
         if owner:
             owner = cut_owners(owner, mesh['polys'], n_old, opened, face_cuts, cuts)
+            written = {v for _, idx in pieces for v in idx}
+            if any(v in written and t not in written for v, t in owner.items()):
+                # The corner a crown hangs from is not in the file (its face dropped, or cut away): another corner of its trunk that is.
+                slim = whole_standing(m, mesh)[1]
+                trunk_of = scenery_kinds.trunk_pieces(scenery_kinds.standing_pieces(slim, lambda v: tuple(cols[0][v][:3]), owner))
+                for (pi, t), tris in face_cuts.items():
+                    i = trunk_of.get(mesh['polys'][pi]['faces'][t])
+                    if i is not None:
+                        trunk_of.update((v, i) for tri in tris for v in tri)
+                owner = scenery_kinds.owners_on(owner, trunk_of, written)
         if owner or (source is not None and source['owner']):      # (the whole mesh's crowns are named even where the kept parts hold none)
             # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
             # vertex numbers.

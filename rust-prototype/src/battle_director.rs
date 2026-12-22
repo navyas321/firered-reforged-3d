@@ -3203,6 +3203,14 @@ pub(crate) mod tests {
     /// Cmd_drawlvlupbox: a level gained puts the window up with the gains, each new press turns it to the new stats and then closes it,
     /// and the turn goes on only after the second press (a held button passes none).
     #[test]
+    fn a_level_up_slides_its_box_in_with_its_sound() {
+        let ev = ShowEvent::LevelUpStats { side: 0, before: [20, 11, 10, 9, 12, 8], after: [22, 12, 10, 11, 13, 9] };
+        let beats = turn_beats(&[ev], false, "PIDGEY", true);
+        let at = beats.iter().position(|b| matches!(b, Beat::Sound(Ask::Hook("level.box"), _))).expect("Cmd_drawlvlupbox: SE_RS_SHOP");
+        assert!(matches!(beats.get(at + 1), Some(Beat::LevelUp { .. })), "as the box comes");
+    }
+
+    #[test]
     fn the_level_up_window_takes_two_presses() {
         let ev = ShowEvent::LevelUpStats { side: 0, before: [20, 11, 10, 9, 12, 8], after: [22, 12, 10, 11, 13, 9] };
         let mut p = Player::default();

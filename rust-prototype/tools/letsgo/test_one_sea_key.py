@@ -90,3 +90,18 @@ def test_a_pond_on_a_sea_map_is_no_sea_and_water_above_the_sea_is_none():
     m = fm(['WWW'], 1)
     key, left = run(m, [(0, 0), (1, 0), (2, 0)], heights=dict(ponds=[dict(level=-0.5, cells=[[0, 0]])]))
     assert cells(key) == {(1, 0), (2, 0)} and left == {(0, 0)}
+
+
+def test_a_wave_ring_on_a_sea_cell_takes_no_cell_out_of_the_sea():
+    """A rock's wave card stands 0.27 over the sea (Route 20's rings): its cell is sea all the same, and the sheet lies under it."""
+    key, left = run(SEA_MAP, [(1, 0)], ground=None)
+    assert [1, 0] in key['cells'] and not left
+    out = tempfile.mkdtemp()
+    write(os.path.join(out, 't_water.glb'), [(1, 0)], y=-0.23)
+    with open(os.path.join(out, 't_height.json'), 'w', encoding='utf-8') as f:
+        json.dump(dict(res=2, width=3, height=1, grid=[[-1.5] * 6] * 2), f)
+    entry = dict(scenes=[dict(path='letsgo/t_water.glb', sha256='old')], heights='letsgo/t_height.json')
+    one_sea_files.apply(out, entry, SEA_MAP, {'t': SEA_MAP}, log=lambda s: None, mid='t')
+    with open(os.path.join(out, 't_height.json'), encoding='utf-8') as f:
+        cells = json.load(f)['sea']['cells']
+    assert [1, 0] in cells, cells
