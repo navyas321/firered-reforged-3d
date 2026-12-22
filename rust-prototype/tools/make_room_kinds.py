@@ -116,6 +116,8 @@ SCOPED = {"machine": {"RocketHideout_B3F": {"piece": "t007r08/t007r0801_00:machi
           "monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
+          # ROOMS-WHOLE rule 6: Let's Go has no Network Machine (a loop machine of another building stood there as a white tub): FireRed's tall machine is made.
+          "network machine": {"OneIsland_PokemonCenter_1F": {"made": "network"}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
           # statue-figures-rest: FireRed draws a creature on the pedestal in these rooms (read from the tileset pictures: the plinth's upper half stands on the cell above), so
           # the statue is the League's figure on its pedestal, not Let's Go's bare plaque. A released room's pin gives way to it.
@@ -322,7 +324,7 @@ def make(names, root):
     kinds["shelf"]["parts"] = {"mart": ["objset05_a_01", "objset05_b_01", "objset05_a_02", "objset05_b_02", "objset04_01", "objset04_02"]}
     # RC-15, RC-15a: a floor covering is laid on its cells, stretched on each axis by itself; one walks on it. A seat
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
-    kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
+    kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True, "made": "rug"}      # (made where the room's own model has no carpet)
     kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
     # walkable-furniture (owner 12-21): furniture on cells one walks on (rooms.rs WALKED_FURNITURE) is its base kind under the name "walked ...".
     for name, words in (("stool", ["chair", "stool"]), ("deck chair", ["chair"]), ("register", ["cashtray", "register"]), ("network machine", ["machine"]),
