@@ -127,6 +127,11 @@ def lips(files, fm, grid, res):
         for x in range(math.floor(min(v[0] for v in tri) + .5), math.floor(max(v[0] for v in tri) + .5) + 1):
             for z in range(math.floor(min(v[2] for v in tri) + .5), math.floor(max(v[2] for v in tri) + .5) + 1):
                 at[(x, z)].append(tri)
+    by_cell = collections.defaultdict(list)      # the steep faces by the cell of their middle: a face that closes a half has its middle in that half
+    for t in steep:
+        x, z = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
+        for c in {(math.floor(x + .5 + dx), math.floor(z + .5 + dz)) for dx in (-1e-6, 1e-6) for dz in (-1e-6, 1e-6)}:
+            by_cell[c].append(t)
     out = {}
     for cx, cz in sorted(at):
         if area_rules.walkable(fm, cx, cz):
@@ -152,7 +157,7 @@ def lips(files, fm, grid, res):
             x0, x1 = sorted((cx + 0.5 * dx, cx)) if dx else (cx - 0.5, cx + 0.5)
             z0, z1 = sorted((cz + 0.5 * dz, cz)) if dz else (cz - 0.5, cz + 0.5)
             closed = any(min(v[1] for v in t) <= low + UNDER and max(v[1] for v in t) >= sheet - UNDER
-                         and x0 < sum(v[0] for v in t) / 3 < x1 and z0 < sum(v[2] for v in t) / 3 < z1 for t in steep)
+                         and x0 < sum(v[0] for v in t) / 3 < x1 and z0 < sum(v[2] for v in t) / 3 < z1 for t in by_cell.get((cx, cz), ()))
             if not closed:
                 out[(x0, x1, z0, z1)] = low + HANG
     return out

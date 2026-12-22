@@ -9160,6 +9160,7 @@ def file_extent(path):
         return None
 
 
+@world_fit.kept_parses()
 def border_unit(unit):
     """One map of the border pass in a worker process: ([log lines], {scene path: sha256 of the file as left} (empty when the map has nothing to cut)).
     The files of the map are held in memory for all its neighbours' cuts and written once at the end (glb_stage), with the bytes the separate writes left."""
@@ -9360,6 +9361,7 @@ def wet_map(mid, fm):
     return fm
 
 
+@world_fit.kept_parses()      # every step of the unit reads the same files: parsed once while unchanged
 def wet_unit_made(unit):
     """One map's wet rules (wet_rules.apply, then record_tops) in a worker process: (map, the log lines, its scenery entry as left, seconds). The map's entry
     goes into a manifest file of its own (`scenery-wet-<map>.json`, removed after), so no two maps write one file; the lines come back to be logged in the
