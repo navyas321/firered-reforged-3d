@@ -4261,16 +4261,6 @@ mod tests {
         assert!(inside.is_empty(), "{inside:#?}");
     }
 
-    /// indoor-wall-details: a released room may gain the wall things it never showed; nothing it shipped with moves or goes. Its plan without them.
-    fn without_added_wall_things(plan: &serde_json::Value) -> serde_json::Value {
-        const ADDED: [&str; 3] = ["window end", "framed panel", "gym crest"];
-        let mut kept = plan.clone();
-        if let Some(pieces) = kept.as_array_mut() {
-            pieces.retain(|p| !p["kind"].as_str().is_some_and(|k| ADDED.contains(&k)));
-        }
-        kept
-    }
-
     /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
     /// file holds the rooms shipped through 0.10.11; it is replaced when a release ships more).
     #[test]
@@ -4286,7 +4276,7 @@ mod tests {
         let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
         for m in released {
-            // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
+            // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only pieces of kinds it did not have are added: walked furniture, wall things.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
             let kept: Vec<_> = without_added_wall_things(&now["rooms"][m]).as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
@@ -4889,7 +4879,7 @@ mod tests {
         for m in released {
             assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
             assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
-            // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
+            // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only pieces of kinds it did not have are added: walked furniture, wall things.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
             let kept: Vec<_> = without_added_wall_things(&plans["rooms"][m]).as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");

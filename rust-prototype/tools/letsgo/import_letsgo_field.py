@@ -777,6 +777,31 @@ def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
     return len(plan)
 
 
+WALL_FOOT = 0.5      # tiles: a wall vertex this little above the walking height, inside a cell one walks on, is the wall's foot
+
+
+def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
+    """MC-10: the height (model units) of a vertex at (x, z, y) of a floor or wall part of a terraced cave. `t` is `terrace_ground`'s, `old_at(x, z)` the height the
+    model was sampled at before the levelling, the model lying at `s` tiles a unit from (tx, tz), `o` above the map's ground.
+    A floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the floor makes at its foot (terrace_ground's foot: the
+    nearest floor sample of a cell one walks on). Receipts 12-06 #6 (C28): over a wall cell the model's height is the rock's crest, and the change measured there
+    (walking height less crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down the face in flat teeth."""
+    xt, zt = x * s + tx, z * s + tz
+    target = t[0](xt, zt)
+    if target is None:
+        return y
+    wgt = t[1](xt, zt)
+    if floor and area_rules.cell_of(xt, zt) in t[2]:
+        return target / s
+    fx, fz = t[3](xt, zt)
+    y2 = y + wgt * (t[0](fx, fz) - old_at(fx, fz) - o) / s
+    # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it). Only its foot (rock-tunnel-torn-walls,
+    # BUG-3637cf75): a tall rock that overhangs the cell keeps its corners; pulled to the floor one by one they hung there as long pointed shreds.
+    if wgt >= 0.999 and y2 * s <= target + WALL_FOOT:
+        return min(y2, target / s)
+    return y2
+
+
 def terrace_ground(fm, grid, res):
     """MC-10: the walking height of a map whose floor has several levels, as one smooth function: between the centres of cells one walks on
     it is the straight line from one centre's height to the next (a drop of a level becomes a ramp over the cell, never a step within
@@ -3554,6 +3579,15 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
     return None
 
 
+def fill_tree_clip(src, cave):
+    """forest-trunks: the converter's `tree_clip` for the copy a fill plants (area_rules.fill_cut): every trunk triangle that reaches over the thing's line is cut there (one wholly
+    over it draws nothing, gf2glb.clip_below); None for a thing with no line. Heights are the model's own units, before the copy is seated."""
+    if src.get('trunk_line') is None:
+        return None
+    line = src['trunk_line'] / SCALE
+    return lambda name, c: line if c[2] > line and area_rules.is_trunk_material(name) and scenery_kinds.kind(name, cave) == 'tree' else None
+
+
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
@@ -6188,22 +6222,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         bend_fn = None
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                # MC-10: a floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the
-                # floor makes at its foot (terrace_ground's foot: the nearest floor sample of a cell one walks on). Receipts 12-06 #6
-                # (C28): over a wall cell the model's height is the rock's crest, and the change measured there (walking height less
-                # crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down
-                # the face in flat teeth.
-                xt, zt = x * s + tx, z * s + tz
-                target = t[0](xt, zt)
-                if target is None:
-                    return y
-                wgt = t[1](xt, zt)
-                if floor and area_rules.cell_of(xt, zt) in t[2]:
-                    return target / s
-                fx, fz = t[3](xt, zt)
-                y2 = y + wgt * (t[0](fx, fz) - terrain.sample(mres, old, fx, fz) - o) / s
-                # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it)
-                return min(y2, target / s) if wgt >= 0.999 else y2
+                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
             # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
             if scenery_kinds.is_floor_face(name, ny, True):
@@ -6888,7 +6907,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
-                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True, tree_clip=fill_tree_clip(src, cave))      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     if key[3]:
                         # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
                         fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
@@ -7754,10 +7773,11 @@ def make_exterior(mid, models, out):
     far_dst = os.path.join(out, wet_rules.SEA_APRON_FILE % mid)
     # BUG-2bb4ca64: the donor's sheet has rectangular holes where Let's Go drew its own things on the water (the ship's berth, a pier of Vermilion's): every water
     # cell of the dock the sheet has no triangle on gets a quad of the sheet's own kind, so no bed shows through the sea (also where the ship has sailed).
-    sea_gaps = wet_rules.sea_holes(sea_dst, [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W'])
+    water_cells = [(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W']
+    sea_gaps = wet_rules.sea_holes(sea_dst, water_cells)
     print(f'{mid}: water cells the donor sea sheet has no triangle on, laid with sheet: {len(sea_gaps)}', flush=True)
     # sea-past-the-edge: where the border is water the game lays the sea past every edge, so only the holes are laid here
-    far = wet_rules.write_sea_apron(far_dst, sea_dst, [] if area_rules.border_is_water(fm, world()) else ['down', 'left', 'right', 'up'], fill=sea_gaps)
+    far = wet_rules.write_sea_apron(far_dst, sea_dst, [] if area_rules.border_is_water(fm, world()) else ['down', 'left', 'right', 'up'], fill=sea_gaps, strips=wet_rules.sea_strips(sea_dst, water_cells))
     if far:
         extra.append(dict(path='letsgo/%s' % os.path.basename(far_dst), source="the harbour sea carried on past the donor's rectangle on the dock's four open sides, and over the water cells the donor's sheet has holes on (BUG-bb4a0f42, BUG-2bb4ca64)",
                           sha256=hashlib.sha256(open(far_dst, 'rb').read()).hexdigest(), **far))
