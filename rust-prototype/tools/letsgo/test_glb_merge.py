@@ -8,6 +8,8 @@ import struct
 import tempfile
 
 import glb_merge
+import standing_glb
+import world_fit
 
 
 def _source(path, extras=None):
@@ -195,3 +197,44 @@ def test_sources_that_wear_one_material_share_one_entry():
         used = [p['material'] for m in j['meshes'] for p in m['primitives']]
         assert len(j['materials']) == 2 and sorted(m['pbrMetallicRoughness']['roughnessFactor'] for m in j['materials']) == [0.5, 1.0]
         assert [j['materials'][i]['pbrMetallicRoughness']['roughnessFactor'] for i in used] == [1.0] * 6 + [0.5] * 3
+
+
+def test_flat_tree_shadows_are_one_mesh_a_square_and_stand_where_they_stood():
+    """BUG-20df8f14: Viridian Forest drew 3337 flat tree-shadow planes one by one. Those of one material in one square of the map
+    are one mesh; the same triangles stand at the same places; anything else in the file is as it was."""
+    def corners(path, name):
+        j, b = glb_merge.read(path)
+        out = []
+
+        def walk(i, m):
+            nd = j['nodes'][i]
+            m = world_fit.mat_mul(m, world_fit.node_matrix(nd))
+            for p in (j['meshes'][nd['mesh']]['primitives'] if 'mesh' in nd else []):
+                if j['materials'][p['material']]['name'].startswith(name):
+                    for c in _corners(j, b, p):
+                        out.append(tuple(round(v, 4) for v in standing_glb.world(m, c['POSITION'])) + tuple(c['COLOR_0']))
+            for c in nd.get('children', []):
+                walk(c, m)
+        for r in j['scenes'][0]['nodes']:
+            walk(r, world_fit.node_matrix({}))
+        return sorted(out), j
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, 'tree.glb'), os.path.join(d, 'fills.glb')
+        _source(src)
+        j, b = glb_merge.read(src)
+        o = glb_merge.Out()
+        o.j.update(j)
+        o.bin = bytearray(b)
+        o.j['materials'] = [dict(name='shadowtable01|t'), dict(name='tree01|leaf')]
+        o.j['meshes'][0]['primitives'][0]['material'] = 0
+        o.j['meshes'][0]['primitives'][1]['material'] = 1
+        o.j['meshes'][1]['primitives'][0]['material'] = 0
+        o.save(src)
+        glb_merge.merge([(src, [(0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (96.0, 0.0, 0.0, 2.0)])], dst)
+        shadows, leaves = corners(dst, 'shadowtable')[0], corners(dst, 'tree01')[0]
+        glb_merge.join_flat(dst)
+        got, j = corners(dst, 'shadowtable')
+        assert got == shadows and corners(dst, 'tree01')[0] == leaves
+        drawn = [p for nd in j['nodes'] if 'mesh' in nd for p in j['meshes'][nd['mesh']]['primitives']]
+        assert sum(j['materials'][p['material']]['name'].startswith('shadowtable') for p in drawn) == 2, 'one a square: near and far'
+        assert all(m['primitives'] for m in j['meshes'])
