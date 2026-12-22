@@ -1689,6 +1689,44 @@ def lay_trenches(fm, mark, grid, res):
 PIT_CELLS = 24      # a closed pit of blocked cells no larger than this is a fault of the model's, not land
 
 
+def lay_cave_mouths(fm, mark, grid, res):
+    """BUG-2ade1ce1 (route10-mouth-torn): the way into a cave from outdoors is one flat floor, the plan's rule for a way out: it lies at the level one leaves it
+    from. For every MB_CAVE_DOOR warp: the door cell, the cell before it and the walked cells beside the two take the commonest height of the walked ground up to
+    three steps out from the door. A way up stairs is left alone. Changed samples join `mark`. Returns them."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not fm.get('behaviors'):
+        return set()
+    at = lambda c: [(i, j) for j in range(c[1] * res, (c[1] + 1) * res) for i in range(c[0] * res, (c[0] + 1) * res)]
+    level = lambda c: sum(grid[j][i] for i, j in at(c)) / (res * res)
+    behaviour = lambda c: fm['behaviors'][c[1] * w + c[0]]
+    flat = lambda c: walkable(fm, *c) and fm['tiles'][c[1]][c[0]] not in 'XWL' and behaviour(c) not in (0x2A, 0x60)
+    near = lambda c: ((c[0], c[1] + 1), (c[0] - 1, c[1]), (c[0] + 1, c[1]), (c[0], c[1] - 1))
+    laid = set()
+    for wp in fm.get('warps', ()):
+        x, z = wp['at']
+        if not (0 <= x < w and 0 <= z < h) or behaviour((x, z)) != 0x60:
+            continue
+        front = next((c for c in near((x, z)) if 0 <= c[0] < w and 0 <= c[1] < h and flat(c)), None)
+        if front is None:
+            continue
+        reach, rim = {front}, {front}
+        for _ in range(2):
+            rim = {n for p in rim for n in near(p) if 0 <= n[0] < w and 0 <= n[1] < h and flat(n) and n not in reach}
+            reach |= rim
+        said = [round(level(c), 1) for c in sorted(reach)]
+        usual = max(sorted(set(said)), key=said.count)
+        side = (1, 0) if front[0] == x else (0, 1)
+        floor = [(x, z), front] + [c for base in ((x, z), front) for c in ((base[0] + side[0], base[1] + side[1]), (base[0] - side[0], base[1] - side[1]))
+                                   if 0 <= c[0] < w and 0 <= c[1] < h and flat(c)]
+        for c in floor:
+            for i, j in at(c):
+                if abs(grid[j][i] - usual) > 1e-9:
+                    grid[j][i] = usual
+                    mark[j][i] = True
+                    laid.add((i, j))
+    return laid
+
+
 PATCH_REACH = 4      # cells: how far the low blocked ground beside a lifted patch goes with it
 
 
