@@ -20,10 +20,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own ru
 
 ### Update
 
-Open the new setup and click **Update**. Your saves and settings are kept. These changes are in the made files, so Setup remakes what they touch from your own game files, and only that:
-
-- **Maps:** ...
-- **Rooms:** ...
+Open the new setup and click **Update**. Your saves and settings are kept. Setup remakes, from your own game files, only the maps and rooms this version changes: the ones under What's new.
 
 ### Report a problem
 
@@ -49,15 +46,89 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Setup**
 
-- One line: what the player now sees, the places, the count.
+- One map that cannot be made no longer stops Setup: it is named, every other map is made, and Update tries it again.
+- Updates are faster: Setup keeps what it unpacked from your game files and reuses it, and puts the made maps in place without copying them again.
+- Setup says each step in its log before it takes it, and tries a game exe that is held again a few times instead of waiting silently.
+
+**Game**
+
+- Scientists wear Let's Go's researcher model.
+- The help system is in: choose HELP in the START menu, or press F (RT on a controller), to read FireRed's own questions and answers for the place you stand in.
+- Songs the game asks for by number play (the Champion's victory song, the bikers' song and the like), DEOXYS's battle has its own song, and the title screen and the Hall of Fame play theirs, once Setup has made the song files.
+- A masked flame, Charmander's tail first, is a whole flame, not a shard.
+- Sounds as FireRed plays them: the ledge jump, a bump against a wall, leaving a place, saving, turning a page and the battle menus.
+- Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
+- Pound, Double Slap, Mirror Move and Power Trip have their own look.
+- TEACHY TV opens from the bag or from SELECT and plays the BATTLE, STATUS, MATCHUPS and CATCHING lessons with the POKé DUDE's voice-over.
+- Crossing between maps has a smaller bump, on foot and on the bicycle, most of all at Route 7.
+- A rare graphics-driver fault while the screen is covered no longer loses the display.
 
 **Maps: ground and paths**
 
-- ...
+- Dirt paths on Routes 3, 4, 9 and 22 and in Pewter City lose their torn brown wedges and holes; Viridian City's west exit and Pallet Town lose their pits.
+- Trenches beside paths look the same on both sides.
+- Rock mounds in a row are turned to differ and no longer stand in front of a door (Pewter City's museum among them).
+- Saffron City and its connection road lose their thin black lines.
+- The lawn right of Cerulean City's Pokémon Center is smooth grass again, not stripes of lime and orange.
+- A grass hill FireRed draws is a grass mound, on Fuchsia City's small hill and the four Safari Zone areas; stone mountains keep their rocks.
+- Route 21's ground slabs have no sand wedges at their edges.
+
+**Maps: ledges and banks**
+
+- Ledge ends are square on every map, with no torn brown wedge (Route 1, Pewter City and more).
+- The end of the low bank in Pallet Town's north-west is square to the lip.
+
+**Maps: where two maps meet**
+
+- Route 18's two halves meet at one height.
+- Stairs, paving and stone no longer float past a map's edge (22 maps, among them the way up to the Pokémon League and Route 5).
+- The ground where one map meets the next is blended on every map, so no flat lawn hangs over a path.
+- Land past a map's edge has a wall down to the sea where a sea cell is skipped, so no flat plain stands in the sky.
+- Route 4's shelves beside the Mt. Moon gate, and cliff edges like them on 23 other maps, show no sky or far world between a shelf's edge and the ground below.
+
+**Maps: fences, props and trees**
+
+- Viridian Forest has no bare trunks: every tree has its crown.
+- No loose grass tuft beside Route 16's hedge.
+- No single fence post stands alone in the grass any more (six on Route 8, 195 on 21 maps).
+- A long hedge in a run of blocked cells is one hedge across the run (Vermilion City's gangway), and a single cell takes a hedge block in the hedge's green, never loose green cubes.
+
+**Maps: buildings, doors and gates**
+
+- Cinnabar's Pokémon Mansion is drawn whole at its door.
+- Saffron City's gate houses and its houses are their own buildings, with walls and doors, not plain boxes.
+- Route 12's gate has both doors.
+- Diglett's Cave's gate fades like the rock around it, not like a house.
+- Route 16's standing slab no longer shows a black hollow, and no dark doorway stands alone in front of nothing.
+- Celadon City's fountain has no stone in its basin.
+- The Safari Zone's way out has a doorway frame on both cells.
+
+**Maps: water, sea and shores**
+
+- The sea past a map's edge is one sheet, with no layered see-through sheets (Route 14 and 42 more maps).
+- Fuchsia City's Kangaskhan pen is level with the land, not a black pit.
+
+**Maps: piers, bridges and harbours**
+
+- Vermilion City's pier, Route 12's pier and the S.S. Anne's dock end on their own decks, with no torn orange wedges.
+- Route 12's pier stands over the sea, with no gap under the planks.
+
+**Maps: caves**
+
+- A cave's gate is dark inside, with no planks of daylight in the arch.
+
+**Maps: Sevii Islands**
+
+- The landing pads and their banks are made of rock, not plank slabs with lawn holes or brown striped strips.
+- The islands' sand, rock bed and path ground wear flat ground pictures, never a cliff's brown stripes (28 maps).
+- Water holes in the lawns have eased corners.
+- Berry Forest and Pattern Bush are made like the other Sevii islands: Let's Go's forest floor, cliff walls from the forest's own pieces and its own trees.
 
 **Rooms**
 
-- ...
+- The Day Cares (Route 5, Four Island) have a computer top, a cushioned table, framed windows, pot plants and a whole counter; the same table stands in both Fan Clubs and the Lavender Volunteer house.
+- Furniture a room asks for is never left out, and furniture laid along a run of cells keeps its own size.
+- Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room, not a flat wall (21 rooms).
 
 ### Known problems
 
@@ -107,6 +178,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's coming
 
-- **Fix releases** (<the next numbers> and on) keep coming until every known problem above is fixed.
+- **Fix releases** keep coming until every known problem above is fixed.
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
