@@ -2365,7 +2365,7 @@ def raised(tris, reach):
     for mi, f, cols, nr in tris:
         if id(cols) not in memo:
             pos = [(p[0], low + (p[1] - low) * k, p[2]) + tuple(p[3:]) for p in cols[0]]
-            memo[id(cols)] = (cols.moved(pos), Normals(lambda nr=nr: [upright(n) for n in nr]))
+            memo[id(cols)] = (cols.moved(pos) if hasattr(cols, 'moved') else {**cols, 0: pos}, Normals(lambda nr=nr: [upright(n) for n in nr]))
         c2, nn = memo[id(cols)]
         out.append((mi, f, c2, nn))
     return out

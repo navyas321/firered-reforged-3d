@@ -33,8 +33,8 @@ def test_every_gangway_is_a_south_arrow_warp_on_the_islands_pier_and_none_is_an_
 def test_the_piers_take_no_entry_and_the_islands_houses_keep_theirs():
     maps = register_areas.world()
     kinds = lambda mid: [(e['map'], e['kind']) for e in world_fit.entries(maps[mid], maps)]
-    # Birth Island and Navel Rock have nothing to enter but the pier (their harbour warps were entries before the fix).
+    # Birth Island has nothing to enter but the pier; Navel Rock's cave door is a mouth (V10, BUG-ba8e76dc), its harbour warps are not.
     assert kinds('birth_island_exterior') == []
-    assert kinds('navel_rock_exterior') == []
+    assert kinds('navel_rock_exterior') == [('navel_rock_1f', 'cave')]
     # One Island: the Pokemon Center and its two houses are entries; the harbour (its pier) is not.
     assert kinds('one_island') == [('one_island_center', 'pc'), ('one_island_house1', 'house'), ('one_island_house2', 'house')]

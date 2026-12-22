@@ -2083,6 +2083,15 @@ class StairsCutToCells(unittest.TestCase):
     # Of them, the one the rule leaves floor because the line's own pick is no way up (0.17.2), not because it is drawn below half.
     NO_WAY_UP = {("CeladonCity_Hotel", "stairs up")}
 
+    # Every room takes its own flight or a made one, no borrowed flight: the gates, the Trainer Tower, the museum's and the Underground
+    # Path's ways down, the Game Corner and the Pokemon Mansion are cut to their own cells too.
+    OWN_OR_MADE = ({(f"{room}_1F", "stairs up") for room in ("Route11_EastEntrance", "Route12_NorthEntrance", "Route15_WestEntrance", "Route16_NorthEntrance",
+                                                            "Route18_EastEntrance")}
+                   | {(f"TrainerTower_{floor}", "stairs up") for floor in ("Lobby", "1F", "2F", "3F", "4F", "5F", "6F", "7F", "8F")}
+                   | {(room, "stairs down") for room in ("PewterCity_Museum_2F", "UndergroundPath_SouthEntrance", "UndergroundPath_EastEntrance",
+                                                        "UndergroundPath_WestEntrance", "CeladonCity_GameCorner")}
+                   | {("PokemonMansion_1F", "stairs up"), ("PokemonMansion_1F", "stairs down")})
+
     def test_every_stairs_piece_named_by_its_way_on_plain_stairs_cells_is_drawn_on_its_own_cells(self):
         """D-1023, D-1104: the 40 pieces of 23 rooms (Pokemon Tower, Rocket Hideout, the S.S. Anne, Silph Co.'s even floors, the Underground Path)
         are each on STAIRS_CUT, and so are the Celadon Condominiums' (#1096), Silph Co.'s odd floors' and the three rooms whose ways up the way-up
@@ -2092,7 +2101,7 @@ class StairsCutToCells(unittest.TestCase):
         found = self.named_by_way()
         self.assertEqual(len(found), 36, "36 kinds: 40 pieces")
         self.assertEqual(len({room for room, _ in found}), 23)
-        want = found | self.ARRIVAL_WAY_OFF | self.SILPH_ODD | self.WAYS_UP_NOT_WHOLE
+        want = found | self.ARRIVAL_WAY_OFF | self.SILPH_ODD | self.WAYS_UP_NOT_WHOLE | self.OWN_OR_MADE
         self.assertEqual(listed, want, f"listed, not wanted: {sorted(listed - want)}; wanted, not listed: {sorted(want - listed)}")
 
     def test_each_listed_rooms_own_flights_are_read_from_its_parts(self):
