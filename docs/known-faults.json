@@ -9,12 +9,15 @@
     {"id": "cerulean-cave-water", "area": "Cerulean Cave", "sees": "1F's grey floor shows flat straight-edged sheets.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "link-features-left-out", "area": "Link", "sees": "Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers and easy chat outside MAIL. The Pokémon Centers' upstairs says so.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "quest-log", "area": "Game", "sees": "The quest log is coming in a later version.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
-    {"id": "berry-forest-pond-pits", "area": "Maps", "sees": "Parts of Berry Forest's pond sit in deep square pits.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "berry-forest-pond-pits", "area": "Maps", "sees": "The ponds of Berry Forest, Cape Brink, Four Island and Ruin Valley sit in square pits; Ruin Valley's is the deepest.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "kinds-out-of-reach-original", "area": "Pokémon", "sees": "With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained (they need Johto or Hoenn sources, a trade or the clock). The Modern rules reach all 386.", "since": "0.18.2", "kind": "left-out", "in_readme": false},
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "route8-lawn-over-red", "area": "Maps", "sees": "Route 8: at the west entrance a flat lawn hides RED's feet.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "sea-rocks-missing", "area": "Maps", "sees": "Vermilion City's two harbour posts are not drawn.", "since": "1.3.0", "kind": "fault", "in_readme": false},
-    {"id": "outdoor-things-missing", "area": "Maps", "sees": "Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts.", "since": "1.3.0", "kind": "fault", "in_readme": false}
+    {"id": "landmarks-as-another-building", "area": "Maps", "sees": "Fuchsia City's POKé MART looks like a Day Care house and Seven Island's Trainer Tower like a cottage.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "mounds-inside-buildings", "area": "Maps", "sees": "Rock mounds stand beside walls in Pewter City, Viridian City and at Indigo Plateau.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "room-kinds-plain-block", "area": "Rooms", "sees": "A few plants, shutters, binoculars and other small things in rooms are plain blocks.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "outdoor-things-missing", "area": "Maps", "sees": "Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.", "since": "1.3.0", "kind": "fault", "in_readme": false}
   ]
 }

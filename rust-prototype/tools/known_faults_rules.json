@@ -6,6 +6,10 @@
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
+    {"match": "^look\\|landmarks-as-another-building$", "entry": "landmarks-as-another-building"},
+    {"match": "^look\\|mounds-inside-buildings$", "entry": "mounds-inside-buildings"},
+    {"match": "^look\\|room-kinds-plain-block$", "entry": "room-kinds-plain-block"},
+    {"match": "^look\\|outdoor-rails-signs-mailbox-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
