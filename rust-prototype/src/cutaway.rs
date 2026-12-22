@@ -361,6 +361,21 @@ mod tests {
         assert!(shader.contains("under < eye.y - 1.0"), "the shader holds the same rule");
     }
 
+    /// BUG-079e801d: Celadon (13, 22), the Gym south of the fountain: its roof (y 2.4 to 4.2, z 26.2 to 30.3) lies just under the lens at the game's own camera
+    /// (eye 4.62), and only the soft strip of it on the line was thinned: half a faded roof over half the view.
+    #[test]
+    fn a_roof_just_under_the_high_camera_is_cleared_at_the_lens() {
+        let (eye, head) = ([13.0, 4.62, 28.07], [13.0, 1.15, 22.0]);
+        let at = |x: f32, y: f32, z: f32| amount(eye, head, [x, y, z], 1., true, false);
+        for p in [(13.0, 4.0, 27.0), (11.5, 4.1, 27.0), (14.2, 3.8, 26.5), (13.0, 2.6, 26.2)] {
+            assert!(at(p.0, p.1, p.2) > 0.9, "the roof at {p:?} is cleared: {}", at(p.0, p.1, p.2));
+        }
+        assert!(at(17.0, 4.0, 27.0) < 0.01, "a roof four cells aside stays");
+        assert!(at(13.0, 0.5, 26.2) < 0.05, "the wall's foot stays");
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("eye.y - head.y > 3.0"), "the shader holds the same rule");
+    }
+
     #[test]
     fn a_building_thins_only_where_it_hides_red_and_never_opens() {
         let roof = |t: f32, side: f32| amount(EYE, HEAD, on_line(t, side, 2.6), 1., true, false);
