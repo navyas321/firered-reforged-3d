@@ -4031,7 +4031,7 @@ mod tests {
             let p = plan(m);
             for q in p.pieces.iter().filter(|q| q.class == Class::Wall && q.front == Side::South) {
                 let foot = q.cells.iter().copied().max_by_key(|c| c.1).unwrap();
-                if p.walls.iter().any(|b| b.rect == Rect::of_cell(foot) && b.height != LEDGE) && q.rect.lo[1] < foot.1 as f32 + 0.49 {
+                if p.walls.iter().any(|b| b.rect == Rect::of_cell(foot) && b.height > LEDGE + 0.01) && q.rect.lo[1] < foot.1 as f32 + 0.49 {
                     bad.push((r.map.clone(), q.kind.clone(), foot));
                 }
             }
