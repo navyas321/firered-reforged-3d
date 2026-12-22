@@ -79,6 +79,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Grass hills are grass mounds (Fuchsia City, the Safari Zone); rock mounds no longer stand in front of doors.
 - Saffron City and its connection road lose their thin black lines.
 - Route 14's entrance paving is whole, with no torn pieces or cracks (and the like on other maps).
+- The signs at the north end of Route 23 and in Viridian City stand on level ground, not in square dirt pits.
 
 **Maps: edges, water and shores**
 
