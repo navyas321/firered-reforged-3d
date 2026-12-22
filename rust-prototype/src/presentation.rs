@@ -2059,6 +2059,24 @@ fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f
     }
     (pos, local, idx)
 }
+/// water-edge-unmade-maps, first slice: the bank of a pond of a map with no made files (Berry Forest). Its sheet is one rectangle a cell laid flush with the kit's grass, so its
+/// edge was a hard straight line with no bank. Each cell edge of a body that is not shared with another cell of the body is a wall from the ground's top down to the floor:
+/// four corners `[[x, y, z]; 4]` (top left, top right, bottom right, bottom left looking at the wall from the water), in the map's frame, one quad per edge.
+fn pond_bank_quads(cells: &[(i32, i32)], top: f32, floor: f32) -> Vec<[[f32; 3]; 4]> {
+    let body: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &(x, z) in cells {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if body.contains(&(x + dx, z + dz)) {
+                continue;
+            }
+            let (cx, cz) = (x as f32 + dx as f32 * 0.5, z as f32 + dz as f32 * 0.5);
+            let (ax, az) = (-(dz as f32) * 0.5, dx as f32 * 0.5);
+            out.push([[cx - ax, top, cz - az], [cx + ax, top, cz + az], [cx + ax, floor, cz + az], [cx - ax, floor, cz - az]]);
+        }
+    }
+    out
+}
 /// berry-pond-flat-2: the map whose made water (`<map>_water.glb` and `_bed.glb`: waves, tint, the sand under it) a pond of `map` wears. A map with a made water of its own
 /// wears it; a pond of a map with none wears the nearest made still water of its kind: a cave's pond (Seafoam B4F, Cerulean Cave B1F, the Icefall rooms, Navel Rock's
 /// base, which have no wave pictures of their own) the cave water of Seafoam B3F or Cerulean Cave 1F, an outdoor pond (Berry Forest, the Safari Zone) the river of Route 22.
@@ -10317,5 +10335,23 @@ mod fill_bank_tests {
         slope.insert((1, 0), flat(0.5));
         let banks = fill_banks(&slope);
         assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
+    }
+}
+
+#[cfg(test)]
+mod pond_bank_tests {
+    use super::pond_bank_quads;
+
+    /// A body of two cells side by side has a wall on each of its six outer edges and none between the two cells; every wall runs from the ground's top to the floor.
+    #[test]
+    fn a_pond_of_two_cells_has_six_bank_walls_and_none_between_them() {
+        let walls = pond_bank_quads(&[(3, 4), (4, 4)], 0.0, -0.4);
+        assert_eq!(walls.len(), 6);
+        assert!(walls.iter().all(|q| q[0][1] == 0.0 && q[1][1] == 0.0 && q[2][1] == -0.4 && q[3][1] == -0.4), "top to floor");
+        assert!(walls.iter().all(|q| !(q[0][0] == 3.5 + 0.5 && q[1][0] == 4.0)), "nothing at the shared edge x = 4");
+        assert!(!walls.iter().any(|q| q.iter().all(|p| p[0] == 4.0)), "no wall on the line between the two cells");
+        let one = pond_bank_quads(&[(0, 0)], 0.0, -0.4);
+        assert_eq!(one.len(), 4, "one cell: four walls");
+        assert!(one.iter().any(|q| q.iter().all(|p| p[0] == 0.5)) && one.iter().any(|q| q.iter().all(|p| p[2] == -0.5)));
     }
 }
