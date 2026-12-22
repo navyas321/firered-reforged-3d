@@ -258,3 +258,10 @@ def test_a_picture_with_no_measured_rows_is_no_wall(monkeypatch):
     faces = [R.room_shell.Face(t, 1.0, 0.0, 1.0, "N", (0, 1), 0, False, (0, 1, 2), {}) for t in ("a", "b")]
     monkeypatch.setattr(R, "wall_rates", lambda f: ({}, {"a": [1.0]}))
     assert [f.picture for f in R.repeating(faces)] == ["a"]
+
+
+def test_a_sealed_open_cell_beside_a_piece_is_not_in_its_box():
+    # review-1700 W2: in every Center (1, 0) is open with no open cell beside it, under it a plant: it is wall, and the plant joins it to nothing.
+    walked = {(x, y) for x in range(1, 6) for y in range(2, 4)}
+    floor = R.floor_cells_of(walked | {(1, 0)}, {(1, 1)})
+    assert (1, 0) not in floor and (1, 1) in floor, floor
