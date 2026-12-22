@@ -1,0 +1,29 @@
+{
+  "id": "the-wooden-posts-are-brown",
+  "areas": [
+    "bond_bridge",
+    "four_island",
+    "green_path",
+    "indigo_plateau",
+    "pewter",
+    "route11",
+    "route18",
+    "route2",
+    "route23",
+    "route3",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west",
+    "saffron",
+    "saffron_connection",
+    "six_island",
+    "three_island",
+    "three_isle_port",
+    "viridian_forest",
+    "water_path"
+  ],
+  "at": "1.3.3",
+  "changes": "The wooden posts stand brown, not as grey-green blocks, and the white posts white",
+  "gains": "brown wooden posts"
+}
