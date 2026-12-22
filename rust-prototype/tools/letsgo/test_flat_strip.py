@@ -43,3 +43,18 @@ def test_navel_rocks_passage_floor_is_rock_ground_so_rule_p_holds_it():
     import register_areas
     fm = register_areas.world()['navel_rock_exterior']
     assert [stand_in.cell_class(fm, x, 11) for x in (8, 9, 10)] == ['rock'] * 3
+
+
+@pytest.mark.parametrize('w,h,strip', [(64, 16, True), (32, 32, False)])
+def test_a_picture_taken_out_of_a_donors_glb_is_measured_too(w, h, strip):
+    """A donor's own picture (material_picture) is the KTX2 the glb holds, not a PNG: the rule measures that too."""
+    import mips
+    path = os.path.join(tempfile.mkdtemp(), 'donor.png')
+    open(path, 'wb').write(mips.picture(open(picture('p', w, h), 'rb').read(), 'p'))
+    out = os.path.join(tempfile.mkdtemp(), 'g.glb')
+    if strip:
+        with pytest.raises(stand_in.SeviiError, match='strip'):
+            stand_in.write_faces(out, {'top': SQUARE}, {'top': path}, {'top': 1.0})
+    else:
+        stand_in.write_faces(out, {'top': SQUARE}, {'top': path}, {'top': 1.0})
+        assert os.path.exists(out)
