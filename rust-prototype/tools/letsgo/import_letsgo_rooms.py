@@ -3128,6 +3128,69 @@ def wall_trim(model, texdir, trim_share=0.2):
             "band": [round((lo - base) / UNIT, 3), round((hi - base) / UNIT, 3)], "post": round(min(0.5, share), 2)}
 
 
+def shown_rows(faces, height):
+    """lorelei-glass-walls: the rows (0 at the top) of a picture `height` rows high that `faces` ((three positions, three picture coordinates)) show while they carry
+    it upright, v running up the face. A face that carries it turned shows no row from end to end and is not counted."""
+    got = [False] * height
+    for p, uv in faces:
+        rates = face_rates(p[0], p[1], p[2], (uv[0][0], 0.0), (uv[1][0], 0.0), (uv[2][0], 0.0))
+        upright = face_rates(p[0], p[1], p[2], (0.0, uv[0][1]), (0.0, uv[1][1]), (0.0, uv[2][1]))
+        if upright is None or (rates is not None and rates[1] >= upright[1]):
+            continue
+        rows = [1.0 - v for _, v in uv]      # (gf2glb's reading: picture coordinates run up)
+        lo, hi = min(rows), max(rows)
+        for i in range(height):
+            r = (i + 0.5) / height
+            if math.floor(hi - r) >= math.ceil(lo - r):
+                got[i] = True
+    return got
+
+
+def thin_line(im, y):
+    """Row `y` lies in a thin line across a flat field: lighter (or darker) than the rows a 32nd of the picture above and below, which are about alike."""
+    step = max(im.height // 32, 1)
+    above, here, below = (sum(im.crop((0, at % im.height, im.width, at % im.height + 1)).convert("RGB").resize((1, 1), 2).getpixel((0, 0))) for at in (y - step, y, y + step))
+    return abs(above - below) <= 60 and (here - above) * (here - below) > 0 and min(abs(here - above), abs(here - below)) >= 18
+
+
+def paint_unshown(src, dst, shown):
+    """`src` written to `dst` with every row `shown` does not name taken from the nearest row it names (round the picture's repeat, the upper one half way).
+    False, and nothing written, when every row or no row is shown."""
+    if all(shown) or not any(shown):
+        return False
+    from PIL import Image
+    with Image.open(src) as opened:
+        im = opened.convert("RGBA" if "A" in opened.getbands() else "RGB")
+    out, h = im.copy(), len(shown)
+    for y in range(h):
+        if not shown[y]:
+            near = next((y + d) % h for n in range(1, h) for d in (-n, n) if shown[(y + d) % h])
+            out.paste(im.crop((0, near, im.width, near + 1)), (0, y))
+    lines = [y for y in range(h) if thin_line(out, y)]      # a sheet's border light is no paint of the wall (read on the painted strip: its flanks are shown rows)
+    for y in lines:
+        near = next((y + d) % h for n in range(1, h) for d in (-n, n) if (y + d) % h not in lines)
+        out.paste(out.crop((0, near, out.width, near + 1)), (0, y))
+    out.save(dst)
+    return True
+
+
+def trim_faces(model, texdir, t):
+    """The upright faces at the model's bounds that wear picture `t`, each (three positions, three picture coordinates): what `shown_rows` reads."""
+    (x0, x1), (z0, z1) = room_box(model)
+    near, out = 40.0, []
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    for mi, f, cols, _ in model.triangles(roots):
+        mat = model.m["materials"][mi]
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        if not sh or gf2glb.tex_name(model.m, mat, sh) != t or 3 not in cols:
+            continue
+        p = [cols[0][v][:3] for v in f]
+        cx, cz = sum(q[0] for q in p) / 3, sum(q[2] for q in p) / 3
+        if x0 - near <= cx <= x1 + near and z0 - near <= cz <= z1 + near and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near:
+            out.append((p, [cols[3][v][:2] for v in f]))
+    return out
+
+
 def wall_texture(model, texdir):
     """RC-2, by shape: the wall picture is the material covering the most area of the model's own upright faces at
     the room's outer bounds that reach its wall height (four fifths of the tallest there or more; the walls the model
@@ -5189,7 +5252,15 @@ def make_rooms(run, rooms, log=print, announce=None):
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:
                 file = f"{own.folder}_{trim['texture']}.png"
-                copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
+                from PIL import Image
+                with Image.open(os.path.join(texdir, trim["texture"] + ".png")) as im:
+                    shown = shown_rows(trim_faces(own, texdir, trim["texture"]), im.height)
+                mended = f"{own.folder}_{trim['texture']}_shown_{room['letsgo'].replace('/', '_')}.png"
+                if paint_unshown(os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, mended), shown):      # lorelei-glass-walls: a sheet's other parts
+                    log(f"rooms: {name}: wall trim {file}: {shown.count(False)} of {len(shown)} rows no wall of the room shows are painted out")
+                    file = mended
+                else:
+                    copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
                 entry["wall"]["trim"] = {**trim, "texture": "letsgo/rooms/" + file}
                 log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
             walls.append((name, t, before))
