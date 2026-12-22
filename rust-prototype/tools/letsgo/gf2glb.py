@@ -99,6 +99,68 @@ def narrowed_standing(m, mesh, gone0, leave_out=None):
     return tris, [x[:3] for x in tris]
 
 
+def close_roof_panes(m, mesh, pos, cols=None):
+    """A house's roof window is Let's Go's own (FireRed's houses have none): its pane is the wall window's picture laid on the roof slope, and nothing is
+    lit behind it, so the glass drew black (a hole in the roof: Four Island, Two Island, Viridian, Route 25). In a mesh that holds a `window` material and a
+    `rooftile` one, every window triangle that lies on a slope (its normal more up or down than level, 0.5) is given to the roof's own tile. The mesh is changed in place; a second call
+    finds no window triangle on a slope left. With `cols` (the mesh's decoded columns) the pane's vertices also take the roof's own mapping: their first picture's
+    coordinates come from the plane of the nearest roof triangle, so a tile on the pane is the size of a tile on the roof (not the window's whole picture)."""
+    names = [m['materials'][p['material']]['name'] or '' for p in mesh['polys']]
+    win = [i for i, n in enumerate(names) if n.startswith('window')]
+    roof = [i for i, n in enumerate(names) if n.startswith('rooftile')]
+    if not win or not roof:
+        return 0
+    moved = []
+    for i in win:
+        faces = list(mesh['polys'][i]['faces'])
+        keep = []
+        for k in range(0, len(faces) - 2, 3):
+            a, b, c = (pos[v] for v in faces[k:k + 3])
+            u, w = [b[j] - a[j] for j in range(3)], [c[j] - a[j] for j in range(3)]
+            ny, nl = u[2] * w[0] - u[0] * w[2], sum(x * x for x in (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])) ** 0.5
+            if nl > 1e-9 and abs(ny) / nl > 0.5:
+                moved += faces[k:k + 3]
+            else:
+                keep += faces[k:k + 3]
+        if len(keep) != len(faces):
+            mesh['polys'][i]['faces'] = keep
+    if moved:
+        roof_faces = list(mesh['polys'][roof[0]]['faces'])
+        if cols is not None and tree_crowns.UV0 in cols and roof_faces:
+            _roof_mapping(cols[tree_crowns.UV0], pos, roof_faces, moved)
+        mesh['polys'][roof[0]]['faces'] = roof_faces + moved
+    return len(moved) // 3
+
+
+def _roof_mapping(uv, pos, roof_faces, pane):
+    """The pane's vertices get the first-picture coordinates the plane of the nearest roof triangle gives them (the affine map of that triangle, its corners'
+    places to its corners' coordinates), so the roof's tile is as large on the pane as it is on the roof."""
+    pane_v = sorted(set(pane))
+    cx = [sum(pos[v][j] for v in pane_v) / len(pane_v) for j in range(3)]
+    best, best_d = None, None
+    for k in range(0, len(roof_faces) - 2, 3):
+        tri = roof_faces[k:k + 3]
+        c = [sum(pos[v][j] for v in tri) / 3 for j in range(3)]
+        d = sum((c[j] - cx[j]) ** 2 for j in range(3))
+        a, b, cc = (pos[v] for v in tri)
+        e1, e2 = [b[j] - a[j] for j in range(3)], [cc[j] - a[j] for j in range(3)]
+        area2 = sum(x * x for x in (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]))
+        if area2 > 1e-12 and (best_d is None or d < best_d):
+            best, best_d = tri, d
+    if best is None:
+        return
+    a, b, cc = (pos[v] for v in best)
+    e1, e2 = [b[j] - a[j] for j in range(3)], [cc[j] - a[j] for j in range(3)]
+    g11, g12, g22 = sum(x * x for x in e1), sum(x * y for x, y in zip(e1, e2)), sum(x * x for x in e2)
+    det = g11 * g22 - g12 * g12
+    ua, ub, uc = (uv[v] for v in best)
+    for v in pane_v:
+        r = [pos[v][j] - a[j] for j in range(3)]
+        r1, r2 = sum(x * y for x, y in zip(r, e1)), sum(x * y for x, y in zip(r, e2))
+        s_, t_ = (r1 * g22 - r2 * g12) / det, (r2 * g11 - r1 * g12) / det
+        uv[v] = tuple(ua[i] + s_ * (ub[i] - ua[i]) + t_ * (uc[i] - ua[i]) for i in range(len(ua)))
+
+
 def clear_caches():
     """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
     by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
@@ -1273,6 +1335,53 @@ def square_misses(fxz, sq):
     return False
 
 
+def card_middles(tris, place):
+    """card-with-its-ground: the middle (x, z) of the whole card each triangle belongs to. `tris` are triples of vertex keys (the file's own indices, or
+    anything hashable), `place(key)` the vertex's (x, z); triangles that share a vertex or a place (to 1e-4) are one card, whose middle is that of all its
+    distinct corners. A tuft's two triangles then take one middle, so a card is never half cut. Returns one (x, z) per triangle, in order."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    seen = {}
+    for tri in tris:
+        for v in tri:
+            x, z = place(v)
+            k = (round(x, 4), round(z, 4))
+            find(('v', v))
+            if k in seen:
+                parent[find(('v', v))] = find(('v', seen[k]))
+            else:
+                seen[k] = v
+        parent[find(('v', tri[1]))] = find(('v', tri[0]))
+        parent[find(('v', tri[2]))] = find(('v', tri[0]))
+    corners = {}
+    for tri in tris:
+        for v in tri:
+            x, z = place(v)
+            corners.setdefault(find(('v', tri[0])), {})[(round(x, 4), round(z, 4))] = (x, z)
+    out = []
+    for tri in tris:
+        pts = list(corners[find(('v', tri[0]))].values())
+        out.append((sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)))
+    return out
+
+
+def card_cut(xz, squares, middle=None):
+    """card-with-its-ground: a grass card (a cut card, `is_cut_card`: a tuft laid on the lawn) is never cut along the outline of the squares. It goes whole with
+    the ground it stands on, judged once for the whole card by its middle (`middle`, from `card_middles`; a lone triangle's own when None), as an encounter
+    grass is by its cell, or stays whole: cut along the outline it left a strip of card a fifth of a tile wide, a loose card beside Route 16's hedge. Same
+    answer as `cut_outside_squares`: ([], True) when the card goes, (the whole triangle, False) else."""
+    mx, mz = middle if middle is not None else (sum(p[0] for p in xz) / 3, sum(p[1] for p in xz) / 3)
+    if any(sq[0] < mx < sq[1] and sq[2] < mz < sq[3] for sq in squares):
+        return [], True
+    return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -1449,6 +1558,66 @@ def repaint_under(xz, colours, ground_v, boxes, soil_channel=0, ring=UNDER_RING)
     return out, done
 
 
+ISLAND_CELL = 100.0       # lawn-islands-read-as-soil: model units in a cell (importer SCALE 0.01)
+ISLAND_CELLS = 12         # ... the most cells one lawn island may have
+ISLAND_LAWN = 0.3         # ... a soil weight under this is lawn (the lawn's own are 0.06 to 0.18) ...
+ISLAND_SOIL = 0.9         # ... over this, dirt
+ISLAND_RING = 0.6         # ... the share of the ring of cells round an island that must be dirt
+
+
+def lawn_islands(xz, colours, ground_v, tuft_v, soil_channel=0, cell=ISLAND_CELL):
+    """lawn-islands-read-as-soil (Viridian, Routes 3, 4, 14, 22 and 24: grass in flat squares on dirt): the model paints a few cells lawn inside dirt (weights under
+    ISLAND_LAWN among weights over ISLAND_SOIL), and with no grass tuft on them the ground's grass picture shows there as a flat lime square with straight edges. A group of
+    at most ISLAND_CELLS lawn cells (a cell is lawn when most of its ground vertices are, dirt when most are dirt; 4-neighbours) of which ISLAND_RING of the ring of cells
+    round it (8-neighbours) is dirt, and that no grass card (`tuft_v`, the vertices of the grass cards' faces) stands in, takes the dirt weight: each of its ground
+    vertices that is lawn, inside the group's cells (their edges too), is written 255 in `soil_channel`. A lawn patch with tufts, or a lawn too large, or one at a
+    dirt's edge (a ring mostly of lawn), is Let's Go's own lawn and stays. Returns (colours, the vertices repainted)."""
+    where = {}
+    for v in ground_v:
+        where.setdefault((int(xz[v][0] // cell), int(xz[v][1] // cell)), []).append(v)
+    weight = lambda v: colours[v][soil_channel] / 255.0
+    lawn = {c for c, vs in where.items() if sum(1 for v in vs if weight(v) < ISLAND_LAWN) * 2 > len(vs)}
+    soil = {c for c, vs in where.items() if sum(1 for v in vs if weight(v) > ISLAND_SOIL) * 2 > len(vs)}
+    tufted = {(int(xz[v][0] // cell), int(xz[v][1] // cell)) for v in tuft_v}
+    out, done, seen = list(colours), set(), set()
+    for start in sorted(lawn):
+        if start in seen:
+            continue
+        group, i = [start], 0
+        seen.add(start)
+        while i < len(group) and len(group) <= ISLAND_CELLS:
+            x, z = group[i]
+            i += 1
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in lawn and n not in seen:
+                    seen.add(n)
+                    group.append(n)
+        if len(group) > ISLAND_CELLS:
+            while i < len(group):       # (the rest of a large lawn is walked too, so it is not met again as a small group)
+                x, z = group[i]
+                i += 1
+                for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                    if n in lawn and n not in seen:
+                        seen.add(n)
+                        group.append(n)
+            continue
+        ring = {(x + dx, z + dz) for x, z in group for dx in (-1, 0, 1) for dz in (-1, 0, 1)} - set(group)
+        if sum(1 for c in ring if c in soil) < ISLAND_RING * len(ring) or any(c in tufted for c in group):
+            continue
+        x0, x1 = min(c[0] for c in group) * cell, (max(c[0] for c in group) + 1) * cell
+        z0, z1 = min(c[1] for c in group) * cell, (max(c[1] for c in group) + 1) * cell
+        gset = set(group)
+        for c in {(x + dx, z + dz) for x, z in group for dx in (-1, 0, 1) for dz in (-1, 0, 1)}:
+            for v in where.get(c, ()):
+                px, pz = xz[v]
+                if x0 <= px <= x1 and z0 <= pz <= z1 and weight(v) < ISLAND_LAWN and (c in gset or c in soil):
+                    t = list(out[v])
+                    t[soil_channel] = 255
+                    out[v] = type(colours[v])(t) if not isinstance(colours[v], list) else t
+                    done.add(v)
+    return out, done
+
+
 def two_sided(mat, mask):
     """Whether a material is drawn from both sides: a cut-out (`mask`), a material Let's Go draws unculled (CullMode 2), and a door, doorway,
     gate leaf or cave gate (scenery_kinds.is_door_sheet, BUG-c8f5c8c9), a sheet with no back."""
@@ -1537,6 +1706,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]
             if max(xs) < clip[0] or min(xs) > clip[1] or max(zs) < clip[2] or min(zs) > clip[3]:
                 continue
+        close_roof_panes(m, mesh, pos, cols)
         mat_names = {m['materials'][p['material']]['name'] for p in mesh['polys']}
         if moves and mat_names and all(any(k in n for k in BUILDING_MATS) for n in mat_names):
             moved = []
@@ -1705,6 +1875,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 cols = dict(cols)
                 cols[7] = painted
                 colr = [c[soil_channel] / 255.0 for c in cols[7]]
+        if 7 in cols:
+            # lawn-islands-read-as-soil: a few lawn cells inside dirt that no grass card stands in read as the dirt round them (a copy: `decoded` keeps the mesh's own)
+            shader_of = lambda poly: m['materials'][poly['material']]['shader'] or ''
+            ground_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith('FieldGroundShader') for i in poly['faces']})
+            tuft_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith(('FieldGrassShader', 'FieldEncGrassShader')) for i in poly['faces']})
+            painted, islands = lawn_islands([(c[0], c[2]) for c in cols[0]], cols[7], ground_i, tuft_i, soil_channel)
+            if islands:
+                cols = dict(cols)
+                cols[7] = painted
+                colr = [c[soil_channel] / 255.0 for c in cols[7]]
         tree_v = [i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader') for i in poly['faces']]
         if tree_v:
             # S-9: the canopy normals depend on the positions only through their differences (a lift moves a whole
@@ -1821,6 +2001,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             for pi, poly in enumerate(mesh['polys']):
                 mat_name = m['materials'][poly['material']]['name'] or ''
                 f = poly['faces']
+                card = is_cut_card(m['materials'][poly['material']])
+                middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -1831,7 +2013,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     near = squares_near(open_cut, open_bounds, xz)
                     if not near:
                         continue
-                    pieces, changed = cut_outside_squares(xz, near)
+                    pieces, changed = card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
                     if not changed:
                         continue
                     if (pi, t) in flagged or (pi, t) in cuts:

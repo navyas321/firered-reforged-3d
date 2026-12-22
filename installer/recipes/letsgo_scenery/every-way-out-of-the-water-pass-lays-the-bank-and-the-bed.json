@@ -1,0 +1,9 @@
+{
+  "id": "every-way-out-of-the-water-pass-lays-the-bank-and-the-bed",
+  "areas": [
+    "water_labyrinth"
+  ],
+  "changes": "An island's land beside the sea gets its bank and its bed from the water pass, but one way out of that pass (a map whose neighbour's water lies past its edge and whose ground there is under the sea) left before them: Water Labyrinth's floating pads and lawns stood on the sea with no bank and no bed. That way out now lays them as the plain short way does.",
+  "gains": "a bank and a bed under Water Labyrinth's land at the shore",
+  "at": "1.3.2"
+}

@@ -256,7 +256,7 @@ fn an_area_is_done_only_with_its_story_its_scenery_and_every_room() {
 }
 
 /// The Sevii rows read the islands as the game draws and plays them: a Sevii cave or island the importer makes by rule from Let's Go's
-/// pieces wears Let's Go's look (a forest it leaves to the kit does not), a cave floor with no Let's Go row is not fitted, and a Sevii
+/// pieces wears Let's Go's look, a cave floor with no Let's Go row is not fitted, and a Sevii
 /// map's wild tables are found by its FireRed name, as the game's own step encounters find them.
 #[test]
 fn the_sevii_rows_read_the_look_by_rule_and_the_wild_tables_by_their_firered_name() {
@@ -265,10 +265,11 @@ fn the_sevii_rows_read_the_look_by_rule_and_the_wild_tables_by_their_firered_nam
     assert!(!fitted.contains("seafoam_islands_b4f") && !fitted.contains("cerulean_cave_b1f"), "the cave floors with no Let's Go row are fitted");
     assert!(fitted.contains("seafoam_islands_b3f"), "a cave floor with its row is not fitted");
     let by_rule = made_by_rule(&world, &fitted);
-    for id in ["kindle_road", "icefall_cave_1f", "five_island", "lost_cave_room1"] {
+    // Berry Forest and Pattern Bush are made by rule too since 1.3.2 (their tilesets join stand_in.ISLAND_TILESETS: Let's Go's forest floor, the islands' paths and cliffs).
+    for id in ["kindle_road", "icefall_cave_1f", "five_island", "lost_cave_room1", "berry_forest", "pattern_bush"] {
         assert!(by_rule.contains(id), "{id} is made by rule and its look is not counted");
     }
-    for id in ["berry_forest", "pattern_bush", "route1", "one_island_center"] {
+    for id in ["route1", "one_island_center"] {
         assert!(!by_rule.contains(id), "{id} is counted as made by rule");
     }
     let wild = encounter::Data::source();
