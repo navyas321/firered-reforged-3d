@@ -477,3 +477,21 @@ def test_a_moat_round_a_hut_takes_the_walked_level_and_a_drop_with_land_below_st
     grid = [[0.0] * (6 * res) for _ in range(res)] + [[-1.0] * (6 * res) for _ in range(2 * res)]
     assert not ilf.area_rules.lay_closed_pits(firered(cliff), [[False] * (6 * res) for _ in range(3 * res)], grid, res), 'a drop with lower land beyond it'
 
+
+
+def test_a_ledge_the_model_steps_itself_keeps_the_models_ledge():
+    """Route 7's flat dark plank strip (runs/tour-next/batch-3-5/left-g-route7-15-13.png): the model has the drop, its lip and its face on FireRed's ledge row;
+    the row's samples were cut and the game drew a bare cliff-picture face for the ledge."""
+    fm = firered(['......', '......', 'LLLLLL', '......', '......'])
+    res = 4
+    top, low = -0.5, -1.0
+    quads = [("grass01_com", -0.5, 5.5, -0.5, 2.25, top, top), None]
+    quads[1] = ('cliff01_com', -0.5, 5.5, 2.25, 2.5, -0.59, -0.59)
+    quads.append((LAWN, -0.5, 5.5, 2.5, 4.5, low, low))
+    m = model(quads)
+    grid = [[low if (j + 0.5) / res - 0.5 > 2.5 else top for i in range(6 * res)] for j in range(5 * res)]
+    md = dict(rec=dict(m=m), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (6 * res) for _ in range(5 * res)])
+    reshaped = [[True] * (6 * res) for _ in range(5 * res)]
+    ilf.cut_of_model(fm, fm['id'], md, 6, 5, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
+    ledge = range(2 * res, 3 * res)
+    assert not any(md['cut_mark'][j][i] for j in ledge for i in range(6 * res)), 'the ledge row is the model\'s'
