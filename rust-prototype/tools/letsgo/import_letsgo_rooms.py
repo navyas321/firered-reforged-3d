@@ -3326,6 +3326,24 @@ def skirting_band(foot, texdir, dest, copies):
     return {"texture": "letsgo/rooms/" + file, "cells": 1.0, "share": 0.0, "band": [0.0, round(foot[3] / 16.0, 3)], "post": 0}
 
 
+def lift_surfaces(entry, proto, fr, plan, texdir, dest, copies):
+    """A lift's floor and walls in FireRed's own colours (the mean of its floor cells, and of its wall faces), in place of the lent room's pictures."""
+    from PIL import Image
+    w, h = len(fr["tiles"][0]), len(fr["tiles"])
+    floor = [t for t in (cell_tone(proto, fr, [(x, z)]) for z in range(h) for x in range(w) if not fr["cells"][z * w + x] >> 10 & 3) if t]
+    tones = (tuple(sum(t[i] for t in floor) / len(floor) for i in range(3)) if floor else None, fr_wall_tone(proto, fr, plan))
+    os.makedirs(texdir, exist_ok=True)
+    for part, rgb in (("floor", tones[0] and tuple(round(v * 255) for v in tones[0])), ("wall", tones[1] and tuple(round(v) for v in tones[1]))):
+        if rgb is None:
+            continue
+        file = "made_%s_%02x%02x%02x.png" % ((part,) + rgb)
+        Image.new("RGB", (4, 4), rgb).save(os.path.join(texdir, file))
+        copies.append((os.path.join(texdir, file), os.path.join(dest, file)))
+        entry[part] = {"texture": "letsgo/rooms/" + file, "cells": 1.0, "source": "FireRed's own colour (a lift)"}
+        if part == "wall":
+            entry[part]["rows"] = 1.0
+
+
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
     pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
@@ -6352,6 +6370,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
+        lift = room.get("rule") == "lift" and not frozen(name) and name in world
+        if lift:
+            lift_surfaces(entry, proto, world[name], plans.get(name, []), texdir, dest, copies)
         # room-wall-corner-posts (D-1008): the room's own pillars, where its model stands them (never in a room released as built, RC-24).
         pillars = [] if frozen(name) else pillar_records(own)
         if pillars:
@@ -7299,7 +7320,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             seats = {k: [p["cells"] for p in plans[name] if p["kind"] == k] for k, v in entry["pieces"].items()
                      if seat_words(k) and not frozen(name) and not str(v.get("source", "")).startswith(own.key + ":")}
             dropped = []
-            shell, extras = shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
+            shell, extras = (None, []) if room.get("rule") == "lift" else shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
                                              taken, cell_kinds, dest, stem,
                                              people={tuple(n["at"]) for n in fr.get("npcs", [])}, surfaces=surfaces, seats=seats, dropped=dropped)
             if dropped:
