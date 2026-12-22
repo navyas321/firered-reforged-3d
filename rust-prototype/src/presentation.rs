@@ -1675,6 +1675,26 @@ pub(crate) fn floor_kind(cave: bool, sea: bool) -> usize {
 pub(crate) fn floor_picture(cave: bool, sea: bool, made: bool) -> usize {
     if made && !cave && !sea { 0 } else { floor_kind(cave, sea) }
 }
+/// no-flat-strip (BUG-03882d61), rule P: the pictures of the game's own ground, by place in `look_material`: the lawn, the path, the cliff's strip
+/// (cliff01_com: a moss band, earth with root lines, a foot, made for the side of one ledge step) and Let's Go's stone.
+pub(crate) const LOOK_LAWN: usize = 0;
+pub(crate) const LOOK_PATH: usize = 1;
+pub(crate) const LOOK_STRIP: usize = 2;
+pub(crate) const LOOK_STONE: usize = 3;
+/// What the game draws itself that is not the open lawn or path: a flat sheet, or a side with the height it falls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Surface {
+    Sheet,
+    Side { drop: f32 },
+}
+/// Stub: see the next commit.
+pub(crate) fn made_look(surface: Surface, cave: bool) -> usize {
+    match surface { Surface::Sheet => floor_kind(cave, false), Surface::Side { .. } => LOOK_STRIP }
+}
+/// Stub: see the next commit.
+fn sheet_corner(low: f32, _sea: Option<f32>) -> f32 {
+    low
+}
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
 }
@@ -7626,6 +7646,26 @@ mod tests {
     }
 
     use super::*;
+
+    /// no-flat-strip (BUG-03882d61, rule P): Sevii pads and banks showed the cliff's strip laid flat and stacked up tall walls: brown planks.
+    #[test]
+    fn no_flat_sheet_wears_the_cliffs_strip_and_no_deep_side_repeats_it() {
+        for cave in [false, true] {
+            assert_eq!(made_look(Surface::Sheet, cave), if cave { LOOK_PATH } else { LOOK_LAWN });
+            for drop in [0.25, 0.5, 1.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STRIP);
+            }
+            for drop in [1.01, 2.0, 3.0] {
+                assert_eq!(made_look(Surface::Side { drop }, cave), LOOK_STONE);
+            }
+        }
+        assert!((sheet_corner(0.2, Some(0.0)) + 0.3).abs() < 1e-6, "held under the sea");
+        assert_eq!(sheet_corner(-2.0, Some(0.0)), -2.0);
+        assert_eq!(sheet_corner(0.2, None), 0.2, "a land map's sheet lies where it did");
+        // one place gives the cliff's picture out, so no drawer can lay it flat past the rule
+        let source = include_str!("presentation.rs");
+        assert_eq!(source.matches(concat!("a.kit_", "cliff")).count(), 1);
+    }
 
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
