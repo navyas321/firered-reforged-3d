@@ -5132,7 +5132,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for k in ("tops", "base_back"):
                         item.pop(k, None)
                     log(f"rooms: {name}: {kind} under the bound on its own: each run takes its own piece scaled whole: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_runs))
-            if item.get("whole") and info["class"] == "piece" and not frozen(name) and wants_of.get(kind):
+            if item.get("whole") and info["class"] == "piece" and kind != "counter" and not frozen(name) and wants_of.get(kind):      # a counter's single cells are its bar's
                 # furn-fill-true-size (C iii): the one piece over the group is not the art of the kind's single cells elsewhere: each takes a variant of its own size
                 made_singles = room_cover.single_runs_of_whole(item, os.path.join(dest, file), dest, file[:-4], wants_of[kind])
                 if made_singles:

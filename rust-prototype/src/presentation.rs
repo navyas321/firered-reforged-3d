@@ -4187,6 +4187,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
         let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
+        // BUG-ed438ef8: the whole counter is not drawn over a group it does not fit, nor shrunk onto a single cell: the bar stands there.
+        if let Some((sx, sz)) = art.whole {
+            if !firered_native_prototype::rooms::whole_is_laid(&p.kind, p.group.map(|_| [want_w, want_d]), [art.size.x, art.size.z], [sx, sz], art.run.is_some()) {
+                continue;
+            }
+        }
         // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
         // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
         let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| f.0).collect::<Vec<_>>(), want_w, want_d).map(|i| &art.fitted[i]);

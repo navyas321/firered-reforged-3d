@@ -59,6 +59,29 @@ class PerRunPick(unittest.TestCase):
         self.assertEqual(R.per_run_picks([(0.92, 0.92)], tried)[(0.92, 0.92)]["name"], "exact_earlier")
 
 
+class TwoGroupsOfAWholeCounter(unittest.TestCase):
+    """BUG-ed438ef8 (the Indigo Plateau Center's counter drawn twice): a room with two groups of a kind laid whole and a single cell of it. The piece is measured over EACH group on its
+    own box, stands only on a group it fits, and a counter's other cells are its bar's."""
+
+    def test_each_group_is_measured_on_its_own_box_and_a_group_too_small_for_the_piece_is_left_to_the_bar(self):
+        folder = tempfile.mkdtemp()
+        # A U seven cells wide and three deep, its arms back, its front bar at +z.
+        test_rooms.FrameCounterBar.boxes_glb(os.path.join(folder, "counter.glb"), [(-3.46, -2.54, -1.46, 1.46, 0.7), (2.54, 3.46, -1.46, 1.46, 0.7), (-2.54, 2.54, 0.54, 1.46, 0.7)])
+        small_head, small = [[1, 7], [1, 8]], [[0, 8]]
+        big_head, big = [[10, 9], [10, 10], [10, 11]], [[[16, 9], [16, 10], [16, 11]], [[11, 11], [12, 11], [13, 11], [14, 11], [15, 11]]]
+        part = lambda cells, **more: dict(kind="counter", cells=cells, side="south", **more)
+        plan = [part([[0, 5]]), part(small_head, group=[2.0, 2.0]), part(small), part(big_head, group=[7.0, 3.0])] + [part(c) for c in big]
+        entry = {"pieces": {"counter": {"path": "letsgo/rooms/counter.glb", "size": [6.92, 0.7, 2.92], "whole": True, "squeeze": [1.0, 1.0]}}}
+        cells = {tuple(c) for q in plan for c in q["cells"]}
+        old = room_cover.blocked_cells
+        room_cover.blocked_cells = lambda m: cells
+        try:
+            bare = room_cover.bare_cells({}, plan, entry, {"counter": {"class": "piece"}}, folder, released=False)
+        finally:
+            room_cover.blocked_cells = old
+        self.assertEqual(sorted(bare), [(0, 5), (0, 8), (1, 7), (1, 8)], "the U stands over all its own cells; the small group and the single are the bar's")
+
+
 class WholeGroupPieceAndItsSingles(unittest.TestCase):
     """furn-fill-true-size (C iii): a piece laid whole over a group is never the art for the single cells of its kind elsewhere in the room: each single run takes a variant of its own size."""
 
