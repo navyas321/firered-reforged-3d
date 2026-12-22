@@ -73,6 +73,11 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.
+- Maps: At the gate houses of Routes 12 and 15 the roof and walls hang over RED.
+- Maps: On Route 12 pier planks lie tilted at the border with Route 13, and a strip of lawn hangs past the pier's end.
+- Maps: In Fuchsia City's zoo pens the ground is a black pit.
+- Maps: At Route 14's west end torn sheets of dirt and holes lie in the path, on into Route 15.
 - Maps: In the middle of Route 18 torn pieces of dirt lie in the path.
 - Maps: On Route 16 black panels stand on tan blocks, and flat green blocks stand behind a fence.
 - Maps: On the road into Saffron City a lawn sheet hangs in the air, torn dirt lies over the road and a ramp is torn open.
