@@ -1,0 +1,179 @@
+"""buildings-fit-block (BUG-23a37e5d, BUG-437c91de, BUG-dbd6831c): a building fits FireRed's block and its doorway is cut at the entry. Made-up maps and houses,
+written as the importer writes a placed building (a root scaled 0.01), run through the step to its end and read back through the root."""
+import struct
+
+import block_fit
+import scene_ground
+
+
+def _glb(path, quads):
+    """One primitive of the quads (each four (x, y, z) in tiles), under a `letsgo_root` node of scale 0.01."""
+    pos, idx = [], []
+    for q in quads:
+        base = len(pos)
+        pos += [(x * 100, y * 100, z * 100) for x, y, z in q]
+        idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+    j = dict(asset=dict(version='2.0'), buffers=[dict(byteLength=0)], bufferViews=[], accessors=[], materials=[dict(name='house')],
+             meshes=[], nodes=[dict(name='letsgo_root', scale=[0.01] * 3, translation=[0.0, 0.0, 0.0], children=[1]), dict(name='house', mesh=0)],
+             scenes=[dict(nodes=[0])], scene=0)
+    blob = bytearray()
+    flat = lambda vs: b''.join(struct.pack('<%df' % len(v), *v) for v in vs)
+    mm = ([min(p[k] for p in pos) for k in range(3)], [max(p[k] for p in pos) for k in range(3)])
+    attrs = dict(POSITION=scene_ground._add(j, blob, flat(pos), 'VEC3', 5126, 34962, len(pos), mm),
+                 TEXCOORD_0=scene_ground._add(j, blob, flat([(0.0, 0.0)] * len(pos)), 'VEC2', 5126, 34962, len(pos)))
+    ind = scene_ground._add(j, blob, struct.pack('<%dI' % len(idx), *idx), 'SCALAR', 5125, 34963, len(idx))
+    j['meshes'].append(dict(primitives=[dict(attributes=attrs, indices=ind, material=0)]))
+    scene_ground._write(str(path), j, blob)
+    return str(path)
+
+
+def _front(x0, x1, z, y1=2.0):
+    return [(x0, 0, z), (x1, 0, z), (x1, y1, z), (x0, y1, z)]
+
+
+def _end(x, z0, z1, y1=2.0, east=True):
+    q = [(x, 0, z1), (x, 0, z0), (x, y1, z0), (x, y1, z1)]
+    return q if east else q[::-1]
+
+
+def _house(x0, x1, z0, z1, west=True, east=True):
+    """Front and back walls, the two ends where asked, and a roof."""
+    quads = [_front(x0, x1, z1), _front(x0, x1, z0)[::-1], [(x0, 2, z1), (x1, 2, z1), (x1, 2, z0), (x0, 2, z0)]]
+    if east:
+        quads.append(_end(x1, z0, z1))
+    if west:
+        quads.append(_end(x0, z0, z1, east=False))
+    return quads
+
+
+def _map(rows, warps=()):
+    """rows: 'X' a building cell, '.' walked. `warps`: {(x, z): behaviour}."""
+    w, h = len(rows[0]), len(rows)
+    behaviours = [0] * (w * h)
+    for (x, z), b in dict(warps).items():
+        behaviours[z * w + x] = b
+    return dict(tiles=list(rows), behaviors=behaviours, cells=[1] * (w * h), map_type=None)
+
+
+def _entry(cells):
+    return dict(cells=cells, at=(cells[0][0], cells[0][1]), kind='gate', map='inside')
+
+
+def _walls(path):
+    return block_fit.walls_box(block_fit.read_tris(path))
+
+
+def _in_box(tris, box):
+    """Is any point sampled on a triangle strictly inside the box?"""
+    for t in tris:
+        for a, b in ((0.34, 0.33), (0.1, 0.1), (0.8, 0.1), (0.1, 0.8)):
+            p = [t[0][k] * a + t[1][k] * b + t[2][k] * (1 - a - b) for k in range(3)]
+            if box[0] + 0.01 < p[0] < box[1] - 0.01 and box[2] + 0.06 < p[1] < box[3] - 0.01 and box[4] + 0.01 < p[2] < box[5] - 0.01:
+                return True
+    return False
+
+
+def test_two_houses_on_one_block_fill_it_and_every_way_in_is_open(tmp_path):
+    # a block 6 by 12 (x 2..7, z 1..12) with two passages of walked cells nobody reaches, and a way in by arrow on each side of each half
+    rows = ['..........']
+    rows += ['..XXXXXX..'] * 12
+    rows.append('..........')
+    rows[5] = '..XX..XX..'
+    rows[10] = '..XX..XX..'
+    warps = {(1, 4): 0x62, (8, 4): 0x63, (1, 11): 0x62, (8, 11): 0x63}
+    fm = _map(rows, warps)
+    north = _glb(tmp_path / 'a.glb', _house(1.7, 7.2, 0.6, 6.6))
+    south = _glb(tmp_path / 'b.glb', _house(1.6, 7.8, 8.8, 12.2))
+    houses = [dict(path=north, entries=[_entry([(1, 4)]), _entry([(8, 4)])], doors=[]),
+              dict(path=south, entries=[_entry([(1, 11)]), _entry([(8, 11)])], doors=[])]
+    cells, fitted = block_fit.run('made_up', fm, houses, log=lambda *a: None)
+    want = {(x, z) for x in range(2, 8) for z in range(1, 13)}
+    assert want <= cells, 'every cell of the block, the passages too, is the buildings\' and no fill\'s'
+    assert fitted == houses
+    a, b = _walls(north), _walls(south)
+    assert abs(a[0] - 1.5) < 0.1 and abs(a[1] - 7.5) < 0.1 and abs(b[1] - 7.5) < 0.1, (a, b)
+    assert abs(a[2] - 0.5) < 0.1 and abs(b[3] - 12.5) < 0.1 and abs(a[3] - b[2]) < 0.1, f'the two share the block with no gap: {a} {b}'
+    for path, entries in ((north, houses[0]['entries']), (south, houses[1]['entries'])):
+        for e in entries:
+            face, side, width = block_fit.faces(fm, e)
+            box = block_fit.door_box(face, side, width)
+            tris = [t for t in block_fit.read_tris(path) if not all(abs(v[0] - face[0]) > 0.75 for v in t)]
+            solid = [t for t in tris if not _is_pocket(t, face, side)]
+            assert not _in_box(solid, box), f'nothing of the building stands in the doorway at {face}'
+            assert any(_is_pocket(t, face, side) for t in tris), f'a dark pocket behind the doorway at {face}'
+
+
+def _is_pocket(t, face, side):
+    """The pocket's own quads: within its depth and half a cell of the face's middle, no higher than the door."""
+    return all(-0.01 <= (v[0] - face[0]) * side[0] + (v[2] - face[1]) * side[1] <= block_fit.POCKET_DEEP + 0.01
+               and abs((v[0] - face[0]) * side[1] - (v[2] - face[1]) * side[0]) <= 0.51 and v[1] <= block_fit.DOOR_HIGH + 0.01 for v in t)
+
+
+def test_a_house_that_already_fits_its_block_is_the_models_own(tmp_path):
+    fm = _map(['.......', '.XXXXX.', '.XXXXX.', '.XXXXX.', '.......'])
+    path = _glb(tmp_path / 'fits.glb', _house(0.6, 5.4, 0.6, 3.4))
+    before = open(path, 'rb').read()
+    door = dict(cells=[(3, 3)], at=(3, 3), kind='house', map='inside')
+    cells, fitted = block_fit.run('made_up', fm, [dict(path=path, entries=[door], doors=[(3.0, 3.5)])], log=lambda *a: None)
+    assert fitted == [] and open(path, 'rb').read() == before
+    assert (3, 2) in cells
+
+
+def _row(bays, width, x0, z0, z1):
+    """A row of `bays` equal bays with a pillar 0.03 proud at each bay's two sides."""
+    x1 = x0 + bays * width
+    quads = _house(x0, x1, z0, z1)
+    for k in range(bays + 1):
+        p = x0 + k * width
+        quads.append(_front(max(x0, p - 0.25), min(x1, p + 0.25), z1 + 0.03))
+    return quads
+
+
+def test_a_row_is_cut_to_whole_bays_and_its_doorway_is_clear(tmp_path):
+    # four bays 2.5 wide on a block 5 wide, its door in the middle: the middle of the fitted row is a pillar pair
+    fm = _map(['.......', '.XXXXX.', '.XXXXX.', '.XXXXX.', '.......'])
+    path = _glb(tmp_path / 'row.glb', _row(4, 2.5, 0.0, 0.5, 3.4))
+    door = dict(cells=[(3, 3)], at=(3, 3), kind='house', map='inside')
+    said = []
+    block_fit.run('made_up', fm, [dict(path=path, entries=[door], doors=[])], log=said.append)
+    w = _walls(path)
+    assert abs(w[0] - 0.5) < 0.25 and abs(w[1] - 5.5) < 0.25, (w, said)
+    assert any('cut at' in s for s in said), said
+    face, side, width = block_fit.faces(fm, door)
+    tris = [t for t in block_fit.read_tris(path) if not _is_pocket(t, face, side)]
+    assert not _in_box(tris, block_fit.door_box(face, side, width)), 'no pillar stands before the door'
+
+
+def test_houses_cut_out_of_a_row_are_closed_and_leave_no_gap(tmp_path):
+    # Celadon's row (walls 31.85..39.56, 39.12..44.78, 45.69..51.2 on one blocked row, x 34..51): one looked in at x 38.8..39.25 and through at 44.78..45.69
+    rows = ['.' * 54] + ['.' * 34 + 'X' * 18 + '..'] * 4 + ['.' * 54]
+    fm = _map(rows)
+    spans = ((31.85, 39.56, False), (39.12, 44.78, True), (45.69, 51.2, True))
+    doors = (37, 41, 49)
+    houses = []
+    for n, ((x0, x1, east), dx) in enumerate(zip(spans, doors)):
+        path = _glb(tmp_path / f'{n}.glb', _house(x0, x1, 0.8, 4.4, east=east))
+        houses.append(dict(path=path, entries=[dict(cells=[(dx, 4)], at=(dx, 4), kind='house', map=str(n))], doors=[]))
+    block_fit.run('made_up', fm, houses, log=lambda *a: None)
+    boxes = [_walls(h['path']) for h in houses]
+    assert abs(boxes[0][0] - 33.5) < 0.1 and abs(boxes[2][1] - 51.5) < 0.1, boxes
+    for a, b in zip(boxes, boxes[1:]):
+        assert b[0] - a[1] < 0.05, f'no gap between two buildings on one block: {boxes}'
+    for h, box in zip(houses, boxes):
+        tris = block_fit.read_tris(h['path'])
+        for x in (box[0], box[1]):
+            assert block_fit.end_walled(tris, x, box, 2.0) > 0.9, f'the end at {x:.2f} of {h["path"]} is walled'
+
+
+def test_the_importer_hands_the_step_its_placed_buildings():
+    import import_letsgo_field as F
+    fm = _map(['.......', '.XXXXX.', '.XXXXX.', '.XXXXX.', '.......'])
+    own = dict(cells=[(2, 3)], at=(2.0, 3.0), kind='house', map='a')
+    shared = dict(cells=[(4, 3)], at=(4.0, 3.0), kind='house', map='b')
+    cave = dict(cells=[(3, 1)], at=(3.0, 1.0), kind='cave', map='c')
+    pl = dict(src=(10.0, 20.0), dst=(2.0, 3.5), scale=1.0, keep={'door'})
+    parts = [dict(kind='door', key='door', centre=(12.0, 20.0))]
+    houses = F.block_houses([own, shared, cave], {(2.0, 3.0): 'x_0.glb'}, {(2.0, 3.0): (pl, {}, {})}, {(2.0, 3.0): {(2, 3), (4, 3)}}, lambda rec, d: parts)
+    assert [h['path'] for h in houses] == ['x_0.glb']
+    assert houses[0]['entries'] == [own, shared], 'a way in drawn by the building is its own; a cave is none of a block'
+    assert (4.0, 3.5) in houses[0]['doors']

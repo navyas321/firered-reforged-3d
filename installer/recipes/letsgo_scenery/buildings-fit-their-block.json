@@ -1,0 +1,31 @@
+{
+  "id": "buildings-fit-their-block",
+  "areas": [
+    "birth_island_exterior",
+    "celadon",
+    "cerulean",
+    "cinnabar_island",
+    "five_island",
+    "four_island",
+    "fuchsia",
+    "navel_rock_exterior",
+    "one_island",
+    "pewter",
+    "route10",
+    "route11",
+    "route12",
+    "route16",
+    "route2",
+    "route23",
+    "safari_zone_center",
+    "saffron",
+    "seven_island",
+    "six_island",
+    "three_isle_port",
+    "two_island",
+    "viridian_forest"
+  ],
+  "changes": "A building stands on the whole of the block FireRed draws for it: no house stops short of its door, stands open at its end or has a pillar in its doorway",
+  "gains": "whole houses with open doorways",
+  "at": "1.3.4"
+}

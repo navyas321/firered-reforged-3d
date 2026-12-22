@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -3396,6 +3396,41 @@ def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
 _SLIDE_MEMO = dict(fm=None, ground=None, memo={})      # place_building's body-box measure, once per placement in a map
 
 
+_BLOCK_TILES = {}
+
+
+def _block_tiles(maps):
+    """block_fit.building_metatiles, read once for the maps of a run."""
+    key = id(maps)
+    if key not in _BLOCK_TILES:
+        _BLOCK_TILES[key] = block_fit.building_metatiles(maps)
+    return _BLOCK_TILES[key]
+
+
+def block_houses(entries, glb_of, pl_of, covers, parts_of):
+    """The placed buildings as block_fit takes them: one a file, with every entry it stands for (its own, and those drawn by it: the cell stands under its
+    cover) and the model's own doorways as they are placed. A cave's mouth is no building of a block."""
+    houses, by_at = {}, {}
+    for e in entries:
+        at = tuple(e['at'])
+        if e['kind'] == 'cave' or at not in glb_of:
+            continue
+        pl, rec, d = pl_of[at]
+        kx, kz = pl.get('axis') or (1.0, 1.0)
+        k = pl['scale']
+        doors = [tuple(pl['dst'])] + [(pl['dst'][0] + (p['centre'][0] - pl['src'][0]) * k * kx, pl['dst'][1] + (p['centre'][1] - pl['src'][1]) * k * kz)
+                                      for p in parts_of(rec, d) if p['kind'] == 'door' and p['key'] in pl['keep']]
+        by_at[at] = houses[glb_of[at]] = dict(path=glb_of[at], entries=[e], doors=doors)
+    for e in entries:
+        at = tuple(e['at'])
+        if e['kind'] == 'cave' or at in glb_of:
+            continue
+        host = next((h for a, h in by_at.items() if any(tuple(c) in covers.get(a, ()) for c in e['cells'])), None)
+        if host is not None:
+            host['entries'].append(e)
+    return list(houses.values())
+
+
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False, force=None):
     """`_place_building`'s placement, slid back where the building reaches into the space RED's body takes over a cell he walks on (low-pieces-left, 1.3.1)."""
     pl = _place_building(models, cands, entry, fm, ground, log, pinned=pinned, taken=taken, base=base, r15=r15, force=force)
@@ -5783,6 +5818,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         timed_place(e, final=True)
         return tuple(e['at']) in covers
     doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
+    if md_list and not fm.get('indoor'):      # rule B (D-1363): every building on a FireRed block stands on the block, its doorway cut at the entry
+        blocked, refitted = block_fit.run(mid, fm, block_houses(all_entries, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d)),
+                                          log=log, ours=_block_tiles(maps))
+        doorless |= blocked      # rule e: no cell of a block is a fill cell
+        if refitted:
+            shas = {os.path.basename(h['path']) for h in refitted}
+            for e_ in entries_out:
+                if os.path.basename(e_['path']) in shas:
+                    e_['sha256'] = hashlib.sha256(open(os.path.join(out, os.path.basename(e_['path'])), 'rb').read()).hexdigest()
     # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
     bt('place_entry for every entry')
     placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
