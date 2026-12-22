@@ -1078,7 +1078,7 @@ def heap_runs(item, src, dest, stem, runs):
         made.append({"want": [r[0], r[1]], "path": "letsgo/rooms/" + file, "size": got})
     os.remove(src)
     item["path"], item["size"], item["fitted"] = made[0]["path"], made[0]["size"], made
-    for k in ("repeat", "tops", "base_back", "whole"):
+    for k in ("repeat", "tops", "base_back", "whole", "squeeze", "unbound"):
         item.pop(k, None)
     item["counted"], item["worst"] = [1.0, 1.0], 1.0
     item["y"] = [0.0, max(v["size"][1] for v in made)]
