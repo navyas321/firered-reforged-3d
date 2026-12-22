@@ -1,0 +1,7 @@
+{
+  "id": "a-maps-filler-pieces-are-drawn-together",
+  "areas": "all",
+  "changes": "The many small trees, fence posts, tufts and flowers that fill a map are drawn together in a few pieces, not one by one; the camera still fades them around RED",
+  "gains": "fewer pieces to draw on the big outdoor maps",
+  "at": "1.4.0"
+}
