@@ -184,7 +184,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
 - Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
-- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Rooms: A few plants, shutters, binoculars and other small things in rooms are plain blocks.
