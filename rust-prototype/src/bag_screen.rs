@@ -1258,7 +1258,7 @@ mod order_and_sort_tests {
                 assert_eq!(saved(&session), before, "{lesson:?}: the player's bag stands as it was while the demonstration shows");
                 let drawn = bag.demo.as_ref().unwrap();
                 assert!(drawn.iter().flatten().all(|(id, _)| *id != own), "the demo's rows never hold the player's items");
-                assert_eq!(drawn.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 3]);
+                assert_eq!(drawn.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 3, 4], "the three pockets and the four TMs of the TM CASE");
                 if demo.done() {
                     break;
                 }

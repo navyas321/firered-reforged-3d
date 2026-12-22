@@ -404,10 +404,12 @@ mod tests {
         assert_eq!((tl[4].bars[0].edge, tl[4].bars[0].level), (168, 2));
         // the bar of delay 9 writes its first values on frame 10
         assert_eq!((tl[9].bars[1].edge, tl[10].bars[1].edge, tl[11].bars[1].edge), (240, 240, 216));
-        let b0 = tl.iter().map(|l| l.bars[0]).find(|b| b.edge == 0).unwrap();
+        // (frame 0 has no bars yet: the first bar is read where there is one; the test indexed `bars[0]` on every frame and panicked on frame 0)
+        let first = |l: &BarsLook| l.bars.first().copied();
+        let b0 = tl.iter().filter_map(first).find(|b| b.edge == 0).unwrap();
         assert_eq!(b0.edge, 0);
-        let full = tl.iter().position(|l| l.bars[0].level == 16).unwrap();
-        assert!(full > tl.iter().position(|l| l.bars[0].edge == 0).unwrap(), "the edge reaches the left in 10 steps, the fade needs 22");
+        let full = tl.iter().position(|l| first(l).is_some_and(|b| b.level == 16)).unwrap();
+        assert!(full > tl.iter().position(|l| first(l).is_some_and(|b| b.edge == 0)).unwrap(), "the edge reaches the left in 10 steps, the fade needs 22");
     }
 
     /// The bars are all gone when the last of them finishes (the main bar waits for the other five), the screen is then white, and the last phase darkens it by
