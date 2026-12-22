@@ -1,4 +1,4 @@
-## FireRed Reforged 3D <version> for Windows
+## FireRed Reforged 3D 1.3.3 for Windows
 
 Pokémon FireRed, remade from scratch as a 3D game for your PC: FireRed's own rules and story, Let's Go's look, battles right where you stand. 1.x is the whole story: Pallet Town to the Hall of Fame, then the Sevii Islands and MEWTWO. Rooms and scenery are still being fitted, so some places draw plain blocks where Let's Go's scenery is not in yet.
 
@@ -26,7 +26,7 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What's new in <version>
+### What's new in 1.3.3
 
 **Maps: buildings, water and shores**
 
