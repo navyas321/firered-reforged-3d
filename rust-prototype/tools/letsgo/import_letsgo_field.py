@@ -5149,18 +5149,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
     # warp at Vermilion's pier got a Pallet house on the pier).
     all_entries = [e for e in world_fit.entries(fm, maps, ports=bool(stand)) if e['map'] not in HARBOURS]      # BUG-2cf6cddb (Q4): a Sevii island's port is a building
-    # stills10-diglett-entrances-sealed: a cave's way out (the wall cell an arrow warp leads into, FireRed's exit tiles) is an entry of kind 'cave'
-    # as an outdoor cave mouth is (SF-4): the model's own cave door if it has one there, else the cave mouth of another model. No fill stands on it
-    # (area_rules.ways_in) and a wall of the model over it is cut (the Diglett's Cave entrances: Let's Go's room has its way in as a light shaft,
-    # FireRed's in the south wall, and a rock fill sealed it).
-    exit_cut = set()
+    # stills10-diglett-entrances-sealed: a cave's way out (the wall cell an arrow warp leads into, FireRed's exit tiles) stays open: no fill stands
+    # on it (area_rules.ways_in) and a wall of the model over it is cut. cave-own-mouth: it is no building; the cave's own light card marks it.
+    exit_cut, way_outs = set(), []
     if cave:
         cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}      # the floors of a cave: a warp to one is no way out
         for e in world_fit.cave_exits(fm, maps, cave_maps):
             walls = set().union(*(terrain.wall_cells(md['rec']['m'], md['root'], e['cells']) for md in md_list))
             exit_cut |= walls
-            all_entries.append(e)
-            log(f'{mid}: way out {list(e["warp"])} to {e["map"]} at {list(e["at"])}: an entry of kind cave; the model\'s walls over it cut: {sorted(walls)}')
+            way_outs.append(e)
+            log(f'{mid}: way out {list(e["warp"])} to {e["map"]} at {list(e["at"])}: the model\'s own light; the model\'s walls over it cut: {sorted(walls)}')
     for md in md_list:
         md['entries'] = [e for e in all_entries if not area_rules.beyond(md['seam'], *e['at'])
                          and next(m2 for m2 in md_list if not area_rules.beyond(m2['seam'], *e['at'])) is md]
@@ -6871,6 +6869,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if made_walls:
         entries_out[floor_at] = cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work, made_walls)
         log(mid, 'bare wall cells that take a made wall in place of a fill (BUG-0b7aa320):', len(made_walls))
+    if way_outs:
+        floor_y = lambda x, z: max(floor_plan['top'][(x, z)]) if floor_plan and (x, z) in floor_plan['top'] else terrain.sample(res, grid, x, z)
+        lit = cave_way_scene(out, mid, md_list[0]['rec'], models.aparts(md_list[0]['rec']), way_outs, floor_y, models.work, log)
+        entries_out += [lit] if lit else []
     sources = place_fills((kit_body - given) | made_walls)
     # pewter-ledge-corner (1.3.1): where two runs of the model's cliff stop short of each other, their cross-sections are carried to where they meet (ledge_corner)
     cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
@@ -7851,6 +7853,37 @@ def sevii_cave_ground(fm):
     return cave_plan.RES, cave_plan.filled(cave_plan.grid_of(fm, cave_plan.plan(fm, up=cave_plan.up_ladders(fm))))
 
 
+def thing_piece(rec, thing, yaw, dst):
+    """One thing of a model on its own in `dst`: its middle at the origin, its foot at height 0, turned by `yaw`."""
+    if not os.path.exists(dst):
+        keys = {(p['group'], p['first']) for p in rec['wparts']}
+        low = min(p['low'] for p in thing['parts'])
+        gf2glb.convert(rec['tmp'], rec['texdir'], dst, root=stand_in.turned_root(thing, yaw) + (SCALE,),
+                       skip_parts=keys - {p['key'] for p in thing['parts']}, lift=lambda x, z, low=low: -low / SCALE,
+                       place=((0.0, 0.0, 0.0), yaw), soft=scenery_kinds.is_soft_card, leave_out=gf2glb.is_edge_card)
+    return dst
+
+
+def cave_way_scene(out, mid, rec, parts, ways, height, work, log):
+    """cave-own-mouth (BUG-02976d80): a model cave's ways out wear the cave model's own lit light card (`parts`: its aparts), on the warp cell across
+    the way one goes, as SV-6 lays a made cave's. No building of another model stands in a cave. Returns the manifest entry, or None."""
+    card = stand_in.usual_thing([dict(kind='light', parts=[p], centre=p['centre'], bbox=p['bbox']) for p in parts
+                                 if any(scenery_kinds.is_soft_card(n) for n, _ in p['tris'])])
+    if card is None:
+        log(f'{mid}: ways out {[list(e["warp"]) for e in ways]}: the model has no light card; they stand open and unlit')
+        return None
+    placed = {}
+    for e in ways:
+        x, z = e['warp']
+        yaw = stand_in.yaw_across(card, (e['at'][0] - x, e['at'][1] - z))
+        dst = thing_piece(rec, card, yaw, os.path.join(work, '%s_way_%d.glb' % (mid, round(math.degrees(yaw)))))
+        placed.setdefault(dst, []).append((float(x), round(height(x, z), 3), float(z)))
+    path = os.path.join(out, '%s_ways.glb' % mid)
+    glb_merge.merge(sorted(placed.items()), path)
+    return dict(path='letsgo/%s' % os.path.basename(path), source='made by rule (cave-own-mouth) from the cave\'s own light card',
+                sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest())
+
+
 def make_sevii(mid, fm, models, out, log=print):
     """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
     (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
@@ -7899,16 +7932,8 @@ def make_sevii(mid, fm, models, out, log=print):
     ladder = stand_in.usual_thing([t for t in things_ if t['kind'] == 'ladder'])
     card = stand_in.usual_thing([dict(kind='light', parts=[p], centre=p['centre'], bbox=p['bbox']) for p in models.aparts(rec)
                                  if any(scenery_kinds.is_soft_card(n_) for n_, _ in p['tris'])])
-    keys = {(p['group'], p['first']) for p in rec['wparts']}
-
     def piece(thing, yaw, tag):
-        dst_ = os.path.join(work, '%s_%s_%s_%d.glb' % (area, name, tag, round(math.degrees(yaw))))
-        if not os.path.exists(dst_):
-            low = min(p['low'] for p in thing['parts'])
-            gf2glb.convert(rec['tmp'], rec['texdir'], dst_, root=stand_in.turned_root(thing, yaw) + (SCALE,),
-                           skip_parts=keys - {p['key'] for p in thing['parts']}, lift=lambda x, z, low=low: -low / SCALE,
-                           place=((0.0, 0.0, 0.0), yaw), soft=scenery_kinds.is_soft_card, leave_out=gf2glb.is_edge_card)
-        return dst_
+        return thing_piece(rec, thing, yaw, os.path.join(work, '%s_%s_%s_%d.glb' % (area, name, tag, round(math.degrees(yaw)))))
     def rock_piece(size, cell, lfm):
         import import_letsgo_rooms as rooms
         import tile_colour
