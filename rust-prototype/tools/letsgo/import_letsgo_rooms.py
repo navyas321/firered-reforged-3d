@@ -4246,7 +4246,7 @@ def hedge_piece(out, w, d, colour=None, joined=""):
         for i in range(steps):
             a = j * row + i
             idx += [a, a + row, a + 1, a + 1, a + row, a + row + 1]
-    for side in open_:
+    for side in "nsew":      # (a joined side too: its face is hidden where a made hedge follows, and closes the roll where a lower model hedge does)
         out_n = dict(n=(0.0, 0.0, -1.0), s=(0.0, 0.0, 1.0), w=(-1.0, 0.0, 0.0), e=(1.0, 0.0, 0.0))[side]
         line = [dict(n=(t, -0.5), s=(t, 0.5), w=(-0.5, t), e=(0.5, t))[side] for t in at]
         first = len(pos)

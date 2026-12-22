@@ -25,14 +25,14 @@ def _normal_y(tri):
     return abs(ny) / length if length else 1.0
 
 
-def covered_cells(tris, tiles):
+def covered_cells(tris, tiles, keep=()):
     """stones-before-door (BUG-39d0632d): the blocked cells under a gate's own posts and walls: those whose middle lies within the placed gate's triangles (seen from
-    above). `tiles`: FireRed's rows of the map. The gate covers them: no filler, no stone and no made rock mass stands there."""
+    above). `tiles`: FireRed's rows of the map; `keep`: the cells FireRed stands a tree or a sign on, which keep their thing (R15). The gate covers them: no filler, no stone and no made rock mass stands there."""
     xs = [v[0] for t in tris for v in t]
     zs = [v[2] for t in tris for v in t]
     if not xs:
         return set()
-    return {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'X' and min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)}
+    return {(x, z) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'X' and min(xs) <= x <= max(xs) and min(zs) <= z <= max(zs)} - set(keep)
 
 
 def cover_gate_cells(heights, cells):

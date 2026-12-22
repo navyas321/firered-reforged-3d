@@ -6069,7 +6069,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 continue
             floor_o = terrain.sample(res, grid, at_o[0], at_o[1])
             gate_openings.append((op_o, floor_o))
-            gate_cells |= gate_opening.covered_cells(tris_o, fm['tiles'])
+            things_o = {tuple(s['at']) for s in fm.get('signs') or ()} | {(i % w, i // w) for i, v in enumerate(fm['cells']) if (v & 0x3ff) in set(fm.get('tree_metatiles') or ())}
+            gate_cells |= gate_opening.covered_cells(tris_o, fm['tiles'], things_o)
             glb_g = glb_of.get(tuple(at_o))
             if glb_g and os.path.exists(glb_g):
                 # a gate reads as a way in with a black mouth between its posts, just behind the arch (gate_opening.dark_sheet)
