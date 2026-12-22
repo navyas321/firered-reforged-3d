@@ -85,3 +85,25 @@ def beside_ways(length, ways):
     if at < length:
         out.append((at, length))
     return out
+
+
+def flat_on_wall(tris, axis, edge, floor, top, unit):
+    """The faces of `tris` that lie flat on the wall of the side at `edge` along `axis` (0: x, a west or east wall; 2: z, the north wall): upright in the
+    wall's own plane, within half a cell of the edge, wholly half a cell or more over the floor and under `top`. A poster painted into a larger part."""
+    out = []
+    for t in tris:
+        p = [t[2][0][v] for v in t[1]]
+        at = [q[axis] for q in p]
+        if max(at) - min(at) <= 0.03 * unit and abs(at[0] - edge) <= 0.55 * unit and min(q[1] for q in p) >= floor + 0.5 * unit and max(q[1] for q in p) < top:
+            out.append(t)
+    return out
+
+
+def shown_on(cells, spans, box):
+    """Whether FireRed's wall thing on `cells` is one the shell's sides already show: `spans` {side: [(from, to)] along the side, in cells} of what
+    hangs on each, `box` FireRed's floor box."""
+    (fx0, fx1), (fz0, fz1) = box
+
+    def over(side, at):
+        return any(a < at + 1 and b > at for a, b in spans.get(side, []))
+    return all(over("N", x) if y <= fz0 else over("W", y) if x <= fx0 else x >= fx1 - 1 and over("E", y) for x, y in cells)

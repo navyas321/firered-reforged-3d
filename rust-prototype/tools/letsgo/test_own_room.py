@@ -244,3 +244,26 @@ def test_a_cooler_without_its_word_is_found_by_its_place():
 def test_the_marts_take_their_own_things_and_shell():
     assert all(R.own_room_named(n) for n in ("ViridianCity_Mart", "SevenIsland_Mart", "PalletTown_ProfessorOaksLab"))
     assert not R.own_room_named("CeladonCity_DepartmentStore_2F")
+
+
+def test_a_poster_flat_on_the_wall_is_drawn_with_its_side_whatever_part_holds_it():
+    # The Mart's three posters (BUG-2a2af189) are faces of large parts that also hold the goods out on the floor.
+    def tri(points):
+        return (0, (0, 1, 2), {0: points}, None)
+    poster = tri([(2 * U, 1 * U, 1.0 * U), (3 * U, 1 * U, 1.0 * U), (3 * U, 2 * U, 1.0 * U)])
+    goods = tri([(5 * U, 1 * U, 3.0 * U), (6 * U, 1 * U, 3.0 * U), (6 * U, 2 * U, 3.0 * U)])
+    low = tri([(2 * U, 0.0, 1.0 * U), (3 * U, 0.0, 1.0 * U), (3 * U, 0.3 * U, 1.0 * U)])
+    got = R.room_shell.flat_on_wall([poster, goods, low], 2, 0.5 * U, 0.0, 2.8 * U, U)
+    assert got == [poster]
+
+
+def test_a_wall_thing_of_firereds_that_the_shell_shows_is_not_borrowed_too():
+    assert R.room_shell.shown_on([(2, 0), (2, 1)], {"N": [(1.6, 4.0)]}, ((0, 11), (1, 8)))
+    assert not R.room_shell.shown_on([(8, 0)], {"N": [(1.6, 4.0)]}, ((0, 11), (1, 8)))
+
+
+def test_the_cells_behind_a_counter_are_no_walked_cells():
+    # The Mart's back desk, till and wall shelves stand behind the counter, where the player never comes.
+    walk = {(x, y) for x in range(5) for y in range(5)} - {(x, 2) for x in range(3)} - {(3, 0), (3, 1), (3, 2)}
+    got = R.own_room.reached(walk, [(4, 4)])
+    assert (4, 0) in got and (0, 4) in got and (0, 0) not in got and (2, 1) not in got

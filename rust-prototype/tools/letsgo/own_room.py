@@ -79,6 +79,20 @@ def stands_in(cells, parts):
     return best
 
 
+def reached(walk, ways):
+    """The cells of `walk` the player comes to from a way of the room (`ways`: its warps); all of `walk` where no way meets it. What stands on the
+    others (behind a counter) is seen and never walked into."""
+    seen = {c for c in ways if c in walk}
+    todo = list(seen)
+    while todo:
+        x, y = todo.pop()
+        for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if n in walk and n not in seen:
+                seen.add(n)
+                todo.append(n)
+    return seen or set(walk)
+
+
 def twins(runs, things, cost):
     """O4c: one thing for each run. A run: {"kind", "words", "class", "cells": [(x, y)]}; a thing: {"words", "class", "box": its laid outline}.
     Every (run, thing) pair with a word of the run's kind and of its class is ranked, at its place first, then `cost(thing, run)`, then the way

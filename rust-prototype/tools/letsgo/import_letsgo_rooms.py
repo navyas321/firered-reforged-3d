@@ -5482,6 +5482,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     if floors and room_shell.shell_floor_allowed(name, cell_kinds):
         under = sorted(set(floors + flat))
         shell["floor"] = {"path": written(laid_tris(mdl.triangles(under), to_cells), "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
+    spans = {}
     faces = wall_faces(mdl, texdir)
     _, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
     walls = {f.part for f in room_shell.along_the_side([f for f in faces if f.side and not f.thing], side_lengths(mdl))} if faces else set()
@@ -5504,6 +5505,14 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 if abs(sum(q[axis] for q in p) / 3 - edge) <= on_wall and min(q[1] for q in p) < top:
                     tris.append(t)
                     mine.add(i)
+        for i in tops:
+            if i in taken or i in mine or i in walls:
+                continue
+            found = room_shell.flat_on_wall(mdl.triangles([i]), axis, edge + (0.5 * UNIT if side != "E" else -0.5 * UNIT), FLOOR_Y, top, UNIT)
+            tris += found
+            for t in found:
+                along = [t[2][0][v][2 - axis] for v in t[1]]
+                spans.setdefault(side, []).append((min(along), max(along)))
         if not tris:
             continue
         rise = 2.8 * UNIT / (top - FLOOR_Y)      # the storey onto the game's wall height (rooms.rs WALL_HIGH)
@@ -5528,7 +5537,8 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             shell["sides"][side] = {"path": written(tris, f"shell_{side.lower()}")}
             used |= mine
     # O7: what FireRed has no cell for.
-    pieces = {tuple(c) for p in plan for c in p["cells"]}
+    walkable = own_room.reached(set(walkable), warps)
+    pieces = {tuple(c) for p in plan if scoped(kinds.get(p["kind"], {}), name).get("class") != "wall" for c in p["cells"]}      # (a hung thing holds no floor)
     held = {"N": [], "W": [], "E": []}
     for p in plan:
         if scoped(kinds.get(p["kind"], {}), name).get("class") == "wall":
@@ -5563,6 +5573,9 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         centre = ((e[0][0] + e[0][1]) / 2, FLOOR_Y, (e[2][0] + e[2][1]) / 2)
         extras.append({"path": written(mdl.triangles([i]), f"extra_{len(extras)}", centre), "at": [round(at[0], 3), round(at[1], 3)], "turn": 0, "scale": 1.0,
                        "source": mdl.key + ":" + mdl.name(i)})
+    # (where the posters hang, in FireRed's cells: FireRed's own wall thing there is not borrowed too)
+    at_cell = lambda side, v: lay(v, v)[0 if side == "N" else 1]
+    shell["hung"] = {side: [(round(at_cell(side, a), 2), round(at_cell(side, b), 2)) for a, b in got] for side, got in spans.items()}
     return (shell if shell.get("floor") or shell["sides"] else None), extras
 
 
@@ -6626,6 +6639,12 @@ def make_rooms(run, rooms, log=print, announce=None):
             shell, extras = shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
                                              taken, cell_kinds, dest, stem)
             if shell:
+                hung = shell.pop("hung")
+                for kind in [k for k in entry["pieces"] if scoped(table["kinds"].get(k, {}), name).get("class") == "wall"]:
+                    cells = [tuple(c) for p in plans[name] if p["kind"] == kind for c in p["cells"]]
+                    if cells and room_shell.shown_on(cells, hung, fr_box):
+                        log(f"rooms: {name}: {kind}: the room's own, on its side: none borrowed")
+                        del entry["pieces"][kind]
                 entry["shell"] = shell
                 log(f"rooms: {name}: its own {'floor, ' if 'floor' in shell else ''}sides {sorted(shell['sides'])}")
             if extras:
