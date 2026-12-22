@@ -1352,7 +1352,7 @@ def rail_end(src, dst, want, side=0.35):
     axis = 0 if want[0] < want[1] else 2      # across the run
     lo = min(v[axis] for t in tris for v in t)
     run = [t for t in tris if sum(v[axis] for v in t) / 3 <= lo + side]
-    part = dst + ".part"
+    part = dst + ".rail"      # not ".part": that is the name glb_stage.put writes dst under, and takes away
     _write_glb(part, j, binary, [(pr, names, comps, run)], None)
     try:
         return counter_body(part, dst, want)
