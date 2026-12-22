@@ -85,7 +85,7 @@ def test_the_colour_table_holds_every_outdoor_stone_thing():
     with open(game_data.data_file("world.json", proto), encoding="utf-8") as f:
         maps = json.load(f)["maps"]
     bare = [(m["id"], x, z) for m in maps if not m.get("indoor") for z, row in enumerate(m["tiles"]) for x, c in enumerate(row)
-            if c == "X" and area_rules.line_kind(m, x, z) in ("kerb", "statue", "pillar") and tile_colour.cell_rgb(proto, m, (x, z)) is None]
+            if c == "X" and area_rules.line_kind(m, x, z) in area_rules.MADE_LINES and area_rules.line_kind(m, x, z) != "hedge" and tile_colour.cell_rgb(proto, m, (x, z)) is None]
     assert not bare, bare[:10]
 
 
@@ -100,7 +100,9 @@ def test_the_row_names_every_town_with_such_a_line():
     for mid, fm in maps.items():
         if fm.get("indoor") or fm.get("map_type") == "MAP_TYPE_UNDERGROUND":
             continue
-        towns = {key: kind for key, kind in area_rules.LINE_METATILES.items() if key[0] != "secondary/indigo_plateau"}      # that road's things have their own row
+        # the League road's things, Sevii's things and the wooden posts have their own rows
+        towns = {key: kind for key, kind in area_rules.LINE_METATILES.items() if key[0] != "secondary/indigo_plateau" and not key[0].startswith("secondary/sevii")
+                 and kind not in area_rules.POSTS}
         if any(c == "X" and area_rules.line_kind(fm, x, z) and (fm["tilesets"][0 if fm["cells"][z * len(row) + x] & 0x3ff < 640 else 1], fm["cells"][z * len(row) + x] & 0x3ff) in towns
                for z, row in enumerate(fm["tiles"]) for x, c in enumerate(row)):
             want.append(mid)

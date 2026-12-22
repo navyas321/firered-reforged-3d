@@ -6439,7 +6439,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['cover'][z][x] = 0.49
         log(f"{mid}: blocked cells of no kind a player meets: {len(kindless)}, bare {len(bare)}, held covered by a lake's water sheet or a crown {len(forced)}: they take a mound (BUG-70e70b97)")
     rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)      # a cave's stone has no grass on it
-    heights['fill'] = area_rules.fill(dict(fm, forced_tree_cells=forced_tree_cells) if forced_tree_cells else fm, heights['cover'], things_by_model, rocks_by_model,
+    # outdoor-things: the cells a fence or a building is drawn on, where no made posts stand (area_rules.post_stands)
+    line_cells = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
+    heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
     # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
@@ -6737,7 +6739,8 @@ def sevii_spared(fm, built=()):
     (the port at a pier), never a wall."""
     t = fm['tiles']
     h, w = len(t), len(t[0])
-    rock = {(x, z) for z in range(h) for x in range(w) if t[z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'}
+    rock = {(x, z) for z in range(h) for x in range(w) if t[z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
+            and not area_rules.line_kind(fm, x, z)}      # outdoor-things: a made thing's cell is ground, never cliff
     opened = set()
     if len(fm.get('behaviors') or []) == w * h:
         opened = set(stand_in.opened(fm, {c: v for c, v in stand_in.warp_looks(fm).items() if v[0] == 'arrow'}))
@@ -6761,7 +6764,7 @@ def sevii_spared(fm, built=()):
 def sevii_wall_cell(fm, x, z, built=(), spared=None):
     """SV-3: a blocked cell of a Sevii map that is a cliff wall: one area_rules.fill_kind calls rock (a tree, a sign, a fence, a building's cell is ground),
     and that sevii_spared does not spare (a lone stone, the port a pier's arrow warp opens into). `spared`: sevii_spared's set, when the caller has it."""
-    if fm['tiles'][z][x] != 'X' or (x, z) in built or area_rules.fill_kind(fm, x, z) != 'rock':
+    if fm['tiles'][z][x] != 'X' or (x, z) in built or area_rules.fill_kind(fm, x, z) != 'rock' or area_rules.line_kind(fm, x, z):
         return False
     return (x, z) not in (sevii_spared(fm, built) if spared is None else spared)
 

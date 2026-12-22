@@ -122,7 +122,7 @@ def add_kerbs(made, decomp, maps):
             continue
         for z, line in enumerate(m['tiles']):
             for x, ch in enumerate(line):
-                if ch == 'X' and area_rules.line_kind(m, x, z) in ('kerb', 'statue', 'pillar'):
+                if ch == 'X' and area_rules.line_kind(m, x, z) in area_rules.MADE_LINES and area_rules.line_kind(m, x, z) != 'hedge':
                     mid = m['cells'][z * len(line) + x] & 0x3FF
                     got = pictures.rgb(m['tilesets'], mid)
                     made.setdefault('|'.join(m['tilesets']), {})[str(mid)] = list(got) if got else None

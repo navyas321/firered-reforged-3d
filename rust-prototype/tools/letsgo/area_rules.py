@@ -3299,8 +3299,35 @@ _LINES = {
     ('secondary/indigo_plateau', 'statue'): (0x29F, 0x2EF, 0x324, 0x2E0, 0x31C),
     ('secondary/indigo_plateau', 'bare'): (0x297, 0x2B7, 0x2D8, 0x307),
     ('secondary/indigo_plateau', 'pillar'): (0x2C6, 0x2C7, 0x2E8, 0x2E9, 0x2EA, 0x2EB),
+    # outdoor-things: Ruin Valley's two tall pillars beside its sealed door (their tops; the feet are walked)
+    ('secondary/sevii_islands_67', 'obelisk'): (0x32E, 0x367),
+    # the Memorial Pillar, two cells by three: one thing stood from its middle left cell, the other five take nothing
+    ('secondary/sevii_islands_45', 'memorial'): (0x2D0,),
+    ('secondary/sevii_islands_45', 'bare'): (0x2C8, 0x2C9, 0x2D1, 0x2D8, 0x2D9),
+    # Two Island's market stall: the awning, its two poles, the goods on stands, crates, pots and baskets
+    ('secondary/sevii_islands_123', 'awning'): (0x2A8, 0x2A9, 0x2AA, 0x2B0, 0x2B2),
+    ('secondary/sevii_islands_123', 'pole'): (0x2B8, 0x2BA),
+    ('secondary/sevii_islands_123', 'crate'): (0x2A0, 0x2A1, 0x2A3, 0x2AB, 0x2B3),
+    ('secondary/sevii_islands_123', 'pot'): (0x2B9, 0x2BC),
+    ('secondary/sevii_islands_123', 'basket'): (0x2BB,),
+    # the brown wooden posts, two a cell: a row along the cell (`post`) or down it (`post column`)
+    ('primary/general', 'post'): (0x0E6, 0x0F9),
+    ('primary/general', 'post column'): (0x0EA, 0x0F1, 0x0F2, 0x0F3),
+    ('secondary/fuchsia_city', 'post'): (0x308, 0x309, 0x30A),
+    ('secondary/viridian_forest', 'post column'): (0x28B, 0x28D, 0x2A6, 0x2A7),
 }
-MADE_LINES = ('hedge', 'kerb', 'statue', 'pillar')      # the kinds a piece is made or cut for; a fence takes the map's fence run, `bare` takes nothing
+POSTS = ('post', 'post column')
+# the kinds a piece is made or cut for; a fence takes the map's fence run, `bare` takes nothing
+MADE_LINES = ('hedge', 'kerb', 'statue', 'pillar', 'obelisk', 'memorial', 'awning', 'pole', 'crate', 'pot', 'basket') + POSTS
+
+
+def post_stands(fm, x, z, covered):
+    """outdoor-things: whether a post cell takes the made posts. Where the fill would put the map's own fence it still does; the posts are made where nothing
+    would show them: a cell FireRed's other rules call no fence, or one held covered (a tree's crown, a roof's edge) with no fence and no building drawn on it
+    (`fm['line_cells']`, the import's own; without it a covered cell is left as it is)."""
+    if covered:
+        return 'line_cells' in fm and (x, z) not in fm['line_cells']
+    return fill_kind(fm, x, z) != 'fence'
 LINE_METATILES = {(tileset, m): kind for (tileset, kind), ids in _LINES.items() for m in ids}
 
 
@@ -3780,17 +3807,24 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
 
     for z, row in enumerate(fm['tiles']):
         for x, ch in enumerate(row):
-            if ch != 'X' or cover[z][x] >= 0.5:
+            if ch != 'X':
+                continue
+            made = line_kind(fm, x, z)
+            if made in POSTS:
+                if not post_stands(fm, x, z, cover[z][x] >= 0.5):
+                    if cover[z][x] >= 0.5:
+                        continue
+                    made = None      # the map's own fence stands for them, as it did
+            elif cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
-            made = line_kind(fm, x, z)
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
                 continue
             if made in MADE_LINES:
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
                     # one file a colour: a stone thing is the colour of its own metatile, so the metatile is in the model's name (a hedge is one green)
-                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made, fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
+                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made.replace(' ', '_'), fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
                     made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:
