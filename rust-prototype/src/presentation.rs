@@ -2063,6 +2063,33 @@ fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f
 const POND_SINK: f32 = 0.12;
 /// The top of the kit's ground blocks (a block 0.04 thick centred at -0.015).
 const KIT_GROUND_TOP: f32 = 0.005;
+/// water-edge-unmade-maps, the foam ring: the made ponds' foam is a strip 0.15 a tile wide along the shore, its picture 0.69 a tile along it, v 0.15 at the shore to 0.85 inside
+/// (read from every donor's `_foam.glb`). One strip a cell edge not shared with the body, just inside the edge at the sheet's level (+0.002 over it): four corners and their
+/// picture coordinates, the first two on the shore line.
+const FOAM_WIDTH: f32 = 0.15;
+const FOAM_U_PER_TILE: f32 = 0.69;
+fn pond_foam_strips(cells: &[(i32, i32)], level: f32) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4])> {
+    let body: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &(x, z) in cells {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if body.contains(&(x + dx, z + dz)) {
+                continue;
+            }
+            let (cx, cz) = (x as f32 + dx as f32 * 0.5, z as f32 + dz as f32 * 0.5);
+            let (ax, az) = (-(dz as f32) * 0.5, dx as f32 * 0.5);
+            let (inx, inz) = (-(dx as f32) * FOAM_WIDTH, -(dz as f32) * FOAM_WIDTH);
+            let y = level + 0.002;
+            let along = |px: f32, pz: f32| (px * (dz != 0) as i32 as f32 + pz * (dx != 0) as i32 as f32) * FOAM_U_PER_TILE;
+            let (p0, p1) = ((cx - ax, cz - az), (cx + ax, cz + az));
+            out.push((
+                [[p0.0, y, p0.1], [p1.0, y, p1.1], [p1.0 + inx, y, p1.1 + inz], [p0.0 + inx, y, p0.1 + inz]],
+                [[along(p0.0, p0.1), 0.15], [along(p1.0, p1.1), 0.15], [along(p1.0, p1.1), 0.85], [along(p0.0, p0.1), 0.85]],
+            ));
+        }
+    }
+    out
+}
 /// The bank walls of a body as one mesh, each wall facing the water (`pond_bank_quads`), for the earth colour the kit's path has.
 fn pond_bank_mesh(cells: &[(i32, i32)], top: f32, floor: f32) -> Mesh {
     let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -10405,5 +10432,28 @@ mod pond_sunk_tests {
             other => panic!("positions: {other:?}"),
         };
         assert!(ys.iter().all(|y| *y == KIT_GROUND_TOP || *y == *level - SEA_BED_UNDER), "top at the grass, foot at the bed");
+    }
+}
+
+#[cfg(test)]
+mod pond_foam_tests {
+    use super::*;
+
+    /// A two-cell pond has a foam strip on each of its six outer edges and none on the shared one; each lies 0.15 inside the shore at the sheet's level plus 0.002, with the
+    /// donors' picture rates (0.69 a tile along the shore, v from 0.15 at the shore to 0.85).
+    #[test]
+    fn a_pond_of_two_cells_has_six_foam_strips_just_inside_its_shore() {
+        let strips = pond_foam_strips(&[(3, 4), (4, 4)], -0.12);
+        assert_eq!(strips.len(), 6);
+        for (q, uv) in &strips {
+            assert!(q.iter().all(|p| (p[1] - (-0.118)).abs() < 1e-6), "just over the sheet");
+            assert_eq!([uv[0][1], uv[1][1], uv[2][1], uv[3][1]], [0.15, 0.15, 0.85, 0.85]);
+        }
+        // the strip along the north edge (z = 3.5) of cell (3, 4): shore line x 2.5..3.5 at z 3.5, inner line 0.15 further south
+        let north = strips.iter().find(|(q, _)| q[0][2] == 3.5 && q[1][2] == 3.5 && q[0][0].min(q[1][0]) == 2.5).expect("the north strip of cell 3");
+        assert!((north.0[2][2] - 3.65).abs() < 1e-6 && (north.0[3][2] - 3.65).abs() < 1e-6, "0.15 inside, towards the water");
+        let (u0, u1) = (north.1[0][0], north.1[1][0]);
+        assert!(((u1 - u0).abs() - FOAM_U_PER_TILE).abs() < 1e-5, "0.69 of picture along one tile of shore");
+        assert!(!strips.iter().any(|(q, _)| q.iter().take(2).all(|p| p[0] == 3.5 && p[2] >= 3.5 && p[2] <= 4.5)), "no strip on the line between the cells");
     }
 }
