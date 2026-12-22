@@ -4680,7 +4680,7 @@ pub(super) fn build_ahead(
                 break;
             }
         } else {
-            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, false, &|_, _| None);
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, false);
         }
         done = true;
         break;
