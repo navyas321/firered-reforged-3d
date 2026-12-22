@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked, block_fit, tower_back, flat_caps  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -6830,6 +6830,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if stand:
         # SV-8: past an edge that meets no map lies the sea, to the horizon (as ssanne_exterior's)
         sea_edges = [d for d in ('up', 'down', 'left', 'right') if d not in {c['direction'] for c in fm['connections']}]
+    for e_ in entries_out:      # indigo-plank-stacks: Let's Go's pillars end at their flat caps
+        piece_ = os.path.join(out, os.path.basename(e_['path']))
+        if piece_.endswith('.glb') and os.path.exists(piece_) and flat_caps.cut(piece_, log, f'{mid}: {os.path.basename(piece_)}') and 'sha256' in e_:
+            e_['sha256'] = hashlib.sha256(open(piece_, 'rb').read()).hexdigest()
     entry = dict(scenes=entries_out, overlay=firered and not stand, heights='letsgo/%s_height.json' % mid, kept='letsgo/%s_kept.json' % mid,
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'], buildings_left_out=report.get('buildings_left_out', []),
