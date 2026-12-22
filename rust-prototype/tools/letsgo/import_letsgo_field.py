@@ -6641,6 +6641,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if low is not None and low < min(min(row) for row in heights['grid']):
             heights['water_floor'] = round(low, 3)
     record_water_levels(heights, water_written)
+    kept_clear = area_rules.line_no_cube(fm, heights.get('fill', []))      # kerb-mounds: no game block on a line cell
+    if kept_clear:
+        heights['no_cube'] = sorted({tuple(c) for c in heights.get('no_cube', [])} | set(kept_clear))
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     clock.mark('census')
     if mid in SHIPS:

@@ -3306,6 +3306,14 @@ def line_kind(fm, x, z):
     return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
 
 
+def line_no_cube(fm, fills):
+    """kerb-mounds: the line cells the game must not stand its own block on (<map>_walls.json, `no_cube`): where nothing stands (`bare`: the game would stand a stone
+    block on the gangway's awning cell) and where the fill's own thing is drawn (a low rail or wall leaves the cell's side open to the walls rule)."""
+    drawn = {tuple(f['cell']) for f in fills if f.get('drawn')}
+    return sorted((x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+                  if ch == 'X' and line_kind(fm, x, z) and (line_kind(fm, x, z) == 'bare' or (x, z) in drawn))
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
