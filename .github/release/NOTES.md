@@ -193,6 +193,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Saffron City: Some houses without a door are rock mounds, and mounds line the streets.
 - Maps: Most flower beds have no flowers.
 - Maps: Most rocks in the sea, and Vermilion City's two harbour posts, are not drawn.
+- Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts.
 
 **Not built yet:**
 
