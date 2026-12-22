@@ -2269,15 +2269,23 @@ def fence_runs(parts):
     return list(groups.values())
 
 
+def leans_on_blocked(fm, c, samples):
+    """True where the `samples` of cell `c` lie, taken together, toward a side of the cell that FireRed blocks (their middle is past the cell's middle that way): a fence
+    there stands along something one cannot walk into. A rail at the other side of the cell, or down its middle, stands in open ground (Route 16's north field)."""
+    mid = (world_fit.SUB - 1) / 2
+    return any(not walkable(fm, c[0] + di, c[1] + dj) and sum((sx % world_fit.SUB - mid) * di + (sz % world_fit.SUB - mid) * dj for sx, sz in samples) > 0
+               for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+
 def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells=()):
     """safari-cells part 2 (decided 12-21): a fence RUN (`fence_runs`: all its posts and rails in one line) that holds a SLIVER, 1 to 7 of the 16 samples of a cell one walks on
     (not a door's, `free`) that the census does not name, moves as one piece at right angles to its line by at most a quarter tile (RUN_SLIDES, smallest first) when that leaves
     it no sample in any such cell, names no cell the census did not name before, keeps its base on the ground and stays inside the map. A run that cannot be cleared this way
     stays as it is (one line in `notes`); no sliver is cut off and no single post is moved out of its line (a run needs a box at most RUN_WIDTH across and twice as long as
     across). A run with a sample in `keep_cells` is left. `others`: the parts of every other low piece, whose samples count toward a cell's half as the census counts them.
-    A run (or a lone post) that stays and holds a sliver of a cell whose four sides are all cells one walks on stands in the open, beside nothing FireRed blocks (a rail down
+    A run (or a lone post) that stays and holds a sliver of a cell that does not lean toward a blocked side of it (`leans_on_blocked`) stands in the open (a rail down
     the middle of a way, rails across a field: BUG route16-rails, route16): its triangles with a sample in such a cell are taken away (`cut`), as the sliver triangles of a fence
-    are (the design of 12-21); a sliver beside a blocked cell stays as it was.
+    are (the design of 12-21); a sliver toward a blocked cell stays as it was.
     Returns dict(moved={part key: fit for moved_part}, cut=[triangles], notes=[one line each]))."""
     res = dict(moved={}, cut=[], notes=[])
     free, keep_cells = set(free), set(keep_cells)
@@ -2290,7 +2298,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
 
     def open_cut(cur, found, where):
         """The triangles of the run `cur` with a sample in a sliver cell of `found` that has no blocked side, noted."""
-        opened = {c for c in found if all(walkable(fm, c[0] + di, c[1] + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+        opened = {c for c, ss in found.items() if not leans_on_blocked(fm, c, ss)}
         if not opened:
             return
         taken = []
@@ -2302,7 +2310,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
                 if any(cell(s) in opened for s in own):
                     taken.append(tri)
         res['cut'] += taken
-        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on with no blocked side cut away (open sliver)")
+        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on, away from any blocked side, cut away (open sliver)")
 
     def own(p):
         if id(p) not in memo:
