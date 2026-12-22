@@ -257,6 +257,23 @@ mod tests {
         }
     }
 
+    /// FireRed's FieldCallback_Surf: SetPlayerAvatarTransitionFlags(PLAYER_AVATAR_FLAG_SURFING) replaces the avatar's flags, so a rider who uses Surf at the
+    /// water is put off the bicycle and is on the water on the Pokemon that carries him (the Cycling Road's shore, Route 18's masters), not left riding over it.
+    #[test]
+    fn surf_from_the_bicycle_puts_him_off_it_and_on_the_water() {
+        let w = world();
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(8, 16);
+        g.facing = SOUTH;
+        g.mount = Some(crate::riding::Mount::bicycle());
+        assert!(g.start_surf(&w, Surfer { species: 131, slot: 0, pid: 0 }), "the jump onto the water starts from the bicycle");
+        assert!(g.mount.is_none(), "he is off the bicycle");
+        for _ in 0..JUMP_FRAMES + 1 {
+            g.tick(&w, Input::default());
+        }
+        assert_eq!((g.position, g.mount.is_none(), g.surf.is_some()), (Cell(8, 17), true, true));
+    }
+
     /// FH-5, RD-8 through the player's own keys: A at Pallet's pond asks the field for the surf (one press, no question); once it is
     /// answered he is on the water on FH-17's Pokemon at the run's speed; walking at the land takes him off, one press.
     #[test]

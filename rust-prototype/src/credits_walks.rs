@@ -15,6 +15,10 @@ fn at(world: &World, map: &str, cell: Cell) -> Game {
     g.position = cell;
     g.elevation = world.map(map).elevation(cell);
     g.previous = (map.into(), cell);
+    // After the credits he has the bicycle: on the Cycling Road he rides it (the slope's pull, MB_CYCLING_ROAD_PULL_DOWN, takes a rider south and a walker is not taken).
+    if matches!(map, "route16" | "route17" | "route18") {
+        g.mount = Some(crate::riding::Mount::bicycle());
+    }
     g
 }
 
