@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / 'letsgo'))
 import import_letsgo_kit as kit  # noqa: E402
 
-TOOLS = HERE.parent
+TOOLS = HERE
 GENERAL, BUILDING = 'gTileset_General', 'gTileset_Building'
 
 
