@@ -62,11 +62,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Fuchsia City's Mart is a Mart, Two Island has its Game Corner and Seven Island's Trainer Tower is a tower.
 - Rock mounds no longer stand on buildings' walls, as in Pewter City, Viridian City and at the Indigo Plateau.
 - At a cave's way out no grey sheet lies over the floor and hides you, as in Cerulean Cave 1F.
+- Cliff tops and lawn lips no longer hang over part of a path and hide RED's legs.
 
 **Rooms**
 
 - The small things on the walls are there: the harbors' windows, the lifts' buttons, lamps and rail, the Museum's panels and the Gyms' emblems.
-- Plants, shutters, binoculars, rubble, meals and signs have their own shapes, not plain blocks.
+- Shutters in the Pokémon Mansion and the Rocket Hideout, and the sign in the Cinnabar lab's entrance, have their own shapes, not plain blocks.
 
 ### Known problems
 
