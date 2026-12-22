@@ -235,7 +235,14 @@ def entries(fm, maps, ports=False):
         # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
         arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
         e['arrow'] = arrows.pop() if len(arrows) == 1 else None
-    return out
+    # BUG-26a22704: a warp into an outdoor map that walks one straight onto rock stairs (MB_ROCK_STAIRS) is a way up by steps, no mouth and no building.
+    return [e for e in out if not (e['arrow'] and not maps.get(e['map'], {}).get('indoor') and all(_stairs_ahead(fm, x, z, e['arrow']) for x, z in e['cells']))]
+
+
+def _stairs_ahead(fm, x, z, arrow):
+    behaviours, w = fm.get('behaviors') or [], len(fm['tiles'][0])
+    dx, dz = {'right': (1, 0), 'left': (-1, 0), 'up': (0, -1), 'down': (0, 1)}[arrow]
+    return bool(behaviours) and 0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and behaviours[(z + dz) * w + x + dx] == 0x2A
 
 
 # pokefirered include/constants/metatile_behaviors.h:74-77: the arrow warps, each with the step that takes one through it.
