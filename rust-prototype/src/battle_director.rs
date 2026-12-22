@@ -1139,7 +1139,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::ExpBar { side, from, to, max, level_up, stats } => {
                 beats.push(Beat::ExpFill { side: usize::from(*side), from: *from, to: *to, max: *max, level_up: *level_up, stats: *stats });
             }
-            ShowEvent::LevelUpStats { before, after, .. } => beats.push(Beat::LevelUp { before: *before, after: *after }),
+            ShowEvent::LevelUpStats { before, after, .. } => beats.extend([Beat::Sound(Ask::Hook("level.box"), 0.), Beat::LevelUp { before: *before, after: *after }]),
             ShowEvent::BallRock => beats.push(Beat::Rock),
             ShowEvent::BallClick => {
                 clicked = true;

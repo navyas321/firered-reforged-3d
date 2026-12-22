@@ -108,12 +108,20 @@ pub(super) fn answer_on_road(game: &mut Game, world: &World, party: &[Pokemon], 
             _ => None,
         };
         match to {
-            Some(mount) => game.mount = Some(mount),
+            Some(mount) => mount_by_ask(game, mount),
             None => game.dialogue = Some((String::new(), vec![riding::CANT_DISMOUNT.to_string()], 0)),
         }
         return;
     }
     answer(game, world, party, data, land_speed, asked, refusal);
+}
+
+/// He gets on what an ask names. Getting on the BICYCLE rings its bell (ItemUseOnFieldCB_Bicycle); being put on it by a script or by the Cycling Road does not.
+fn mount_by_ask(game: &mut Game, mount: Mount) {
+    if mount.species == Mount::BICYCLE && !game.mount.is_some_and(|m| m.species == Mount::BICYCLE) {
+        super::sound_device::ask("bike.bell");
+    }
+    game.mount = Some(mount);
 }
 
 /// The answer to an ask, the one rule for the BAG and the card: nothing while a script runs or a line is up; the same use that got
@@ -145,9 +153,7 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
         Ask::Ride => (0..party.len()).find_map(|slot| on(game, slot)),
     };
     match mount {
-        Some(m) => {
-            game.mount = Some(m);
-        }
+        Some(m) => mount_by_ask(game, m),
         // Riding is allowed here, but nobody of the team may carry him: the ride button's tap says so (RD-2).
         None if asked == Ask::Ride && game.can_ride_here(world) => game.dialogue = Some((String::new(), vec![NO_MOUNT.to_string()], 0)),
         None => game.dialogue = Some((String::new(), vec![refusal], 0)),
@@ -638,6 +644,17 @@ mod tests {
     /// The Cycling Road (FieldUseFunc_Bike, item_use.c 254-266): with FLAG_SYS_ON_CYCLING_ROAD set, the BICYCLE (the BAG's use, a card's GET
     /// OFF, the ride button) does not get him off: gText_CantDismountBike, and he is still on it; off the road the same asks get him
     /// off as they always do.
+    /// BUG-11adf03a: the bell rings when an ask puts him on the bicycle, and not for a Pokemon or for staying on.
+    #[test]
+    fn getting_on_the_bicycle_rings_its_bell() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut g = Game::new(&world, "route17");
+        super::super::sound_device::take_asked_here();
+        mount_by_ask(&mut g, Mount::bicycle());
+        mount_by_ask(&mut g, Mount::bicycle());
+        assert_eq!(super::super::sound_device::take_asked_here(), ["bike.bell"]);
+    }
+
     #[test]
     fn on_the_cycling_road_the_rider_cannot_get_off() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();

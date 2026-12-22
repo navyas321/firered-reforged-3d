@@ -242,3 +242,26 @@ def test_a_tables_middle_slab_is_no_bar(tmp_path):
     assert room_cover.straight_run(src, dst) is None and not os.path.exists(dst)
     rooms.counter_piece(src, 2.0, 1.0, long=2.0)
     assert room_cover.straight_run(src, dst) is not None, 'a counter stands on the floor and is a bar'
+
+
+def test_a_bank_with_a_gap_mid_way_still_gives_its_bar(tmp_path):
+    """celadon-corner-red-boxes (BUG-0644938d): the Game Corner's slot bank is two halves with a gap between them, so the slab cut from its middle was empty and
+    its bare cells stood as plain blocks in FireRed's colours. The bar is then cut from the middle of one half."""
+    pos, idx = [], []
+    for x0, x1 in ((-3.0, -0.6), (0.6, 3.0)):
+        base = len(pos)
+        pos += [(x, y, z) for x in (x0, x1) for y in (0.0, 1.0) for z in (-0.4, 0.4)]
+        for face in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)):
+            idx += [base + face[i] for i in (0, 1, 2, 0, 2, 3)]
+    blob = b"".join(struct.pack("<3f", *p) for p in pos) + struct.pack("<%dH" % len(idx), *idx)
+    head = json.dumps({"asset": {"version": "2.0"}, "buffers": [{"byteLength": len(blob)}],
+                       "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 12 * len(pos)}, {"buffer": 0, "byteOffset": 12 * len(pos), "byteLength": 2 * len(idx)}],
+                       "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(pos), "type": "VEC3"}, {"bufferView": 1, "componentType": 5123, "count": len(idx), "type": "SCALAR"}],
+                       "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}], "nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}).encode()
+    head += b" " * (-len(head) % 4)
+    blob += b"\0" * (-len(blob) % 4)
+    src, dst = str(tmp_path / "bank.glb"), str(tmp_path / "run.glb")
+    with open(src, "wb") as f:
+        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + blob)
+    size = room_cover.straight_run(src, dst)
+    assert size and abs(size[0] - 0.8) < 1e-5 and abs(size[1] - 1.0) < 1e-5, size

@@ -35,8 +35,19 @@ PICTURES = {
 }
 
 
+def ball_places(path=None, size=(N, N)):
+    """A made-up layout: the left half is the cap's dome seen from above (columns round the ball, rows from its crown down)."""
+    out = np.full((size[0], size[1], 3), np.nan)
+    for row in range(size[0]):
+        for col in range(size[1] // 2):
+            up = (row + 0.5) / size[0] * np.pi / 2
+            round_ = (col + 0.5) / (size[1] // 2) * 2 * np.pi
+            out[row, col] = (np.sin(up) * np.sin(round_), np.cos(up), np.sin(up) * np.cos(round_))
+    return out
+
+
 def look_of(kind):
-    return balls.own_picture(kind, PICTURES)
+    return balls.own_picture(kind, PICTURES, ball_places())
 
 
 def test_1_the_seven_are_the_seven_brilliant_diamond_makes():
@@ -61,7 +72,26 @@ def test_3_only_the_cap_takes_the_colour_the_rest_of_the_picture_is_the_packs_ow
             assert np.array_equal(out[:, N // 2:], PICTURES[source][:, N // 2:]), k
         cap = out[:, :N // 2]
         # the cap's mean is of the target's hue: its strongest channel is the target's
-        assert int(np.argmax(cap.mean(axis=(0, 1)))) == int(np.argmax(target)), k
+        plain = balls.own_picture(k, PICTURES)[:, :N // 2]
+        assert int(np.argmax(plain.mean(axis=(0, 1)))) == int(np.argmax(target)), k
+
+
+def test_3b_twelve_kinds_twelve_looks():
+    looks = dict({k: look_of(k) for k in balls.OWN_BALLS}, **{k: PICTURES[k] for k, _ in balls.BALLS})
+    assert len(looks) == 12
+    kinds = sorted(looks)
+    for i, a in enumerate(kinds):
+        for b in kinds[i + 1:]:
+            assert not np.allclose(looks[a], looks[b], atol=0.02), (a, b)
+
+
+def test_3c_each_of_the_seven_wears_marks_over_its_colour():
+    for k in balls.OWN_BALLS:
+        marked, plain = look_of(k), balls.own_picture(k, PICTURES)
+        changed = np.any(np.abs(marked - plain) > 0.02, axis=2)
+        assert changed[:, :N // 2].sum() >= 4, (k, 'no mark')
+        assert not changed[:, N // 2:].any(), (k, 'a mark off the cap')
+        assert changed[:, :N // 2].sum() < N * N // 2, (k, 'the marks hide the colour')
 
 
 def test_4_the_caps_light_and_shade_stay():
@@ -90,16 +120,16 @@ def test_5_the_import_makes_each_from_its_source_pack_with_its_own_picture():
         open(out, 'wb').write(b'glb')
         return dict(clips=9)
 
-    saved = (balls.pack_path, balls.exported_textures, balls.char2glb.convert)
-    balls.pack_path, balls.exported_textures, balls.char2glb.convert = fake_pack_path, fake_export, fake_convert
+    saved = (balls.pack_path, balls.exported_textures, balls.char2glb.convert, balls.places)
+    balls.pack_path, balls.exported_textures, balls.char2glb.convert, balls.places = fake_pack_path, fake_export, fake_convert, ball_places
     try:
         entries, failed = {}, []
         got = balls.own_balls('romfs', os.path.join(work, 'models'), entries, {}, failed)
     finally:
-        balls.pack_path, balls.exported_textures, balls.char2glb.convert = saved
+        balls.pack_path, balls.exported_textures, balls.char2glb.convert, balls.places = saved
     assert failed == [] and sorted(got) == sorted('ball_' + k for k in balls.OWN_BALLS)
     assert set(entries) == set(got)
-    pics = [v[1] for v in made.values()]
+    pics = [v[1] for v in made.values()][1::2]      # each ball is converted twice: plain, then with its marks
     for i in range(len(pics)):
         for j in range(i + 1, len(pics)):
             assert not np.array_equal(pics[i], pics[j]), 'two balls were made with one picture'
