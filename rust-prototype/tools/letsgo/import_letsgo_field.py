@@ -574,12 +574,12 @@ def bridge_offset(md):
     return (md.get('bridge_lead') or md)['offset']
 
 
-def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid, kind=None, what='paving and stone'):
+def lay_paving_holes(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid, kind=None, what='paving and stone', still=None):
     """paving-holes-laid: (`cut_mark` less the holes `hole_lay.lay_holes` lays, the `lay` for gf2glb.convert or None): paving and stone over a staying hole is
     cut at the sample lines and laid on the walked height instead of dropped for the game's sheet."""
     root = md['root']
     info = hole_lay.layers(md['rec']['m'], root, w, h, res, offset, kind=kind)
-    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res)
+    laid = hole_lay.lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res, still=still)
     n = sum(map(sum, laid))
     if not n:
         return cut_mark, None
@@ -6120,10 +6120,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # ground-holes-uncut (design GROUND-HOLES-1221): a hole the model's own ground stands within NEAR of the walked height under in every one of its
             # samples needs no cut: it stays the model's, whole. Never a walk hole, a sample under the model's water, or a ledge or stairs cell.
             cut_mark = uncut_near_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
-            cut_mark, lay_p = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
+            still = None if seam_grid is None else [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, seam_grid)]      # the walk without what the seams did to it
+            cut_mark, lay_p = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, still=still)
             # lawn-holes-laid (the README's Cerulean lawn): the same for a lawn or soil hole, whose model ground each sample has (the game's flat sheet of the hole
             # wore a stair of one dirt weight a sample): the model's own ground, vertex weights and all, on the walked height
-            cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground')
+            cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground', still=still)
             md['lay'] = hole_lay.merge_lays(lay_p, lay_l)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample

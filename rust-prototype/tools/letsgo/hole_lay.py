@@ -98,19 +98,23 @@ def _holes(mark):
             yield hole
 
 
-def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None):
+def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None, still=None):
     """The samples of every hole of `mark` laid: a boolean grid. A hole (marked samples touching by an edge or a corner) is laid whole or not at all, when
     under each sample `info` (`layers`) has paving or stone only, one layer (highest - lowest <= `one`), within `reach` of the walked height `grid`, and no
     sample is in `never` (a set of (i, j): walk holes, water, ledge and stairs cells). `mark` is not changed.
     route14-entrance-again: with `res` (samples to a cell) a hole is laid CELL BY CELL: a cell of the hole (its samples that are marked) is laid when each of them passes, and a
-    cell with one that does not (a ledge, a walk hole, a slab with a lawn lip over it) is left to its own rules, the game's sheet; the cells beside it that pass are still laid."""
+    cell with one that does not (a ledge, a walk hole, a slab with a lawn lip over it) is left to its own rules, the game's sheet; the cells beside it that pass are still laid.
+    `still`: the height map without what the seams did to it. A walk eased down to a neighbour (Route 14 to Route 15, 1.27) leaves the model's ground where it was: it is
+    within reach of that height, and is laid on the walked one."""
     h = len(mark)
     w = len(mark[0]) if h else 0
     out = [[False] * w for _ in range(h)]
     eps = 1e-9
     def passes(i, j):
         v = info[j][i] if j < len(info) and i < len(info[j]) else None
-        return not ((i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps or abs(v[0] - grid[j][i]) > reach + eps or abs(v[1] - grid[j][i]) > reach + eps)
+        if (i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps:
+            return False
+        return any(abs(v[0] - g[j][i]) <= reach + eps and abs(v[1] - g[j][i]) <= reach + eps for g in (grid, still) if g is not None)
 
     for hole in _holes(mark):
         if res:
