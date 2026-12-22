@@ -194,7 +194,7 @@ SilphCo | 3f0 3f1 3f2 3f3 | table | orange-top table
 SilphCo | 3f8 3f9 | table | front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)
 PokemonMansion | 2a1 2a3 2a9 2ab 2b1 2b3 2e3 2e4 2a0 2a2 2a4 2a5 2ad 2a8 2aa 2ac 2b2 2b4 2bd 2bf 340 2c7 2cd 2ce 2cf 2d3 2d4 2dc 2ed 2ee 2ef 2f3 2fb 303 2f4 2fc 304 2f5 2f6 2f7 32d 32e 331 339 341 332 33a 342 335 336 350 358 360 368 370 362 36a 372 328 330 338 367 374 | wall | walls, wall foot and pillars (ruined mansion)
 PokemonMansion | 2cb 2cc 37c | rubble | broken floor and rocks
-PokemonMansion | 2c5 | stairs | small wooden steps (walkable)
+PokemonMansion | 2c5 | pillar | the shaft of a column (red cap and foot, ribbed cream shaft; blocked)
 PokemonMansion | 2d0 2d1 2d2 2d8 2d9 2da 2e0 2e1 2e2 | stairs down | 3x3 with pink rail
 PokemonMansion | 2d5 2d6 2d7 2de 2df 2e6 2e7 32f 337 | stairs up | 3x3 with pink rail (32f 337: a 1x2 stair end)
 PokemonMansion | 2f0 2f1 35a | chair | blue chair (walkable)
