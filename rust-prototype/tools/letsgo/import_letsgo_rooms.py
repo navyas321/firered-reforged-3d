@@ -3242,6 +3242,69 @@ def wall_trim(model, texdir):
     return out or None
 
 
+def shown_rows(faces, height):
+    """lorelei-glass-walls: the rows (0 at the top) of a picture `height` rows high that `faces` ((three positions, three picture coordinates)) show while they carry
+    it upright, v running up the face. A face that carries it turned shows no row from end to end and is not counted."""
+    got = [False] * height
+    for p, uv in faces:
+        rates = face_rates(p[0], p[1], p[2], (uv[0][0], 0.0), (uv[1][0], 0.0), (uv[2][0], 0.0))
+        upright = face_rates(p[0], p[1], p[2], (0.0, uv[0][1]), (0.0, uv[1][1]), (0.0, uv[2][1]))
+        if upright is None or (rates is not None and rates[1] >= upright[1]):
+            continue
+        rows = [1.0 - v for _, v in uv]      # (gf2glb's reading: picture coordinates run up)
+        lo, hi = min(rows), max(rows)
+        for i in range(height):
+            r = (i + 0.5) / height
+            if math.floor(hi - r) >= math.ceil(lo - r):
+                got[i] = True
+    return got
+
+
+def thin_line(im, y):
+    """Row `y` lies in a thin line across a flat field: lighter (or darker) than the rows a 32nd of the picture above and below, which are about alike."""
+    step = max(im.height // 32, 1)
+    above, here, below = (sum(im.crop((0, at % im.height, im.width, at % im.height + 1)).convert("RGB").resize((1, 1), 2).getpixel((0, 0))) for at in (y - step, y, y + step))
+    return abs(above - below) <= 60 and (here - above) * (here - below) > 0 and min(abs(here - above), abs(here - below)) >= 18
+
+
+def paint_unshown(src, dst, shown):
+    """`src` written to `dst` with every row `shown` does not name taken from the nearest row it names (round the picture's repeat, the upper one half way).
+    False, and nothing written, when every row or no row is shown."""
+    if all(shown) or not any(shown):
+        return False
+    from PIL import Image
+    with Image.open(src) as opened:
+        im = opened.convert("RGBA" if "A" in opened.getbands() else "RGB")
+    out, h = im.copy(), len(shown)
+    for y in range(h):
+        if not shown[y]:
+            near = next((y + d) % h for n in range(1, h) for d in (-n, n) if shown[(y + d) % h])
+            out.paste(im.crop((0, near, im.width, near + 1)), (0, y))
+    lines = [y for y in range(h) if thin_line(out, y)]      # a sheet's border light is no paint of the wall (read on the painted strip: its flanks are shown rows)
+    for y in lines:
+        near = next((y + d) % h for n in range(1, h) for d in (-n, n) if (y + d) % h not in lines)
+        out.paste(out.crop((0, near, out.width, near + 1)), (0, y))
+    out.save(dst)
+    return True
+
+
+def trim_faces(model, texdir, t):
+    """The upright faces at the model's bounds that wear picture `t`, each (three positions, three picture coordinates): what `shown_rows` reads."""
+    (x0, x1), (z0, z1) = room_box(model)
+    near, out = 40.0, []
+    roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    for mi, f, cols, _ in model.triangles(roots):
+        mat = model.m["materials"][mi]
+        sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        if not sh or gf2glb.tex_name(model.m, mat, sh) != t or 3 not in cols:
+            continue
+        p = [cols[0][v][:3] for v in f]
+        cx, cz = sum(q[0] for q in p) / 3, sum(q[2] for q in p) / 3
+        if x0 - near <= cx <= x1 + near and z0 - near <= cz <= z1 + near and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) <= near:
+            out.append((p, [cols[3][v][:2] for v in f]))
+    return out
+
+
 def wall_texture(model, texdir):
     """RC-2, by shape: the wall picture is the material covering the most area of the model's own upright faces at
     the room's outer bounds that reach its wall height (four fifths of the tallest there or more; the walls the model
@@ -4299,6 +4362,17 @@ def panel_piece(out, w, d, colour=None):
     frame = [((-hx, 1.0, -hz), (hx, 1.8, -hz + 0.04))]
     inner = [((-hx * 0.88, 1.06, -hz + 0.04), (hx * 0.88, 1.74, -hz + 0.06))]
     return _made_parts(out, [("frame", tone(colour, (0.45, 0.34, 0.22, 1.0), 0.7), frame), ("face", tone(colour, (0.85, 0.80, 0.68, 1.0), 1.2), inner)])
+
+
+def round_window_piece(out, w, d, colour=None):
+    """The Fighting Dojo's round window (R15: FireRed's shape, Let's Go has none): a wooden ring, pale glass and two crossed bars, hung on the wall behind its
+    cells with its middle 1.6 up. Facing south like the other makers."""
+    r, hz, cy = max(min(w, 1.0) - 0.16, 0.3) / 2, max(d, 0.1) / 2, 1.6
+    wood = (0.40, 0.25, 0.15, 1.0)
+    ring = [("disc", 0.0, cy, -hz + 0.02, r, 0.04, 24)]
+    glass = [("disc", 0.0, cy, -hz + 0.045, r * 0.8, 0.01, 24)]
+    bars = [((-r * 0.8, cy - 0.02, -hz + 0.05), (r * 0.8, cy + 0.02, -hz + 0.06)), ((-0.02, cy - r * 0.8, -hz + 0.05), (0.02, cy + r * 0.8, -hz + 0.06))]
+    return _made_parts(out, [("frame", wood, ring), ("glass", (0.62, 0.80, 0.90, 1.0), glass), ("bars", wood, bars)])
 
 
 def pillar_piece(out, w, d, colour=None):
@@ -6344,14 +6418,22 @@ def make_rooms(run, rooms, log=print, announce=None):
             if is_sheet(cells):
                 entry["wall"]["once"] = True
             # O2: the wall's bands (a wainscot, a cornice), in every room.
-            trim = wall_trim(own, texdir)
-            if trim:
+            bands = wall_trim(own, texdir)
+            if bands:
                 entry["wall"]["trim"] = []
-                for one in trim:
-                    file = f"{own.folder}_{one['texture']}.png"
-                    copies.append((os.path.join(texdir, one["texture"] + ".png"), os.path.join(dest, file)))
-                    entry["wall"]["trim"].append({**one, "texture": "letsgo/rooms/" + file})
-                    log(f"rooms: {name}: wall band {file} {one['share']:.0%}, {one['band']}")
+                for trim in bands:
+                    file = f"{own.folder}_{trim['texture']}.png"
+                    from PIL import Image
+                    with Image.open(os.path.join(texdir, trim["texture"] + ".png")) as im:
+                        shown = shown_rows(trim_faces(own, texdir, trim["texture"]), im.height)
+                    mended = f"{own.folder}_{trim['texture']}_shown_{room['letsgo'].replace('/', '_')}.png"
+                    if paint_unshown(os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, mended), shown):      # lorelei-glass-walls: a sheet's other parts
+                        log(f"rooms: {name}: wall trim {file}: {shown.count(False)} of {len(shown)} rows no wall of the room shows are painted out")
+                        file = mended
+                    else:
+                        copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
+                    entry["wall"]["trim"].append({**trim, "texture": "letsgo/rooms/" + file})
+                    log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
@@ -7002,7 +7084,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
+            how = piece_how(rooms_data, name, kind, made_by_how, scoped(table["kinds"][kind], name))
             maker = MAKERS[how]
             tint = made_colour(rooms_data, name, kind) or cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
             if how == "stool":
@@ -7640,7 +7722,7 @@ def quay_rail_piece(out, w, d, colour=None):
     return _made_parts(out, [("rail", tone(colour, (0.22, 0.61, 0.45, 1.0)), [((-w / 2, 0.6, -0.1), (w / 2, 0.72, 0.1))])])
 
 
-MAKERS.update({"quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
+MAKERS.update({"round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
@@ -7653,6 +7735,12 @@ def made_how(rooms_data, name, kind):
         if r["map"] == name and r["kind"] == kind:
             return r["how"]
     return None
+
+
+def piece_how(rooms_data, name, kind, made_by_how, info):
+    """The maker of a made piece: the rooms table's row for this room, else a flat wall thing's own maker (`FLAT_WALL`: the maker its name gives is a box, which
+    stood for a gym's crest and a lift's lamp rail), else the one its name gives (`made_by_how`), else the kind table's."""
+    return made_how(rooms_data, name, kind) or (info.get("made") if info.get("made") in FLAT_WALL else None) or made_by_how.get(kind) or info["made"]
 
 
 def row_in(c, name):

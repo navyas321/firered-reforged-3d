@@ -1,0 +1,9 @@
+{
+  "id": "no-bush-on-a-buildings-wall",
+  "areas": [
+    "pallet"
+  ],
+  "at": "1.4.0",
+  "changes": "No bush fills the part of a building's wall that its model leaves bare",
+  "gains": "Pallet Town's houses and lab without bushes in their walls"
+}
