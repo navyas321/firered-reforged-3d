@@ -223,3 +223,11 @@ def test_a_picture_with_no_repeat_up_the_wall_is_no_wall(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "wall_rates", rates)
     wall, _ = measured(tmp_path, monkeypatch, [("wall1", shell(0.0, 3.0, 0)), ("wall2", shell(0.0, 3.0, 6)), ("wall3", shell(0.0, 3.0, 6, back=0.1))])
     assert wall == "lower"
+
+
+def test_a_header_on_top_of_the_wall_is_a_band_and_not_the_wall(tmp_path, monkeypatch):
+    # The Mart (BUG-2a2af189): the wall 0..2, a dark header 2..3 standing a little proud on top of it, a glass cooler 1.9 high before it.
+    header = [upright(0.0, 10.0, 2.02, 3.0, 0.6, 2), west(0.6, 0.0, 11.0, 2.02, 3.0, 2), east(9.4, 0.0, 11.0, 2.02, 3.0, 2)]
+    wall, trim = measured(tmp_path, monkeypatch, [("wall_01", shell(0.0, 2.0, 0)), ("wall_02", header), ("a1b2", [upright(4.0, 6.0, 0.0, 1.9, 0.2, 6)] * 2)])
+    assert wall == "lower"
+    assert [(t["texture"], t["band"]) for t in trim or []] == [("upper", [2.02, 3.0])]

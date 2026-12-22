@@ -2985,7 +2985,8 @@ def wall_faces(model, texdir):
                 continue
             sides = (("W", abs(cx - x0), nx, pa[2], pb[2], pc[2]), ("E", abs(cx - x1), -nx, pa[2], pb[2], pc[2]),
                      ("N", abs(cz - z0), nz, pa[0], pb[0], pc[0]), ("S", abs(cz - z1), -nz, pa[0], pb[0], pc[0]))
-            side, run = next(((s, (min(q), max(q))) for s, d, inward, *q in sides if d <= WALL_EDGE and inward / size > 0.7), (None, None))
+            proud = 0.2 * UNIT if min(pa[1], pb[1], pc[1]) >= FLOOR_Y + 1.5 * UNIT else 0.0      # a header stands a little proud of its wall
+            side, run = next(((s, (min(q), max(q))) for s, d, inward, *q in sides if d <= WALL_EDGE + proud and inward / size > 0.7), (None, None))
             if side is None and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) > near:
                 continue
             thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | tokens(t)) & thing_words())      # (by its part, material or picture)
@@ -3177,9 +3178,9 @@ def wall_trim(model, texdir):
         return None
     wall = max(m[0], key=m[0].get)
     _, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
-    found = room_shell.bands(faces, wall, FLOOR_Y, top, side_lengths(model))
+    found = room_shell.bands(faces, wall, FLOOR_Y, top, side_lengths(model), UNIT)
     base = min([lo for lo, _ in m[2].values()] + [lo for _, lo, _, _ in found])      # a wainscot may start under the wall over it
-    span, _ = wall_rates([f for f in faces if f.low < top])
+    span, _ = wall_rates([f for f in faces if f.low < top or f.picture in {t for t, *_ in found}])
     out = [{"texture": t, "cells": cells_per_repeat(span, t), "share": round(share, 2), "band": [round((lo - base) / UNIT, 3), round((hi - base) / UNIT, 3)], "post": 0}
            for t, lo, hi, share in found if t in span]
     return out or None

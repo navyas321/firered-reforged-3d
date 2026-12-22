@@ -37,11 +37,15 @@ def along_the_side(faces, lengths):
     return [f for f in faces if f.side and ((f.side, "part", f.part) in long or (f.side, "picture", f.picture) in long)]
 
 
-def bands(faces, wall, floor, top, lengths):
+def bands(faces, wall, floor, top, lengths, unit=None):
     """O2: the pictures beside the wall's own that run along a side (`along_the_side`), each a band of its own height: a wainscot, a cornice. Faces that
     start over the storey's `top` are another storey's. [(picture, low, high, share of the sides' faces' area)], lowest first."""
+    over = []      # a header standing on the wall's own picture is this wall's (the Mart's), though it starts over the storey's top
+    head = max((f.high for f in along_the_side([f for f in faces if f.picture == wall and f.low < top], lengths)), default=None)
+    if unit and head is not None:
+        over = [f for f in faces if f.picture != wall and f.low >= top and abs(f.low - head) <= 0.15 * unit and f.high <= floor + 3.1 * unit]
     held = {}
-    for f in along_the_side([f for f in faces if f.low < top], lengths):
+    for f in along_the_side([f for f in faces if f.low < top] + over, lengths):
         a, lo, hi = held.get(f.picture, (0.0, f.low, f.high))
         held[f.picture] = (a + f.area, min(lo, f.low), max(hi, f.high))
     total = sum(a for a, _, _ in held.values())
