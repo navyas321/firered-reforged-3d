@@ -889,7 +889,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 // A door's cell (the way out of a house) takes him on when he walks off it, as a player holds a key toward the wall or the mat: each way, a few frames.
                 // The warp's own way first: another key walks him off a directional stairs or an arrow warp, and its own is then pressed beside it (Pokemon Tower's
                 // and the Lost Cave's stairs "do not take him on").
-                let way = { let sim = app.world().resource::<Simulation>(); let m = sim.world.map(&cur); m.warps.iter().find(|w| w.at == pos).and_then(|w| m.warp_way(w)) };
+                let way = { let sim = app.world().resource::<Simulation>(); let m = sim.world.map(&cur); m.warps.iter().find(|w| w.at == sim.game.position).and_then(|w| m.warp_way(w)) };
                 for d in push_order(way) {
                     pushes.push(format!("{d:?} from {:?}", here(app).1));
                     // The key is HELD a few ticks: the first only turns him toward it (FireRed turns in place before it steps), and an exit mat's arrow warp (MB_WEST_ARROW_WARP, or
