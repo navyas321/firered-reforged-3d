@@ -107,8 +107,9 @@ def fit_to_cells(size, cells, lumps):
             share_z = max(0.0, min(z1, z + d) - max(z0, z)) / (z1 - z0) if z1 > z0 else float(z <= z0 <= z + d)
             total += area * share_x * share_z
         return total
-    xs = {v for x0, x1, *_ in lumps for v in (x0, x1 - w)}
-    zs = {v for _, _, z0, z1, _ in lumps for v in (z0, z1 - d)}
+    edges = sorted(lumps, key=lambda p: -p[4])[:16]      # (the window's places: at the edges of the largest; every edge of hundreds of lumps was minutes a room)
+    xs = {v for x0, x1, *_ in edges for v in (x0, x1 - w)}
+    zs = {v for _, _, z0, z1, _ in edges for v in (z0, z1 - d)}
     best = max(((held(x, z), -x, -z, x, z) for x in xs for z in zs), default=None)
     if best and best[0] >= sum(a for *_, a in lumps) / 2:
         return "window", ((best[3], best[3] + w), (best[4], best[4] + d))
