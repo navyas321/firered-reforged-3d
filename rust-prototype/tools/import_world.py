@@ -640,6 +640,13 @@ def kind_metatiles(kind,primary,secondary):
         _kinds[key]=out
     return _kinds[key]
 
+# flower-beds: FireRed's flower bed is metatile 4 of the general tileset (its tiles are animated, data/tilesets/primary/general/anim/flower). It was lettered
+# 'p', a path, so the game painted a path there and never drew its flower ('f').
+FLOWER_BED=('gTileset_General',4)
+def tile_letter(behavior,word,primary):
+    mid=word&1023
+    return ('W' if behavior in [0x10,0x11,0x12,0x15] else 'g' if behavior==2 else 'L' if behavior in [0x38,0x39,0x3a,0x3b] else
+            'X' if (word>>10)&3 else 'f' if (primary,mid)==FLOWER_BED else 'p' if mid in [1,4,0x20,0x21,0x28,0x29] else '.')
 def decode_layout(layout):
     """One layout's cells and what is read from them: behaviours, terrains, encounter types and the tile letters."""
     width=layout['width'];height=layout['height']
@@ -657,9 +664,8 @@ def decode_layout(layout):
     for y in range(height):
         row=''
         for x in range(width):
-            i=y*width+x;word=words[i];mid=word&1023;b=behaviors[i]
-            row+=('W' if b in [0x10,0x11,0x12,0x15] else 'g' if b==2 else 'L' if b in [0x38,0x39,0x3a,0x3b] else
-                  'X' if (word>>10)&3 else 'p' if mid in [1,4,0x20,0x21,0x28,0x29] else '.')
+            i=y*width+x
+            row+=tile_letter(behaviors[i],words[i],layout['primary_tileset'])
         rows.append(row)
     return dict(cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,tiles=rows)
 def second_layouts(name,original):

@@ -3339,6 +3339,62 @@ def line_kind(fm, x, z):
     return LINE_METATILES.get((tilesets[index], metatile)) if len(tilesets) > index else None
 
 
+def line_no_cube(fm, fills):
+    """kerb-mounds: the line cells the game must not stand its own block on (<map>_walls.json, `no_cube`): where nothing stands (`bare`: the game would stand a stone
+    block on the gangway's awning cell) and where the fill's own thing is drawn (a low rail or wall leaves the cell's side open to the walls rule)."""
+    drawn = {tuple(f['cell']) for f in fills if f.get('drawn')}
+    return sorted((x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+                  if ch == 'X' and line_kind(fm, x, z) and (line_kind(fm, x, z) == 'bare' or (x, z) in drawn))
+
+
+# BUG-9f8873ae: FireRed draws a rock in the sea over four water cells (top left, top right, bottom left, bottom right); every fill pass reads blocked land ('X') only, so
+# none stood. primary/general's three pictures of it.
+SEA_ROCKS = ((0x110, 0x111, 0x118, 0x119), (0x1CB, 0x1CC, 0x1D3, 0x1D4), (0x212, 0x213, 0x21A, 0x21B))
+
+
+def sea_rocks(fm):
+    """Where FireRed's sea rocks stand, as (x, z) in cell coordinates: the common corner of each rock's four cells."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    mid = lambda x, z: fm['cells'][z * w + x] & 0x3ff
+    return [(x + 0.5, z + 0.5) for z in range(h - 1) for x in range(w - 1)
+            if fm['tiles'][z][x] == 'W' and (mid(x, z), mid(x + 1, z), mid(x, z + 1), mid(x + 1, z + 1)) in SEA_ROCKS
+            and all(fm['cells'][(z + j) * w + x + i] & 0xc00 for i in (0, 1) for j in (0, 1))]      # never where one surfs
+
+
+SEA_ROCK_SIZE = 2.0      # cells: FireRed's sea rock is pictured over two cells by two
+SEA_ROCK_SUNK = 0.45     # the share of its height that stands under the water
+
+
+def sea_rock_part(parts):
+    """Let's Go's own sea rock: of a model's parts wearing `searock02_com`, the one nearest in shape to two cells by two (the least out of square, then the nearest in
+    size), or None. Each part is one connected thing."""
+    def shape(p):
+        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
+        ys = [v[1] for v in p['verts']]
+        return max(xs) - min(xs), max(zs) - min(zs), max(ys) - min(ys)
+    rocks = [p for p in parts if any(m.split('|')[0].split('/')[-1].startswith('searock02') for m in p['mats'])]
+    rocks = [p for p in rocks if min(shape(p)) > 0.05]
+    if not rocks:
+        return None
+    w_d = lambda p: shape(p)[:2]
+    return min(rocks, key=lambda p: (round(max(w_d(p)) / min(w_d(p)), 1), abs(max(w_d(p)) - SEA_ROCK_SIZE), p['key']))
+
+
+def sea_rock_source(fm, level, path, lets_go=None):
+    """The sea rocks of a map as a source of the fills scene: (file, places (x, y, z, scale) about the water's `level`); None without any. `lets_go`: (file, width, height)
+    of Let's Go's own rock written with its foot at 0, scaled to FireRed's two cells; without it the made rock is written to `path`."""
+    at = sea_rocks(fm)
+    if not at:
+        return None
+    if lets_go:
+        file, wide, high = lets_go
+        k = round(SEA_ROCK_SIZE / wide, 3)
+        return file, [(x, level - SEA_ROCK_SUNK * high * k, z, k) for x, z in at]
+    import import_letsgo_rooms as rooms
+    rooms.sea_rock_piece(path, 1.0, 1.0)
+    return path, [(x, level, z, 1.0) for x, z in at]
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""

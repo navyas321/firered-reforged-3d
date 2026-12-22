@@ -39,6 +39,15 @@ def test_a_line_takes_its_own_kind_and_no_mound(kind, tileset, metatile):
         assert fill[0]["source"]["made"] == kind
 
 
+def test_the_game_stands_no_block_of_its_own_on_a_line_cell():
+    """<map>_walls.json zeroes a cell's cover and the game then stands a stone block on a stone-listed metatile: a bare cell and a drawn line stay out of it."""
+    bare = town("secondary/vermilion_city", 0x2D5)
+    assert area_rules.line_no_cube(bare, []) == [(1, 1)]
+    kerb = town(SECONDARY, 0x338)
+    assert area_rules.line_no_cube(kerb, [dict(cell=[1, 1], drawn=True)]) == [(1, 1)] and area_rules.line_no_cube(kerb, [dict(cell=[1, 1])]) == []
+    assert area_rules.line_no_cube(town(SECONDARY, 0x69), [dict(cell=[1, 1], drawn=True)]) == []
+
+
 def test_a_rock_of_the_same_town_keeps_its_mound():
     fm = town(SECONDARY, 0x69)
     assert area_rules.line_kind(fm, 1, 1) is None and (1, 1) in area_rules.mound_cells(fm)
