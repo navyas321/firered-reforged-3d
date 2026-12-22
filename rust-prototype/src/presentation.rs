@@ -1640,13 +1640,14 @@ pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep
         _ => false,
     }
 }
+/// The most a quad may rise (tiles) and still be a level top.
+const LEVEL_TOP: f32 = 0.05;
 /// level-top-no-strip (BUG-3ef82d8b, Sevault's brown steps): whether a quad of the drawn ground that the rule above calls a face is drawn as one. A level quad
 /// is no side: in a blocked cell that is a face only by its cell (D-1007: another of its quads is steep) it is the top of a terrace, and wearing the cliff's
 /// strip it lay flat as brown planks, the picture's one row drawn out along it. It is ground (the lawn; a cave's: the path). A ledge's or an edge's face
 /// (`own_face`), the dark inside behind a cave door (`behind_door`) and a water cell stay.
 pub(crate) fn drawn_face(face: bool, tile: u8, rise: f32, own_face: bool, behind_door: bool) -> bool {
-    let _ = (tile, rise, own_face, behind_door);
-    face
+    face && (own_face || behind_door || tile != b'X' || rise > LEVEL_TOP)
 }
 /// ground-edges: where a hole-ground face on a blocked cell is gentle, the lawn is laid over it (a weight per lattice CORNER, so nothing flips from quad to quad): from this
 /// slope (rise per tile) the cliff picture begins to show over the lawn, and from `LAWN_TO` (today's own steep: `FACE_SLOPE`) it is whole.
@@ -1972,9 +1973,12 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             } else {
                 rise > STEEP && !walked
             };
-            let k = ground_kind(face, cave);
             // gate-arch-planks: the rock inside a cave door's arch is dark, as FireRed shows it, not the cliff picture's brown planks.
-            let door_inside = k == 2 && door_inside.contains(&Cell(mx, mz));
+            let behind_door = face && door_inside.contains(&Cell(mx, mz));
+            let tile_here = if m.in_bounds(Cell(mx, mz)) { m.tiles[mz as usize].as_bytes()[mx as usize] } else { b'.' };
+            let face = drawn_face(face, tile_here, rise, edge_quad || ledge_quad == Some(true), behind_door);
+            let k = ground_kind(face, cave);
+            let door_inside = k == 2 && behind_door;
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
