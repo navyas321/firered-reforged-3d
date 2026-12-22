@@ -11,6 +11,7 @@
     {"match": "^look\\|room-kinds-plain-block$", "entry": "room-kinds-plain-block"},
     {"match": "^look\\|outdoor-rails-signs-mailbox-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|people-hidden-from-camera$", "entry": "people-hidden-from-camera"},
+    {"match": "^look\\|lips-over-walked-cells$", "entry": "lips-over-walked-cells"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
