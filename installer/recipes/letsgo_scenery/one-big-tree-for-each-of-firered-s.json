@@ -1,0 +1,12 @@
+{
+ "id": "one-big-tree-for-each-of-firered-s",
+ "areas": [
+  "safari_zone_center",
+  "safari_zone_east",
+  "safari_zone_north",
+  "safari_zone_west"
+ ],
+ "changes": "One big tree stands for each FireRed draws in the Safari Zone, not small bushes and rocks.",
+ "gains": "Big trees in the Safari Zone.",
+ "at": "1.4.0"
+}

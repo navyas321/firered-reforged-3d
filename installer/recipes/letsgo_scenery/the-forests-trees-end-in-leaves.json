@@ -1,0 +1,11 @@
+{
+  "id": "the-forests-trees-end-in-leaves",
+  "areas": [
+    "viridian_forest",
+    "berry_forest",
+    "pattern_bush"
+  ],
+  "changes": "In Viridian Forest, Berry Forest and Pattern Bush a thick trunk ends in a crown of leaves, not in a flat cut against the sky",
+  "gains": "trees with tops in the forests",
+  "at": "1.4.0"
+}

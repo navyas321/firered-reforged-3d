@@ -1,0 +1,10 @@
+{
+ "id": "a-fall-has-foam-at-its-foot-and-a-bright-crest",
+ "areas": [
+  "icefall_cave_entrance",
+  "seafoam_islands_b3f"
+ ],
+ "changes": "A waterfall has Let's Go's own foam at its foot and a bright edge at its crest.",
+ "gains": "Falls that read as falling water.",
+ "at": "1.4.0"
+}

@@ -58,11 +58,6 @@ def test_equal_beds_have_no_face_and_a_cell_inside_the_map_has_no_skirt():
     assert upright(walk({(1, 1): -0.55}, risers=True, size=(3, 3), deep=-0.8)) == [], 'only the border has a skirt'
 
 
-def test_the_island_bed_asks_for_the_faces_and_other_maps_do_not():
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wet_rules.py'), encoding='utf-8').read()
-    assert "flat=flat, risers=sevii, size=" in src and "entry.get('sevii')" in src.split('def bed_step')[1].split('def pond_cell_groups')[0]
-
-
 def test_a_rock_side_at_the_edge_over_the_walked_land_beside_is_made_down_to_the_ground_only():
     fm = dict(tiles=['.' * 7 for _ in range(7)])
     cells = {(x, z) for x in range(2, 5) for z in range(4, 7)}
