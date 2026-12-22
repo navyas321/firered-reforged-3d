@@ -40,3 +40,21 @@ def test_sea_and_bed_lie_under_every_deck_cell_and_under_no_sand_bar():
     assert (12, 10) in under and unnamed == [(12, 10)], 'a crossing the table does not name keeps its sea, and is said'
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wet_rules.py'), encoding='utf-8') as f:
         assert 'deck.sea_cells(fm)' in f.read()
+
+
+def quad(x0, x1, z0, z1, y=0.5):
+    q = [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]
+    return [(q[0], q[2], q[1]), (q[0], q[3], q[2])]
+
+
+def test_one_source_per_deck_lets_gos_own_only_when_it_fits():
+    """Rule c: Let's Go's deck pieces are a deck's source only when they cover every deck cell, lie nowhere over 0.25 outside the outline and stand within
+    0.05 of the walked height; else the deck is made, whole."""
+    run = {(x, z) for x in (2, 3) for z in (1, 2, 3)}
+    walk = lambda x, z: 0.5
+    assert deck.source(run, quad(1.5, 3.5, 0.5, 3.5), walk) == 'model'
+    assert deck.source(run, quad(1.3, 3.7, 0.5, 3.5), walk) == 'model', 'a little past the edge'
+    assert deck.source(run, quad(1.5, 3.5, 0.5, 2.5), walk) == 'made', 'a cell uncovered'
+    assert deck.source(run, quad(1.0, 3.5, 0.5, 3.5), walk) == 'made', 'half a cell off, over the water'
+    assert deck.source(run, quad(1.5, 3.5, 0.5, 3.5, y=0.6), walk) == 'made', 'not at the walked height'
+    assert deck.source(run, [], walk) == 'made'

@@ -47,3 +47,7 @@ def sea_cells(fm):
     w = len(fm['tiles'][0])
     unnamed = [(x, z) for x, z in wet_rules.pier_sea_cells(fm['tiles']) if (x, z) not in named and not (behaviours and behaviours[z * w + x] in BEACH)]
     return sorted(named | set(unnamed)), unnamed
+
+
+def source(run, tris, walk):
+    return None
