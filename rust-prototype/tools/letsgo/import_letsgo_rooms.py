@@ -311,6 +311,19 @@ def squeeze_every(e, quarter, want, wants):
     return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
 
 
+def per_run_picks(runs, tried):
+    """furn-never-left-out (B, steps 1 to 3): for EACH run (width, depth) of a kind the piece among `tried` ({"e": extent, "q": quarter turns, "order": rank of the place it came
+    from, ...}: the room's own groups and twins, then the same kind of building, then anywhere) that fits THAT run within the bound (`squeeze`), the nearest in size first, the earlier
+    place on a tie. {run: tried entry}, or None when some run has none (then the nearest piece is drawn whole, scaled: step 4). One piece for all the runs is no longer asked."""
+    picks = {}
+    for r in runs:
+        fits = [t for t in tried if squeeze(t["e"], t["q"], r)[2]]
+        if not fits:
+            return None
+        picks[r] = min(fits, key=lambda t: (size_cost(t["e"], t["q"], r), t["order"]))
+    return picks
+
+
 def squeeze_pairs(e, quarter, groups, kind, joins_kind):
     """RC-19, RC-13: `squeeze` of a piece joined to another kind on the cells of EVERY touching pair of the two kinds (it is laid over each pair):
     the worst of each side, and it fits only where it fits each. A joined kind with no touching pair stops with a named error."""
@@ -3717,12 +3730,13 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
     the next one's (0.19.0, the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"). A cornered counter the game draws
     with no bar to cut stops the import, naming the room and the piece: its corner would stay open. A counter the game leaves out
     (`left_out`, RC-19) lays no rows and so no corner (its cells show blocks like the rest of it): it needs no bar. `released`: the room
-    is released (frozen)."""
+    is released (frozen).
+    furn-fill-true-size: the bar is cut for every kind with cells to cover, so a run of fill cells is one bar and never one whole piece stretched or crushed to it."""
     cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")
                 and not left_out(entry["pieces"].get(p["kind"], {}), released)}
     for k in sorted(set(bare_kinds) | cornered):
         art = entry["pieces"].get(k, {})
-        if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
+        if art.get("path") and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
             src = os.path.join(dest, os.path.basename(art["path"]))
             run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
             size = room_cover.straight_run(src, os.path.join(dest, run_file))
@@ -3838,6 +3852,7 @@ def make_rooms(run, rooms, log=print, announce=None):
 
     manifest = {"rooms": {}}
     scaled = []
+    alts_of = {}   # furn-never-left-out: (room, kind) -> {run: the piece that fits that run}
     unbound = {}   # (room, kind) -> the whole-piece scale of a piece that fits nowhere within the bound (RC-19)
     thawed = set()  # (room, kind) of a released room's pin let go because its part was squeezed under the bound (D-505)
     whole = {}
@@ -4199,6 +4214,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             break
                 fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
                 own_base = None   # BUG-cf3f1557: the own building's nearest part on a base of the kind, for fitted_runs
+                tried = []        # furn-never-left-out: every piece offered for the kind in any place, for the pick of each run
 
                 def left_out_next():
                     """RC-3b: whether the room would draw no piece of this kind now: no place has one at all (a wall piece too: the Rocket
@@ -4341,6 +4357,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") and not kit_part else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
+                            if info["class"] == "piece" and not stairs and not joins and under is None:
+                                tried.append(dict(item=item, e=ext_m, q=q, place=place, order=len(tried)))
                             # RC-19: the nearest in size of the first place with a candidate; in a room that takes the rule (DRAWN_FIRST or DRAWN_FIRST_SHIPPED), a piece
                             # the room draws (`draws`: not left out by the fallback below, and a way up where the kind is one) before one it leaves out. Every other room keeps the plain nearest as shipped.
                             drawn = is_drawn_first(name, way_ok, draws(item))
@@ -4373,6 +4391,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                     fitted[kind] = runs
                     found = own_base[0][1:] + ("own building, fitted to each of its runs (" + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in runs) + "): its base cut to the run, "
                                                "turned a quarter along a run into the room, the part kept whole (fitted_piece)",)
+                if not found and info["class"] == "piece" and not stairs and not frozen(name) and len(runs) > 1 and tried:
+                    # furn-never-left-out (B): no one piece fits every run: each run takes the piece that fits it (the room's own group or twin, then the same kind of building, then anywhere)
+                    picks = per_run_picks(runs, tried)
+                    if picks:
+                        alts_of[(name, kind)] = picks
+                        first = picks[runs[0]]
+                        found = first["item"][1:] + (first["place"] + ", each run takes the piece that fits it (" + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in runs) + ")",)
                 if not found and nearest and info.get("near") and nearest[0][6] < LEFT_OUT_BELOW:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
@@ -4589,6 +4614,25 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if extras.get("lamp_material"):
                     ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
+            if (name, kind) in alts_of:
+                # furn-never-left-out (B): a file for each run, the piece that fits that run (the manifest's `fitted`, as the game reads it)
+                made_runs = []
+                for r, t in alts_of[(name, kind)].items():
+                    _, mdl2, bone2, _e2, _u2, _j2, _s2 = t["item"]
+                    tris2, e2, q2, _d2 = made(mdl2, [bone2], False)
+                    c2 = ((e2[0][0] + e2[0][1]) / 2, (e2[2][0] + e2[2][1]) / 2)
+                    tris2 = turned(tris2, q2, c2)
+                    floor2 = mdl2.extent([bone2])[1][0]
+                    vfile = f"{file[:-4]}_run_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+                    ptex2 = texdir if mdl2.folder == own.folder else lent_textures(romfs, own.folder, mdl2.folder, work)
+                    write_piece(mdl2, ptex2, tris2, os.path.join(dest, vfile), (c2[0], floor2, c2[1]))
+                    pts2 = [(p[0], p[1] - floor2, p[2]) for t2 in tris2 for v in t2[1] for p in (t2[2][0][v],)]
+                    made_runs.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + vfile,
+                                      "size": [round((max(p[i] for p in pts2) - min(p[i] for p in pts2)) / UNIT, 3) for i in (0, 1, 2)],
+                                      "source": mdl2.key + ":" + mdl2.name(bone2)})
+                    log(f"rooms: {name}: {kind} run {r[0]:.2f} x {r[1]:.2f} <- {mdl2.key}:{mdl2.name(bone2)} ({t['place']})")
+                item["fitted"] = made_runs
+                item["worst"] = round(min(min(squeeze(t["e"], t["q"], r)[:2]) for r, t in alts_of[(name, kind)].items()), 3)
             if kind in fitted:
                 # BUG-cf3f1557: one file a run, made from the piece as written; the largest run's is the kind's own (path, size), the source file goes.
                 src_file = os.path.join(dest, file)
@@ -4608,6 +4652,19 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["counted"] = [round(min(1.0, runs_made[0]["want"][0] / runs_made[0]["size"][0]), 3), round(min(1.0, runs_made[0]["want"][1] / runs_made[0]["size"][2]), 3)]
                 item["worst"] = round(min(worst), 3)
                 log(f"rooms: {name}: {kind} fitted to its runs: " + ", ".join(f"{v['want']} -> {v['size']}" for v in runs_made))
+            elif (name, kind) in unbound and info["class"] == "piece" and not frozen(name) and not item.get("joins") and not item.get("whole") and not item.get("scene"):
+                # furn-never-left-out (B): a kind with several runs that no one piece fits within the bound: each run takes the piece scaled whole to ITS size (one file each, the
+                # manifest's `fitted` as the game reads it), never one piece for all of them; `unbound` stays listed as a fault, and the game draws every run.
+                run_sizes = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                if len(run_sizes) > 1:
+                    src_file = os.path.join(dest, file)
+                    made_runs = room_cover.run_pieces(src_file, dest, file[:-4], run_sizes)
+                    os.remove(src_file)
+                    item["path"], item["size"] = made_runs[0]["path"], made_runs[0]["size"]
+                    item["fitted"] = made_runs
+                    for k in ("tops", "base_back"):
+                        item.pop(k, None)
+                    log(f"rooms: {name}: {kind} under the bound on its own: each run takes its own piece scaled whole: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_runs))
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
