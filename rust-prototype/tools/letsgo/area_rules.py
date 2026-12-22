@@ -227,27 +227,6 @@ def is_ladder_cell(fm, x, z):
     return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
 
 
-def cave_holes(holes, res, standable):
-    """A cave has no ground to draw beyond its rock: of the samples the model has no ground on, only those whose FireRed
-    cell the player can stand on stay for the game to fill (`standable(x, z)` by cell); the rest stay black, as the area
-    over the walls does. Returns a new grid."""
-    return [[bool(v) and standable(i // res, j // res) for i, v in enumerate(row)] for j, row in enumerate(holes)]
-
-
-def ladder_keep(ladders_kept, open_cells):
-    """The cells of a cave's floor no walk quad is laid on: each ladder's own cell (`ladders_kept`: its `warp`), where its shaft stays open, and the cells
-    an opening that moved with its ladder now covers. Every other walked cell has a floor of the model's own picture, the cells round a ladder too."""
-    return {tuple(l['warp']) for l in ladders_kept} | set(open_cells)
-
-
-def ladder_opening_holes(holes, res, ring, own):
-    """MC-3 (diglett-black-pit): of the hole samples in the cells round the ladders (`ring`: each ladder's cell and the eight round it), only those of the
-    ladders' own cells (`own`) stay Let's Go's opening, left undrawn by the game (the shaft the ladder goes down). The cells round the opening are floor like any
-    other hole: the game fills them. Where the model has no floor beside the shaft (Diglett's Cave south entrance), clearing the whole ring left a black pit
-    three cells wide. Returns a new grid."""
-    return [[bool(v) and not ((i // res, j // res) in ring and (i // res, j // res) in own) for i, v in enumerate(row)] for j, row in enumerate(holes)]
-
-
 def hole_anchors(holes, res):
     """G4 (the owner: Mt. Moon's ladder sits off the hole): the places of the openings Let's Go's own ground has, one per connected run of hole samples
     (`holes`: [row][column] of booleans, `res` samples to a tile): the middle of the run, in tiles (a sample (i, j) covers x from i / res - 0.5)."""
@@ -404,7 +383,6 @@ def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
 
 
-LEVEL_TOP = 0.85       # a face whose normal points up this much is level: a cliff's top, never the foot of a wall
 WALL_SLIVER = 0.1      # cave-wall-foot: how far into a walked cell the middle of a wall's triangle may lie and the triangle still be the wall beside it
 
 
@@ -420,18 +398,6 @@ def wall_foot_beside(fm, corners):
         if 0.5 - ((mx - x) * dx + (mz - z) * dz) < WALL_SLIVER and max((p[0] - x) * dx + (p[1] - z) * dz for p in corners) > 0.5:
             return True
     return False
-
-
-def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz, level_keys=()):
-    """SF-10: whether a cave wall's triangle goes because it stands on the walked `cell`: `c` is what the drop step is given (the middle in model units and, fourth, its corners
-    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside); a level face that is no floor (`level_keys`,
-    a cliff's top) is no foot and goes (Victory Road 1F: cliff tops a tile up over the cells beside the wall)."""
-    key = (round(c[0], 3), round(c[1], 3), round(c[2], 3))
-    if not walkable(fm, *cell) or key in floor_keys:
-        return False
-    if key in level_keys:
-        return True
-    return not (len(c) >= 4 and wall_foot_beside(fm, [(p[0] * s + tx, p[1] * s + tz) for p in c[3]]))
 
 
 def part_kind(p, cave):
@@ -774,7 +740,7 @@ def open_sea_sides(fm):
     that ends inside the picture; on these sides wet_rules.write_sea_apron carries it on to the horizon, as it does for the harbours."""
     tiles = fm['tiles']
     h, w = len(tiles), len(tiles[0])
-    joined = {c['direction'] for c in fm['connections']}
+    joined = {c['direction'] for c in fm.get('connections') or ()}
     edges = {'up': tiles[0], 'down': tiles[h - 1], 'left': [tiles[z][0] for z in range(h)], 'right': [tiles[z][w - 1] for z in range(h)]}
     return [d for d in ('up', 'down', 'left', 'right') if d not in joined and 2 * sum(1 for c in edges[d] if c == 'W') >= len(edges[d])]
 
@@ -1694,7 +1660,8 @@ TRENCH = 0.18      # a walked cell this far under the ground on two opposite sid
 
 def lay_trenches(fm, mark, grid, res):
     """BUG-290053d1's path (Route 7, rows 9 and 15: a one-row trench of Let's Go's in FireRed's plain path): a walked plain cell lower by `TRENCH` than the two cells
-    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. Returns the samples."""
+    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. So does a pit or
+    channel up to two cells wide that lies anywhere across the cells (Route 15), where every cell from one side of it to the other is walked. Returns the samples."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     beh = fm.get('behaviors') or []
 
@@ -1707,7 +1674,7 @@ def lay_trenches(fm, mark, grid, res):
         if not plain((x, z)) or (len(beh) == w * h and beh[z * w + x]):
             continue
         for a, b in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
-            if not (a in level and b in level and (plain(a) or plain(b))) or 'W' in (fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]):
+            if not (a in level and b in level and (plain(a) or plain(b))) or {'W', 'L'} & {fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]}:      # a ledge's foot is its drop, no trench
                 continue
             low = min(level[a], level[b])
             if abs(level[a] - level[b]) < 0.1 and low - level[(x, z)] > TRENCH:
@@ -1716,6 +1683,182 @@ def lay_trenches(fm, mark, grid, res):
                     mark[j][i] = True
                     laid.add((i, j))
                 break
+    return laid | _lay_channels(mark, grid, res, lambda i, j: plain((i // res, j // res)) and not (len(beh) == w * h and beh[(j // res) * w + i // res]))
+
+
+PIT_CELLS = 24      # a closed pit of blocked cells no larger than this is a fault of the model's, not land
+
+
+def lay_cave_mouths(fm, mark, grid, res):
+    """BUG-2ade1ce1 (route10-mouth-torn): the way into a cave from outdoors is one flat floor, the plan's rule for a way out: it lies at the level one leaves it
+    from. For every MB_CAVE_DOOR warp: the door cell, the cell before it and the walked cells beside the two take the commonest height of the walked ground up to
+    three steps out from the door. A way up stairs is left alone. Changed samples join `mark`. Returns them."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not fm.get('behaviors'):
+        return set()
+    at = lambda c: [(i, j) for j in range(c[1] * res, (c[1] + 1) * res) for i in range(c[0] * res, (c[0] + 1) * res)]
+    level = lambda c: sum(grid[j][i] for i, j in at(c)) / (res * res)
+    behaviour = lambda c: fm['behaviors'][c[1] * w + c[0]]
+    flat = lambda c: walkable(fm, *c) and fm['tiles'][c[1]][c[0]] not in 'XWL' and behaviour(c) not in (0x2A, 0x60)
+    near = lambda c: ((c[0], c[1] + 1), (c[0] - 1, c[1]), (c[0] + 1, c[1]), (c[0], c[1] - 1))
+    laid = set()
+    for wp in fm.get('warps', ()):
+        x, z = wp['at']
+        if not (0 <= x < w and 0 <= z < h) or behaviour((x, z)) != 0x60:
+            continue
+        front = next((c for c in near((x, z)) if 0 <= c[0] < w and 0 <= c[1] < h and flat(c)), None)
+        if front is None:
+            continue
+        reach, rim = {front}, {front}
+        for _ in range(2):
+            rim = {n for p in rim for n in near(p) if 0 <= n[0] < w and 0 <= n[1] < h and flat(n) and n not in reach}
+            reach |= rim
+        said = [round(level(c), 1) for c in sorted(reach)]
+        usual = max(sorted(set(said)), key=said.count)
+        side = (1, 0) if front[0] == x else (0, 1)
+        floor = [(x, z), front] + [c for base in ((x, z), front) for c in ((base[0] + side[0], base[1] + side[1]), (base[0] - side[0], base[1] - side[1]))
+                                   if 0 <= c[0] < w and 0 <= c[1] < h and flat(c)]
+        for c in floor:
+            for i, j in at(c):
+                if abs(grid[j][i] - usual) > 1e-9:
+                    grid[j][i] = usual
+                    mark[j][i] = True
+                    laid.add((i, j))
+    return laid
+
+
+PATCH_REACH = 4      # cells: how far the low blocked ground beside a lifted patch goes with it
+
+
+def lay_low_patches(fm, mark, grid, res):
+    """BUG-290053d1 (Route 7 round the Underground Path's hut): walked cells FireRed draws on one level (joined, one elevation, no ledge or stairs between) get one
+    height, the commonest of them: a small patch of them lying more than TRENCH under it (no more than PIT_CELLS) is lifted to it, and with it the blocked ground
+    beside the patch that lies as low, up to PATCH_REACH cells out (Route 7: to the map's edge). A larger low stretch is Let's Go's own slope and stays. Lifted samples join `mark`. Returns them."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not fm.get('cells') or not fm.get('behaviors'):
+        return set()
+    at = lambda c: [(i, j) for j in range(c[1] * res, (c[1] + 1) * res) for i in range(c[0] * res, (c[0] + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in at((x, z))) / (res * res) for z in range(h) for x in range(w)}
+    walked = {c for c in level if fm['tiles'][c[1]][c[0]] not in 'XWL' and walkable(fm, *c) and fm['behaviors'][c[1] * w + c[0]] != 0x2A
+              and fm['cells'][c[1] * w + c[0]] >> 12 not in (0, 15)}
+    near = lambda c: ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    elevation = lambda c: fm['cells'][c[1] * w + c[0]] >> 12
+
+    def patch(start, take):
+        got, todo = {start}, [start]
+        while todo:
+            c = todo.pop()
+            for n in near(c):
+                if n in level and n not in got and take(c, n):
+                    got.add(n)
+                    todo.append(n)
+        return got
+
+    laid, seen = set(), set()
+    for start in sorted(walked):
+        if start in seen:
+            continue
+        ground = patch(start, lambda a, b: b in walked and elevation(a) == elevation(b))
+        seen |= ground
+        counted = [round(level[c], 1) for c in ground]
+        usual = max(sorted(set(counted)), key=counted.count)
+        low = {c for c in ground if level[c] < usual - TRENCH}
+        done = set()
+        for c in sorted(low):
+            if c in done:
+                continue
+            here = patch(c, lambda a, b: b in low)
+            done |= here
+            if len(here) > PIT_CELLS:
+                continue
+            beside, rim = set(), set(here)
+            for _ in range(PATCH_REACH):
+                rim = {n for p in rim for n in near(p) if n in level and n not in beside and fm['tiles'][n[1]][n[0]] == 'X' and level[n] < usual - TRENCH}
+                beside |= rim
+            for p in here | beside:
+                for i, j in at(p):
+                    if grid[j][i] < usual:
+                        grid[j][i] = usual
+                        mark[j][i] = True
+                        laid.add((i, j))
+    return laid
+
+
+def lay_closed_pits(fm, mark, grid, res):
+    """Route 7's moat round the Underground Path's hut: blocked cells that lie together more than TRENCH under EVERY cell round them, with walked ground on that rim,
+    are no land of FireRed's: they take the walked rim's level and their samples join `mark`. A drop with lower land beyond it, water, and a pit that reaches the
+    map's edge stay. Returns the samples."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    at = lambda c: [(i, j) for j in range(c[1] * res, (c[1] + 1) * res) for i in range(c[0] * res, (c[0] + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in at((x, z))) / (res * res) for z in range(h) for x in range(w)}
+    walked = lambda c: fm['tiles'][c[1]][c[0]] not in 'XW' and walkable(fm, *c)
+    laid, seen = set(), set()
+    for start in sorted(level):
+        if start in seen or fm['tiles'][start[1]][start[0]] != 'X':
+            continue
+        near = lambda c: [n for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))]
+        beside = [level[n] for n in near(start) if n in level and walked(n)]
+        floor = max(beside) if beside else None
+        if floor is None or level[start] >= floor - TRENCH:
+            continue
+        pit, todo, rim, open_ = {start}, [start], [], False
+        while todo and not open_:
+            c = todo.pop()
+            for n in near(c):
+                if n not in level:
+                    open_ = True
+                elif n in pit:
+                    continue
+                elif fm['tiles'][n[1]][n[0]] == 'X' and level[n] < floor - TRENCH:
+                    pit.add(n)
+                    todo.append(n)
+                else:
+                    rim.append(n)
+            open_ = open_ or len(pit) > PIT_CELLS
+        seen |= pit
+        low = max(level[c] for c in pit)
+        if open_ or any(fm['tiles'][c[1]][c[0]] == 'W' or level[c] <= low + TRENCH for c in rim):
+            continue
+        floor = max(level[c] for c in rim if walked(c))
+        for c in pit:
+            for i, j in at(c):
+                if grid[j][i] < floor:
+                    grid[j][i] = floor
+                    mark[j][i] = True
+                    laid.add((i, j))
+    return laid
+
+
+def _lay_channels(mark, grid, res, walked):
+    """The runs of samples along a row or a column, two cells long at most, that lie more than TRENCH under the sample at each end, the two ends level with each
+    other and every sample from end to end `walked`: they take the lower end's level. Read from the heights as they came, so neither pass feeds the other."""
+    H, W = len(grid), len(grid[0])
+    was = [row[:] for row in grid]
+    laid = set()
+    lines = [[(i, j) for i in range(W)] for j in range(H)] + [[(i, j) for j in range(H)] for i in range(W)]
+    for line in lines:
+        ys = [was[j][i] for i, j in line]
+        on = [walked(i, j) for i, j in line]
+        a = 0
+        while a < len(line) - 2:
+            end = None
+            for b in range(a + 1, min(len(line), a + 2 * res + 2)):
+                if not (on[a] and on[b]):
+                    break
+                if ys[b] > ys[a] - 0.05:      # back up: the far side, or a rise over the near one
+                    end = b
+                    break
+            if end is not None and end > a + 1 and abs(ys[end] - ys[a]) < 0.1:
+                low = min(ys[a], ys[end])
+                if low - min(ys[a + 1:end]) > TRENCH:
+                    for i, j in line[a + 1:end]:
+                        if grid[j][i] < low:
+                            grid[j][i] = low
+                            mark[j][i] = True
+                            laid.add((i, j))
+                a = end
+            else:
+                a += 1
     return laid
 
 
@@ -2226,92 +2369,12 @@ def low_crown_cut(parts, fm, ground):
     return cut
 
 
-TRUNK_GAP = 1.0        # viridian-canopy: tiles; a trunk this far over its own crown's top (or over its crownless line) is cut
-TRUNK_INSIDE = 0.3     # tiles: the cut line lies this far inside the crown, so the cut end is hidden in its leaves
-CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown of its own is cut (the forest's own crowns stand at 5 to 6.7)
-
-
 def is_trunk_material(name):
     return any(m in (name or '').lower() for m in ('miki', 'wood', 'shadowtable02'))
 
 
 def _is_trunk(p):
     return any(is_trunk_material(n) for n, _ in p['tris'])
-
-
-def fill_cut(t):
-    """forest-trunks (BUG-fe5e733b): {'trunk_line': tiles} for a tree a fill copies whose trunk stands over its crown line (`tall_trunk_plan`: the copy is converted
-    whole, so the importer cuts it there as it cuts the model's own trees), {} for every other thing."""
-    if t['kind'] != 'tree':
-        return {}
-    line, tall = tall_trunk_plan(t['parts'])
-    return {'trunk_line': round(line, 3)} if tall else {}
-
-
-def tall_trunk_cut(parts, ground=None):
-    """The triangles `tall_trunk_plan` names (a list; [] when the tree is left alone)."""
-    return tall_trunk_plan(parts, ground)[1]
-
-
-def tall_trunk_plan(parts, ground=None):
-    """viridian-canopy (BUG-36ea3b24): Let's Go's forest has 108 trunks that stand 2.3 to 5.5 tiles over their own crowns (its camera never shows the tops).
-    The trunk triangles that lie wholly above the line TRUNK_INSIDE under the crown's top (a crownless trunk: CROWNLESS_TOP over its foot) of a tree whose
-    trunk stands TRUNK_GAP or more over that line, as a list of triangles: every trunk triangle that reaches above the line (a trunk's long top
-    triangles run from a ring below the line to the tip, so a triangle wholly above it is rare; the trunk then ends at its last ring under the line).
-    A trunk part standing alone (its foot or crown in another piece) takes its foot from `ground(x, z)` when given, else from its own lowest vertex.
-    Only the parts of a tree (`kind` 'tree'); a fence or a prop is never cut."""
-    ps = [p for p in parts if p['kind'] == 'tree']
-    trunks = [p for p in ps if _is_trunk(p)]
-    if not trunks:
-        return None, []
-    crown = [v[1] for p in ps if not _is_trunk(p) for _, t in p['tris'] for v in t]
-    ys = [v[1] for p in trunks for _, t in p['tris'] for v in t]
-    if crown:
-        line = max(crown) - TRUNK_INSIDE
-    else:
-        foot = min(ys)
-        if ground is not None:
-            n = sum(len(t) for p in trunks for _, t in p['tris'])
-            foot = ground(sum(v[0] for p in trunks for _, t in p['tris'] for v in t) / n, sum(v[2] for p in trunks for _, t in p['tris'] for v in t) / n)
-        line = foot + CROWNLESS_TOP
-    if max(ys) < line + TRUNK_GAP:
-        return None, []
-    return line, [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
-
-
-BARE_REACH = 1.5       # forest-crownless (BUG-36ea3b24): tiles; a leaf triangle this near a trunk's cut top is its crown
-
-
-def bare_trunk(t, fm, ground, lift=None, thing_dy=None):
-    """forest-crownless (BUG-36ea3b24): the cells of a tree (a `things` item) whose trunk stands over its crown line (`tall_trunk_plan`) and ends BARE: no leaf triangle
-    has a corner within BARE_REACH of the point over the trunk's middle at the cut line, and every cell the trunk stands on (`standing_samples_of`: all of them for a
-    thick trunk) is a cell FireRed blocks. The tree is then taken out whole and its cells are tree cells for the fill (the map's own tree is planted there). None for
-    a tree that is not such a trunk: a crown at the top, a trunk that is not tall, a cell one walks on under it (that tree is left to the other rules)."""
-    if t['kind'] != 'tree':
-        return None
-    dy = thing_dy(t) if thing_dy is not None else 0.0
-    line, tall = tall_trunk_plan(t['parts'], lambda x, z: ground(x, z) - dy)
-    if line is None or not tall:
-        return None
-    trunks = [p for p in t['parts'] if p['kind'] == 'tree' and _is_trunk(p)]
-    pts = [v for p in trunks for _, tri in p['tris'] for v in tri]
-    cx, cz = sum(v[0] for v in pts) / len(pts), sum(v[2] for v in pts) / len(pts)
-    for p in t['parts']:
-        if p['kind'] != 'tree' or _is_trunk(p):
-            continue
-        if any(math.dist(v, (cx, line, cz)) <= BARE_REACH for _, tri in p['tris'] for v in tri):
-            return None
-    # the cells the trunk's own box lies on by a quarter of the cell or more, and the cell of its middle (a trunk is a tube: its triangles are upright and stand on
-    # no samples of their own); a thick trunk that fills more than its cell gives all of them back
-    x0, x1, z0, z1 = min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts)
-    cells = {cell_of(cx, cz)}
-    for x in range(math.floor(x0 + 0.5), math.floor(x1 + 0.5) + 1):
-        for z in range(math.floor(z0 + 0.5), math.floor(z1 + 0.5) + 1):
-            if (min(x1, x + 0.5) - max(x0, x - 0.5)) * (min(z1, z + 0.5) - max(z0, z - 0.5)) >= 0.25:
-                cells.add((x, z))
-    if any(walkable(fm, x, z) for x, z in cells):
-        return None
-    return cells
 
 
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
@@ -3591,22 +3654,55 @@ def signs_under_water(fm, cover, dry):
                   if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][0]) and fm['tiles'][z][x] == 'X' and cover[z][x] >= 0.5 and dry[z][x] < 0.5)
 
 
-# safari-hill-lumps-133 (BUG-18fb0872): the metatiles of the Safari Zone's big trees (secondary/fuchsia_city): crowns, trunks and the foot round them
-SAFARI_BIG_TREES = frozenset(640 + n for n in (117, 118, 119, 125, 126, 127, 133, 134, 135, 141, 142, 143, 147, 149, 150, 151, 152, 154, 159, 160, 161, 162, 163, 164, 165, 166, 167))
-BIG_TREE_HIGH = 1.2      # tiles; a tree piece lower than this is a hedge or a bush: a big tree's cell takes it only where no tree fits
+# safari-hill-lumps-133 (BUG-18fb0872): the blocked cells of these metatiles of secondary/fuchsia_city are part of a big tree (crown tops 757..759, crown
+# 765..767, trunk rows 773..783, their forest-column and edge forms: 772 and 780 are a crown's right side and the leaves at its foot, where no tree stands beside it)
+SAFARI_BIG_TREES = frozenset(640 + n for n in (117, 118, 119, 124, 125, 126, 127, 132, 133, 134, 135, 139, 140, 141, 142, 143, 147, 149, 150, 151, 152, 153, 154, 157, 158,
+                                             159, 160, 161, 162, 163, 164, 165, 166, 167))
+BIG_TREE_CROWN = 766      # the middle of a big tree's crown: FireRed draws one for each tree
+BIG_TREE_NEXT = 758      # under a 766 this is the next tree's crown (a forest column, one tree every two rows)
+BIG_TREE_CLEAR = 2.0      # tiles; a big tree's crown never comes lower than this over a cell one walks on
+BIG_TREE_WIDE = 3.0      # cells: the three columns FireRed draws one in
+BIG_TREE_TALL = 2.6      # tiles: at least this high
+
+
+def big_tree_cells(fm):
+    """The blocked cells FireRed draws a big tree (or part of one) in."""
+    w = len(fm['tiles'][0])
+    if 'secondary/fuchsia_city' not in (fm.get('tilesets') or ()):
+        return set()
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in SAFARI_BIG_TREES}
+
+
+def big_trees(fm):
+    """One (crown cell, trunk cell) for each big tree: the crown is FireRed's 766, the trunk stands a row below it, in the crown's own cell where the next tree's
+    crown (758) starts there or the cell below is not blocked. The trunk never stands on a cell one walks on."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cells = big_tree_cells(fm)
+    out = []
+    for x, z in sorted(cells):
+        if (fm['cells'][z * w + x] & 0x3ff) != BIG_TREE_CROWN:
+            continue
+        below = z + 1 < h and (x, z + 1) in cells and (fm['cells'][(z + 1) * w + x] & 0x3ff) != BIG_TREE_NEXT
+        out.append(((x, z), (x, z + 1) if below else (x, z)))
+    return out
+
+
+def crown_over_walked(fm, ground, tri):
+    """Whether a crown triangle (where it stands, in tiles) hangs lower than BIG_TREE_CLEAR over a cell one walks on, measured over its corners and middle."""
+    points = list(tri) + [tuple(sum(v[k] for v in tri) / 3 for k in range(3))]
+    return any(walkable(fm, int(math.floor(p[0] + 0.5)), int(math.floor(p[2] + 0.5))) and
+               p[1] - ground(p[0], p[2]) < BIG_TREE_CLEAR for p in points)
 
 
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
-    if (x, z) in (fm.get('forced_tree_cells') or ()):
-        return 'tree'      # forest-crownless: the cell a bare trunk stood on (bare_trunk) is a tree cell whatever FireRed's tile is: the fill plants a tree there
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
         return 'tree'
     if metatile in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
-        return 'tree'      # FireRed's big Safari tree: the tree rule knows only the general tileset's crowns
+        return 'tree'      # FireRed's big Safari tree: the tree rule knows only the general tileset's crowns (the import stands one big tree for each: big_trees)
     if sign_tile(fm, metatile) or any(tuple(s.get('at', ())) == (x, z) for s in fm.get('signs', [])) or any(
             p.get('kind') == 'sign' and tuple(p['at']) == (x, z) for p in fm.get('props', [])):
         return 'sign'
@@ -4087,7 +4183,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                     if cover[z][x] >= 0.5:
                         continue
                     made = None      # the map's own fence stands for them, as it did
-            elif cover[z][x] >= 0.5 and made != 'statue':      # BUG-301412b0: a statue stands wherever FireRed draws one, also before a gate that reaches into its cell
+            elif cover[z][x] >= 0.5 and made not in ('statue', 'mailbox'):      # BUG-301412b0: a statue stands wherever FireRed draws one, also before a gate that reaches into its cell
                 continue
             kind = fill_kind(fm, x, z)
             if made is None and kind == 'rock' and (x, z) in (fm.get('wall_cells') or ()):
@@ -4146,24 +4242,21 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if kind not in pools:
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
                 near = ranked(pools[kind], x, z)
-                chosen, far, tall_shrunk = None, [], False
-                if kind == 'tree' and (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
-                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
-                    tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if more is not None else [])
-                    for scales in (FILL_SCALES, FILL_SHRINK):
-                        chosen = chosen or next((c for c in (first(t, scales, x, z) for t in tiers) if c is not None), None)
-                        if chosen is not None:
-                            tall_shrunk = scales is FILL_SHRINK
-                            break
+                chosen, far = None, []
+                # row T: the map's own trees and boulders are asked at both sizes before any other model's
+                mine = [s for s in near if s[0] in (fm.get('own_models') or ())] if kind in ('tree', 'rock') else []
+                shrunk_own = False
                 if chosen is None:
-                    chosen = first(near, FILL_SCALES, x, z)
+                    chosen = first(mine, FILL_SCALES, x, z)
+                    shrunk_own = chosen is None and first(mine, FILL_SHRINK, x, z)
+                    chosen = chosen or shrunk_own or first(near, FILL_SCALES, x, z)
                 if chosen is None and more is not None:
                     far = ranked(late_pool(kind), x, z)
                     chosen = first(far, FILL_SCALES, x, z)
                 if not near and not far:
                     out.append(dict(cell=[x, z], kind=kind, source=None))
                     continue
-                shrunk = chosen is None or tall_shrunk
+                shrunk = chosen is None or bool(shrunk_own)
                 intrudes = 0
                 if chosen is None:
                     chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
@@ -4176,7 +4269,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t))))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
     return out
 
 def is_cliff_face(p):
@@ -4284,7 +4377,7 @@ class LowFills:
             return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(
                 model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t)))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
         return None
 
     def pick_run(self, cells, kind):
@@ -4478,6 +4571,47 @@ def late_stones(cave, late, rocks_by_model, own):
     return bare_stones(cave, late)
 
 
+# FireRed's mountain, the general tileset's metatiles of its wall and top (cliffs-as-boulders); 159 and 183 are the single round rocks, 116 is black, 137 and 145 stairs, 169 a cave's door.
+MOUNTAIN = (set(range(104, 116)) | set(range(117, 137)) | set(range(138, 145)) | set(range(146, 159)) | set(range(160, 164)) | {168, 170, 171, 178, 179, 186, 187, 271}
+            | set(range(176, 183)) | {184, 185} | set(range(497, 503)))
+
+
+def mountain_cells(fm):
+    """cliffs-as-boulders (BUG-74d4b493): the blocked cells outdoors on which FireRed draws its mountain: each is the cliff's, never a single boulder's."""
+    if fm.get('indoor') or not str((fm.get('tilesets') or ('',))[0]).endswith('general'):
+        return set()
+    w = len(fm['tiles'][0])
+    return {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in MOUNTAIN}
+
+
+def point_down(p):
+    """A crystal that stands on its point: its lowest tenth is under 0.4 as wide as its upper half. A cave model's hanging crystals are such (Cerulean: rows of
+    them stood on the floor)."""
+    if not all((name or '').lower().startswith('crystal') for name, _ in p['tris']):
+        return False      # a boulder's foot is narrow too; only the crystals were seen turned over
+    pts = [v for _, tri in p['tris'] for v in tri]
+    low, high = min(v[1] for v in pts), max(v[1] for v in pts)
+
+    def width(a, b):
+        band = [v for v in pts if low + a * (high - low) <= v[1] <= low + b * (high - low)]
+        return max(max(v[k] for v in band) - min(v[k] for v in band) for k in (0, 2)) if band else 0.0
+    return width(0.0, 0.1) < 0.4 * width(0.5, 1.0)
+
+
+def is_shard(p):
+    """BUG-2ade1ce1: a crystal lower than 0.4 of a cell is the floor's own sparkle, no stone of a cell: stood alone it read as a flat pink splash and pale
+    shards on Cerulean Cave's floor."""
+    if not p['tris'] or not all((name or '').lower().startswith('crystal') for name, _ in p['tris']):
+        return False
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    return max(ys) - min(ys) < 0.4
+
+
+def is_column(p):
+    """BUG-0b7aa320: a piece wholly in a cliff column's picture (`column*`): stood on cells it made rows of one stone drum."""
+    return bool(p['tris']) and all((name or '').lower().startswith('column') for name, _ in p['tris'])
+
+
 def boulders(parts, cave=False):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
     (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
@@ -4486,6 +4620,7 @@ def boulders(parts, cave=False):
     rocky = [p for p in parts if p['kind'] in ('rock', 'wall') and not is_ceiling(p)]
     if cave:
         rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
+        rocky = [p for p in rocky if not point_down(p) and not is_column(p) and not is_shard(p)]      # the pieces that stand on the cave's floor; no cliff column
     return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
 
@@ -4639,69 +4774,3 @@ def _tri_area_up(tri):
     (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
     ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)      # y of the cross product (up-facing when positive in this winding or its mirror)
     return abs(ny) / 2.0
-
-
-def cave_stairs(fm, grid, res, floor_tris):
-    """CAVE-FALLS-STAIRS part S: the treads of a cave's stairs (0x2A) where the model's own floor over them has none. Each run (a patch of stairs cells in a
-    row or column with a walkable cell at both ends) gets TREADS_A_CELL treads a cell from its low end to its high end, the tops stepping evenly between
-    the ground at 0.625 before the run and at 0.625 after it (stairs_slope's own ends). `floor_tris` are the model's floor triangles (tiles, ((x, y, z) x 3)).
-    Where 60% (OWN_TREADS) or more of the floor's up-facing area over the run lies level the floor is left. Returns dict(treads=[dict(top=(x0, z0, x1, z1, y))],
-    risers=[dict(riser=(x0, z0, x1, z1, y0, y1))], cut=[the floor triangles over the cells of a run that is given treads], cells={those cells and the cells at the flight's two ends}, flats=[dict(cell, y): those two cells, to be laid level at the flight's end height]); each tread
-    and riser also names its run's `cell` at the low end (the floor material of that cell is the tread's)."""
-    import terrain
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    stairs = {(i % w, i // w) for i, b in enumerate(fm.get('behaviors') or []) if b == STAIRS_BEHAVIOUR}
-    out = dict(treads=[], risers=[], cut=[], cells=set(), flats=[])
-    for group in patches(stairs):
-        for axis in (1, 0):
-            other = 1 - axis
-            runs = []
-            ok = True
-            for k in sorted({c[other] for c in group}):
-                vs = sorted(c[axis] for c in group if c[other] == k)
-                if vs[-1] - vs[0] + 1 != len(vs):
-                    ok = False
-                    break
-                runs.append((k, vs[0], vs[-1]))
-            at = lambda k, v, axis=axis: (k, v) if axis == 1 else (v, k)
-            if not ok or not all(walkable(fm, *at(k, a - 1)) and walkable(fm, *at(k, b + 1)) and at(k, a - 1) not in stairs and at(k, b + 1) not in stairs for k, a, b in runs):
-                continue
-            for k, a, b in runs:
-                cells = {at(k, v) for v in range(a, b + 1)}
-                mine = [t for t in floor_tris if cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3) in cells]
-                up = [t for t in mine if _tri_area_up(t) > 0]
-                total = sum(_tri_area_up(t) for t in up)
-                level = sum(_tri_area_up(t) for t in up if max(v[1] for v in t) - min(v[1] for v in t) <= TREAD_FLAT)
-                if total and level >= OWN_TREADS * total:
-                    continue
-                A = terrain.sample(res, grid, *at(k, a - 0.625))
-                B = terrain.sample(res, grid, *at(k, b + 0.625))
-                n = (b - a + 1) * TREADS_A_CELL
-                low_cell = at(k, a) if B >= A else at(k, b)
-                step = (B - A) / n
-                sign = 1 if B >= A else -1
-                for q in range(n):
-                    # along the axis, from the run's low end: tread q covers [t0, t1]; its top is the (q+1)th level
-                    lo_end, hi_end = (a - 0.5, b + 0.5) if sign > 0 else (b + 0.5, a - 0.5)
-                    t0 = lo_end + sign * q / TREADS_A_CELL
-                    t1 = t0 + sign / TREADS_A_CELL
-                    y = round(min(A, B) + abs(step) * (q + 1), 3)
-                    p0, p1 = (min(t0, t1), max(t0, t1))
-                    box = (k - 0.5, p0, k + 0.5, p1) if axis == 1 else (p0, k - 0.5, p1, k + 0.5)
-                    x0, z0, x1, z1 = (box[0], box[1], box[2], box[3]) if axis == 1 else (box[0], box[1], box[2], box[3])
-                    if axis == 1:
-                        x0, x1, z0, z1 = k - 0.5, k + 0.5, p0, p1
-                        edge = (x0, z0 if sign > 0 else z1, x1, z0 if sign > 0 else z1)
-                    else:
-                        x0, x1, z0, z1 = p0, p1, k - 0.5, k + 0.5
-                        edge = (x0 if sign > 0 else x1, z0, x0 if sign > 0 else x1, z1)
-                    out['treads'].append(dict(top=(x0, z0, x1, z1, y), cell=low_cell))
-                    out['risers'].append(dict(riser=edge + (round(y - abs(step), 3), y), cell=low_cell))
-                out['cut'].extend(mine)
-                out['cells'] |= cells
-                # the cell a flight begins at and the cell it ends at lie level with the flight's end (the bend is the flight's own)
-                for end, y in ((at(k, a - 1), A), (at(k, b + 1), B)):
-                    out['flats'].append(dict(cell=end, y=round(y, 3)))
-                    out['cells'].add(end)
-            break
-    return out

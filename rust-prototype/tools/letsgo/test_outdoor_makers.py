@@ -70,6 +70,27 @@ def test_a_sign_water_alone_holds_covered_stands():
     assert [(f['cell'], f['kind']) for f in fill] == [([1, 1], 'sign')]
 
 
+def test_a_mailbox_a_house_covers_stands_before_it(tmp_path):
+    """Saffron (40, 38), BUG-165d6e27: Let's Go's house reaches over FireRed's mailbox cell (wall pieces to 0.47 south of its middle), so the fill
+    planted nothing. The fill still gives the mailbox, and its written piece stands at the cell's front edge, clear of the wall."""
+    import import_letsgo_rooms as rooms
+    import glb_merge
+    fm = town(0x32F)
+    cover = [[0.0] * 3 for _ in range(3)]
+    cover[1][1] = 1.0
+    fill = area_rules.fill(fm, cover, [], [], mound=area_rules.mound_cells(fm))
+    assert [f["source"]["made"] for f in fill] == ["mailbox"]
+    out = str(tmp_path / "piece.glb")
+    rooms.made_fill("mailbox", out, fm, [1, 1])
+    j, b = glb_merge.read(out)
+    zs = []
+    for mesh in j["meshes"]:
+        for prim in mesh["primitives"]:
+            vals, width, _ = glb_merge.accessor_values(j, b, prim["attributes"]["POSITION"])
+            zs += [vals[i + 2] for i in range(0, len(vals), 3)]
+    assert 0.47 <= min(zs) and max(zs) <= 0.75, (min(zs), max(zs))
+
+
 def world():
     import game_data
     with open(game_data.data_file("world.json", PROTO), encoding="utf-8") as f:

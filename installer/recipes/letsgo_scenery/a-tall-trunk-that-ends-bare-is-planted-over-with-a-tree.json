@@ -1,9 +1,0 @@
-{
-  "id": "a-tall-trunk-that-ends-bare-is-planted-over-with-a-tree",
-  "areas": [
-    "viridian_forest"
-  ],
-  "changes": "A tall bare trunk of Viridian Forest, a pole with no leaves at its top that stood on a cell FireRed blocks, is taken out whole with its branches; its cell is a tree cell for the fill, which plants the forest's own tree there (the conifer or broadleaf nearest to it). A tree whose crown touches the trunk's top stays, as does a trunk over a cell one walks on. The forest has the same number of trees, none of them a bare pole.",
-  "gains": "no crownless trunk stands in Viridian Forest: each is a whole tree of the forest",
-  "at": "1.3.1"
-}
