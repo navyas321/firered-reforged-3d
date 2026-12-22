@@ -65,3 +65,21 @@ def tile_colour(decomp, tilesets, mid):
         return pals[p]
 
     return metatile_colour(entries, tiles_of, palette_of)
+
+
+def cell_tint(decomp, fr, cells):
+    """The colour (r, g, b as 0..1) a piece made by rule takes from FireRed's own tiles on its `cells` ((x, z) in the room's map `fr`, a world.json map with `cells` and
+    `tilesets`): the mean of those metatiles' colours. None when there is no cell, no FireRed tree at `decomp` (the maker keeps its own colours) or every tile is clear."""
+    got = []
+    try:
+        w = len(fr["tiles"][0])
+        for x, z in cells:
+            c = tile_colour(decomp, fr["tilesets"], fr["cells"][z * w + x] & 0x3FF)
+            if c:
+                got.append(c)
+    except (OSError, ImportError, IndexError, KeyError):
+        return None
+    if not got:
+        return None
+    return tuple(sum(c[i] for c in got) / len(got) / 255.0 for i in range(3))
+
