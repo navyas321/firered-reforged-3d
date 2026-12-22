@@ -3662,15 +3662,6 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
     return None
 
 
-def fill_tree_clip(src, cave):
-    """forest-trunks: the converter's `tree_clip` for the copy a fill plants (area_rules.fill_cut): every trunk triangle that reaches over the thing's line is cut there (one wholly
-    over it draws nothing, gf2glb.clip_below); None for a thing with no line. Heights are the model's own units, before the copy is seated."""
-    if src.get('trunk_line') is None:
-        return None
-    line = src['trunk_line'] / SCALE
-    return lambda name, c: line if c[2] > line and area_rules.is_trunk_material(name) and scenery_kinds.kind(name, cave) == 'tree' else None
-
-
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
@@ -3685,19 +3676,6 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
-        if trim is not None:
-            # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
-            tx0, tz0 = md['root'][0], md['root'][1]
-            dy_t = thing_dy(t)
-            line, tall = area_rules.tall_trunk_plan(t['parts'], lambda x, z, dy=dy_t: ground_final(x, z) - dy)
-            for tri in tall:
-                key = area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE)
-                if min(v[1] for v in tri) >= line:
-                    trim.add(key)
-                else:
-                    md.setdefault('trim_clip', {})[key] = line / SCALE      # it runs from under the line to over it: cut at the line, never dropped
-            if tall:
-                log(f'{mid}: a tree\'s trunk stands over its crown: {len(tall)} trunk triangle(s) above the crown cut away (viridian-canopy)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
@@ -3826,7 +3804,6 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
         aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)
     if wants_tree_fits(cave, north):
         md['trim'] = set()
-        md['trim_clip'] = {}
         aparts = tree_fits(md, aparts, tfm, ground_final, log, mid, thing_dy, md['trim'])
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     aparts = fence_run_fits(md, aparts, fm, ground_final, log, mid, entry_cells, lift)
@@ -6139,7 +6116,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     log(f"{mid}: field buildings time: {bt_joins[1]} mirror join(s) made, {bt_joins[0]:.1f} s")
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
-    forced_tree_cells = set()      # forest-crownless: the cells the bare tall trunks stood on (area_rules.bare_trunk); the fill's tree cells
     water_seen = {}      # route20-horizon-wedges: the water sheets the map's models keep, so a second model's twin of one is dropped (area_rules.water_twin)
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
@@ -6248,16 +6224,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it (`up`, defined above the scene fits).
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled = culled | md.get('over_gone', set())      # rule P: the props that have no place near (prop_fits)
-        # forest-crownless (BUG-36ea3b24): a tall trunk that ends bare (no leaf card within BARE_REACH of its cut top) over cells FireRed blocks is taken out whole; its cells
-        # are tree cells for the fill, which plants the model's own tree there (a map's tree count never falls: a cell the fill cannot plant is named below)
-        bare_out = [(t_, c_) for t_ in kept for c_ in [area_rules.bare_trunk(t_, fm, ground_final, up, thing_dy)] if c_]
-        if bare_out:
-            gone_bare = {id(t_) for t_, _ in bare_out}
-            culled = culled | {p_['key'] for t_, _ in bare_out for p_ in t_['parts']}
-            kept = [t_ for t_ in kept if id(t_) not in gone_bare]
-            for _, c_ in bare_out:
-                forced_tree_cells |= c_
-            log(f'{mid} {md["row"]["model"]}: {len(bare_out)} tall trunk(s) ending bare taken out whole, {sum(len(c_) for _, c_ in bare_out)} cell(s) left for the fill to plant a tree on (forest-crownless)')
         culled_total += n_culled
         # saffron-stairs-ramp (decided 12-21): where the border blend raised or lowered the ground under the model's own stairs, flower beds and low walls, the
         # game's ramp stays and the pieces it runs through go (area_rules.ramp_pieces: the seam delta over the foot's cell and the foot off the drawn ground)
@@ -6409,10 +6375,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             return any(0 <= cz < len(fm['tiles']) and 0 <= cx < len(fm['tiles'][cz]) and fm['tiles'][cz][cx] == 'W'
                        for cx, cz in {area_rules.cell_of(x + dx, z + dz) for dx in (-0.55, 0.55) for dz in (-0.55, 0.55)})
         islet_gone = terrain.islet_keys_that_go(md['rec']['m'], md['root'], False, near_water) if not md['cave'] and not firered else set()
-        clip_line = md.get('trim_clip') or {}
-        def tree_clip(name, c, clip_line=clip_line):
-            # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
-            return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
         def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim, level_keys=level_keys):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
@@ -6495,7 +6457,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         band = ((lambda x, z, tx=tx, tz=tz: (blend_at(fm, band_residuals, x * s + tx, z * s + tz) if band_residuals else 0.0) / s + (seam_delta(x * s + tx, z * s + tz) / s if seam_delta else 0.0))
                 if (band_residuals or seam_delta) else None)
         gf2glb.SEATED[0] = 0
-        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, tree_clip=tree_clip, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
+        info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, card_bare=card_bare, cut_ground=cut_ground, card_hangs=None if md['cave'] else card_hang_test(md, fm, grid, tx, tz),
@@ -6949,7 +6911,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rocks_by_model[:] = area_rules.own_stones(cave, rocks_by_model, mine)      # and is the cave's own where its model holds one
     # outdoor-things: the cells a fence or a building is drawn on, where no made posts stand (area_rules.post_stands)
     line_cells = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
-    heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
+    heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene)), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
     # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
@@ -7019,7 +6981,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
-                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True, tree_clip=fill_tree_clip(src, cave))      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     if mid in tree_tops.MAPS:
                         tree_tops.apply_glb(tmp, dict(id=mid, tiles=['']), lambda x, z: 0.0, lambda *_: None)      # the fill's copy ends in leaves too
                     if key[3]:

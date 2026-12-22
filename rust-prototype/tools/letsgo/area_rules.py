@@ -2198,92 +2198,12 @@ def low_crown_cut(parts, fm, ground):
     return cut
 
 
-TRUNK_GAP = 1.0        # viridian-canopy: tiles; a trunk this far over its own crown's top (or over its crownless line) is cut
-TRUNK_INSIDE = 0.3     # tiles: the cut line lies this far inside the crown, so the cut end is hidden in its leaves
-CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown of its own is cut (the forest's own crowns stand at 5 to 6.7)
-
-
 def is_trunk_material(name):
     return any(m in (name or '').lower() for m in ('miki', 'wood', 'shadowtable02'))
 
 
 def _is_trunk(p):
     return any(is_trunk_material(n) for n, _ in p['tris'])
-
-
-def fill_cut(t):
-    """forest-trunks (BUG-fe5e733b): {'trunk_line': tiles} for a tree a fill copies whose trunk stands over its crown line (`tall_trunk_plan`: the copy is converted
-    whole, so the importer cuts it there as it cuts the model's own trees), {} for every other thing."""
-    if t['kind'] != 'tree':
-        return {}
-    line, tall = tall_trunk_plan(t['parts'])
-    return {'trunk_line': round(line, 3)} if tall else {}
-
-
-def tall_trunk_cut(parts, ground=None):
-    """The triangles `tall_trunk_plan` names (a list; [] when the tree is left alone)."""
-    return tall_trunk_plan(parts, ground)[1]
-
-
-def tall_trunk_plan(parts, ground=None):
-    """viridian-canopy (BUG-36ea3b24): Let's Go's forest has 108 trunks that stand 2.3 to 5.5 tiles over their own crowns (its camera never shows the tops).
-    The trunk triangles that lie wholly above the line TRUNK_INSIDE under the crown's top (a crownless trunk: CROWNLESS_TOP over its foot) of a tree whose
-    trunk stands TRUNK_GAP or more over that line, as a list of triangles: every trunk triangle that reaches above the line (a trunk's long top
-    triangles run from a ring below the line to the tip, so a triangle wholly above it is rare; the trunk then ends at its last ring under the line).
-    A trunk part standing alone (its foot or crown in another piece) takes its foot from `ground(x, z)` when given, else from its own lowest vertex.
-    Only the parts of a tree (`kind` 'tree'); a fence or a prop is never cut."""
-    ps = [p for p in parts if p['kind'] == 'tree']
-    trunks = [p for p in ps if _is_trunk(p)]
-    if not trunks:
-        return None, []
-    crown = [v[1] for p in ps if not _is_trunk(p) for _, t in p['tris'] for v in t]
-    ys = [v[1] for p in trunks for _, t in p['tris'] for v in t]
-    if crown:
-        line = max(crown) - TRUNK_INSIDE
-    else:
-        foot = min(ys)
-        if ground is not None:
-            n = sum(len(t) for p in trunks for _, t in p['tris'])
-            foot = ground(sum(v[0] for p in trunks for _, t in p['tris'] for v in t) / n, sum(v[2] for p in trunks for _, t in p['tris'] for v in t) / n)
-        line = foot + CROWNLESS_TOP
-    if max(ys) < line + TRUNK_GAP:
-        return None, []
-    return line, [t for p in trunks for _, t in p['tris'] if max(v[1] for v in t) > line]
-
-
-BARE_REACH = 1.5       # forest-crownless (BUG-36ea3b24): tiles; a leaf triangle this near a trunk's cut top is its crown
-
-
-def bare_trunk(t, fm, ground, lift=None, thing_dy=None):
-    """forest-crownless (BUG-36ea3b24): the cells of a tree (a `things` item) whose trunk stands over its crown line (`tall_trunk_plan`) and ends BARE: no leaf triangle
-    has a corner within BARE_REACH of the point over the trunk's middle at the cut line, and every cell the trunk stands on (`standing_samples_of`: all of them for a
-    thick trunk) is a cell FireRed blocks. The tree is then taken out whole and its cells are tree cells for the fill (the map's own tree is planted there). None for
-    a tree that is not such a trunk: a crown at the top, a trunk that is not tall, a cell one walks on under it (that tree is left to the other rules)."""
-    if t['kind'] != 'tree':
-        return None
-    dy = thing_dy(t) if thing_dy is not None else 0.0
-    line, tall = tall_trunk_plan(t['parts'], lambda x, z: ground(x, z) - dy)
-    if line is None or not tall:
-        return None
-    trunks = [p for p in t['parts'] if p['kind'] == 'tree' and _is_trunk(p)]
-    pts = [v for p in trunks for _, tri in p['tris'] for v in tri]
-    cx, cz = sum(v[0] for v in pts) / len(pts), sum(v[2] for v in pts) / len(pts)
-    for p in t['parts']:
-        if p['kind'] != 'tree' or _is_trunk(p):
-            continue
-        if any(math.dist(v, (cx, line, cz)) <= BARE_REACH for _, tri in p['tris'] for v in tri):
-            return None
-    # the cells the trunk's own box lies on by a quarter of the cell or more, and the cell of its middle (a trunk is a tube: its triangles are upright and stand on
-    # no samples of their own); a thick trunk that fills more than its cell gives all of them back
-    x0, x1, z0, z1 = min(v[0] for v in pts), max(v[0] for v in pts), min(v[2] for v in pts), max(v[2] for v in pts)
-    cells = {cell_of(cx, cz)}
-    for x in range(math.floor(x0 + 0.5), math.floor(x1 + 0.5) + 1):
-        for z in range(math.floor(z0 + 0.5), math.floor(z1 + 0.5) + 1):
-            if (min(x1, x + 0.5) - max(x0, x - 0.5)) * (min(z1, z + 0.5) - max(z0, z - 0.5)) >= 0.25:
-                cells.add((x, z))
-    if any(walkable(fm, x, z) for x, z in cells):
-        return None
-    return cells
 
 
 CARD_TRIANGLES = 8       # BUG-70e70b97: the most triangles of one leaf card (a folded quad has four); a joined group above it is a crown surface
@@ -3571,8 +3491,6 @@ def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
     w = len(fm['tiles'][0])
-    if (x, z) in (fm.get('forced_tree_cells') or ()):
-        return 'tree'      # forest-crownless: the cell a bare trunk stood on (bare_trunk) is a tree cell whatever FireRed's tile is: the fill plants a tree there
     metatile = fm['cells'][z * w + x] & 0x3ff
     if metatile in set(fm.get('tree_metatiles') or []):
         return 'tree'
@@ -4138,7 +4056,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t))))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
     return out
 
 def is_cliff_face(p):
@@ -4246,7 +4164,7 @@ class LowFills:
             return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(
                 model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t)))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
         return None
 
     def pick_run(self, cells, kind):

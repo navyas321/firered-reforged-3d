@@ -111,3 +111,27 @@ def test_the_written_file_has_every_tree_closed_and_the_slim_one_untouched(tmp_p
     after = read_forest(path)
     assert slim and all(any(all(math.dist(p, q) < 1e-3 for p, q in zip(f[0], g[0])) for g in after) for f in slim)
     assert tree_tops.apply_glb(path, FM, GROUND, log=lambda *_: None) == 0, 'a closed forest is left as it is'
+
+
+def test_only_a_trees_wood_is_cut_and_never_a_fence_of_wood(tmp_path):
+    """From test_tall_trunk_cut: a thing of a wood material that is no tree is left alone, however tall it stands."""
+    path = str(tmp_path / 'fence.glb')
+    write_forest(path, [dict(trunk=box_trunk(0, 0, 9.0), leaves=side_fan(0, 0, 3.0))])
+    j, b = glb_merge.read(path)
+    j['materials'][0]['name'], j['materials'][1]['name'] = 'fence_wood01', 'sign_board'
+    tree_tops._save(path, j, bytearray(b))
+    before = open(path, 'rb').read()
+    assert tree_tops.apply_glb(path, FM, GROUND, log=lambda *_: None) == 0
+    assert open(path, 'rb').read() == before
+
+
+def test_the_old_trunk_rules_are_gone():
+    import area_rules
+    for name in ('tall_trunk_plan', 'tall_trunk_cut', 'fill_cut', 'bare_trunk', 'CROWNLESS_TOP'):
+        assert not hasattr(area_rules, name), name
+
+
+def test_the_importer_runs_the_tree_step_on_the_maps_scenes_and_on_each_fills_copy():
+    """From test_fill_trunks: the copy a fill plants ends as the map's own trees do."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert 'tree_tops.apply_glb(tmp, ' in src and "for e in entries_out:\n            tree_tops.apply_glb(" in src
