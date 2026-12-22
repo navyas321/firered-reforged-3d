@@ -1,0 +1,97 @@
+"""fences-one-rule, design reports/design-fences-1222.md section 4: the plan on made-up maps."""
+import fence_plan as F
+
+FENCE = 5
+
+
+def fm_of(rows):
+    """'F' a fence cell (blocked, a fence metatile), 'X' blocked, '.' walked."""
+    w = len(rows[0])
+    return dict(id='t', tiles=[r.replace('F', 'X') for r in rows], cells=[FENCE if c == 'F' else 0 for r in rows for c in r], behaviors=[0] * (w * len(rows)),
+                connections=[], fence_metatiles=[FENCE], signs=[], props=[])
+
+
+def rail(i, x0, x1, z, thick=0.06):
+    return dict(id=i, box=(x0, x1, z - thick / 2, z + thick / 2))
+
+
+def flat(x, z):
+    return 0.0
+
+
+def test_rows_first_then_columns_joined_at_the_corner_and_a_gate_parts_two_runs():
+    fm = fm_of(['XXXXXXXXX',
+                'XFFFXFFXX',
+                'XFXXXXXXX',
+                'XFXXXXXXX',
+                'XXXXXXXXX'])
+    fm['tiles'][1] = 'XXXX.XXXX'
+    got = F.runs(F.fence_cells(fm))
+    assert [(r['axis'], r['cells']) for r in got] == [(0, [(1, 1), (2, 1), (3, 1)]), (0, [(5, 1), (6, 1)]), (1, [(1, 1), (1, 2), (1, 3)])]
+
+
+def test_two_rows_one_above_the_other_are_two_runs():
+    got = F.runs(F.fence_cells(fm_of(['XXXXX', 'XFFFX', 'XFFFX', 'XXXXX'])))
+    assert [r['axis'] for r in got] == [0, 0]
+
+
+def test_a_run_the_model_serves_whole_stays_and_one_short_of_a_cell_is_made_whole():
+    fm = fm_of(['XXXXXXXX', 'XFFFXXXX', 'XXXXXXXX', 'XFFFXXXX', 'XXXXXXXX'])
+    pieces = [rail('a', 0.6, 3.4, 1.7), rail('b', 0.6, 2.6, 3.0)]      # a: the whole row, 0.7 off its line; b: not the last cell (Route 25)
+    got = F.fence_plan(fm, pieces, flat)
+    assert [r['source'] for r in got['runs']] == ['model', 'made']
+    assert got['taken'] == {'b'}, 'every piece given to a made run goes, whole'
+    assert {got['cells'][(x, 1)] for x in (1, 2, 3)} == {'model'} and {got['cells'][(x, 3)] for x in (1, 2, 3)} == {'made'}
+
+
+def test_every_fence_cell_has_one_source():
+    fm = fm_of(['XXXXXXXX', 'XFFFXFXX', 'XFXXXXXX', 'XFXXXXXX', 'XXXXXXXX'])
+    got = F.fence_plan(fm, [], flat)
+    assert set(got['cells']) == F.fence_cells(fm) and set(got['cells'].values()) == {'made'}
+
+
+def test_a_made_run_starts_and_ends_with_a_post_has_one_at_its_corner_and_no_rail_ends_outside_a_post():
+    fm = fm_of(['XXXXXX', 'XFFFXX', 'XFXXXX', 'XFXXXX', 'XXXXXX'])
+    got = F.fence_plan(fm, [], flat)
+    row, col = got['runs']
+    assert [(p[0], p[2]) for p in row['posts']][0] == (0.6, 1.0) and (round(row['posts'][-1][0], 3), row['posts'][-1][2]) == (3.4, 1.0)
+    assert (col['posts'][0][0], col['posts'][0][2]) == (1.0, 1.0), 'the column starts at the corner cell middle: the one post the two share'
+    assert (1.0, 1.0) in [(p[0], p[2]) for p in row['posts']] or (row['posts'][0][0] < 1.0), 'the row passes the corner'
+    for r in (row, col):
+        ends = {a for a, _, _ in r['spans']} | {b for _, b, _ in r['spans']}
+        assert ends == set(range(len(r['posts'])))
+        assert all(F.STRETCH[0] - 1e-9 <= k <= F.STRETCH[1] + 1e-9 for _, _, k in r['spans'])
+
+
+def test_every_post_stands_on_the_ground_under_it_on_both_sides_of_a_step():
+    fm = fm_of(['XXXXXXXX', 'XFFFFFXX', 'XXXXXXXX'])
+    step = lambda x, z: 0.5 if x > 2.9 else 0.0
+    got = F.fence_plan(fm, [], step)
+    assert all(y == step(x, z) for x, y, z in got['runs'][0]['posts']) and {y for _, y, _ in got['runs'][0]['posts']} == {0.0, 0.5}
+
+
+def test_a_model_fence_on_a_walked_cell_or_across_a_gate_is_not_kept():
+    fm = fm_of(['XXXXXXXX', 'XFFXFFXX', '........'])
+    fm['tiles'][1] = 'XXX.XXXX'
+    across_the_gate = [rail('a', 0.5, 5.5, 1.0)]
+    got = F.fence_plan(fm, across_the_gate, flat)
+    assert got['taken'] == {'a'} and [r['source'] for r in got['runs']] == ['made', 'made']
+    assert not any(2.5 < p[0] < 3.5 for r in got['runs'] for p in r['posts']), 'nothing over the gate'
+    on_the_path = [rail('b', 0.5, 2.5, 1.7, thick=0.4)]
+    assert 'b' in F.fence_plan(fm, on_the_path, flat)['taken']
+
+
+def test_a_piece_of_no_run_stays_as_scenery_unless_it_lies_on_a_walked_cell():
+    fm = fm_of(['XXXXXXXX', 'XXXXXXXX', '........'])
+    got = F.fence_plan(fm, [rail('off', 1.0, 3.0, 0.0), rail('on', 1.0, 3.0, 2.0)], flat)
+    assert got['taken'] == {'on'}
+
+
+def test_the_fence_goes_along_the_face_of_a_thing_in_its_line_and_only_a_full_cell_has_none():
+    fm = fm_of(['XXXXXXXX', 'XFFFFFXX', 'XXXXXXXX'])
+    got = F.fence_plan(fm, [], flat, faces={(3, 1): 1.4})
+    posts = [(round(p[0], 2), round(p[2], 2)) for p in got['runs'][0]['posts']]
+    assert (2.5, 1.0) in posts and (2.5, 1.4) in posts and (3.5, 1.4) in posts and (3.5, 1.0) in posts, 'one line, stepping round the face, posts and all'
+    assert got['cells'][(3, 1)] == 'made' and not got['log']
+    got = F.fence_plan(fm, [], flat, faces={(3, 1): None})
+    assert got['cells'][(3, 1)] == 'none' and got['log'] and got['cells'][(4, 1)] == 'made'
