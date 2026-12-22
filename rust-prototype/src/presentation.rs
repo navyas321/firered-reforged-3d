@@ -2172,16 +2172,12 @@ pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<
 
 /// The upper part of a near-wall run (rooms::near_wall_runs), which also goes while it stands south of RED for a camera south of him.
 #[derive(Component)]
-pub(super) struct NearWall {
-    /// The run stands on a wall across the room (rooms::across_the_room): floor lies both sides of it.
-    across: bool,
-}
+pub(super) struct NearWall;
 
-/// review-1700 M3: a near wall never hides more than the wall RED stands behind: from a camera south of him every run that reaches south of him
-/// is cut, wherever along the wall it stands (the line from the eye to his head meets only the run behind him). A wall across the room has floor
-/// behind it too: its upper part goes whichever side of it he stands, and the low part stays.
-pub(super) fn near_wall_cut(run: &firered_native_prototype::rooms::Rect, across: bool, eye: Vec3, head: Vec3) -> bool {
-    eye.z > head.z + 0.5 && (across || run.hi[1] > head.z + 0.01)
+/// review-1700 M3: a near wall hides no floor. From a camera south of him every near-wall run is cut: one south of him hides the floor he stands on,
+/// one north of him (an L-shaped room's) the floor north of it. A wall across the room keeps its low part.
+pub(super) fn near_wall_cut(eye: Vec3, head: Vec3) -> bool {
+    eye.z > head.z + 0.5
 }
 
 /// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
@@ -4192,7 +4188,7 @@ pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Que
     let rects: Vec<_> = walls.iter().map(|(w, _, _)| w.rect).collect();
     let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
     for ((w, near, mut v), hide) in walls.iter_mut().zip(cut) {
-        let want = if hide || (p.third_person && near.is_some_and(|n| near_wall_cut(&w.rect, n.across, eye, head))) { Visibility::Hidden } else { Visibility::Inherited };
+        let want = if hide || (p.third_person && near.is_some() && near_wall_cut(eye, head)) { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }
@@ -4479,7 +4475,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
         upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
         if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall { across: firered_native_prototype::rooms::across_the_room(m, &run) }));
+            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall));
         }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
@@ -9120,7 +9116,7 @@ mod tests {
             for red in &plan.floor {
                 let head = Vec3::new(red.0 as f32, head.y, red.1 as f32);
                 let eye = head + off;
-                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(r, rooms::across_the_room(m, r), eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
+                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
                 most = most.max(plan.floor.iter().filter(|c| hidden_by(&standing, eye, Vec3::new(c.0 as f32, 0.6, c.1 as f32))).count());
             }
             if most > 0 {
