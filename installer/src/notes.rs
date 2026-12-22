@@ -503,10 +503,13 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
         .iter()
         .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
-    // A group that reads what another makes is made with it (`needs`), however long the chain.
+    // A group that reads what another makes is made with it (`needs`), however long the chain: unless the other is made for some of its areas
+    // only (SETUP-BY-AREA), whose files change in those areas alone. The people read only the kit's piece list, so a scenery row that names maps
+    // does not make them (SETUP-SPEED-REVIEW 10); a row that names the kit, or all, makes the scenery whole and the people with it.
+    let by_area: Vec<bool> = all.iter().zip(&make).map(|(r, m)| *m && areas_to_make(r, &notes, dir, &given, again, &key).is_some()).collect();
     loop {
         let more: Vec<usize> = (0..all.len())
-            .filter(|&i| !make[i] && all[i].needs.iter().any(|n| all.iter().zip(&make).any(|(r, made)| *made && &r.group == n)))
+            .filter(|&i| !make[i] && all[i].needs.iter().any(|n| all.iter().zip(&make).zip(&by_area).any(|((r, made), by)| *made && !*by && &r.group == n)))
             .collect();
         if more.is_empty() {
             break;
@@ -1215,7 +1218,10 @@ mod tests {
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "route24"])), ("row-b", serde_json::json!(["pewter", "route24"]))]), "letsgo_scenery"), Some(Some(vec!["pewter".to_string(), "route24".to_string(), "route3".to_string()])), "the areas of every missing row, sorted, once each");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(Some(vec!["kit".to_string(), "route3".to_string()])), "setup-remake-named: a row that names a stage of the scenery makes that stage whole and its maps by area, not the whole scenery");
-        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), Some(None), "the people pulled in by the scenery: whole");
+        // SETUP-SPEED-REVIEW 10: the people read only the kit's piece list, so a scenery made for some maps pulls them in no more; a scenery made whole (a row that names the kit, all) still does.
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), None, "a scenery row that names maps does not make the people");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_people"), Some(None), "a scenery row that names the kit makes the people whole");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!("all"))]), "letsgo_people"), Some(None), "a scenery row for all areas makes the people whole");
         // D-1108: the rooms the same way, over their own manifest (rooms/rooms.json): none, or one that cannot be read, makes them whole.
         assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "no rooms.json: the rooms whole");
         let rooms_manifest = dir.join("assets/letsgo/rooms/rooms.json");
