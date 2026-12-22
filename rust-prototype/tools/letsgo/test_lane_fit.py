@@ -175,6 +175,30 @@ def test_a_rail_cell_the_model_leaves_bare_counts_when_a_fence_fill_is_written_o
     assert f'rail cells {n}, with a fence {n}' in lines[0], lines[0]
 
 
+def test_the_fence_plans_runs_count_as_fence_on_the_rails_and_a_run_with_no_donor_still_stops():
+    # fences-one-rule replaced the lane's fences with made runs and no fill is made on them: the census must count the plan's cells, or it stops
+    # Route 17 with a fence standing on every rail cell (the line's map run at 476b6479ef)
+    import pytest
+    import fence_apply
+    import fence_plan
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    rails = lane_fit.rail_cells(fm, lane_fit.rides)
+    plan = fence_plan.fence_plan(fm, [], lambda x, z: 0.0, cells=rails)
+
+    def heights_of(chosen):
+        heights = dict(cover=[[0.0] * 24 for _ in range(141)], fill=[])
+        fence_apply.claim(heights, {}, fence_apply.covered(plan, chosen))
+        return heights
+
+    every = heights_of({i: None for i, r in enumerate(plan['runs']) if r['source'] == 'made'})
+    report, lines = census_of(filled=ilf.lane_fence_drawn(every), fenced=set())
+    assert report == [] and f'rail cells {len(rails)}, with a fence {len(rails)}' in lines[0], lines
+    with pytest.raises(RuntimeError, match='rail cell\\(s\\) with no fence'):
+        census_of(filled=ilf.lane_fence_drawn(heights_of({})), fenced=set())
+    assert 'filled=lane_fence_drawn(heights),' in open(ilf.__file__, encoding='utf-8').read()
+
+
 def test_the_census_stops_and_names_the_faulty_cells():
     # a rail cell with neither a model fence nor a fence fill is SAID (named, counted, prefixed) and stops the import
     import pytest
