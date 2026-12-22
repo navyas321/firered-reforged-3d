@@ -1739,6 +1739,15 @@ pub(super) fn picture_turn(shader: &str, kind: u32, material_name: &str, path: &
     turned_family(shader, kind) && !baked_upside_down(material_name) && !upright.written_upright(path)
 }
 
+/// `picture_turn` for material `index` of the glb file `glb` at asset path `path`, from the file's own words.
+pub(super) fn turns_material(glb: &[u8], index: usize, path: &str) -> bool {
+    let json: Option<serde_json::Value> = glb.get(12..16).and_then(|n| n.try_into().ok())
+        .and_then(|n| glb.get(20..20 + u32::from_le_bytes(n) as usize)).and_then(|j| serde_json::from_slice(j).ok());
+    let Some(material) = json.as_ref().map(|j| &j["materials"][index]) else { return false };
+    let lg = &material["extras"]["lg"];
+    picture_turn(lg["shader"].as_str().unwrap_or(""), lg["kind"].as_u64().unwrap_or(0) as u32, material["name"].as_str().unwrap_or(""), path, upright())
+}
+
 /// The picture transform a material is drawn with: with `turn`, (u, v) -> (u, 1 - v) after any transform the file gave; else the one it has.
 pub(super) fn turned_uv_transform(turn: bool, current: Affine2) -> Affine2 {
     if !turn {

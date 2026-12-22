@@ -2354,20 +2354,42 @@ def crown_inside(parts, houses, reach=ROOF_REACH):
     """leaves-in-gate-doorway: the triangles of a tree that lie inside a building though its trunk does not stand wholly in it (Route 8's gate: the trunk at its
     west wall, the leaves in the doorway): the middle well under a building triangle higher than the leaf itself (tree_under_roof's reach, so what hangs
     outside the wall or under an eave stays)."""
-    built = [(min(v[1] for v in tri), tri) for p in houses for _, tri in p['tris']]
-    if not built:
+    import numpy as np
+    built = [tri for p in houses for _, tri in p['tris']]
+    leaves = [tri for p in parts for _, tri in p['tris']]
+    if not built or not leaves:
         return []
-    x0, x1 = min(v[0] for _, t in built for v in t), max(v[0] for _, t in built for v in t)
-    z0, z1 = min(v[2] for _, t in built for v in t), max(v[2] for _, t in built for v in t)
-    out = []
-    for p in parts:
-        for _, tri in p['tris']:
-            cx, cz = (sum(v[i] for v in tri) / 3 for i in (0, 2))
-            if x0 <= cx <= x1 and z0 <= cz <= z1:
-                top = max(v[1] for v in tri)
-                if _well_under([t for low, t in built if low > top], cx, cz, reach):
-                    out.append(tri)
-    return out
+    roof = np.array(built, dtype=float)
+    leaf = np.array(leaves, dtype=float)
+    x, z = ((leaf[:, 0, i] + leaf[:, 1, i] + leaf[:, 2, i]) / 3 for i in (0, 2))
+    lo, hi = roof.min(axis=(0, 1)), roof.max(axis=(0, 1))
+    left = np.nonzero((lo[0] <= x) & (x <= hi[0]) & (lo[2] <= z) & (z <= hi[2]))[0]
+    if not len(left):
+        return []
+    top = leaf[:, :, 1].max(axis=1)
+    # only the building triangles over the tree's own box can lie over its leaves: a city's thousands of others are never asked
+    # (Saffron: every leaf against every triangle of every building held one map for over an hour)
+    room = reach + 1e-6
+    near = ((roof[:, :, 0].max(axis=1) >= x[left].min() - room) & (roof[:, :, 0].min(axis=1) <= x[left].max() + room)
+            & (roof[:, :, 2].max(axis=1) >= z[left].min() - room) & (roof[:, :, 2].min(axis=1) <= z[left].max() + room)
+            & (roof[:, :, 1].min(axis=1) > top[left].min()))
+    a, b, c = roof[near, 0], roof[near, 1], roof[near, 2]
+    d = (b[:, 2] - c[:, 2]) * (a[:, 0] - c[:, 0]) + (c[:, 0] - b[:, 0]) * (a[:, 2] - c[:, 2])
+    flat = np.abs(d) >= 1e-9
+    a, b, c, d = a[flat], b[flat], c[flat], d[flat]
+    low = np.minimum(np.minimum(a[:, 1], b[:, 1]), c[:, 1])
+    for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)):
+        stays = []
+        for part in np.array_split(left, len(left) // 256 + 1):
+            px, pz = (x[part] + dx)[:, None] - c[:, 0], (z[part] + dz)[:, None] - c[:, 2]
+            l1 = ((b[:, 2] - c[:, 2]) * px + (c[:, 0] - b[:, 0]) * pz) / d
+            l2 = ((c[:, 2] - a[:, 2]) * px + (a[:, 0] - c[:, 0]) * pz) / d
+            over = (np.minimum(np.minimum(l1, l2), 1 - l1 - l2) >= -1e-9) & (low > top[part][:, None])
+            stays.append(part[over.any(axis=1)])
+        left = np.concatenate(stays)
+        if not len(left):
+            return []
+    return [leaves[i] for i in left.tolist()]
 
 
 def tree_fit(parts, fm, ground, free=(), strict=False):

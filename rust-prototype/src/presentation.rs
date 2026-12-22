@@ -3828,6 +3828,19 @@ impl Quads {
         }
         self.lid(r, h, per);
     }
+    /// Every face wears the strip `lo` to `hi` of its picture, whole: a step block shows its flight's first tread, not the flight's whole picture
+    /// (the S.S. Anne's stairs keep a white rail in the same picture as their planks: a white slab before the stair).
+    fn wear(&mut self, [lo, hi]: [[f32; 2]; 2]) {
+        for face in self.uv.chunks_mut(4) {
+            let (from, to) = face.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), u| ([a[0].min(u[0]), a[1].min(u[1])], [b[0].max(u[0]), b[1].max(u[1])]));
+            for u in face {
+                for k in 0..2 {
+                    let along = if to[k] > from[k] { (u[k] - from[k]) / (to[k] - from[k]) } else { 0. };
+                    u[k] = lo[k] + along * (hi[k] - lo[k]);
+                }
+            }
+        }
+    }
     /// The top of a wall block. hotel-wall-top (BUG-5d0f9475): the lid of a full-height wall wears one texel of its picture, one plain colour: laid over it, a
     /// panel's pale stripe was thin orange lines along the top.
     fn lid(&mut self, r: firered_native_prototype::rooms::Rect, h: f32, per: f32) {
@@ -6824,6 +6837,10 @@ pub(super) fn rebuild(
                 for r in runs {
                     q.block(r, STEP_RISE, cells);
                 }
+                let (skin, strip) = skin;
+                if let Some(strip) = strip {
+                    q.wear(strip);
+                }
                 q.spawn(&mut c, &mut meshes, skin);
             }
         }
@@ -7287,6 +7304,17 @@ mod tests {
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
     /// N1: a sheet wall is taken once over the room's side: a north wall of 20 cells runs its picture from 0 to 1, a tile repeats by its cells.
+    /// ssanne-stair-block: every face of the step block shows the strip it is given, whole.
+    #[test]
+    fn a_step_block_wears_one_strip_of_its_picture() {
+        let mut q = super::Quads { rows: 1., ..Default::default() };
+        q.block(firered_native_prototype::rooms::Rect { lo: [3.5, 1.5], hi: [5.5, 2.5] }, 0.18, 2.);
+        q.wear([[0.0, 0.01], [0.7, 0.11]]);
+        for face in q.uv.chunks(4) {
+            assert!(face.iter().any(|u| *u == [0.0, 0.01]) && face.iter().all(|u| (0.0..=0.7001).contains(&u[0]) && (0.0099..=0.1101).contains(&u[1])), "{face:?}");
+        }
+    }
+
     #[test]
     fn a_sheet_wall_is_taken_once_along_a_side() {
         let north = firered_native_prototype::rooms::Rect { lo: [-0.5, -0.5], hi: [19.5, -0.3] };
