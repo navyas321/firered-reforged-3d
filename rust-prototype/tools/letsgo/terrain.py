@@ -503,7 +503,7 @@ def tri_normal_y(tri):
     return abs(ny) / length if length else 0.0
 
 
-def floor_face_keys(m, root=None, floor=None):
+def floor_face_keys(m, root=None, floor=None, normal=None):
     """MC-2: the up-facing rock triangles of a model, as a cave's floor: {(centroid x, centroid z, top y)} in model units
     (rounded), the key gf2glb.convert's `drop` is called with. A cave drops no such triangle (the floor is there).
     BUG-3d511dda: with a `floor` (CaveFloor, built for `root`) a triangle is a floor key only if the floor says so: up by its winding (an underside
@@ -534,7 +534,7 @@ def floor_face_keys(m, root=None, floor=None):
                         continue
                 ex = ((pb[1] - pa[1]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[1] - pa[1]), (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]), (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]))
                 length = (ex[0] ** 2 + ex[1] ** 2 + ex[2] ** 2) ** 0.5
-                if length and abs(ex[1]) / length > scenery_kinds.FLOOR_NORMAL:
+                if length and abs(ex[1]) / length > (scenery_kinds.FLOOR_NORMAL if normal is None else normal):
                     out.add((round((cols[0][a][0] + cols[0][b][0] + cols[0][c][0]) / 3, 3), round((cols[0][a][2] + cols[0][b][2] + cols[0][c][2]) / 3, 3),
                              round(max(cols[0][a][1], cols[0][b][1], cols[0][c][1]), 3)))
     return out

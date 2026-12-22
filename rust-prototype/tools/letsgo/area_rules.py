@@ -377,6 +377,7 @@ def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
 
 
+LEVEL_TOP = 0.85       # a face whose normal points up this much is level: a cliff's top, never the foot of a wall
 WALL_SLIVER = 0.1      # cave-wall-foot: how far into a walked cell the middle of a wall's triangle may lie and the triangle still be the wall beside it
 
 
@@ -394,11 +395,15 @@ def wall_foot_beside(fm, corners):
     return False
 
 
-def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz):
+def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz, level_keys=()):
     """SF-10: whether a cave wall's triangle goes because it stands on the walked `cell`: `c` is what the drop step is given (the middle in model units and, fourth, its corners
-    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside)."""
-    if not walkable(fm, *cell) or (round(c[0], 3), round(c[1], 3), round(c[2], 3)) in floor_keys:
+    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside); a level face that is no floor (`level_keys`,
+    a cliff's top) is no foot and goes (Victory Road 1F: cliff tops a tile up over the cells beside the wall)."""
+    key = (round(c[0], 3), round(c[1], 3), round(c[2], 3))
+    if not walkable(fm, *cell) or key in floor_keys:
         return False
+    if key in level_keys:
+        return True
     return not (len(c) >= 4 and wall_foot_beside(fm, [(p[0] * s + tx, p[1] * s + tz) for p in c[3]]))
 
 
