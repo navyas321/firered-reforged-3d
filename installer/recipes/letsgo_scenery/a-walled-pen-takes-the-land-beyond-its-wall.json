@@ -1,0 +1,9 @@
+{
+  "id": "a-walled-pen-takes-the-land-beyond-its-wall",
+  "areas": [
+    "fuchsia"
+  ],
+  "changes": "A pen of walkable cells with blocked cells on every side, whose ground the model digs far under the land beyond the wall (Fuchsia City's Kangaskhan pen), takes the level and the ground of that land, as a pen with no wall does. Its floor is no longer a black pit with no water",
+  "gains": "Fuchsia City's Kangaskhan pen",
+  "at": "1.3.2"
+}
