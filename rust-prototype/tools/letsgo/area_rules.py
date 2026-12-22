@@ -3034,6 +3034,22 @@ def whole_fence_cells(fm, fence_tris, want=None):
     return cells, loose
 
 
+POST_SIDE = 0.35       # fence-doubles (Route 8's posts at z 8.75): a fence piece no wider than this either way is a post
+POST_BESIDE = 0.25     # a post with a whole piece (a rail) this near, or less, is a fence's post
+
+
+def lone_post_triangles(fence_tris):
+    """fence-doubles: the indices of the triangles of every LONE POST among `fence_tris` (xz triangles ((x, z) x3), as `fence_pieces` reads them): a piece no wider
+    than POST_SIDE either way (a post, or the side of one) with no WHOLE piece (a rail, FENCE_RAIL_MIN long) within POST_BESIDE of its box. The cut that took a row's
+    rails left its posts standing alone in the grass (Route 8's six at z 8.75); a post is nothing without the rail it holds, so it goes (tour group M, decided 12-21)."""
+    which, boxes = fence_pieces(fence_tris)
+    whole = [b for b in boxes.values() if max(b[1] - b[0], b[3] - b[2]) >= FENCE_RAIL_MIN]
+    lone = {g for g, (x0, x1, z0, z1) in boxes.items()
+            if max(x1 - x0, z1 - z0) < FENCE_RAIL_MIN and x1 - x0 <= POST_SIDE and z1 - z0 <= POST_SIDE
+            and not any(b[0] - POST_BESIDE <= x1 and x0 <= b[1] + POST_BESIDE and b[2] - POST_BESIDE <= z1 and z0 <= b[3] + POST_BESIDE for b in whole)}
+    return [i for i, g in enumerate(which) if g in lone]
+
+
 def fence_cells_a_model_fence_stands_on(fm, cover, fence_tris):
     """vp-fence-doubled (D-1273, G9): the blocked cells FireRed gives a fence (fill_kind) with a cover under 0.5 that the model's OWN fence
     stands on or borders, as [(x, z)]. `fence_tris`: the xz triangles ((x, z) x3) of the fence nodes of the map's scenes. Let's Go's fence is
