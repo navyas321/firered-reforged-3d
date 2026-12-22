@@ -203,5 +203,5 @@ def test_a_gate_high_on_its_hill_has_its_black_mouth_above_the_floor():
     tris = go.placed(gate_down(), (0.0, 0.0), (0.0, 0.0), 1.0, 9.54)
     op = go.opening_of(tris, (8.0, 19.0), 'down')
     top = go.roof_underside(tris, op, 9.54, max(v[1] for t in tris for v in t))
-    sheet = go.dark_sheet(op, 9.54, top, [])
+    sheet = go.dark_sheet(op, 9.54, top, (8.0, 19.0))
     assert sheet['y1'] > sheet['y0'] + 0.5, sheet
