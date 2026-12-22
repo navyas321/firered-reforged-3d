@@ -160,6 +160,10 @@ mod tests {
         use super::super::sound_device::take_asked_here;
         let mut app = App::new();
         app.init_resource::<super::super::team_screen::Team>().init_resource::<super::super::pokemon_screen::PokemonScreen>().add_systems(Update, learned_fanfare);
+        // On this thread, so the sounds the system asks for are this test's own (sound_device::take_asked_here).
+        app.edit_schedule(Update, |s| {
+            s.set_executor_kind(bevy::ecs::schedule::ExecutorKind::SingleThreaded);
+        });
         let _ = take_asked_here();
         app.world_mut().resource_mut::<super::super::team_screen::Team>().fanfare_pending = true;
         app.update();
