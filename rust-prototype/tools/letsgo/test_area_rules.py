@@ -143,6 +143,19 @@ def test_fill_kind_reads_firered_tiles():
                                                                             parts=[[0, 300]], low=0.0))]
 
 
+def test_a_tree_cell_takes_the_maps_own_tree_at_three_quarters_before_another_models():
+    """row T (maps one by one): 13 maps took another model's tree though their own model has one."""
+    fm = made_map(['X.'], tree_metatiles=[5])
+    fm['cells'] = [5, 0]
+    own = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))      # over the path at its size, clear at 0.75
+    other = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
+    models = [('mine', [own]), ('next_door', [other])]
+    out = area_rules.fill(dict(fm, own_models={'mine'}), [[0.0, 0.0]], models, [])
+    assert out[0]['source']['model'] == 'mine' and out[0]['scale'] == 0.75 and out[0]['shrunk'], out
+    out = area_rules.fill(fm, [[0.0, 0.0]], models, [])
+    assert out[0]['source']['model'] == 'next_door', 'with no own model named, as before'
+
+
 def test_fill_kind_takes_the_maps_own_fence_metatiles():
     # BUG-d154595f: Route 18's picket rail along Cycling Road is metatile 244, a fence in the map's `fence_metatiles` (D-716) but not in the
     # general tileset's short FENCES list; it was filled with a boulder (a 0.4 hump on the rail's line), not a fence.

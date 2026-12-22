@@ -4111,7 +4111,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if kind not in pools:
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
                 near = ranked(pools[kind], x, z)
-                chosen = first(near, FILL_SCALES, x, z)
+                # row T: the map's own trees and boulders are asked at both sizes before any other model's
+                mine = [s for s in near if s[0] in (fm.get('own_models') or ())] if kind in ('tree', 'rock') else []
+                chosen = first(mine, FILL_SCALES, x, z)
+                shrunk_own = chosen is None and first(mine, FILL_SHRINK, x, z)
+                chosen = chosen or shrunk_own or first(near, FILL_SCALES, x, z)
                 far = []
                 if chosen is None and more is not None:
                     far = ranked(late_pool(kind), x, z)
@@ -4119,9 +4123,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if not near and not far:
                     out.append(dict(cell=[x, z], kind=kind, source=None))
                     continue
-                shrunk = chosen is None
+                shrunk = chosen is None or bool(shrunk_own)
                 intrudes = 0
-                if shrunk:
+                if chosen is None:
                     chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
                     if chosen is None:
                         out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
