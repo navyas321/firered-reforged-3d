@@ -274,14 +274,17 @@ def model_layers(md_list, offset, w, h, res, firered):
 
 def level_from_models(fm, md_list, offset, grid, res, firered):
     """G1 (design family G): the levels the water rules give walked cells (raised, pocket, drop, dug, the shore), set into `grid` in the import's own
-    chain, before anything is cut. Returns [[x, z, level]] for the height file: the water pass draws its ground over these and writes no height."""
+    chain, before anything is cut: the map's one plan. Returns (sunk, dry), each [[x, z, level]]: `sunk` are the cells under Let's Go's water (the model
+    has a bed there, nothing to lay: the water pass draws its ground over them), `dry` the rest (their samples are reshaped and the model's ground is
+    laid on them)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates, kinds = model_layers(md_list, offset, w, h, res, firered)
     got = plan_from(fm, layers, rates, kinds.get, grid, res)
     for (x, z), lv, _ in got['raised']:
         for j, i in _cell_samples(x, z, res):
             grid[j][i] = lv
-    return [[x, z, lv] for (x, z), lv, _ in got['raised']]
+    sunk = [[x, z, lv] for (x, z), lv, _ in got['raised'] if (x, z) in got['sunk']]
+    return sunk, [[x, z, lv] for (x, z), lv, _ in got['raised'] if (x, z) not in got['sunk']]
 
 
 def levelled(got, saved):
@@ -320,6 +323,7 @@ def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
 
     walkable = {(x, z) for z in range(h) for x in range(w) if area_rules.walkable(fm, x, z) and fm['tiles'][z][x] != 'L'}
     wet = {c for c in walkable if any_sunk(*c)}
+    sunk = frozenset(wet)
     # fuchsia-strip: a walkable cell the model digs a dry basin on (no water over it) is land to FireRed, like the pen: it takes the walked land's level the same way.
     ground_of = {c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res) for c in walkable}
     dug = dug_cells(fm, ground_of, walkable, wet)
@@ -517,7 +521,7 @@ def plan_from(fm, layers, rates, kind_of, grid, res, lakes=()):
     for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
         if c in material:
             raised.append((c, lv, material[c]))
-    return dict(raised=raised, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
+    return dict(raised=raised, sunk=sunk, dug=sorted(dug), lowland=lowland, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, land=dict(material))
 
 
 def past_water(fm, maps):
@@ -3311,8 +3315,20 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     res = heights['res']
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
+    unsaved = []
     if levels_set is not None:
-        got['raised'] = levelled(got, levels_set)
+        planned = {c for c, _, _ in got['raised']}
+        if entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+            # there the saved cells are the sunk ones: one the files read as dry has ground of its own and gets no quad
+            levels_set = [s for s in levels_set if (s[0], s[1]) in planned or (s[0], s[1]) in got['sunk']]
+        unsaved = [r for r in got['raised'] if r[0] not in {(x, z) for x, z, _ in levels_set}]
+        for c, lv, _ in unsaved:
+            log('%s: wet rules: cell %s reads in the files as to be raised to %.2f and the import did not: raised here' % (mid, c, lv))
+        got['raised'] = levelled(got, levels_set) + unsaved
+    if levels_set is None and heights.get('water') is not None and got['raised']:
+        # a harbour made outside import_map (ssanne_exterior): its walk is the harbour rules' own; nothing is raised or drawn on it here
+        log('%s: wet rules: a harbour keeps its walk: %d cell(s) read as to be raised and left: %s' % (mid, len(got['raised']), [c for c, _, _ in got['raised']][:12]))
+        got['raised'] = []
     for c, lo, inland, wl in got['lowland']:
         log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
@@ -3364,7 +3380,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     floor = [f for k, f in enumerate(files) if k not in fills_at]
     own_ground = entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND'
     drawn_before = terrain.up_ground(floor) if fills_at and own_ground else None
-    for (x, z), lv, _ in got['raised'] if levels_set is None else ():      # a map the import did not level (a sea map, a made Sevii one)
+    for (x, z), lv, _ in got['raised'] if levels_set is None else unsaved:      # what the import did not level (a made Sevii map)
         for j, i in _cell_samples(x, z, res):
             heights['grid'][j][i] = lv
     covered = {c for c, _, _ in water}

@@ -67,12 +67,15 @@ def run(fm, quads, maps=None, made=None, house=None, monkeypatch=None):
         cells, parts = house
         monkeypatch.setattr(ilf, 'building_parts', lambda models, rec, door: parts)
         job = (dict(cells=cells, keep={1}, src=(0.0, 0.0), dst=(0.0, 0.0), scale=1.0, dy=0.0), None, dict(kind='house', cells=cells), dict(opening='down'))
-        reshaped, own, _ = ilf.set_ground_down(fm, fm['id'], None, [job], grid, res, w, h, reshaped, lines.append)
-    reshaped = ilf.finish_walk(fm, grid, res, walked['lost'], reshaped, walked['wet_raised'], lines.append)
+        reshaped, own, _, held = ilf.set_ground_down(fm, fm['id'], None, [job], grid, res, w, h, reshaped, lines.append)
+    else:
+        held = set()
+    reshaped, forced, wet_raised = ilf.finish_ground(fm, [md], w, h, res, grid, walked['map_offset'], set(walked['lost']) | held, reshaped, own, [], False, False,
+                                                     lines.append)      # finish_walk, inside, is the last writer of a walked height
     decided = [row[:] for row in grid]
-    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, [], set(), own, lines.append)
+    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, forced, lines.append)
     md['walk_holes'] = walk_holes
-    md['wet'] = {(x, z) for x, z, _ in walked['wet_raised'] or ()}
+    md['wet'] = {(x, z) for x, z, _ in wet_raised or ()}
     return dict(fm=fm, md=md, res=res, grid=grid, decided=decided, offset=walked['map_offset'])
 
 
@@ -103,11 +106,10 @@ def broken(got):
         cut = bool(mark and mark[j][i])
         hole = bool(md['holes'][j][i]) or cut or (i, j) in md['walk_holes']
         laid = lay is not None and lay['y'](x, z) is not None
-        if (i // res, j // res) in md['wet'] and (not ys or max(ys) < grid[j][i] - 0.03):
-            ys, laid = [], True      # the water pass's own ground over a raised cell; what the model has lies under it
-        drawn = ([grid[j][i]] if laid else []) + ([grid[j][i]] if hole and not laid else []) + ([max(ys)] if ys and not cut else [])
-        if hole and not laid and ys and not cut:
-            drawn = [max(ys), grid[j][i]]
+        sheet = (i // res, j // res) in md['wet']      # the water pass lays its own quad on every cell saved to it
+        if sheet and ys and max(ys) < grid[j][i] - 0.03:
+            ys = []      # what the model has lies under the quad, out of sight
+        drawn = ([grid[j][i]] if sheet else []) + ([grid[j][i]] if laid or (hole and not sheet) else []) + ([max(ys)] if ys and not cut else [])
         if len(drawn) != 1:
             bad[1].append((i, j, len(drawn)))
         elif abs(drawn[0] - grid[j][i]) > 0.03:
@@ -154,35 +156,21 @@ def seam_to_a_higher_neighbour():
     return run(fm, [flat(-0.5, 5.5, 0.0, 4)], maps={'made_up': fm, 'neighbour': nb}, made=made)
 
 
-def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
-    """G2: a strip of the model's dirt lies under the walk where FireRed paves (Pewter's tongue): it is laid up, no hole, and its cells are named to
-    wear the picture of the paving round them. Where the model has nothing the sample stays the game's."""
+def test_the_models_ground_is_laid_on_the_walk():
+    """G2: a strip of the model's dirt lies under the walk (Pewter's tongue): it is laid up whole, in its own picture, no hole. Where the model has
+    nothing the sample stays the game's."""
     fm = firered(['......'] * 3)
-    fm['cells'], fm['tilesets'] = [441] * 18, ['primary/general', 'secondary/pewter_city']
     m = model([flat(-0.5, 1.5, 0.0, 3, PAVE), flat(1.5, 3.5, -0.37, 3, 'grass_soil01'), flat(3.5, 4.5, 0.0, 3, PAVE)])
     res = 4
     grid = [[0.0] * (6 * res) for _ in range(3 * res)]
     md = dict(rec=dict(m=m), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (6 * res) for _ in range(3 * res)])
     reshaped = [[True] * (6 * res) for _ in range(3 * res)]
-    ilf.cut_of_model(fm, fm['id'], md, 6, 3, res, grid, 0.0, reshaped, None, set(), False, [], set(), [], lambda line: None)
-    assert md['paved'] == {(x, z) for x in (2, 3) for z in range(3)}
+    ilf.cut_of_model(fm, fm['id'], md, 6, 3, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
     assert not any(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res)), 'no hole where the model has ground'
     assert all(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res, 6 * res)), 'the game draws where the model has none'
     assert md['lay']['y'](2.5, 1.0) == 0.0
     over = md['stand_over']      # the ring round a hole is listed by it (hole_rim), where the game's lawn joint lies
     assert over[0][0] == 0.0 and abs(over[0][2 * res] + 0.37) < 1e-6 and over[0][6 * res - 1] is None
-
-
-def test_firered_paves_what_it_draws_grey_on_any_tileset():
-    """Pewter's stone (441, 457) and Saffron's own floor (745) are paving; Pewter's grass (1), its dirt (8) and any cell FireRed calls a path are not."""
-    proto = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
-
-    def paved(secondary, mids, line):
-        fm = dict(tiles=[line], cells=list(mids), tilesets=['primary/general', secondary])
-        return ilf.hole_lay.paved_cells(fm, lambda cell: ilf.tile_colour.cell_rgb(proto, fm, cell))
-
-    assert paved('secondary/pewter_city', [441, 457, 1, 8, 441], '....p') == {(0, 0), (1, 0)}
-    assert paved('secondary/saffron_city', [745, 1], '..') == {(0, 0)}
 
 
 def test_a_blocked_cell_standing_high_beside_the_walk_does_not_stop_the_lay():
@@ -226,7 +214,7 @@ def lay_on(fm, quads, grid, walk_holes, res=4):
     md = dict(rec=dict(m=model(quads)), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (w * res) for _ in range(h * res)])
     holes = set(walk_holes)
     reshaped = [[True] * (w * res) for _ in range(h * res)]
-    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, 0.0, reshaped, None, holes, False, [], set(), [], lambda line: None)
+    ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, 0.0, reshaped, None, holes, False, set(), lambda line: None)
     return md, holes
 
 
@@ -298,6 +286,63 @@ def test_a_hole_at_the_foot_of_a_bank_has_no_ring_square_over_a_step():
     span = lambda i, j: (lambda y: max(y) - min(y))([at(a, b) for a in (i, i + 1) for b in (j, j + 1)])
     assert span(2 * res, 1) > step, 'the ring square beside it climbs the bank: the one the game leaves out'
     assert span(2 * res - 2, 1) <= step, 'and the ring square on the foot side is drawn'
+
+
+def test_a_terraced_caves_floor_is_left_as_it_is():
+    """MC-10: finish_walk eases no cave floor."""
+    grid = [[0.0 if i < 8 else 1.0 for i in range(16)] for _ in range(4)]
+    was = [row[:] for row in grid]
+    assert ilf.finish_walk(firered(['....']), grid, 4, set(), None, [], True, lambda line: None) is None and grid == was
+
+
+def test_finish_walk_is_the_last_writer_of_a_walked_height():
+    """Nothing after it in import_map writes the grid, bar settle_bare_grid, which moves hole samples only, and a terraced cave's floor read back as drawn; cut_of_model writes none."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    writers = ('level_walkable(', 'straighten_risers(', 'stairs_slope(', 'ledge_ground(', 'settle_borders(', 'meet_ground(', 'lay_floor(', 'lay_own_ground(',
+               'lay_trenches(', 'set_ground_down(', 'sign_beds(', 'grid[j][i] =', 'heights[\'grid\'][j][i] =')
+    body = src[src.index('\ndef import_map('):]
+    body = body[:body.index('\ndef ', 10)]
+    after = body[body.index('reshaped, forced_holes = finish_ground('):]
+    bent = after.index('\n    if bent:\n')      # a terraced cave's walk is its floor as drawn (MC-10): a cave's alone
+    after = after[:bent] + after[after.index('set to the floor as drawn', bent):]
+    cut = src[src.index('\ndef cut_of_model('):src.index('\ndef import_map(')]
+    assert [w for w in writers if w in after or w in cut] == []
+
+
+def test_a_cliff_top_over_a_walk_hole_is_not_pulled_down_to_the_walk():
+    """Review find 3: rule W found no walk ground there; the only face over the sample is a terrace two tiles up. The sample stays the game's."""
+    md, left = lay_on(firered(['...']), [flat(-0.5, 0.75, 0.0, 1), flat(0.75, 2.5, 2.0, 1)], [[0.0] * 12 for _ in range(4)], {(6, 1)})
+    assert left == {(6, 1)} and md['cut_mark'][1][6]
+    near, left = lay_on(firered(['...']), [flat(-0.5, 2.5, -0.8, 1)], [[0.0] * 12 for _ in range(4)], {(6, 1)})
+    assert left == {(6, 1)}, 'and a walk hole keeps the short reach'
+    assert not near['cut_mark'][1][2], 'where a sample that is no walk hole is laid up from as far'
+
+
+def test_saffrons_ramp_is_not_stretched_down_to_the_paving_it_leaves():
+    """Review find 4: the walk rises gently along the ramp and the rows beside it keep the model's paving 1.2 below. Where the laid ground would meet
+    that paving it stays a hole, the game's square face; it is laid away from the line."""
+    res = 4
+    fm = firered(['....'] * 3)
+    md = dict(rec=dict(m=model([flat(-0.5, 3.5, 0.0, 3, PAVE)])), root=ROOT, cave=False, res=res, offset=0.0,
+              holes=[[False] * 16 for _ in range(12)])
+    grid = [[1.2 if j // res != 1 else 0.0 for i in range(16)] for j in range(12)]
+    reshaped = [[j // res != 1 for i in range(16)] for j in range(12)]      # the middle row is kept paving
+    ilf.cut_of_model(dict(fm, tiles=['....', 'XXXX', '....']), fm['id'], md, 4, 3, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
+    assert all(md['cut_mark'][res - 1]) and all(md['cut_mark'][2 * res]), 'the rows that meet the kept paving stay the game\'s'
+    assert not any(md['cut_mark'][0]) and not any(md['cut_mark'][11]), 'and the rest of the ramp is laid'
+
+
+def test_a_dry_basin_is_levelled_and_laid_and_only_water_is_the_water_passs():
+    """Review find 5: a walked dry cell the model digs takes its level and its model ground is laid on it (reshaped), no quad of the water pass over it."""
+    fm = firered(['...'] * 3)
+    quads = [flat(-0.5, 2.5, 0.0, 1), ('grass01_com', -0.5, 0.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', 0.5, 1.5, 0.5, 1.5, -0.4, -0.4),
+             ('grass01_com', 1.5, 2.5, 0.5, 1.5, 0.0, 0.0), ('grass01_com', -0.5, 2.5, 1.5, 2.5, 0.0, 0.0)]
+    res = 4
+    md = dict(rec=dict(m=model(quads)), root=ROOT, cave=False, offset=0.0)
+    grid = [[-0.4 if res <= i < 2 * res and res <= j < 2 * res else 0.0 for i in range(3 * res)] for j in range(3 * res)]
+    reshaped, _, wet = ilf.finish_ground(fm, [md], 3, 3, res, grid, 0.0, set(), None, [], [], False, False, lambda line: None)
+    assert wet == [] and grid[res + 1][res + 1] > -0.1
+    assert reshaped[res + 1][res + 1]
 
 
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
