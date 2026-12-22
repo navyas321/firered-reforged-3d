@@ -41,7 +41,7 @@ OUTDOOR_OPEN = {
 }
 
 # Room kinds with no maker of their own: where Let's Go has no part for one, a plain block stands on its cells. Open work (card every-thing-has-maker).
-BLOCK_ONLY = {"TV", "bed", "bicycle", "bicycle parts", "bin", "blackboard", "blueprints", "chair", "deck chair", "diary", "floor bicycle", "floor console", "floor sign", "game console", "generator", "gravestone", "lamp", "notice", "planter", "pole", "rock", "seat", "sofa", "space shuttle", "stool", "telephone", "teleporter", "town map", "tree", "truck", "walked bicycle parts", "walked game console", "wall computer", "wireless monitor"}
+BLOCK_ONLY = {"TV", "bed", "bicycle", "bicycle parts", "bin", "blackboard", "blueprints", "chair", "deck chair", "floor bicycle", "floor console", "floor sign", "game console", "generator", "gravestone", "lamp", "notice", "planter", "pole", "rock", "seat", "sofa", "space shuttle", "stool", "telephone", "teleporter", "town map", "tree", "truck", "walked bicycle parts", "walked game console", "wall computer", "wireless monitor"}
 # kinds the table names that no room plan lays, so no maker is asked for them
 NEVER_LAID = {"lounger head", "lounger foot"}
 
