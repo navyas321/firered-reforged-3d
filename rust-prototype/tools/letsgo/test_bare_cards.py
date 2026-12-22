@@ -35,7 +35,7 @@ def card_triangles(tmp_path, monkeypatch, tile, x, height, ground):
     """The card's triangles in the written file; the card lies over cell `x` of a row whose cell 1 is `tile`."""
     monkeypatch.setattr(gf2glb.gfbmdl, 'load', lambda *_: made(x, height, ground))
     src = tmp_path / 'm.gfbmdl'
-    src.write_bytes(b'x')
+    src.write_bytes(repr((x, height, ground)).encode())      # convert keeps a model read by its file's bytes
     out = str(tmp_path / 'out.glb')
     row = 'X' + tile + 'X'
     fm = dict(id='made_up', tiles=[row], connections=[], warps=[], signs=[], props=[], npcs=[], map_type='MAP_TYPE_ROUTE', cells=[0] * 3,
