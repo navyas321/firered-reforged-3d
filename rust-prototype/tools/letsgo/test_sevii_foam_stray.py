@@ -111,7 +111,7 @@ def test_foam_that_lies_only_on_the_land_beside_a_kept_pond_serves_no_edge_and_t
     dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
     bed = os.path.join(folder, 'bed.glb')
     hr.write_walk(bed, [((2, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
-    water = water_scene(folder, [2, 3, 4], -0.5)
+    water = water_scene(folder, [2, 3], -0.5)      # cell 4 is left for the step to draw: the pond keeps its bed, so its waves are cut to the water
     foam_quad(folder, 'waves.glb', 1.2, 1.48, -0.5, 0.5)
     foam = os.path.join(folder, 'waves.glb')
     json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))

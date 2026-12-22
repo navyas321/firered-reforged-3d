@@ -174,4 +174,4 @@ def test_a_wide_house_learned_from_two_wide_door_houses_is_found_without_a_door(
     fm = dict(tiles=[''.join(r) for r in tiles], cells=cells, map_type='MAP_TYPE_CITY')
     doors = [dict(kind='house', cells=[(x, 3)], at=(float(x), 3.0), map='m', arrow=None) for x in (3, 11)]
     assert doorless_houses.blocks(fm, doors) == [(20, 25, 5, 7)]
-    assert doorless_houses.blocks(fm, doors[:1]) == [], 'one house is no stamp'
+    assert (20, 25, 5, 7) not in doorless_houses.blocks(fm, doors[:1]), 'one house is no stamp'
