@@ -3189,6 +3189,8 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
+    # A height file with no `wet_raised` keeps the old order (cut first, level after): a made Sevii map (no cut, the game draws from the grid), and
+    # ssanne_exterior and any harbour map made outside import_map (make_exterior): those are NOT covered by G1.
     unsaved = []
     if levels_set is not None:
         planned = {c for c, _, _ in got['raised']}
