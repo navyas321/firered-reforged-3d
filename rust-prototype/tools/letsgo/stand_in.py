@@ -1077,6 +1077,34 @@ def picture_size(path):
         return im.size
 
 
+def write_steps(out, fm, ground, colour=None):
+    """BUG-9f535b9a on Let's Go's own maps: the treads of `rock_steps` as stone blocks down to the ground, one glb at `out`; how many (none: no file)."""
+    treads, _ = rock_steps(fm, ground)
+    if treads:
+        import import_letsgo_rooms as rooms
+        boxes = []
+        for t in treads:
+            (x0, top, z0), (x1, _, z1) = t[0], t[2]
+            low = min(ground(x, z) for x in (x0, x1) for z in (z0, z1))
+            boxes.append(((x0, min(low, top) - 0.02, z0), (x1, top, z1)))
+        rooms._made_parts(out, [('stone_step', colour or (0.66, 0.62, 0.55, 1.0), boxes)])
+    return len(treads)
+
+
+def write_steps(out, fm, ground, colour=None):
+    """BUG-9f535b9a on Let's Go's own maps: the treads of `rock_steps` as stone blocks down to the ground, one glb at `out`; how many (none: no file)."""
+    treads, _ = rock_steps(fm, ground)
+    if treads:
+        import import_letsgo_rooms as rooms
+        boxes = []
+        for t in treads:
+            (x0, top, z0), (x1, _, z1) = t[0], t[2]
+            low = min(ground(x, z) for x in (x0, x1) for z in (z0, z1))
+            boxes.append(((x0, min(low, top) - 0.02, z0), (x1, top, z1)))
+        rooms._made_parts(out, [('stone_step', colour or (0.66, 0.62, 0.55, 1.0), boxes)])
+    return len(treads)
+
+
 def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
     own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""

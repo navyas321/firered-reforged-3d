@@ -6038,6 +6038,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     def place_doorless(e):
         timed_place(e, final=True)
         return tuple(e['at']) in covers
+    # FireRed's rock stairs, for which Let's Go's models have no piece: the islands' two stone treads a cell (BUG-9f535b9a)
+    steps = os.path.join(out, '%s_steps.glb' % mid)
+    if not fm.get('indoor') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+        treads = stand_in.write_steps(steps, fm, ground_final)
+        if treads:
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(steps), source="made by rule: FireRed's rock stairs", sha256=hashlib.sha256(open(steps, 'rb').read()).hexdigest()))
+            log(f'{mid}: {treads} stone tread(s) on its rock stairs')
     doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
     # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
     bt('place_entry for every entry')
