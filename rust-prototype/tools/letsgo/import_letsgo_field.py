@@ -3490,6 +3490,15 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
     return None
 
 
+def fill_tree_clip(src, cave):
+    """forest-trunks: the converter's `tree_clip` for the copy a fill plants (area_rules.fill_cut): every trunk triangle that reaches over the thing's line is cut there (one wholly
+    over it draws nothing, gf2glb.clip_below); None for a thing with no line. Heights are the model's own units, before the copy is seated."""
+    if src.get('trunk_line') is None:
+        return None
+    line = src['trunk_line'] / SCALE
+    return lambda name, c: line if c[2] > line and area_rules.is_trunk_material(name) and scenery_kinds.kind(name, cave) == 'tree' else None
+
+
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
@@ -6726,7 +6735,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
-                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True, tree_clip=fill_tree_clip(src, cave))      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     if key[3]:
                         # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
                         fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')

@@ -1795,10 +1795,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     under: [(x0, x1, z0, z1)] in model units, the boxes of the things SF-5 took away that lay over the ground (SF-5b, area_rules.covered_ground):
     the ground faces' vertices under them are repainted as the ground round them where `repaint_under` says (before any cut reads a colour).
     kept_only: (a fill's thing) a group `skip_parts` takes from is cut to its kept parts before anything is walked or written (`kept_submesh`); only
-    root, skip_parts, lift, stand, authored, soft, place, rock_all and crowns go with it."""
+    root, skip_parts, lift, stand, authored, soft, place, rock_all, crowns and tree_clip (it reads one triangle) go with it."""
     if kept_only:
         other = (clip, shift, thing_lift, bridge, bridge_dy, bridge_move, bridge_band, water_lift, water_to, water_level, band, bend, under, flat, open_cut,
-                 cut, tree_clip, lay, drop, collapsed)
+                 cut, lay, drop, collapsed)
         if moves or seat_moves_only or any(x is not None for x in other):
             raise ValueError('kept_only: an argument that reads the parts taken away')
     choose_ = (lambda *a: choose(*a, rock_all=True)) if rock_all else choose

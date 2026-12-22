@@ -2148,8 +2148,21 @@ TRUNK_INSIDE = 0.3     # tiles: the cut line lies this far inside the crown, so 
 CROWNLESS_TOP = 5.5    # tiles over the foot: where a tall trunk with no crown of its own is cut (the forest's own crowns stand at 5 to 6.7)
 
 
+def is_trunk_material(name):
+    return any(m in (name or '').lower() for m in ('miki', 'wood', 'shadowtable02'))
+
+
 def _is_trunk(p):
-    return any(m in (n or '').lower() for n, _ in p['tris'] for m in ('miki', 'wood', 'shadowtable02'))
+    return any(is_trunk_material(n) for n, _ in p['tris'])
+
+
+def fill_cut(t):
+    """forest-trunks (BUG-fe5e733b): {'trunk_line': tiles} for a tree a fill copies whose trunk stands over its crown line (`tall_trunk_plan`: the copy is converted
+    whole, so the importer cuts it there as it cuts the model's own trees), {} for every other thing."""
+    if t['kind'] != 'tree':
+        return {}
+    line, tall = tall_trunk_plan(t['parts'])
+    return {'trunk_line': round(line, 3)} if tall else {}
 
 
 def tall_trunk_cut(parts, ground=None):
@@ -3917,7 +3930,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t))))
     return out
 
 def is_cliff_face(p):
@@ -4025,7 +4038,7 @@ class LowFills:
             return dict(cell=[x, z], kind=kind, scale=k, shrunk=False, intrudes=0, low=True, source=dict(
                 model=n, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
-                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {})))
+                low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}), **fill_cut(t)))
         return None
 
     def pick_run(self, cells, kind):
