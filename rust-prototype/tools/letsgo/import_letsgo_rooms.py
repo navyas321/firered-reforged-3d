@@ -25,6 +25,7 @@ Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the othe
 import array
 import bisect
 import collections
+import copy
 import glob
 import functools
 import hashlib
@@ -5031,6 +5032,55 @@ def phone_stand_piece(out, colour=None):
                              ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
 
 
+def two_sided(path):
+    """lab-shelf-and-picture (BUG-40e0ebd7): Let's Go's bookcase has a front and a blank back, and a case standing free in a room is seen from behind. It is made
+    of two cases of half the depth, back to back, so both faces are the front; its box stays."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    n = struct.unpack_from("<I", raw, 12)[0]
+    j, blob = json.loads(raw[20:20 + n]), bytearray(raw[28 + n:])
+
+    def vectors(i):
+        a = j["accessors"][i]
+        view = j["bufferViews"][a["bufferView"]]
+        step = view.get("byteStride") or 12
+        at = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<3f", blob, at + k * step) for k in range(a["count"])]
+
+    def add(rows):
+        data = b"".join(struct.pack("<3f", *r) for r in rows)
+        j["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
+        blob.extend(data)
+        j["accessors"].append({"bufferView": len(j["bufferViews"]) - 1, "componentType": 5126, "count": len(rows), "type": "VEC3",
+                               "min": [min(r[i] for r in rows) for i in range(3)], "max": [max(r[i] for r in rows) for i in range(3)]})
+        return len(j["accessors"]) - 1
+
+    prims = [(mesh, prim, vectors(prim["attributes"]["POSITION"])) for mesh in j["meshes"] for prim in mesh["primitives"]]
+    lo = [min(p[i] for _, _, pos in prims for p in pos) for i in range(3)]
+    hi = [max(p[i] for _, _, pos in prims for p in pos) for i in range(3)]
+    for mesh, prim, pos in prims:
+        front = [(x, y, (z + hi[2]) / 2) for x, y, z in pos]
+        back = copy.deepcopy(prim)
+        prim["attributes"]["POSITION"] = add(front)
+        back["attributes"]["POSITION"] = add([(lo[0] + hi[0] - x, y, lo[2] + hi[2] - z) for x, y, z in front])
+        if "NORMAL" in prim["attributes"]:
+            flat = [(x, y, 2 * z) for x, y, z in vectors(prim["attributes"]["NORMAL"])]
+            flat = [tuple(v / (math.sqrt(sum(c * c for c in r)) or 1.0) for v in r) for r in flat]
+            prim["attributes"]["NORMAL"] = add(flat)
+            back["attributes"]["NORMAL"] = add([(-x, y, -z) for x, y, z in flat])
+        mesh["primitives"].append(back)
+    j["buffers"][0]["byteLength"] = len(blob)
+    head = json.dumps(j, separators=(",", ":")).encode()
+    head += b" " * (-len(head) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+
+
+def seen_from_behind(laid, kind, blocked):
+    """Whether a run of `kind` stands with every cell behind it (north) walked on: FireRed's player sees its back there."""
+    return any(p["kind"] == kind and all((x, min(c[1] for c in p["cells"]) - 1) not in blocked for x in {c[0] for c in p["cells"]}) for p in laid)
+
+
 def screen_in_frame(path, colour=(0.08, 0.08, 0.14, 1.0)):
     """nurse-dark-frame (BUG-a6e672b4): the Center's monitor is Let's Go's frame alone, so the wall was seen through it. Where nothing of the piece lies across
     its middle, a screen in FireRed's dark blue is set at the frame's back. Returns whether it was."""
@@ -6731,6 +6781,10 @@ def make_rooms(run, rooms, log=print, announce=None):
         screen = entry["pieces"].get("monitor", {})
         if "com_pc_display" in screen.get("source", "") and screen_in_frame(os.path.join(dest, os.path.basename(screen["path"]))):
             log(f"rooms: {name}: monitor: the kit's frame is empty: a dark screen set in it")
+        case = entry["pieces"].get("bookshelf", {})
+        if case.get("source", "").startswith("t") and seen_from_behind(laid, "bookshelf", room_cover.blocked_cells(fr)):
+            two_sided(os.path.join(dest, os.path.basename(case["path"])))
+            log(f"rooms: {name}: bookshelf: it stands free, seen from behind: a front on each face")
         off = counter_off_its_cells(name, laid, entry, bare, dest, log)
         off = phones_on_stands(name, laid, entry, bare, dest, log) or off
         off = stair_panels(name, entry, dest, log) or off

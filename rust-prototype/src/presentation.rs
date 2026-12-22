@@ -4245,6 +4245,9 @@ fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f
 /// How far a thing hung on a wall may stand out of it before it counts as furniture for the camera's cut: a notice, a window, a poster is a few hundredths deep;
 /// an elevator door's car is two units, a shutter's box half a unit.
 pub(super) const WALL_PIECE_PROUD: f32 = 0.3;
+pub(super) fn off_the_wall(depth: f32, scale: Vec3) -> f32 {
+    depth * scale.x / 2.
+}
 pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
     depth > WALL_PIECE_PROUD
 }
@@ -4557,7 +4560,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
-            at += front * art_size.z * s / 2.;
+            at += front * off_the_wall(art_size.z, scale);
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
@@ -8993,6 +8996,15 @@ mod tests {
             plan.floor.iter().filter(|c| (c.0 - at.0).abs() <= reach && (c.1 - at.1).abs() <= reach).map(|c| Vec3::new(c.0 as f32, 0.6, c.1 as f32)).filter(|p| !hidden_by(&walls, middle, *p)),
         );
         points.into_iter().filter(|p| in_picture(&camera, *p) && hidden_by(&standing, eye, *p)).collect()
+    }
+
+    /// nurse-dark-frame (BUG-a6e672b4): the Cerulean Center's monitor is the kit's frame shrunk along the wall (4.18 wide on two cells) and not in depth.
+    /// Its back stands on the wall's face; moved off it by the width's scale it sank into the wall, and the dark screen set at its back with it.
+    #[test]
+    fn a_wall_piece_shrunk_along_the_wall_keeps_its_back_on_the_walls_face() {
+        let (depth, scale) = (0.204, Vec3::new(0.75, 1., 1.));
+        let back = off_the_wall(depth, scale) - depth * scale.z / 2.;
+        assert!(back.abs() < 1e-6, "its back stands {back} off the face");
     }
 
     /// The four ways the map tour turns the camera (ride_smoke's VIEWS n, e, s, w: the camera south, east, north and west of RED).

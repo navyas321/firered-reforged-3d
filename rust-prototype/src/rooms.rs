@@ -2737,6 +2737,31 @@ mod tests {
         w.maps.iter().filter(|m| built(m)).collect()
     }
 
+    /// R15: nothing FireRed has is left out. Every cell of every built room that FireRed draws a thing on holds a piece of the plan (or lies under
+    /// one, or is a way through or water).
+    #[test]
+    fn no_thing_of_firereds_ends_with_no_piece() {
+        let w = world();
+        let mut bare = std::collections::BTreeMap::<(String, String), Vec<Cell>>::new();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    let CellKind::Kind(k) = cell_kind(m, c) else { continue };
+                    if !kinds().kinds.get(&k).is_some_and(|i| matches!(i.class, Class::Piece | Class::Wall | Class::Cover | Class::Cushion)) {
+                        continue;
+                    }
+                    let held = p.pieces.iter().any(|q| q.cells.contains(&c) || q.class != Class::Wall && q.rect.covers(c) > 0.) || p.openings.contains(&c) || p.water.contains(&c) || p.unseen.contains(&c);
+                    if !held && !crate::gym_gates::draws(m, c) {
+                        bare.entry((m.source.clone(), k)).or_default().push(c);
+                    }
+                }
+            }
+        }
+        assert!(bare.is_empty(), "{} things with no piece: {bare:?}", bare.len());
+    }
+
     /// harbor-rooms (2): every side of a room's water is floor, water, or a wall that `water_walls` lists (so the wall goes down to the bed); the nine ferry
     /// harbours have such sides, and every one of them is a wall cell of the plan or the map's edge, never open floor.
     #[test]
