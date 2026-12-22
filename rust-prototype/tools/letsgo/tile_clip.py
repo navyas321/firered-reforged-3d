@@ -61,6 +61,23 @@ def clip_to_cells(corners, cells, extent=None):
     xs = [c[0] for c in corners]
     zs = [c[1] for c in corners]
     first = ((corners[0][0], corners[0][1], (1.0, 0.0, 0.0)), (corners[1][0], corners[1][1], (0.0, 1.0, 0.0)), (corners[2][0], corners[2][1], (0.0, 0.0, 1.0)))
+    if _area(first) < EPS and max(max(xs) - min(xs), max(zs) - min(zs)) > 1.0 + 1e-6:
+        # BUG-1aadb31e (Vermilion's kerb): an upright face longer than a cell is cut along its length, cell by cell; kept whole by its middle, a kerb 12 cells long stayed
+        # hanging over the sea as a dark rail and lines.
+        axis = 0 if max(xs) - min(xs) >= max(zs) - min(zs) else 1
+        along = xs if axis == 0 else zs
+        across = sum(zs if axis == 0 else xs) / 3
+        pieces, outside = [], False
+        for k in range(math.floor(min(along) + 0.5), math.floor(max(along) + 0.5) + 1):
+            poly = _clip_polygon(first, ((axis, k - 0.5, True), (axis, k + 0.5, False)))
+            if len(poly) < 3 or max(p[axis] for p in poly) - min(p[axis] for p in poly) <= 1e-6:
+                continue
+            cell = area_cell(k, across) if axis == 0 else area_cell(across, k)
+            if cell in cells or (extent is not None and not _in_map(cell, extent)):
+                pieces.append([p[2] for p in poly])
+            else:
+                outside = True
+        return pieces if outside else None
     if _area(first) < EPS:
         # a face with no area seen from above (a vertical edge of the sea) is drawn whole when its middle is on the cells, else not at all
         mid = area_cell((xs[0] + xs[1] + xs[2]) / 3, (zs[0] + zs[1] + zs[2]) / 3)
