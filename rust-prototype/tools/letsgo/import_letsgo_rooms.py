@@ -6922,11 +6922,16 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         deep = 0 if x1 - x0 <= z1 - z0 else 1
         behind = [tuple(math.floor(at[k] + (side * 0.5 if k == deep else 0)) for k in (0, 1)) for side in (-1, 1)]
         hung = (min(x1 - x0, z1 - z0) <= 0.25 and high >= 0.3 * UNIT and t["y"][0] >= FLOOR_Y + 0.4 * UNIT and any(c not in walkable for c in behind))
-        if high <= own_room.FLAT_HIGH * UNIT or thin or hung:
+        flat = high <= own_room.FLAT_HIGH * UNIT
+        # a sheet in the air over walked floor (a counter's top, its glass) does not lie where it is: it goes with what is under it, or is not drawn
+        floating = (flat and not thin and t["y"][0] > FLOOR_Y + own_room.FLAT_HIGH * UNIT
+                    and any(x0 < cx + 0.5 < x1 and z0 < cz + 0.5 < z1 and not blocked(cx, cz) for cx in range(int(x0), int(x1) + 1) for cz in range(int(z0), int(z1) + 1)
+                            if fx0 <= cx < fx1 and fz0 <= cz < fz1))
+        if (flat or thin or hung) and not floating:
             put(t, at)
             continue
         # (R15: a thing that stands on the floor goes to the nearest blocked cell of its desk or wall, however many cells that is; one in the air does not)
-        shift = own_room.slide_to_blocked(t["box"], blocked, held)
+        shift = None if floating else own_room.slide_to_blocked(t["box"], blocked, held)
         if shift is None and t["y"][0] <= FLOOR_Y + own_room.FLAT_HIGH * UNIT:
             # (no empty one: on its own desk's or wall's cell, beside what stands there)
             shift = own_room.slide_to_blocked(t["box"], blocked, held, reach=4) or own_room.slide_to_blocked(t["box"], blocked, set(), reach=4)
