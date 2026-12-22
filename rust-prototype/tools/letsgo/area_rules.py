@@ -3558,7 +3558,8 @@ def signs_under_water(fm, cover, dry):
 
 
 # safari-hill-lumps-133 (BUG-18fb0872): the metatiles of the Safari Zone's big trees (secondary/fuchsia_city): crowns, trunks and the foot round them
-SAFARI_BIG_TREES = frozenset(640 + n for n in (118, 119, 125, 126, 127, 133, 134, 135, 141, 142, 143, 147, 149, 150, 151, 152, 154, 159, 160, 161, 162, 163, 166, 167))
+SAFARI_BIG_TREES = frozenset(640 + n for n in (117, 118, 119, 125, 126, 127, 133, 134, 135, 141, 142, 143, 147, 149, 150, 151, 152, 154, 159, 160, 161, 162, 163, 164, 165, 166, 167))
+BIG_TREE_HIGH = 1.2      # tiles; a tree piece lower than this is a hedge or a bush: a big tree's cell takes it only where no tree fits
 
 
 def fill_kind(fm, x, z):
@@ -4111,19 +4112,29 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if kind not in pools:
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
                 near = ranked(pools[kind], x, z)
+                chosen, far, tall_shrunk = None, [], False
+                if kind == 'tree' and (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
+                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
+                    tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if more is not None else [])
+                    for scales in (FILL_SCALES, FILL_SHRINK):
+                        chosen = chosen or next((c for c in (first(t, scales, x, z) for t in tiers) if c is not None), None)
+                        if chosen is not None:
+                            tall_shrunk = scales is FILL_SHRINK
+                            break
                 # row T: the map's own trees and boulders are asked at both sizes before any other model's
                 mine = [s for s in near if s[0] in (fm.get('own_models') or ())] if kind in ('tree', 'rock') else []
-                chosen = first(mine, FILL_SCALES, x, z)
-                shrunk_own = chosen is None and first(mine, FILL_SHRINK, x, z)
-                chosen = chosen or shrunk_own or first(near, FILL_SCALES, x, z)
-                far = []
+                shrunk_own = False
+                if chosen is None:
+                    chosen = first(mine, FILL_SCALES, x, z)
+                    shrunk_own = chosen is None and first(mine, FILL_SHRINK, x, z)
+                    chosen = chosen or shrunk_own or first(near, FILL_SCALES, x, z)
                 if chosen is None and more is not None:
                     far = ranked(late_pool(kind), x, z)
                     chosen = first(far, FILL_SCALES, x, z)
                 if not near and not far:
                     out.append(dict(cell=[x, z], kind=kind, source=None))
                     continue
-                shrunk = chosen is None or bool(shrunk_own)
+                shrunk = chosen is None or tall_shrunk or bool(shrunk_own)
                 intrudes = 0
                 if chosen is None:
                     chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
@@ -4411,8 +4422,10 @@ def is_ceiling(p):
 
 
 def has_grass(p):
-    """A part with a grass, lawn or leaf material on any of its triangles (the kinds table: `scenery_kinds.is_grass`, `is_foliage`; a material name `a|b` names two)."""
-    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) for n, _ in p['tris'] for seg in str(n).split('|'))
+    """A part that wears a grass, lawn or leaf picture on any of its triangles: by the kinds table (`scenery_kinds.is_grass`, `is_foliage`; a material name `a|b`
+    names two) or by the material's own name, which names each picture blended on it (`rock01_com_grass01_com` is rock with a grass top)."""
+    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) or any(w in seg.lower() for w in ('grass', 'lawn', 'leaf'))
+               for n, _ in p['tris'] for seg in str(n).split('|'))
 
 
 def bare_stones(cave, rocks_by_model):

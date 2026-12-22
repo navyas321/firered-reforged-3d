@@ -8212,6 +8212,26 @@ mod tests {
         assert!(far.y > top - CAME_MARGIN, "{far:?}");
     }
 
+    /// vp-camera-over-roof: the same arrival with the gate's figures of the 1.3.3 files (its box reaches z 68.125, roof 3.4): the eye stays at his own pitch
+    /// under the roof.
+    #[test]
+    fn the_forest_gates_figures_of_the_made_file_keep_the_eye_under_its_roof() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian_forest");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[25.2, 32.8, 61.683, 68.125]];
+        heights.tops = vec![3.4];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("viridian_forest".into(), vec!["letsgo/viridian_forest_0.glb".into()]);
+        scenery.heights.insert("viridian_forest".into(), heights);
+        *scenery.came_out.lock().unwrap() = came_out_of(&world, &scenery, "viridian_forest", Cell(29, 62));
+        let (pitch, _, eye) = arrival_eye(&world, "viridian_forest", &scenery, Vec3::new(29., 1.15, 62.), 0.);
+        assert_eq!(pitch, 0.42, "not lifted over the roof: {eye:?}");
+        assert!(eye.y < 3.4, "{eye:?}");
+    }
+
     /// The gate's box is in its OWN map's frame (`building_over` takes the map's offset off the point): the player has just stepped over the border
     /// into Viridian and the camera, behind him to the north, is still in the gate on Route 2's south edge. The rule reads the box with the
     /// point in the gate's frame, so the eye keeps CAME_MARGIN of the gate's far wall there too (read in Viridian's frame it never held).

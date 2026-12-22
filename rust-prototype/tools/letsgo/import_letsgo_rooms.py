@@ -4326,7 +4326,7 @@ def letsgo_statue(out, models, unit=None):
 
 
 def made_fill(made, out, fm, cell, models=None):
-    """One cell of a made fill (`made`, area_rules.MADE_LINES) written to `out`: a hedge in its green; a kerb, a statue or a pillar in the colour of FireRed's metatile
+    """One cell of a made fill (`made`, area_rules.MADE_LINES) written to `out`: a hedge in its green; a kerb or a statue in the colour of FireRed's metatile
     on `cell` (tile-colours.json). A statue is Let's Go's own where the models can be read."""
     if made == 'hedge':
         import area_rules  # (lazily: area_rules imports this module the same way)
@@ -4340,7 +4340,8 @@ def made_fill(made, out, fm, cell, models=None):
              'post': posts_piece, 'post column': lambda *a, **k: posts_piece(*a, down=True, **k)}[made]
     size = 0.8 if made in ('crate', 'pot') else 1.0      # a crate or a pot stands inside its cell, the ground showing round it
     # BUG-747379c7: a stall's things wear their kind's own colours: the tile's average is mostly the grass round them (grey boxes at Two Island).
-    colour = None if made in ('crate', 'pot', 'basket', 'awning', 'pole') else tile_colour.cell_rgb(PROTO, fm, cell)
+    # BUG-023393bd: a thin thing's tile average is grass: the wooden posts, the white pillar and the mailbox too
+    colour = None if made in ('crate', 'pot', 'basket', 'awning', 'pole', 'pillar', 'mailbox', 'post', 'post column') else tile_colour.cell_rgb(PROTO, fm, cell)
     return maker(out, size, size, colour=colour)
 
 
