@@ -1459,6 +1459,22 @@ def deck_surface(parts, fm, res, skip=None):
                     continue
                 if area_rules.walkable(fm, *area_rules.cell_of(x, z)) and y > top.get((j, i), -1e9):
                     top[(j, i)] = round(float(y), 3)
+    return deck_to_the_cells_edges(top, res)
+
+
+def deck_to_the_cells_edges(top, res):
+    """BUG-5090cd94: a walked cell whose middle has a deck over it is the deck's, the whole cell: a sample of it the deck's own material does not reach (a curb at
+    the bridge's edge or end) takes the height of the nearest deck sample of the cell, never the ground under the bridge (Nugget Bridge (10,38): 0.4 under).
+    `top`: {(j, i): height} of the samples under the deck; returns it with those samples added. `res` even."""
+    middle = (res // 2 - 1, res // 2)
+    cells = {(i // res, j // res) for j, i in top if i % res in middle and j % res in middle}
+    for x, z in cells:
+        own = [(j, i) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)]
+        have = [k for k in own if k in top]
+        for j, i in own:
+            if (j, i) not in top:
+                near = min(have, key=lambda k: ((k[0] - j) ** 2 + (k[1] - i) ** 2, k))
+                top[(j, i)] = top[near]
     return top
 
 
