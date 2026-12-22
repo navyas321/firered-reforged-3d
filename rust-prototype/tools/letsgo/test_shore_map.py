@@ -108,3 +108,18 @@ def test_9_the_picture_rises_with_height_on_every_face(run):
     for _, tri, uv in hr.triangles_uv(os.path.join(folder, 't_bank.glb')):
         lo, hi = min(zip((p[1] for p in tri), (q[1] for q in uv))), max(zip((p[1] for p in tri), (q[1] for q in uv)))
         assert abs(hi[1] - lo[1]) >= 0.2 * (hi[0] - lo[0]) - 1e-6
+
+
+def test_3_every_face_stands_from_the_bed_to_the_ground_at_its_line(run):
+    folder, _ = run
+    for _, t in tris(os.path.join(folder, 't_bank.glb')):
+        assert {round(v[1], 2) for v in t} <= {round(LEVEL - 0.3, 2), 0.0}, t
+
+
+def test_5_one_run_wears_one_material_and_its_faces_share_end_points(run):
+    folder, _ = run
+    faces = tris(os.path.join(folder, 't_bank.glb'))
+    for z in (0.5, 1.5):
+        side = [(m, t) for m, t in faces if all(abs(v[2] - z) < 1e-3 for v in t)]
+        assert len({m for m, _ in side}) == 1
+        assert sorted({round(v[0], 3) for _, t in side for v in t}) == [0.5, 1.5, 2.5, 3.5, 4.5]

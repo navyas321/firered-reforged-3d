@@ -2029,26 +2029,6 @@ class BareCells(unittest.TestCase):
         self.assertIn(2, xs, 'a quad on the cell the cut left bare')
         self.assertEqual({round(v[1], 3) for t in tris for v in t}, {-0.5}, 'at the sea level')
 
-    def test_an_islet_with_its_own_side_gets_no_bank_face_and_an_edge_with_no_side_keeps_its_face(self):
-        # Route 21 North's islets: the land's own side already goes down under the water; a bank face on the cell line doubled it into a dark box.
-        tiles = ['..W.']
-        levels = {(2, 0): -0.5}
-        ground = lambda x, z: [0.28]
-        tri = lambda *p: tuple(p)
-        own = wet_rules.own_side_index([('cliff06_com_sand01_com|x', tri((1.1, 0.0, -0.5), (1.1, 0.0, 0.5), (1.1, -0.72, 0.5)))])
-        faces = wet_rules.bank_faces(tiles, levels, ground, lambda ends, d: wet_rules.own_side_foot(own, ends, d))
-        self.assertEqual([f[5] for f in faces], [(1, 0)], "the edge toward x=3 has no side: it keeps its face; the edge at x=1.5, whose own side (x 1.1) reaches -0.72, has none")
-        bare = wet_rules.bank_faces(tiles, levels, ground, lambda ends, d: wet_rules.own_side_foot({}, ends, d))
-        self.assertEqual(sorted(f[5] for f in bare), [(-1, 0), (1, 0)], "with no sides of its own both edges keep their face")
-
-    def test_a_side_that_stops_above_the_water_gets_a_face_from_its_foot_down(self):
-        tiles = ['..W.']
-        own = wet_rules.own_side_index([('cliff06_com_sand01_com|x', ((1.1, 0.0, -0.5), (1.1, 0.0, 0.5), (1.1, -0.2, 0.5)))])
-        faces = wet_rules.bank_faces(tiles, {(2, 0): -0.5}, lambda x, z: [0.28], lambda ends, d: wet_rules.own_side_foot(own, ends, d))
-        west = [f for f in faces if f[5] == (-1, 0)]
-        self.assertEqual(len(west), 1)
-        self.assertAlmostEqual(max(west[0][2], west[0][3]), -0.2, delta=1e-6, msg="the face starts where the own side ends")
-
     def test_a_bank_face_takes_its_picture_the_way_the_lands_own_sides_do_and_in_the_banks_material(self):
         # The land's own sides are mapped top-down (u = x / 3, v = -z / 3: every height the same streak of the earth); the face was mapped
         # (0.5 x, 0.5 y) and showed another part of the picture: Pallet's slate-blue wall, the zigzag.

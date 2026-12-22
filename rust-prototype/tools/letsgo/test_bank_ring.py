@@ -57,14 +57,6 @@ def test_6_the_bank_step_hands_the_rate_to_the_writer():
 LEVEL = -0.5
 
 
-def ring(tiles, side_tris=(), water=None, ground=0.28, ponds=None):
-    """bank_faces of a made-up map: every 'W' cell a pond cell at LEVEL, the land's ground `ground` everywhere, the own sides `side_tris` ((material, triangle))."""
-    levels = {(x, z): LEVEL for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W'}
-    index = wet_rules.own_side_index(list(side_tris))
-    return wet_rules.bank_faces(tiles, levels, lambda x, z: [ground], lambda ends, d: wet_rules.own_side_foot(index, ends, d),
-                                ponds=frozenset(levels if ponds is None else ponds), closes=lambda ends, d, lv: wet_rules.own_side_closes(index, ends, d, lv))
-
-
 def wall_x(x, z0, z1, foot, top):
     """A steep piece standing at world x from z0 to z1, foot to top."""
     return [('cliff01_com', ((x, foot, z0), (x, foot, z1), (x, top, z1))), ('cliff01_com', ((x, foot, z0), (x, top, z1), (x, top, z0)))]
@@ -77,51 +69,6 @@ def corner_counts(faces):
             k = (round(e[0], 3), round(e[1], 3))
             c[k] = c.get(k, 0) + 1
     return c
-
-
-def test_1_a_1x1_pond_whose_wall_stands_inside_the_cell_at_the_water_has_four_faces():
-    tiles = ['...', '.W.', '...']
-    # the west wall, 0.08 inside the water cell (x 0.58), its top at the water: it shuts nothing over the water
-    faces = ring(tiles, wall_x(0.58, 0.5, 1.5, -0.8, LEVEL))
-    assert sorted(f[5] for f in faces) == [(-1, 0), (0, -1), (0, 1), (1, 0)], faces
-    assert sorted(corner_counts(faces).values()) == [2, 2, 2, 2], 'each corner line holds two face ends'
-
-
-def test_2_a_side_over_part_of_an_edge_gets_a_face_over_all_of_it_and_a_whole_side_none_with_returns_behind_it():
-    tiles = ['....', '.WW.', '.WW.', '.WW.', '....']
-    # 2x3 pond (x 1..2, z 1..3); the west edge x 0.5: a piece over 0.41 of the first cell's edge and 0.62 of the next, foot under, top over the water
-    part = wall_x(0.45, 0.6, 1.01, -0.8, 0.28) + wall_x(0.45, 1.8, 2.42, -0.8, 0.28)
-    faces = ring(tiles, part)
-    west = [f for f in faces if f[5] == (-1, 0)]
-    assert len(west) == 3 and {round(f[0][1], 2) for f in west} | {round(f[1][1], 2) for f in west} == {0.5, 1.5, 2.5, 3.5}, 'a face on every cell of the edge'
-    assert all(max(f[2], f[3]) == 0.28 for f in west), 'from the land top'
-    # the east edge x 2.5: a side over all four points of both edges, foot under the water, top over it, 0.0 behind the line: no face there
-    whole = wall_x(2.55, 0.5, 3.5, -0.8, 0.28)
-    faces = ring(tiles, whole)
-    assert not [f for f in faces if f[5] == (1, 0)]
-    # the same side standing 0.3 back: no face on the edge, one return face at each neighbour's end, into the land to the side
-    back = ring(tiles, wall_x(2.8, 0.5, 3.5, -0.8, 0.28))
-    assert not [f for f in back if f[5] == (1, 0)]
-    ret = [f for f in back if abs(f[0][1] - f[1][1]) < 1e-9 and abs(abs(f[0][0] - f[1][0]) - 0.3) < 1e-6 and f[0][0] >= 2.5 - 1e-6]
-    assert len(ret) == 2, ret      # the north face ends at the edge's north end and the south face at its south end: one return into the land each
-
-
-def test_3_an_L_pond_is_closed_at_every_corner():
-    tiles = ['.....', '.W...', '.WWW.', '.....']
-    faces = ring(tiles)
-    counts = corner_counts(faces)
-    # every point where the ring turns has two face ends (an outer corner: two faces meet; an inner corner: two faces meet on the same line)
-    assert all(n % 2 == 0 for n in counts.values()), counts
-    ends = [(a, b) for a, b, *_ in faces]
-    total = sum(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in ends)
-    assert abs(total - 10.0) < 1e-9, 'the ring is 10 cell edges long: no overlap, no gap'
-
-
-def test_4_at_the_map_border_no_face_and_the_faces_end_at_it():
-    tiles = ['W..', 'W..']
-    faces = ring(tiles)
-    assert sorted(f[5] for f in faces) == [(1, 0), (1, 0)], faces
-    assert all(f[0][0] == 0.5 and f[1][0] == 0.5 for f in faces)
 
 
 # ---- K3: one material per pond ----------------------------------------------------------------------------------------------------------------------
@@ -155,14 +102,6 @@ def test_7_two_ponds_with_two_banks_take_one_each_and_a_map_with_a_fence_only_ke
     only = wall_file(folder, 'f', 'roadfence01_com', 5.5, 5.0)
     assert wet_rules.bank_material([only], -0.5, near=[(5, 5)]) is None and wet_rules.bank_material([only], -0.5, no_props=True) is None
     assert wet_rules.bank_material([only], -0.5) is not None, 'the map keeps today\'s pick (its faces)'
-
-
-def test_8_the_sea_keeps_the_old_rule_and_the_ponds_rule_asks_only_ponds():
-    tiles = ['....', '.W..', '....']
-    index = wet_rules.own_side_index(wall_x(0.58, 0.5, 1.5, -0.8, LEVEL))
-    sea = wet_rules.bank_faces(tiles, {(1, 1): LEVEL}, lambda x, z: [0.28], lambda e, d: wet_rules.own_side_foot(index, e, d),
-                               ponds=frozenset(), closes=lambda e, d, lv: wet_rules.own_side_closes(index, e, d, lv))
-    assert sorted(f[5] for f in sea) == [(0, -1), (0, 1), (1, 0)], 'a sea shore (no pond): the part-covering side closes its edge as today'
 
 
 # ---- K4: foam on every edge the model's own foam does not serve --------------------------------------------------------------------------------------
@@ -212,12 +151,6 @@ def test_5_an_edge_served_by_the_models_own_foam_keeps_it_and_the_other_edges_lo
     strips = wet_rules.shore_strips(tiles, [west, off], [west, off], ponds)
     assert sorted(s[9] for s in strips) == [(-1, 0), (0, -1), (0, 1)], [s[9] for s in strips]
     assert len(strips) == 3, 'one strip on each of the three edges the model does not serve, none on the served one'
-
-
-def test_10_a_faces_foot_is_the_beds_level():
-    assert wet_rules.SHORE_DOWN == wet_rules.BED_DEPTH
-    faces = ring(['...', '.W.', '...'])
-    assert {round(f[4], 6) for f in faces} == {round(LEVEL - wet_rules.BED_DEPTH, 6)}
 
 
 # ---- one pond, one floor: no lawn under the water ---------------------------------------------------------------------------------------------------

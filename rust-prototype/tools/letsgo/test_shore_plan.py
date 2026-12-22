@@ -123,3 +123,10 @@ def test_lay_writes_one_face_an_edge_on_the_bed_with_a_picture_that_rises_and_a_
     under = [(m, t) for _, m, t in world_fit.glb_triangles(bed, materials=True)]
     assert under and {round(v[1], 3) for _, t in under for v in t} == {LEVEL - 0.3}
     assert not any((m or '').startswith('cliff') for m, _ in under)
+
+
+def test_a_face_under_a_deck_on_both_sides_is_not_made_though_ground_is_drawn_there():
+    rows = POND
+    got = shore.plan(fm_of(rows), scene('h', tops=[('soil05_com', (0, 0))]), heights_of(rows), {(x, 1): LEVEL for x in (1, 2, 3)}, land_of(rows, 'soil05_com'),
+                     deck_over=lambda x, z: z < 1.0)
+    assert {e['source'] for e in got['edges'] if e['d'] == (0, -1)} == {'none'}

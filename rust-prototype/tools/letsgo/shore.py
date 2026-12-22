@@ -189,7 +189,7 @@ def _ground_at(grounds, x, z):
     return best and best[1]
 
 
-def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False):
+def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False, deck_over=None):
     """`levels`: {water cell: its water's level}; `land`: {cell: the land's material name} (wet_rules.plan's `land`); `eased`: hole_outline.eased_corners;
     `decked(x, z)`: a pier's deck stands over the land there. Returns dict(edges, runs, beds): every edge with `source` ('model', 'made', 'none'), `tops` (at a, b)
     and `bottom`; the runs of the made edges with their `material` (file, name); `beds` {water cell: the bed's height}."""
@@ -211,6 +211,8 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         e['class'] = land_class(e['ground'])
         mid = ((e['a'][0] + e['b'][0]) / 2, (e['a'][1] + e['b'][1]) / 2)
         hidden = decked is not None and all(decked(x + dx * 0.05, z + dz * 0.05) for x, z in (e['a'], mid, e['b']))
+        # a face with a deck over both of its sides stands wholly under it: its top showed as a torn wedge between deck and water (bank-loose-parts)
+        hidden = hidden or deck_over is not None and all(deck_over(x + s * dx * 0.05, z + s * dz * 0.05) for x, z in (e['a'], mid, e['b']) for s in (1, -1))
         e['source'] = 'none' if hidden or max(e['tops']) <= levels[e['water']] + 0.05 else 'made'
     for side in _sides(edges):
         wanted = [e for e in side if e['source'] == 'made']
