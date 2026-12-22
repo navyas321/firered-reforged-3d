@@ -288,9 +288,15 @@ def make(names, root):
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
     kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
-    # walkable-furniture (owner 12-21): seats on cells one walks on that Let's Go has no low part for: made by rule, RED steps onto them.
-    for name in ("armchair", "settee", "lounger head", "lounger foot"):
-        kinds[name] = {"class": "cushion", "letsgo": [], "made": name, "stand": True}
+    # walkable-furniture (owner 12-21): furniture on cells one walks on (rooms.rs WALKED_FURNITURE) is its base kind under the name "walked ...".
+    for name, words in (("stool", ["chair", "stool"]), ("deck chair", ["chair"]), ("register", ["cashtray", "register"]), ("network machine", ["machine"]),
+                        ("bicycle parts", ["bicycle", "bike"]), ("boxes", ["box"])):
+        kinds.setdefault(name, {"class": "piece", "letsgo": words})
+    for name in ("chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"):
+        walked = {"class": "cushion" if name in ("chair", "stool") else "piece", "letsgo": kinds[name]["letsgo"]}
+        if name in ("chair", "stool", "sofa", "deck chair", "bed"):
+            walked["stand"] = True      # RED steps onto it
+        kinds["walked " + name] = walked
     for ts, ids, kind, note in WALKABLE:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]

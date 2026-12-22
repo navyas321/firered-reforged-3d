@@ -215,6 +215,10 @@ pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
     kinds().by_metatile.get(&(ts, mid)).cloned()
 }
 
+pub const WALKED: &str = "walked ";
+/// The kinds that are a thing standing in the room wherever FireRed draws them, on a blocked cell or a walked one.
+pub const WALKED_FURNITURE: [&str; 14] = ["chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"];
+
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {
         // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
@@ -222,13 +226,17 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
             .by_metatile
             .get(&metatile(map, c))
             .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
-        // walkable-furniture (owner 12-21): a chair or a sofa one walks on is the low walk-on seat, never a full one that would cut RED.
-        let seat = match kinds().by_metatile.get(&metatile(map, c)).map(String::as_str) {
-            Some("chair") => Some("armchair"),
-            Some("sofa") => Some("settee"),
-            _ => None,
+        if let Some(k) = walk_on {
+            return CellKind::Kind(k.clone());
+        }
+        // walkable-furniture (owner 12-21): furniture one walks on is furniture all the same, under its own kind name ("walked chair"), so no piece a room
+        // shipped changes. A walked cell over a blocked cell of the same kind is that piece's top: the piece's own height draws it.
+        let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
+        let below = Cell(c.0, c.1 + 1);
+        return match named(c).filter(|n| WALKED_FURNITURE.contains(n)) {
+            Some(n) if !(is_fixture(map, below) && named(below) == Some(n)) => CellKind::Kind(format!("{WALKED}{n}")),
+            _ => CellKind::Plain,
         };
-        return walk_on.cloned().or_else(|| seat.map(str::to_string)).map_or(CellKind::Plain, CellKind::Kind);
     }
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
@@ -1305,13 +1313,11 @@ fn whole_foot_runs(cells: &[Cell], foot: &dyn Fn(Cell) -> bool, band: &dyn Fn(Ce
     }
     out
 }
-/// Which way a walk-on seat faces (walkable-furniture): an armchair toward the table beside it, a settee away from the wall or the map's edge
-/// beside it, anything else south (its back at the cell's far edge).
-fn seat_front(kind: &str, c: Cell, table: &dyn Fn(Cell) -> bool, wall: &dyn Fn(Cell) -> bool) -> Side {
-    let sides = [(Side::East, Side::West), (Side::West, Side::East), (Side::South, Side::North), (Side::North, Side::South)];
+/// Which way a walked chair faces (walkable-furniture): toward the table or desk beside it, else south (its back at the cell's far edge).
+fn seat_front(kind: &str, c: Cell, table: &dyn Fn(Cell) -> bool) -> Side {
+    let sides = [Side::East, Side::West, Side::South, Side::North];
     match kind {
-        "armchair" => sides.iter().find(|(s, _)| table(c.offset(s.step()))).map_or(Side::South, |(s, _)| *s),
-        "settee" => sides.iter().find(|(_, back)| wall(c.offset(back.step()))).map_or(Side::South, |(s, _)| *s),
+        "walked chair" => sides.into_iter().find(|s| table(c.offset(s.step()))).unwrap_or(Side::South),
         _ => Side::South,
     }
 }
@@ -1523,8 +1529,8 @@ pub fn plan(map: &Map) -> Plan {
             // RC-15a: a flat cushion on its own cell; one walks over it.
             let r = Rect::of_cell(c);
             let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
-            // walkable-furniture: a seat faces the table beside it; a settee away from the wall it runs along.
-            let front = seat_front(n, c, &|o| map.in_bounds(o) && name(o) == Some("table"), &|o| !map.in_bounds(o) || band(o));
+            // walkable-furniture: a walked chair faces the table beside it.
+            let front = seat_front(n, c, &|o| map.in_bounds(o) && matches!(name(o), Some("table" | "desk")));
             out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front, stand: true, against_wall: false, group: None, stairs: None });
             continue;
         }
@@ -1557,7 +1563,7 @@ pub fn plan(map: &Map) -> Plan {
         // (a released room keeps its plan as shipped, RC-24: no rule changes it)
         let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
         let escalator = n.starts_with("escalator") && !kept;
-        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator).collect();
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator || n.starts_with(WALKED)).collect();
         if all_feet.is_empty() {
             continue;
         }
@@ -4652,7 +4658,9 @@ mod tests {
         for m in released {
             assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
             assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
-            assert_eq!(plans["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
+            // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
+            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| !p["kind"].as_str().unwrap().starts_with(WALKED)).cloned().collect();
+            assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
         }
     }
 

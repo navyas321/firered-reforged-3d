@@ -151,6 +151,24 @@
   }
  },
  "kinds": {
+  "stool": {"class": "piece", "letsgo": ["chair", "stool"]},
+  "deck chair": {"class": "piece", "letsgo": ["chair"]},
+  "register": {"class": "piece", "letsgo": ["cashtray", "register"]},
+  "bicycle parts": {"class": "piece", "letsgo": ["bicycle", "bike"]},
+  "walked chair": {"class": "cushion", "letsgo": ["chair", "sofa"], "stand": true},
+  "walked stool": {"class": "cushion", "letsgo": ["chair", "stool"], "stand": true},
+  "walked sofa": {"class": "piece", "letsgo": ["sofa"], "stand": true},
+  "walked deck chair": {"class": "piece", "letsgo": ["chair"], "stand": true},
+  "walked bed": {"class": "piece", "letsgo": ["bed", "pokebed"], "stand": true},
+  "walked desk": {"class": "piece", "letsgo": ["desk", "table"]},
+  "walked display case": {"class": "piece", "letsgo": ["showcase"]},
+  "walked register": {"class": "piece", "letsgo": ["cashtray", "register"]},
+  "walked network machine": {"class": "piece", "letsgo": ["machine", "machinery"]},
+  "walked plant": {"class": "piece", "letsgo": ["plant", "plant01", "flower"]},
+  "walked boxes": {"class": "piece", "letsgo": ["box", "container"]},
+  "walked game console": {"class": "piece", "letsgo": ["switch"]},
+  "walked machine": {"class": "piece", "letsgo": ["machine", "machinery"]},
+  "walked bicycle parts": {"class": "piece", "letsgo": ["bicycle", "bike"]},
   "void": {
    "class": "structure"
   },
@@ -801,30 +819,6 @@
    ],
    "stand": true
   },
-  "armchair": {
-   "class": "cushion",
-   "letsgo": [],
-   "made": "armchair",
-   "stand": true
-  },
-  "settee": {
-   "class": "cushion",
-   "letsgo": [],
-   "made": "settee",
-   "stand": true
-  },
-  "lounger head": {
-   "class": "cushion",
-   "letsgo": [],
-   "made": "lounger head",
-   "stand": true
-  },
-  "lounger foot": {
-   "class": "cushion",
-   "letsgo": [],
-   "made": "lounger foot",
-   "stand": true
-  },
   "seat": {
    "class": "cushion",
    "letsgo": [
@@ -840,7 +834,7 @@
    "ids": [
     "29f"
    ],
-   "kind": "armchair",
+   "kind": "chair",
    "note": "blue armchair beside a table (walkable)"
   },
   {
@@ -850,7 +844,7 @@
     "2b8",
     "2c0"
    ],
-   "kind": "settee",
+   "kind": "sofa",
    "note": "long blue sofa along the wall (walkable)"
   },
   {
@@ -858,7 +852,7 @@
    "ids": [
     "384"
    ],
-   "kind": "lounger head",
+   "kind": "deck chair",
    "note": "deck chair, head half (walkable)"
   },
   {
@@ -866,7 +860,7 @@
    "ids": [
     "38c"
    ],
-   "kind": "lounger foot",
+   "kind": "deck chair",
    "note": "deck chair, foot half (walkable)"
   },
   {

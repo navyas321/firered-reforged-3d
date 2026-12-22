@@ -3634,6 +3634,8 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     the Mansion's shutter from a hideout, a Rocket machine in a Gym, a house's plant and shelf in one) is made by rule on FireRed's cells instead, for the kinds read in the 1.3.1 rooms
     (BORROWED_MADE_KINDS); never a way between floors, never a piece of a released room (it keeps what it shipped with). The room's own piece, fitted to its runs, and the same kind of
     building's, come before this."""
+    if place.split(",")[0] == "anywhere" and kind.startswith(WALKED):
+        return True      # walkable-furniture: the room's own piece or its family's, else made by rule
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
 
@@ -3650,12 +3652,17 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("armchair", "settee", "lounger head", "lounger foot", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("armchair", "settee", "lounger", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k.startswith(WALKED):
+        k = k[len(WALKED):]
+        k = {"chair": "armchair", "stool": "armchair", "sofa": "settee", "deck chair": "lounger"}.get(k, k)
+        if k in ("armchair", "settee", "lounger"):
+            return k
     if "first-aid" in k:
         return "firstaid"
     if "elevator" in k:
@@ -3800,7 +3807,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger head": lounger_head_piece, "lounger foot": lounger_foot_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -4070,7 +4077,7 @@ def _seat(out, colour, hx, hz, pad, back=0.0, arms=False):
     seat = [((-hx, 0.0, -hz), (hx, pad, hz))]
     frame = []
     if back:
-        frame.append(((-hx, 0.0, -0.48), (hx, back, -0.36)))
+        frame.append(((-hx, 0.0, -hz - 0.02), (hx, back, -hz + 0.1)))
     if arms:
         frame += [((s * hx - 0.06, 0.0, -hz), (s * hx + 0.06, pad + 0.12, hz)) for s in (-1, 1)]
     parts = [("seat", tone(colour, (0.55, 0.72, 0.90, 1.0)), seat)]
@@ -4085,22 +4092,17 @@ def armchair_piece(out, w, d, colour=None):
 
 
 def settee_piece(out, w, d, colour=None):
-    """walkable-furniture: one cell of a long sofa: the pad meets the next cell's, the back along the far edge."""
-    return _seat(out, colour, 0.5, 0.40, 0.14, back=0.5)
+    """walkable-furniture: a long sofa over its cells where the room has none: the pad and the back the whole length."""
+    return _seat(out, colour, max(w - 0.1, 0.3) / 2, max(d - 0.1, 0.3) / 2, 0.14, back=0.5)
 
 
-def lounger_head_piece(out, w, d, colour=None):
-    """walkable-furniture: a deck chair's head half (the S.S. Anne's): a low slatted bed with its raised back."""
-    return _seat(out, colour, 0.30, 0.5, 0.12, back=0.45)
+def lounger_piece(out, w, d, colour=None):
+    """walkable-furniture: a deck chair where the scene has none: a low slatted bed with its raised back."""
+    return _seat(out, colour, 0.30, max(d - 0.1, 0.3) / 2, 0.12, back=0.45)
 
 
-def lounger_foot_piece(out, w, d, colour=None):
-    """walkable-furniture: a deck chair's foot half."""
-    return _seat(out, colour, 0.30, 0.5, 0.12)
-
-
-WALK_ON_SEATS = ("armchair", "settee", "lounger head", "lounger foot")
-MADE_KINDS = ("beam", "door", "porthole", "firstaid") + WALK_ON_SEATS      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
+MADE_KINDS = ("beam", "door", "porthole", "firstaid")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
 
 
 def unaccounted(plan, entry):
@@ -4369,6 +4371,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # stand-in from another room (the Trainer Tower lobby's statue was the Champion room's): the piece is made here by rule, on FireRed's cells.
                 made_here[kind] = want
                 continue
+            if kind.startswith(WALKED):
+                thawed.add((name, kind))      # walkable-furniture: a piece added to a released room; what it shipped stays pinned
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
@@ -5380,7 +5384,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
 MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger head": lounger_head_piece, "lounger foot": lounger_foot_piece})
+               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece})
 
 
 def made_how(rooms_data, name, kind):

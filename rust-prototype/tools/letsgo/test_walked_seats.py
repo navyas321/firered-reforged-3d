@@ -12,10 +12,10 @@ FR = os.path.join(PROTO, "reference", "pokefirered")
 sys.path.insert(0, HERE)
 import import_letsgo_rooms as rooms  # noqa: E402
 
-SEATS = ("seat", "chair", "sofa", "armchair", "settee", "lounger head", "lounger foot")
-# FireRed's own pictures that no kind named: (tileset folder, metatile) -> the walk-on seat it is.
-PICTURES = {("secondary/restaurant_hotel", 0x29F): "armchair", ("secondary/restaurant_hotel", 0x2B0): "settee", ("secondary/restaurant_hotel", 0x2B8): "settee",
-            ("secondary/restaurant_hotel", 0x2C0): "settee", ("secondary/ss_anne", 0x384): "lounger head", ("secondary/ss_anne", 0x38C): "lounger foot"}
+SEATS = ("chair", "stool", "sofa", "deck chair")
+# FireRed's own pictures that no kind named: (tileset folder, metatile) -> the seat it is.
+PICTURES = {("secondary/restaurant_hotel", 0x29F): "chair", ("secondary/restaurant_hotel", 0x2B0): "sofa", ("secondary/restaurant_hotel", 0x2B8): "sofa",
+            ("secondary/restaurant_hotel", 0x2C0): "sofa", ("secondary/ss_anne", 0x384): "deck chair", ("secondary/ss_anne", 0x38C): "deck chair"}
 
 
 def load(name):
@@ -62,18 +62,23 @@ def test_every_walked_seat_of_every_room_has_a_piece_in_the_plan():
     kinds = load("room-kinds.json")["kinds"]
     seats = walked_seats()
     assert any(r == "CeladonCity_Hotel" for r, _ in seats) and any(r == "SSAnne_Deck" for r, _ in seats)
-    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in SEATS and kinds.get(p["kind"]) for p in plans[r])]
+    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] and kinds.get(p["kind"]) for p in plans[r])]
     assert not missing, (len(missing), missing[:24])
 
 
 def test_the_account_names_every_piece_of_the_plan_with_no_art():
-    plan = [{"kind": "armchair", "cells": [[1, 1]]}, {"kind": "table", "cells": [[2, 1]]}, {"kind": "window", "cells": [[0, 0]]}]
-    assert rooms.unaccounted(plan, {"pieces": {"table": {"path": "t.glb"}, "window": {"path": "w.glb"}}}) == [("armchair", [[1, 1]])]
-    assert rooms.unaccounted(plan, {"pieces": {k: {"path": "x.glb"} for k in ("armchair", "table", "window")}}) == []
+    plan = [{"kind": "walked chair", "cells": [[1, 1]]}, {"kind": "table", "cells": [[2, 1]]}]
+    assert rooms.unaccounted(plan, {"pieces": {"table": {"path": "t.glb"}}}) == [("walked chair", [[1, 1]])]
+    assert rooms.unaccounted(plan, {"pieces": {k: {"path": "x.glb"} for k in ("walked chair", "table")}}) == []
 
 
-def test_each_walk_on_seat_is_made_low_with_its_back_at_the_far_edge(tmp_path):
-    for how in ("armchair", "settee", "lounger head", "lounger foot"):
-        assert how in rooms.MADE_KINDS
-        size, ys = rooms.MAKERS[how](str(tmp_path / (how.replace(" ", "_") + ".glb")), 1, 1)
-        assert size[0] <= 1.0 and size[2] <= 1.0 and ys[1] <= 0.6      # in its cell, never over RED's head
+def test_a_seat_made_by_rule_is_low_in_its_cells(tmp_path):
+    for kind, w, d in (("walked chair", 1, 1), ("walked stool", 1, 1), ("walked sofa", 1, 3), ("walked deck chair", 1, 2)):
+        how = rooms.made_how_for(kind)
+        size, ys = rooms.MAKERS[how](str(tmp_path / (how + ".glb")), w, d)
+        assert size[0] <= w and size[2] <= d and ys[1] <= 0.6, (kind, size)      # in its cells, never over RED's head
+
+
+def test_a_walked_piece_of_another_kind_of_building_is_made_by_rule_even_in_a_released_room():
+    assert rooms.made_instead_of_anywhere("walked chair", "anywhere, x", "cushion", False, True)
+    assert not rooms.made_instead_of_anywhere("walked chair", "own room", "cushion", False, False)
