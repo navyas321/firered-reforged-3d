@@ -3318,17 +3318,13 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     unsaved = []
     if levels_set is not None:
         planned = {c for c, _, _ in got['raised']}
-        if entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+        if mid != 'ssanne_exterior' and entry.get('ground') != 'firered' and not entry.get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
             # there the saved cells are the sunk ones: one the files read as dry has ground of its own and gets no quad
             levels_set = [s for s in levels_set if (s[0], s[1]) in planned or (s[0], s[1]) in got['sunk']]
         unsaved = [r for r in got['raised'] if r[0] not in {(x, z) for x, z, _ in levels_set}]
         for c, lv, _ in unsaved:
             log('%s: wet rules: cell %s reads in the files as to be raised to %.2f and the import did not: raised here' % (mid, c, lv))
         got['raised'] = levelled(got, levels_set) + unsaved
-    if levels_set is None and heights.get('water') is not None and got['raised']:
-        # a harbour made outside import_map (ssanne_exterior): its walk is the harbour rules' own; nothing is raised or drawn on it here
-        log('%s: wet rules: a harbour keeps its walk: %d cell(s) read as to be raised and left: %s' % (mid, len(got['raised']), [c for c, _, _ in got['raised']][:12]))
-        got['raised'] = []
     for c, lo, inland, wl in got['lowland']:
         log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.

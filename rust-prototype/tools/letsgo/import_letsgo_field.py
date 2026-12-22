@@ -7709,6 +7709,13 @@ def dock_door(out, mid, y, hull_north):
                 rides_ship=True, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
 
 
+def level_dock(fm, m, root, grid, res):
+    """G1 for the dock, which the field chain does not build: the walked cells the water rules raise take that level in `grid` from the pier's own model,
+    and the water pass only draws over them. Returns [[x, z, level]] for the height file's `wet_raised`."""
+    sunk, dry = wet_rules.level_from_models(fm, [dict(rec=dict(m=m), root=root, offset=0.0)], 0.0, grid, res, False)
+    return sunk + dry
+
+
 def make_exterior(mid, models, out):
     spec = dict(HARBOURS[mid])
     spec['shift'] = tuple(float(v) for v in harbour_rules.place_from_warps(world()[mid], spec['like']))
@@ -7754,6 +7761,7 @@ def make_exterior(mid, models, out):
                 grid[j][i2] = t_grid[j][i2]      # the walking height; the sample stays a hole (the game draws no kit ground on a neighbour's cells, and sea where the model has no piece)
                 taken += 1
     heights['grid'] = grid
+    heights['wet_raised'] = level_dock(dict(fm, id=mid), pier['m'], root, grid, res)
     heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
     s = SCALE
 
