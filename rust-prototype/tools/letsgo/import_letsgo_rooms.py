@@ -4307,15 +4307,26 @@ def stairs_down_piece(out, w, d, colour=None):
                              ("end", tone(colour, (0.30, 0.30, 0.34, 1.0), 0.5), end)])
 
 
-def counter_piece(out, w, d, colour=None, h=0.70, long=1.0):
+def counter_piece(out, w, d, colour=None, h=0.70, long=1.0, deep=None):
     """borrowed-furn (12-21): a counter made by rule where the room's own model has none that fits its rows (a Center's upper floor, a gate, the Pokemon Tower): ONE straight cell of it,
     which a kind that repeats lays side by side along each run (RC-19 i), `h` high (0.7): a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
     slab a little proud of it. Floor at y = 0."""
-    hz = max(min(d, 1.0) - 0.1, 0.3) / 2
+    hz = max(min(d, 1.0) - 0.1, 0.3) / 2 if deep is None else deep / 2 / 1.06      # (`deep`: the whole depth of a run, its top slab to the run's edges)
     hx = long / 2
     body = [((-hx, 0.0, -hz), (hx, h - 0.04, hz))]
     top = [((-hx, h - 0.04, -hz * 1.06), (hx, h, hz * 1.06))]
     return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)])
+
+
+def counter_runs(dest, stem, sizes, colour=None):
+    """BUG-cba16f4a: a counter made by rule is ONE piece a run, as long as the run and, where the run is two cells deep or more, as deep: cells laid side by side or one behind
+    another stood as separate bars. `sizes`: (width, depth) of each run in its side's frame. Returns the manifest's `fitted`."""
+    out = []
+    for w, d in dict.fromkeys((round(s[0], 3), round(s[1], 3)) for s in sizes):
+        file = f"{stem}_fit_{round(w * 100)}x{round(d * 100)}.glb"
+        size, _ = counter_piece(os.path.join(dest, file), w, d, colour=colour, long=w, deep=d if d > 1.5 else None)
+        out.append({"want": [w, d], "path": "letsgo/rooms/" + file, "size": list(size)})
+    return out
 
 
 def monitor_piece(out, w, d, colour=None):
@@ -6786,6 +6797,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
             if made_repeats(how):
                 entry["pieces"][kind]["repeat"] = True
+            if how == "counter" and not frozen(name):
+                runs = [p["size"] for p in plans[name] if p["kind"] == kind]
+                if runs:
+                    entry["pieces"][kind]["fitted"] = counter_runs(dest, file[:-4], runs, tint)
             if how == "pool":
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4])
             if kind == "counter" and recounts(room, frozen(name)):
