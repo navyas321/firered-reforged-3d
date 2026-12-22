@@ -164,6 +164,91 @@ fn the_cycling_road_turns_back_a_walker_and_puts_a_rider_on_the_bike() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The ticks of one drawn frame as the game runs them (`run_ticks`), the step's events on the tick a step ends.
+fn ticks_of_a_frame(app: &mut App, ticks: u8) {
+    use bevy::ecs::system::RunSystemOnce;
+    app.world_mut()
+        .run_system_once(
+            move |mut field: ResMut<Field>,
+                  mut sim: ResMut<Simulation>,
+                  mut session: ResMut<Session>,
+                  prefs: Res<Preferences>,
+                  replay: Res<Replay>,
+                  mut battle: ResMut<super::super::battle_screen::Screen>,
+                  roamers: Res<super::super::roaming::Roamers>,
+                  mut sound: ResMut<super::super::sound_device::SoundPlayer>| {
+                sim.accumulator = (f64::from(ticks) + 0.5) / crate::TICK_HZ;
+                let mut started = false;
+                crate::run_ticks(&mut sim, |s| {
+                    started = tick_step_events(&mut field, s, &mut session, &prefs, &replay, &mut battle, &roamers, &mut sound, started);
+                    started
+                }, |_| {});
+            },
+        )
+        .expect("the frame's ticks run");
+}
+
+/// Holds `direction` over drawn frames of `ticks` game ticks each (the first frame holds one, so a step's end falls inside a frame and not on its
+/// last tick), the field's frame between, until a script or a sighting takes him.
+fn walk_in_frames(app: &mut App, direction: Cell, ticks: u8, said: &mut Vec<String>) {
+    {
+        let mut sim = app.world_mut().resource_mut::<Simulation>();
+        sim.game.facing = direction;
+        sim.controls = Input { direction: Some(direction), ..Default::default() };
+    }
+    for n in 0..40 {
+        ticks_of_a_frame(app, if n == 0 { 1 } else { ticks });
+        frame(app, false);
+        said_now(app, said);
+        let game = &app.world().resource::<Simulation>().game;
+        if game.pending_script.is_some() || game.script_locked {
+            return;
+        }
+    }
+}
+
+/// C19: a frame that holds several ticks (a slow frame, a raised game speed) walks through no trigger: the step that ends on the gate's row is looked at
+/// before the held key begins the next, at both gates, and the attendant still calls after one on foot ("Excuse me!": Route 18's says no "Wait up").
+#[test]
+fn a_frame_of_several_ticks_walks_through_no_trigger_at_either_gate() {
+    for (gate, from) in [("route16_gate_1f", Cell(8, 12)), ("route18_gate_1f", Cell(8, 6))] {
+        for ticks in [2u8, 4] {
+            let (mut app, dir) = rig(gate, from, false, &[]);
+            let mut said = Vec::new();
+            walk_in_frames(&mut app, Cell(-1, 0), ticks, &mut said);
+            play(&mut app, &mut said, true);
+            assert!(said.iter().any(|l| l.contains("Excuse me")), "{gate} at {ticks} ticks a frame: walked through: {said:?} at {:?}", here(&app));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// C19, the same rule for a trainer's sight: BEN on Route 3 looks down two cells, and one who crosses them on frames of several ticks is seen there.
+#[test]
+fn a_frame_of_several_ticks_walks_through_no_trigger_of_a_trainers_sight() {
+    for ticks in [2u8, 4] {
+        let (mut app, dir) = rig("route3", Cell(19, 5), false, &["Route3_EventScript_Ben"]);
+        app.world_mut().resource_mut::<Preferences>().wild_encounters = false;
+        let mut said = Vec::new();
+        walk_in_frames(&mut app, Cell(-1, 0), ticks, &mut said);
+        assert_eq!(here(&app).1, Cell(17, 5), "{ticks} ticks a frame: walked through BEN's sight");
+        assert!(app.world().resource::<Simulation>().game.script_locked, "{ticks} ticks a frame: he is not held");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// C19, the order on one cell (field_control_avatar.c ProcessPlayerFieldInput): a trigger or a sight comes before the step's wild part, so the step
+/// that fires one counts no Repel step and rolls no wild Pokemon.
+#[test]
+fn a_trigger_comes_before_the_steps_wild_part_and_walks_through_no_trigger_order() {
+    let (mut app, dir) = rig("route16_gate_1f", Cell(8, 12), false, &[]);
+    app.world_mut().resource_mut::<Session>().state.events.var_set(0x4020, 5).unwrap();
+    let mut said = Vec::new();
+    walk_in_frames(&mut app, Cell(-1, 0), 1, &mut said);
+    assert_eq!(var(&app, 0x4020), 4, "the plain step counted, the trigger's did not: at {:?}", here(&app));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The slope (bike.c BikeInputHandler_Normal, BikeTransition_Downhill and _Uphill): on a pull-down tile of Route 17 a rider with no key
 /// held is taken south, four ticks a tile; DOWN does the same; any other direction, or B held with a direction, is a walk of sixteen ticks
 /// a tile the way he asked; one on foot, or a rider on an ordinary tile, is not pulled at all. (A step is its ticks, counting the tick of the

@@ -2498,7 +2498,7 @@ fn advance(
         if recap_on {
             return false;
         }
-        started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
+        started = field_screen::tick_step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
     }, |s| seen.push(quest_observed(s)));
     {
