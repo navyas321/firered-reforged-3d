@@ -1225,6 +1225,31 @@ def ramp_pieces(parts, ground, lift, seam, blocked=None):
     return {p['key'] for k, p in enumerate(cand) if k not in keep and (whole[k] if k in whole else hit[k])}
 
 
+BED_RIM = 0.12      # tiles over the ground drawn under it: a flower bed this high is a raised box, not a bed laid in the ground
+BED_HOLD = 0.25     # of a cell's area: a box holding this much of a walked cell stands on it
+
+
+def raised_beds(parts, fm, ground, lift=None):
+    """saffron-blocks-behind (BUG-ea42e471): the keys of the raised flower beds (brick planters) that stand on a cell one walks on. Their material is a
+    walking surface's (the ramp's pieces), so no prop rule saw them: an empty planter stood on the paving west of Silph Co. A bed laid flat in the
+    ground stays, as does one over cells FireRed blocks only, or on stairs."""
+    out = set()
+    for p in parts:
+        if ramp_piece(p) != 'flowerbed':
+            continue
+        x0, x1, z0, z1 = p['bbox']
+        cx, cz = p['centre']
+        top = max(v[1] for _, tri in p['tris'] for v in tri) + (lift(cx, cz) if lift else 0.0)
+        if top - ground(cx, cz) <= BED_RIM:
+            continue
+        for x in range(cell_of(x0, z0)[0], cell_of(x1, z1)[0] + 1):
+            for z in range(cell_of(x0, z0)[1], cell_of(x1, z1)[1] + 1):
+                held = max(0.0, min(x1, x + 0.5) - max(x0, x - 0.5)) * max(0.0, min(z1, z + 0.5) - max(z0, z - 0.5))
+                if held >= BED_HOLD and walkable(fm, x, z):
+                    out.add(p['key'])
+    return out
+
+
 def is_lamp(t):
     """Whether a prop thing is a street lamp: every part wears a material named for a lamp (lamp01_town006_area9, streetlamp01_01_area05)."""
     return t['kind'] == 'prop' and bool(t['parts']) and all(
@@ -3402,7 +3427,7 @@ _LINES = {
     ('secondary/lavender_town', 'hedge'): (0x2E0,),                                       # Route 12
     # Vermilion's gangway to the S.S. ANNE (x 23, z 35..39): its striped awning, the paving under it and plain pier paving. No post, no rail: nothing stands there.
     ('secondary/vermilion_city', 'bare'): (0x2D5, 0x2DD),
-    ('primary/general', 'bare'): (0x1C1,),
+    ('primary/general', 'bare'): (0x1C1, 0xDB, 0xDC, 0xDD),      # (0xDB..0xDD: the plain sand of the exit paths of the Safari Zone and the forests)
     # outdoor-things (12-22), the road to the League (Route 23's gates, the Indigo Plateau's walk): a Pokemon statue on its plinth (the cell with the plaque),
     # its head in the cell above (no thing of its own), and the short white round pillars.
     ('secondary/indigo_plateau', 'statue'): (0x29F, 0x2EF, 0x324, 0x2E0, 0x31C),
@@ -3436,6 +3461,7 @@ _LINES = {
 }
 POSTS = ('post', 'post column')
 # the white railings added for the release after 1.3.2 (their own row, the-white-railings-stand)
+EXIT_SAND = frozenset(("primary/general", m) for m in (0xDB, 0xDC, 0xDD))      # the plain sand of the Safari's and the forests' exit paths (its own row)
 LATER_RAILS = frozenset([('primary/general', 0x227), ('secondary/cerulean_city', 0x2AC), ('secondary/fuchsia_city', 0x2AC), ('secondary/fuchsia_city', 0x2AF),
                          ('secondary/fuchsia_city', 0x337)]
                         + [('secondary/celadon_city', m) for m in (0x2B0, 0x2B1, 0x2B2, 0x32E, 0x32F, 0x336)]
@@ -3538,6 +3564,38 @@ def sign_tile(fm, metatile):
     return len(tilesets) > index and (tilesets[index], metatile) in SIGN_METATILES
 
 
+def signs_without_a_board(fm, cover, boards):
+    """The blocked cells with a sign of FireRed's that something else holds covered (a roof, a crown: `cover` half or more) while no board stands on them
+    (`boards`: the cells a model's sign part or a placed sign stands on). The thing over the cell took FireRed's sign away (R15): it is opened to the fill
+    and to the game's own post. A door's cell is left: its board is the building's."""
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    out = []
+    for x, z in (tuple(s['at']) for s in fm.get('signs', []) if s.get('at')):
+        if not (0 <= z < len(fm['tiles']) and 0 <= x < w) or fm['tiles'][z][x] != 'X' or cover[z][x] < 0.5 or (x, z) in boards:
+            continue
+        if behaviours and behaviours[z * w + x] in DOOR_BEHAVIOURS:
+            continue
+        if fill_kind(fm, x, z) == 'sign' or sign_tile(fm, fm['cells'][z * w + x] & 0x3ff):
+            out.append((x, z))
+    return sorted(out)
+
+
+def things_without_a_piece(fm, cover, pieces, held=()):
+    """A FireRed thing without a piece is made (R15, batch 6 beside FireRed): the blocked tree and fence cells something holds covered (`cover` half or more)
+    while no piece of their kind stands on them. `pieces`: {cell: the kinds of the model's pieces over it}; `held`: cells whose thing comes another way (a
+    building's, a planned fence, an instanced tree, a bridge). A cell under a building keeps the building. The caller opens them to the fill."""
+    out = []
+    for z, row in enumerate(fm['tiles']):
+        for x, c in enumerate(row):
+            if c != 'X' or cover[z][x] < 0.5 or (x, z) in held:
+                continue
+            kind = fill_kind(fm, x, z)
+            if kind in ('tree', 'fence') and not {kind, 'building'} & set(pieces.get((x, z), ())):
+                out.append((x, z))
+    return sorted(out)
+
+
 def signs_under_water(fm, cover, dry):
     """The blocked cells with a sign of FireRed's that only a water sheet holds covered (`cover` half or more, `dry`, the cover without water, under half): the water pass
     trims the sheet to the water's own cells later, and no sign stood there (the placard by Fuchsia's pen, (11, 10))."""
@@ -3553,6 +3611,7 @@ BIG_TREE_CROWN = 766      # the middle of a big tree's crown: FireRed draws one 
 BIG_TREE_NEXT = 758      # under a 766 this is the next tree's crown (a forest column, one tree every two rows)
 BIG_TREE_CLEAR = 2.0      # tiles; a big tree's crown never comes lower than this over a cell one walks on
 BIG_TREE_WIDE = 3.0      # cells: the three columns FireRed draws one in
+BIG_TREE_HIGH = 1.2      # tiles; a tree piece lower than this is a hedge or a bush: a tree cell takes it only where no tree fits
 BIG_TREE_TALL = 2.6      # tiles: at least this high
 
 
@@ -4142,7 +4201,16 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if kind not in pools:
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock, own=True)
                 near = ranked(pools[kind], x, z)
-                chosen, far = None, []
+                chosen, far, tall_shrunk = None, [], False
+                if kind == 'tree' and fill_kind(fm, x, z) == 'tree':      # (every tree of FireRed's, Route 16's row as the Safari's big ones: never a hedge where a tree fits)
+                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
+                    safari = (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ())
+                    tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if safari and more is not None else [])      # (the further models are read for the big trees only)
+                    for scales in (FILL_SCALES, FILL_SHRINK):
+                        chosen = chosen or next((c for c in (first(t, scales, x, z) for t in tiers) if c is not None), None)
+                        if chosen is not None:
+                            tall_shrunk = scales is FILL_SHRINK
+                            break
                 # row T: the map's own trees and boulders are asked at both sizes before any other model's
                 mine = [s for s in near if s[0] in (fm.get('own_models') or ())] if kind in ('tree', 'rock') else []
                 shrunk_own = False
