@@ -219,6 +219,16 @@ pub const WALKED: &str = "walked ";
 /// The kinds that are a thing standing in the room wherever FireRed draws them, on a blocked cell or a walked one.
 pub const WALKED_FURNITURE: [&str; 15] = ["telephone", "chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"];
 
+/// walkable-furniture (owner 12-21): furniture one walks on is furniture all the same, under its own kind name ("walked chair"), so no piece a room
+/// shipped changes. A walked cell over a blocked cell of the same kind is that piece's top: the piece's own height draws it.
+fn walked_kind(map: &Map, c: Cell) -> Option<String> {
+    let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
+    let below = Cell(c.0, c.1 + 1);
+    let n = named(c).filter(|n| WALKED_FURNITURE.contains(n))?;
+    let top = map.in_bounds(below) && !map.shipped_walkable(below) && named(below) == Some(n);
+    (!top).then(|| format!("{WALKED}{n}"))
+}
+
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {
         // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
@@ -229,14 +239,7 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
         if let Some(k) = walk_on {
             return CellKind::Kind(k.clone());
         }
-        // walkable-furniture (owner 12-21): furniture one walks on is furniture all the same, under its own kind name ("walked chair"), so no piece a room
-        // shipped changes. A walked cell over a blocked cell of the same kind is that piece's top: the piece's own height draws it.
-        let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
-        let below = Cell(c.0, c.1 + 1);
-        return match named(c).filter(|n| WALKED_FURNITURE.contains(n)) {
-            Some(n) if !(is_fixture(map, below) && named(below) == Some(n)) => CellKind::Kind(format!("{WALKED}{n}")),
-            _ => CellKind::Plain,
-        };
+        return walked_kind(map, c).map_or(CellKind::Plain, CellKind::Kind);
     }
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
@@ -249,6 +252,13 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
         return CellKind::Kind("counter".to_string());
     }
     let key = metatile(map, c);
+    // A walked cell FireRed gives a behaviour of its own (a sofa one walks on from the front) is walked furniture too. A kind one stands on already
+    // takes its walked cells (FA-8), so it keeps its own name and no shipped plan changes.
+    if map.shipped_walkable(c) && !kinds().by_metatile.get(&key).and_then(|k| kinds().kinds.get(k)).is_some_and(|i| i.stand) {
+        if let Some(k) = walked_kind(map, c) {
+            return CellKind::Kind(k);
+        }
+    }
     match kinds().by_metatile.get(&key) {
         Some(k) => CellKind::Kind(k.clone()),
         None => CellKind::Missing(key.1),

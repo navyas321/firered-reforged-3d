@@ -128,8 +128,3 @@ def test_every_maker_for_a_walked_cell_stays_in_its_cells_and_under_red_s_waist(
 def test_the_centers_stools_are_named_one_kind_a_colour():
     rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/pokemon_center" for i in r["ids"]}
     assert (rows.get("2f5"), rows.get("2fd")) == ("walked yellow stool", "walked blue stool")
-
-
-def test_the_fan_club_s_table_is_not_the_part_its_tv_stands_on():
-    """The 1.3.2 rooms run ended with "a base is drawn twice in one room (RC-13a)" and wrote no manifest: a player's Setup would stop."""
-    assert rooms.made_how(load("rooms.json"), "SaffronCity_PokemonTrainerFanClub", "table") == "table"

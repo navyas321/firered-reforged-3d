@@ -1368,7 +1368,7 @@ class Model:
         key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene))
         if key not in self.cand_cache:
             self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene)
-        return list(self.cand_cache[key])
+        return [c for c in self.cand_cache[key] if not TAKEN_BASES[0] or (self.key, self.name(c[1])) not in TAKEN_BASES[0]]
 
     def find_candidates(self, words, stairs, names=(), device=False, scene=False):
         out = []
@@ -1507,6 +1507,7 @@ ROOM_STOPS = []   # [(room, message)] of the last import_rooms: the main program
 WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
+TAKEN_BASES = [frozenset()]   # RC-13a, set per kind by the selection: (model, part) the room's earlier pieces stand on; no candidate is one of them
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 TRIM = [False]   # set per kind by the selection: a counter is cut to its roofed part (without_open_bay, store-counters)
 SHELF_KINDS = ("shelf", "bookshelf")    # store-counters: the kinds whose free-standing pieces are closed at the back (room_cover.close_back)
@@ -3104,6 +3105,28 @@ def mirrored(tris, cx):
     return out
 
 
+def taken_bases(chosen):
+    """RC-13a: the bases the pieces already picked for a room stand on, as (model, part): the next kind takes another candidate."""
+    return frozenset((c["mdl"].key, c["mdl"].name(c["under"])) for c in chosen.values() if c.get("under") is not None)
+
+
+def draws_a_part_twice(mdl, under, chosen):
+    """RC-13a: whether a pick standing on `under` of `mdl` would draw a part twice: an earlier pick of the room already is that part, or stands on it."""
+    if under is None:
+        return False
+    base = (mdl.key, mdl.name(under))
+    return base in taken_bases(chosen) or any((c["mdl"].key, c["mdl"].name(c["bone"])) == base for c in chosen.values())
+
+
+def end_checks(manifest):
+    """The checks made over the made rooms: [(room, what is wrong)]. A fault names its room and never ends the run (stop-named-not-fatal): the list of rooms
+    is written for all of them, and the run ends with exit code 3."""
+    out = []
+    for name, model, part, one, other in doubled_bases(manifest):
+        out.append((name, f"a base is drawn twice in one room (RC-13a): {model}:{part} by {one} and {other}"))
+    return out
+
+
 def doubled_bases(manifest):
     """RC-13a: bases drawn twice in one room: a base two pieces stand on, or a base that is also a piece of its own.
     Wants none. (Two kinds may each take the same Let's Go piece: two cuts of one model, nothing drawn twice.)"""
@@ -4398,6 +4421,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         made_by_how = {}      # furn-made-by-rule: kind -> the maker its name gives, for a kind found nowhere
         left_why = None
         for kind, want in sorted(kinds.items()):
+            TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             TRIM[0] = kind == "counter"
             info = scoped(table["kinds"][kind], name)
@@ -4923,8 +4947,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
                 # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
                 lowered = lowest
+            if not frozen(name) and draws_a_part_twice(mdl, under, chosen) and made_how_for(kind):
+                log(f"rooms: {name}: {kind}: its base is a part the room already draws (RC-13a): made by rule on FireRed's cells")
+                made_here[kind], made_by_how[kind] = want, made_how_for(kind)
+                continue
             chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
+        TAKEN_BASES[0] = frozenset()
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
@@ -5377,13 +5406,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
-    doubled = doubled_bases(manifest)
+    for room, why in end_checks(manifest):
+        log(f"STOP {room}: {why}")
+        ROOM_STOPS.append((room, why))
     log(f"rooms: pieces squeezed past a half on an axis (width, depth; height kept): {len(scaled)} {scaled}")
     changed = [(n, before, t) for n, t, before in walls if before and before != t]
     log(f"rooms: wall pictures by shape: {len(walls)} rooms; differing from the part called wall: {len(changed)} {changed}; "
         f"rooms with no part called wall: {[n for n, t, before in walls if not before]}")
-    if doubled:
-        raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
     log(f"rooms: rooms left: {len(left)} {left}")
     manifest["left"] = [{"map": n, "why": w} for n, w in left]
     manifest["unbound"] = [{"map": n, "kind": k, "scale": round(s, 3)} for (n, k), s in sorted(unbound.items())]
