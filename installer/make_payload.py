@@ -188,7 +188,8 @@ def firered_stages():
     return tuple(names)
 
 
-TOP_IMPORTERS = firered_stages()   # the importers that sit beside tools/letsgo
+# The importers that sit beside tools/letsgo, and music_patch.py, which the two music importers import.
+TOP_IMPORTERS = [*firered_stages(), 'music_patch.py']
 
 
 # The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they
