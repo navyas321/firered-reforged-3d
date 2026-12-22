@@ -255,7 +255,8 @@ def plan(fm, files, grid, res, lakes=()):
     wet |= dug
     pocket = pocket_cells(fm, ground_of, walkable - wet)
     wet |= set(pocket)
-    pocket.update(drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet))      # walked-steps-one-level: a drop inside one cell is spread over the cell
+    drops = drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet)      # walked-steps-one-level: a drop inside one cell is spread over the cell
+    pocket.update(drops)
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
@@ -279,6 +280,18 @@ def plan(fm, files, grid, res, lakes=()):
         name = ground_name(x, z)
         if name is not None:
             material[(x, z)] = name
+    # a drop whose high neighbour has no ground to give (a bridge's deck, a lawn's edge the game draws) is left as it is: it took the LOWEST level beside it below, and one
+    # walked half a tile inside Cerulean's bridge
+    left = True
+    while left:
+        left = [c for c in sorted(drops) if pocket[c][1] not in material and pocket[c][1] not in wet]
+        for c in left:
+            del drops[c], pocket[c]
+            wet.discard(c)
+            level[c] = ground_of[c]
+            name = ground_name(*c)
+            if name is not None:
+                material[c] = name
     body_names = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
     raised, todo = [], set(wet)
     while todo:
@@ -287,6 +300,8 @@ def plan(fm, files, grid, res, lakes=()):
             if (x, z) in pocket and pocket[(x, z)][1] in material:
                 ring.append(((x, z), pocket[(x, z)][0], material[pocket[(x, z)][1]], True))
                 continue
+            if (x, z) in drops:
+                continue      # its high neighbour is still to take its own level: never the lowest beside it
             near = [(x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if (a or b) and (x + a, z + b) in level and (x + a, z + b) in material]
             if near:
                 # water-flood: a neighbour that is FireRed water is a bed, not land: its level is not the land's. With land beside the cell the level is the land's lowest;
@@ -300,20 +315,13 @@ def plan(fm, files, grid, res, lakes=()):
                 lv = min(level[c] for c in (walked or land)) if land else (max(tops) if tops else min(level[c] for c in near))
                 ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]], bool(walked)))
         if not ring and todo <= dug | set(pocket):
-            # a dry cell with a drop inside it or under its land (`pocket`) and no ground of Let's Go's beside it (Routes 7 and 8, the flat lawn over them gone): it is spread in
-            # the ground it wears itself, else it stays as it is
-            for c in sorted(todo & set(pocket)):
-                own = ground_name(*c)
-                if own is not None:
-                    level[c], material[c] = pocket[c][0], own
-                    raised.append((c, round(pocket[c][0], 3), own))
-                    todo.discard(c)
+            # (a dry cell under its land with no ground of Let's Go's beside it, `pocket`: as the hollows)
             # dry hollows with no ground of Let's Go's round them (a Sevii map's made slopes: Ruin Valley): nothing to take a level and a ground from, and no water over
             # them: they stay as they are. Under water it is a fault, and stops.
             level.update({c: ground_of[c] for c in todo})
             wet -= todo
             dug -= todo
-            break      # (what was raised here stays in `wet`: its level is no longer the grid's)
+            break
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
         # shore-ground: a walked cell takes the land beside it, never the water's top while a walked cell beside it is still to take the land's level (Pallet's

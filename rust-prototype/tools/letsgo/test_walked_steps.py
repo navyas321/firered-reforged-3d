@@ -85,7 +85,25 @@ def test_a_drop_with_no_ground_of_lets_gos_round_it_stops_no_map(tmp_path):
     assert got['raised'] == [] and got['dry'] == set()
 
 
-def test_a_drop_whose_own_ground_is_lets_gos_is_spread_in_that_ground(tmp_path):
-    got = step_map(tmp_path, own=True)
-    assert [(c, round(lv, 3)) for c, lv, _ in got['raised']] == [((3, 0), round((HI + LO) / 2, 3))]
-    assert got['raised'][0][2].startswith('grass01_com')
+def test_a_drop_under_a_neighbour_with_no_ground_is_left_as_it_is_never_sunk_to_the_lowest(tmp_path):
+    """Cerulean's bridge and Pallet's lawn edge (1.3.2's import): the cell's high neighbour is a deck, no ground, so the halfway level was not taken and the cell fell to the
+    LOWEST level beside it: RED walked half a tile inside the deck. It keeps the ground it has; so does one whose own ground alone is Let's Go's."""
+    from test_shore_ground import cells_file
+    folder = str(tmp_path)
+    n, res = 6, 2
+    grid = [[HI if i < 3 * res + 1 else LO for i in range(n * res)] for _ in range(res)]
+    files = [cells_file(folder, [(x, 0, HI if x < 3 else LO) for x in range(n) if x <= 3], 'deck.glb', material='sevii_floor_grass'),
+             cells_file(folder, [(x, 0, LO) for x in range(n) if x > 3], 'low.glb')]
+    fm = dict(id='t', tiles=['.' * n], cells=[0] * n, behaviors=[0] * n, map_type='MAP_TYPE_ROUTE')
+    assert wet_rules.plan(fm, files, grid, res)['raised'] == []
+    assert step_map(tmp_path, own=True)['raised'] == []
+
+
+def test_a_drop_beside_ground_of_lets_gos_is_spread_to_halfway(tmp_path):
+    from test_shore_ground import cells_file
+    n, res = 6, 2
+    grid = [[HI if i < 3 * res + 1 else LO for i in range(n * res)] for _ in range(res)]
+    files = [cells_file(str(tmp_path), [(x, 0, HI if x < 3 else LO) for x in range(n)], 'land.glb')]
+    fm = dict(id='t', tiles=['.' * n], cells=[0] * n, behaviors=[0] * n, map_type='MAP_TYPE_ROUTE')
+    got = wet_rules.plan(fm, files, grid, res)['raised']
+    assert [(c, round(lv, 3)) for c, lv, _ in got] == [((3, 0), round((HI + LO) / 2, 3))]
