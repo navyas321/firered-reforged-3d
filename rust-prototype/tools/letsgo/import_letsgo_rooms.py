@@ -4660,7 +4660,7 @@ def hedge_piece(out, w, d, colour=None, joined=""):
         for i in range(steps):
             a = j * row + i
             idx += [a, a + row, a + 1, a + 1, a + row, a + row + 1]
-    for side in open_:
+    for side in "nsew":      # (a joined side too: its face is hidden where a made hedge follows, and closes the roll where a lower model hedge does)
         out_n = dict(n=(0.0, 0.0, -1.0), s=(0.0, 0.0, 1.0), w=(-1.0, 0.0, 0.0), e=(1.0, 0.0, 0.0))[side]
         line = [dict(n=(t, -0.5), s=(t, 0.5), w=(-0.5, t), e=(0.5, t))[side] for t in at]
         first = len(pos)
@@ -4704,12 +4704,15 @@ MAILBOX_FRONT = 0.62      # tiles south of its cell's middle (Saffron (40, 38): 
 
 
 def mailbox_piece(out, w, d, colour=None):
-    """every-thing-has-maker: a mailbox: a thin post and a box on it, a third of a cell wide and 0.8 high, the box in the colour of FireRed's metatile."""
-    f = MAILBOX_FRONT      # FireRed draws it before a house, and Let's Go's house may reach over the cell: it stands at the cell's front edge
-    post = [((-0.05, 0.0, f - 0.05), (0.05, 0.45, f + 0.05))]
-    box = [((-0.18, 0.45, f - 0.11), (0.18, 0.75, f + 0.11))]
-    lid = [((-0.20, 0.75, f - 0.13), (0.20, 0.80, f + 0.13))]
-    return _made_parts(out, [("mailbox_post", (0.35, 0.36, 0.40, 1.0), post), ("mailbox", tone(colour, (0.78, 0.24, 0.20, 1.0)), box), ("mailbox_lid", tone(colour, (0.86, 0.30, 0.26, 1.0), 1.2), lid)])
+    """every-thing-has-maker: FireRed's postbox (beside FireRed's drawing, 12-22): a cell wide and a cell and a half high, a pale blue body on a grey foot
+    under a grey-white stepped top, a dark slot. FireRed draws it before a house, and Let's Go's house may reach over the cell: it stands at the cell's front edge."""
+    f, h = MAILBOX_FRONT, 0.13      # (h: half its depth, the back clear of a wall that reaches 0.47)
+    foot = [((-0.40, 0.0, f - h), (0.40, 0.14, f + h))]
+    body = [((-0.40, 0.14, f - h), (0.40, 1.10, f + h - 0.01))]
+    top = [((-0.38, 1.10, f - h), (0.38, 1.26, f + h)), ((-0.30, 1.26, f - h), (0.30, 1.40, f + h)), ((-0.18, 1.40, f - 0.10), (0.18, 1.50, f + 0.10))]
+    slot = [((-0.24, 0.86, f + h - 0.02), (0.24, 0.94, f + h))]
+    return _made_parts(out, [("mailbox_foot", (0.50, 0.54, 0.60, 1.0), foot), ("mailbox", tone(colour, (0.68, 0.80, 0.92, 1.0)), body),
+                             ("mailbox_top", (0.90, 0.92, 0.94, 1.0), top), ("mailbox_slot", (0.20, 0.24, 0.32, 1.0), slot)])
 
 
 def kerb_piece(out, w, d, colour=None):
@@ -4796,15 +4799,24 @@ def awning_piece(out, w, d, colour=None):
 
 
 def pole_piece(out, w, d, colour=None):
-    """outdoor-things: an awning's pole."""
-    return _made_parts(out, [("pole", tone(colour, (0.80, 0.55, 0.75, 1.0)), [((-0.06, 0.0, -0.06), (0.06, 1.6, 0.06))]),
-                             ("foot", (0.45, 0.45, 0.50, 1.0), [((-0.14, 0.0, -0.14), (0.14, 0.1, 0.14))])])
+    """outdoor-things: an awning's pole: thin, pale blue-grey, on its pink foot."""
+    return _made_parts(out, [("pole", tone(colour, (0.70, 0.76, 0.85, 1.0)), [((-0.06, 0.1, -0.06), (0.06, 1.6, 0.06))]),
+                             ("foot", (0.86, 0.50, 0.62, 1.0), [((-0.16, 0.0, -0.16), (0.16, 0.14, 0.16))])])
+
+
+def pot_piece(out, w, d, colour=None):
+    """outdoor-things: the stall's jar: round, dark red-brown, a dark mouth."""
+    jar = ((0.0, 0.22), (0.10, 0.34), (0.28, 0.42), (0.46, 0.38), (0.60, 0.26), (0.68, 0.24), (0.72, 0.28))
+    return _made_parts(out, [("pot", tone(colour, (0.46, 0.18, 0.12, 1.0)), [("body", jar, 0.72, 16)]),
+                             ("pot_mouth", (0.10, 0.05, 0.04, 1.0), [("body", ((0.72, 0.19), (0.735, 0.17)), 0.735, 16)])])
 
 
 def basket_piece(out, w, d, colour=None):
-    """outdoor-things: a basket of flowers at the stall: a low basket with a heap in it."""
-    return _made_parts(out, [("basket", (0.62, 0.45, 0.28, 1.0), [((-0.32, 0.0, -0.32), (0.32, 0.3, 0.32))]),
-                             ("flowers", tone(colour, (0.85, 0.60, 0.65, 1.0), 1.15), [((-0.26, 0.3, -0.26), (0.26, 0.48, 0.26))])])
+    """outdoor-things: a basket of the stall: round, filled white, blue and orange."""
+    wall = ((0.0, 0.30), (0.06, 0.36), (0.28, 0.42), (0.34, 0.43))
+    heap = lambda x, z: [((x - 0.14, 0.34, z - 0.14), (x + 0.14, 0.46, z + 0.14))]
+    return _made_parts(out, [("basket", (0.62, 0.45, 0.28, 1.0), [("body", wall, 0.34, 16)]), ("fill_white", (0.94, 0.94, 0.90, 1.0), heap(-0.14, -0.10)),
+                             ("fill_blue", (0.36, 0.56, 0.86, 1.0), heap(0.16, -0.06)), ("fill_orange", (0.93, 0.56, 0.20, 1.0), heap(0.0, 0.17))])
 
 
 # outdoor-things: Let's Go's own statue (a ball on its plinth, one cell wide and a cell and a half high) stands in Route 23's gate model: the one statue of the node
@@ -4858,7 +4870,7 @@ def made_fill(made, out, fm, cell, models=None):
     if made == 'statue' and letsgo_statue(out, models):
         return None
     maker = {'kerb': kerb_piece, 'statue': statue_piece, 'pillar': post_piece, 'obelisk': obelisk_piece, 'mailbox': mailbox_piece, 'memorial': memorial_piece, 'awning': awning_piece,
-             'pole': pole_piece, 'crate': crate_piece, 'pot': barrel_piece, 'basket': basket_piece,
+             'pole': pole_piece, 'crate': crate_piece, 'pot': pot_piece, 'basket': basket_piece,
              'post': posts_piece, 'post column': lambda *a, **k: posts_piece(*a, down=True, **k)}[made]
     size = 0.8 if made in ('crate', 'pot') else 1.0      # a crate or a pot stands inside its cell, the ground showing round it
     # BUG-747379c7: a stall's things wear their kind's own colours: the tile's average is mostly the grass round them (grey boxes at Two Island).
@@ -4950,6 +4962,8 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
 
 
 DECK_SIDE_TURN = {"south": 0, "east": 90, "north": 180, "west": 270}      # a made piece faces south (+z); the turn about y that has it face its side (the game turns it about its cells' middle)
+DECK_SIDE_STEP = {"south": (0, 1), "east": (1, 0), "north": (0, -1), "west": (-1, 0)}
+DECK_FACE = 0.54      # cells from a wall cell's middle to where a piece with no depth (a door, a porthole) hangs: a hair before the cell's face
 
 
 def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
@@ -4988,6 +5002,9 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
+        if min(w, d) == 0:      # it hangs on the wall's face, not in its cell's middle: the S.S. Anne's cabin doors stood half a cell inside the cabin's wall
+            sx, sz = DECK_SIDE_STEP[x.get("side", "south")]
+            at = [round(at[0] + sx * DECK_FACE, 3), round(at[1] + sz * DECK_FACE, 3)]
         out.append({"kind": x["kind"], "cells": cells, "part": "made:" + how, "at": at, "turn": DECK_SIDE_TURN.get(x.get("side", "south"), 0), "scale": 1.0,
                     "path": "letsgo/rooms/" + name, "source": "made:" + how})
         log(f"rooms: {map_name}: {x['kind']} at {x['cells']}: no part of the scene is named for it ({x['why']}): made by rule ({how}) on its cells")
@@ -5049,7 +5066,8 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         # Rule 4 (BUG-53dbaa31): what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell is cut out of the scene
         # (the player never walks through a drawn wall; the cabin wall over the door cells opens); the census below reads the file back.
         blocked = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "X"}
-        cut, closed = scene_ground.cut_walk_band(dst, walk, blocked, turn, (round(at[0]), round(at[2])), floor_y, world_fit.HIGH, world_fit.CLEARANCE)
+        niche = niche_cells(pieces, walk)
+        cut, closed = scene_ground.cut_walk_band(dst, walk | niche, blocked - niche, turn, (round(at[0]), round(at[2])), floor_y, scene_ground.DECK_BAND_LOW, world_fit.CLEARANCE)
         for part, n in sorted(cut.items()):
             log(f"rooms: {room['map']}: CUT: {n} piece(s) of {part} stood lower than {world_fit.CLEARANCE} cells over a walkable cell"
                 f"{f', closed against rock with {closed[part]} quad(s)' if part in closed else ''}")
@@ -5127,7 +5145,29 @@ def rail_points(glb_path, meshes, scale):
 
 
 RAIL_STEP = 0.25   # cells: the spacing of the samples along the model's own rail (RAIL_ON is 0.6: a gap never lets an edge through)
+RAIL_OUT = 2     # cells past a walkable edge the planks may run to the model's own rail
 RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
+
+
+def _railed_further_out(cell, step, own_rail, floored):
+    """Whether the model's planks run on past the side `step` of `cell` to a rail of the model's own, at most RAIL_OUT cells further: a rail of ours
+    there stood loose across the planks, a second rail inside the deck's own (BUG-eb16ea34)."""
+    x, z = cell
+    dx, dz = step
+    for k in range(1, RAIL_OUT + 1):
+        if (x + dx * k, z + dz * k) not in floored:
+            return False
+        mid = (x + dx * (k + 0.5), z + dz * (k + 0.5))
+        if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
+            return True
+    return False
+
+
+def niche_cells(pieces, walk):
+    """The cells of the made barrels and crates of a deck that stand beside a walked cell: the scene is cut over them as over a walked one, or the
+    cabin it draws there stands over the piece and hides it (the S.S. Anne's barrel, BUG-eb16ea34)."""
+    return {(c[0], c[1]) for e in pieces if e["part"] in ("made:barrel", "made:crate") for c in e["cells"]
+            if any((c[0] + dx, c[1] + dz) in walk for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 
 def rail_edges(walk, pieces, kind_at, own_rail, filled=frozenset(), floored=frozenset()):
@@ -5145,6 +5185,8 @@ def rail_edges(walk, pieces, kind_at, own_rail, filled=frozenset(), floored=froz
                 continue
             mid = (x + dx / 2, z + dz / 2)
             if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
+                continue
+            if _railed_further_out((x, z), (dx, dz), own_rail, floored):
                 continue
             edges.append([x, z, side])
     return edges
