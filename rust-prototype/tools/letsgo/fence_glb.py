@@ -56,5 +56,6 @@ def sources(plan_runs, donor_of):
         posts, spans = fence_plan.placements(run, length)
         for path, points in ((post, posts), (span, spans)):
             if path and points:
-                out.setdefault(path, []).extend(points)
+                have = out.setdefault(path, [])
+                have.extend(q for q in points if not (path == post and q in have))      # a post two runs share stands once
     return sorted(out.items())
