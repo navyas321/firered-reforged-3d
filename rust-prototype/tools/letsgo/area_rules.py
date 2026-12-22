@@ -3278,6 +3278,9 @@ def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
 
 # kerb-mounds (12-22): the metatiles of the towns' line things, read from FireRed's own pictures; the kind table and FireRed's lists named none of them, or called them
 # "stone", so their cells took grassy rock mounds along the streets. (tileset, metatile) -> what FireRed draws there.
+# Why no kind was known: room-kinds.json names rooms' metatiles only; the outdoor kinds come from FireRed's behaviours (none of these has one of its own),
+# world_fit.FENCES and a map's `fence_metatiles` (the common railings only, not a town's own tileset), and `stone_metatiles`, which takes in a town's
+# hedges and rails by their grey and dark pixels. So a blocked cell of these was a rock: a mound.
 _LINES = {
     ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D),      # the blue rail
     ('secondary/fuchsia_city', 'fence'): (0x33F,),                                        # white posts round a pond
@@ -3770,7 +3773,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             made = line_kind(fm, x, z)
             if made in ('hedge', 'kerb'):
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
-                    model='made:' + made, made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
+                    # one file a colour: a kerb is the stone of its own metatile, so the metatile is in the model's name
+                    model='made:kerb:%d' % (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) if made == 'kerb' else 'made:hedge',
+                    made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:
                 # stills10-diglett-entrances-sealed: a blocked cell that is a way in is the cell an arrow warp leads into (FireRed's way out, drawn

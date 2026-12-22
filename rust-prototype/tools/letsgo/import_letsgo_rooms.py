@@ -3794,7 +3794,14 @@ def kerb_piece(out, w, d, colour=None):
     """kerb-mounds: one cell of a low stone wall: a grey run the cell's width, 0.4 high with a paler cap."""
     wall = [((-0.5, 0.0, -0.25), (0.5, 0.32, 0.25))]
     cap = [((-0.5, 0.32, -0.28), (0.5, 0.40, 0.28))]
-    return _made_parts(out, [("kerb", tuple(colour) if colour else (0.62, 0.64, 0.68, 1.0), wall), ("cap", (0.78, 0.80, 0.84, 1.0), cap)])
+    return _made_parts(out, [("kerb", tone(colour, (0.62, 0.64, 0.68, 1.0)), wall), ("cap", tone(colour, (0.78, 0.80, 0.84, 1.0), 1.25), cap)])
+
+
+def made_fill(made, out, fm, cell):
+    """One cell of a made-by-rule fill (`made`: hedge or kerb) written to `out`; a kerb in the colour of FireRed's metatile on `cell` (tile-colours.json)."""
+    if made == 'kerb':
+        return kerb_piece(out, 1.0, 1.0, colour=tile_colour.cell_rgb(PROTO, fm, cell))
+    return hedge_piece(out, 1.0, 1.0)
 
 
 def glb_box(path):

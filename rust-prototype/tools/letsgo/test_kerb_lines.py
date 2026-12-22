@@ -48,6 +48,41 @@ def test_the_low_stone_run_is_low_in_its_cell(tmp_path):
     assert size[0] <= 1.0 and size[2] <= 1.0 and ys[1] <= 0.5
 
 
+@pytest.mark.parametrize("made,tileset,metatile", [("hedge", SECONDARY, 0x294), ("kerb", SECONDARY, 0x338)])
+def test_a_made_line_cell_is_written_and_seated_on_its_ground(made, tileset, metatile, tmp_path, monkeypatch):
+    """The step to its end: the fill the plan gives is written as a model in the cell's colour and seated on the ground, as place_fills does it."""
+    import json
+    import import_letsgo_rooms as rooms
+    import standing_glb
+    fm = town(tileset, metatile)
+    fill = area_rules.fill(fm, [[0.0] * 3 for _ in range(3)], [], [], mound=area_rules.mound_cells(fm))[0]
+    proto = tmp_path / "proto"
+    proto.mkdir()
+    (proto / "tile-colours.json").write_text(json.dumps({"%s|%s" % (PRIMARY, tileset): {str(metatile): [0.5, 0.25, 0.125]}}), encoding="utf-8")
+    monkeypatch.setattr(rooms, "PROTO", str(proto))
+    out = str(tmp_path / "piece.glb")
+    rooms.made_fill(fill["source"]["made"], out, fm, fill["cell"])
+    path, height = standing_glb.seat_fill(out, (1.0, 1.0, 1.0, 1.0), lambda x, z: 2.0, str(tmp_path / "moved.glb"), held={})
+    assert os.path.getsize(path) > 0 and abs(height - 2.0) < 0.01
+    with open(path, "rb") as f:
+        data = f.read()
+    colours = [m["pbrMetallicRoughness"]["baseColorFactor"] for m in json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])["materials"]]
+    if made == "kerb":
+        assert colours[0][:3] == pytest.approx([0.5, 0.25, 0.125], abs=0.01), colours
+
+
+def test_the_colour_table_holds_every_outdoor_kerb():
+    import game_data
+    import json
+    import tile_colour
+    proto = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    with open(game_data.data_file("world.json", proto), encoding="utf-8") as f:
+        maps = json.load(f)["maps"]
+    bare = [(m["id"], x, z) for m in maps if not m.get("indoor") for z, row in enumerate(m["tiles"]) for x, c in enumerate(row)
+            if c == "X" and area_rules.line_kind(m, x, z) == "kerb" and tile_colour.cell_rgb(proto, m, (x, z)) is None]
+    assert not bare, bare[:10]
+
+
 def test_the_row_names_every_town_with_such_a_line():
     """By the rule, never by hand (FR3D_WRITE_ROW=1 writes it): every map the field importer makes that has a blocked line cell."""
     import json
