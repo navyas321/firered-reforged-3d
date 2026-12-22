@@ -102,6 +102,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Cave floors lie flatter, with fewer ragged plates and gaps; cave stairs wear the floor's picture, cave gates are dark inside, and cave walls have no black gaps at their foot.
 - No fences or walls to walk through, and no fence drawn across open ground.
 - The Copycat girl's house in Saffron City looks like the other houses of its row.
+- Houses FireRed draws with no door are houses, not rock mounds.
 - Seen from the routes beside it, Saffron City shows its own houses, not rock mounds.
 - The towns' rails, hedges and low stone walls are drawn as such, not as rock mounds.
 
