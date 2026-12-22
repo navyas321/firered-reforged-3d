@@ -5872,7 +5872,8 @@ def phones_on_stands(name, laid, entry, bare, dest, log, colour=None):
     a counter): each cell takes a stand with a telephone on it. Returns whether the art changed."""
     art = entry["pieces"].get("telephone", {})
     size = art.get("size")
-    if not size or max(size[0], size[2]) >= 0.5 or art.get("scene") or "joined_into" in art:
+    cuts = [f.get("size") for f in art.get("fitted", [])] or [size]      # (the runs' own cuts: the piece's size may be the model's whole row of phones)
+    if not size or any(max(c[0], c[2]) >= 0.5 for c in cuts) or art.get("scene") or "joined_into" in art:
         return False
     if not any(v[0] == "telephone" for v in bare.values()):
         return False

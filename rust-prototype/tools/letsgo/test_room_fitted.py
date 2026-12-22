@@ -86,8 +86,12 @@ class Fitted(unittest.TestCase):
         for room, runs in (("SilphCo_2F", {(1.92, 0.92), (0.92, 1.92)}), ("FiveIsland_RocketWarehouse", {(0.92, 0.92), (1.92, 0.92)})):
             phone = made["rooms"][room]["pieces"]["telephone"]
             self.assertNotIn((room, "telephone"), made["unbound"], room)
-            self.assertTrue(phone["found"].startswith("own building, fitted"), phone["found"])
-            self.assertTrue(phone["source"].startswith("t011r04/t011r0409_00:"), phone["source"])
+            if room == "SilphCo_2F":      # each floor's own room holds its phone: the run's own thing (20ef57bcbc)
+                self.assertTrue(phone["found"].startswith("own room"), phone["found"])
+                self.assertTrue(phone["source"].startswith("t011r04/t011r040"), phone["source"])
+            else:
+                self.assertTrue(phone["found"].startswith("own building, fitted"), phone["found"])
+                self.assertTrue(phone["source"].startswith("t011r04/t011r0409_00:"), phone["source"])
             self.assertEqual({tuple(v["want"]) for v in phone["fitted"]}, runs, room)
             for v in phone["fitted"]:
                 self.assertTrue(os.path.exists(os.path.join(tmp, "out", v["path"][len("letsgo/"):])), v["path"])
