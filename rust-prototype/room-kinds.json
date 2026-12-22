@@ -223,7 +223,8 @@
    "class": "wall",
    "letsgo": [
     "window"
-   ]
+   ],
+   "made": "panel"
   },
   "picture": {
    "class": "wall",
@@ -312,6 +313,42 @@
    "letsgo": [
     "plate"
    ]
+  },
+  "window end": {
+   "class": "wall",
+   "letsgo": [
+    "window"
+   ],
+   "made": "panel"
+  },
+  "framed panel": {
+   "class": "wall",
+   "letsgo": [
+    "frame"
+   ],
+   "made": "panel"
+  },
+  "button panel": {
+   "class": "wall",
+   "letsgo": [
+    "button"
+   ],
+   "made": "panel"
+  },
+  "lamp rail": {
+   "class": "wall",
+   "letsgo": [
+    "handrail"
+   ],
+   "made": "lamp_rail"
+  },
+  "gym crest": {
+   "class": "wall",
+   "letsgo": [
+    "emblem",
+    "crest"
+   ],
+   "made": "panel"
   },
   "plant": {
    "class": "piece",
@@ -2191,9 +2228,7 @@
     "297",
     "2a5",
     "2af",
-    "2b7",
-    "2bd",
-    "2c5"
+    "2b7"
    ],
    "kind": "wall",
    "note": "wall and yellow pillars"
@@ -2395,14 +2430,6 @@
   {
    "tileset": "secondary/pewter_gym",
    "ids": [
-    "295"
-   ],
-   "kind": "wall",
-   "note": "back wall with the gym's emblem"
-  },
-  {
-   "tileset": "secondary/pewter_gym",
-   "ids": [
     "284"
    ],
    "kind": "exit mat",
@@ -2546,7 +2573,6 @@
   {
    "tileset": "secondary/viridian_gym",
    "ids": [
-    "2d3",
     "2b5",
     "2b6",
     "2b7"
@@ -2561,10 +2587,8 @@
     "283",
     "284",
     "2a0",
-    "28f",
     "2a8",
     "285",
-    "28d",
     "286",
     "2a1"
    ],
@@ -2671,11 +2695,7 @@
     "2e8",
     "2eb",
     "2ec",
-    "2f0",
-    "2f3",
     "2f4",
-    "2f8",
-    "2fb",
     "2fc",
     "313",
     "314",
@@ -6064,9 +6084,7 @@
     "28a",
     "28d",
     "290",
-    "292",
     "298",
-    "29a",
     "2a5",
     "2c3",
     "2c4",
@@ -6230,7 +6248,6 @@
   {
    "tileset": "secondary/vermilion_gym",
    "ids": [
-    "2ca",
     "2a5",
     "2a6",
     "2a7"
@@ -6348,7 +6365,6 @@
    "tileset": "secondary/celadon_gym",
    "ids": [
     "283",
-    "284",
     "28b",
     "290",
     "291",
@@ -6447,11 +6463,7 @@
     "286",
     "28e",
     "287",
-    "28f",
-    "298",
-    "299",
-    "2a0",
-    "2a1"
+    "28f"
    ],
    "kind": "wall",
    "note": "gym walls, a green banner and a lattice panel"
@@ -6656,15 +6668,6 @@
    ],
    "kind": "bookshelf",
    "note": "0.19.0 rooms-sevii-by-rule: the top of the Resort Gorgeous house's green bookshelf (its lower half is Building 033/034, the 2x2 low green bookshelf) (was unclear: green bar at the wall foot)"
-  },
-  {
-   "tileset": "secondary/pewter_gym",
-   "ids": [
-    "2c6",
-    "2ce"
-   ],
-   "kind": "statue",
-   "note": "0.17.3 rooms-near: named statue (was unclear: blue round emblem on a stand (Fighting Dojo): a gong or a banner)"
   },
   {
    "tileset": "secondary/pewter_gym",
@@ -7129,6 +7132,103 @@
    ],
    "kind": "monitor",
    "note": "0.19.0 rooms-sevii-by-rule: the grey box with a screen on the wall beside the harbour door, blocked: a screen hung on the wall (was unclear: a ticket machine or an intercom)"
+  },
+  {
+   "tileset": "secondary/island_harbor",
+   "ids": [
+    "292",
+    "29a"
+   ],
+   "kind": "window",
+   "note": "indoor-wall-details: the small window in the harbour's red wall, 1x2"
+  },
+  {
+   "tileset": "secondary/fuchsia_gym",
+   "ids": [
+    "298",
+    "299",
+    "2a0",
+    "2a1"
+   ],
+   "kind": "window",
+   "note": "indoor-wall-details: the barred window, 2x2"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "284"
+   ],
+   "kind": "window",
+   "note": "indoor-wall-details: the arched window's top (its foot is 28c)"
+  },
+  {
+   "tileset": "secondary/school",
+   "ids": [
+    "28d",
+    "28f"
+   ],
+   "kind": "window end",
+   "note": "indoor-wall-details: the two ends of the row of windows (a kind of their own: the window a released room shipped stays as it is)"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "2c6",
+    "2ce"
+   ],
+   "kind": "window",
+   "note": "indoor-wall-details: the Fighting Dojo's round window (was taken for a statue)"
+  },
+  {
+   "tileset": "secondary/museum",
+   "ids": [
+    "2bd",
+    "2c5"
+   ],
+   "kind": "framed panel",
+   "note": "indoor-wall-details: the ornate framed panel on the wall, 1x2"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2f3",
+    "2fb"
+   ],
+   "kind": "button panel",
+   "note": "indoor-wall-details: the lift car's button panel, 1x2"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "2f0",
+    "2f8"
+   ],
+   "kind": "lamp rail",
+   "note": "indoor-wall-details: the lift car's lamps and hand rail"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "295"
+   ],
+   "kind": "gym crest",
+   "note": "indoor-wall-details: the gym's emblem on the back wall"
+  },
+  {
+   "tileset": "secondary/vermilion_gym",
+   "ids": [
+    "2ca"
+   ],
+   "kind": "gym crest",
+   "note": "indoor-wall-details: the gym's emblem on the back wall"
+  },
+  {
+   "tileset": "secondary/viridian_gym",
+   "ids": [
+    "2d3"
+   ],
+   "kind": "gym crest",
+   "note": "indoor-wall-details: the gym's emblem on the back wall"
   },
   {
    "tileset": "primary/building",

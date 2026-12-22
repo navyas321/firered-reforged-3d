@@ -1,0 +1,32 @@
+{
+  "id": "small-things-on-the-walls",
+  "areas": [
+    "BirthIsland_Harbor",
+    "CeladonCity_Condominiums_RoofRoom",
+    "CeladonCity_DepartmentStore_Elevator",
+    "CeladonCity_Gym",
+    "FiveIsland_Harbor",
+    "FiveIsland_ResortGorgeous_House",
+    "FourIsland_Harbor",
+    "FuchsiaCity_Gym",
+    "NavelRock_Harbor",
+    "OneIsland_Harbor",
+    "PewterCity_Gym",
+    "PewterCity_Museum_1F",
+    "PewterCity_Museum_2F",
+    "RocketHideout_Elevator",
+    "SaffronCity_Dojo",
+    "SevenIsland_Harbor",
+    "SilphCo_Elevator",
+    "SixIsland_Harbor",
+    "ThreeIsland_Harbor",
+    "TrainerTower_Elevator",
+    "TwoIsland_Harbor",
+    "VermilionCity_Gym",
+    "ViridianCity_Gym",
+    "ViridianCity_School"
+  ],
+  "changes": "The small things on the rooms' walls are there: the harbours' windows, the lifts' button panel, lamps and hand rail, the Museum's framed panels, the gym emblems and the windows of the Fuchsia Gym, the Celadon Gym, the Dojo and the school",
+  "gains": "windows, panels and emblems on the walls",
+  "at": "1.3.3"
+}

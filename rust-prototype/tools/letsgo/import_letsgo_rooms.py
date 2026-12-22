@@ -3722,7 +3722,25 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "lamp_rail", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+
+
+FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
+
+
+def made_when_unfound(info, kind, stairs):
+    """Whether a kind no part of any room names is made by rule: a piece that is no way between floors (furn-made-by-rule), a lift's door, a wall thing with a flat maker."""
+    return (info["class"] == "piece" and not stairs) or "elevator" in kind or (info["class"] == "wall" and info.get("made") in FLAT_WALL)
+
+
+def lamp_rail_piece(out, w, d, colour=None):
+    """indoor-wall-details: a lift car's wall: three lamp strips over a hand rail on two posts, against the wall (its back, -z). Facing south like the other makers."""
+    hx, hz = max(w - 0.2, 0.3) / 2, max(d, 0.1) / 2
+    step = hx * 2 / 3
+    lamps = [((-hx + step * i + 0.08, 1.55, -hz), (-hx + step * (i + 1) - 0.08, 1.67, -hz + 0.04)) for i in range(3)]
+    rail = [((-hx, 0.9, -hz + 0.08), (hx, 0.98, -hz + 0.14))]
+    posts = [((x, 0.9, -hz), (x + 0.06, 0.96, -hz + 0.1)) for x in (-hx + 0.05, hx - 0.11)]
+    return _made_parts(out, [("lamps", (0.95, 0.94, 0.86, 1.0), lamps), ("rail", tone(colour, (0.75, 0.58, 0.20, 1.0)), rail + posts)])
 
 
 def made_how_for(kind):
@@ -3895,7 +3913,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -4921,7 +4939,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 made_by_how[kind] = made_how_for(kind)
                 log(f"rooms: {name}: {kind}: the search found it only in another kind of building: made by rule ({made_by_how[kind]}) on FireRed's cells (borrowed-furn-b)")
                 continue
-            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind):
+            if not found and made_when_unfound(info, kind, stairs):
                 # furn-made-by-rule (owner 12-21 16:15: no FireRed furniture is left undrawn): no part anywhere names this kind, so it is made by rule on FireRed's cells.
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
@@ -5508,7 +5526,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
 MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece})
+               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece})
 
 
 def made_how(rooms_data, name, kind):

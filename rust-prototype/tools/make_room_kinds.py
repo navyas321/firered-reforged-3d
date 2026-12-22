@@ -48,7 +48,9 @@ WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "pictu
         "elevator door": ["elevator"],
         # D-1107: Silph Co.'s floor sign, hung on the wall between its stairs: each of Let's Go's eleven Silph Co. floors has its own sign
         # plate there (plate01), the one part of each floor's model with that word.
-        "floor sign": ["plate"]}
+        "floor sign": ["plate"],
+        # indoor-wall-details: the small things FireRed draws on a wall.
+        "window end": ["window"], "framed panel": ["frame"], "button panel": ["button"], "lamp rail": ["handrail"], "gym crest": ["emblem", "crest"]}
 PIECE = {
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
@@ -277,6 +279,9 @@ def make(names, root):
     # Champion's room's tall one): both are made by rule, a door hung on each cabin door's wall cell and a small round window.
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     kinds["cabin door"] = {"class": "wall", "letsgo": [], "made": "door"}
+    # indoor-wall-details: a wall thing no model holds is made flat on the wall in its tile's colour; Let's Go's own comes first where a model has one.
+    for name, how in (("window", "panel"), ("window end", "panel"), ("framed panel", "panel"), ("button panel", "panel"), ("gym crest", "panel"), ("lamp rail", "lamp_rail")):
+        kinds[name]["made"] = how
     # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
     kinds["spin arrow"]["panel"] = "panel_green01_02"
     kinds["stop pad"]["panel"] = "panel_yellow01_01"
