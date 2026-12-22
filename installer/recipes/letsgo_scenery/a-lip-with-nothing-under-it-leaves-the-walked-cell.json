@@ -1,15 +1,25 @@
 {
  "id": "a-lip-with-nothing-under-it-leaves-the-walked-cell",
  "areas": [
+  "celadon",
+  "fuchsia",
+  "indigo_plateau",
+  "pallet",
+  "pewter",
   "route12",
+  "route14",
   "route2",
+  "route22",
+  "route4",
   "route8",
+  "route9",
   "safari_zone_center",
   "safari_zone_east",
   "safari_zone_north",
+  "saffron",
   "seven_island_trainer_tower"
  ],
- "changes": "Where the edge of a raised lawn or cliff top leans over a walked square with nothing under it, it now ends at the square's edge and the ground is laid at the height one walks on.",
+ "changes": "Where the edge of a raised lawn, cliff top or step leans over a walked square with nothing under it at the height one walks on, it now ends at the square's edge and the ground is laid at that height.",
  "gains": "no lawn edge over RED's feet",
  "at": "1.4.0"
 }
