@@ -38,6 +38,56 @@ NOTICE = (
     " * down, the wave channel as a staircase). The changes are marked MODIFIED. This file stays GPL-3.0-or-later. */\n"
 )
 
+SQUARE_PLAIN = (
+        "    case V_SQ1:\n    case V_SQ2: {\n"
+        "        static const int duty_steps[4] = { 1, 2, 4, 6 };\n"
+        "        int steps = duty_steps[c->duty & 3];\n"
+        "        c->pos_fp += c->step_fp >> 1;             /* MODIFIED: called twice per output sample (65536 Hz) */\n"
+        "        uint32_t idx = (uint32_t)(c->pos_fp >> 32);\n"
+        "        if (idx >= 8) {\n"
+        "            c->pos_fp -= (uint64_t)(idx & ~7u) << 32;\n"
+        "            idx &= 7;\n"
+        "        }\n"
+        "        /* high = 1-d, low = -d, d = steps/8 (zero DC) */\n"
+        "        v = (int)idx < steps ? 32768 - steps * 4096 : -(steps * 4096);\n"
+        "        break;\n"
+        "    }\n"
+)
+
+SQUARE_BLEP = (
+    "    case V_SQ1:\n    case V_SQ2: {\n"
+    "        static const int duty_steps[4] = { 1, 2, 4, 6 };\n"
+    "        int steps = duty_steps[c->duty & 3];\n"
+    "        c->pos_fp += c->step_fp >> 1;             /* MODIFIED: called twice per output sample (65536 Hz) */\n"
+    "        uint32_t idx = (uint32_t)(c->pos_fp >> 32);\n"
+    "        if (idx >= 8) {\n"
+    "            c->pos_fp -= (uint64_t)(idx & ~7u) << 32;\n"
+    "            idx &= 7;\n"
+    "        }\n"
+    "        /* MODIFIED: band-limited: the naive square (high = 1-d, low = -d, d = steps/8, zero DC) with a PolyBLEP step added at each\n"
+    "         * of its two edges, so the harmonics above half the 65536 Hz stage no longer fold back into the music */\n"
+    "        {\n"
+    "            double u = (double)c->pos_fp / 34359738368.0;          /* phase in cycles: pos_fp counts 8 entries a cycle */\n"
+    "            double dt = (double)(c->step_fp >> 1) / 34359738368.0;\n"
+    "            double d = steps / 8.0;\n"
+    "            double y = u < d ? 32768.0 - steps * 4096.0 : -(steps * 4096.0);\n"
+    "            if (dt < 0.5) y += 16384.0 * (poly_blep(u, dt) - poly_blep(fmod(u + 1.0 - d, 1.0), dt));\n"
+    "            v = (int32_t)lrint(y);\n"
+    "        }\n"
+    "        break;\n"
+    "    }\n"
+)
+
+BLEP_HELPER = (
+    "/* MODIFIED: the PolyBLEP residual of a unit step at phase 0, `t` the phase (cycles) and `dt` the phase step of one sample */\n"
+    "static double poly_blep(double t, double dt)\n"
+    "{\n"
+    "    if (t < dt) { t /= dt; return t + t - t * t - 1.0; }\n"
+    "    if (t > 1.0 - dt) { t = (t - 1.0) / dt; return t * t + t + t + 1.0; }\n"
+    "    return 0.0;\n"
+    "}\n\n"
+)
+
 PATCH = [
     exact("/* MP2K player. See mp2k.h. Reference: agbplay (ipatix/agbplay).\n", NOTICE + "/* MP2K player. See mp2k.h. Reference: agbplay (ipatix/agbplay).\n"),
     exact(
@@ -140,6 +190,10 @@ PATCH = [
         "    }\n",
     ),
     exact(
+        "/* ---- audio: one sample of one channel, into pcm or cgb bus (Q15) ---- */\n",
+        BLEP_HELPER + "/* ---- audio: one sample of one channel, into pcm or cgb bus (Q15) ---- */\n",
+    ),
+    exact(
         "        *pcm_l += (int32_t)(((int64_t)v * (int32_t)gl) >> 16);\n"
         "        *pcm_r += (int32_t)(((int64_t)v * (int32_t)gr) >> 16);\n",
         "        /* MODIFIED: each voice's product is cut to 8 bits before it is added (m4a_1.s: bic r1, r1, 0xFF0000) */\n"
@@ -151,19 +205,7 @@ PATCH = [
     region(
         "    case V_SQ1:\n    case V_SQ2: {\n        static const int duty_steps[4] = { 1, 2, 4, 6 };\n",
         "        v = n0 * 2048 + (((n1 - n0) * 2048 * frac8) >> 8) + c->wave_dc_q15;\n        break;\n    }\n",
-        "    case V_SQ1:\n    case V_SQ2: {\n"
-        "        static const int duty_steps[4] = { 1, 2, 4, 6 };\n"
-        "        int steps = duty_steps[c->duty & 3];\n"
-        "        c->pos_fp += c->step_fp >> 1;             /* MODIFIED: called twice per output sample (65536 Hz) */\n"
-        "        uint32_t idx = (uint32_t)(c->pos_fp >> 32);\n"
-        "        if (idx >= 8) {\n"
-        "            c->pos_fp -= (uint64_t)(idx & ~7u) << 32;\n"
-        "            idx &= 7;\n"
-        "        }\n"
-        "        /* high = 1-d, low = -d, d = steps/8 (zero DC) */\n"
-        "        v = (int)idx < steps ? 32768 - steps * 4096 : -(steps * 4096);\n"
-        "        break;\n"
-        "    }\n"
+        "@@SQUARE@@"
         "    case V_WAVE: {\n"
         "        c->pos_fp += c->step_fp >> 1;             /* MODIFIED: 65536 Hz, and a staircase: no interpolation between 4-bit steps */\n"
         "        uint32_t idx = (uint32_t)(c->pos_fp >> 32);\n"
@@ -248,10 +290,13 @@ PATCH = [
 ]
 
 
-def apply(src):
+def apply(src, blep=True):
     """The patched text of mp2k.c; refuses when any anchor is not found exactly once (the pinned source changed)."""
     t = src
     for kind, a, b, new in PATCH:
+        new = new.replace('@@SQUARE@@', SQUARE_BLEP if blep else SQUARE_PLAIN)
+        if not blep and BLEP_HELPER in new:
+            new = new.replace(BLEP_HELPER, '')
         if t.count(a) != 1:
             raise ValueError('music patch: anchor found %d times: %r' % (t.count(a), a[:70]))
         if kind == 'exact':
@@ -270,18 +315,19 @@ def patch_id():
     h = hashlib.sha256()
     for kind, a, b, new in PATCH:
         h.update(repr((kind, a, b, new)).encode('utf-8'))
+    h.update(SQUARE_BLEP.encode('utf-8'))
     h.update(repr(FIRERED_GAIN).encode())
     return h.hexdigest()[:16]
 
 
-def patch_core(core, out):
+def patch_core(core, out, blep=True):
     """Copy the pinned `core` folder to `out` and patch the copy's mp2k.c; returns `out`."""
     core, out = pathlib.Path(core), pathlib.Path(out)
     if out.exists():
         shutil.rmtree(out)
     shutil.copytree(core, out)
     path = out / 'mp2k' / 'mp2k.c'
-    path.write_text(apply(path.read_text(encoding='utf-8')), encoding='utf-8', newline='\n')
+    path.write_text(apply(path.read_text(encoding='utf-8'), blep), encoding='utf-8', newline='\n')
     return out
 
 

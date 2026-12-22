@@ -42,7 +42,7 @@ def lib():
             src = work / 'core'
             shutil.copytree(core, src)
         else:
-            src = music_patch.patch_core(core, work / 'core')
+            src = music_patch.patch_core(core, work / 'core', blep=not os.environ.get('FR3D_MUSIC_NO_BLEP'))
         out = work / 'mp2k.dll'
         env = dict(os.environ, PATH='C:/msys64/mingw64/bin;' + os.environ.get('PATH', ''))
         subprocess.run([GCC, '-shared', '-O2', '-DGBA_AUDIO_BUILD_SHARED', '-I' + str(src), str(src / 'mp2k' / 'mp2k.c'), '-o', str(out)], env=env, check=True)
@@ -225,7 +225,7 @@ def test_a_square_lead_has_no_false_tones_louder_than_25_db_under_it(lib):
         if alias < 50 or any(abs(alias - 1760.0 * j) < 2.0 for j in range(1, 10, 2)):
             continue
         worst = max(worst, _goertzel(hann, alias))
-    assert 20 * math.log10(fundamental / worst) >= 25.0, f'a false tone only {20 * math.log10(fundamental / worst):.1f} dB under the note'
+    assert 20 * math.log10(fundamental / worst) >= 45.0, f'a false tone only {20 * math.log10(fundamental / worst):.1f} dB under the note'
 
 
 def test_the_wave_channel_is_a_staircase_not_a_smooth_ramp(lib):
