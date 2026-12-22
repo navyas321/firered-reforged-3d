@@ -2142,6 +2142,34 @@ def footprint_fit(cluster, fm, ground, free=(), strict=False):
     return out
 
 
+ROOF_REACH = 0.3     # a trunk with a building over it and over this far round it stands inside the building, not under an eave
+
+
+def tree_under_roof(parts, houses, reach=ROOF_REACH):
+    """A town tree that stands inside a building (Celadon's store front: a Let's Go street tree whose trunk the placed store covers, its crown
+    coming out of the wall as a loose bush; Route 8's gate: the leaves hung in the doorway): a building triangle higher than the trunk lies
+    over the trunk's middle and over the four points `reach` tiles round it. A tree beside a house, or under its eaves, has at least one of
+    them open. The crown may stand above the roof (the gate's tree does): the trunk says where the tree stands."""
+    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
+    tx = sum(p['centre'][0] for p in trunks) / len(trunks)
+    tz = sum(p['centre'][1] for p in trunks) / len(trunks)
+    top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
+    roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
+
+    def over(x, z):
+        for a, b, c in roof:
+            d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if abs(d) < 1e-9:
+                continue
+            l1 = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+            l2 = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
+                return True
+        return False
+
+    return all(over(tx + dx, tz + dz) for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)))
+
+
 def tree_fit(parts, fm, ground, free=(), strict=False):
     """SF-15: a tree whose trunk stands on a cell FireRed blocks, with parts below head height over a cell one walks on: centred on
     its trunk's cell and scaled down on the ground (x and z, about the cell's middle) by up to 15% to the first scale that leaves
