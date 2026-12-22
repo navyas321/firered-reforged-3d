@@ -6185,7 +6185,11 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         at = ((x0 + x1) / 2, (z0 + z1) / 2)
         high = t["y"][1] - t["y"][0]
         thin = min(x1 - x0, z1 - z0) <= 0.25 and any(side for _, side, _ in t["tris"])
-        if high <= own_room.FLAT_HIGH * UNIT or thin:
+        # (c) hung: thin, upright, off the floor, with no floor behind it: its box reaching over the cell before the wall does not make it stand there
+        deep = 0 if x1 - x0 <= z1 - z0 else 1
+        behind = [tuple(math.floor(at[k] + (side * 0.5 if k == deep else 0)) for k in (0, 1)) for side in (-1, 1)]
+        hung = (min(x1 - x0, z1 - z0) <= 0.25 and high >= 0.3 * UNIT and t["y"][0] >= FLOOR_Y + 0.4 * UNIT and any(c not in walkable for c in behind))
+        if high <= own_room.FLAT_HIGH * UNIT or thin or hung:
             put(t, at)
             continue
         shift = own_room.slide_to_blocked(t["box"], blocked, held)

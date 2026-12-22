@@ -522,3 +522,26 @@ def test_a_seat_taken_is_no_wider_than_its_run_and_says_how_high_one_sits(monkey
                           {"walked sofa": [[(3, 5)]]}, lambda tris, suffix, centre: suffix, extras, [], heights=heights)
     assert got == ["walked sofa"] and extras[0]["scale"] == 0.5, extras
     assert heights == {"walked sofa": 0.2}, heights
+
+
+def test_what_hangs_by_a_wall_is_drawn_though_its_box_reaches_over_a_walked_cell(monkeypatch):
+    """rooms-lacks, posters and frames: thin, upright and off the floor beside a wall, it hangs there (D-1403 (c)), whatever side the shell knows
+    of it. The same in the middle of the floor, or a cup on a table, hangs on nothing."""
+    U = 100.0
+    def board(x0, x1, z0, z1, y0, y1):
+        v = [(x0 * U, y0 * U, z0 * U), (x1 * U, y0 * U, z1 * U), (x1 * U, y1 * U, z1 * U), (x0 * U, y1 * U, z0 * U)]
+        return [(0, (0, 1, 2), {0: [v[0], v[1], v[2]]}, None), (0, (0, 1, 2), {0: [v[0], v[2], v[3]]}, None)]
+    at = [(3.2, 3.8, 2.9, 3.05, 0.9, 1.7),      # on the wall north of row 3, its box over the walked cell
+          (3.2, 3.8, 5.4, 5.55, 0.9, 1.7),      # mid-floor
+          (5.2, 5.35, 3.0, 3.15, 0.8, 0.95)]    # a cup
+    class Boards(Named):
+        def triangles(self, bones):
+            return [t for b in bones for t in board(*at[b])]
+    mdl = Boards([("poster01", []), ("poster02", []), ("cup01", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"poster"})
+    extras, dropped = [], []
+    walkable = {(x, z) for x in range(1, 8) for z in range(3, 8)}
+    R.walked_things(mdl, [(0, None), (1, None), (2, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, {(x, 2) for x in range(8)}, {},
+                    lambda tris, suffix, centre: suffix, extras, dropped)
+    assert [(e["source"].split(":")[1], e["at"]) for e in extras] == [("poster01", [3.5, 2.975])], (extras, dropped)
