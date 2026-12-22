@@ -80,6 +80,17 @@ pub fn pinned(args: &[String]) -> Option<f32> {
     args.iter().position(|a| a == "--battle-arc-at").and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<f32>().ok()).filter(|d| d.is_finite() && *d >= 0.)
 }
 
+/// `--battle-keep-wide`: the reel's battle takes keep the wide view through an attack (every attack otherwise cuts to the side view from behind the
+/// attacker, which shows RED's back and can cut the target), so attacker and target both stand whole in the one pinned view.
+pub fn keeps_wide(args: &[String]) -> bool {
+    args.iter().any(|a| a == "--battle-keep-wide")
+}
+
+/// Where a pinned arc stands: the pin, held to the arc's far end (the last place where every battler is whole and nothing stands between the eye and one).
+pub fn pinned_place(pin: f32, far: f32) -> f32 {
+    pin.min(far)
+}
+
 /// The six kinds of camera move in a look (BC-9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
@@ -188,6 +199,16 @@ mod tests {
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// The reel's battle takes keep the wide view through an attack only when asked, and a pin is held to the arc's far end.
+    #[test]
+    fn the_reel_keeps_the_wide_view_and_a_pin_stops_at_the_far_end() {
+        assert!(keeps_wide(&args(&["g", "--reel", "route1-beam", "--battle-keep-wide"])));
+        assert!(!keeps_wide(&args(&["g", "--reel", "route1-beam", "--battle-arc-at", "36"])));
+        assert_eq!(pinned_place(36., 24.), 24.);
+        assert_eq!(pinned_place(10., 24.), 10.);
+        assert_eq!(pinned_place(36., 0.), 0., "no arc: the pin stands at home");
     }
 
     /// BC-2: out and back with no turn over 3 degrees a second, 20 s each way for a full arc (a short one is not slower than 10 s),
