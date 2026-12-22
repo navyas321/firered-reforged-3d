@@ -5,6 +5,7 @@ line), and where a vertex lies strictly inside the laid ground (`inside`) and so
 own height, so no slit opens against the ground beside it or against another laid hole."""
 from fractions import Fraction
 
+import gf2glb
 import scenery_kinds
 import terrain
 
@@ -56,7 +57,9 @@ def layers(m, root, width, height, res, offset=0.0, cave=False, kind=None):
             name = m['materials'][poly['material']]['name'] or ''
             if not terrain.is_ground(name, cave) or terrain._statue(m, grp, name):
                 continue
-            kind_ok = (kind or paving_kind)(name, cave)
+            # lawn-card-is-no-ground: a cut card of grass (a tuft laid on the lawn) is never the ground a hole is laid with. The pass that writes the scene takes a
+            # hung card whole (gf2glb.hung_cards): laid by it, Pewter's cell (31,26) lost the hole mark and then the card, and nothing was drawn under one.
+            kind_ok = (kind or paving_kind)(name, cave) and not gf2glb.is_cut_card(m['materials'][poly['material']])
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 if f[t] in fill:
