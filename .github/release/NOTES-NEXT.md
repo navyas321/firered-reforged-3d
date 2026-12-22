@@ -54,6 +54,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The help system is in: press F (RT on a controller), or choose HELP in the START menu, for FireRed's own answers about the place you stand in.
 - TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, from the bag or SELECT.
 - Songs are mixed as on the cartridge and are no longer quiet; more songs play, among them the title screen, the Hall of Fame and DEOXYS's battle.
+- More sounds play: the Elite Four's and Champion's mugshots, the party balls, ball bounces, the escalator, the Trainer Card and OAK's welcome.
 - FireRed's sounds are back in many places: ledge jumps, wall bumps, doors out, saving, menus, the Bag, the Summary, the POKéDEX and field moves.
 - Two crashes are fixed: when crossing between maps, and when the Cerulean gym fight began.
 - Eggs hatch as they should: walking no longer sets them back.
