@@ -2,7 +2,8 @@
   "id": "the-shadows-under-a-forests-trees-are-drawn-together",
   "areas": [
     "berry_forest",
-    "pattern_bush"
+    "pattern_bush",
+    "viridian_forest"
   ],
   "changes": "The flat shadow under each tree was drawn on its own (Viridian Forest: over 3000). Those lying near each other are now one piece; the picture is the same",
   "gains": "forests and tree-filled places run faster",
