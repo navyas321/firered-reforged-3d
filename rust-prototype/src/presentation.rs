@@ -4215,11 +4215,34 @@ fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
     use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
     let mut floor = Quads::default();
-    for cell in &plan.floor {
+    // Design own rooms (O6, O7): the room's own floor and sides in place of the tiles and strips they cover, and its own things FireRed has no cell
+    // for. FireRed's floor signs are drawn after the floor, over everything (the import makes no shell floor for a room that has them).
+    let (mx, mz) = (look.shell.middle()[0], look.shell.middle()[1]);
+    if let Some(scene) = &look.shell_floor {
+        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+    }
+    for (side, scene) in look.shell_sides.iter().enumerate() {
+        let (Some(scene), Some(b)) = (scene, look.shell.bounds) else { continue };
+        let mut e = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+        // A side the camera comes to stand behind is cut as furniture is.
+        let (at, w, d) = match side {
+            0 => (Vec3::new(mx, 0., b[1] - 0.5), b[2] - b[0], 0.2),
+            1 => (Vec3::new(b[0] - 0.5, 0., mz), 0.2, b[3] - b[1]),
+            _ => (Vec3::new(b[2] - 0.5, 0., mz), 0.2, b[3] - b[1]),
+        };
+        if let Some(cut) = cut_piece_of(at + origin(), Side::South, w, d, WALL_HIGH) {
+            e.insert(cut);
+        }
+    }
+    for (scene, (_, at, turn, scale)) in look.extras.iter().zip(&look.shell.extras) {
+        let turned = Quat::from_rotation_y(*turn as f32 * std::f32::consts::FRAC_PI_2);
+        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(at[0], 0., at[1]) + origin()).with_rotation(turned).with_scale(Vec3::splat(*scale))));
+    }
+    for cell in plan.floor.iter().filter(|c| !look.shell.covers_floor(**c)) {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     // A wall one cell thick drawn as one centred partition leaves the rest of its cell bare: floor under it (the Cinnabar Gym's long ledge).
-    for cell in &firered_native_prototype::rooms::partition_floor(m, plan) {
+    for cell in firered_native_prototype::rooms::partition_floor(m, plan).iter().filter(|c| !look.shell.covers_floor(**c)) {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     floor.spawn(c, meshes, look.floor.0.clone());
@@ -4311,6 +4334,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
     let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    // O6: a side of the room's own shell stands in place of that side's strip.
+    let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
@@ -7523,6 +7548,10 @@ mod tests {
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
             trim: Vec::new(),
+            shell: Default::default(),
+            shell_floor: None,
+            shell_sides: Vec::new(),
+            extras: Vec::new(),
             pieces: HashMap::new(),
             panels: HashMap::new(),
             water: None,
@@ -8628,7 +8657,7 @@ mod tests {
         use firered_native_prototype::rooms::Side;
         let (eye, head) = (Vec3::new(5., 3.36, 12.04), Vec3::new(5., 1.15, 8.));
         let size = Vec3::new(3.1, 1.94, 2.56);
-        let scale = fill_scale(0.92, 0.92, size, false);
+        let scale = fill_copies(1.55, 1.28, size, false).expect("a run the piece is laid on, at half its size")[0].1;
         let cuts: Vec<_> = [10., 11.].iter().filter_map(|&z| fill_cut(Vec3::new(5., 0., z), Side::East, size, scale)).collect();
         let boxes: Vec<_> = cuts.iter().map(|c| (c.rect, c.top)).collect();
         assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, false], "the near one hides him; the line passes over the far one");
