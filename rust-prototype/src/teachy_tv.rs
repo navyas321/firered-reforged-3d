@@ -262,9 +262,86 @@ pub fn make_sides(data: &firered_native_prototype::core::Data, rng: &mut firered
     Ok((own, foe.ok_or("no opponent")?))
 }
 
+/// One step of a lesson's demonstration in the BAG (item_menu.c Task_Bag_TeachyTv*): what the POKe DUDE's hand does when the task's clock reads `at` frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DemoAct {
+    /// SwitchPockets(taskId, 1, ..) with SE_BAG_POCKET: the next pocket (the KEY ITEMS for REGISTER, the one with the TM CASE for TMs).
+    NextPocket,
+    /// The list cursor moves one row down (ListMenu_ProcessInput with DPAD_DOWN, no sound of its own beyond the list's).
+    ListDown,
+    /// SE_SELECT, and the item's menu opens on it (OpenContextMenu on this item).
+    OpenMenuOn(&'static str),
+    /// The menu's cursor moves one row down (SE_SELECT).
+    MenuDown,
+    /// SE_SELECT: the item is registered for SELECT (registeredItem = ITEM_TEACHY_TV) and the menu closes.
+    Register,
+    /// SE_SELECT, the player's bag is put back and the bag closes (REGISTER's end).
+    CloseBag,
+    /// SE_SELECT, the player's bag is put back and the TM CASE opens (TMs' end of the bag part; its two texts follow).
+    OpenTmCase,
+}
+
+/// MUS_FOLLOW_ME (songs.h 272, the POKe DUDE's tune): the song the map gets back after a lesson's battle that ran to its end (teachy_tv.c
+/// TeachyTvRestorePlayerPartyCallback: PlayNewMapMusic unless the outcome was a draw, the quit).
+pub const MUS_FOLLOW_ME: u16 = 272;
+pub fn after_lesson_song(drew: bool) -> Option<u16> {
+    (!drew).then_some(MUS_FOLLOW_ME)
+}
+
+/// A window of the TV's screen (teachy_tv.c sWindowTemplates 145-165): where the POKe DUDE's text and the list of lessons are drawn, in tiles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window { pub bg: u8, pub left: u8, pub top: u8, pub width: u8, pub height: u8, pub palette: u8, pub base_block: u16 }
+/// The POKe DUDE's words (window 0 of the template list: BG1, under the TV picture).
+pub const TEXT_WINDOW: Window = Window { bg: 1, left: 2, top: 15, width: 26, height: 4, palette: 3, base_block: 0x0EA };
+/// The list of lessons (window 1: BG0, inside the TV's screen).
+pub const LIST_WINDOW: Window = Window { bg: 0, left: 4, top: 1, width: 22, height: 12, palette: 3, base_block: 0x152 };
+
+/// How a lesson's battle begins (teachy_tv.c TeachyTvPrepBattle 1190-1196): BATTLE with the white bars fading, the others with the slice. The program's own
+/// battle transitions have neither drawn yet (battle_blur.rs is the blur's); this says which one each lesson asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition { WhiteBarsFade, Slice }
+pub fn transition(lesson: Lesson) -> Option<Transition> {
+    match lesson {
+        Lesson::Battle => Some(Transition::WhiteBarsFade),
+        Lesson::Status | Lesson::Matchups | Lesson::Catching => Some(Transition::Slice),
+        Lesson::Tms | Lesson::Register => None,
+    }
+}
+
+/// The sound of the list: SE_SELECT on every move of the cursor (TeachyTvAudioByInput, play == FALSE) and on a choice (teachy_tv.c 725, 735, 739).
+pub const LIST_SOUND: &str = "SE_SELECT";
+
+/// The frames between the steps of a bag demonstration: the task's clock counts 102 per step (data[8] steps by one at each of 102, 204, ...).
+pub const DEMO_STEP_FRAMES: u32 = 102;
+
+/// The demonstration's bag (item_menu.c InitPokedudeBag): the player's own bag is saved and these are added; it is put back at every exit.
+pub const DEMO_BAG: [(&str, u16); 7] = [("ITEM_POTION", 1), ("ITEM_ANTIDOTE", 1), ("ITEM_TEACHY_TV", 1), ("ITEM_TM_CASE", 1), ("ITEM_POKE_BALL", 5), ("ITEM_GREAT_BALL", 1), ("ITEM_NEST_BALL", 1)];
+
+/// The BAG demonstration of a text lesson (None: a battle lesson has none). REGISTER: item_menu.c Task_Bag_TeachyTvRegister 102..714 (the KEY ITEMS pocket,
+/// the TEACHY TV's menu, REGISTER, then two rows down and out); TMs: the task after it, 102..408 (the pocket, a row down, the TM CASE's menu, then the TM CASE).
+pub fn demo(lesson: Lesson) -> Option<&'static [(u32, DemoAct)]> {
+    match lesson {
+        Lesson::Register => Some(&[(102, DemoAct::NextPocket), (204, DemoAct::OpenMenuOn("ITEM_TEACHY_TV")), (306, DemoAct::MenuDown), (408, DemoAct::Register),
+                                   (510, DemoAct::ListDown), (612, DemoAct::ListDown), (714, DemoAct::CloseBag)]),
+        Lesson::Tms => Some(&[(102, DemoAct::NextPocket), (204, DemoAct::ListDown), (306, DemoAct::OpenMenuOn("ITEM_TM_CASE")), (408, DemoAct::OpenTmCase)]),
+        _ => None,
+    }
+}
+
+/// What the POKe DUDE says over a lesson's demonstration, in the order the screen prints it (tm_case.c Task_Pokedude_Run states 8 and 18: the TMs' two texts,
+/// each closed by A or B; REGISTER says nothing over its bag: its words are its last text).
+pub fn demo_pages(lesson: Lesson) -> Vec<String> {
+    match lesson {
+        Lesson::Tms => pages(&format!("{}\\p{}", TEXT_T_M_TYPES, TEXT_READ_T_M_DESCRIPTION)),
+        _ => Vec::new(),
+    }
+}
+
 /// What the lesson flow asks the field to show now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
+    /// A text lesson's BAG demonstration (`demo`, `demo_pages`); `demo_over` or `interrupted` goes on.
+    Demo(Lesson),
     /// A text box with these pages (the POKe DUDE speaking); A goes on.
     Say(Vec<String>),
     /// The list of lessons: its lines and where the cursor is; the answer is the row (CANCEL, or B, leaves).
@@ -293,11 +370,7 @@ impl Flow {
         match self.step {
             Step::List => Out::List { lines: rows(self.has_tm_case).iter().map(|r| r.line).collect(), cursor: self.cursor },
             Step::Intro(l) => Out::Say(pages(&format!("{}{}", TEXT_POKEDUDE_SAYS_HELLO, texts(l).0))),
-            Step::Lesson(l) => match l {
-                Lesson::Tms => Out::Say(pages(&format!("{}\\p{}", TEXT_T_M_TYPES, TEXT_READ_T_M_DESCRIPTION))),
-                Lesson::Register => Out::Say(Vec::new()),
-                _ => Out::Battle(l),
-            },
+            Step::Lesson(l) => if demo(l).is_some() { Out::Demo(l) } else { Out::Battle(l) },
             Step::Outro(l) => Out::Say(pages(texts(l).1)),
             Step::Off => Out::Done,
         }
@@ -317,6 +390,20 @@ impl Flow {
             self.said();
         }
     }
+    /// The demonstration reached its end (REGISTER's bag closed, the TM CASE's last text read): the lesson's last text follows.
+    pub fn demo_over(&mut self) {
+        if matches!(self.step, Step::Lesson(l) if demo(l).is_some()) {
+            self.said();
+        }
+    }
+    /// B (or A on a draw) in the middle of a lesson: the TV is back at once on its list at that lesson, with no last text (teachy_tv.c
+    /// SetTeachyTvControllerModeToResume, item_menu.c Task_BButtonInterruptTeachyTv, TeachyTvRestorePlayerPartyCallback with B_OUTCOME_DREW).
+    pub fn interrupted(&mut self) {
+        if let Step::Lesson(l) = self.step {
+            self.cursor = rows(self.has_tm_case).iter().position(|r| r.lesson == Some(l)).unwrap_or(0);
+            self.step = Step::List;
+        }
+    }
     /// The list was answered with this row (None: B).
     pub fn answer(&mut self, row: Option<usize>) {
         if self.step != Step::List {
@@ -326,6 +413,15 @@ impl Flow {
             Some(Some(l)) => Step::Intro(l),
             _ => Step::Off,
         };
+    }
+    /// The lesson's battle has ended: `drew` is B held in it (battle_main.c 1454, BATTLE_TYPE_POKEDUDE: the outcome is a draw and the battle is quit), which
+    /// puts the TV back on its list with no last text; a battle that ran to its end says its last text.
+    pub fn battle_ended(&mut self, drew: bool) {
+        if drew {
+            self.interrupted();
+        } else {
+            self.battle_over();
+        }
     }
     /// The lesson's battle is over (or could not be played): its last text follows.
     pub fn battle_over(&mut self) {
@@ -454,18 +550,87 @@ mod tests {
         assert_eq!(h.out(), Out::Done, "row 4 is CANCEL without the TM CASE");
     }
 
+    // CHANGED ON PURPOSE (teachy-tv demonstrations): the two text lessons are no longer a plain text. After their first text each is a BAG
+    // demonstration (item_menu.c, tm_case.c): the flow says `Out::Demo(lesson)` until the screen reports it done, and only then the last text. The
+    // old test asked for the TMs' two lines and REGISTER's last text straight after the first text, which is what FireRed does NOT do.
     #[test]
-    fn the_text_lessons_have_no_battle_and_register_goes_straight_to_its_last_text() {
+    fn the_text_lessons_have_no_battle_but_a_bag_demonstration_before_their_last_text() {
         let mut f = Flow::new(true);
         f.answer(Some(4));
         f.said();
-        assert!(matches!(f.out(), Out::Say(ref p) if p[0].starts_with("POKé DUDE: NORMAL, WATER, GRASS")));
-        f.said();
+        assert_eq!(f.out(), Out::Demo(Lesson::Tms));
+        f.demo_over();
         assert!(matches!(f.out(), Out::Say(ref p) if p[0].starts_with("Wow, I talked a lot today!")));
         let mut r = Flow::new(true);
         r.answer(Some(5));
         r.said();
+        assert_eq!(r.out(), Out::Demo(Lesson::Register));
+        r.demo_over();
         assert!(matches!(r.out(), Out::Say(ref p) if p[0].starts_with("And now, your TEACHY TV is")), "{:?}", r.out());
+    }
+
+    #[test]
+    fn the_demonstration_bag_and_the_two_scripts_are_item_menu_cs() {
+        assert_eq!(DEMO_BAG.iter().map(|(n, q)| format!("{n}x{q}")).collect::<Vec<_>>().join(" "),
+                   "ITEM_POTIONx1 ITEM_ANTIDOTEx1 ITEM_TEACHY_TVx1 ITEM_TM_CASEx1 ITEM_POKE_BALLx5 ITEM_GREAT_BALLx1 ITEM_NEST_BALLx1");
+        let reg = demo(Lesson::Register).unwrap();
+        assert_eq!(reg.iter().map(|s| s.0).collect::<Vec<_>>(), vec![102, 204, 306, 408, 510, 612, 714]);
+        assert_eq!(reg[1].1, DemoAct::OpenMenuOn("ITEM_TEACHY_TV"));
+        assert_eq!((reg[3].1, reg[6].1), (DemoAct::Register, DemoAct::CloseBag));
+        let tms = demo(Lesson::Tms).unwrap();
+        assert_eq!(tms.iter().map(|s| s.0).collect::<Vec<_>>(), vec![102, 204, 306, 408]);
+        assert_eq!((tms[2].1, tms[3].1), (DemoAct::OpenMenuOn("ITEM_TM_CASE"), DemoAct::OpenTmCase));
+        for l in [Lesson::Battle, Lesson::Status, Lesson::Matchups, Lesson::Catching] {
+            assert!(demo(l).is_none(), "{l:?} is a battle, not a bag demonstration");
+        }
+        assert!(tms.iter().all(|s| s.0 % DEMO_STEP_FRAMES == 0));
+        assert_eq!(demo_pages(Lesson::Tms).len(), pages(TEXT_T_M_TYPES).len() + pages(TEXT_READ_T_M_DESCRIPTION).len());
+        assert!(demo_pages(Lesson::Register).is_empty());
+    }
+
+    #[test]
+    fn a_quit_battle_lesson_says_no_last_text_and_plays_no_song_and_a_finished_one_does() {
+        for (row, l) in [(0, Lesson::Battle), (1, Lesson::Status), (2, Lesson::Matchups), (3, Lesson::Catching)] {
+            let mut quit = Flow::new(true);
+            quit.answer(Some(row));
+            quit.said();
+            assert_eq!(quit.out(), Out::Battle(l));
+            quit.battle_ended(true);
+            assert!(matches!(quit.out(), Out::List { cursor, .. } if cursor == row), "{l:?}: {:?}", quit.out());
+            let mut done = Flow::new(true);
+            done.answer(Some(row));
+            done.said();
+            done.battle_ended(false);
+            assert!(matches!(done.out(), Out::Say(_)), "{l:?}: a battle that ran to its end says its last text");
+        }
+        assert_eq!(after_lesson_song(false), Some(272));
+        assert_eq!(after_lesson_song(true), None);
+    }
+
+    #[test]
+    fn the_tvs_windows_the_transitions_and_the_blip_are_teachy_tv_cs() {
+        assert_eq!((TEXT_WINDOW.bg, TEXT_WINDOW.left, TEXT_WINDOW.top, TEXT_WINDOW.width, TEXT_WINDOW.height, TEXT_WINDOW.palette, TEXT_WINDOW.base_block), (1, 2, 15, 26, 4, 3, 0x0EA));
+        assert_eq!((LIST_WINDOW.bg, LIST_WINDOW.left, LIST_WINDOW.top, LIST_WINDOW.width, LIST_WINDOW.height, LIST_WINDOW.palette, LIST_WINDOW.base_block), (0, 4, 1, 22, 12, 3, 0x152));
+        assert_eq!(transition(Lesson::Battle), Some(Transition::WhiteBarsFade));
+        for l in [Lesson::Status, Lesson::Matchups, Lesson::Catching] {
+            assert_eq!(transition(l), Some(Transition::Slice), "{l:?}");
+        }
+        assert_eq!((transition(Lesson::Tms), transition(Lesson::Register)), (None, None), "the bag lessons have no battle to begin");
+        assert_eq!(LIST_SOUND, "SE_SELECT");
+    }
+
+    #[test]
+    fn b_in_a_lesson_goes_back_to_the_list_on_it_with_no_last_text() {
+        for (row, l) in [(0, Lesson::Battle), (4, Lesson::Tms), (5, Lesson::Register)] {
+            let mut f = Flow::new(true);
+            f.answer(Some(row));
+            f.said();
+            f.interrupted();
+            assert!(matches!(f.out(), Out::List { cursor, .. } if cursor == row), "{l:?}: {:?}", f.out());
+        }
+        let mut g = Flow::new(true);
+        g.interrupted();      // (in the list there is nothing to interrupt)
+        assert!(matches!(g.out(), Out::List { cursor: 0, .. }));
     }
 
     #[test]

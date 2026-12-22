@@ -229,6 +229,8 @@ pub(super) struct Field {
     pub(super) ended_because: String,
     /// The song a shown text ends with ({PLAY_BGM}{MUS_x}): played when its last page is on the screen (`note_text_song`).
     text_song: Option<u16>,
+    /// The song the map gets back after a TEACHY TV lesson's battle (MUS_FOLLOW_ME): asked for in `update`, where the music is.
+    tv_song: Option<u16>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
@@ -504,6 +506,7 @@ impl Field {
             script_label: String::new(),
             ended_because: String::new(),
             text_song: None,
+            tv_song: None,
             money_box: false,
             elevator_frames: 0,
             ferry_frames: 0,
@@ -3197,6 +3200,8 @@ pub(super) struct TvPlay {
     flow: super::teachy_tv::Flow,
     saved: Option<super::teachy_tv_battle::Saved>,
     battling: bool,
+    /// B was held in the lesson's battle (battle_main.c 1454): the battle was quit, the outcome a draw.
+    quit: bool,
 }
 
 /// Puts up what the TEACHY TV's flow asks now: the POKe DUDE's pages in the text box, or the list of lessons.
@@ -3217,6 +3222,13 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
             simulation.game.dialogue = None;
             field.waiting = Some(Host::Choice(Request::PcMenu));
         }
+        // (the BAG demonstration of a text lesson: its screen is not drawn yet; its own words are said as the TV's text, then the lesson goes on)
+        Out::Demo(lesson) => {
+            field.choice = None;
+            field.waiting = None;
+            let pages = super::teachy_tv::demo_pages(lesson);
+            simulation.game.dialogue = (!pages.is_empty()).then(|| ("POK\u{e9} DUDE".into(), pages, 0));      // (REGISTER says nothing over its bag)
+        }
         Out::Battle(_) | Out::Done => {}
     }
 }
@@ -3224,7 +3236,7 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
 /// The TEACHY TV is asked for (the key item): its list comes up and the field holds.
 fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
-    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false });
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false });
     simulation.game.script_locked = true;
     tv_show(field, simulation);
 }
@@ -3238,6 +3250,12 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
     }
     let Some(mut tv) = field.tv.take() else { return false };
     if tv.battling {
+        // BATTLE_TYPE_POKEDUDE: B held in the lesson's battle quits it (battle_main.c 1454); the party is put back as after any lesson.
+        if battle.active && keys.any_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::ShiftLeft, KeyCode::KeyX]) {
+            tv.quit = true;
+            battle.active = false;
+            field.waiting = None;
+        }
         if battle.active || field.waiting.is_some() {
             field.tv = Some(tv);
             return false;
@@ -3249,7 +3267,8 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
             super::teachy_tv_battle::restore(session, saved);
         }
         simulation.game.script_locked = true;
-        tv.flow.battle_over();
+        field.tv_song = super::teachy_tv::after_lesson_song(tv.quit);
+        tv.flow.battle_ended(std::mem::take(&mut tv.quit));
         field.tv = Some(tv);
         tv_show(field, simulation);
         return true;
@@ -3263,7 +3282,7 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
             simulation.game.script_locked = false;
             return true;
         }
-        Out::Say(_) => match simulation.game.dialogue.as_mut() {
+        Out::Say(_) | Out::Demo(_) => match simulation.game.dialogue.as_mut() {
             Some((_, pages, index)) => {
                 if advance {
                     if *index + 1 < pages.len() {
@@ -4537,7 +4556,12 @@ pub(super) fn update(
             }
         }
     }
-    if tv_step(&mut field, &mut simulation, &mut session, &mut battle, &keys, printer.printing()) {
+    let tv_held = tv_step(&mut field, &mut simulation, &mut session, &mut battle, &keys, printer.printing());
+    if let Some(song) = field.tv_song.take() {
+        let default = simulation.world.map(&simulation.game.map).music;
+        script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);
+    }
+    if tv_held {
         return;
     }
     if step_events(&mut field, &mut simulation, &mut session, &prefs, &replay, &mut battle, &roamers, &mut sound, started) {
