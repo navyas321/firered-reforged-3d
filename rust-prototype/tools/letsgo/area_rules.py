@@ -867,7 +867,6 @@ SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.95, 0.9, 0.85))      #
 # edge is the one that crosses the road row). Proven on the 1.1.0 files for Celadon only; Saffron Connection's decor clusters are not measured.
 DEEP_SQUEEZES = tuple((axis, f) for axis in (0, 1) for f in (0.8, 0.75))
 DECOR_DEEP_MAPS = ('celadon',)
-DECOR_SLIDE_MAPS = ('saffron',)    # a long decor row that touches no building of its own is slid onto the blocked cells (slide_row)
 
 
 def _box_gap(a, b):
@@ -956,25 +955,7 @@ def whole_box(cl):
     return (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
 
 
-SLIDE_STEPS = tuple(sorted((s_ * 0.25 * i for i in range(1, 11) for s_ in (1, -1)), key=lambda d: (abs(d), d)))      # -0.25, 0.25, -0.5, 0.5 ... 2.5
-
-
-def slide_row(cl, entry_cells, cell_ok):
-    """The least slide along z (SLIDE_STEPS) at which what is left of the row, once the parts over an entry's cell are taken out, lands on cells FireRed blocks
-    (`cell_ok(x, z)`: inside the map, blocked, no entry, no placed building's): every cell a part stands on is: (dz, the parts that stay, their moved box), or None."""
-    for dz in SLIDE_STEPS:
-        kept = [p for p in cl if not any(p['bbox'][0] - DECOR_ENTRY_PAD <= x <= p['bbox'][1] + DECOR_ENTRY_PAD
-                                         and p['bbox'][2] + dz - DECOR_ENTRY_PAD <= z <= p['bbox'][3] + dz + DECOR_ENTRY_PAD for x, z in entry_cells)]
-        if not kept:
-            continue
-        b = whole_box(kept)
-        mbox = (b[0], b[1], b[2] + dz, b[3] + dz)
-        if all(cell_ok(x, z) for p in kept for x, z in footprint_cells((p['bbox'][0], p['bbox'][1], p['bbox'][2] + dz, p['bbox'][3] + dz))):
-            return dz, kept, mbox
-    return None
-
-
-def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False, slide=False, claimed=()):
+def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occupied, why=None, deep=False):
     """BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): the decorative houses Let's Go draws beside the buildings of a town. A decor house is a
     CLUSTER (building_clusters: boxes within a quarter tile) of the building parts SF-4 left out (`gone`) that no placed building took (`placed`), with
     no part of a door, no door of the model (`door_boxes`) within DECOR_DOOR_REACH of its box and no entry cell (`entry_cells`) in its box: judged
@@ -986,35 +967,21 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
        carrier's own cover excepted).
     3. Else one squeeze (SQUEEZES: one axis, 0.95, 0.9, 0.85, x before z, pinned at the face that touches the carrier): the first that lands wins.
     4. Else left out whole (no touching carrier, two, a stand-in: out too), and named in `why`.
-    `claimed`: the entry cells the row's own house keeps (row_claims: an entry no door of the model pairs with, under a long row's house): they are no entry
-    to this judgement (`entry_cells` holds the others) and a cell of theirs lands as a blocked one, the house stands over it and no stand-in is drawn.
     Returns (stay: {keys}, follow: {key: f}) with f the fit moved_part takes ({cx, cz, kx, kz, dx, dz}, which is the carrier's placement and the squeeze
     in one move)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     cand = [p for p in parts if p['kind'] in ('building', 'door') and p['key'] in gone and p['key'] not in placed]
     stay, follow = set(), {}
-    claimed = set(map(tuple, claimed))
-    blocked = lambda x, z: fm['tiles'][z][x] == 'X' or (x, z) in claimed
+    blocked = lambda x, z: fm['tiles'][z][x] == 'X'
     lands = lambda box, free: [(x, z) for x, z in footprint_cells(box) if not (0 <= x < w and 0 <= z < h and blocked(x, z) and (x, z) not in entry_cells and ((x, z) not in occupied or (x, z) in free))] if footprint_cells(box) else None
-    work = [(cl, False, cl) for cl in building_clusters(cand)]
-    while work:
-        cl, pruned, whole = work.pop(0)
+    for cl in building_clusters(cand):
         box = (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
         named = lambda why_: why.append((why_, len(cl), [round(c, 1) for c in box])) if why is not None else None
         if any(p['kind'] == 'door' for p in cl) or any(_box_gap(box, d) <= DECOR_DOOR_REACH for d in door_boxes):
             named('a door')
             continue
-        if not pruned and any(box[0] <= x <= box[1] and box[2] <= z <= box[3] for x, z in entry_cells):
-            # A LONG cluster (a terrace of houses Let's Go draws as one row: Saffron's, 17 to 41 across) holds an entry's cell somewhere along it: the stand-in
-            # of that entry takes the place of the house there, and only the parts over an entry's cell go; the rest is judged as any decor house is (it was
-            # left out whole, and the houses along Saffron's road were plain boxes). A short cluster is one house: out whole, as it was.
-            if max(box[1] - box[0], box[3] - box[2]) > DECOR_LONG:
-                kept = [p for p in cl if not any(p['bbox'][0] - DECOR_ENTRY_PAD <= x <= p['bbox'][1] + DECOR_ENTRY_PAD and p['bbox'][2] - DECOR_ENTRY_PAD <= z <= p['bbox'][3] + DECOR_ENTRY_PAD for x, z in entry_cells)]
-                if kept and len(kept) < len(cl):
-                    named('an entry in its box: %d part(s) over an entry left out, the rest judged' % (len(cl) - len(kept)))
-                    work[0:0] = [(k_, True, whole) for k_ in building_clusters(kept)]       # (judged by its parts now: the box of what is left may still hold an entry's cell)
-                    continue
-            named('an entry in its box')
+        if any(box[0] <= x <= box[1] and box[2] <= z <= box[3] for x, z in entry_cells):
+            named('an entry in its box')      # the way in's building stands on the block (block_fit.py)
             continue
         # In place (Celadon, 12-17): by the cells the house's WALLS stand on (the triangles below head height: eaves over a walked row are no wall on it), and
         # left out only on cells one walks on or as a duplicate: a placed building's cover on MOST of its cells (a 0.7-cell overlap at one edge is not).
@@ -1036,18 +1003,6 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
                 continue
         bad = lands(box, set())
         touching = [c for c in carriers if any(_box_gap(p['bbox'], b) <= FOLLOW_TOUCH for p in cl for b in c['boxes'])]
-        if not touching and slide and max(whole_box(whole)[1] - whole_box(whole)[0], whole_box(whole)[3] - whole_box(whole)[2]) > DECOR_LONG:
-            # SLIDE (a map named in DECOR_SLIDE_MAPS): a long row that touches no building of its own is slid along z (the least move, 0.25 steps, to 2.5) to where its
-            # cells are all FireRed's blocked ones; the parts that stand over an entry's cell THERE go (the entry's stand-in takes their place).
-            slid = slide_row(whole, entry_cells, lambda x, z: 0 <= x < w and 0 <= z < h and blocked(x, z) and (x, z) not in entry_cells and (x, z) not in occupied)
-            if slid is not None:
-                dz, kept_, mbox = slid
-                for p in kept_:
-                    follow[p['key']] = dict(cx=0.0, cz=0.0, kx=1.0, kz=1.0, dx=0.0, dz=dz, entry=[], squeeze=None, box=[round(v, 2) for v in mbox])
-                named('slid %+.2f along z onto the blocked cells; %d part(s) over an entry left out' % (dz, len(whole) - len(kept_)))
-                work[:] = [w_ for w_ in work if w_[2] is not whole]
-                stay -= {p['key'] for p in whole}        # (a piece of the row judged before this one: the row moves as one)
-                continue
         if len(touching) != 1 or not touching[0]['own']:
             named(inplace_why + f'{len(touching)} building(s) touched' + ('' if len(touching) != 1 else ', not its own'))
             continue
@@ -1088,25 +1043,6 @@ def decor_houses(parts, fm, gone, placed, door_boxes, carriers, entry_cells, occ
         else:
             named(f'follows {list(c["entry"])} but stands on cells that refuse it, even squeezed 15%: {bad[:4] if bad else "none"}')
     return stay, follow
-
-
-def row_claims(parts, gone, door_boxes, entries):
-    """Of `entries` (the cells of the map's entries that no door of the model pairs with), those a LONG row of decor houses (a cluster of the building parts SF-4
-    left out, longer than DECOR_LONG, with no door part and no door of the model within DECOR_DOOR_REACH of its box: decor_houses' own test) has a house over
-    (a part within DECOR_ENTRY_PAD of the cell): the row's house is the game's picture of that door (Saffron's (27, 21) wore the generic stand-in where the row
-    has a house of its own). A short cluster is one house, left out whole as ever, and claims nothing. -> {cell}"""
-    out = set()
-    cand = [p for p in parts if p['kind'] in ('building', 'door') and p['key'] in gone]
-    for cl in building_clusters(cand):
-        box = whole_box(cl)
-        if max(box[1] - box[0], box[3] - box[2]) <= DECOR_LONG:
-            continue
-        if any(p['kind'] == 'door' for p in cl) or any(_box_gap(box, d) <= DECOR_DOOR_REACH for d in door_boxes):
-            continue
-        for x, z in entries:
-            if any(p['bbox'][0] - DECOR_ENTRY_PAD <= x <= p['bbox'][1] + DECOR_ENTRY_PAD and p['bbox'][2] - DECOR_ENTRY_PAD <= z <= p['bbox'][3] + DECOR_ENTRY_PAD for p in cl):
-                out.add((x, z))
-    return out
 
 
 def parts_beyond(parts, inside):
