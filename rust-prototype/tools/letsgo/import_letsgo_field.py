@@ -3986,7 +3986,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
     # neighbour-crowns: a tree or a fence is measured against the cells the neighbours let one walk on past this map's border too (FireRed's tiles only)
-    tfm = area_rules.with_beyond(fm, maps) if maps else fm
+    tfm = area_rules.signs_kept(area_rules.with_beyond(fm, maps) if maps else fm)
     if wants_footprint_fits(cave, north):
         aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)
     if wants_tree_fits(cave, north):
