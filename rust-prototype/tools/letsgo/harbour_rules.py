@@ -19,6 +19,7 @@ import numpy as np
 import area_rules
 import glb_stage
 import gf2glb
+import hole_outline
 import scenery_kinds
 import terrain
 import world_fit
@@ -626,12 +627,13 @@ def riser_faces(cx, cz, flat, size, deep):
     return faces
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
     (width, height)) a skirt down to `deep` (the bed's deepest height) on every side that leaves the map, where the map beside has its own bed at its own height:
     no slit is left for the sea to show through (the neighbour's cell can only be as high as `deep` or higher, and the higher of the two carries the face).
+    `cuts` ({cell: eased corners}, hole_outline): a flat cell's polygon has each of those corners cut across (sevii-lawn-holes: the bed ends where the lid and the bank do).
     `decks` (bank-loose-parts, `deck_samples`): the samples a model's own deck covers: a cell over some of them is laid only over the others, its quads ending exactly on
     the deck's edge (a sample line); a cell over all of them is not laid. The walking heights are the grid's, as for a whole cell.
     Returns the glb's manifest info, or None when there are no quads."""
@@ -680,13 +682,16 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                             for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)]
             else:
                 quads_at = [corners]
+                if cuts and flat and (cx, cz) in flat and (cx, cz) in cuts:
+                    quads_at = [[(px, flat[(cx, cz)], pz) for px, pz in hole_outline.cell_outline((cx, cz), cuts[(cx, cz)])]]
             for four in quads_at:
                 base = len(pos)
                 for x, y, z in four:
                     pos.append((x, y, z))
                     uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
                     nrm.append((0.0, 1.0, 0.0))
-                idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+                for k_ in range(1, len(four) - 1):      # a fan: a quad's two triangles as ever, a cut cell's three or four
+                    idx += [base, base + k_ + 1, base + k_]
             for a, b, low, high, out in (riser_faces(cx, cz, flat, size, deep) if risers and flat and (cx, cz) in flat else ()):
                 base = len(pos)
                 for x, y, z in ((a[0], low, a[1]), (b[0], low, b[1]), (b[0], high, b[1]), (a[0], high, a[1])):

@@ -1777,6 +1777,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
+    let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
@@ -1807,9 +1808,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
             // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
             let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            // battle-lawn-slab: on a map with no `walked_ground` a ledge row's face ends square at the run's last cell: its corners on the gap side take the height of the face's own
+            // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
             // side (one quad inward), not of the ramp that eases down in the gap beside it.
-            let end_dir = if g.walked_ground { None } else { super::world_fill::ledge_end_dir(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()) };
+            let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
             let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
             let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
                 Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
@@ -1858,6 +1859,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 rise > STEEP && !walked
             };
             let k = ground_kind(face, cave);
+            // gate-arch-planks: the rock inside a cave door's arch is dark, as FireRed shows it, not the cliff picture's brown planks.
+            let door_inside = k == 2 && door_inside.contains(&Cell(mx, mz));
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1872,7 +1875,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
                 part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
-                let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
+                let t = if door_inside { [0.03, 0.03, 0.03] } else if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
@@ -2955,22 +2958,24 @@ fn fill_banks(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>) -> Vec<
 /// sky-sheets: the fill's OUTLINE (the far edge of the land laid past the maps, where no cell lies beyond it) stood in the air over the sea: a flat sheet against the sky,
 /// nothing under its edge. Each such edge of a grass cell with a sea level (`floors`) gets a skirt, a vertical quad from the edge's two heights down to that level,
 /// in the look of the banks (`fill_banks`). Only the edge that lies on the bounding rectangle of all the fill's cells (`places`) has one: an edge beside another cell,
-/// beside a drawn map (inside the rectangle) or beside a cell the fill skips is not its outline. Returns the corners ((x, y, z), the top two first).
+/// beside a drawn map (inside the rectangle) is not its outline; the edge beside a cell the fill skips is (far-land-wall: the sea there is the import's, and the land stood over it bare). Returns the corners ((x, y, z), the top two first).
 fn fill_skirts(corners: &std::collections::HashMap<(i32, i32), [f32; 4]>, floors: &std::collections::HashMap<(i32, i32), f32>, places: &std::collections::HashSet<(i32, i32)>) -> Vec<[[f32; 3]; 4]> {
     let Some(lo) = places.iter().copied().reduce(|a, b| (a.0.min(b.0), a.1.min(b.1))) else { return Vec::new() };
     let Some(hi) = places.iter().copied().reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))) else { return Vec::new() };
     let mut cells: Vec<_> = corners.iter().collect();
     cells.sort_by_key(|(at, _)| **at);
     let mut skirts = Vec::new();
+    // far-land-wall: a cell the fill skips (a place with no corners: the import draws the sea there) is no land to stand against: the edge beside it is outline.
+    let skipped = |x: i32, z: i32| places.contains(&(x, z)) && !corners.contains_key(&(x, z));
     for (&(x, z), a) in cells {
         let Some(&floor) = floors.get(&(x, z)) else { continue };
         let (xf, zf) = (x as f32, z as f32);
         // (the side is the outline when its cell is past the rectangle), the corners' indexes in the quad's order, the edge's two ends
         for (outline, (c0, c1), line) in [
-            (x == hi.0, (3, 2), [(xf + 0.5, zf - 0.5), (xf + 0.5, zf + 0.5)]),
-            (x == lo.0, (0, 1), [(xf - 0.5, zf - 0.5), (xf - 0.5, zf + 0.5)]),
-            (z == hi.1, (1, 2), [(xf - 0.5, zf + 0.5), (xf + 0.5, zf + 0.5)]),
-            (z == lo.1, (0, 3), [(xf - 0.5, zf - 0.5), (xf + 0.5, zf - 0.5)]),
+            (x == hi.0 || skipped(x + 1, z), (3, 2), [(xf + 0.5, zf - 0.5), (xf + 0.5, zf + 0.5)]),
+            (x == lo.0 || skipped(x - 1, z), (0, 1), [(xf - 0.5, zf - 0.5), (xf - 0.5, zf + 0.5)]),
+            (z == hi.1 || skipped(x, z + 1), (1, 2), [(xf - 0.5, zf + 0.5), (xf + 0.5, zf + 0.5)]),
+            (z == lo.1 || skipped(x, z - 1), (0, 3), [(xf - 0.5, zf - 0.5), (xf + 0.5, zf - 0.5)]),
         ] {
             if !outline || (a[c0] <= floor + 1e-4 && a[c1] <= floor + 1e-4) {
                 continue;
@@ -3000,6 +3005,11 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
         (true, Some(level)) => FillKind::Sea(level),
         _ => FillKind::Grass,
     }
+}
+/// sea-edge-overlap: a sea cell of the fill that lies under the owner's own sea sheet (`Scenery::sea_covers`) is left to the sheet: a second sheet over it at the same level
+/// made layers with straight seams. A grass cell, or a sea cell the sheet does not reach, is drawn as before.
+fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
+    covered && matches!(kind, FillKind::Sea(_))
 }
 impl FillMesh {
     /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
@@ -3079,6 +3089,7 @@ fn fill_rows(
         let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
         match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
             FillKind::Skip => continue,      // V-1: the sea lies past this edge
+            kind if left_to_the_owners_sheet(kind, scenery.sea_covers(id, (lx, lz), (w, h))) => continue,      // sea-edge-overlap: the owner's own sheet is drawn here, a second one over it made layers with straight seams
             FillKind::Sea(at) => {
                 // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
                 let first = fill.sea_pos.len() as u32;
@@ -6876,6 +6887,13 @@ mod fill_sea_look_tests {
     /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
     /// leaves out where another map's ground begins.
     #[test]
+    fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
+        assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
+        assert!(!left_to_the_owners_sheet(FillKind::Sea(-0.5), false), "a sea cell the sheet does not reach is drawn");
+        assert!(!left_to_the_owners_sheet(FillKind::Grass, true), "grass is never left out for the sheet");
+        assert!(!left_to_the_owners_sheet(FillKind::Skip, true));
+    }
+    #[test]
     fn the_corner_fields_between_two_sea_edges_are_sea_too() {
         let world = world();
         let m = world.map("route20");
@@ -10483,6 +10501,24 @@ mod fill_bank_tests {
         let around = fill_skirts(&ring, &floors, &places);
         assert_eq!(around.len(), 12, "the ring's outer edges only: {around:?}");
         assert!(around.iter().all(|s| s[0][0] < 0.0 || s[0][0] > 2.0 || s[0][2] < 0.0 || s[0][2] > 2.0 || s[1][0] < 0.0 || s[1][0] > 2.0 || s[1][2] < 0.0 || s[1][2] > 2.0), "{around:?}");
+    }
+
+    /// far-land-wall: a grass cell whose neighbour is a cell the fill SKIPS (the import draws the sea there: a harbour's or a Sevii map's open sides) stands over that sea with
+    /// its edge bare: a flat sheet in the air, no wall to the water. That edge is outline too and gets a skirt; an edge beside a cell that is not a place at all (a drawn map,
+    /// inside the rectangle) still gets none.
+    #[test]
+    fn a_grass_edge_beside_a_skipped_cell_has_a_skirt_down_to_the_sea() {
+        let mut corners = HashMap::new();
+        corners.insert((1, 1), flat(1.0));
+        corners.insert((1, 2), flat(1.0));
+        // (0,1) and (0,2) are skipped cells of the fill (places, no corners); (2,1) is a drawn map: not a place
+        let places: std::collections::HashSet<(i32, i32)> = [(0, 1), (0, 2), (1, 1), (1, 2), (1, 3), (3, 3), (0, 0)].into_iter().collect();
+        let floors: HashMap<(i32, i32), f32> = corners.keys().map(|&k| (k, -0.5)).collect();
+        let skirts = fill_skirts(&corners, &floors, &places);
+        assert!(skirts.contains(&[[0.5, 1.0, 0.5], [0.5, 1.0, 1.5], [0.5, -0.5, 1.5], [0.5, -0.5, 0.5]]), "the west side of (1,1) lies beside the skipped (0,1): {skirts:?}");
+        assert!(skirts.contains(&[[0.5, 1.0, 1.5], [0.5, 1.0, 2.5], [0.5, -0.5, 2.5], [0.5, -0.5, 1.5]]), "and that of (1,2): {skirts:?}");
+        assert!(!skirts.iter().any(|s| s[0][0] == 1.5 && s[1][0] == 1.5), "the east side of (1,1) is beside a drawn map: no skirt: {skirts:?}");
+        assert!(!skirts.iter().any(|s| s[0][2] == 1.5 && s[1][2] == 1.5), "no skirt between (1,1) and (1,2): {skirts:?}");
     }
 
     /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.

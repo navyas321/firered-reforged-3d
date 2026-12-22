@@ -7,6 +7,8 @@ import math
 import re
 import statistics
 
+import hole_outline
+
 # SV-1: FireRed's own list of the Sevii map sections (pret/pokefirered src/region_map.c:527, sSeviiMapsecs: the three Sevii region
 # maps). A map is a Sevii map when its region_section is one of them: 151 maps, 55 of them rooms.
 SEVII_MAPSECS = frozenset((
@@ -251,8 +253,16 @@ GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
     # Cinnabar (town009_00) has no part in a sand picture (its pack holds sand01_com, worn by no face, so it has no rate); 19 of the
-    # 28 islands have sand cells. Route 21's beach (road021_00, area02 as Cinnabar) wears sand01_com on 330 parts (cliff06_com_sand01_com).
-    'sand': ('area02', 'road021_00'),
+    # 28 islands have sand cells. Route 20's beach (road020_00, area02 as Cinnabar) shows sand01_com lying flat (230 units flat against 47 steep on the made files' faces;
+    # Route 21's, the donor before, shows more of it steep than flat: 51 against 72, which the flat-only rule refuses).
+    'sand': ('area02', 'road020_00'),
+    # BUG-305f1886: Cinnabar shows a rock picture (cliff02_area02) only on cliff sides and cliff tops that wear grass, never lying flat; a class's picture must be flat
+    # on its donor, so rock takes Pallet Town's (town001_00, same area02 pack), whose rock01_com lies flat on 13180 units of the made files' faces and stands on none steep
+    # (Route 21's rock01_com is mostly steep: 52 flat against 189). A donor with no flat rock stops the import, naming the map.
+    'rock': ('area02', 'town001_00'),
+    # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Route 22 (road022_00, the same area02 pack) shows the light
+    # soil01_com lying flat (2732 flat against 29 steep on the made files' faces; Pallet's own soil is not drawn flat), so the islands' paths take it at its rate.
+    'path': ('area02', 'road022_00'),
 }
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
@@ -324,19 +334,53 @@ def pictures_in(material, names):
     return out
 
 
+def shown_pictures(path):
+    """{material: the name of the picture it SHOWS} of a glb: Let's Go names a material `blend|shown` (cliff02_area02_grass01_com|grass01_com: a cliff's
+    top that wears grass); glb_faces keeps the part before the bar, so this is the part after it."""
+    import json as _json
+    import struct
+    b = open(path, 'rb').read()
+    n = struct.unpack_from('<I', b, 12)[0]
+    j = _json.loads(b[20:20 + n])
+    out = {}
+    for mat in j.get('materials', []):
+        name, bar, shown = mat.get('name', '').partition('|')
+        if bar and shown:
+            out[name] = shown
+    return out
+
+
+def shown_picture_of(shown, names):
+    """`picture_of` for class_pictures that counts a material for the picture it shows (`shown`: shown_pictures) when that is one of the donor's pictures, else for
+    the pictures its name is made of (pictures_in)."""
+    def of(material):
+        got = pictures_in(shown[material], names) if material in shown else []
+        return got or pictures_in(material, names)
+    return of
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
     (SeviiError, naming the map and the class)."""
-    area, by_material = {}, {}
+    area, by_material, steep = {}, {}, {}
     for m, t in faces:
-        if _normal_y(t) < FLOOR_NORMAL:
+        ny = _normal_y(t)
+        if abs(ny) < FLOOR_NORMAL:
+            for pic in picture_of(m):
+                steep[pic] = steep.get(pic, 0.0) + _area(t)
+        if ny < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
+    # BUG-305f1886: a cliff or rock picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
+    # Only a cliff's or rock's picture is judged so: the ground pictures (grass, soil, sand) are ground whatever a cliff of the donor wears them on (Cinnabar's grass01_com shows
+    # on more steep area than flat on the made files, its cliffs' grassy sides, and is every island's grass).
+    rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
+    area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
@@ -389,9 +433,11 @@ def sea_offset(wet, covered):
     return best[1] if best else None
 
 
-def class_quads(fm, ground, holes=()):
+def class_quads(fm, ground, holes=(), eased=None):
     """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
-    ground), every cell one walks on in the quad list of its class."""
+    ground), every cell one walks on in the quad list of its class.
+    sevii-lawn-holes: `eased` ({water cell: its eased corners}, hole_outline.eased_corners): the lid has a triangle over each, in the class of the land beside it (on x, else on z)
+    (a quad whose last two points are one: write_faces reads four points), its far sides the cut points the bank and the bed end at."""
     out, yellow = {}, yellow_ground(fm)
     for z in range(len(fm['tiles'])):
         for x in range(len(fm['tiles'][0])):
@@ -399,6 +445,12 @@ def class_quads(fm, ground, holes=()):
             if cls in ('water', 'blocked') or (x, z) in holes:
                 continue
             out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+    for cell, corners in sorted((eased or {}).items()):
+        for corner in corners:
+            beside = (cell[0] + corner[0], cell[1]) if hole_outline.is_land(fm['tiles'], cell[0] + corner[0], cell[1]) else (cell[0], cell[1] + corner[1])
+            cls = cell_class(fm, beside[0], beside[1], yellow)
+            tri = [(px, ground(px, pz), pz) for px, pz in hole_outline.cut_points(cell, corner)]
+            out.setdefault(cls, []).append(tri + [tri[-1]])
     return out
 
 
@@ -730,13 +782,13 @@ def _jitter(x, z, side):
     return ((x * 73856093) ^ (z * 19349663) ^ (side[0] * 83492791 + side[1] * 2654435)) % 1000 / 1000.0
 
 
-def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=()):
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
     by TERRACE_STEP (a little more or less by cell: `_jitter`), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
     rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
-    made = made_faces(fm, ground, looks, is_wall, holes, beds)
+    made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
     if 'band_height' not in looks:
         return made
     made['wall'] = []
