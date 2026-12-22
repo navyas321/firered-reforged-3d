@@ -1,0 +1,24 @@
+{
+  "id": "a-town-map-is-one-framed-map",
+  "areas": [
+    "VermilionCity_House1",
+    "VermilionCity_House2",
+    "VermilionCity_House3",
+    "LavenderTown_House1",
+    "LavenderTown_House2",
+    "CeladonCity_House1",
+    "CeladonCity_Condominiums_RoofRoom",
+    "CeruleanCity_House3",
+    "CeruleanCity_House4",
+    "FuchsiaCity_House1",
+    "FuchsiaCity_House3",
+    "SaffronCity_House",
+    "SaffronCity_MrPsychicsHouse",
+    "Route16_House",
+    "Route2_House",
+    "SSAnne_CaptainsOffice"
+  ],
+  "changes": "The town map on a house wall was a small picture",
+  "gains": "Houses have a framed world map where FireRed draws the town map",
+  "at": "1.4.0"
+}

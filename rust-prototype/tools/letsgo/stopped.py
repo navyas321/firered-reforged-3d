@@ -150,6 +150,7 @@ def note(result):
     """In the parent: True when `result` is a Stopped (and it is kept for the end's report); the caller leaves that map as it was."""
     if isinstance(result, Stopped):
         STOPPED.append((result.mid, result.step, result.error))
+        print('STOPPED MAP %s: step %s: %s' % STOPPED[-1], flush=True)      # said at once: the report at the end names it again, and a reader takes a map once
         return True
     return False
 

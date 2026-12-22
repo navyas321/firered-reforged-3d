@@ -43,24 +43,19 @@ def test_silph_co_3f_takes_a_telephone_of_its_own_building_instead_of_leaving_it
     phone = made['rooms']['SilphCo_3F']['pieces']['telephone']
     assert ('SilphCo_3F', 'telephone') not in made['unbound'], 'the telephone is left out (RC-19): %s' % phone.get('found')
     assert 'unbound' not in phone, phone
-    assert phone['found'].startswith('own building'), phone['found']
-    assert phone['source'].startswith('t011r04/') and not phone['source'].startswith(row['letsgo']), phone['source']
+    assert phone['found'].startswith('own room'), phone['found']      # the floor's own phone, the run's own thing (20ef57bcbc)
+    assert phone['source'].startswith('t011r04/t011r040'), phone['source']
     assert os.path.exists(os.path.join(str(tmp_path / 'out'), phone['path'][len('letsgo/'):]))
 
 
-@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-def test_the_rocket_warehouse_takes_a_shutter_of_its_own_building(tmp_path):
-    """BUG-66a5e4aa: the Rocket Warehouse is dressed by Silph Co. 1F's model, which holds no shutter, and every other building's shutter is
-    too wide for its one cell (RC-11b), so the kind had no piece and its cells showed blocks. The other Silph Co. floors' shutters, 1.09 wide,
-    fit it."""
-    assert not rooms.ONLY, 'FR3D_ONLY_ROOMS is not set for the tests'
-    row = next(r for r in json.load(open(os.path.join(PROTO, 'rooms.json'), encoding='utf-8'))['rooms'] if r['map'] == 'FiveIsland_RocketWarehouse')
-    run = rooms.RoomRun(ROMFS, str(tmp_path / 'out'), PROTO, str(tmp_path / 'work'))
-    made = rooms.make_rooms(run, [row], log=lambda *a: None)
-    shutter = made['rooms']['FiveIsland_RocketWarehouse']['pieces'].get('shutter')
-    assert shutter, 'the warehouse has no shutter piece'
-    assert shutter['found'].startswith('own building') and shutter['source'].startswith('t011r04/'), shutter
-    assert shutter['size'][0] <= 1.0 / 0.75, 'a shutter within a quarter of its one cell (RC-11b): %s' % shutter['size']
+def test_the_rocket_warehouse_has_a_table_where_a_shutter_was_read():
+    """FireRed draws a table top with legs on the warehouse's (27, 10) and (27, 11), no shutter (room-plans.json since 7ac7e35d23): their kind has a piece."""
+    with open(os.path.join(PROTO, 'room-plans.json'), encoding='utf-8') as f:
+        plan = json.load(f)['rooms']['FiveIsland_RocketWarehouse']
+    with open(os.path.join(PROTO, 'room-kinds.json'), encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    got = {p['kind'] for p in plan for c in p['cells'] if tuple(c) in ((27, 10), (27, 11))}
+    assert got and 'shutter' not in got and all(kinds[k]['class'] == 'piece' for k in got), got
 
 
 if __name__ == '__main__':
