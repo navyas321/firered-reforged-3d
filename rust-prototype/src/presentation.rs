@@ -4566,6 +4566,15 @@ fn wall_piece_lift(plan: &firered_native_prototype::rooms::Plan, look: &models::
     let top = look.pieces.get(&p.kind).map_or(0., |a| a.size.y + a.bottom);
     lift.min((WALL_HIGH - top).max(0.))
 }
+/// The kit's flower on each of a map's flower cells, at the ground's height there.
+fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_native_prototype::Map, lift: &dyn Fn(f32, f32) -> f32) {
+    for (z, row) in map.tiles.iter().enumerate() {
+        for (x, _) in row.bytes().enumerate().filter(|(_, tile)| *tile == b'f') {
+            let (fx, fz) = (x as f32, z as f32);
+            piece(c, flower, Vec3::new(fx, lift(fx, fz), fz), x * 11 + z * 5, 1., 0.04);
+        }
+    }
+}
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
@@ -5277,6 +5286,11 @@ fn spawn_scenery(
                 let p = Vec3::new(x as f32, ground.map_or(0., |g| g.at(x as f32, z as f32)), z as f32);
                 piece(c, &a.kit_grass_piece, p, (x * 7 + z * 13) as usize, 1., 0.07);
             });
+        }
+        // flower-beds: a map drawn by its own model has no blocks to draw its flower cells ('f'), and the model has no flower
+        // on FireRed's beds: the kit's flower stands on each.
+        if !overlay {
+            timed!(sp.scenery, spawn_model_beds(c, &a.kit_flower, map, &|x, z| ground.map_or(0., |g| g.at(x, z))));
         }
         // (a map made before the new importer keeps its old rule: lips only on its own ground)
         if let Some(g) = ground.filter(|g| own || g.walked_ground) {
