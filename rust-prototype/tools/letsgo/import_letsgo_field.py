@@ -7204,7 +7204,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
             near = [c for c in near if c in stand_in.GROUND_CLASSES]
             cls = max(sorted(set(near)), key=near.count) if near else 'grass'
             quads.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
-    wanted = [c for c in stand_in.GROUND_CLASSES if c in quads]
+    wanted = [c for c in stand_in.GROUND_CLASSES + stand_in.PIER_CLASSES if c in quads]
     work = os.path.join(models.work, 'sevii')
     os.makedirs(work, exist_ok=True)
 
@@ -7232,6 +7232,9 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
         rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})
+    if 'plank' in wanted:      # BUG-fa7eb05c: the picture is part of a sheet of woodwork
+        pictures['floor_plank'] = stand_in.plank_picture(pictures['floor_plank'], os.path.join(work, 'pier_planks.png'))
+        rates['floor_plank'] = stand_in.PLANK_RATE
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
     dst = os.path.join(out, '%s_ground.glb' % mid)
     stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
