@@ -243,6 +243,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: A thin grass kerb lies across the road between Routes 17 and 18.
 - Maps: On Route 21 flat sand-coloured wedges stick out of the grass slabs in the sea.
 - Maps: In Saffron City a tower's glass front stands where a house should be, and a yellow beam crosses the view.
+- Maps: The Ember Spa's hot springs are flat blue sheets with no rim between tall flat walls.
+- Maps: On Treasure Beach a thin black slot runs along the sand's edge at the water.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
