@@ -98,3 +98,13 @@ def test_the_pin_and_the_own_pick_take_the_whole_thing():
     src = open(R.__file__, encoding="utf-8").read()
     assert 'if t["bone"] in mdl.objects else None' not in src, "a part that is no cluster has its case too"
     assert "bone = mdl.whole_of(bone)" in src
+
+
+def test_the_rooms_own_thing_wins_over_another_buildings_pin_and_no_staircase_stands_for_an_escalator():
+    own = "t006r02/t006r0201_00"
+    assert R.pin_yields("t001r01/x:icebox01", own, "fridge", True, False)
+    assert R.pin_yields(own + ":icebox01", own, "fridge", True, False) is None
+    assert R.pin_yields("t001r01/x:icebox01", own, "fridge", False, False) is None, "nothing of its own: the pin stays"
+    assert R.pin_yields("t011r01/t011r0102_00:stairs_t011r0102", own, "escalator up", False, False)
+    assert R.pin_yields("t011r01/t011r0102_00:stairs_t011r0102", own, "stairs up", False, False) is None
+    assert R.pin_yields("r025r01/r025r0101_00:pc01_1+bm_desk02_1", own, "PC", True, True) is None, "a hand row stays"

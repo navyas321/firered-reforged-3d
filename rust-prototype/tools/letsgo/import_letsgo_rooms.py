@@ -6292,6 +6292,20 @@ def seat_words(kind):
     return set()
 
 
+def pin_yields(source, room_model, kind, own_has, hand):
+    """Rule 4 (design/ROOMS-WHOLE-1222): why a released room's pin of `kind` is let go, or None. A hand row is a ruling and stays. A house's staircase
+    pinned on an escalator's cell is the wrong thing (FireRed draws an escalator there): the maker makes it. The room's own thing wins over a pin that
+    names another building's."""
+    key, _, part = source.partition(":")
+    if hand:
+        return None
+    if kind.startswith("escalator") and part.startswith("stairs"):
+        return "a staircase is no escalator"
+    if own_has and key != room_model:
+        return "the room has its own, and the pin is another building's"
+    return None
+
+
 def seats_offered(plan, pieces, own_key, frozen, building):
     """D-1403 (a): {kind: [run cells]} of FireRed's seats, tables and plants the room's own model may give. A released room keeps what shipped, except
     what did not ship (a seat on a walked cell) and, in a Pokemon Center, its seats and table: one rule for every Center, Let's Go's own where its
@@ -6611,6 +6625,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                 pin = None
                 thawed.add((name, kind))
             hand = [c for c in hand if not kit_replaces(info, c["piece"])]
+            why = pin and pin_yields(pin["source"], room["letsgo"], kind, bool(twins_of.get(kind)), bool(hand))
+            if why:
+                log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is let go, {why} (rule 4)")
+                pin = None
+                thawed.add((name, kind))
             if pin and any(c.get("over_pin") for c in hand):
                 # D-1285: a hand row that says `over_pin` takes a released room's piece by hand over the pin (Oak's Lab's own machine).
                 log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is let go for the hand row's piece (over_pin, D-1285)")
