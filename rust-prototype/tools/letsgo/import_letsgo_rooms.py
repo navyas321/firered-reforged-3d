@@ -5032,6 +5032,10 @@ def phone_stand_piece(out, colour=None):
                              ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
 
 
+# The kinds whose Let's Go cases are blank behind (read from every free-standing piece's two faces: tables, counters, showcases and the rest have both).
+BLANK_BACKED = ("bookshelf", "cupboard")
+
+
 def two_sided(path):
     """lab-shelf-and-picture (BUG-40e0ebd7): Let's Go's bookcase has a front and a blank back, and a case standing free in a room is seen from behind. It is made
     of two cases of half the depth, back to back, so both faces are the front; its box stays."""
@@ -6781,10 +6785,11 @@ def make_rooms(run, rooms, log=print, announce=None):
         screen = entry["pieces"].get("monitor", {})
         if "com_pc_display" in screen.get("source", "") and screen_in_frame(os.path.join(dest, os.path.basename(screen["path"]))):
             log(f"rooms: {name}: monitor: the kit's frame is empty: a dark screen set in it")
-        case = entry["pieces"].get("bookshelf", {})
-        if case.get("source", "").startswith("t") and seen_from_behind(laid, "bookshelf", room_cover.blocked_cells(fr)):
-            two_sided(os.path.join(dest, os.path.basename(case["path"])))
-            log(f"rooms: {name}: bookshelf: it stands free, seen from behind: a front on each face")
+        for kind in BLANK_BACKED:
+            case = entry["pieces"].get(kind, {})
+            if case.get("source", "").startswith("t") and seen_from_behind(laid, kind, room_cover.blocked_cells(fr)):
+                two_sided(os.path.join(dest, os.path.basename(case["path"])))
+                log(f"rooms: {name}: {kind}: it stands free, seen from behind: a front on each face")
         off = counter_off_its_cells(name, laid, entry, bare, dest, log)
         off = phones_on_stands(name, laid, entry, bare, dest, log) or off
         off = stair_panels(name, entry, dest, log) or off

@@ -732,6 +732,8 @@ pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
     }
 }
 
+/// safari-office-block (BUG-059510f4): a wall across the middle of a room is one of these too, its ledge row with it: FireRed draws it a wall with its
+/// wallpaper, and it stood as a long low plain block with a step.
 /// near-wall-seen-from-inside (S.S. Anne's cabins, batch 3-5): the near wall is cut low for the camera south of it. From a camera turned south (a
 /// cabin's door is in its back wall) it is the wall behind the room, and whoever stood there stood against the black. These are the runs of the near
 /// wall's own cells (floor north of them in their column, none south): the game stands them on up to full height, cut away as any full-height wall
@@ -2720,6 +2722,18 @@ mod tests {
     // BUG-a75f8d23: less Five Island's Rocket Warehouse, now a room (its orange tables' front row is the table's, no railing): its 479 fixture cells (piece rule 131, structure 348) = 2,518.
     // D-1122: less LORELEI's house on Four Island, now a room (her dolls rest on her furniture, Npc::is_doll): its 43 fixture cells (piece rule 22, structure 21) = 2,475.
 
+    /// BUG-059510f4: the wall across the Safari Zone office stands up with the wallpaper, both its rows.
+    #[test]
+    fn a_wall_across_the_middle_of_a_room_stands_up_as_the_near_wall_does() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "FuchsiaCity_SafariZone_Office").expect("the office");
+        let p = plan(m);
+        let runs = near_wall_runs(m, &p, &drawn_walls(m, &p));
+        for z in [6, 7] {
+            assert!(runs.iter().any(|r| r.lo[0] <= 10. && r.hi[0] >= 10. && r.lo[1] <= z as f32 && r.hi[1] >= z as f32), "row {z} of the wall across the office: {runs:?}");
+        }
+    }
+
     #[test]
     fn the_wall_behind_a_cabin_seen_from_its_door_stands_full_height() {
         let w = world();
@@ -2735,6 +2749,28 @@ mod tests {
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
+    }
+
+    /// back-doorway-not-drawn (BUG-ea96b250): every back doorway stands on the face of its wall, and no ledge stands in that row before it or at its sides.
+    #[test]
+    fn every_back_doorway_reaches_the_floor_with_no_ledge_before_it() {
+        let w = world();
+        let (mut doors, mut bad) = (0, Vec::new());
+        for m in built_maps(&w) {
+            let p = plan(m);
+            let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
+            for q in p.pieces.iter().filter(|q| q.kind == "back doorway") {
+                doors += 1;
+                let row = q.cells.iter().map(|c| c.1).max().unwrap();
+                let (left, right) = (q.cells.iter().map(|c| c.0).min().unwrap(), q.cells.iter().map(|c| c.0).max().unwrap());
+                let ledge = (left - 1..=right + 1).any(|x| walls.iter().any(|b| b.height == LEDGE && b.rect.covers(Cell(x, row)) > 0.5));
+                if ledge || on_raised_face(&raised, q.front, q.rect).lo[1] < row as f32 + 0.49 {
+                    bad.push((m.source.clone(), q.cells[0]));
+                }
+            }
+        }
+        assert!(doors >= 2, "{doors} back doorways");
+        assert!(bad.is_empty(), "{bad:?}");
     }
 
     /// R15: nothing FireRed has is left out. Every cell of every built room that FireRed draws a thing on holds a piece of the plan (or lies under
