@@ -122,8 +122,25 @@ def stays(foot, cells_off):
     return tile_clip.area_cell(*foot) not in cells_off
 
 
-KERB_UP = 0.0
+KERB_UP, KERB_WIDE = 0.05, 0.2      # rule e: the plain kerb, where Let's Go has no part for it
 
 
 def made(run, height, wet, bottom):
-    return dict(top=[], side=[], kerb=[], kerb_edges=[])
+    """Rule d: a made deck over the cells `run` at the walked height `height(x, z)`: {top: one quad a cell; side: a face from the top down to `bottom` on
+    every open edge (water beyond, `wet`); kerb: top, inner and outer face of a KERB_WIDE box along every open edge; kerb_edges}. A join with land has none."""
+    top, side, kerb, edges = [], [], [], []
+    for x, z in sorted(run):
+        x0, x1, z0, z1 = x - 0.5, x + 0.5, z - 0.5, z + 0.5
+        at = lambda px, pz: (px, height(px, pz), pz)
+        top.append([at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)])
+        for dx, dz, a, b in ((0, -1, (x0, z0), (x1, z0)), (1, 0, (x1, z0), (x1, z1)), (0, 1, (x1, z1), (x0, z1)), (-1, 0, (x0, z1), (x0, z0))):
+            if (x + dx, z + dz) in run or not wet(x + dx, z + dz):
+                continue
+            ya, yb = height(*a), height(*b)
+            edges.append(((x, z), (dx, dz)))
+            side.append([(a[0], bottom, a[1]), (b[0], bottom, b[1]), (b[0], yb, b[1]), (a[0], ya, a[1])])
+            ia, ib = (a[0] - dx * KERB_WIDE, a[1] - dz * KERB_WIDE), (b[0] - dx * KERB_WIDE, b[1] - dz * KERB_WIDE)
+            kerb.append([(a[0], ya + KERB_UP, a[1]), (b[0], yb + KERB_UP, b[1]), (ib[0], yb + KERB_UP, ib[1]), (ia[0], ya + KERB_UP, ia[1])])
+            for p, q, yp, yq in ((a, b, ya, yb), (ib, ia, yb, ya)):
+                kerb.append([(p[0], yp, p[1]), (q[0], yq, q[1]), (q[0], yq + KERB_UP, q[1]), (p[0], yp + KERB_UP, p[1])])
+    return dict(top=top, side=side, kerb=kerb, kerb_edges=edges)
