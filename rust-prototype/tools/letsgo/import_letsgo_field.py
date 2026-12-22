@@ -8463,7 +8463,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
-    json.dump({'cells': [list(c) for c in left]}, open(os.path.join(out, wall_faces.walls_name(mid)), 'w'))
+    glb_stage.put(os.path.join(out, wall_faces.walls_name(mid)), json.dumps({'cells': [list(c) for c in left]}).encode())
     return left
 
 
