@@ -21,7 +21,6 @@ def lows(monkeypatch, *kinds, fm=FM):
     monkeypatch.setattr(area_rules, '_inside_cell', lambda t: 1.0)
     monkeypatch.setattr(area_rules, '_thing_high', lambda t, k: 0.3)
     monkeypatch.setattr(area_rules, 'blocks_walk', lambda *a: False)
-    monkeypatch.setattr(area_rules, 'fill_cut', lambda t: {})
     return area_rules.LowFills(fm, {}, {}, lambda x, z: 0.0)
 
 
