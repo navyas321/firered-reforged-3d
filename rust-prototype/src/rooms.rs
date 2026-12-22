@@ -1607,7 +1607,9 @@ pub fn plan(map: &Map) -> Plan {
         group.sort_by_key(|c| (c.1, c.0));
         let inside = |c: Cell| map.in_bounds(c) && !band(c);
         if hung {
-            out.pieces.push(hung_piece(n, group, &inside, &foot));
+            // ssanne-3f-doors: a foot run that stands forward as the wall it is (`straight`) has its face on the cells' own room side: a thing hung there
+            // goes on that face, never on the plane above a ledge that is not drawn (the S.S. Anne 3F's portholes stood inside the wall).
+            out.pieces.push(hung_piece(n, group, &inside, &|c| foot(c) && !straight.contains(&c)));
             continue;
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
@@ -4016,6 +4018,25 @@ mod tests {
         println!("rooms: ship stair warps {feet}, other rooms' stair warps with no flight foot {others:?}");
         assert!(feet >= 2, "the ship's stair warps were found ({feet})");
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// A thing hung over a full-height wall cell with the room south of it hangs on that wall's face, never a cell behind it, inside the wall (the S.S. Anne
+    /// 3F corridor's portholes: RED looked at a bare wall).
+    #[test]
+    fn a_hung_thing_is_on_the_face_of_its_wall_never_inside_it() {
+        let w = world();
+        let mut bad = Vec::new();
+        for r in &rooms().rooms {
+            let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
+            let p = plan(m);
+            for q in p.pieces.iter().filter(|q| q.class == Class::Wall && q.front == Side::South) {
+                let foot = q.cells.iter().copied().max_by_key(|c| c.1).unwrap();
+                if p.walls.iter().any(|b| b.rect == Rect::of_cell(foot) && b.height != LEDGE) && q.rect.lo[1] < foot.1 as f32 + 0.49 {
+                    bad.push((r.map.clone(), q.kind.clone(), foot));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} hung things stand inside their wall: {:?}", bad.len(), &bad[..bad.len().min(16)]);
     }
 
     /// S4: a porthole hangs only on the hull: none stands within reach of a door on the same wall; the count kept is printed.
