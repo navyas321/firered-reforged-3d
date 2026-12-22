@@ -1,0 +1,184 @@
+//! The BAG a text lesson of the TEACHY TV demonstrates, as the POKe DUDE's hand drives it (item_menu.c InitPokedudeBag, Task_Bag_TeachyTvRegister and
+//! Task_Bag_TeachyTvTMs): which pocket is up, where the list's cursor is, which item's menu is open and where its cursor is, what is on SELECT. Pure: the screen
+//! that draws the BAG shows `Demo::view` (and plays `Demo::tick`'s sound); teachy_tv.rs `demo` is the script (frame of the task's clock, act).
+use crate::teachy_tv::{demo, DemoAct, Lesson, DEMO_BAG};
+
+/// The pockets the demonstration bag fills, in the BAG's order (ITEMS, KEY ITEMS, POKe BALLS), each with its rows in the order AddBagItem put them in.
+pub const POCKET_NAMES: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];
+pub const POCKET_ROWS: [&[&str]; 3] = [&["ITEM_POTION", "ITEM_ANTIDOTE"], &["ITEM_TEACHY_TV", "ITEM_TM_CASE"], &["ITEM_POKE_BALL", "ITEM_GREAT_BALL", "ITEM_NEST_BALL"]];
+/// A key item's menu (sContextMenuItems_Field[1]): USE, REGISTER, CANCEL.
+pub const KEY_ITEM_MENU: [&str; 3] = ["USE", "REGISTER", "CANCEL"];
+
+/// An open item menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Menu {
+    pub item: &'static str,
+    pub actions: Vec<&'static str>,
+    pub cursor: usize,
+}
+
+/// What the BAG shows at one moment of the demonstration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct View {
+    pub pocket: usize,
+    pub cursor: usize,
+    pub menu: Option<Menu>,
+    /// The item on SELECT (registeredItem).
+    pub registered: Option<&'static str>,
+    /// The BAG has been left (REGISTER's end: the player's own bag is back and the TV's text goes on).
+    pub closed: bool,
+    /// The TM CASE has been opened over the BAG (TMs' end: its two texts follow, tm_case.rs).
+    pub tm_case: bool,
+}
+
+/// A lesson's demonstration: its clock (the task's data[8], a game frame each) and what it has done.
+pub struct Demo {
+    script: &'static [(u32, DemoAct)],
+    frames: u32,
+    view: View,
+}
+
+impl Demo {
+    /// The BAG of a text lesson, on its first pocket with the cursor on the first row; None for a battle lesson (it has no BAG).
+    pub fn new(lesson: Lesson) -> Option<Demo> {
+        Some(Demo { script: demo(lesson)?, frames: 0, view: View { pocket: 0, cursor: 0, menu: None, registered: None, closed: false, tm_case: false } })
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    /// The BAG's last act is done: the flow goes on to the lesson's text.
+    pub fn done(&self) -> bool {
+        self.view.closed || self.view.tm_case
+    }
+
+    /// One game frame of the task. -> the sound hook the act plays, if any (`sound_hooks.rs`: `bag.pocket` is SE_BAG_POCKET, `bag.cursor` SE_BAG_CURSOR, `menu.cursor` SE_SELECT).
+    pub fn tick(&mut self) -> Option<&'static str> {
+        let at = self.frames;
+        self.frames += 1;
+        let act = self.script.iter().find(|(f, _)| *f == at).map(|(_, a)| *a)?;
+        let rows = POCKET_ROWS[self.view.pocket].len();
+        let v = &mut self.view;
+        Some(match act {
+            // SwitchPockets(taskId, 1, FALSE): the next pocket, its cursor where that pocket left it (the first row: nothing was moved there)
+            DemoAct::NextPocket => {
+                v.pocket = (v.pocket + 1) % POCKET_ROWS.len();
+                v.cursor = 0;
+                "bag.pocket"
+            }
+            // ListMenu_ProcessInput with DPAD_DOWN: a row down, not past the last
+            DemoAct::ListDown => {
+                v.cursor = (v.cursor + 1).min(rows - 1);
+                "bag.cursor"
+            }
+            DemoAct::OpenMenuOn(item) => {
+                debug_assert_eq!(POCKET_ROWS[v.pocket][v.cursor], item, "the menu opens on the highlighted item");
+                v.menu = Some(Menu { item, actions: KEY_ITEM_MENU.to_vec(), cursor: 0 });
+                "menu.cursor"
+            }
+            // Menu_MoveCursorNoWrapAround(1)
+            DemoAct::MenuDown => {
+                if let Some(m) = v.menu.as_mut() {
+                    m.cursor = (m.cursor + 1).min(m.actions.len() - 1);
+                }
+                "menu.cursor"
+            }
+            DemoAct::Register => {
+                v.registered = v.menu.take().map(|m| m.item);
+                "menu.cursor"
+            }
+            DemoAct::CloseBag => {
+                v.menu = None;
+                v.closed = true;
+                "menu.cursor"
+            }
+            DemoAct::OpenTmCase => {
+                v.menu = None;
+                v.tm_case = true;
+                "menu.cursor"
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_to(d: &mut Demo, frame: u32) -> Vec<(u32, &'static str)> {
+        let mut heard = Vec::new();
+        for f in 0..=frame {
+            if let Some(s) = d.tick() {
+                heard.push((f, s));
+            }
+        }
+        heard
+    }
+
+    #[test]
+    fn the_demonstration_bag_holds_the_seven_items_the_c_adds_in_its_pockets() {
+        let rows: Vec<&str> = POCKET_ROWS.iter().flat_map(|p| p.iter().copied()).collect();
+        let bag: Vec<&str> = DEMO_BAG.iter().map(|(i, _)| *i).collect();
+        assert_eq!(rows, bag, "the pockets' rows are DEMO_BAG in order");
+    }
+
+    #[test]
+    fn a_battle_lesson_has_no_bag() {
+        assert!(Demo::new(Lesson::Battle).is_none() && Demo::new(Lesson::Status).is_none());
+    }
+
+    /// TMs: the bag stands on ITEMS until frame 102, then KEY ITEMS (the TEACHY TV), a row down at 204 (the TM CASE), its menu at 306, the TM CASE at 408.
+    #[test]
+    fn the_tms_bag_shows_each_act_at_its_frame() {
+        let mut d = Demo::new(Lesson::Tms).unwrap();
+        run_to(&mut d, 101);
+        assert_eq!((d.view().pocket, d.view().cursor, d.view().menu.clone()), (0, 0, None), "ITEMS, the POTION, until 102");
+        assert_eq!(d.tick(), Some("bag.pocket"));
+        assert_eq!((d.view().pocket, d.view().cursor), (1, 0), "KEY ITEMS on the TEACHY TV");
+        run_to_from(&mut d, 103, 203);
+        assert_eq!(d.view().cursor, 0, "nothing moves between the acts");
+        assert_eq!(d.tick(), Some("bag.cursor"));
+        assert_eq!((d.view().pocket, d.view().cursor), (1, 1), "a row down: the TM CASE");
+        run_to_from(&mut d, 205, 305);
+        assert_eq!(d.tick(), Some("menu.cursor"));
+        assert_eq!(d.view().menu, Some(Menu { item: "ITEM_TM_CASE", actions: vec!["USE", "REGISTER", "CANCEL"], cursor: 0 }), "its menu opens on USE");
+        assert!(!d.done());
+        run_to_from(&mut d, 307, 407);
+        assert_eq!(d.tick(), Some("menu.cursor"));
+        assert!(d.done() && d.view().tm_case && d.view().menu.is_none() && !d.view().closed, "the TM CASE opens over it");
+        assert_eq!(d.view().registered, None, "nothing was put on SELECT");
+    }
+
+    #[test]
+    fn the_whole_tms_run_plays_four_sounds_at_the_scripts_frames_and_ends_on_the_tm_case() {
+        let mut d = Demo::new(Lesson::Tms).unwrap();
+        assert_eq!(run_to(&mut d, 500), vec![(102, "bag.pocket"), (204, "bag.cursor"), (306, "menu.cursor"), (408, "menu.cursor")]);
+        assert!(d.done());
+    }
+
+    /// REGISTER: the same bag put the TEACHY TV on SELECT (its menu's second row), then two rows down (the second is the last) and out.
+    #[test]
+    fn the_register_bag_puts_the_teachy_tv_on_select_then_goes_down_the_list_and_leaves() {
+        let mut d = Demo::new(Lesson::Register).unwrap();
+        let heard = run_to(&mut d, 714);
+        assert_eq!(heard.iter().map(|h| h.0).collect::<Vec<_>>(), vec![102, 204, 306, 408, 510, 612, 714]);
+        let mut d = Demo::new(Lesson::Register).unwrap();
+        run_to(&mut d, 204);
+        assert_eq!(d.view().menu.as_ref().map(|m| (m.item, m.cursor)), Some(("ITEM_TEACHY_TV", 0)));
+        run_to_from(&mut d, 205, 306);
+        assert_eq!(d.view().menu.as_ref().map(|m| m.cursor), Some(1), "REGISTER");
+        run_to_from(&mut d, 307, 408);
+        assert_eq!((d.view().registered, d.view().menu.clone()), (Some("ITEM_TEACHY_TV"), None));
+        run_to_from(&mut d, 409, 612);
+        assert_eq!(d.view().cursor, 1, "down to the TM CASE, and no further");
+        run_to_from(&mut d, 613, 714);
+        assert!(d.done() && d.view().closed && !d.view().tm_case);
+    }
+
+    fn run_to_from(d: &mut Demo, from: u32, to: u32) {
+        for _ in from..=to {
+            d.tick();
+        }
+    }
+}

@@ -9,7 +9,7 @@ Output: `colors` the 64 colours (palette * 16 + index); `screen` and `title` eac
 behind the frame (teachy_tv.c TeachyTvLoadBg3Map: Route1_Layout's blocks, columns 8 to 23 of rows 6 to 14, each block drawn from its metatile of the General
 and Pallet Town tilesets, bottom layer then top layer): `width` x `height` pixels (256 x 144), `colors` its colours and `rows` one string a row of two hex
 digits a pixel (the colour's number; clear pixels are the backdrop's black, colour 0), `scroll` the BG's offset as the C sets it (ChangeBgX(3, 0x1000, 2) and
-ChangeBgY(3, 0x2800, 1): x taken away, y added, in pixels). `sprites` holds the POKe DUDE host's sheet (teachy_tv_host.png, 9 frames of 16 x 32, the npc_white palette), the tall grass's (tall_grass.png, 5 frames of
+ChangeBgY(3, 0x2800, 1): x taken away, y added, in pixels). `noise` is the static's tile (8 strings of 8 characters, as `screen`); `sprites` holds the POKe DUDE host's sheet (teachy_tv_host.png, 9 frames of 16 x 32, the npc_white palette), the tall grass's (tall_grass.png, 5 frames of
 16 x 16, general_1.pal): `colors` the 16 colours, `rows` a hex digit a pixel ('.' clear), and `grass_pattern` sGrassAnimArray's 144 cells."""
 import hashlib
 import json
@@ -20,6 +20,7 @@ REF = ROOT / 'reference/pokefirered'
 REV = '037335f4c725d7c9aecdac87066f2002b4bd7e14'
 ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 WIDTH, HEIGHT = 240, 160
+NOISE_TILE, NOISE_PALETTE = 0x1F, 3
 
 
 def read_palettes(text):
@@ -113,6 +114,11 @@ def sprite_sheet(pixel, width, height, palette):
     return dict(colors=[list(c) for c in palette], rows=rows)
 
 
+def noise_tile(pixel):
+    """The static's tile (tile 0x1F of palette 3): 8 strings of 8 characters of `ALPHABET`, '.' where the tile's pixel is index 0. `pixel(tile, x, y)` as in `compose`."""
+    return [''.join('.' if pixel(NOISE_TILE, x, y) & 15 == 0 else ALPHABET[NOISE_PALETTE * 16 + (pixel(NOISE_TILE, x, y) & 15)] for x in range(8)) for y in range(8)]
+
+
 def grass_pattern(c_source):
     """sGrassAnimArray of teachy_tv.c: the 0 / 1 of each of its cells in order (8 to a line)."""
     import re
@@ -171,7 +177,9 @@ def main():
     pattern = grass_pattern(c_src)
     assert len(pattern) == 144, len(pattern)
     sprites = dict(host=dict(frame_width=16, frame_height=32, **host), grass=dict(frame_width=16, frame_height=16, **grass), grass_pattern=pattern)
-    out = dict(revision=REV, alphabet=ALPHABET, colors=colors, screen=compose(raw('graphics/teachy_tv/screen.bin'), pixel),
+    # TeachyTvBg2AnimController: BG2's cells in rows 1-12, columns 2-27 are tile 0x1F of palette 3, flipped by Random() & 3 (bit 10 across, bit 11 down), every frame
+    noise = noise_tile(pixel)
+    out = dict(revision=REV, alphabet=ALPHABET, noise=noise, colors=colors, screen=compose(raw('graphics/teachy_tv/screen.bin'), pixel),
                title=compose(raw('graphics/teachy_tv/title.bin'), pixel),
                route1=dict(width=16 * BLOCKS_WIDE, height=16 * BLOCKS_HIGH, scroll=scroll, colors=r_colors, rows=r_rows), sprites=sprites)
     (ROOT / 'data/teachy_tv.json').write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')

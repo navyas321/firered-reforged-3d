@@ -681,6 +681,7 @@ pub(super) fn controls(
         // The TEACHY TV (FieldUseFunc_TeachyTv, item_use.c 518-546): USE opens its list; the BAG and the menu close, the lesson ends on the field.
         if uses_town_map(press, &bag.mode, bag.pocket, bag.registered_here, current.map(|(id, _)| id), session.data.ids.get("ITEM_TEACHY_TV").copied()) {
             field.tv_open = true;
+            field.tv_from_bag = true;
             menu.leave_for_field();
             bag.open = false;
             bag.just_closed = true;

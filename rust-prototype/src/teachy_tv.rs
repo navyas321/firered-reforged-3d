@@ -311,6 +311,12 @@ pub fn transition(lesson: Lesson) -> Option<Transition> {
     }
 }
 
+/// SELECT leaves the list unless the TV was opened from the BAG (teachy_tv.c TeachyTvOptionListController: `JOY_NEW(SELECT_BUTTON) && callback != CB2_BagMenuFromStartMenu`),
+/// with the same sound as B.
+pub fn select_quits(from_bag: bool) -> bool {
+    !from_bag
+}
+
 /// The sound of the list: SE_SELECT on every move of the cursor (TeachyTvAudioByInput, play == FALSE) and on a choice (teachy_tv.c 725, 735, 739).
 pub const LIST_SOUND: &str = "SE_SELECT";
 
@@ -622,6 +628,11 @@ mod tests {
     fn the_lists_song_is_the_tv_noise() {
         assert_eq!(MUS_TEACHY_TV_MENU, 346);
         assert_ne!(MUS_TEACHY_TV_MENU, MUS_FOLLOW_ME);
+    }
+
+    #[test]
+    fn select_leaves_the_list_only_when_the_tv_was_not_opened_from_the_bag() {
+        assert!(select_quits(false) && !select_quits(true));
     }
 
     #[test]

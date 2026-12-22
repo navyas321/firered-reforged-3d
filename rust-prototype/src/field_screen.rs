@@ -231,6 +231,10 @@ pub(super) struct Field {
     text_song: Option<u16>,
     /// The song the map gets back after a TEACHY TV lesson's battle (MUS_FOLLOW_ME): asked for in `update`, where the music is.
     tv_song: Option<u16>,
+    /// The TEACHY TV was opened from the BAG (USE on it): SELECT does not leave its list then (TeachyTvOptionListController: callback != CB2_BagMenuFromStartMenu).
+    pub(super) tv_from_bag: bool,
+    /// Sound hooks the TEACHY TV asks for this frame (sound_hooks.rs), played where the field's sounds are.
+    tv_hooks: Vec<&'static str>,
     /// The money box is up (showmoneybox until hidemoneybox); S-6's shop draws it.
     pub(super) money_box: bool,
     /// The frames the lift's ride has left (special AnimateElevator, then waitstate): the script goes on when they are over.
@@ -507,6 +511,8 @@ impl Field {
             ended_because: String::new(),
             text_song: None,
             tv_song: None,
+            tv_from_bag: false,
+            tv_hooks: Vec::new(),
             money_box: false,
             elevator_frames: 0,
             ferry_frames: 0,
@@ -3208,6 +3214,10 @@ pub(super) struct TvPlay {
     arriving: bool,
     walking: bool,
     leaving: bool,
+    /// TTVcmd_End after a lesson: the static for 64 frames before the list.
+    settling: bool,
+    /// Opened from the BAG: SELECT does not quit the list.
+    from_bag: bool,
 }
 
 impl Field {
@@ -3227,7 +3237,7 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
     use super::teachy_tv::Out;
     let Some(tv) = field.tv.as_ref() else { return };
     field.messages += 1;
-    if tv.arriving || tv.leaving {
+    if tv.arriving || tv.leaving || tv.settling {
         return;      // (the host walks in before he speaks, and home after his last words: tv_step shows the next thing when he is there)
     }
     match tv.flow.out() {
@@ -3258,7 +3268,7 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
 fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
     let choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
-    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false });
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false, settling: false, from_bag: std::mem::take(&mut field.tv_from_bag) });
     simulation.game.script_locked = true;
     // PlayNewMapMusic(MUS_TEACHY_TV_MENU) as the list comes up (teachy_tv.c TeachyTvMainCallback, mode 0)
     field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
@@ -3286,7 +3296,25 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         if tv.leaving && tv.choreo.step == Step::End {
             tv.leaving = false;
             tv.flow.said();
-            tv.choreo = Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+            // TTVcmd_End: the song of the list starts, the static fills the screen for 64 frames, then the list
+            tv.settling = matches!(tv.flow.out(), Out::List { .. });
+            tv.choreo = if tv.settling {
+                field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
+                Choreo::settling(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern())
+            } else {
+                Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern())
+            };
+            field.tv = Some(tv);
+            tv_show(field, simulation);
+            return true;
+        }
+        field.tv = Some(tv);
+        return true;
+    }
+    if tv.settling {
+        tv.choreo.tick();
+        if tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::Title {
+            tv.settling = false;
             field.tv = Some(tv);
             tv_show(field, simulation);
             return true;
@@ -3335,6 +3363,9 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv_show(field, simulation);
         return true;
     }
+    if tv.choreo.noisy() {
+        tv.choreo.noise_tick();      // TeachyTvOptionListController: the list's static is drawn again every frame
+    }
     let advance = !printing && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
     match tv.flow.out() {
         Out::Done => {
@@ -3370,6 +3401,11 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
             }
         },
         Out::List { .. } => {
+            // SELECT leaves the list when the TV was not opened from the BAG (the same as B: SE_SELECT, TeachyTvQuitBeginFade)
+            if super::teachy_tv::select_quits(tv.from_bag) && keys.just_pressed(KeyCode::KeyN) && field.choice_answer.is_none() {
+                field.choice_answer = Some((firered_native_prototype::choice_list::SCR_MENU_CANCEL, true));
+                field.tv_hooks.push("menu.confirm");
+            }
             if let Some((value, _)) = field.choice_answer.take() {
                 field.choice = None;
                 field.waiting = None;
@@ -4636,6 +4672,9 @@ pub(super) fn update(
         }
     }
     let tv_held = tv_step(&mut field, &mut simulation, &mut session, &mut battle, &keys, printer.printing());
+    for hook in std::mem::take(&mut field.tv_hooks) {
+        sound.sounds.hook(hook);
+    }
     if let Some(song) = field.tv_song.take() {
         let default = simulation.world.map(&simulation.game.map).music;
         script_music.command(firered_native_prototype::field::MusicCmd::Play { song, save: false }, default);

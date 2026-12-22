@@ -24,6 +24,27 @@ pub const TITLE_FRAMES: u32 = 64;
 pub const CLEAR_TITLE_FRAMES: u32 = 134;
 pub const WAIT_BEFORE_WALKING_IN: u32 = 35;
 pub const WALK_FRAMES: u32 = 48;
+/// TTVcmd_End: the static fills the screen 64 frames after a lesson's last words before the list comes back (data[2] > 63).
+pub const SETTLE_FRAMES: u32 = 64;
+/// BG2's static (TeachyTvBg2AnimController): its cells are columns 2 to 27 of rows 1 to 12, so it covers the screen from pixel (16, 8), 26 x 12 tiles of 8 pixels.
+pub const NOISE_AT: (i32, i32) = (16, 8);
+pub const NOISE_COLUMNS: u32 = 26;
+pub const NOISE_ROWS: u32 = 12;
+/// The game's Random() (rng.c: `seed = 1103515245 * seed + 24691`, the high 16 bits).
+pub fn random(state: &mut u32) -> u32 {
+    *state = state.wrapping_mul(1103515245).wrapping_add(24691);
+    *state >> 16
+}
+/// The flips of the static's cell `i` (row by row) when the frame began with generator state `seed`: Random() & 3, bit 0 across and bit 1 down (a tilemap entry's bits 10 and 11).
+pub fn noise_flips(seed: u32, i: u32) -> (bool, bool) {
+    let mut state = seed;
+    let mut r = 0;
+    for _ in 0..=i {
+        r = random(&mut state) & 3;
+    }
+    (r & 1 != 0, r & 2 != 0)
+}
+
 /// The grass sprite's animation: frames 1, 2, 3, 4, 0 of tall_grass.png, 10 game frames each (sAnim_TallGrass); `Grass::seek` is SeekSpriteAnim(obj, 4).
 pub const GRASS_FRAME_ORDER: [u8; 5] = [1, 2, 3, 4, 0];
 pub const GRASS_FRAME_TICKS: u32 = 10;
@@ -47,6 +68,8 @@ pub enum Step {
     /// DudeMoveLeft: one pixel a frame to x = 8.
     Left,
     End,
+    /// TTVcmd_End after a lesson: the static for 64 frames, then the list (the step is `Title` again: the list's own).
+    Settle,
 }
 
 /// One tall grass sprite: where it is (centre offsets), how long it has been animating, and where its animation starts.
@@ -96,12 +119,14 @@ pub struct Choreo {
     drift: (i32, i32),
     pub grass_off: bool,
     pub grass: Vec<Grass>,
+    /// The game's Random() state, moved on by the static's 26 x 12 cells each game frame it is redrawn.
+    rng: u32,
 }
 
 impl Choreo {
     /// `pattern`: sGrassAnimArray's 144 cells (data/teachy_tv.json `sprites.grass_pattern`).
     pub fn new(pattern: Vec<u8>) -> Self {
-        Choreo { pattern, step: Step::Title, frames: 0, host_x: 0, host_y: 0, visible: false, anim: ANIM_FACE_SOUTH, anim_age: 0, scroll: START_SCROLL, counter_lo: 0, counter_hi: 3, drift: (0, 0), grass_off: false, grass: vec![] }
+        Choreo { pattern, step: Step::Title, frames: 0, host_x: 0, host_y: 0, visible: false, anim: ANIM_FACE_SOUTH, anim_age: 0, scroll: START_SCROLL, counter_lo: 0, counter_hi: 3, drift: (0, 0), grass_off: false, grass: vec![], rng: 0 }
     }
 
     /// TeachyTvGrassAnimationCheckIfNeedsToGenerateGrassObj: whether a grass sprite is made for a host at (x, y) (the C passes x - 0x10).
@@ -132,6 +157,23 @@ impl Choreo {
         self.host_y = y;
         self.visible = true;
         self.set_anim(anim);
+    }
+
+    /// The screen after a lesson's last words (the host is home): the static for `SETTLE_FRAMES`, after which `step` is `Title` (the list's).
+    pub fn settling(pattern: Vec<u8>) -> Self {
+        Choreo { step: Step::Settle, ..Choreo::new(pattern) }
+    }
+
+    /// A game frame of the static alone (the list: TeachyTvOptionListController draws it each frame and nothing else moves).
+    pub fn noise_tick(&mut self) {
+        for _ in 0..NOISE_COLUMNS * NOISE_ROWS {
+            random(&mut self.rng);
+        }
+    }
+
+    /// Whether BG2 shows the static: while the list is up and for the title's first 64 frames (the title replaces it after).
+    pub fn noisy(&self) -> bool {
+        matches!(self.step, Step::Title | Step::Settle)
     }
 
     /// The talk is over and the host steps into the grass (the A or B press after the lesson's words: TTVcmd_StartAnimNpcWalkIntoGrass).
@@ -176,6 +218,9 @@ impl Choreo {
     /// One game frame.
     pub fn tick(&mut self) {
         self.anim_age += 1;
+        if self.noisy() {
+            self.noise_tick();
+        }
         let (dx, dy) = self.drift;
         let (hx, hy) = (self.host_x, self.host_y);
         // TeachyTvGrassAnimationObjCallback, for each grass sprite
@@ -223,6 +268,13 @@ impl Choreo {
                     self.step = Step::Talk;
                 } else {
                     self.host_x += 1;
+                }
+            }
+            Step::Settle => {
+                self.frames += 1;
+                if self.frames >= SETTLE_FRAMES {
+                    self.frames = 0;
+                    self.step = Step::Title;
                 }
             }
             Step::Talk | Step::Battle | Step::End => {}
@@ -304,6 +356,8 @@ pub fn host_frame(anim: u8, age: u32) -> (u32, bool) {
 pub enum Piece {
     /// BG3's Route 1 picture.
     Route,
+    /// BG2's static: every cell of tile 0x1F flipped as `noise_flips(seed, cell)` says.
+    Noise { seed: u32 },
     /// A frame of the host's sheet (16 x 32).
     Host { frame: u32, hflip: bool },
     /// A frame of the grass sheet (16 x 16), only its rows `rows.0` to `rows.1` (the split first frame: its top half behind the host, its bottom half in front).
@@ -323,6 +377,9 @@ impl Choreo {
     pub fn draws(&self) -> Vec<Draw> {
         let (ox, oy) = self.picture_origin();
         let mut out = vec![Draw { piece: Piece::Route, x: ox, y: oy }];
+        if self.noisy() {
+            out.push(Draw { piece: Piece::Noise { seed: self.rng }, x: NOISE_AT.0, y: NOISE_AT.1 });
+        }
         let grass = |g: &Grass, rows: (u32, u32)| Draw { piece: Piece::Grass { frame: g.frame() as u32, rows }, x: g.x2 - 8, y: g.y2 - 8 + rows.0 as i32 };
         if !self.grass_off {
             out.extend(self.grass.iter().filter(|g| g.split()).map(|g| grass(g, (0, 8))));
@@ -501,9 +558,57 @@ mod tests {
     }
 
     #[test]
-    fn before_the_host_shows_only_the_route_picture_is_drawn_where_the_scroll_puts_it() {
+    fn before_the_host_shows_only_the_route_picture_and_the_static_over_it_are_drawn_where_the_scroll_and_bg2_put_them() {
+        // (this test said "only the route picture": the static of BG2 is drawn over it while the list is up and the title's first 64 frames)
         let c = Choreo::new(all_grass());
-        assert_eq!(c.draws(), vec![Draw { piece: Piece::Route, x: 16, y: -40 }]);
+        assert_eq!(c.draws(), vec![Draw { piece: Piece::Route, x: 16, y: -40 }, Draw { piece: Piece::Noise { seed: 0 }, x: 16, y: 8 }]);
+    }
+
+    #[test]
+    fn the_static_covers_columns_2_to_27_of_rows_1_to_12_and_is_the_games_random_flips() {
+        assert_eq!((NOISE_AT, NOISE_COLUMNS, NOISE_ROWS), ((16, 8), 26, 12), "26 x 12 cells from (2, 1) in tiles");
+        // Random(): 1103515245 * seed + 24691, the high half
+        let mut state = 0;
+        assert_eq!(random(&mut state), (24691u32 >> 16));
+        assert_eq!(state, 24691);
+        assert_eq!(random(&mut state), (24691u32.wrapping_mul(1103515245).wrapping_add(24691)) >> 16);
+        // a cell's flips are Random() & 3 of the cell's own call: bit 0 across, bit 1 down
+        let mut s = 7;
+        let first = random(&mut s) & 3;
+        assert_eq!(noise_flips(7, 0), (first & 1 != 0, first & 2 != 0));
+        let second = random(&mut s) & 3;
+        assert_eq!(noise_flips(7, 1), (second & 1 != 0, second & 2 != 0));
+    }
+
+    #[test]
+    fn after_a_lessons_last_words_the_static_fills_the_screen_64_frames_then_the_list_comes_back() {
+        let seed = |c: &Choreo| c.draws().iter().find_map(|d| if let Piece::Noise { seed } = d.piece { Some(seed) } else { None });
+        let mut c = Choreo::settling(all_grass());
+        assert!(seed(&c).is_some() && !c.visible, "static from the first frame, no host");
+        ticks(&mut c, SETTLE_FRAMES - 1);
+        assert_eq!(c.step, Step::Settle, "still waiting on frame 63");
+        assert!(seed(&c).is_some());
+        c.tick();
+        assert_eq!(c.step, Step::Title, "frame 64: the list's own state");
+        let before = seed(&c);
+        c.noise_tick();
+        assert_ne!(seed(&c), before, "and the list's static goes on moving");
+    }
+
+    #[test]
+    fn the_static_moves_every_frame_of_the_list_and_of_the_titles_first_64_frames_then_the_title_takes_its_place() {
+        let mut c = Choreo::new(all_grass());
+        let seed = |c: &Choreo| c.draws().iter().find_map(|d| if let Piece::Noise { seed } = d.piece { Some(seed) } else { None });
+        let a = seed(&c);
+        c.noise_tick();
+        let b = seed(&c);
+        assert!(a.is_some() && b.is_some() && a != b, "the list's static changes each frame: {a:?} {b:?}");
+        assert_eq!(c.step, Step::Title, "the list's frames do not run the title");
+        ticks(&mut c, TITLE_FRAMES - 1);
+        assert!(seed(&c).is_some(), "still static on frame 63");
+        c.tick();
+        assert_eq!(c.step, Step::TitleShown);
+        assert!(seed(&c).is_none(), "the title is drawn over the cleared static, not the static");
     }
 
     #[test]

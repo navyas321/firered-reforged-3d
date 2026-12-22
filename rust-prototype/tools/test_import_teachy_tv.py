@@ -169,3 +169,14 @@ def test_the_reference_grass_pattern_is_18_lines_of_8_cells():
     pattern = t.grass_pattern((t.REF / 'src/teachy_tv.c').read_text())
     assert len(pattern) == 144 and set(pattern) == {0, 1}
     assert pattern[:8] == [0, 0, 1, 1, 1, 1, 1, 1] and pattern[-8:] == [1, 1, 1, 1, 1, 1, 0, 0]
+
+
+def test_the_noise_tile_is_tile_1f_of_palette_3_and_clear_where_its_index_is_zero():
+    seen = []
+    def pixel(tile, x, y):
+        seen.append(tile)
+        return 0 if x == 0 else 13 + (x % 3)
+    rows = t.noise_tile(pixel)
+    assert len(rows) == 8 and all(len(r) == 8 for r in rows)
+    assert set(seen) == {0x1F}, 'tile 0x1F of tiles.png (teachy_tv.c TeachyTvBg2AnimController: 0x301F)'
+    assert rows[0][0] == '.' and rows[0][1] == t.ALPHABET[48 + 14], 'palette 3 is colours 48 to 63'

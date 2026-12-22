@@ -3,7 +3,7 @@
 //! a pixel is a character of `alphabet` (the colour's number in `colors`) or '.' for clear.
 use serde::Deserialize;
 
-use crate::teachy_tv_host::{Draw, Piece};
+use crate::teachy_tv_host::{noise_flips, Draw, Piece, NOISE_COLUMNS, NOISE_ROWS};
 
 /// The picture's size in FireRed's pixels (30 x 20 cells).
 pub const WIDTH: u32 = 240;
@@ -15,6 +15,8 @@ pub struct Art {
     colors: Vec<[u8; 3]>,
     screen: Vec<String>,
     title: Vec<String>,
+    /// The static's tile, 8 rows of 8 characters of `alphabet` ('.' clear).
+    noise: Vec<String>,
     route1: Route1,
     sprites: Sprites,
 }
@@ -129,6 +131,24 @@ impl Art {
         self.sprites.grass.frame(n, false)
     }
 
+    /// The static's tile as RGBA (8 x 8), flipped across and/or down.
+    pub fn noise_tile(&self, hflip: bool, vflip: bool) -> Vec<u8> {
+        assert_eq!(self.noise.len(), 8, "the imported static tile is 8 rows");
+        let mut rgba = vec![0u8; 8 * 8 * 4];
+        for (y, row) in self.noise.iter().enumerate() {
+            for (x, c) in row.chars().enumerate() {
+                if c == '.' {
+                    continue;
+                }
+                let n = self.alphabet.find(c).unwrap_or_else(|| panic!("Teachy TV pixel {c:?} is no colour of the alphabet"));
+                let [r, g, b] = self.colors[n];
+                let (dx, dy) = (if hflip { 7 - x } else { x }, if vflip { 7 - y } else { y });
+                rgba[(dy * 8 + dx) * 4..][..4].copy_from_slice(&[r, g, b, 255]);
+            }
+        }
+        rgba
+    }
+
     /// sGrassAnimArray's cells.
     pub fn grass_pattern(&self) -> Vec<u8> {
         self.sprites.grass_pattern.clone()
@@ -140,7 +160,23 @@ impl Art {
         let mut out = vec![0u8; (WIDTH * HEIGHT * 4) as usize];
         out.chunks_mut(4).for_each(|p| p[3] = 255);
         for d in draws {
+            if let Piece::Noise { seed } = d.piece {
+                for i in 0..NOISE_COLUMNS * NOISE_ROWS {
+                    let (hflip, vflip) = noise_flips(seed, i);
+                    let tile = self.noise_tile(hflip, vflip);
+                    let (cx, cy) = (d.x + 8 * (i % NOISE_COLUMNS) as i32, d.y + 8 * (i / NOISE_COLUMNS) as i32);
+                    for (n, px) in tile.chunks(4).enumerate() {
+                        let (x, y) = (cx + (n % 8) as i32, cy + (n / 8) as i32);
+                        if px[3] == 255 && (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
+                            let dst = ((y as u32 * WIDTH + x as u32) * 4) as usize;
+                            out[dst..dst + 4].copy_from_slice(px);
+                        }
+                    }
+                }
+                continue;
+            }
             let ((w, h, rgba), rows, x, y) = match d.piece {
+                Piece::Noise { .. } => unreachable!("drawn above"),
                 Piece::Route => (self.route1(), (0, self.route1.height), d.x, d.y),
                 Piece::Host { frame, hflip } => (self.host_frame(frame, hflip), (0, 32), d.x, d.y),
                 Piece::Grass { frame, rows } => (self.grass_frame(frame), rows, d.x, d.y),
@@ -288,7 +324,7 @@ mod tests {
     fn the_host_and_his_grass_are_drawn_over_the_picture_and_under_the_frame() {
         let art = Art::source();
         let mut c = crate::teachy_tv_host::Choreo::new(art.grass_pattern());
-        let bare = art.scene(&c.draws(), false);
+        let bare = art.scene(&[Draw { piece: Piece::Route, x: 16, y: -40 }], false);      // (the static of the list's first frames is not what this compares)
         for _ in 0..(64 + 134 + 35 + 1 + 112 + 1) {
             c.tick();
         }
@@ -309,5 +345,35 @@ mod tests {
         }
         let walking = art.scene(&c.draws(), false);
         assert_ne!(walking, talking, "he walks and the picture goes by");
+    }
+
+    #[test]
+    fn the_static_is_opaque_over_its_rectangle_changes_with_the_seed_and_leaves_the_rest_alone() {
+        let art = Art::source();
+        let route = Draw { piece: Piece::Route, x: 16, y: -40 };
+        let with = |seed: u32| art.scene(&[route, Draw { piece: Piece::Noise { seed }, x: 16, y: 8 }], false);
+        let bare = art.scene(&[route], false);
+        let (a, b) = (with(1), with(2));
+        assert_ne!(a, b, "another frame's flips make another picture");
+        let inside = |i: usize| {
+            let (x, y) = ((i as u32 % WIDTH) as i32, (i as u32 / WIDTH) as i32);
+            (16..224).contains(&x) && (8..104).contains(&y)
+        };
+        // the frame is over the static where it has bars: compare only the pixels the frame leaves open
+        let (_, _, frame) = art.frame();
+        let (mut open_pixels, mut differ) = (0, 0);
+        for (i, (p, q)) in bare.chunks(4).zip(a.chunks(4)).enumerate() {
+            let open = frame[i * 4 + 3] == 0;
+            if !inside(i) {
+                assert_eq!(p, q, "pixel {i} is outside the static's rectangle");
+            } else if open {
+                open_pixels += 1;
+                differ += usize::from(q[..3] != p[..3]);
+            }
+        }
+        assert!(open_pixels > 1000 && differ * 10 > open_pixels * 9, "the static (opaque, no clear pixel) replaces the route inside the open screen: {differ} of {open_pixels}");
+        // a flipped tile is the mirror of the unflipped one
+        let (t, h) = (art.noise_tile(false, false), art.noise_tile(true, false));
+        assert!((0..8).all(|y| (0..8).all(|x| t[(y * 8 + x) * 4..][..4] == h[(y * 8 + 7 - x) * 4..][..4])));
     }
 }
