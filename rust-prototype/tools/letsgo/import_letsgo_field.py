@@ -3666,11 +3666,19 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
     moved = {}
+    houses = [p for p in aparts if p['kind'] == 'building']
     for t in area_rules.things(aparts):
         if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
             continue
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
+            continue
+        if trim is not None and area_rules.tree_under_roof(parts, houses):
+            tx0, tz0 = md['root'][0], md['root'][1]
+            tris = [tri for p in t['parts'] for _, tri in p['tris']]
+            for tri in tris:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            log(f'{mid}: a tree stands inside a building (its trunk under the roof): all {len(tris)} triangle(s) of it cut away (BUG-2601b098)')
             continue
         if trim is not None:
             # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown

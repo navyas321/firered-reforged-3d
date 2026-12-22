@@ -1,0 +1,14 @@
+{
+  "id": "no-tree-inside-a-building",
+  "areas": [
+    "celadon",
+    "cinnabar_island",
+    "route20",
+    "route8",
+    "safari_zone_west",
+    "saffron"
+  ],
+  "changes": "A town tree standing inside a building, its trunk under the roof, is not drawn any more (its leaves came out of Celadon's store front)",
+  "gains": "no leaves growing out of house walls",
+  "at": "1.3.4"
+}
