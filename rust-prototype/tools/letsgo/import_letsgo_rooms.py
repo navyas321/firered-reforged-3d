@@ -4259,7 +4259,7 @@ def escalator_down_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, False)
 
 
-def stairs_down_piece(out, w, d, colour=None):
+def stairs_down_piece(out, w, d, colour=None, picture=None):
     """Family R (the class maker for a way down): solid steps going down from the floor at its front (+z), a step to every 0.45 of its run and no deeper than its run,
     each standing on the flight's bottom; a side each whole from that bottom to a hand's breadth over the steps, and a wall closing the deep end. Thin slabs with
     rails hung over them read as a ladder."""
@@ -4271,8 +4271,11 @@ def stairs_down_piece(out, w, d, colour=None):
     treads = [((-hx + 0.08, low, hz - (i + 1) * dz), (hx - 0.08, -step * (i + 1), hz - i * dz)) for i in range(n)]
     sides = [("prism", x0, x0 + 0.08, hz, low, 0.1, -hz, low, -deep + 0.1) for x0 in (-hx, hx - 0.08)]
     end = [((-hx, low, -hz - 0.0), (hx, 0.1, -hz + 0.04))]
-    return _made_parts(out, [("treads", tone(colour, (0.62, 0.62, 0.66, 1.0), 0.9), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
-                             ("end", tone(colour, (0.30, 0.30, 0.34, 1.0), 0.5), end)])
+    parts = [("treads", tone(colour, (0.62, 0.62, 0.66, 1.0), 0.9), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+             ("end", tone(colour, (0.30, 0.30, 0.34, 1.0), 0.5), end)]
+    if picture:      # room-stairs-grey (BUG-1f1cbd9d): the room's own wall picture, the sides and the end darker
+        parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (0.85, 0.35, 0.25))]
+    return _made_parts(out, parts)
 
 
 def counter_piece(out, w, d, colour=None, h=0.70, long=1.0):
@@ -4323,24 +4326,6 @@ def stairs_up_piece(out, w, d, colour=None, picture=None):
     banister each side stepped with the treads. Facing south. A flight rises no more than its run (BUG-d147ac5c: 2.6 in the one cell of the
     Celadon Hotel's flight stood as a ladder, taller than the wall)."""
     return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d), picture=picture)
-
-
-def stairs_down_piece(out, w, d, colour=None, picture=None):
-    """N5: a way down where the room's model has no flight of its own: the made flight mirrored into the floor, from its front (+z, y = 0) down by the rise of
-    the made flight up, between two dark sides that end at the floor, a rail over each side. Facing south."""
-    hx, hz = max(w - 0.2, 0.3) / 2, d / 2
-    n = max(4, round(d / 0.45))
-    dz, step = d / n, min(ESCALATOR_RISE, d) / n
-    treads = [((-hx * 0.8, -step * (i + 1) - 0.08, hz - (i + 1) * dz), (hx * 0.8, -step * (i + 1), hz - i * dz)) for i in range(n)]
-    xs = (-hx * 0.9, hx * 0.9)
-    sides = [((x - 0.06, -step * n - 0.08, -hz), (x + 0.06, 0.0, hz)) for x in xs]
-    rails = [((x - 0.05, 0.55, -hz), (x + 0.05, 0.65, hz)) for x in xs]
-    rails += [((x - 0.03, 0.0, z - 0.03), (x + 0.03, 0.56, z + 0.03)) for x in xs for z in (-hz + 0.05, hz - 0.05)]
-    parts = [("treads", tone(colour, (0.55, 0.55, 0.60, 1.0), 0.9), treads), ("sides", tone(colour, (0.16, 0.16, 0.19, 1.0), 0.3), sides),
-             ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
-    if picture:
-        parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (0.85, 0.35, 0.5))]
-    return _made_parts(out, parts)
 
 
 def flight_picture(how, entry, copies, dest):
