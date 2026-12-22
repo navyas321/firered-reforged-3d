@@ -17,7 +17,7 @@ struct FadeData {
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
     f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
-    others: array<vec4<f32>, 4>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
+    others: array<vec4<f32>, 12>, // people and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -35,7 +35,7 @@ fn on_the_line(p: vec2<f32>, to: vec3<f32>, radius: f32) -> f32 {
 fn amount_at(p: vec2<f32>) -> f32 {
     let radius = fade_data.b.w;
     var a = on_the_line(p, fade_data.b.xyz, radius);
-    for (var i = 0u; i < 4u; i++) {
+    for (var i = 0u; i < 12u; i++) {
         let other = fade_data.others[i];
         if (other.w > 0.0) {
             a = max(a, on_the_line(p, other.xyz, radius));
