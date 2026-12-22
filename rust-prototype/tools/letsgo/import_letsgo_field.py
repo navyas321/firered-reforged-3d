@@ -8152,6 +8152,58 @@ def sevii_fall_sheet(out, mid, models, area, falls, work):
     raise stand_in.SeviiError(f'{mid}: a waterfall, and no water picture in {area} or area02 (BUG-323b9b2b)')
 
 
+def own_colours(mid, fm, pictures, rates, models, work, log=print):
+    """cave-own-colours (BUG-227b642e, BUG-c9bb7c76): a made cave's floor and walls in FireRed's own colour for it (tile_colour.cave_rgb): where the
+    donor's picture lies far from it, another Let's Go cave's nearest one, tinted when none is near (stand_in.pick_colour). Changes `pictures` and
+    `rates` in place."""
+    want = tile_colour.cave_rgb(PROTO, mid)
+    others = {}
+
+    def of(kind):
+        if kind not in others:
+            got = []
+            for a_, n_ in stand_in.CAVE_DONORS:
+                glb = os.path.join(work, '%s_%s.glb' % (a_, n_))
+                if not os.path.exists(glb):
+                    rec_ = models.get(a_, n_, (0.0, 0.0, SCALE))
+                    gf2glb.convert(rec_['tmp'], rec_['texdir'], glb, root=(0.0, 0.0, SCALE))
+                faces_ = stand_in.glb_faces(glb)
+                mat = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces_], own=a_)[kind]
+                png = stand_in.material_picture(glb, mat, os.path.join(work, '%s_%s_%s.png' % (a_, n_, kind)))
+                if png:
+                    got.append((n_, png, stand_in.picture_rate(faces_, mat)))
+            others[kind] = got
+        return others[kind]
+
+    for part, kind in (('floor', 'floor'), ('wall', 'wall'), ('wall', 'top'), ('wall', 'wall2'), ('wall', 'ledge'), ('wall', 'lip')):
+        target = want.get(part)
+        if not target or not pictures.get(kind):
+            continue
+        own = stand_in.mean_colour(pictures[kind])
+        if stand_in.colour_far(own, target) <= stand_in.COLOUR_FAR:
+            continue
+        cands = of('floor' if kind == 'floor' else 'wall')
+        i, tint = stand_in.pick_colour(own, [stand_in.mean_colour(c[1]) for c in cands], target)
+        src = pictures[kind]
+        if i is not None:
+            name, src, rates[kind] = cands[i]
+            pictures[kind] = src
+        if tint:
+            pictures[kind] = stand_in.tinted(src, target, os.path.join(work, '%s_%s_colour.png' % (mid, kind)))
+        log(f"{mid}: the {kind} takes FireRed's colour: {name if i is not None else 'its own picture'}{', tinted' if tint else ''}")
+
+
+def colour_walls(mid, fm, pictures, rates, mesh_pics, models, work, log=print):
+    """cave-own-colours, the walls (BUG-227b642e): sevii_wall_pictures reads the walls' pictures from the donor's file again, after own_colours coloured the
+    plan's cliff, so what the wall file wears is coloured here: every wall, lid, terrace and lip picture, and the donor's cliff pieces' own
+    (`mesh_pics`, tinted where far: their texture places are the piece's own, so no other picture stands in). Changes all three in place."""
+    own_colours(mid, fm, pictures, rates, models, work, log)
+    target = tile_colour.cave_rgb(PROTO, mid).get('wall')
+    for n, (material, path) in enumerate(sorted(mesh_pics.items())):
+        if target and path and stand_in.colour_far(stand_in.mean_colour(path), target) > stand_in.COLOUR_FAR:
+            mesh_pics[material] = stand_in.tinted(path, target, os.path.join(work, '%s_mesh%d_colour.png' % (mid, n)))
+
+
 def make_sevii(mid, fm, models, out, log=print):
     """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
     (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
@@ -8181,6 +8233,7 @@ def make_sevii(mid, fm, models, out, log=print):
         looks = stand_in.built_looks(looks)
         pictures['wall'] = stand_in.material_picture(wall_glb, looks['wall'], os.path.join(work, '%s_stone.png' % wall_tag))
         rates['wall'] = stand_in.picture_rate(wall_faces, looks['wall'])
+    own_colours(mid, fm, pictures, rates, models, work, log)
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     res, grid = sevii_cave_ground(fm)
     ground = lambda x, z: terrain.sample(res, grid, x, z)
@@ -8236,6 +8289,7 @@ def make_sevii(mid, fm, models, out, log=print):
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, wall_glb, wall_faces, work, wall_tag, faces_out, pics_, rates_)
         sevii_ceiling_lids(faces_out, pics_, rates_, ceiling, donor_glb, faces, os.path.join(work, '%s_%s_ceiling.png' % (area, name)))
+        colour_walls(mid, fm, pics_, rates_, mesh_pics, models, work, log)
         stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics, foot=stand_in.foot_of(ground))
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()),
