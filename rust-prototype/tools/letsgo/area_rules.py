@@ -3452,6 +3452,7 @@ _LINES = {
 }
 POSTS = ('post', 'post column')
 # the white railings added for the release after 1.3.2 (their own row, the-white-railings-stand)
+EXIT_SAND = frozenset(("primary/general", m) for m in (0xDB, 0xDC, 0xDD))      # the plain sand of the Safari's and the forests' exit paths (its own row)
 LATER_RAILS = frozenset([('primary/general', 0x227), ('secondary/cerulean_city', 0x2AC), ('secondary/fuchsia_city', 0x2AC), ('secondary/fuchsia_city', 0x2AF),
                          ('secondary/fuchsia_city', 0x337)]
                         + [('secondary/celadon_city', m) for m in (0x2B0, 0x2B1, 0x2B2, 0x32E, 0x32F, 0x336)]
