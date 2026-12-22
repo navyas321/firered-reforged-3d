@@ -1,0 +1,9 @@
+{
+  "id": "saffron-houses-south-of-the-road-keep-their-walls",
+  "areas": [
+    "saffron"
+  ],
+  "changes": "Saffron City's row of houses south of the main road was left out whole because one door's tile lies inside it, and plain tan boxes stood in its place; only the house over that door is left out now (its own stand-in takes its place) and the others are drawn",
+  "gains": "more of Let's Go's own houses and gates",
+  "at": "1.3.2"
+}
