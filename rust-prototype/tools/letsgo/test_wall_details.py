@@ -58,7 +58,7 @@ def test_every_thing_drawn_on_a_wall_has_a_piece_of_its_kind_in_the_plan():
     plans = load(os.path.join(PROTO, "room-plans.json"))["rooms"]
     cells = drawn_cells()
     assert {"OneIsland_Harbor", "SaffronCity_Dojo", "SilphCo_Elevator", "PewterCity_Museum_2F"} <= {r for r, _, _ in cells}
-    missing = [(r, c, k) for r, c, k in cells if not any(c in p["cells"] and p["kind"] == k for p in plans[r])]
+    missing = [(r, c, k) for r, c, k in cells if not any(c in p["cells"] and p["kind"] in ((k, "window") if k == "window end" else (k,)) for p in plans[r])]      # a window's ends are one window with it
     assert not missing, (len(missing), missing[:20])
 
 
