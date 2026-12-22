@@ -516,6 +516,23 @@ def test_a_terraced_walls_faces_meet_edge_to_edge_at_every_corner():
     assert edges and set(edges.values()) == {2}, sorted(k for k, v in edges.items() if v != 2)
 
 
+def test_a_terraced_cave_keeps_the_faces_of_its_shafts_pits_and_wall_steps():
+    # made-cave-walls-133 (BUG-c14f470a): the terraces threw the whole 'wall' list away, and with it a ladder shaft's sides and the face between a high wall and a
+    # low one; a fall warp never had sides at all. What lies under the floor showed through each.
+    rows = ['XXXX', 'XXXX', '....', '....']
+    fm = made(rows, 'secondary/cave')
+    ground = lambda x, z: 1.0 if x >= 1.5 else 0.0          # the two right columns stand a tile higher
+    looks = dict(wall_height=2.0, band_height=0.5)
+    wall = lambda x, z: z < 2
+    faces = stand_in.terraced_faces(fm, ground, looks, wall, holes={(1, 3)}, shafts={(3, 3)})
+    low = lambda q: min(p[1] for p in q)
+    for cx in (1, 3):
+        under = [q for q in faces['wall'] if low(q) < ground(cx, 3) - 0.5 and all(abs(p[0] - cx) <= .5 and abs(p[2] - 3) <= .5 for p in q)]
+        assert len(under) == (4 if cx == 3 else 5), (cx, under)             # four sides; a pit's bottom is a wall face, a shaft's a floor one
+    step = [q for q in faces['wall'] if all(abs(p[0] - 1.5) < 1e-6 for p in q) and all(p[2] < 1.5 + 1e-6 for p in q)]
+    assert len(step) == 2 and {(low(q), max(p[1] for p in q)) for q in step} == {(2.0, 3.0)}, step
+
+
 def test_a_donors_terraced_hillside_gives_the_walls_bands_ledges_and_a_rim_not_one_tall_quad():
     # BUG-a30905d0 (the owner: "boxes, not cliffs"): the donor's cliff pieces are terraces of about a tile in two cliff pictures with a soil band
     # between; a Sevii wall stands the same: bands in turn, a ledge between two, a rim on the top, and no face taller than a band.
