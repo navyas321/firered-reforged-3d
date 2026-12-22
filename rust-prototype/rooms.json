@@ -530,6 +530,7 @@
     {"map": "OneIsland_PokemonCenter_1F", "kind": "network machine", "how": "network", "why": "FireRed draws a tall blue machine with a big screen; the part taken was a flat grey ring 0.8 high."},
     {"map": "SilphCo_8F", "kind": "machine", "how": "machine", "why": "FireRed draws wall computers, one to a cell; the part taken was one teal machine over three cells."},
     {"map": "CeladonCity_DepartmentStore_5F", "kind": "counter", "how": "counter", "why": "FireRed's counter is white; the part taken was dark brown."},
-    {"map": "CeladonCity_GameCorner", "kind": "shelf", "how": "shelf", "why": "FireRed draws white shelves with coloured goods; the part taken was a dark metal rack."}
+    {"map": "CeladonCity_GameCorner", "kind": "shelf", "how": "shelf", "why": "FireRed draws white shelves with coloured goods; the part taken was a dark metal rack."},
+    {"map": "CeladonCity_GameCorner", "kind": "machine", "how": "machine", "why": "The Photo Printer (its sign event at (17,13)): a small machine on its cell, made by rule."}
  ]
 }

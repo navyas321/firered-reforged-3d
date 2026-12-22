@@ -524,7 +524,7 @@ Building | 172 17a | table | a low table with a blue top (seen beside FireRed's 
 RestaurantHotel | 281 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 RestaurantHotel | 29f | walked blue stool | a small blue seat (seen beside FireRed's drawing)
 SSAnne | 30b | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
-SSAnne | 397 | barrel | a wooden barrel (seen beside FireRed's drawing)
+SSAnne | 397 | crates | a crate, drawn as 38f beside it (seen beside FireRed's drawing)
 SSAnne | 304 | wall | the back wall over the Captain's chair (seen beside FireRed's drawing)
 Condominiums | 2c8 2c9 340 341 342 343 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 Condominiums | 2cb 304 2d3 | walked sofa | the blue couch by the right wall (seen beside FireRed's drawing)
@@ -557,7 +557,7 @@ Lab | 2de 2e6 2e5 2e3 2eb 2e4 | walked sofa | the blue couches of the lounge, sa
 Lab | 304 | PC | the top of a PC (seen beside FireRed's drawing)
 GameCorner | 2d5 2e9 2ea | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 GameCorner | 2fc | PC | the top of a PC (seen beside FireRed's drawing)
-GameCorner | 2df | display case | a pale cabinet by the right wall (seen beside FireRed's drawing)
+GameCorner | 2df | machine | the Photo Printer by the right wall (seen beside FireRed's drawing)
 GameCorner | 2e7 | wall | a bush painted on the wall (seen beside FireRed's drawing)
 SilphCo | 300 301 34d 34e | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 SafariZoneBuilding | 2e8 2e9 | bed | walkable-furniture: the top, foot or side of a bed beside it, never a piece of its own

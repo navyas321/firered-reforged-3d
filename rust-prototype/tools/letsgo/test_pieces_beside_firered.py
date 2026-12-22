@@ -15,7 +15,8 @@ def rooms():
 def test_the_wrong_picks_are_made_by_rule():
     data = rooms()
     for name, kind, how in (("OneIsland_PokemonCenter_1F", "network machine", "network"), ("SilphCo_8F", "machine", "machine"),
-                            ("CeladonCity_DepartmentStore_5F", "counter", "counter"), ("CeladonCity_GameCorner", "shelf", "shelf")):
+                            ("CeladonCity_DepartmentStore_5F", "counter", "counter"), ("CeladonCity_GameCorner", "shelf", "shelf"),
+                            ("CeladonCity_GameCorner", "machine", "machine")):
         assert R.made_how(data, name, kind) == how, (name, kind)
         assert how in R.MAKERS
 

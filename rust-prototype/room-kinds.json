@@ -7609,8 +7609,8 @@
    "ids": [
     "397"
    ],
-   "kind": "barrel",
-   "note": "a wooden barrel (seen beside FireRed's drawing)"
+   "kind": "crates",
+   "note": "a crate, drawn as 38f beside it (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/ss_anne",
@@ -7937,8 +7937,8 @@
    "ids": [
     "2df"
    ],
-   "kind": "display case",
-   "note": "a pale cabinet by the right wall (seen beside FireRed's drawing)"
+   "kind": "machine",
+   "note": "the Photo Printer by the right wall (seen beside FireRed's drawing)"
   },
   {
    "tileset": "secondary/game_corner",
