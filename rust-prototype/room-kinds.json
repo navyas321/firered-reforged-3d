@@ -7395,6 +7395,14 @@
   {
    "tileset": "secondary/lab",
    "ids": [
+    "29f"
+   ],
+   "kind": "picture",
+   "note": "RC-5: a chart pinned to the left wall of Oak's lab, seen edge-on (was unclear: blue and red box with a green tick on the side wall: a machine or a cabinet)"
+  },
+  {
+   "tileset": "secondary/lab",
+   "ids": [
     "2cb",
     "2d8",
     "2f8",
@@ -8978,13 +8986,6 @@
     "290"
    ],
    "why": "floor with a shadow under the desk"
-  },
-  {
-   "tileset": "secondary/bike_shop",
-   "ids": [
-    "28c"
-   ],
-   "why": "a wrench lying on the floor"
   },
   {
    "tileset": "secondary/sea_cottage",

@@ -4398,7 +4398,7 @@ def made_when_unbound(info, kind, stairs, released):
 COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down", "stove", "rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
-FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
+FLAT_WALL = ("panel", "lamp_rail", "crest", "porthole")      # indoor-wall-details: the makers of a thing flat on a wall
 
 
 def made_when_unfound(info, kind, stairs):
@@ -5910,7 +5910,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                         along = [q[2 - axis] for q in p]
                         spans.setdefault(side, []).append((min(along), max(along), words))
         for i in tops:
-            if i in taken or i in mine or i in walls:
+            if i in taken_under or i in mine or i in walls:
                 continue
             found = room_shell.flat_on_wall(mdl.triangles([i]), axis, edge + (0.5 * UNIT if side != "E" else -0.5 * UNIT), FLOOR_Y, top, UNIT)
             tris += found

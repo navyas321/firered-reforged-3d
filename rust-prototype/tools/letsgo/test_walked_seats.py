@@ -74,7 +74,7 @@ def test_every_walked_seat_of_every_room_has_a_piece_in_the_plan():
     kinds = load("room-kinds.json")["kinds"]
     seats = walked_seats()
     assert any(r == "CeladonCity_Hotel" for r, _ in seats) and any(r == "SSAnne_Deck" for r, _ in seats)
-    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])
+    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS + ("blue stool", "yellow stool")] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])
                # (changed: a walked cell right under a blocked seat is its foot, drawn by the piece behind it: a two-row sofa is one sofa)
                and not any([c[0], c[1] - 1] in p["cells"] and p["kind"] in SEATS for p in plans[r])]
     assert not missing, (len(missing), missing[:24])
@@ -161,7 +161,7 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
     released = load("room-plans-released.json")["rooms"]
     plans = load("room-plans.json")["rooms"]
     # indoor-wall-details added three wall kinds after release; a released room chooses a kind it did not ship with (the importer thaws it), so none stops.
-    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk", "stair panel")
+    added = ("seat",) + WALK_ON + ("register", "gym crest", "framed panel", "window end", "office desk", "stair panel", "round window", "rubble")
     bad = sorted({(r, p["kind"]) for r, pin in released.items() for p in plans.get(r, []) if not rooms.shipped_with(pin, p["kind"])
                   and not (p["kind"].startswith("walked ") or p["kind"] in added)})
     assert not bad, bad

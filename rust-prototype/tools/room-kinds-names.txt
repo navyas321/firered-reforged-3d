@@ -504,6 +504,7 @@ BikeShop | 283 | floor bicycle | walkable-furniture: seen as floor bicycle (walk
 BurgledHouse | 29a 29b 2a2 2a3 | chair | walkable-furniture: seen as chair (walked)
 Museum | 295 29d | stool | walkable-furniture: seen as stool (walked)
 Lab | 2ca 2d2 | chair | walkable-furniture: seen as seat (walked)
+Lab | 29f | unclear | blue and red box with a green tick on the side wall: a machine or a cabinet
 Lab | 2cb 2d8 2f8 30c 310 | stool | walkable-furniture: seen as stool (walked)
 GameCorner | 2aa 2ab 2b2 2b3 2ba 2bb | chair | walkable-furniture: seen as chair (walked)
 GameCorner | 30f 317 | sofa | walkable-furniture: seen as sofa (walked)
