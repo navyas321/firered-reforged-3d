@@ -5,6 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pytest
 import import_letsgo_rooms as R  # noqa: E402
 
 U = 100.0
@@ -260,8 +261,42 @@ def test_a_poster_flat_on_the_wall_is_drawn_with_its_side_whatever_part_holds_it
 
 
 def test_a_wall_thing_of_firereds_that_the_shell_shows_is_not_borrowed_too():
-    assert R.room_shell.shown_on([(2, 0), (2, 1)], {"N": [(1.6, 4.0)]}, ((0, 11), (1, 8)))
-    assert not R.room_shell.shown_on([(8, 0)], {"N": [(1.6, 4.0)]}, ((0, 11), (1, 8)))
+    spans = {"N": [(1.6, 4.0, {"window"})]}
+    assert R.room_shell.shown_on("window", [(2, 0), (2, 1)], spans, ((0, 11), (1, 8)))
+    assert not R.room_shell.shown_on("window", [(8, 0)], spans, ((0, 11), (1, 8)))
+
+
+@pytest.mark.parametrize("kind, words", [("window", {"clock"}), ("window", {"picture"}), ("town map", {"picture"}), ("town map", set()), ("porthole", {"window"}),
+                                         ("cabin door", {"window"}), ("elevator door", {"window"}), ("back doorway", {"picture"}), ("floor sign", {"picture"})])
+def test_only_a_part_of_the_same_kind_stands_for_firereds_wall_thing(kind, words):
+    # review-1700 M1: a clock or a dustbin over the window's cells is not the window, and nothing stands for a door.
+    assert not R.room_shell.shown_on(kind, [(2, 0)], {"N": [(0.0, 11.0, words)]}, ((0, 11), (1, 8)))
+
+
+def test_a_sliver_over_a_cell_does_not_stand_for_it():
+    assert not R.room_shell.shown_on("window", [(2, 0)], {"N": [(2.8, 4.0, {"window"})]}, ((0, 11), (1, 8)))
+
+
+def test_no_room_loses_a_wall_thing_to_a_part_of_another_kind():
+    """Over all the rooms' plans: a clock along every side removes no wall thing anywhere, and no door or doorway is removed by any part."""
+    proto = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    with open(os.path.join(proto, "room-plans.json"), encoding="utf-8") as f:
+        plans = json.load(f)["rooms"]
+    with open(os.path.join(proto, "room-kinds.json"), encoding="utf-8") as f:
+        kinds = json.load(f)["kinds"]
+    everything = set().union(*(set(k.get("letsgo", [])) for k in kinds.values()), {"clock", "window"})
+    checked = 0
+    for name, plan in plans.items():
+        for p in plan:
+            if kinds.get(p["kind"], {}).get("class") != "wall":
+                continue
+            cells = [tuple(c) for c in p["cells"]]
+            box = ((-1, 200), (1, 200))
+            for words in ({"clock"}, everything) if "door" in p["kind"] else ({"clock"},):
+                spans = {side: [(-10.0, 300.0, words)] for side in "NWE"}
+                assert not R.room_shell.shown_on(p["kind"], cells, spans, box), (name, p["kind"], words)
+                checked += 1
+    assert len(plans) >= 250 and checked > 500, (len(plans), checked)
 
 
 def test_the_cells_behind_a_counter_are_no_walked_cells():

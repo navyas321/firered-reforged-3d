@@ -5541,7 +5541,7 @@ def laid_tris(tris, move):
     return out
 
 
-def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem):
+def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem, people=()):
     """O6, O7: ({"floor": {path, box}, "sides": {side: {path}}}, [{path, at, turn, scale}]) of a room that fits its model, written beside its pieces;
     (None, []) for a room that does not. Boxes and places are in FireRed's cells, edge to edge (cell x spans x..x+1). `taken`: parts the pieces are cut
     from. `walkable`: FireRed's open cells; `cell_kinds`: the kinds of its cells."""
@@ -5614,9 +5614,10 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 if abs(sum(q[axis] for q in p) / 3 - edge) <= on_wall and min(q[1] for q in p) < top:
                     tris.append(t)
                     mine.add(i)
-                    if i not in walls and room_shell.hangs(material_words(mdl, i, tokens(mdl.name(i)))):
+                    words = material_words(mdl, i, tokens(mdl.name(i)))
+                    if i not in walls and (room_shell.hangs(words) or words & set().union(*room_shell.STANDS_FOR.values())):
                         along = [q[2 - axis] for q in p]
-                        spans.setdefault(side, []).append((min(along), max(along)))
+                        spans.setdefault(side, []).append((min(along), max(along), words))
         for i in tops:
             if i in taken or i in mine or i in walls:
                 continue
@@ -5624,7 +5625,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             tris += found
             for t in found:
                 along = [t[2][0][v][2 - axis] for v in t[1]]
-                spans.setdefault(side, []).append((min(along), max(along)))
+                spans.setdefault(side, []).append((min(along), max(along), material_words(mdl, i, tokens(mdl.name(i)))))
         if not tris:
             continue
         rise = 2.8 * UNIT / (top - FLOOR_Y)      # the storey onto the game's wall height (rooms.rs WALL_HIGH)
@@ -5649,7 +5650,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             shell["sides"][side] = {"path": written(tris, f"shell_{side.lower()}")}
             used |= mine
     # O7: what FireRed has no cell for.
-    walkable = own_room.reached(set(walkable), warps)
+    walkable = own_room.reached(set(walkable), warps) | set(people)      # review-1700 M4: a person stands there: nothing is set on their cell
     pieces = {tuple(c) for p in plan if scoped(kinds.get(p["kind"], {}), name).get("class") != "wall" for c in p["cells"]}      # (a hung thing holds no floor)
     held = {"N": [], "W": [], "E": []}
     for p in plan:
@@ -6762,12 +6763,13 @@ def make_rooms(run, rooms, log=print, announce=None):
             taken = {own.objects[b][0] if b in own.objects else b for b in taken}
             cell_kinds = {fr_kind_at(fr, table, [x, z], rooms_data["corrections"], name) for x, z in walked}
             shell, extras = shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
-                                             taken, cell_kinds, dest, stem)
+                                             taken, cell_kinds, dest, stem,
+                                             people={tuple(n["at"]) for n in fr.get("npcs", [])})
             if shell:
                 hung = shell.pop("hung")
                 for kind in [k for k in entry["pieces"] if scoped(table["kinds"].get(k, {}), name).get("class") == "wall"]:
                     cells = [tuple(c) for p in plans[name] if p["kind"] == kind for c in p["cells"]]
-                    if cells and room_shell.shown_on(cells, hung, fr_box):
+                    if cells and room_shell.shown_on(kind, cells, hung, fr_box):
                         log(f"rooms: {name}: {kind}: the room's own, on its side: none borrowed")
                         del entry["pieces"][kind]
                 entry["shell"] = shell

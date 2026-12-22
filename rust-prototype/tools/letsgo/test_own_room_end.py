@@ -142,3 +142,26 @@ def test_a_room_with_another_wall_at_the_north_names_it_for_that_side(tmp_path, 
     assert made["wall"]["texture"].endswith("paint01_a.png")
     assert list(made["wall"]["sides"]) == ["n"] and made["wall"]["sides"]["n"]["texture"].endswith("north01_a.png")
     assert made["wall"]["sides"]["n"]["cells"] > 0
+
+
+def test_a_standing_part_is_never_drawn_on_a_person(tmp_path, monkeypatch):
+    # review-1700 M4: (1, 2) is open and no way leads to it (a counter's back), and a person stands there: nothing of the room's model is set on them.
+    monkeypatch.setattr(R, "write_piece", lambda *a, **k: None)
+    monkeypatch.setattr(R, "see_through", lambda *a, **k: False)
+    monkeypatch.setattr(R.gf2glb, "choose", lambda shader, mat, m, a, b: (shader, None))
+    monkeypatch.setattr(R.gf2glb, "tex_name", lambda m, mat, shader: "paint")
+    (tmp_path / "paint.png").write_bytes(b"")
+    parts = [("floor01", (0, 8, -0.01, 0, 0, 8)), ("wall1", (0, 8, 0, 3, -0.1, 0)), ("machine01", (1.1, 1.9, 0, 1.4, 2.1, 2.9))]
+
+    class Back(Study):
+        def __init__(self):
+            super().__init__("", "r000/room")
+            self.m = {"bones": [{"name": n, "parent": -1} for n, _ in parts], "materials": [{"name": n + "_a", "shader": "s"} for n, _ in parts]}
+            self.shapes = [box(*b) for _, b in parts]
+    with open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8") as f:
+        kinds = json.load(f)["kinds"]
+    walkable = {(x, z) for x in range(8) for z in range(1, 8) if z != 3}      # row 3 closes rows 1 and 2 off the way at (4, 7)
+    extras = lambda people: R.shell_and_extras(Back(), str(tmp_path), NAME, [], kinds, ((0, 8), (0, 8)), walkable, {(4, 7)}, set(), {}, str(tmp_path), "made_up",
+                                               people=people)[1]
+    assert [e["source"] for e in extras(set())] == ["r000/room:machine01"]
+    assert not extras({(1, 2)})
