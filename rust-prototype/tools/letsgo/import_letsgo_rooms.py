@@ -4799,6 +4799,20 @@ def stands_across(e, quarter, want):
     return min(squeeze(e, quarter, want)[:2]) < 0.5 <= min(squeeze(e, quarter + 1, want)[:2])
 
 
+def counter_bodies(plan, src, dest, stem):
+    """counters-as-plain-coloured-boxes: a body of the counter `src` for each run of the room's counters (room_cover.counter_body: its own ends, its middle
+    repeated, an L one run each way, two cells deep one body), in the manifest's `fitted` as the game reads it. [] where the part is no bar to cut."""
+    runs = sorted({(round(p["size"][0], 3), round(p["size"][1], 3)) for p in plan if p["kind"] == "counter"}, key=lambda r: (-r[0] * r[1], r))
+    made = []
+    for r in runs:
+        file = f"{stem}_body_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+        size = room_cover.counter_body(src, os.path.join(dest, file), r)
+        if size is None:
+            return []
+        made.append({"want": [r[0], r[1]], "path": "letsgo/rooms/" + file, "size": size})
+    return made
+
+
 def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log, colour=None):
     """A counter that is not one piece over its group and would be drawn under half its length in a run (a U or a frame squeezed into each arm: the torn
     counters) is laid as its own straight bar at true size, run by run (counter_bars cuts the bar; the game repeats it, as every counter)."""
@@ -5702,6 +5716,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 continue
             chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
+        counters = []
         TAKEN_BASES[0] = frozenset()
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
@@ -5727,6 +5742,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 entry["pieces"][kind]["repeat"] = True
             if how == "pool":
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4])
+            if kind == "counter" and not frozen(name):
+                counters = counter_bodies(plans[name], os.path.join(dest, os.path.basename(entry["pieces"][kind]["path"])), dest, file[:-4])
             stood_on(entry["pieces"][kind], table["kinds"][kind], room_cover.read_glb(os.path.join(dest, file)))
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
@@ -5862,6 +5879,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if extras.get("lamp_material"):
                     ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
+            if kind == "counter" and not frozen(name) and not item.get("whole") and not item.get("joins") and not item.get("scene"):
+                counters = counter_bodies(plans[name], os.path.join(dest, file), dest, file[:-4])
             if (name, kind) in alts_of:
                 # furn-never-left-out (B): a file for each run, the piece that fits that run (the manifest's `fitted`, as the game reads it)
                 made_runs = []
@@ -5942,6 +5961,12 @@ def make_rooms(run, rooms, log=print, announce=None):
         if counter_in_one_bar(name, entry, dest, log, colour=counter_tone) or off:      # what the new art covers is measured again
             bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
             bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
+        if counters and "counter" in entry["pieces"]:
+            # (after the counter's own rules: their bar stays for the corners, every run of the counter lays its body)
+            entry["pieces"]["counter"]["fitted"] = counters
+            bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
+            bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
+            log(f"rooms: {name}: counter: its own ends and middle on each run: " + ", ".join(f"{v['want']} -> {v['size']}" for v in counters))
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
