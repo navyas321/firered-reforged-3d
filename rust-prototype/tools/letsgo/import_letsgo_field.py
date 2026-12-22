@@ -8017,6 +8017,20 @@ def keyed_plan(out, romfs, named, maps_):
 
 
 def finish_keys(out, romfs, maps_, remade=()):
+    """The run's keys (`write_keys`). Where that raises, every key is forgotten (none may claim a map is current), the run goes on and the next update goes by the rows."""
+    try:
+        write_keys(out, romfs, maps_, remade)
+    except Exception as e:  # noqa: BLE001
+        if stopped.not_the_maps(e):
+            raise
+        print(f'field: no keys written: {type(e).__name__}: {e}', flush=True)
+        try:
+            map_keys.forget(out, map_keys.load(out))
+        except Exception as e2:  # noqa: BLE001
+            print(f'field: the old keys stay unread: {e2}', flush=True)
+
+
+def write_keys(out, romfs, maps_, remade=()):
     """After the parts: the keys of the maps just made gathered into maps.keys.json, and a key for every other map the install holds that has none: its
     refs are the whole reach of the make (`*reach`), so any change to what the make can run moves it (the first update after the keys begin)."""
     try:
@@ -8273,9 +8287,11 @@ def water_pass(out, log=print, mids=None):
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
     over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
-    one_level_per_body(out, manifest, maps_, log=log)
+    def bare(step, func):      # a step over the whole run that stood bare: its error is named at the end and the wet rules, the walls and the list go on
+        stopped.note(stopped.Guard(step, lambda unit: func(), whole=False)((out, 'every map')))
+    bare('water level', lambda: one_level_per_body(out, manifest, maps_, log=log))
     if any(m == 'pallet' or manifest[m].get('sevii') for m in todo):      # only a run that makes an island, or Pallet (its foam goes in this pass, and a later run may make an island alone)
-        wet_rules.freeze_sevii_donor(out, log=log)      # lawn-water-notches: Kanto's foam row frozen before any map's wet rules run, so a Sevii island never waits on Pallet's turn
+        bare('sevii foam', lambda: wet_rules.freeze_sevii_donor(out, log=log))      # lawn-water-notches: Kanto's foam row frozen before any map's wet rules run, so a Sevii island never waits on Pallet's turn
     # water-pass-parallel: a map's wet rules read its own files and world.json's tiles (`maps_`), never another map's file, and write its own files
     # and its own entry of scenery.json. So the maps go through the importer's ordered pool (memory gate and worker rule as every other step: par.run_ordered),
     # each with a manifest file of its own holding its entry; the entries are put into scenery.json once, here, after the last map. A map's failure
@@ -8415,7 +8431,9 @@ def in_whole_order(out, order):
     held = json.load(open(path, encoding='utf-8'))
     ordered = {k: v for k, v in held.items() if k not in order}
     ordered.update({k: held[k] for k in order if k in held})
-    json.dump(ordered, open(path, 'w'), indent=1)
+    with open(path + '.order', 'w', encoding='utf-8') as fh:      # written whole, then put in place: a stop here never cuts the list short
+        json.dump(ordered, fh, indent=1)
+    os.replace(path + '.order', path)
 
 
 def keep_entries(base, made):
