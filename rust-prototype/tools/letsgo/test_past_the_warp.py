@@ -7,7 +7,7 @@ import area_rules
 
 
 def fm(arrow=0x65, north='.'):
-    tiles = [north * 12 for _ in range(8)] + ['............'] + ['XXXXXXXXXXXX'] * 8
+    tiles = [north * 12 for _ in range(8)] + [north * 12] + ['XXXXXXXXXXXX'] * 8
     behaviours = [0] * (12 * 17)
     behaviours[8 * 12 + 5] = behaviours[8 * 12 + 6] = arrow
     return dict(tiles=tiles, behaviors=behaviours)
@@ -22,8 +22,10 @@ def box(key, x0, x1, z0, z1, top=1.0):
     return dict(key=key, tris=tris, centre=((x0 + x1) / 2, (z0 + z1) / 2))
 
 
-def house():      # hollow: four walls, front at z 8.5, six cells wide and five deep
-    return [box('n', 2.5, 8.5, 3.5, 3.9), box('s', 2.5, 8.5, 8.1, 8.5), box('w', 2.5, 2.9, 3.9, 8.1), box('e', 8.1, 8.5, 3.9, 8.1)]
+def house():      # as Let's Go's gate house: walls with a door gap in the front (one can flood in at walking height) and a roof over head height
+    roof = [(2.5, 3.0, 3.5), (8.5, 3.0, 3.5), (8.5, 3.0, 8.5), (2.5, 3.0, 8.5)]
+    return [box('n', 2.5, 8.5, 3.5, 3.9), box('s1', 2.5, 4.5, 8.1, 8.5), box('s2', 6.5, 8.5, 8.1, 8.5), box('w', 2.5, 2.9, 3.9, 8.1), box('e', 8.1, 8.5, 3.9, 8.1),
+            dict(key='roof', tris=[('house_roof', (roof[0], roof[2], roof[1])), ('house_roof', (roof[0], roof[3], roof[2]))], centre=(5.5, 6.0))]
 
 
 def turn(m, opening='down'):

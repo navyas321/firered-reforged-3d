@@ -5572,8 +5572,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
         pl = over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
         sk = SCALE * k
+        turn = None      # safari-center-tan-sheet: a house round walked cells before a way out stands past it
+        if d['opening'] in OUTWARD:
+            turn = area_rules.past_the_warp([p_ for p_ in building_parts(models, rec, d) if p_['key'] in pl['keep']], pl['src'], pl['dst'], k, ground_final, fm,
+                                            e['cells'], e['at'], d['opening'], *(pl.get('axis') or (1.0, 1.0)))
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(pl, rec, dst)
+        if turn:
+            scene_ground.mirror_glb(dst, turn['axis'], turn['plane'])
+            pl = dict(pl, dst=turn['dst'], axis=turn['kxz'])
+            d = dict(d, opening=BACK[d['opening']])
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): {rec["name"]} stands past the way out, its door facing the walker (BUG-bab8a30e)')
         if tower_back.seen_from_the_north(mid, maps, same_town.PIECE_OF):
             tower_back.dress(dst, log, f'{mid}: {rec["name"]}')
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
