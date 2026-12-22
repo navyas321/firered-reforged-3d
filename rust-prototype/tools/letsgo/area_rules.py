@@ -2571,6 +2571,74 @@ def _astride(box, lines):
     return {ln for ln in lines if box[2 * ln[0]] < ln[1] < box[2 * ln[0] + 1] and box[2 - 2 * ln[0]] < ln[3] and box[3 - 2 * ln[0]] > ln[2]}
 
 
+RESEAT_REACH = 3         # RE-SEAT: cells each way a prop with its middle on a walked cell is moved at most
+RESEAT_FLAT = 0.5        # tiles; a bed or planter lower than this may also lie on a FireRed flower cell
+
+
+def reseat(parts, fm, ground, keep=(), lift=None, thing_dy=None):
+    """RE-SEAT: a prop of the map's own model (lamp, bench, bed, can) whose middle stands on a cell one walks on is moved, not taken: to the nearest cell within
+    RESEAT_REACH that FireRed blocks, is no tree, sign or fence cell and holds no other thing (a flat one also to a flower cell), on the ground, turned as it stood.
+    Returns dict(moved={part key: fit for moved_part}, left_out=[dict(thing, box, why)], notes=[one line each]); what is left out the cull takes."""
+    keep = set(keep)
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    ts = [t for t in things([p for p in parts if p['kind'] in ('tree', 'prop', 'sign', 'fence', 'building', 'door')])]
+    ts.sort(key=lambda t: (t['centre'], min(p['key'] for p in t['parts'])))
+    cell_of_sample = lambda s: (s[0] // world_fit.SUB, s[1] // world_fit.SUB)
+    sets = [standing_samples_of(t, ground, lift, thing_dy) for t in ts]
+    holds = {}          # cell -> the things in it
+    for i, t in enumerate(ts):
+        for c in {cell_of_sample(s) for s in sets[i]} | {cell_of(*t['centre'])}:
+            holds.setdefault(c, set()).add(i)
+    res = dict(moved={}, left_out=[], notes=[])
+    for i, t in enumerate(ts):
+        if t['kind'] != 'prop' or any(p['key'] in keep for p in t['parts']) or not walkable(fm, *cell_of(*t['centre'])):
+            continue
+        ys = [v[1] for p in t['parts'] for _, tri in p['tris'] for v in tri]
+        flat = max(ys) - min(ys) < RESEAT_FLAT
+        flower = lambda x, z: flat and fm['tiles'][z][x] == 'p'
+        cx, cz = t['centre']
+        ox, oz = cell_of(cx, cz)
+        cells = [(x, z) for x in range(ox - RESEAT_REACH, ox + RESEAT_REACH + 1) for z in range(oz - RESEAT_REACH, oz + RESEAT_REACH + 1)
+                 if 0 <= x < w and 0 <= z < h and (flower(x, z) or (fm['tiles'][z][x] == 'X' and fill_kind(fm, x, z) not in ('sign', 'fence')
+                                                                  and (fm['cells'][z * w + x] & 0x3ff) not in set(fm.get('tree_metatiles') or [])))
+                 and not holds.get((x, z), set()) - {i}]
+        cells.sort(key=lambda c: ((c[0] - cx) ** 2 + (c[1] - cz) ** 2, c[1], c[0]))      # (a cell's middle is its whole number: cell_of)
+        chosen = None
+        for x, z in cells:
+            fit = dict(cx=cx, cz=cz, kx=1.0, kz=1.0, dx=x - cx, dz=z - cz)
+            q = dict(t, parts=[moved_part(p, fit) for p in t['parts']])
+            q['centre'] = (x, z)
+            if prop_off_ground(q, ground, lift):
+                continue
+            ss = standing_samples_of(q, ground, lift, thing_dy)
+            mine = {}
+            for s in ss:
+                mine.setdefault(cell_of_sample(s), set()).add(s)
+            if any(walkable(fm, *c) and not (0 <= c[0] < w and 0 <= c[1] < h and flower(*c)) and len(m) >= OVER_MIN for c, m in mine.items()):
+                continue
+            if any(ss & sets[j] for c in mine for j in holds.get(c, ()) if j != i):
+                continue
+            chosen = (x, z, fit, ss)
+            break
+        name = next((n for p in t['parts'] for n, _ in p['tris'] if n), '?')
+        box = [round(v, 2) for v in _thing_box(t)]
+        if chosen is None:
+            why = f'no free blocked cell within {RESEAT_REACH}'
+            res['left_out'].append(dict(thing=name, box=box, why=why))
+            res['notes'].append(f're-seat: {name} at {box}: {why}: not drawn')
+            continue
+        x, z, fit, ss = chosen
+        for c in list(holds):
+            holds[c].discard(i)
+        sets[i] = ss
+        for c in {cell_of_sample(s) for s in ss} | {(x, z)}:
+            holds.setdefault(c, set()).add(i)
+        for p in t['parts']:
+            res['moved'][p['key']] = fit
+        res['notes'].append(f're-seat: {name} moved ({fit["dx"]:.2f}, {fit["dz"]:.2f}) to cell ({x}, {z})')
+    return res
+
+
 def over_walked_props(parts, fm, ground, free=(), lift=None, thing_dy=None, keep=(), middle_cull=True, movable=('prop', 'sign')):
     """Rule P (OVER-WALKED-CELLS-1221): each prop or sign (`things`) that holds a cell one walks on named by the census where the cell reaches 8 samples only with it
     (`over_walked`'s measure, over every thing that stays) is

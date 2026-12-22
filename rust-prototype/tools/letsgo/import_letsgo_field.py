@@ -3893,7 +3893,22 @@ def prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_ce
     is moved off it (md['shift'], as a footprint fit is), cut by pieces (md['prop_trim'], the triangle keys `drop` looks them up by) or taken whole
     (md['over_gone'], the part keys, added to what the cull takes). Not on a cave map. Returns the parts, the moved ones in place."""
     md['prop_trim'], md['over_gone'] = set(), set()
-    if md['cave'] or not aparts:
+    if not aparts:
+        return aparts
+
+    def shifted(moved):
+        tx0, tz0 = md['root'][0], md['root'][1]
+        for key, f in moved.items():
+            md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+
+    # RE-SEAT: a prop whose middle stands on a walked cell is moved to a blocked cell before the cull looks at it (caves too)
+    seat = area_rules.reseat(aparts, fm, ground_final.frozen() if hasattr(ground_final, 'frozen') else ground_final, set(placed) | set(md['shift']), lift, thing_dy)
+    for line in seat['notes']:
+        log(f'{mid}: {line}')
+    md['props_left_out'] = seat['left_out']
+    shifted(seat['moved'])
+    aparts = [area_rules.moved_part(p, seat['moved'][p['key']]) if p['key'] in seat['moved'] else p for p in aparts]
+    if md['cave']:
         return aparts
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
@@ -6000,6 +6015,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it (`up`, defined above the scene fits).
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north, thing_dy=thing_dy)
         culled = culled | md.get('over_gone', set())      # rule P: the props that have no place near (prop_fits)
+        report['props_left_out'] = report.get('props_left_out', []) + md.get('props_left_out', [])
         # forest-crownless (BUG-36ea3b24): a tall trunk that ends bare (no leaf card within BARE_REACH of its cut top) over cells FireRed blocks is taken out whole; its cells
         # are tree cells for the fill, which plants the model's own tree there (a map's tree count never falls: a cell the fill cannot plant is named below)
         bare_out = [(t_, c_) for t_ in kept for c_ in [area_rules.bare_trunk(t_, fm, ground_final, up, thing_dy)] if c_]
@@ -6904,7 +6920,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'], buildings_left_out=report.get('buildings_left_out', []),
                           standins=report['standins'], buildings=report['buildings'],
-                          no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', [])),
+                          no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', []),
+                          props_left_out=report.get('props_left_out', [])),
                  models=[dict(model=md['row']['model'], area=md['area'], root=md['row']['root'], band=md['row']['band'],
                               how=md['row']['how']) for md in md_list])
     if door_report_kept(panel_scene, report['door_panels']):

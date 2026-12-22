@@ -1253,3 +1253,26 @@ def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_
     assert (4, 0) in spared and (4, 0) not in walls
     assert (4, 0) in area_rules.mound_cells(fm)
     assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
+
+
+def test_a_prop_with_its_middle_on_a_walked_cell_is_seated_on_the_nearest_blocked_cell():
+    """RE-SEAT: a lamp of the map's own model standing on a cell FireRed walks was taken away; it is moved to the nearest free blocked cell."""
+    fm = made_map(['......', 'XXXXXX', '......', '......', '......'])
+    ground = lambda x, z: 0.0
+    lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
+    res = area_rules.reseat([lamp], fm, ground)
+    assert not res['left_out'], res
+    moved = area_rules.moved_part(lamp, res['moved'][lamp['key']])
+    assert area_rules.cell_of(*moved['centre']) == (3, 1), moved['centre']
+    assert not any(area_rules.walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in area_rules.standing_samples_of(dict(kind='prop', parts=[moved], centre=moved['centre'], bbox=moved['bbox']), ground))
+    gone, kept, n = area_rules.cull([moved], fm, ground)
+    assert lamp['key'] not in gone and len(kept) == 1
+
+
+def test_a_prop_with_no_place_is_named_not_lost():
+    fm = made_map(['......'] * 5)
+    lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
+    res = area_rules.reseat([lamp], fm, lambda x, z: 0.0)
+    assert not res['moved'] and [r['thing'] for r in res['left_out']] == ['lamp01_x'] and res['left_out'][0]['why'], res
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.reseat(" in src and "props_left_out=report.get('props_left_out', [])" in src
