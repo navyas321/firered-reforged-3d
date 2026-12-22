@@ -780,6 +780,10 @@ impl Session {
     }
     /// The save of the game as it is now.
     fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
+        encode(&self.save_record(game)?)
+    }
+    /// What `save_bytes` writes down, not yet written down.
+    fn save_record(&mut self, game: &Game) -> Result<Save, String> {
         // QuestLog_CutRecording: the scene under way is kept as it stands, with the save (quest_log.c SaveQuestLogData).
         self.quest.cut(&mut self.state.quest_log);
         self.absorb_fixture_items(game);
@@ -799,7 +803,7 @@ impl Session {
             actor_initialized: self.actor_initialized,
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
         };
-        serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())
+        Ok(saved)
     }
     fn write_save(&mut self, path: &Path, bytes: Vec<u8>) -> Result<(), String> {
         // V3-5: write a temporary file, keep the save it replaces as the one previous file, then move the new one
@@ -970,16 +974,19 @@ impl Session {
         // The one autosave is left as it is: it may be another game's (H-3), and CONTINUE takes the newer.
         Ok(format!("{} saved the game.", self.state.player_name()))
     }
-    /// The same, its file work on a thread of its own (BUG-24511ded: a map change makes one due, and the write held that frame). The bytes are made here, from the
-    /// game as it is now.
+    /// The same, its file work on a thread of its own (BUG-24511ded: a map change makes one due, and the write held that frame). The record is taken here, from the
+    /// game as it is now; it is turned into bytes and written on that thread.
     pub fn save_recovery_behind(&mut self, game: &Game) -> Result<(), String> {
         if !self.active || !self.autosave {
             return Ok(());
         }
-        let (path, bytes) = (self.recovery_path(), self.save_bytes(game)?);
+        let (path, record) = (self.recovery_path(), self.save_record(game)?);
         finish_writing(&path)?;
         let file = path.clone();
         let write = std::thread::spawn(move || {
+            let bytes = encode(&record)?;
+            #[cfg(test)]
+            ENCODED_ON.lock().unwrap_or_else(|e| e.into_inner()).push((path.clone(), std::thread::current().id()));
             let pending = path.with_extension("pending");
             std::fs::write(&pending, bytes).and_then(|()| std::fs::rename(&pending, &path)).map_err(|e| e.to_string())
         });
@@ -994,6 +1001,15 @@ impl Session {
         self.store(&self.recovery_path(), game)
     }
 }
+
+/// A save record as the file's bytes.
+fn encode(saved: &Save) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(saved).map_err(|e| e.to_string())
+}
+
+/// The thread each autosave was turned into bytes on, by file.
+#[cfg(test)]
+static ENCODED_ON: std::sync::Mutex<Vec<(PathBuf, std::thread::ThreadId)>> = std::sync::Mutex::new(Vec::new());
 
 /// The autosaves on their way to the disk, by file: every other write, read or removal of that file waits for its own (`finish_writing`).
 static WRITING: std::sync::Mutex<Vec<(PathBuf, std::thread::JoinHandle<Result<(), String>>)>> = std::sync::Mutex::new(Vec::new());
@@ -2221,6 +2237,9 @@ pub(crate) mod tests {
         session.save_recovery_behind(&game).unwrap();
         assert!(writing(&recovery_path(&path)), "the write is another thread's");
         finish_writing(&recovery_path(&path)).unwrap();
+        // the frame of the crossing does not turn the save into bytes either: the writing thread does
+        let on: Vec<_> = ENCODED_ON.lock().unwrap().iter().filter(|(p, _)| *p == recovery_path(&path)).map(|(_, t)| *t).collect();
+        assert!(on.len() == 1 && on[0] != std::thread::current().id(), "made into bytes on {on:?}");
         let written = read_save(&recovery_path(&path), &session.data, &world).unwrap();
         assert_eq!(written.exploration_fixture.map, "pallet");
         assert!(!recovery_path(&path).with_extension("pending").exists());

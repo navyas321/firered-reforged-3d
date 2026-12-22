@@ -395,8 +395,9 @@ UndergroundPath | 2ae 29d | lamp | floor lamp
 UndergroundPath | 2af 2b6 2b7 2be 2bf 2b4 2b5 2bc 2bd 2c4 2c5 2b8 2b9 2c6 2c7 2c0 2c1 2c2 2c3 | stairs | tunnel stairs with a yellow rail (2c0 to 2c3 the warp cells)
 General | 110 118 111 119 112 11a 113 11b 120 121 131 123 128 12a 12b 12c 130 1cb 1cc 1d3 1d4 1d0 1d2 1d9 1e0 1e2 212 213 21a 21b | sea | sea water, its shore edges and rocks in it (harbors, the SS Anne dock; MB_OCEAN_WATER)
 General | 1c1 | wall | pale dock edge (SS Anne dock)
-IslandHarbor | 28c 28e 28f 294 295 296 297 29d 2ac 2ad 2ae 2af | pier | walkable pier with rails and a ladder into the sea
-IslandHarbor | 288 289 28a 290 298 2c3 2c4 2cb 2c5 2c6 2cd | wall | harbor building walls, pillars and the railing along the quay
+IslandHarbor | 28c 28d 28e 28f 294 295 296 297 29d 2a5 | quay rail | the quay's green railings and posts, standing on floor
+IslandHarbor | 2ac 2ad 2ae 2af | sea | the sea at the pier's end: its rock rim and the gangway's cell (MB_OCEAN_WATER)
+IslandHarbor | 288 289 28a 290 298 2c3 2c4 2cb 2c5 2c6 2cd | wall | harbor building walls and pillars
 IslandHarbor | 2c0 2c1 2c2 2c8 2c9 2ca | doorway | 3x2 harbor door (2c9 walkable)
 VermilionCity | 325 | unclear | white post on the quay: a bollard
 VermilionCity | 2d4 2d5 2d6 2ff 306 307 30b 30c 30d | doorway | 3x3 dock gate with a shutter (2ff walkable)
@@ -475,7 +476,6 @@ TrainerTower | 2fb 382 2fd | counter | 0.19.0 rooms-sevii-by-rule: the front edg
 TrainerTower | 31c 378 371 31e 31f 379 321 322 32a 331 332 339 33a 346 373 37c 343 37b 340 341 325 326 32d 335 336 33d 33e 347 329 32e | wall | 0.19.0 rooms-sevii-by-rule: the tower's sloped glass corners round the roof and its front below it, every cell blocked: wall (was unclear: diagonal blue and green glass panels)
 IslandHarbor | 291 299 | monitor | 0.19.0 rooms-sevii-by-rule: the grey box with a screen on the wall beside the harbour door, blocked: a screen hung on the wall (was unclear: a ticket machine or an intercom)
 IslandHarbor | 292 29a | window | indoor-wall-details: the small window in the harbour's red wall, 1x2
-IslandHarbor | 28d 2a5 | rail | the green railing along the quay (seen beside FireRed's drawing)
 FuchsiaGym | 298 299 2a0 2a1 | window | indoor-wall-details: the barred window, 2x2
 CeladonGym | 284 | window | indoor-wall-details: the arched window's top (its foot is 28c)
 School | 28d 28f | window end | indoor-wall-details: the two ends of the row of windows (a kind of their own: the window a released room shipped stays as it is)
