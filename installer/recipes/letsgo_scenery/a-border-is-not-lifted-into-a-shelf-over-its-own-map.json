@@ -1,0 +1,9 @@
+{
+  "id": "a-border-is-not-lifted-into-a-shelf-over-its-own-map",
+  "areas": [
+    "saffron_connection"
+  ],
+  "changes": "A blocked border cell no longer takes the height of the map beside where that is more than two tiles from its own map's ground: Saffron Connection's north row stood at Route 5's height, 4.3 tiles up, a level sheet in the air over its trees and buildings",
+  "gains": "no sheet in the air along Saffron Connection's north edge",
+  "at": "1.4.0"
+}
