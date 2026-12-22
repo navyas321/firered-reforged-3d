@@ -735,9 +735,12 @@ def write_stairs(path, tops, risers, rates, files=()):
     for quad, mat in risers:
         by_mat.setdefault(mat, ([], []))[1].append(quad)
     prims = []
+    named = plain = 0      # quads whose picture was found by the material's name / left with none
     for n, (mat, (flat, upright)) in enumerate(sorted(by_mat.items())):
         r = rates.get(mat)
         src = r[1] if r else next((f for f in files if _has_picture(f, mat)), None)
+        named += (not r and src is not None) * (len(flat) + len(upright))
+        plain += (src is None) * (len(flat) + len(upright))
         png = None
         if src:
             j, b, start = _read(src)
@@ -773,7 +776,7 @@ def write_stairs(path, tops, risers, rates, files=()):
     g.j['nodes'].append(dict(name='cave_stairs', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
-    return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
+    return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[], named=named, plain=plain)
 
 
 def one_water(has_sea, ponds, sea_levels):

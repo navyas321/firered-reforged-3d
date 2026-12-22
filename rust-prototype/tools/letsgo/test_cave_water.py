@@ -425,6 +425,8 @@ def test_a_tread_material_with_no_rate_takes_its_picture_from_the_files(tmp_path
     g.save(src)
     quad = (0.0, 0.0, 1.0, 1.0, 0.5)
     bare = harbour_rules.write_stairs(str(tmp_path / 'bare.glb'), [(quad, 'rockfloor')], [], {})
+    assert (bare['named'], bare['plain']) == (0, 1)
     assert bare['images'] == 0, 'with no rate and no files the quad has no picture (the white stairs)'
     got = harbour_rules.write_stairs(str(tmp_path / 'got.glb'), [(quad, 'rockfloor')], [], {}, files=[src])
+    assert (got['named'], got['plain']) == (1, 0)
     assert got['images'] == 1, 'the picture of the material of that name is written with it'

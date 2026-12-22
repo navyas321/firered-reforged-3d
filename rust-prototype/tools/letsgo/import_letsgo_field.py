@@ -1201,6 +1201,8 @@ def cave_treads(mid, fm, grid, res, out, entries_out, log=print):
     risers = [(r['riser'], wall or tread(r['cell'])) for r in got['risers']]
     dst = os.path.join(out, '%s_stairs.glb' % mid)
     info = harbour_rules.write_stairs(dst, tops, risers, rates, files=files)
+    named, plain = info.pop('named', 0), info.pop('plain', 0)      # the manifest keeps its own keys
+    log(f"{mid}: cave stairs pictures: {named} quad(s) took their picture by the material's name, {plain} stayed plain")
     entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source="the cave's stairs (CAVE-FALLS-STAIRS part S): treads laid where the model's floor over a flight has none",
                             sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     log(f"{mid}: cave stairs: {len(got['treads'])} tread(s) on {len(got['cells'])} cell(s) {sorted(got['cells'])[:6]}, {cut} floor triangle(s) cut under them (CAVE-FALLS-STAIRS S)")
