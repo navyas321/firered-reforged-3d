@@ -402,9 +402,20 @@ def fit(path, target, log=print, name=''):
     kz = min(SCALE_MAX, max(SCALE_MIN, (target[3] - target[2]) / (have[3] - have[2])))
     mx, mz = (target[0] + target[1]) / 2.0, (target[2] + target[3]) / 2.0
     ox, oz = (have[0] + have[1]) / 2.0, (have[2] + have[3]) / 2.0
-    stretch(path, kx, kz, mx - ox * kx, mz - oz * kz)
+    moved = (kx, kz, mx - ox * kx, mz - oz * kz)
+    stretch(path, *moved)
     log(f'block_fit: {name}: fitted onto x {target[0]:.2f}..{target[1]:.2f} z {target[2]:.2f}..{target[3]:.2f}, x {kx:.2f} z {kz:.2f}')
-    return kx, kz
+    return moved
+
+
+def leaf_place(pl, door, stretch_, face):
+    """Rule d: the leaf of a fitted building's door stands at the entry's face. `pl` is the building's placement (src the model's door point at `dst`, `scale`,
+    `axis`), `stretch_` the fit's (kx, kz, dx, dz); the answer is the placement the door panel is set by (the building's own stays as it is)."""
+    ax, az = pl.get('axis') or (1.0, 1.0)
+    ax, az = ax * stretch_[0], az * stretch_[1]
+    k = pl['scale']
+    dx, dz = door['centre'][0] - pl['src'][0], door['centre'][1] - pl['src'][1]
+    return dict(pl, axis=(ax, az), dst=(face[0] - dx * k * ax, face[1] - dz * k * az))
 
 
 def run(mid, fm, houses, log=print, ours=None):
@@ -435,7 +446,7 @@ def run(mid, fm, houses, log=print, ours=None):
             continue
         for h, target in zip(here, targets(box, here)):
             name = f'{mid}: building of entry {h["entries"][0]["cells"][0]}'
-            fit(h['path'], target, log, name)
+            h['stretch'] = fit(h['path'], target, log, name)
             close_ends(h['path'], log, name)
             for e in h['entries']:
                 face, side, width = faces(fm, e)

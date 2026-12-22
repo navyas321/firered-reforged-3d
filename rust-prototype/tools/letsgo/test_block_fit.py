@@ -177,3 +177,26 @@ def test_the_importer_hands_the_step_its_placed_buildings():
     assert [h['path'] for h in houses] == ['x_0.glb']
     assert houses[0]['entries'] == [own, shared], 'a way in drawn by the building is its own; a cave is none of a block'
     assert (4.0, 3.5) in houses[0]['doors']
+
+
+def test_an_arrow_warp_beside_a_building_is_one_of_its_ways_in():
+    import import_letsgo_field as F
+    own = dict(cells=[(2, 3)], at=(2.0, 3.0), kind='house', map='a')
+    arrow = dict(cells=[(6, 2)], at=(6.0, 2.0), kind='gate', map='b', arrow='left', step=(-1, 0))
+    pl = dict(src=(0.0, 0.0), dst=(2.0, 3.5), scale=1.0, keep=set())
+    houses = F.block_houses([own, arrow], {(2.0, 3.0): 'x_0.glb'}, {(2.0, 3.0): (pl, {}, {})}, {(2.0, 3.0): {(2, 2), (5, 2)}}, lambda rec, d: [])
+    assert houses[0]['entries'] == [own, arrow], 'the walked cell stands before the building: the cell the arrow points into is under it'
+
+
+def test_the_leaf_of_a_fitted_building_stands_at_the_entry():
+    import import_letsgo_field as F
+    pl = dict(src=(10.0, 20.0), dst=(3.0, 3.0), scale=0.8, axis=None, dy=0.0, keep=set())
+    door = dict(node='town_door01', centre=(11.0, 20.0))
+    moved = block_fit.leaf_place(pl, door, (1.25, 0.9, -1.0, 0.4), (4.0, 3.5))
+    rec = dict(name='town', root=(10.0, 20.0, 0.01))
+    (_, _, groot, _, fit, _), = F.panel_jobs([(moved, rec, dict(at=(4.0, 3.0), cells=[(4, 3)]), door)])
+    ux = (door['centre'][0] - rec['root'][0]) / F.SCALE
+    sx = (moved['src'][0] - rec['root'][0]) / F.SCALE
+    at = groot[0] + groot[2] * (sx + fit[0] * (ux - sx)) if fit else groot[0] + groot[2] * ux
+    assert abs(at - 4.0) < 1e-6, at
+    assert pl['axis'] is None, 'the building keeps its own placement'

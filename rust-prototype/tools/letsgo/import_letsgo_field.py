@@ -3425,7 +3425,10 @@ def block_houses(entries, glb_of, pl_of, covers, parts_of):
         at = tuple(e['at'])
         if e['kind'] == 'cave' or at in glb_of:
             continue
-        host = next((h for a, h in by_at.items() if any(tuple(c) in covers.get(a, ()) for c in e['cells'])), None)
+        # its own cells, and for an arrow warp the cells the arrow points into (SF-4f: the walked cell stands before the building)
+        sx, sz = e.get('step') or (0, 0)
+        face_cells = [(c[0] + k * sx, c[1] + k * sz) for c in e['cells'] for k in (0, 1)]
+        host = next((h for a, h in by_at.items() if any(c in covers.get(a, ()) for c in face_cells)), None)
         if host is not None:
             host['entries'].append(e)
     return list(houses.values())
@@ -5818,10 +5821,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         timed_place(e, final=True)
         return tuple(e['at']) in covers
     doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
+    opened, leaves = set(), {}
     if md_list and not fm.get('indoor'):      # rule B (D-1363): every building on a FireRed block stands on the block, its doorway cut at the entry
-        blocked, refitted = block_fit.run(mid, fm, block_houses(all_entries, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d)),
+        stepped = [dict(e_, step=block_fit.way_in(fm, e_, e_['cells'][0])) if e_.get('arrow') else e_ for e_ in all_entries]
+        blocked, refitted = block_fit.run(mid, fm, block_houses(stepped, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d)),
                                           log=log, ours=_block_tiles(maps))
         doorless |= blocked      # rule e: no cell of a block is a fill cell
+        opened |= {tuple(e_['at']) for h_ in refitted for e_ in h_['entries']}      # their doorways are cut: no back opening over them
+        leaves.update({tuple(e_['at']): (h_['stretch'], block_fit.faces(fm, e_)[0]) for h_ in refitted for e_ in h_['entries']})
         if refitted:
             shas = {os.path.basename(h['path']) for h in refitted}
             for e_ in entries_out:
@@ -5991,7 +5998,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     back_cells = []
     for e_o in all_entries:
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
-        if o_ is None:
+        if o_ is None or tuple(e_o['at']) in opened:
             continue
         drawn_ = tuple(e_o['at']) in glb_of
         if drawn_ and not turned_away(fm, e_o, pl_of[tuple(e_o['at'])][2]):
@@ -7146,7 +7153,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         os.remove(fills_path)
     clock.mark('fill_meshes')
     # find-building-doors-black-holes: the doors' panels, one more scene of the map.
-    panel_scene, report['door_panels'] = map_door_panels(mid, meet_jobs + shared_panel_jobs, models, out, log, fm)
+    panels = [(block_fit.leaf_place(j[0], j[3], *leaves[tuple(j[2]['at'])]), *j[1:]) if tuple(j[2]['at']) in leaves else j for j in meet_jobs + shared_panel_jobs]
+    panel_scene, report['door_panels'] = map_door_panels(mid, panels, models, out, log, fm)
     if panel_scene:
         entries_out.append(panel_scene)
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
