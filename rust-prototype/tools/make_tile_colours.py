@@ -25,7 +25,9 @@ def tileset_folders(decomp):
     """{'primary/general': (metatiles.bin, tiles.png, palettes folder)} for every tileset of headers.h, the files found by the symbols it names."""
     src = pathlib.Path(decomp) / 'src' / 'data' / 'tilesets'
     # (a few tilesets' pictures and palettes are declared in src/graphics.c: GenericBuilding1's)
-    graphics = (src / 'graphics.h').read_text(encoding='utf-8') + (pathlib.Path(decomp) / 'src' / 'graphics.c').read_text(encoding='utf-8')
+    graphics_c = (pathlib.Path(decomp) / 'src' / 'graphics.c').read_text(encoding='utf-8')
+    # src/graphics.c holds both versions' title logos in two #ifdef blocks: the LeafGreen one is never read
+    graphics = (src / 'graphics.h').read_text(encoding='utf-8') + re.sub(r'(?ms)^#ifdef LEAFGREEN\b.*?^#endif[^\n]*\n', '', graphics_c)
     metatiles = (src / 'metatiles.h').read_text(encoding='utf-8')
     included = {}      # {symbol: the folder of the file it includes}
     for symbol, path in re.findall(r'(g\w+)\[\]\s*=\s*INCBIN_U(?:8|16|32)\("([^"]+)"', graphics + metatiles):
