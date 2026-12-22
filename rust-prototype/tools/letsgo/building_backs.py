@@ -26,6 +26,33 @@ def host_extent(host_glb, face, side):
     return near - sign * face[axis // 2], sign * near, far - near
 
 
+def wall_at(host_glb, face, into, floor, half=0.4):
+    """BUG-9580f001 (door-slab-loose): how far behind `face` (x, z) the host's own wall stands at a door's height, along `into` (the unit step into the building),
+    within `half` of the face's middle along the wall: an eave over it and a step at its foot are no wall. 0 where nothing stands there."""
+    ax, az = into
+
+    def clip(poly, value, bound, below):
+        out = []
+        for i, a in enumerate(poly):
+            b = poly[(i + 1) % len(poly)]
+            va, vb = value(a), value(b)
+            ina, inb = (va <= bound, vb <= bound) if below else (va >= bound, vb >= bound)
+            if ina:
+                out.append(a)
+            if ina != inb:
+                t = (bound - va) / (vb - va)
+                out.append(tuple(p + (q - p) * t for p, q in zip(a, b)))
+        return out
+    across = lambda v: (v[0] - face[0]) * -az + (v[2] - face[1]) * ax
+    near = []
+    for tri in scene_ground.world_tris(host_glb):
+        poly = list(tri)
+        for value, bound, below in ((across, -half, False), (across, half, True), (lambda v: v[1], floor + 0.3, False), (lambda v: v[1], floor + 1.2, True)):
+            poly = clip(poly, value, bound, below) if poly else poly
+        near += [(v[0] - face[0]) * ax + (v[2] - face[1]) * az for v in poly]
+    return min(near) if near else 0.0
+
+
 def spans(host_glb, face, side):
     """route16-black-panels: whether the host stands in the row (or column) the way in is on. A building of the same room that stands beside that
     row has no wall there to open: a frame and a dark inside drawn for it stood alone on the grass (Route 16's south gate, the north one as host)."""
