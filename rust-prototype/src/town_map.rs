@@ -448,7 +448,7 @@ mod tests {
     use super::*;
 
     fn map() -> TownMap {
-        let mut m = TownMap { pages: vec![Page { id: "kanto".into(), grid: vec![vec![NONE.into(); 3]; 2], sections: vec![] }], ..Default::default() };
+        let mut m = TownMap { pages: vec![Page { id: "kanto".into(), grid: vec![vec![NONE.into(); 3]; 2], sections: vec![], dungeons: Vec::new() }], ..Default::default() };
         m.pages[0].grid[0][1] = "MAPSEC_PALLET_TOWN".into();
         m.pages[0].grid[1][2] = "MAPSEC_ROUTE_1".into();
         m.pages[0].grid[1][0] = "MAPSEC_ROUTE_4_POKECENTER".into();
