@@ -3180,7 +3180,7 @@ fn fill_rows(
             match kinds {
                 Some((first_kind, more)) => {
                     let tree = if kind == 0 { first_kind } else { &more[kind - 1] };
-                    trees.push(TreeSpec { key: (map_tag(id), lx, lz, tree.id()), scene: tree.clone(), at: Vec3::new(tx, y, tz), seed, casts: border_tree_casts((lx, lz), w, h) });
+                    trees.push(TreeSpec { key: (map_tag(id), lx, lz, tree.id()), scene: tree.clone(), at: Vec3::new(tx, y, tz), seed });
                 }
                 None => loose(y, tx, tz),
             }
@@ -4708,22 +4708,6 @@ fn piece_parts(scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f3
     (SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
         Transform::from_translation(at).with_rotation(rotation).with_scale(Vec3::splat(scale)))
 }
-/// How far (cells) past its map a border tree's shadow can reach a walked cell: the sun drops it 0.6 tiles a tile of height, and the crown is a tile wide.
-const TREE_SHADOW_REACH: i32 = 4;
-/// cerulean-pieces: whether a border tree at `local` (its owner's own cells: the owner is the nearest map) casts a shadow. One behind the first rows
-/// throws it only on the fill's other trees and ground, and was drawn into up to three shadow cascades for it.
-fn border_tree_casts((x, z): (i32, i32), w: i32, h: i32) -> bool {
-    let past = |v: i32, len: i32| (-v).max(v - (len - 1)).max(0);
-    past(x, w).max(past(z, h)) <= TREE_SHADOW_REACH
-}
-/// A border tree that casts nothing: every mesh of its scene once it stands (NotShadowCaster is not handed down from the root).
-fn no_tree_shadow(ready: On<bevy::scene::SceneInstanceReady>, children: Query<&Children>, meshes: Query<(), With<Mesh3d>>, mut c: Commands) {
-    for e in children.iter_descendants(ready.entity) {
-        if meshes.contains(e) {
-            c.entity(e).try_insert(NotShadowCaster);
-        }
-    }
-}
 /// One tree of the border fill, kept across crossings (area-change stutter): a tree is the owner map's own cell, so the same
 /// cell is the same tree whichever map the player stands on, and a border moves it instead of making it again.
 pub(super) type TreeKey = (u64, i32, i32, AssetId<Scene>);
@@ -4732,8 +4716,6 @@ pub(super) struct BorderTree(TreeKey);
 /// A tree the border fill wants, in the current map's frame.
 #[derive(Clone)]
 pub(super) struct TreeSpec {
-    /// Whether its shadow can reach a cell one walks on (`border_tree_casts`).
-    casts: bool,
     key: TreeKey,
     scene: Handle<Scene>,
     at: Vec3,
@@ -5516,10 +5498,7 @@ pub(super) fn border_trees(mut c: Commands, mut trees: ResMut<BorderTrees>, s: R
     }
     for i in &plan.make {
         let w = all[*i];
-        let mut tree = c.spawn((BorderTree(w.key), piece_parts(&w.scene, w.at, w.seed, 0.8, 0.012), if *i < shown { Visibility::Inherited } else { Visibility::Hidden }));
-        if !w.casts {
-            tree.observe(no_tree_shadow);
-        }
+        c.spawn((BorderTree(w.key), piece_parts(&w.scene, w.at, w.seed, 0.8, 0.012), if *i < shown { Visibility::Inherited } else { Visibility::Hidden }));
     }
     trees.dirty = !plan.done;
 }
@@ -11239,22 +11218,5 @@ mod sway_seen_tests {
         let mut want = vec![seen, loading];
         want.sort();
         assert_eq!(swayed, want);
-    }
-}
-
-#[cfg(test)]
-mod border_shadow_tests {
-    use super::*;
-
-    /// cerulean-pieces: a border tree casts where its shadow reaches a cell one walks on (inside a map), and only there.
-    #[test]
-    fn a_border_tree_next_to_a_walked_cell_still_casts() {
-        let (w, h) = (20, 12);
-        for at in [(-1, 5), (20, 0), (7, -1), (7, 12), (-4, -4), (23, 15)] {
-            assert!(border_tree_casts(at, w, h), "{at:?} is within the shadow's reach of the map");
-        }
-        for at in [(-5, 5), (24, 0), (7, -5), (7, 16), (-30, -30)] {
-            assert!(!border_tree_casts(at, w, h), "{at:?} lies behind the first rows");
-        }
     }
 }
