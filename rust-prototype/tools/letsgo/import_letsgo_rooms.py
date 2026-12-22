@@ -5913,7 +5913,7 @@ def laid_tris(tris, move):
     return out
 
 
-def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem, people=(), surfaces=None):
+def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem, people=(), surfaces=None, seats=None, dropped=None):
     """O6, O7: ({"floor": {path, box}, "sides": {side: {path}}}, [{path, at, turn, scale}]) of a room that fits its model, written beside its pieces;
     (None, []) for a room that does not. Boxes and places are in FireRed's cells, edge to edge (cell x spans x..x+1). `taken`: parts the pieces are cut
     from. `walkable`: FireRed's open cells; `cell_kinds`: the kinds of its cells."""
@@ -6037,6 +6037,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                     held["W"].append((z - fz0, z + 1 - fz0))
                 elif x >= fx1 - 1:
                     held["E"].append((z - fz0, z + 1 - fz0))
+    stood, loose = set(), []      # D-1403: the cells the extras stand on; the parts that do not stand where Let's Go has them
     for i in tops:
         e = extents.get(i)
         if not e or i in used or i in taken_under or i in walls or e[1][0] >= FLOOR_Y + 2.8 * UNIT or e[1][1] <= FLOOR_Y:
@@ -6063,16 +6064,84 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             at[k] = origin + to
             held[side].append((to - width / 2, to + width / 2))
         elif not own_room.stands_on_blocked(((x0, x1), (z0, z1)), lambda x, z: (x, z) not in walkable, pieces):
-            continue          # over a walked cell: never drawn
+            loose.append((i, side))      # over a walked cell or a piece's: D-1403
+            continue
+        else:
+            stood |= {(x, z) for x in range(int(x0 + 1e-6), int(x1 - 1e-6) + 1) for z in range(int(z0 + 1e-6), int(z1 - 1e-6) + 1)}
         centre = ((e[0][0] + e[0][1]) / 2, FLOOR_Y, (e[2][0] + e[2][1]) / 2)
         extras.append({"path": written(mdl.triangles([i]), f"extra_{len(extras)}", centre), "at": [round(at[0], 3), round(at[1], 3)], "turn": 0, "scale": 1.0,
                        "source": mdl.key + ":" + mdl.name(i)})
+    for kind in walked_things(mdl, loose, outline, fr_box, walkable, pieces | stood, seats or {}, written, extras, dropped):
+        shell.setdefault("taken", []).append(kind)
     # (where the posters hang, in FireRed's cells: FireRed's own wall thing there is not borrowed too)
     at_cell = lambda side, v: lay(v, v)[0 if side == "N" else 1]
     shell["hung"] = {side: [(round(at_cell(side, a), 2), round(at_cell(side, b), 2), words) for a, b, words in got] for side, got in spans.items()}
     if shell["sides"] and not shell.get("floor"):
         shell["box"] = [[fx0, fz0], [fx1, fz1]]      # review-1700 W1: sides with no floor still say where they stand, or the game draws none
-    return (shell if shell.get("floor") or shell["sides"] else None), extras
+    return (shell if shell.get("floor") or shell["sides"] or shell.get("taken") else None), extras
+
+
+def seat_words(kind):
+    """D-1403 (a): the words a thing of Let's Go's carries to stand for FireRed's seat, table or plant of `kind`; empty for every other kind."""
+    for word, words in (("sofa", {"sofa"}), ("stool", {"chair", "stool"}), ("chair", {"chair", "stool"}), ("table", {"table"}), ("plant", {"plant", "flower"})):
+        if word in kind:
+            return words
+    return set()
+
+
+def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, extras, dropped):
+    """D-1403: Let's Go's things that do not stand where it has them (`loose`: [(part, side)]): (a) where FireRed has a seat, table or plant on or beside,
+    Let's Go's own is taken for it (`seats` {kind: [run cells]}); (b) another slides to the nearest blocked, empty cells within one; (c) a flat or hung one
+    lies where it is; (d) what fits none of these is not drawn and is named in `dropped`. Adds to `extras`; returns the kinds (a) drew."""
+    (fx0, fx1), (fz0, fz1) = fr_box
+    lumps = []
+    for i, side in loose:
+        parts = mdl.lumps(i) if hasattr(mdl, "lumps") else [(None, mdl.triangles([i]))]
+        for _, tris in parts:
+            pts = [t[2][0][v] for t in tris for v in t[1]]
+            if pts:
+                box = (min(q[0] for q in pts), max(q[0] for q in pts), min(q[2] for q in pts), max(q[2] for q in pts))
+                lumps.append((box, (min(q[1] for q in pts), max(q[1] for q in pts)), [(i, side, t) for t in tris]))
+    things = []
+    for t in own_room.things_apart(lumps, UNIT):
+        x0, x1, z0, z1 = t["box"]
+        parts = sorted({i for i, _, _ in t["tris"]})
+        (a, b), (c, d) = outline((x0, x1), (z0, z1))
+        things.append(dict(t, box=((a, b), (c, d)), model=t["box"], parts=parts, words=set().union(*(material_words(mdl, i, tokens(mdl.name(i))) for i in parts))))
+
+    def put(t, at):
+        x0, x1, z0, z1 = t["model"]
+        tris = [tri for _, _, tri in t["tris"]]
+        extras.append({"path": written(tris, f"extra_{len(extras)}", ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2)), "at": [round(at[0], 3), round(at[1], 3)],
+                       "turn": 0, "scale": 1.0, "source": mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"])})
+    used, drawn = set(), []
+    for kind, runs in sorted(seats.items()):
+        got = own_room.takes(runs, [t if n not in used else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
+        if got is None:
+            continue
+        for cells, n in zip(runs, got):
+            put(things[n], (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5))
+        used |= set(got)
+        drawn.append(kind)
+    blocked = lambda x, z: (x, z) not in walkable and fx0 <= x < fx1 and fz0 <= z < fz1
+    for n, t in enumerate(things):
+        if n in used:
+            continue
+        (x0, x1), (z0, z1) = t["box"]
+        at = ((x0 + x1) / 2, (z0 + z1) / 2)
+        high = t["y"][1] - t["y"][0]
+        thin = min(x1 - x0, z1 - z0) <= 0.25 and any(side for _, side, _ in t["tris"])
+        if high <= own_room.FLAT_HIGH * UNIT or thin:
+            put(t, at)
+            continue
+        shift = own_room.slide_to_blocked(t["box"], blocked, held)
+        if shift is None:
+            if dropped is not None:
+                dropped.append(mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"]))
+            continue
+        put(t, (at[0] + shift[0], at[1] + shift[1]))
+        held = held | {(x, z) for x in range(int(x0 + shift[0] + 1e-6), int(x1 + shift[0] - 1e-6) + 1) for z in range(int(z0 + shift[1] + 1e-6), int(z1 + shift[1] - 1e-6) + 1)}
+    return drawn
 
 
 def make_rooms(run, rooms, log=print, announce=None):
@@ -7163,9 +7232,20 @@ def make_rooms(run, rooms, log=print, announce=None):
             cell_kinds = {fr_kind_at(fr, table, [x, z], rooms_data["corrections"], name) for x, z in walked}
             surfaces = {tuple(c): entry["pieces"]["counter"]["size"][1] for p in plans[name] if p["kind"] == "counter" for c in p["cells"]
                         } if str(entry["pieces"].get("counter", {}).get("source", "")).startswith("made:") else {}
+            # D-1403 (a): the seats, tables and plants FireRed has that the room's own model did not already give
+            seats = {k: [p["cells"] for p in plans[name] if p["kind"] == k] for k, v in entry["pieces"].items()
+                     if seat_words(k) and not frozen(name) and not str(v.get("source", "")).startswith(own.key + ":")}
+            dropped = []
             shell, extras = shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
                                              taken, cell_kinds, dest, stem,
-                                             people={tuple(n["at"]) for n in fr.get("npcs", [])}, surfaces=surfaces)
+                                             people={tuple(n["at"]) for n in fr.get("npcs", [])}, surfaces=surfaces, seats=seats, dropped=dropped)
+            if dropped:
+                log(f"rooms: {name}: not drawn, nowhere to stand but on a walked cell (D-1403): {dropped}")
+            for kind in (shell or {}).pop("taken", []):
+                log(f"rooms: {name}: {kind}: the room's own, on FireRed's cells (D-1403)")
+                del entry["pieces"][kind]
+            if shell and not (shell.get("floor") or shell.get("sides")):
+                shell = None
             if shell:
                 hung = shell.pop("hung")
                 for kind in [k for k in entry["pieces"] if scoped(table["kinds"].get(k, {}), name).get("class") == "wall"]:

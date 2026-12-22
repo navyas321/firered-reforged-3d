@@ -166,7 +166,7 @@ def test_a_standing_part_is_never_drawn_on_a_person(tmp_path, monkeypatch):
     extras = lambda people: R.shell_and_extras(Back(), str(tmp_path), NAME, [], kinds, ((0, 8), (0, 8)), walkable, {(4, 7)}, set(), {}, str(tmp_path), "made_up",
                                                people=people)[1]
     assert [e["source"] for e in extras(set())] == ["r000/room:machine01"]
-    assert not extras({(1, 2)})
+    assert [e["at"] for e in extras({(1, 2)})] == [[0.5, 2.5]], "slid off the person, onto the wall cell beside (D-1403)"
 
 
 # review-1700 M2: a run's size is in its side's frame; the thing standing at its place in the room's model is measured in the room's frame. The thing and its

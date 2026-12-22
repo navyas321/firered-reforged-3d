@@ -476,3 +476,28 @@ def test_firereds_seat_takes_lets_gos_seat_on_or_beside_its_cell():
               {"words": {"sofa"}, "box": ((0.0, 1.0), (5.0, 7.0))}]
     assert R.own_room.takes([[(11, 5)], [(12, 5)]], things, {"chair", "stool"}) == [0, 1]
     assert R.own_room.takes([[(11, 5)], [(20, 5)]], things, {"chair"}) is None, "a run with none keeps what it had"
+
+
+class Named(Made):
+    key = "r000/made"
+
+    def name(self, i):
+        return self.parts[i][0]
+
+
+def test_the_importer_takes_slides_lays_or_names_what_stands_on_walked_cells(monkeypatch):
+    def block(x, z, high):
+        x0, x1, z0, z1 = x * U + 5, x * U + 85, z * U + 5, z * U + 85
+        return [(0, [(x0 / U, 0.0, z0 / U), (x1 / U, 0.0, z0 / U), (x1 / U, high, z1 / U), (x0 / U, high, z1 / U)])]
+    mdl = Named([("chair01", block(6, 5, 0.8)), ("easel01", block(1, 3, 0.8)), ("paper01", block(4, 4, 0.0)), ("table09", block(4, 6, 0.8))])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {m.name(i).rstrip("0123456789")})
+    outline = lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U))
+    walkable = {(x, z) for x in range(1, 8) for z in range(2, 8)}      # column 0 is wall
+    extras, dropped = [], []
+    got = R.walked_things(mdl, [(i, None) for i in range(4)], outline, ((0, 8), (2, 8)), walkable, set(), {"walked blue stool": [[(5, 5)]]},
+                          lambda tris, suffix, centre: suffix, extras, dropped)
+    at = {e["source"].split(":")[1]: e["at"] for e in extras}
+    assert got == ["walked blue stool"] and at["chair01"] == [5.5, 5.5], at
+    assert at["easel01"][0] < 1.0, "slid to the wall"
+    assert at["paper01"] == [4.45, 4.45] and dropped == ["r000/made:table09"], (at, dropped)
