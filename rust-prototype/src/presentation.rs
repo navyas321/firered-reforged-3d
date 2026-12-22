@@ -3922,6 +3922,25 @@ fn spawn_slot_machines(c: &mut Commands, a: &Art, m: &firered_native_prototype::
 /// A room's pool surface: `letsgo_material::pool_water` gives it the water look.
 #[derive(Component)]
 pub(super) struct PoolWater;
+
+/// How high a fountain pool's rim stands and where its water lies, in cells above the room's floor.
+const BASIN_RIM_UP: f32 = 0.27;
+const BASIN_WATER_UP: f32 = 0.18;
+/// How high a jet of the pool spouts, in cells.
+const JET_UP: f32 = 1.2;
+
+/// silph-fountains: the water over a fountain pool's cells and the rim round the whole of it.
+fn basin_quads(cells: &[firered_native_prototype::rooms::Cell]) -> (Quads, Quads) {
+    let mut surface = Quads::default();
+    let mut rim = Quads::default();
+    for &c in cells {
+        surface.floor(firered_native_prototype::rooms::Rect::of_cell(c), BASIN_WATER_UP, 1.);
+    }
+    for r in firered_native_prototype::rooms::basin_rim(cells) {
+        rim.block(r, BASIN_RIM_UP, 1.);
+    }
+    (surface, rim)
+}
 /// Quads gathered into one mesh, their texture laid in world space (`per` cells to a repeat).
 #[derive(Default)]
 struct Quads {
@@ -4264,6 +4283,25 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         bed.spawn(c, meshes, look.floor.0.clone());
         edges.spawn(c, meshes, look.floor.0.clone());
     }
+    // silph-fountains (BUG-2969836b): FireRed's fountain cells are one pool: the room's own water over them and one light rim round it.
+    let basin = firered_native_prototype::rooms::basin_cells(plan);
+    if !basin.is_empty() {
+        let (surface, rim) = basin_quads(&basin);
+        if let Some(e) = surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone())) {
+            c.entity(e).insert(PoolWater);
+        }
+        rim.spawn(c, meshes, a.colors[WHITE].clone());
+        // FireRed's spouting jets: a column of white water from each jet's foot, a wider head on it.
+        let mut jets = Quads::default();
+        for foot in firered_native_prototype::rooms::basin_jets(m, &basin) {
+            let at = firered_native_prototype::rooms::Rect::of_cell(foot);
+            let mid = [(at.lo[0] + at.hi[0]) / 2., (at.lo[1] + at.hi[1]) / 2.];
+            for (half, top) in [(0.12, JET_UP), (0.22, BASIN_WATER_UP + 0.08)] {
+                jets.block(firered_native_prototype::rooms::Rect { lo: [mid[0] - half, mid[1] - half], hi: [mid[0] + half, mid[1] + half] }, top, 1.);
+            }
+        }
+        jets.spawn(c, meshes, a.colors[WHITE].clone());
+    }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
     // Where Let's Go's room has panels for the spin and stop tiles, each tile is one of them, laid on its own cell, its arrow
     // turned to the tile's direction, its picture once to the cell (FireRed's behaviour numbers: 0x54 right, 0x55 left,
@@ -4392,6 +4430,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // The Vermilion Gym's beams are drawn once, by gym_beams (they switch off with the puzzle): the room's made "electric barrier" piece would show a second, never-switching beam on the same cells.
         if p.kind == "electric barrier" && m.id == firered_native_prototype::gym_beams::MAP {
             continue;
+        }
+        if p.kind == "fountain" {
+            continue; // silph-fountains (BUG-2969836b): the whole pool is one basin, below (basin_quads)
         }
         let Some(art) = look.pieces.get(&p.kind) else { continue };
         let Some(scene) = art.scene.clone() else { continue }; // drawn with the piece it joins (RC-13)
