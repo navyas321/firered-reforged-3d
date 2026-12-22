@@ -6542,6 +6542,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     mound_cells -= doorless      # doorless-houses: never a mound, a rock or a tree on a building's cell
     for x, z in doorless:
         heights['cover'][z][x] = 1.0      # doorless-houses
+    # A sign only a water sheet holds covered stands (Fuchsia's pen placard): its cell is opened to the fills.
+    if fm.get('signs'):
+        wet_free = world_fit.cover([t for p_, m_, t in mat_tris if scenery_kinds.kind(m_, cave) != 'water' and not world_fit.walk_through(p_)], ground_cover, w, h)
+        for x, z in area_rules.signs_under_water(fm, heights['cover'], wet_free):
+            lowered[(x, z)] = heights['cover'][z][x]
+            heights['cover'][z][x] = 0.49
+            log(f"{mid}: the sign at ({x}, {z}) was held covered by water alone: it stands")
     # BUG-70e70b97: a blocked cell of no kind a player meets takes the mound where what stands over it is under half covered. Cover is measured again
     # without a lake's water sheet (the water pass trims it to the water's own cells later: Fuchsia's strip south of the lake was held covered by it); a
     # cell a line piece or a building holds keeps what it has. A cell something real covers (a wall, a crown, a cliff) is left alone.

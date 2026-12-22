@@ -60,6 +60,16 @@ def test_the_mailbox_is_made_in_its_colour_and_seated(tmp_path, monkeypatch):
     assert colours["mailbox"] == pytest.approx([0.5, 0.25, 0.125], abs=0.01), colours
 
 
+def test_a_sign_water_alone_holds_covered_stands():
+    fm = dict(town(0x32), signs=[dict(at=[1, 1])])
+    wet, rock, none = [[1.0] * 3 for _ in range(3)], [[1.0] * 3 for _ in range(3)], [[0.0] * 3 for _ in range(3)]
+    assert area_rules.signs_under_water(fm, wet, none) == [(1, 1)]
+    assert area_rules.signs_under_water(fm, wet, rock) == [] and area_rules.signs_under_water(dict(fm, signs=[]), wet, none) == []
+    wet[1][1] = 0.49
+    fill = area_rules.fill(fm, wet, [], [], mound=set())
+    assert [(f['cell'], f['kind']) for f in fill] == [([1, 1], 'sign')]
+
+
 def world():
     import game_data
     with open(game_data.data_file("world.json", PROTO), encoding="utf-8") as f:
@@ -77,7 +87,7 @@ def made_cells(m):
                 continue
             key = (tilesets[0 if metatile < 640 else 1], metatile)
             evented = any(tuple(s.get("at", ())) == (x, z) for s in m.get("signs", []))      # a sign event made it a sign before this rule
-            if (key in area_rules.SIGN_METATILES and not evented) or (key[0] == SAFFRON and metatile in (0x312, 0x313, 0x31F, 0x32F)):
+            if (key == ('secondary/fuchsia_city', 825) and evented) or (key in area_rules.SIGN_METATILES and not evented) or (key[0] == SAFFRON and metatile in (0x312, 0x313, 0x31F, 0x32F)):
                 yield x, z
 
 

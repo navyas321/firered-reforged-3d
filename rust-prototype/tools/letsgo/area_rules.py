@@ -3377,6 +3377,13 @@ def sign_tile(fm, metatile):
     return len(tilesets) > index and (tilesets[index], metatile) in SIGN_METATILES
 
 
+def signs_under_water(fm, cover, dry):
+    """The blocked cells with a sign of FireRed's that only a water sheet holds covered (`cover` half or more, `dry`, the cover without water, under half): the water pass
+    trims the sheet to the water's own cells later, and no sign stood there (the placard by Fuchsia's pen, (11, 10))."""
+    return sorted((x, z) for x, z in (tuple(s['at']) for s in fm.get('signs', []) if s.get('at'))
+                  if 0 <= z < len(fm['tiles']) and 0 <= x < len(fm['tiles'][0]) and fm['tiles'][z][x] == 'X' and cover[z][x] >= 0.5 and dry[z][x] < 0.5)
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
