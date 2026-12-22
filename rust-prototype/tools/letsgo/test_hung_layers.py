@@ -131,3 +131,19 @@ def test_the_bank_face_under_a_lip_that_went_goes_too():
 def test_a_sheet_with_nothing_under_it_goes_where_the_game_draws_the_ground():
     changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)], holes=[[True] * 5 for _ in range(3)])
     assert changed and over(tris, 0.5) == [], over(tris, 0.5)
+
+
+def test_a_rounded_lip_that_leans_hangs_too():
+    # normal 0.78: a lip rounded down over the walked cell, the lawn under it (1.4.0: 183 walked cells of the made files kept one)
+    out = tempfile.mkdtemp()
+    f = os.path.join(out, 't_0.glb')
+    floor(f, [(-0.5, 4.5, -0.5, 2.5, 0.0)])
+    floor(os.path.join(out, 't_1.glb'), [(-0.5, 4.5, -0.5, 0.5, 0.5)])
+    tri = [((-0.5, 0.3, 0.3), (1.5, 0.3, 0.3), (-0.5, 0.62, -0.1))]
+    real = world_fit.glb_triangles
+    world_fit.glb_triangles = lambda path, materials=False: [(None, 'grass01_com_soil01_com', t) for t in (tri if path.endswith('t_1.glb') else [((-0.5, 0.0, -0.5), (-0.5, 0.0, 2.5), (4.5, 0.0, -0.5))])]
+    try:
+        cells = hung_layers.hung_cells([f, os.path.join(out, 't_1.glb')], dict(tiles=TILES), [[0.0] * 10 for _ in range(6)], 2)
+    finally:
+        world_fit.glb_triangles = real
+    assert (0, 0) in cells, cells
