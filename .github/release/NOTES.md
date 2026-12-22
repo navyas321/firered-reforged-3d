@@ -192,6 +192,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Fuchsia City's POKé MART looks like a Day Care house and Seven Island's Trainer Tower like a cottage.
 - Maps: Rock mounds stand beside walls in Pewter City, Viridian City and at Indigo Plateau.
 - Rooms: A few plants, shutters, binoculars and other small things in rooms are plain blocks.
+- Maps: Some people and items stand hidden behind a building or a tree until you are beside them, as the Rocket grunt in Cerulean City.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
 
 **Not built yet:**
