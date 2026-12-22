@@ -8,6 +8,7 @@ import statistics
 
 import scenery_kinds
 import stand_in
+from PIL import Image
 import terrain
 import tile_clip
 import world_fit
@@ -242,6 +243,7 @@ def row_maps(world):
 
 RES = 4                   # samples (and floor quads) a cell's side
 FOOT_REACH = 0.5          # a floor goes on under rock to the rock cell's middle
+SHAFT_DARK = (12, 10, 8)      # the inside of a ladder's opening
 UNDER = 0.1               # how far under the lowest shaft bottom the sheet under the whole map lies
 
 
@@ -352,12 +354,13 @@ def faces(fm, p, rock=None, made=False, walls=()):
         for x0, x1 in zip(xs, xs[1:]):
             for z0, z1 in ((end, cz), (cz, cz + 0.25), (cz + 0.25, cz + 0.5)):       # the floor goes on over the south part
                 add('floor', [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
-            add('floor', [(x0, low, cz - 0.5), (x1, low, cz - 0.5), (x1, low, end), (x0, low, end)])       # the opening's bottom
-            add('wall', [(x1, low, cz - 0.5), (x0, low, cz - 0.5), (x0, y, cz - 0.5), (x1, y, cz - 0.5)])      # its north side, facing south
-            add('wall', [(x0, low, end), (x1, low, end), (x1, y, end), (x0, y, end)])                          # its south side, under the floor's edge
+            # the inside of the opening is dark, as the game's own shaft is (lost-cave-ladder: in the rock pictures it was a lit board under RED's feet)
+            add('floor_shaft', [(x0, low, cz - 0.5), (x1, low, cz - 0.5), (x1, low, end), (x0, low, end)])       # the opening's bottom
+            add('wall_shaft', [(x1, low, cz - 0.5), (x0, low, cz - 0.5), (x0, y, cz - 0.5), (x1, y, cz - 0.5)])      # its north side, facing south
+            add('wall_shaft', [(x0, low, end), (x1, low, end), (x1, y, end), (x0, y, end)])                          # its south side, under the floor's edge
         for z0, z1 in ((cz - 0.5, cz - 0.25), (cz - 0.25, end)):
-            add('wall', [(cx - 0.5, low, z0), (cx - 0.5, low, z1), (cx - 0.5, y, z1), (cx - 0.5, y, z0)])
-            add('wall', [(cx + 0.5, low, z1), (cx + 0.5, low, z0), (cx + 0.5, y, z0), (cx + 0.5, y, z1)])
+            add('wall_shaft', [(cx - 0.5, low, z0), (cx - 0.5, low, z1), (cx - 0.5, y, z1), (cx - 0.5, y, z0)])
+            add('wall_shaft', [(cx + 0.5, low, z1), (cx + 0.5, low, z0), (cx + 0.5, y, z0), (cx + 0.5, y, z1)])
     lowest = min([v for row in grid for v in row if v is not None] + list(bottom.values()) + [0.0])
     walked = {c: p['height'][n] for c, n in p['level'].items()}
     lid = {c: max([walked[(c[0] + dx, c[1] + dz)] for dx in (-1, 0, 1) for dz in (-1, 0, 1) if (c[0] + dx, c[1] + dz) in walked] or list(walked.values()) or [0.0]) + wall_height
@@ -388,6 +391,9 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     for k in made_faces_:
         picture = looks['floor'] if k.startswith('floor') else looks['cliff']
         pictures[k], rates[k] = picture
+        if k.endswith('_shaft'):
+            pictures[k] = os.path.join(out, 'shaft_dark.png')
+            Image.new('RGB', (4, 4), SHAFT_DARK).save(pictures[k])
     path = os.path.join(out, '%s_floor.glb' % mid)
     grid = grid_of(fm, p)
     on = filled(grid)

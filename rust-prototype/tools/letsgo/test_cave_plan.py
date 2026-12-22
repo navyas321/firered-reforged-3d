@@ -115,7 +115,7 @@ def test_the_laid_floor_has_one_face_a_sample_and_every_step_is_closed(tmp_path)
                 if count.get(edge((a[0], y, a[1]), (b[0], y, b[1])), 0) < 2 and ((i // 4, j // 4), side) not in wet:
                     loose.append((i, j, side))
     assert not loose, loose[:8]
-    assert {mat for mat, t_ in tris if up(t_) and mat.startswith('sevii_floor')} and {mat for mat, t_ in tris if not up(t_)} == {'sevii_wall'}
+    assert {mat for mat, t_ in tris if up(t_) and mat.startswith('sevii_floor')} and {mat for mat, t_ in tris if not up(t_)} == {'sevii_wall', 'sevii_wall_shaft'}
 
 
 def test_a_ladder_never_stands_where_one_stands():
@@ -234,6 +234,23 @@ def test_the_cells_by_a_ladder_and_at_a_walls_foot_are_whole():
     assert max(xs) >= 6.5 + cave_plan.FOOT_REACH - 1e-6, 'the floor goes on under the rock beside it, so the foot meets it'
 
 
+def test_the_inside_of_a_ladders_shaft_is_dark_never_a_lit_board(tmp_path):
+    """lost-cave-ladder (BUG-77727ac2): the sides and bottom of the opening wore the lit rock pictures, over the game's dark shaft: a board under RED's feet."""
+    from PIL import Image
+    fm = made_up()
+    p = cave_plan.plan(fm, hint=lambda x, z: 0.3 * x if z >= 4 else -1.0)
+    looks = {}
+    for name in ('floor', 'cliff'):
+        Image.new('RGB', (4, 4), (200, 160, 100)).save(tmp_path / (name + '.png'))
+        looks[name] = (str(tmp_path / (name + '.png')), 1.0)
+    _, _, path = cave_plan.lay(str(tmp_path), 'made_up_cave', fm, p, looks)
+    y = p['height'][p['level'][(3, 1)]]
+    inside = [mat for _, mat, tri in world_fit.glb_triangles(path, materials=True)
+              if all(2.5 <= v[0] <= 3.5 and 0.5 <= v[2] <= 1 + cave_plan.OPENING_END + 1e-6 and v[1] <= y + 1e-6 for v in tri) and min(v[1] for v in tri) < y - 0.5]
+    assert inside and all(mat.endswith('_shaft') for mat in inside), sorted(set(inside))
+    assert max(Image.open(tmp_path / 'shaft_dark.png').convert('RGB').getpixel((0, 0))) < 30
+
+
 def test_rock_tunnels_ladder_at_45_21_goes_down_into_an_opening():
     # tunnel-ladder-frame: seen from (43,24) it stood as a low wooden frame on a brown patch; the plan opens a shaft under it
     world = json.load(open(game_data.data_file('world.json', PROTO), encoding='utf-8'))['maps']
@@ -243,7 +260,7 @@ def test_rock_tunnels_ladder_at_45_21_goes_down_into_an_opening():
     assert p['kind'][(45, 21)] == 'shaft' and (45, 21) not in up, 'a ladder to the floor below'
     faces, _ = cave_plan.faces(fm, p)
     y = p['height'][p['level'][(45, 21)]]
-    deep = [f for f in faces['floor'] if all(44.5 <= q[0] <= 45.5 and 20.5 <= q[2] <= 21 + cave_plan.OPENING_END + 1e-6 and q[1] < y - 0.5 for q in f)]
+    deep = [f for f in faces['floor_shaft'] if all(44.5 <= q[0] <= 45.5 and 20.5 <= q[2] <= 21 + cave_plan.OPENING_END + 1e-6 and q[1] < y - 0.5 for q in f)]
     assert deep, 'the north part of the cell is open and has its bottom far below'
     assert cave_plan.ladder_place((45, 21), 0.2)[1] < 21 + cave_plan.OPENING_END, 'the ladder stands in the opening, north of where one stands'
 
