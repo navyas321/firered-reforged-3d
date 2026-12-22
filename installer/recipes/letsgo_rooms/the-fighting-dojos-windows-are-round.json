@@ -3,5 +3,5 @@
   "areas": ["SaffronCity_Dojo"],
   "changes": "The Fighting Dojo's two windows are round, as in FireRed, instead of another house's square ones",
   "gains": "the Dojo's windows have their own shape",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }
