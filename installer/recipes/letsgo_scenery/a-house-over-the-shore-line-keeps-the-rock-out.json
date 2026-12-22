@@ -1,0 +1,7 @@
+{
+ "id": "a-house-over-the-shore-line-keeps-the-rock-out",
+ "areas": ["five_isle_meadow", "treasure_beach"],
+ "changes": "Where a house of one island map stands out over the next map, that map's cliff no longer runs through it (One Island's harbour house, Five Island)",
+ "gains": "no dark rock sticking into a house",
+ "at": "1.3.4"
+}

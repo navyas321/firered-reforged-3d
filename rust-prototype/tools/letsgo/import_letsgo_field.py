@@ -8806,6 +8806,36 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
                 e['sha256'] = result[1][e['path']]
 
 
+def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
+    """one-island-rock-house: a building of one map that stands out over its neighbour is not run through by the neighbour's made rock. For every made map (`mids`,
+    or every map of `manifest`) the rock of its ground file under the plan of a connected map's buildings is cut away, as under its own (sevii_ground). The buildings'
+    files are only read. The entries' hashes are set."""
+    for mid in sorted(manifest):
+        if (mids is not None and mid not in mids) or mid not in maps_:
+            continue
+        ground = os.path.join(out, '%s_ground.glb' % mid)
+        entry = [e for e in manifest[mid]['scenes'] if os.path.basename(e['path']) == os.path.basename(ground)]
+        if not entry or not os.path.exists(ground):
+            continue
+        fm, plan = maps_[mid], []
+        for c in fm.get('connections') or ():
+            nb = maps_.get(c['map'])
+            if nb is None or c['map'] not in manifest:
+                continue
+            off = c['offset']
+            dx, dz = {'down': (off, len(fm['tiles'])), 'up': (off, -len(nb['tiles'])), 'left': (-len(nb['tiles'][0]), off), 'right': (len(fm['tiles'][0]), off)}[c['direction']]
+            for e in manifest[c['map']]['scenes']:
+                f = os.path.join(out, os.path.basename(e['path']))
+                if e.get('building') and os.path.exists(f):
+                    plan += [(n, mat, [(v[0] + dx, v[1], v[2] + dz) for v in t]) for n, mat, t in world_fit.glb_triangles(f, materials=True)]
+        plan = world_fit.building_plan(plan)
+        cut = fence_run.cut_samples(ground, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')) if plan else 0
+        if cut:
+            with open(ground, 'rb') as fh:
+                entry[0]['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+            log(f"{mid}: made rock: {cut} triangle(s) under a neighbour's building cut away")
+
+
 def border_key(unit):
     """The name a map of the borders pass keeps its own memory peak under (par.MemoryGate's kept figures); the wet rules' are 'wet:<map>'."""
     return 'borders:' + unit[1]
@@ -8920,6 +8950,7 @@ def water_pass(out, log=print, mids=None):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
+    under_neighbour_buildings(out, manifest, maps_, mids, log=log)
     over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
     def bare(step, func):
         # A step over the whole run is no map's: never stopped.note'd (the updater would ask for a map of that name). It is said, and the run goes on.
