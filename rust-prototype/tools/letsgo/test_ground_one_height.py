@@ -172,6 +172,15 @@ def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
     assert over[0][0] == 0.0 and abs(over[0][2 * res] + 0.37) < 1e-6 and over[0][6 * res - 1] is None
 
 
+def test_a_blocked_cell_standing_high_beside_the_walk_does_not_stop_the_lay():
+    """G2's no-stretching limit is between samples of the walk: a wall's top beside a walked sample is none."""
+    m = model([flat(-0.5, 2.5, -0.1, 1)])
+    grid = [[0.0] * 8 + [2.0] * 4 for _ in range(4)]
+    ground = ilf.hole_lay.ModelGround(m, ROOT, 4, grid)
+    mark = [[True] * 8 + [False] * 4 for _ in range(4)]
+    assert ilf.hole_lay.lay_model(mark, ground, grid, set(), 4, lambda cx, cz: cx < 2) == mark
+
+
 def test_a_walked_cell_under_water_is_raised_before_the_cut():
     """G1: a lawn that dips under the model's water where FireRed walks takes its level in the import's chain, not in the water pass after the cut."""
     got = run(firered(['......'] * 3), [flat(-0.5, 1.5, 0.0, 3), flat(1.5, 3.5, -0.2, 3), flat(3.5, 5.5, 0.0, 3), flat(1.5, 3.5, 0.0, 3, WATER)])

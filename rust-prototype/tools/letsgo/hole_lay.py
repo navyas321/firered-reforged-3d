@@ -79,9 +79,9 @@ class ModelGround:
             yield u * a[1] + v * b[1] + (1 - u - v) * c[1], name
 
 
-def lay_model(mark, ground, grid, never, res):
+def lay_model(mark, ground, grid, never, res, walked=lambda cx, cz: True):
     """G2: the samples of `mark` that are laid, a boolean grid: each with ground of the model's under its middle, not in `never` (Let's Go's water,
-    ledge and stairs cells), and no neighbouring sample of the walk more than RING_STEP away."""
+    ledge and stairs cells), and no neighbouring sample of the walk (`walked(cell_x, cell_z)`) more than RING_STEP away."""
     H = len(mark)
     W = len(mark[0]) if H else 0
     out = [[False] * W for _ in range(H)]
@@ -89,7 +89,7 @@ def lay_model(mark, ground, grid, never, res):
         for i in range(W):
             if not mark[j][i] or (i, j) in never:
                 continue
-            if any(0 <= a < W and 0 <= b < H and abs(grid[b][a] - grid[j][i]) > RING_STEP for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))):
+            if any(0 <= a < W and 0 <= b < H and walked(a // res, b // res) and abs(grid[b][a] - grid[j][i]) > RING_STEP for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1))):
                 continue
             out[j][i] = ground.at((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) is not None
     return out
