@@ -195,6 +195,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Some people and items stand hidden behind a building or a tree until you are beside them, as the Rocket grunt in Cerulean City.
 - Maps: In some places a ledge of grass or rock hides RED's feet.
 - Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
+- Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
 
 **Not built yet:**
