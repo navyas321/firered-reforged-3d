@@ -2348,6 +2348,29 @@ def without_hanging(tris, floor):
     return [t for u, ts in units.items() if u not in hung for t in ts], [boxes[u][2] for u in sorted(hung)]
 
 
+def raised(tris, reach):
+    """N5 (gate-1f-stair): triangles stretched upward about their lowest point until they stand `reach` high (a flight lower than the floor it leads to); the
+    plan is not touched. `tris` itself where they reach it."""
+    used = [t[2][0][v][1] for t in tris for v in t[1]]
+    low, high = min(used), max(used)
+    if high - low >= reach - 1e-9 or high - low <= 1e-9:
+        return tris
+    k = reach / (high - low)
+
+    def upright(n, k=k):
+        x, y, z = n[0], n[1] / k, n[2]
+        length = math.sqrt(x * x + y * y + z * z) or 1.0
+        return (x / length, y / length, z / length)
+    memo, out = {}, []
+    for mi, f, cols, nr in tris:
+        if id(cols) not in memo:
+            pos = [(p[0], low + (p[1] - low) * k, p[2]) + tuple(p[3:]) for p in cols[0]]
+            memo[id(cols)] = (cols.moved(pos), Normals(lambda nr=nr: [upright(n) for n in nr]))
+        c2, nn = memo[id(cols)]
+        out.append((mi, f, c2, nn))
+    return out
+
+
 def turned(tris, quarter, centre):
     """Triangles with positions and normals turned about y by `quarter` quarter turns (+x -> +z for 1) about the
     centre, with fresh columns per source mesh."""
@@ -2749,13 +2772,21 @@ def cut_to_cells(own, name, kind, laid, words):
     run = 2 if q in (0, 2) else 0
     size = ((e[2 - run][1] - e[2 - run][0]) / UNIT, (e[1][1] - e[1][0]) / UNIT, (e[run][1] - e[run][0]) / UNIT)
     record = {"flight": own.name(flight), "way": way, "flight_size": [round(v, 3) for v in size], "cells": [cells[0], cells[1]]}
-    if size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6:
+    fits = size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6
+    low_one = way == "up" and e[1][1] - e[1][0] < STAIRS_REACH      # N5: the room's own flight, raised to the floor it leads to, never another room's
+    if fits and not low_one:
         how = f"own room, D-1023: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) fits its {cells[0]} x {cells[1]} cells unscaled"
         return (own, flight, own.extent([flight]), None, None, 1.0, how), None
-    window = cells_window(tris, e, q, cells)
-    kept, clipped, capped = clip_to_window(tris, window)
+    if fits:
+        window, kept, clipped, capped = ((e[0][0], e[0][1]), (e[2][0], e[2][1])), tris, 0, 0
+    else:
+        window = cells_window(tris, e, q, cells)
+        kept, clipped, capped = clip_to_window(tris, window)
     if not kept:
         raise SystemExit(f"rooms: {name}: {kind}: {own.name(flight)} keeps no triangle in its cells' window {window} (D-1104)")
+    if way == "up":      # after the cut, which may take the flight's top: what is kept stands to the reach
+        lower = raised(kept, STAIRS_REACH)
+        low_one, kept = low_one or lower is not kept, lower
     bone, _, k = own.objects[flight] if flight in own.objects else (flight, None, None)
     obj = len(own.m["bones"]) + len(own.objects)
     own.objects[obj] = (bone, kept, "cut" if k is None else f"{k}cut")
@@ -2771,6 +2802,8 @@ def cut_to_cells(own, name, kind, laid, words):
     record.update({"window": [[round(v / UNIT, 3) for v in window[0]], [round(v / UNIT, 3) for v in window[1]]], "entry": q, "clipped": clipped, "caps": capped})
     how = (f"own room, D-1104: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) does not fit its {cells[0]} x {cells[1]} "
            f"cells: cut to them from its entry, unscaled: {clipped} triangles clipped on the planes, {capped} cap quads close the cut faces")
+    if low_one:
+        how += f"; raised to the {STAIRS_REACH / UNIT:.2f} it leads to (N5)"
     return (own, obj, own.extent([obj]), None, None, 1.0, how), record
 
 
@@ -6424,7 +6457,3 @@ if __name__ == "__main__":
             print(f"STOPPED MAP {name}: step rooms: {why}", flush=True)
         print(f"{len(ROOM_STOPS)} map(s) stopped, not whole: {', '.join(sorted(n for n, _ in ROOM_STOPS))}", flush=True)
         sys.exit(3)
-
-
-def raised(tris, reach):
-    return tris

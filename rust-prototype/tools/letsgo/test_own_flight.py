@@ -10,7 +10,7 @@ def flight(width, height, length):
     out = []
     for i in range(3):
         y, z0, z1 = height * U * (i + 1) / 3, length * U * (1 - (i + 1) / 3), length * U * (1 - i / 3)
-        cols = rooms.CutColumns({0: [(0.0, y, z0), (width * U, y, z0), (width * U, y, z1), (0.0, 0.0, z1)], 3: [(0.0, 0.0)] * 4})
+        cols = rooms.CutColumns({0: [(0.0, y, z0), (0.0, y, z1), (width * U, y, z1), (width * U, y, z0)], 3: [(0.0, 0.0)] * 4})
         nr = [(0.0, 1.0, 0.0)] * 4
         out += [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
     return out
@@ -25,10 +25,10 @@ def test_a_low_flight_is_raised_to_the_reach_and_a_tall_one_is_left():
     low = flight(2.75, 1.70, 2.01)
     up = rooms.raised(low, rooms.STAIRS_REACH)
     lo, hi = span(up, 1)
-    assert lo == 0.0 and abs(hi - rooms.STAIRS_REACH) < 1e-6
+    assert lo == span(low, 1)[0] and abs(hi - lo - rooms.STAIRS_REACH) < 1e-6, 'from its own foot'
     assert span(up, 0) == span(low, 0) and span(up, 2) == span(low, 2), 'only its height changes'
     assert all(abs(sum(c * c for c in n) - 1) < 1e-6 for t in up for n in t[3])
-    tall = flight(1.0, 3.0, 2.0)
+    tall = flight(1.0, 4.5, 2.0)
     assert rooms.raised(tall, rooms.STAIRS_REACH) is tall
 
 
