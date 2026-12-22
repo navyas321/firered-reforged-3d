@@ -1,0 +1,8 @@
+{
+  "id": "firered_music-15",
+  "was": 15,
+  "areas": "all",
+  "changes": "Every song is mixed the way FireRed's own sound engine mixes it: the instruments at the sound chip's own rate and grain, only five of them at a time, the square and noise voices clean, the wave voice stepped, and the loudness of the cartridge",
+  "gains": "songs that sound like the cartridge (brighter, grittier, louder)",
+  "at": 14
+}
