@@ -72,16 +72,17 @@ def shell(y0, y1, mi, back=0.0):
     return [upright(0.0, 10.0, y0, y1, back, mi), west(0.0, 0.0, 11.0, y0, y1, mi), east(10.0, 0.0, 11.0, y0, y1, mi)]
 
 
-PICTURES = ("lower", "frame01", "upper", "shelf01", "tomb01", "elevator01", "paint", "flame01_x", "bm_comlight01_01")
+PICTURES = ("lower", "frame01", "upper", "shelf01", "tomb01", "elevator01", "paint", "flame01_x", "bm_comlight01_01", "wall01_com_pc", "frame01_t001r03")
 
 
-def measured(tmp_path, monkeypatch, parts):
+def measured(tmp_path, monkeypatch, parts, folder="r000"):
     for n in PICTURES:
         (tmp_path / (n + ".png")).write_bytes(b"")
     monkeypatch.setattr(R.gf2glb, "choose", lambda shader, mat, m, a, b: (shader, None))
     monkeypatch.setattr(R.gf2glb, "tex_name", lambda m, mat, shader: shader)
     monkeypatch.setattr(R, "see_through", lambda mat, model=None, texdir=None: False)
     room = Made([("floor01", [flat(0.0, 10.0, 0.0, 11.0)])] + parts, PICTURES)
+    room.folder = folder
     return R.wall_texture(room, str(tmp_path))[0], R.wall_trim(room, str(tmp_path))
 
 
@@ -344,3 +345,37 @@ def test_a_field_of_a_floor_is_laid_at_true_size_from_the_doors_axis():
     got = R.own_room.from_door(((5 * U, 7 * U), (3 * U, 5 * U)), model, ((0, 14), (0, 9)), [(4, 8)], U)
     assert got == ((5.5, 7.5), (6, 8))
     assert R.own_room.from_door(((0, U), (0, U)), model, ((0, 14), (0, 9)), [], U) == ((3, 4), (3, 4)), "no way: the floor's middle"
+
+
+def test_a_centers_wall_and_the_labs_wainscot_are_no_things(tmp_path, monkeypatch):
+    # review 1696 M1: "wall01_com_pc" holds the PC's word only as the pack's code, and "frame" is a picture's word.
+    wall, trim = measured(tmp_path, monkeypatch, [("wall01_com_pc", shell(0.81, 2.96, 9)), ("frame01_t001r03", shell(0.0, 0.83, 10))], folder="t002pc01")
+    assert wall == "wall01_com_pc"
+    assert [t["texture"] for t in trim] == ["frame01_t001r03"]
+
+
+def test_the_floor_one_walks_may_lie_over_height_zero():
+    # review 1696 M2: Indigo's Center, the League's rooms: the hall 0.2 up, a door strip at 0.
+    hall = Made([("floor_door", [flat(4.0, 6.0, 11.0, 12.0)]), ("floor22", [flat(1.0, 11.0, 1.0, 11.0, 0.2)]), ("floor_up", [flat(0.0, 12.0, 0.0, 12.0, 3.0)])])
+    assert [i for i, _ in R.floor_parts_of(hall)] == [1]
+
+
+def test_an_open_cell_off_the_floor_is_not_in_its_box():
+    # review 1696 M3: (1, 0) is open in every Center and joined to nothing.
+    floor = {(x, y) for x in range(2, 6) for y in range(1, 4)} | {(0, 0)}
+    assert R.own_room.joined(floor) == floor - {(0, 0)}
+
+
+def test_a_sides_wall_stands_at_its_own_plane():
+    # review 1696 M4: the lab's west wall stands inside the floor part's edge: its own faces say where.
+    face = lambda side, at, area: R.room_shell.Face("p", area, 0.0, 100.0, side, (0.0, 100.0), 0, False, (0, 1, 2), {0: [(at, 0.0, 0.0), (at, 100.0, 0.0), (at, 0.0, 100.0)]})
+    faces = [face("W", 143.0, 5.0), face("W", 100.0, 1.0), face("E", 900.0, 1.0)]
+    assert R.room_shell.plane(faces, "W", 0, 100.0) == 143.0
+    assert R.room_shell.plane(faces, "N", 2, 100.0) == 100.0, "no face on that side: the floor's edge"
+
+
+def test_a_picture_with_no_measured_rows_is_no_wall(monkeypatch):
+    # review 1696 S1
+    faces = [R.room_shell.Face(t, 1.0, 0.0, 1.0, "N", (0, 1), 0, False, (0, 1, 2), {}) for t in ("a", "b")]
+    monkeypatch.setattr(R, "wall_rates", lambda f: ({}, {"a": [1.0]}))
+    assert [f.picture for f in R.repeating(faces)] == ["a"]

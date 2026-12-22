@@ -80,6 +80,17 @@ SIGNS = ("spin arrow", "stop pad", "warp pad", "ice", "water", "pool", "grate")
 FLAT = 0.25      # cells: a part no deeper than this from a side's edge line is fixed to that wall
 
 
+def plane(faces, side, axis, default):
+    """Where the wall of `side` stands along `axis`: the middle, by area, of its faces; `default` with none."""
+    at = sorted((sum(f.cols[0][v][axis] for v in f.tri) / 3, f.area) for f in faces if f.side == side)
+    half = sum(a for _, a in at) / 2
+    for p, a in at:
+        half -= a
+        if half <= 0:
+            return p
+    return default
+
+
 def shell_floor_allowed(room_name, kinds):
     """O6 (D-1364): a room with floor signs, and every gym, keeps its tiled floor. `kinds`: the kind names of its cells."""
     return "Gym" not in room_name and not any(k in SIGNS for k in kinds)

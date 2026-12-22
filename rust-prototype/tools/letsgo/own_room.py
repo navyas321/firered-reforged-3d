@@ -32,6 +32,27 @@ def floor_part(model, parts):
     return max(parts, key=lambda p: up_area(model, p[0]))[0] if parts else None
 
 
+def extent_top(model, parts):
+    """The top of the part of `parts` with the most upward-facing area."""
+    return max(parts, key=lambda p: up_area(model, p[0]))[1][1][1]
+
+
+def joined(cells):
+    """The largest set of `cells` joined side to side."""
+    left, best = set(cells), set()
+    while left:
+        group, todo = set(), [left.pop()]
+        while todo:
+            x, y = todo.pop()
+            group.add((x, y))
+            for n in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if n in left:
+                    left.remove(n)
+                    todo.append(n)
+        best = max(best, group, key=len)
+    return best
+
+
 def floor_box(parts):
     """O1: the room's bounds, ((x0, x1), (z0, z1)) of all the floor parts at that level; None for none."""
     if not parts:
