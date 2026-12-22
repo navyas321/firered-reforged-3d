@@ -6,6 +6,7 @@
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
+    {"match": "^look\\|trainer-talk-speaker-hidden-behind-red$", "entry": "trainer-hidden-behind-red"},
     {"match": "^look\\|berry-forest-pond-fix-did-not-hold$", "entry": "berry-forest-pond-edge"},
     {"match": "^sound\\|audio-not-firered$", "entry": "music-and-small-sounds"},
     {"match": "^check\\|C11\\|", "entry": "update-stands-still"},

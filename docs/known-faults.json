@@ -18,6 +18,7 @@
     {"id": "rooms-wrong-furniture", "area": "Rooms", "sees": "Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "update-stands-still", "area": "Setup", "sees": "In rare cases an update can stand still and show no error.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "furniture-dropped", "area": "Rooms", "sees": "A cabin door in the S.S. ANNE's 3F corridor is left out.", "since": "1.3.1", "kind": "fault", "in_readme": false},
+    {"id": "trainer-hidden-behind-red", "area": "Game", "sees": "A trainer who walks up to talk to you can stand hidden behind RED.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "route14-entrance-torn", "area": "Route 14", "sees": "The ground at the entrance is torn.", "since": "1.3.1", "kind": "fault", "in_readme": false}
   ]

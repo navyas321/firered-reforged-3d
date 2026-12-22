@@ -171,6 +171,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
 - Setup: In rare cases an update can stand still and show no error.
 - Rooms: A cabin door in the S.S. ANNE's 3F corridor is left out.
+- Game: A trainer who walks up to talk to you can stand hidden behind RED.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Route 14: The ground at the entrance is torn.
 
