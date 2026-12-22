@@ -585,6 +585,7 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): the stone rim of a hot spring, out of the wall over the water, its top just over the floor
 
 
 def terrace_looks(mat_tris, looks):
@@ -829,6 +830,9 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     made.setdefault('top', [])
     made.update(wall2=[], ledge=[], lip=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
+    behaviours = fm.get('behaviors') or []
+    width = len(fm['tiles'][0])
+    both = lambda q: [q, q[::-1]]      # an end face, seen from either side
     for x, z, side in wall_runs(fm, is_wall):
         if side is None:
             continue
@@ -845,11 +849,22 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         for k in range(n):
             kind = 'wall2' if k % 2 else 'wall'
             made[kind].append([at(a, out[k], ysa[k]), at(b, out[k], ysb[k]), at(b, out[k], ysb[k + 1]), at(a, out[k], ysa[k + 1])])
+            if out[k]:      # ember-spa-rim: each cell steps out by its own measure, so the band's two ends are closed (thin slits of light stood between two cells)
+                for p, ys in ((a, ysa), (b, ysb)):
+                    made[kind] += both([at(p, 0, ys[k]), at(p, out[k], ys[k]), at(p, out[k], ys[k + 1]), at(p, 0, ys[k + 1])])
             if k + 1 < n:
                 made['ledge'].append([at(a, out[k + 1], ysa[k + 1]), at(a, out[k], ysa[k + 1]), at(b, out[k], ysb[k + 1]), at(b, out[k + 1], ysb[k + 1])])
         o = TERRACE_LIP_OUT
         made['lip'].append([at(a, o, top - TERRACE_LIP), at(b, o, top - TERRACE_LIP), at(b, o, top), at(a, o, top)])
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
+        nx, nz = x + sx, z + sz
+        if behaviours and 0 <= nx < width and 0 <= nz < len(fm['tiles']) and behaviours[nz * width + nx] == MB_HOT_SPRINGS:
+            o, up = SPRING_RIM_OUT, max(ya, yb, ground(x, z)) + SPRING_RIM_UP
+            foot = min(up - SPRING_RIM_UP, ground(nx, nz))
+            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            for p in (a, b):
+                made['lip'] += both([at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)])
     return made
 
 
