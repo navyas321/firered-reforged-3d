@@ -11167,3 +11167,20 @@ mod sway_tests {
         assert_eq!(app.world().resource::<Marked>().0, 1, "the seen tree sways, the hidden one does not");
     }
 }
+
+#[cfg(test)]
+mod border_shadow_tests {
+    use super::*;
+
+    /// cerulean-pieces: a border tree casts where its shadow reaches a cell one walks on (inside a map), and only there.
+    #[test]
+    fn a_border_tree_next_to_a_walked_cell_still_casts() {
+        let (w, h) = (20, 12);
+        for at in [(-1, 5), (20, 0), (7, -1), (7, 12), (-4, -4), (23, 15)] {
+            assert!(border_tree_casts(at, w, h), "{at:?} is within the shadow's reach of the map");
+        }
+        for at in [(-5, 5), (24, 0), (7, -5), (7, 16), (-30, -30)] {
+            assert!(!border_tree_casts(at, w, h), "{at:?} lies behind the first rows");
+        }
+    }
+}
