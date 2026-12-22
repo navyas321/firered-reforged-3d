@@ -4,6 +4,7 @@ import os
 
 import pytest
 
+import game_data
 import import_letsgo_rooms as rooms
 
 PROTO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -16,10 +17,9 @@ def load(name):
 
 
 def world():
-    base = os.environ.get("FR3D_GAME_DATA", "")
-    path = next((p for p in (os.path.join(base, "data", "world.json"), os.path.join(base, "world.json")) if os.path.isfile(p)), None)
-    if path is None:
-        pytest.skip("FR3D_GAME_DATA is not set")
+    path = game_data.data_file("world.json", PROTO)
+    if not os.path.isfile(path):
+        pytest.skip("no made game data (FR3D_GAME_DATA)")
     with open(path, encoding="utf-8") as f:
         return {m["source"]: m for m in json.load(f)["maps"]}
 
