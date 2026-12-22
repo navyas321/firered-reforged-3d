@@ -1364,7 +1364,7 @@ class CounterCorner(unittest.TestCase):
             art["unbound"] = 0.19
         return laid, {"letsgo": "x", "pieces": {"counter": art}}
 
-    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_stops(self):
+    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_gets_one_made(self):
         import tempfile
         import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
         u = (4.826, 0.722, 3.597)          # the 3F's counter piece's size: a U, no straight slab within 1.6 across (straight_run cuts none)
@@ -1375,19 +1375,13 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
         self.assertFalse(os.path.exists(os.path.join(folder, "room_counter_run.glb")))
-        # The same piece in a released room: the game keeps it and draws it, so its open corner stops the import.
-        laid, entry = self.room(folder, u, unbound=True)
-        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=True))
-        with self.assertRaises(SystemExit) as stop:
-            R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=True)
-        self.assertEqual(str(stop.exception), "rooms: CeladonCity_DepartmentStore_3F: the counter round a corner has no straight bar "
-                         "(room_cover.straight_run cut none from room_counter.glb): its corner would stay open")
-        # Drawn (fits within the bound) with no bar to cut: stops, named.
-        laid, entry = self.room(folder, u, unbound=False)
-        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=False))
-        with self.assertRaises(SystemExit) as stop:
-            R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
-        self.assertIn("rooms: Some_Room: the counter round a corner has no straight bar", str(stop.exception))
+        # The same piece in a released room (the game keeps it and draws it), and one drawn within the bound: no bar is cut, so one is made by
+        # rule and the corner closes. (Changed: both stopped the import until the Department Store 2F stopped the 1.3.2 import.)
+        for unbound, released in ((True, True), (False, False)):
+            laid, entry = self.room(folder, u, unbound=unbound)
+            self.assertFalse(R.left_out(entry["pieces"]["counter"], released=released))
+            R.counter_bars("Some_Room", laid, entry, set(), folder, released=released)
+            self.assertEqual(entry["pieces"]["counter"]["run"]["size"][:2], [1.0, 0.722])
         # Drawn with a straight part: its bar is cut (the 0.8 slab round the middle of its long side, as deep and high as the piece).
         laid, entry = self.room(folder, (2.0, 0.7, 0.6), unbound=False)
         R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
