@@ -129,7 +129,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.
 - Maps: On nine islands the harbour house has a blank wall where its door should be, as on One Island and Six Island.
 - Maps: At the Safari Zone's exits RED stands knee-deep in a flat dark green ground.
-- Maps: In Lavender Town's volunteer house a black slit and a low block stand at the wall between the two rooms.
 - Maps: In Icefall Cave and Altering Cave thin see-through slabs stand beside the walls.
 - Maps: Icefall Cave's waterfalls are flat panels with brown gaps between them.
 - Maps: At the Lost Cave's entrance a ladder is drawn over RED's legs.

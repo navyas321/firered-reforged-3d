@@ -5,7 +5,6 @@
     {"id": "route7-saffron-torn-slabs", "area": "Maps", "sees": "Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "harbour-houses-no-door", "area": "Maps", "sees": "On nine islands the harbour house has a blank wall where its door should be, as on One Island and Six Island.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "safari-exits-red-sunk", "area": "Maps", "sees": "At the Safari Zone's exits RED stands knee-deep in a flat dark green ground.", "since": "1.3.2", "kind": "fault", "in_readme": false},
-    {"id": "lavender-house-wall-slit", "area": "Maps", "sees": "In Lavender Town's volunteer house a black slit and a low block stand at the wall between the two rooms.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "icefall-thin-slabs", "area": "Maps", "sees": "In Icefall Cave and Altering Cave thin see-through slabs stand beside the walls.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "icefall-falls-in-panels", "area": "Maps", "sees": "Icefall Cave's waterfalls are flat panels with brown gaps between them.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "lost-cave-ladder-over-red", "area": "Maps", "sees": "At the Lost Cave's entrance a ladder is drawn over RED's legs.", "since": "1.3.2", "kind": "fault", "in_readme": false},
