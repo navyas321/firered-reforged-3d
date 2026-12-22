@@ -19,6 +19,8 @@
     {"match": "^look\\|route4-fences-cross$", "entry": "route4-fences-cross"},
     {"match": "^look\\|cerulean-dirt-on-steps$", "entry": "cerulean-dirt-on-steps"},
     {"match": "^look\\|route4-gate-sky$", "entry": "route4-gate-sky"},
+    {"match": "^look\\|cerulean-house-as-rocks$", "entry": "cerulean-house-as-rocks"},
+    {"match": "^look\\|cerulean-frame-on-fence$", "entry": "cerulean-frame-on-fence"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},

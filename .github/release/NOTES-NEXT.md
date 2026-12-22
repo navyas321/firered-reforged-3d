@@ -73,8 +73,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In Cerulean City a hollow brown frame stands across the fence east of the Gym.
+- Maps: In Cerulean City a house with no door, near the north fence, is drawn as a block of rock mounds.
 - Maps: On Route 4 the sky shows through the floor in a gate's doorway.
-- Maps: In Cerulean City a torn sheet of dirt lies over the steps by the water.
+- Maps: In Cerulean City torn sheets of dirt lie over the steps by the water and beside the Pokémon Center.
 - Maps: On Route 4 a fence row beside Cerulean City mixes brown boards with white pickets.
 - Maps: On Route 4 a square dark pit and a torn slab of dirt lie in the path by a ledge row.
 - Maps: The end of the ledge row in Pewter City is torn: a brown slab, dirt over the paving and a dark slot.
