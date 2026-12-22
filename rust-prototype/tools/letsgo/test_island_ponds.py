@@ -1,6 +1,14 @@
 """An island's inland pond is a pond: it stands just under its shore, never at the sea's level in a pit (Berry Forest, BUG-5b7982dc)."""
+import terrain
 import import_letsgo_field as field
 import stand_in
+
+
+def fire_reds_ground(fm):
+    """An island's outdoor ground, FireRed's own with the rules of every map on it (import_letsgo_field.firered_levels)."""
+    res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
+    field.firered_levels(fm, grid, res, lambda *_: None)
+    return res, grid
 
 
 def island():
@@ -81,7 +89,7 @@ def test_the_four_islands_own_maps_keep_their_ponds_under_their_shores():
     found = {}
     for mid in ("berry_forest", "cape_brink", "four_island", "ruin_valley"):
         fm = field.world()[mid]
-        res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+        res, grid = fire_reds_ground(fm)
         sample = lambda x, z: terrain.sample(res, grid, x, z)
         ponds, beds = stand_in.island_water(mid, fm, sample, [-0.5])
         found[mid] = sorted(len(p["set"]) for p in ponds)
@@ -102,7 +110,7 @@ def test_the_wet_step_to_its_end_on_berry_forest_s_own_map(tmp_path):
     import test_sevii_foam_stray as made
     fm = field.wet_map("berry_forest", field.world()["berry_forest"])
     w, h = len(fm["tiles"][0]), len(fm["tiles"])
-    res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+    res, grid = fire_reds_ground(fm)
     ponds, beds = stand_in.island_water("berry_forest", fm, lambda x, z: terrain.sample(res, grid, x, z), [-0.5])
     field.lower_pond_beds(grid, res, beds)
     folder = str(tmp_path)

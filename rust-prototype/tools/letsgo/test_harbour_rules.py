@@ -135,25 +135,6 @@ class BridgeWhole(unittest.TestCase):
 if __name__ == '__main__':
     unittest.main()
 
-class CaveFloor(unittest.TestCase):
-    """D-890: a cave floor's hole (the cell a ladder left) is floor of the model's own rock, never the game's fill; a ladder's own opening is kept."""
-
-    def floor(self, cells):
-        path = os.path.join(tempfile.mkdtemp(), 'floor.glb')
-        hr.write_walk(path, [((x, 0), 'rock01_com') for x in cells], {}, [], [[0.0] * 6], 1)
-        return path
-
-    def test_the_cell_a_ladder_left_gets_a_quad_of_the_floors_own_rock(self):
-        fm = fm_of(['....'])
-        path = self.floor([0, 1, 3])                                  # no ground on cell 2
-        holes = [[False] * 4]
-        quads, grass, _ = hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True)
-        self.assertEqual(quads, [((2, 0), 'rock01_com')])
-        self.assertEqual(grass, [])
-        self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True, keep={(2, 0)})[0], [], "a ladder's own opening stays the game's")
-        self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1)[0], [], "outdoors a rock is no walk surface: the rule is a cave's only")
-
-
 class DockPier(unittest.TestCase):
     """E4 (BUG-f1e51c63): every dry cell of the S.S. ANNE dock is pier. Its blocked cells (the pier's edges and the gangway's top rows, FireRed's
     pier metatiles 0x302 / 0x303) had no Let's Go ground and R2 took only the cells one walks on, so the game drew its own grass there: green squares
@@ -229,11 +210,9 @@ class MetBlockedCells(unittest.TestCase):
         self.assertNotIn((3, 1), laid, 'a water cell is never laid')
         self.assertEqual(sorted(c for c in laid if c[1] == 0), [(1, 0), (2, 0), (3, 0)], 'the walkable strip as before')
 
-    def test_only_the_blocked_cells_r2_set_down_and_never_in_a_cave(self):
+    def test_only_the_blocked_cells_r2_set_down(self):
         quads, _, _ = self.plan(self.ROWS, met={(1, 1)})
         self.assertEqual(sorted(c for c, _ in quads if c[1] == 1), [(1, 1)], 'a blocked cell R2 did not reshape is still the game\'s')
-        quads, _, _ = self.plan(self.ROWS, met={(1, 1)}, cave=True)
-        self.assertNotIn((1, 1), [c for c, _ in quads], "the game draws no ground on a cave's blocked cells")
 
     def test_met_cells_are_the_blocked_cells_with_a_reshaped_sample(self):
         res = 2

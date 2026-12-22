@@ -94,41 +94,6 @@ def test_planter_may_lean_bench_may_not():
     assert area_rules.overlap_rise({(0, 0), (1, 0), (2, 0), (3, 0)}, set(), {(3, 0), (5, 5)}) == 1
 
 
-def test_fence_material_inside_a_gate_part_is_cut():
-    fm = dict(tiles=['.....', '.....', '.....'])
-    gate = part_of((0, 0), box_tris(0.2, 0.8, 0.2, 1.8, 0.0, 1.0, 'wall01') + box_tris(1.6, 3.4, 0.6, 1.4, 0.0, 0.9, 'roadfence01_com'), 'building')
-    fences = area_rules.fence_material_parts([gate])
-    assert len(fences) == 1 and fences[0]['kind'] == 'fence' and all(n == 'roadfence01_com' for n, _ in fences[0]['tris'])
-    cut = area_rules.fence_cut(fences, fm, FLAT, others=[gate])
-    assert sorted(cut) == sorted(t for n, t in gate['tris'] if n == 'roadfence01_com'), 'the fence triangles are returned, the wall none'
-    assert area_rules.fence_material_parts([part_of((1, 1), box_tris(0, 1, 0, 1, 0, 1, 'wall01'), 'building')]) == []
-
-
-def test_fence_cut_same_triangles():
-    """fence_cut now reads its cells from over_walked: the cases of test_fence_cut.py (kept untouched) give what they gave."""
-    fm = dict(tiles=['......', '.XX...', '......'])
-
-    def rail(x0, x1, z, h=0.9):
-        tris = []
-        for zz in (z - 0.1, z + 0.1):
-            tris += [('roadfence01_com', ((x0, 0.0, zz), (x1, 0.0, zz), (x1, h, zz))), ('roadfence01_com', ((x0, 0.0, zz), (x1, h, zz), (x0, h, zz)))]
-        return dict(key=(0, 0), kind='fence', tris=tris, bbox=(x0, x1, z - 0.1, z + 0.1), centre=((x0 + x1) / 2, z))
-    near, far = rail(0.6, 2.4, 1.0), rail(3.6, 5.4, 1.0)
-    cells = area_rules.over_walked([far], fm, FLAT)
-    assert sorted(cells) == [(4, 1), (5, 1)] and all(n >= 8 for by in cells.values() for n in by.values())
-    assert area_rules.over_walked([near], fm, FLAT) == {}
-    assert sorted(area_rules.fence_cut([near, far], fm, FLAT)) == sorted(t for _, t in far['tris'])
-
-
-def test_the_importer_runs_rule_0_and_rule_p_on_the_scene_and_on_the_harbour_pier():
-    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
-    assert "area_rules.fence_material_parts(others, md['cave'])" in src          # rule 0: fence_trim_of cuts the fence a building part holds
-    assert "aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)" in src
-    assert "culled = culled | md.get('over_gone', set())" in src                  # a prop with no place near goes with what the cull takes
-    assert "kind in ('prop', 'sign') and area_rules.tri_key(c[0], c[1], c[2]) in prop_trim" in src
-    assert "pier_props(mid, pier, root)" in src and "middle_cull=False" in src     # the pier file's props pass the same function (no cull passes it)
-
-
 # ---- rules F and B (OVER-WALKED-CELLS-1221 sections 2) ----
 
 def ring_tris(cx, cz, r, h, name='rim01', n=32):
@@ -223,7 +188,7 @@ def test_building_never_cut_or_hidden():
 def test_the_importer_runs_rule_f_in_the_footprint_fit_and_rule_b_before_a_building_is_made():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "area_rules.block_fit(cluster, fm, ground_final, free, lift)" in src
-    assert "pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)" in src
+    assert "pl = over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log)" in src
     assert "area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']]" in src
     assert "aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)" in src
 
@@ -329,3 +294,17 @@ def test_a_fountains_basin_and_its_water_take_the_block_by_themselves():
     assert wet[0] >= after[0] and wet[1] <= after[1] and wet[2] >= after[2] and wet[3] <= after[3], wet
     assert [round(v, 1) for v in was] == [2.4, 5.8, 2.5, 5.9]
     assert area_rules.fountain_fit([bench], [bench], fm) is None, 'no basin, no fit'
+
+
+def test_a_wall_a_quarter_cell_over_a_walked_cell_slides_off_it():
+    """Route 15 (9,10): the gate building stood 0.23 into the walked cell beside it, under half of it, so nothing moved. A building stands on its own block."""
+    tiles = ['.......'] * 6
+    for z in range(1, 4):
+        tiles[z] = '..XXXX.'
+    fm = dict(tiles=tiles)                                                   # block x 2..5: its west face at x 1.5
+    body = box((0, 0), 1.27, 5.2, 0.6, 3.45, y1=2.0, kind='building', name='wall01')
+    assert not area_rules.over_walked([body], fm, FLAT), 'under half a cell: the census does not name it'
+    res = area_rules.building_over_walked([body], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False)
+    assert res['off'] == set() and res['slide'] == (0.25, 0.0) and res['left'] == []
+    res = area_rules.building_over_walked([body], fm, FLAT, free=(), out=(0, 1), beyond=lambda p: False, allow=lambda s: s[0] == 0.0)
+    assert res['slide'] is None and res['left'] == [], 'a slide the door does not allow: it stands where it is, nothing reported'

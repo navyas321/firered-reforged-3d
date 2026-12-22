@@ -101,14 +101,14 @@ def test_every_colour_taking_maker_is_given_the_tile_colour_by_the_importer():
     src = open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8").read()
     assert "tint = cell_tone(proto, world.get(name)" in src and "colour_of=(lambda cells: cell_tone(proto, fr, cells))" in src
     for how in R.COLOURED:
-        maker = {"machine": R.machine_piece, "statue": R.statue_piece, "firstaid": R.firstaid_piece, "barrel": R.barrel_piece, "crate": R.crate_piece,
+        maker = {"stair_panel": R.stair_panel_piece, "machine": R.machine_piece, "statue": R.statue_piece, "firstaid": R.firstaid_piece, "barrel": R.barrel_piece, "crate": R.crate_piece,
                  "block": R.block_piece, "elevator": R.elevator_door_piece, "pc": R.pc_piece, "table": R.table_piece, "fridge": R.fridge_piece, "panel": R.panel_piece,
                  "pillar": R.pillar_piece, "vent": R.vent_piece, "cable": R.cable_piece, "escalator_up": R.escalator_up_piece, "escalator_down": R.escalator_down_piece,
                  "counter": R.counter_piece, "monitor": R.monitor_piece, "stairs_up": R.stairs_up_piece, "stairs_down": R.stairs_down_piece,
                  "armchair": R.armchair_piece, "settee": R.settee_piece, "lounger": R.lounger_piece, "register": R.register_piece,
                  "stool": R.stool_piece, "telephone": R.telephone_piece, "low_bed": R.low_bed_piece,
                  "plant": R.plant_piece, "shutter": R.shutter_piece, "binoculars": R.binoculars_piece, "rubble": R.rubble_piece, "food": R.food_piece,
-                 "sign": R.sign_piece, "lamp_rail": R.lamp_rail_piece, "office_desk": R.office_desk_piece}[how]
+                 "sign": R.sign_piece, "lamp_rail": R.lamp_rail_piece, "office_desk": R.office_desk_piece, "cabinet": R.cabinet_piece, "stairs_down": R.stairs_down_piece}[how]
         assert "colour" in maker.__code__.co_varnames[:maker.__code__.co_argcount], how
 
 FR = dict(tiles=['...'], tilesets=['primary/building', 'secondary/silph_co'], cells=[5, 0x280 + 3, 999])

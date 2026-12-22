@@ -311,15 +311,13 @@ def test_a_terraced_caves_floor_is_left_as_it_is():
 
 
 def test_finish_walk_is_the_last_writer_of_a_walked_height():
-    """Nothing after it in import_map writes the grid, bar settle_bare_grid, which moves hole samples only, and a terraced cave's floor read back as drawn; cut_of_model writes none."""
+    """Nothing after it in import_map writes the grid, bar settle_bare_grid, which moves hole samples only; cut_of_model writes none."""
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     writers = ('level_walkable(', 'straighten_risers(', 'stairs_slope(', 'ledge_ground(', 'settle_borders(', 'meet_ground(', 'lay_floor(', 'lay_own_ground(',
                'lay_trenches(', 'set_ground_down(', 'sign_beds(', 'grid[j][i] =', 'heights[\'grid\'][j][i] =')
     body = src[src.index('\ndef import_map('):]
     body = body[:body.index('\ndef ', 10)]
     after = body[body.index('= finish_ground('):]
-    bent = after.index('\n    if bent:\n')      # a terraced cave's walk is its floor as drawn (MC-10): a cave's alone
-    after = after[:bent] + after[after.index('set to the floor as drawn', bent):]
     cut = src[src.index('\ndef cut_of_model('):src.index('\ndef import_map(')]
     assert [w for w in writers if w in after or w in cut] == []
 

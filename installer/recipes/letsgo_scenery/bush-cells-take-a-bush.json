@@ -1,0 +1,7 @@
+{
+  "id": "bush-cells-take-a-bush",
+  "areas": ["bond_bridge", "celadon", "green_path", "pewter", "route23", "safari_zone_center", "safari_zone_east", "safari_zone_north", "safari_zone_west"],
+  "changes": "Where FireRed draws a bush a boulder stood: it is a bush",
+  "gains": "bushes where FireRed has them",
+  "at": "1.4.0"
+}

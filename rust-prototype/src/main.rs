@@ -1401,6 +1401,7 @@ fn main() {
         .add_systems(Startup, battle_director::setup)
         .init_resource::<battle_director::Director>()
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
+        .add_systems(Startup, letsgo_material::lowered_shader)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
         .add_systems(Startup, mosaic::setup)

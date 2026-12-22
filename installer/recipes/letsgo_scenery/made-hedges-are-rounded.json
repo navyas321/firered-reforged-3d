@@ -1,0 +1,24 @@
+{
+  "id": "made-hedges-are-rounded",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "fuchsia",
+    "green_path",
+    "pewter",
+    "route10",
+    "route12",
+    "route16",
+    "route18",
+    "route22",
+    "route24",
+    "route25",
+    "three_island",
+    "vermilion",
+    "viridian",
+    "water_path"
+  ],
+  "changes": "The made hedges were dark flat blocks in steps: they are one rounded light roll, as FireRed draws them",
+  "gains": "rounded hedges",
+  "at": "1.4.0"
+}

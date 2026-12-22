@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 /// The shader the game's field material runs (`LgExt::fragment_shader`), read as the game reads it.
 const FIELD: &str = include_str!("../shaders/letsgo_field.wgsl");
+/// The vertex stage of lowered made rock (`LgExt::specialize`, F_LOWERED), in the forward pass, the shadows and the depth prepass.
+const LOWERED: &str = include_str!("../shaders/letsgo_lowered.wgsl");
 
 /// The dependency crates' own `.wgsl` files: (the path it is known by, its source). The `bevy_*` crates of Cargo.lock, found in cargo's
 /// registry (CARGO_HOME, else the user's .cargo): the build has downloaded them, which is why this reads the lock and does not ask
@@ -121,6 +123,15 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
         ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),
     ] {
         cases.push((format!("{what}.wgsl"), src, path.to_string(), defs(d)));
+    }
+
+    // Made rock carries a second UV set (the ground under it): its field fragment stage and its own vertex stage, as each pass builds them.
+    let rock = [&forward[..], &["VERTEX_UVS_B"]].concat();
+    let shadow = ["PREPASS_PIPELINE", "DEPTH_PREPASS", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_UVS", "VERTEX_UVS_A", "VERTEX_UVS_B", "UNCLIPPED_DEPTH_ORTHO_EMULATION"];
+    let normals = [&shadow[..], &["VERTEX_NORMALS", "NORMAL_PREPASS", "NORMAL_PREPASS_OR_DEFERRED_PREPASS"]].concat();
+    cases.push(("letsgo_field.wgsl (made rock)".to_string(), FIELD, "shaders/letsgo_field.wgsl".to_string(), defs(&rock)));
+    for (what, d) in [("forward", &rock[..]), ("shadow", &shadow[..]), ("normal prepass", &normals[..])] {
+        cases.push((format!("letsgo_lowered.wgsl ({what})"), LOWERED, "shaders/letsgo_lowered.wgsl".to_string(), defs(d)));
     }
 
     let mut failures: Vec<String> = Vec::new();

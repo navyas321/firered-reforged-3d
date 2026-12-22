@@ -187,6 +187,42 @@ MB_CURRENTS = range(0x50, 0x54)     # the four sea currents (MB_EASTWARD_CURRENT
 POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (area_rules.ponds, S-17)
 
 
+# sevii-cave-things (BUG-a8589920): the blocked cave cells FireRed draws as a rock or a rubble pile, read from the tiles of every made cave. Such a cell is floor
+# with a rock of that size on it, never a piece of the wall, whatever stands beside it.
+_ICE_BOULDERS = (642, 643, 831, 836, 839, 847, 860, 862, 863, 866, 867, 880, 881, 882, 883)
+BOULDERS = {'secondary/cave': (642,), 'secondary/mt_ember': (642, 671, 679), 'secondary/sevii_islands_123': (855,), 'secondary/navel_rock': (642, 688),
+            'secondary/digletts_cave': (695,), 'secondary/seafoam_islands': _ICE_BOULDERS}
+RUBBLE = {'secondary/mt_ember': (643,), 'secondary/navel_rock': (643,), 'secondary/rock_tunnel': (643,)}
+
+
+def rock_thing(fm, x, z):
+    """'boulder', 'rubble' or None for a blocked cell, by FireRed's tile."""
+    if fm['tiles'][z][x] != 'X':
+        return None
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    tilesets = fm.get('tilesets') or []
+    index = 0 if metatile < 640 else 1
+    name = tilesets[index] if len(tilesets) > index else None
+    return 'boulder' if metatile in BOULDERS.get(name, ()) else 'rubble' if metatile in RUBBLE.get(name, ()) else None
+
+
+# FireRed's sand or earth patch on a walked cave floor, by tile (Altering Cave, Tanoby Key).
+PATCHES = {'secondary/rock_tunnel': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
+           'secondary/digletts_cave': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
+
+
+def floor_patch(fm, x, z):
+    """Whether the walked cell is a floor patch."""
+    metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
+    tilesets = fm.get('tilesets') or []
+    return fm['tiles'][z][x] != 'X' and metatile >= 640 and len(tilesets) > 1 and metatile in PATCHES.get(tilesets[1], ())
+
+
+def made_wall(fm, open_, water, x, z):
+    """Whether a made cave's wall stands on the cell: blocked, no way out, no water and no rock of its own."""
+    return fm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water and rock_thing(fm, x, z) is None
+
+
 def cave_water(fm):
     """SV-11: the cells of a cave FireRed draws water on: area_rules.cave_water (one definition for every cave, CAVE-FALLS-STAIRS part W)."""
     import area_rules
@@ -570,7 +606,21 @@ def raised_wall_height(runs):
     return min(CAVE_WALL_MAX, max(CAVE_WALL_MIN, p90))
 
 
-def donor_looks(mat_tris, cliffs=False):
+# tanoby-built-stone: the tileset FireRed builds of cut stone, and Let's Go's nearest: Route 23's (area, model, material).
+BUILT_TILESETS = ('secondary/tanoby_ruins',)
+BUILT_STONE = ('area01', 'road023_00', 'stone01_area01')
+
+
+def built_stone(fm):
+    return secondary(fm) in BUILT_TILESETS
+
+
+def built_looks(looks):
+    """A built room's walls: one straight stone face, no cliff pieces, terraces or second picture."""
+    return dict(floor=looks['floor'], wall=BUILT_STONE[2], wall_height=looks['wall_height'])
+
+
+def donor_looks(mat_tris, cliffs=False, own=None):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
     stand on, of how high they reach above the lowest of them in that cell; for `cliffs`, D-1159: the 90th percentile of each cell's stacked steep run, from
@@ -594,6 +644,9 @@ def donor_looks(mat_tris, cliffs=False):
             lo, hi = cells.get(c, (math.inf, -math.inf))
             cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
             spans.setdefault(c, []).append((min(v[1] for v in t), max(v[1] for v in t)))
+    if own:      # donors-own-floor: the floor (and top) named for the donor's own pack, where it has one, before a shared sheet of more area
+        floor = {m: a for m, a in floor.items() if m and '_' + own in m} or floor
+        top = {m: a for m, a in top.items() if '_' + own in m} or top
     if not floor or not wall:
         raise SeviiError(f"the donor has no {'floor' if not floor else 'cliff wall' if cliffs else 'wall'} faces")
     looks = dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
@@ -614,14 +667,14 @@ def ceiling_material(mat_tris):
     return max(area, key=area.get) if area else None
 
 
-def outdoor_looks(mat_tris):
+def outdoor_looks(mat_tris, own=None):
     """BUG-a30905d0 (as BUG-9880a27e for the caves): a Sevii island map's walls are the donor's cliff, as its caves' are: the wall is the donor's largest steep
     cliff material, its top the largest up-facing cliff material (not the wall's side picture laid flat), the height D-1159's. A donor that draws no cliff
     keeps `donor_looks`' outdoor reading (its largest steep material, the median height): no map stops for it."""
     try:
-        looks = donor_looks(mat_tris, cliffs=True)
+        looks = donor_looks(mat_tris, cliffs=True, own=own)
     except SeviiError:
-        return donor_looks(mat_tris)
+        return donor_looks(mat_tris, own=own)
     looks.update(terrace_looks(mat_tris, looks))
     return looks
 
@@ -806,17 +859,18 @@ def ladder_stand(width=LADDER_SIZE[0], depth=LADDER_SIZE[1]):
 STEP_FACE_MIN = 0.01     # tiles: a difference of two walls' tops below this is no step
 
 
-def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True):
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True, floors=True):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
     names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it. A cell of
-    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed."""
+    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed. `floors` False: a cave, whose floors,
+    shafts and pits the plan lays (cave_plan.py): of the floors only the pond beds' are made here."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall, tops = [], [], []
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts:
+            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds):
                 continue
             floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):
@@ -835,7 +889,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     # SHAFT_DEPTH, facing in (each is the side of the neighbouring cell that looks at the shaft), and a bottom.
     # made-cave-walls-133: a fall warp's cell (`holes`) is a pit too: without sides and a bottom one looked under the floor at what lies there. Its bottom is no
     # floor (a wall's picture, dark at that depth); between two pit cells no side stands.
-    pits = set(shafts) | set(holes)
+    pits = set(shafts) | set(holes) if floors else set()
     for x, z in sorted(pits):
         g = ground(x, z)
         (floor if (x, z) in shafts else wall).append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
@@ -866,7 +920,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
-def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), floors=True):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
     by TERRACE_STEP (the same on every side: two faces that meet at a corner meet edge to edge, no slot between them), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
@@ -874,7 +928,7 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
     # made-cave-walls-133: the terraces stand in the place of the walls' sides only: the faces of a shaft, a pit and of a step between two walls stay (all were
     # thrown away with the sides, which left a ladder's shaft, and under a higher wall's top, open).
-    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks)
+    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks, floors=floors)
     if 'band_height' not in looks:
         return made
     made.setdefault('top', [])
@@ -1077,9 +1131,16 @@ def picture_size(path):
         return im.size
 
 
-def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
+def foot_of(ground):
+    """Rule C (BUG-74a32a17): the ground a made-rock vertex stands over, the highest floor that touches its place: the game lowers the rock toward it and never
+    under it, so a side whose top edge carries a walked floor stays."""
+    return lambda x, z: max(ground(x + dx, z + dz) for dx in (-0.05, 0.05) for dz in (-0.05, 0.05))
+
+
+def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, foot=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
-    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
+    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height. `foot` (foot_of): every mesh that is
+    no floor carries in a second UV set the ground under each vertex, the mark of made rock the camera lowers."""
     from gf2glb import GLB
     g = GLB()
     g.j['nodes'].append(dict(name='sevii', children=[]))
@@ -1115,6 +1176,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         mid = g.material('sevii_' + kind, pictures[kind], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        if foot and not kind.startswith('floor'):
+            prim['attributes']['TEXCOORD_1'] = g.acc([(foot(p[0], p[2]), 0.0) for p in pos], 'VEC2')
         g.j['meshes'].append(dict(name=kind, primitives=[prim]))
         g.j['nodes'].append(dict(name=kind, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
@@ -1138,6 +1201,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         mid = g.material('sevii_cliff_%d' % n_, mesh_pictures[mat], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        if foot:
+            prim['attributes']['TEXCOORD_1'] = g.acc([(foot(p[0], p[2]), 0.0) for p in pos], 'VEC2')
         g.j['meshes'].append(dict(name='cliff_%d' % n_, primitives=[prim]))
         g.j['nodes'].append(dict(name='cliff_%d' % n_, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
