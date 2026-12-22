@@ -1,0 +1,70 @@
+"""reports/design-cave-floors-1222.md: the plan of a cave's floor, on a made-up cave and over FireRed's own caves."""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import cave_plan          # noqa: E402
+import game_data          # noqa: E402
+
+PROTO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# . floor  X rock  S stairs  L ledge (jumped south)  H ladder  F fall warp  I ice  W water  A arrow warp (walked out of southwards, into the wall)
+ROWS = ['XXXXXXXXX',
+        'X..H....X',
+        'X.......X',
+        'XXXSSXX.X',
+        'X...F..LX',
+        'X.I.A..WX',
+        'XXXXXXXXX',
+        'XXXXXXXXX']
+BEHAVIOUR = {'S': 0x2A, 'L': 0x3B, 'H': 0x61, 'F': 0x66, 'I': 0x23, 'A': 0x65}
+TILE = {'X': 'X', 'W': 'W', 'L': 'L'}
+
+
+def made_up():
+    w = len(ROWS[0])
+    north = {(x, z) for z in (1, 2) for x in range(w)}
+    return dict(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', tiles=[''.join(TILE.get(c, '.') for c in r) for r in ROWS],
+                behaviors=[BEHAVIOUR.get(c, 0) for r in ROWS for c in r], cells=[(4 if (x, z) in north else 3) << 12 for z in range(len(ROWS)) for x in range(w)],
+                warps=[dict(at=[4, 5])], tilesets=['primary/general', 'secondary/cave'])
+
+
+def test_a_made_up_cave_is_planned_by_firereds_cells():
+    fm = made_up()
+    wrong = lambda x, z: 0.3 * x if z >= 4 else -1.0       # a slope across the south level, the flight's head lower than its foot
+    p = cave_plan.plan(fm, hint=wrong)
+    kind, level, top = p['kind'], p['level'], p['top']
+    assert [kind[c] for c in ((3, 1), (4, 4), (2, 5), (3, 3), (7, 4), (4, 6), (7, 5))] == ['shaft', 'pit', 'ice', 'ramp', 'ledge', 'way out', 'water']
+    south, north = level[(1, 4)], level[(1, 1)]
+    assert south != north and level[(3, 2)] == north == level[(3, 1)], 'the cells beside a flight belong to their level'
+    assert {top[c] for c, n in level.items() if n == south and c in top} == {(p['height'][south],) * 2}, 'one height a level'
+    assert p['height'][north] == p['height'][south] + 1.0, 'the flight climbs north though the model says down'
+    assert top[(3, 3)] == top[(4, 3)] == (p['height'][north], p['height'][south]), 'a straight line from the south level to the north level'
+    assert (3, 1) not in top and (4, 4) not in top and (0, 0) not in top, 'a shaft, a pit and rock have no top'
+    assert top[(4, 6)] == (p['height'][south],) * 2, 'the way out lies at the level one leaves it from'
+    assert (7, 4) in top
+
+
+def test_a_level_nine_tenths_drawn_whole_keeps_the_models_floor_there():
+    fm = made_up()
+    p = cave_plan.plan(fm, own=lambda x, z, y: z < 4 or (x, z) == (1, 4))
+    north, south = p['level'][(1, 1)], p['level'][(1, 4)]
+    assert {c for c, n in p['level'].items() if n == north and c in p['top']} <= p['kept'], 'the level the model draws whole keeps its floor'
+    assert not any(p['level'].get(c) == south for c in p['kept']), 'a level under the share is made whole'
+
+
+def test_no_order_of_flights_and_ledges_contradicts_itself_in_fireReds_caves():
+    world = json.load(open(game_data.data_file('world.json', PROTO), encoding='utf-8'))['maps']
+    maps = {m['id']: m for m in (world.values() if isinstance(world, dict) else world)}
+    caves = cave_plan.row_maps(world)
+    assert len(caves) > 80, caves
+    said = []
+    for mid in caves:
+        try:
+            cave_plan.plan(maps[mid])
+        except Exception as error:      # every cave that cannot be planned is named at once
+            said.append(f'{mid}: {type(error).__name__}: {error}')
+    assert not said, said
