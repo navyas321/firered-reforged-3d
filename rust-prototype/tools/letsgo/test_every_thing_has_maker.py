@@ -104,3 +104,23 @@ def test_every_room_thing_has_a_maker_or_is_listed():
             if how == "block":
                 block.add(name)
     assert block == BLOCK_ONLY
+
+
+def test_the_importers_fill_takes_every_line_cell_of_the_real_maps():
+    """area_rules.fill, what the import calls, on every outdoor map as world.json holds it: each line cell nothing covers takes its own kind, never a mound."""
+    with open(game_data.data_file("world.json", PROTO), encoding="utf-8") as f:
+        maps = [m for m in json.load(f)["maps"] if not m.get("indoor") and m.get("map_type") != "MAP_TYPE_UNDERGROUND"]
+    wrong = []
+    for m in maps:
+        w, h = len(m["tiles"][0]), len(m["tiles"])
+        lines = [(x, z) for z in range(h) for x in range(w) if m["tiles"][z][x] == "X" and area_rules.line_kind(m, x, z)]
+        if not lines:
+            continue
+        mound = area_rules.mound_cells(m)
+        fill = {tuple(f["cell"]): f for f in area_rules.fill(dict(m, line_cells=set()), [[0.0] * w for _ in range(h)], [], [], mound=mound)}
+        for x, z in lines:
+            kind, got = area_rules.line_kind(m, x, z), fill.get((x, z))
+            made = ((got or {}).get("source") or {}).get("made")
+            if (x, z) in mound or (got or {}).get("mound") or (kind == "bare" and got) or (kind in area_rules.MADE_LINES and kind not in area_rules.POSTS and made != kind):
+                wrong.append((m["id"], x, z, kind, got and got["kind"], made))
+    assert wrong == []

@@ -57,10 +57,19 @@ def test_the_step_to_its_end_writes_the_thing_in_its_colour_and_seats_it(cell, c
 
 
 def test_lets_gos_statue_is_taken_where_its_model_is_there(tmp_path, monkeypatch):
-    part = lambda first, at, path: dict(group=0, first=first, centre=at, path=path)
     s = rooms.LETSGO_STATUE
-    rec = dict(tmp="m", texdir="t", wparts=[part(0, s["at"], "x/road023_2_00_statue01"), part(3, (20.5, 16.83), "x/road023_2_00_statue01"),
-                                            part(6, s["at"], "x/road023_2_00_pillar01")])
+    # a made-up model in the reader's own form, its parts read by world_fit.parts as Models.load reads them: one triangle a mesh, at the place, under the node
+    import world_fit
+    places = [(s["at"], "road023_2_00_statue01"), ((20.5, 16.83), "road023_2_00_statue01"), (s["at"], "road023_2_00_pillar01")]
+    model = dict(bones=[dict(name=name, parent=-1) for _, name in places], materials=[dict(name="stone01")],
+                 meshes=[dict(at=at, polys=[dict(material=0, faces=[0, 1, 2])]) for at, _ in places],
+                 groups=[dict(mesh=i, bone=i) for i in range(len(places))])
+
+    def decode(mesh):
+        x, z = mesh["at"]
+        return 3, {0: [(x - 0.1, 0.0, z - 0.1), (x + 0.1, 1.0, z - 0.1), (x, 0.0, z + 0.2)]}
+    rec = dict(tmp="m", texdir="t", wparts=world_fit.parts(model, (0.0, 0.0, 1.0), decode))
+    assert [(p["group"], p["first"]) for p in rec["wparts"]] == [(0, 0), (1, 0), (2, 0)]
     seen = {}
 
     class Models:
@@ -69,7 +78,7 @@ def test_lets_gos_statue_is_taken_where_its_model_is_there(tmp_path, monkeypatch
             return rec
     monkeypatch.setattr(rooms.gf2glb, "convert", lambda src, tex, out, **kw: seen.update(kw))
     assert rooms.letsgo_statue(str(tmp_path / "s.glb"), Models()) is True
-    assert seen["skip_parts"] == {(0, 3), (0, 6)}      # the one statue at its place, nothing else of the model
+    assert seen["skip_parts"] == {(1, 0), (2, 0)}      # the one statue at its place, nothing else of the model
     assert rooms.letsgo_statue(str(tmp_path / "s.glb"), None) is False
 
 
