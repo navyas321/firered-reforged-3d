@@ -3162,8 +3162,9 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                 break
             keep_k = fenced(parts, keep, src, dst, k)
             kept = [p for p in parts if p['key'] in keep_k]
-            # setup-speed: a stand-in that covers any cell is thrown away whole (its cells are read only for the entry's own building and the bound): stop at the first
-            with area_rules.first_only(not base and not (own and cand is cands[0])):
+            # setup-speed: a stand-in that covers any cell is thrown away whole at this scale (its cells are read here for the entry's own building only, the bound's
+            # too): stop at the first
+            with area_rules.first_only(not (own and cand is cands[0])):
                 cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
             if not cells and d.get('ob2') and on_water(kept, src, dst, k, ground, fm):
                 continue      # OB-5: no water cell under a building an entry took by OB-2: the next scale
@@ -3193,7 +3194,9 @@ def _place_building(models, cands, entry, fm, ground, log=print, pinned=False, t
                 keep_k = fenced(parts, keep, src, dst, k)
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in ([tuple(force[1])] if force else area_rules.pinned_axes()):
-                    with area_rules.first_only(not base and not (own and cand is cands[0])):
+                    # setup-speed: the bound keeps any candidate's best pinned fit (D-617), so a stand-in's cells matter up to the best so far: stop there
+                    enough = False if own and cand is cands[0] else True if not base else len(pin_best['cells']) if pin_best else False
+                    with area_rules.first_only(enough):
                         cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
                     if cells and (base or (own and cand is cands[0])) and not way_out & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
