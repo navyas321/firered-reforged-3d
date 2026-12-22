@@ -61,7 +61,19 @@ const SCENERY_CAP_SECS: f32 = 300.;
 /// for the scene). None while within the cap, or when nothing but its own wait remains.
 fn overdue(waited: f32, waiting: &[String]) -> Option<Vec<String>> {
     let missing: Vec<String> = waiting.iter().filter(|w| !w.starts_with("the shot's own wait")).cloned().collect();
-    (waited > SCENERY_CAP_SECS && !missing.is_empty()).then_some(missing)
+    // With the place drawn and only the way through's fade holding, nothing is loading: it is given up on much sooner.
+    let cap = if missing.iter().all(|w| w == FADE_WAIT) { FADE_CAP_SECS } else { SCENERY_CAP_SECS };
+    (waited > cap && !missing.is_empty()).then_some(missing)
+}
+
+const FADE_WAIT: &str = "the fade of the way through has not lifted";
+/// How long a placed shot whose scenery is drawn waits for its fade alone (the fade's own hold is a few seconds).
+const FADE_CAP_SECS: f32 = 30.;
+
+/// What placing a shot starts: (the fade, a warp). Every shot entered through a warp starts the fade it then waits for, also on the map the last shot stood on;
+/// only a new map is a warp.
+fn way_through(through: bool, new_map: bool) -> (bool, bool) {
+    (through, through && new_map)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,7 +241,7 @@ fn waiting_for(w: &ShotWait) -> Vec<String> {
         v.push(format!("the scenery of {} is not drawn: {}", w.map, if w.scenery.is_empty() { "it names nothing".to_string() } else { w.scenery.join(", ") }));
     }
     if w.fade_pending {
-        v.push("the fade of the way through has not lifted".to_string());
+        v.push(FADE_WAIT.to_string());
     }
     if w.cut {
         v.push("the camera cut is not taken".to_string());
@@ -506,8 +518,9 @@ pub(super) fn drive(
         let new_map = s.game.map != map;
         s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));
         clear_mounts(&mut s.game);
-        if new_map && shot.through {
-            s.went_through = true;
+        let (fade_starts, warped) = way_through(shot.through, new_map);
+        s.went_through |= fade_starts;
+        if warped {
             s.game.warps = s.game.warps.wrapping_add(1);
         }
         w.fades = fade.count;
@@ -611,7 +624,7 @@ pub(super) fn drive(
     // A picture that cannot be taken within the cap is not taken: a missing picture, never a false one.
     if !w.taken {
         if let Some(missing) = overdue(w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32()), &waiting) {
-            eprintln!("world shots: {}: the scenery of {} is not in after {SCENERY_CAP_SECS} s, the shot is NOT taken; still missing: {}", shot.name, s.game.map, missing.join("; "));
+            eprintln!("world shots: {}: the picture of {} cannot be taken after {:.0} s, the shot is NOT taken; still missing: {}", shot.name, s.game.map, w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32()), missing.join("; "));
             for e in &loaded.entries {
                 eprintln!("world shots: {}: {e}", shot.name);
             }
@@ -690,6 +703,19 @@ mod tests {
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
+    #[test]
+    fn a_shot_through_on_the_same_map_starts_its_fade_and_a_fade_that_holds_alone_is_given_up_on_sooner() {
+        assert_eq!(way_through(true, false), (true, false), "the same map: the fade all the same, no warp");
+        assert_eq!(way_through(true, true), (true, true));
+        assert_eq!(way_through(false, true), (false, false));
+        let fade = vec![FADE_WAIT.to_string()];
+        assert_eq!(overdue(31., &fade), Some(fade.clone()));
+        assert_eq!(overdue(29., &fade), None);
+        let loading = vec![FADE_WAIT.to_string(), "2 people's models still loading".to_string()];
+        assert_eq!(overdue(31., &loading), None, "something still loading waits the whole cap");
+        assert_eq!(overdue(301., &loading), Some(loading.clone()));
+    }
+
     #[test]
     fn a_wait_is_logged_once_per_change() {
         let mut last = Vec::new();
