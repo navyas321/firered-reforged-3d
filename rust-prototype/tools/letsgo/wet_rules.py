@@ -2971,6 +2971,14 @@ def _reads_kept(fn):
 
 
 @_reads_kept
+def land_beside_pond(raised, ponds):
+    """pond-bank-smear (BUG-7740782b): of the walkable cells the model's water covers (`raised`: [(cell, level, material)]) those side by side with a water cell of a
+    pond (`ponds`, FireRed's own). Their quads fell from the land's level into the bank's face (Pallet's pond: a lime sheet sloping 0.23 down at the bank's foot over
+    land FireRed walks on); they are not written, so the last pass (late_bare) marks their samples as holes and the game draws its own ground there, level."""
+    pond = frozenset(ponds or ())
+    return {tuple(c) for c, _, _ in raised if any((c[0] + dx, c[1] + dz) in pond for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+
+
 def apply(out, mid, fm, log=print, maps=None, ponds=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
@@ -3160,7 +3168,10 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     def filled(dst):
-        info = harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)
+        shore = land_beside_pond(got['raised'], ponds)      # pond-bank-smear
+        info = harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised'] if tuple(c) not in shore], got['rates'], files, heights['grid'], res)
+        if shore:
+            log('%s: wet rules: %d land cell(s) beside a pond take no filled quad, the game draws its own ground there (pond-bank-smear)' % (mid, len(shore)))
         if info:
             # shore-ground: the filled quads wear the ground beside them, close to its edge, and are not written over ground that is there
             import shore_ground
