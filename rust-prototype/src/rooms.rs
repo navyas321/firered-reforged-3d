@@ -2228,6 +2228,16 @@ pub fn stands_free(drawn: &[WallBox], front: Side, rect: Rect) -> bool {
     })
 }
 
+/// BUG-c0f42b3f (the Rocket Hideout B3F): a thing hung flat where the only wall is a low block, hanging wholly above the block's top, hung in the air (the vent at
+/// 2.2 over a block 0.55 high). How far it comes down so that its top is the block's; 0 on a full wall, or where some of it is at the block's own height.
+pub fn hung_drop(drawn: &[WallBox], front: Side, rect: Rect, bottom: f32, top: f32) -> f32 {
+    if bottom > BLOCK_HIGH && stands_free(drawn, front, rect) {
+        top - BLOCK_HIGH
+    } else {
+        0.
+    }
+}
+
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
 fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
     let d = Cell(room.0 - wall.0, room.1 - wall.1);
@@ -6965,5 +6975,21 @@ mod rail_tests {
             }
         }
         assert_eq!(shut, 38);
+    }
+}
+
+#[cfg(test)]
+mod hung_drop_tests {
+    use super::*;
+
+    /// BUG-c0f42b3f: the Rocket Hideout's vent, hung at 2.2 where the wall behind it is a low block, came to stand in the air.
+    #[test]
+    fn a_thing_hung_over_a_low_block_comes_down_onto_it_and_one_on_a_full_wall_stays() {
+        let line = Rect { lo: [2.0, 6.5], hi: [3.0, 6.5] };
+        let wall = |height: f32| vec![WallBox { rect: Rect { lo: [2.0, 5.5], hi: [3.0, 6.5] }, height }];
+        let drop = hung_drop(&wall(BLOCK_HIGH), Side::South, line, 2.245, 2.795);
+        assert!((2.795 - drop - BLOCK_HIGH).abs() < 1e-5, "its top is the block's: {drop}");
+        assert_eq!(hung_drop(&wall(WALL_HIGH), Side::South, line, 2.245, 2.795), 0.0, "on a full wall it stays up");
+        assert_eq!(hung_drop(&wall(BLOCK_HIGH), Side::South, line, 0.3, 1.0), 0.0, "what reaches the block is not in the air");
     }
 }
