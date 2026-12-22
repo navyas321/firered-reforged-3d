@@ -579,6 +579,48 @@ def cave_mouths(buildings):
     return {(int(b['tile'][0]) + dx, int(b['tile'][1]) + dz) for b in buildings if b.get('kind') == 'cave' for dx in (-1, 0, 1) for dz in (0, 1)}
 
 
+def drop_gate_foot(path, door, foot, over=0.3):
+    """BUG-7641b5a8 (route10-mouth-torn): a cave's gate moved onto FireRed's door cell keeps its foot at the height of the ledge it was modelled on, so its posts
+    ended in the air over the lower ground of the way. The lowest vertices of each `cave_gate` node standing within three cells of `door` (x, z) are set down to
+    `foot` where they stand more than `over` above it; the top stays. Returns how many vertices moved."""
+    with open(path, 'rb') as f:
+        raw = bytearray(f.read())
+    n = struct.unpack_from('<I', raw, 12)[0]
+    j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
+    moved = 0
+    for node in j.get('nodes', []):
+        if 'cave_gate' not in (node.get('name') or '') or 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+            continue
+        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
+        places = []
+        for prim in j['meshes'][node['mesh']]['primitives']:
+            a = j['accessors'][prim['attributes']['POSITION']]
+            v = j['bufferViews'][a['bufferView']]
+            step = v.get('byteStride', 12)
+            at = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            places += [(at + k * step, a) for k in range(a['count'])]
+        world = [(off, a, [struct.unpack_from('<3f', raw, off)[k] * s[k] + t[k] for k in range(3)]) for off, a in places]
+        if not world or not any(abs(p[0] - door[0]) <= 3 and abs(p[2] - door[1]) <= 3 for _, _, p in world):
+            continue
+        low = min(p[1] for _, _, p in world)
+        if low - foot <= over:
+            continue
+        local = (foot - t[1]) / s[1]
+        for off, a, p in world:
+            if p[1] <= low + 0.05:
+                struct.pack_into('<f', raw, off + 4, local)
+                if 'min' in a:
+                    a['min'][1] = min(a['min'][1], local)
+                moved += 1
+    if moved:
+        text = json.dumps(j, separators=(',', ':')).encode()
+        text += b' ' * (-len(text) % 4)
+        body = bytes(raw[20 + n:])
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<4sII', b'glTF', 2, 20 + len(text) + len(body)) + struct.pack('<I4s', len(text), b'JSON') + text + body)
+    return moved
+
+
 def wall_tongues(fm, quads, layers, res):
     """BUG-deb40427 (gaps at a cave wall's foot): {cell: directions} where a laid floor cell goes on half a cell under the blocked cell beside it. The model's floor
     stops short there and its wall's face stands back inside the blocked cell, so the strip between the laid floor's edge and the wall's foot showed nothing.

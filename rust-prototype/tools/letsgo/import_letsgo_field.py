@@ -6652,6 +6652,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     for di in range(res):
                         holes[cz * res + dj][cx * res + di] = False
         log(f'{mid}: ground laid before the cave gate on {sorted(c for c, _ in quads)}')
+        for b in report['buildings']:
+            if b.get('kind') != 'cave':
+                continue
+            cells = harbour_rules.cave_mouths([b])
+            foot = min(terrain.sample(res, grid, x - 0.5 + (i + 0.5) / res, z - 0.5 + (k + 0.5) / res) for x, z in cells for i in range(res) for k in range(res))
+            for e in entries_out:
+                path = os.path.join(out, os.path.basename(e['path']))
+                if harbour_rules.drop_gate_foot(path, b['tile'], float(foot)):
+                    e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+                    log(f"{mid}: the cave gate at {b['tile']} stands on the way's ground")
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     if rock_cells:
         heights['made_rock'] = rock_cells
