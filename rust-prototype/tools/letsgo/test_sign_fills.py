@@ -51,3 +51,11 @@ def test_a_cell_the_maps_sign_was_set_on_takes_no_second_one():
     src = open(imp.__file__, encoding='utf-8').read()
     held = src.index("for s in report['signs']:      # OWN-SIGN")
     assert held < src.index("heights['fill'] = area_rules.fill(")
+
+
+def test_a_bush_cell_takes_the_made_bush_and_no_rock():
+    """V7: a cell FireRed draws a bush on, of no line of bushes (the Safari Zone's), took a boulder of the park; it takes the made bush, as Kanto's do."""
+    fm = dict(tiles=['.....', '..X..', '.....'], cells=[1] * 7 + [792] + [1] * 7, behaviors=[0] * 15, signs=[], warps=[], connections=[], bush_metatiles=[792])
+    cover = [[0.0] * 5 for _ in range(3)]
+    got = a.fill(fm, cover, [], [])
+    assert [(f['cell'], f['source']['model'], f['source']['made']) for f in got] == [([2, 1], 'made:hedge:bush', 'hedge')], got

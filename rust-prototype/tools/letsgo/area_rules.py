@@ -3963,6 +3963,10 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
                 continue
+            if made is None and kind == 'rock' and fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff in (fm.get('bush_metatiles') or ()):
+                out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(      # V7: FireRed's bush takes the made bush, no boulder
+                    model='made:hedge:bush', made='hedge', group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
+                continue
             if made in MADE_LINES:
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
                     # one file a colour: a stone thing is the colour of its own metatile, so the metatile is in the model's name (a hedge is one green)
