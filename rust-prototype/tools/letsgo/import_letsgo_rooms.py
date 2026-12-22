@@ -5680,7 +5680,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 entry["pieces"][kind]["repeat"] = True
             if how == "pool":
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4])
-            stood_on(entry["pieces"][kind], table["kinds"][kind], room_cover.read_glb(os.path.join(dest, file)))
+            # (a kind made run by run has no plain file: what is read is the file the entry names)
+            stood_on(entry["pieces"][kind], table["kinds"][kind], room_cover.read_glb(os.path.join(dest, os.path.basename(entry["pieces"][kind]["path"]))))
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
         joins = {k: ch["joins"] for k, ch in chosen.items() if ch["joins"] and ch["joins"] in chosen}
@@ -5872,7 +5873,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for k in ("tops", "base_back"):
                         item.pop(k, None)
                     log(f"rooms: {name}: {kind} under the bound on its own: each run takes its own piece scaled whole: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_runs))
-            if item.get("whole") and info["class"] == "piece" and kind != "counter" and not frozen(name) and wants_of.get(kind):      # a counter's single cells are its bar's
+            if item.get("whole") and kind not in fitted and info["class"] == "piece" and kind != "counter" and not frozen(name) and wants_of.get(kind):      # a counter's single cells are its bar's
                 # furn-fill-true-size (C iii): the one piece over the group is not the art of the kind's single cells elsewhere: each takes a variant of its own size
                 made_singles = room_cover.single_runs_of_whole(item, os.path.join(dest, file), dest, file[:-4], wants_of[kind])
                 if made_singles:
