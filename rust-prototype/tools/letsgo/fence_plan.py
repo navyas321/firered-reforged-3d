@@ -148,9 +148,10 @@ def line_points(run, faces):
             continue
         across = faces.get(c, c[1 - a])
         lo, hi = c[a] - 0.5, c[a] + 0.5
-        lo = c[a] - half if not part and not (k == 0 and c in run.get('joined', ())) else lo
-        hi = c[a] + half if (k == len(cells) - 1 or faces.get(cells[k + 1], 0) is None) and c not in run.get('joined', ()) else hi
-        if c in run.get('joined', ()):
+        meets = c in run.get('joined', ()) or c in run.get('corner', ())      # this end stops at the cell's middle: a post the two runs share
+        lo = c[a] - half if not part and not (k == 0 and meets) else lo
+        hi = c[a] + half if (k == len(cells) - 1 or faces.get(cells[k + 1], 0) is None) and not meets else hi
+        if meets:
             if k == 0:
                 lo = c[a]
             else:
@@ -224,10 +225,19 @@ def fence_plan(fm, pieces, ground, faces=None, span_len=1.0, cells=None):
             r['joined'] = [c for c in r['cells'] if c in row_cells]
     by, loose = assign(found, pieces)
     out = dict(cells={}, runs=[], taken=set(), log=[])
+
+    def kept(i, r):      # the model's own pieces serve the run whole
+        own = [c for c in r['cells'] if c not in r.get('joined', ())]
+        return bool(by[i]) and all(served(r, by[i], c) for c in own) and not any(over_walked(fm, r, p) for p in by[i])
+    # A row a made column meets at its end cell ends at that cell's middle, on the corner's one post: no rail runs on past it.
+    met = {c for i, r in enumerate(found) if r['axis'] == 1 and not kept(i, r) for c in r['joined']}
+    for r in found:
+        if r['axis'] == 0 and len(r['cells']) > 1:
+            r['corner'] = [c for c in (r['cells'][0], r['cells'][-1]) if c in met]
     for i, r in enumerate(found):
         mine = by[i]
         own = [c for c in r['cells'] if c not in r.get('joined', ())]
-        if mine and all(served(r, mine, c) for c in own) and not any(over_walked(fm, r, p) for p in mine):
+        if kept(i, r):
             out['runs'].append(dict(axis=r['axis'], cells=r['cells'], source='model', posts=[], spans=[]))
             for c in own:
                 out['cells'][c] = 'model'
