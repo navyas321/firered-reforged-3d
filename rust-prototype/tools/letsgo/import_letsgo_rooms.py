@@ -3935,11 +3935,90 @@ def kerb_piece(out, w, d, colour=None):
     return _made_parts(out, [("kerb", tone(colour, (0.62, 0.64, 0.68, 1.0)), wall), ("cap", tone(colour, (0.78, 0.80, 0.84, 1.0), 1.25), cap)])
 
 
-def made_fill(made, out, fm, cell):
-    """One cell of a made-by-rule fill (`made`: hedge or kerb) written to `out`; a kerb in the colour of FireRed's metatile on `cell` (tile-colours.json)."""
-    if made == 'kerb':
-        return kerb_piece(out, 1.0, 1.0, colour=tile_colour.cell_rgb(PROTO, fm, cell))
-    return hedge_piece(out, 1.0, 1.0)
+def post_piece(out, w, d, colour=None):
+    """outdoor-things: FireRed's short white round pillar (the road to the League): an eight-sided post of two crossed blocks, knee high, with a paler cap."""
+    def round_block(r, lo, hi):
+        return [((-r, lo, -r * 0.6), (r, hi, r * 0.6)), ((-r * 0.6, lo, -r), (r * 0.6, hi, r))]
+    return _made_parts(out, [("post", tone(colour, (0.74, 0.76, 0.80, 1.0)), round_block(0.34, 0.0, 0.45)),
+                             ("cap", tone(colour, (0.86, 0.88, 0.92, 1.0), 1.2), round_block(0.26, 0.45, 0.58))])
+
+
+def posts_piece(out, w, d, colour=None, down=False):
+    """outdoor-things: FireRed's brown wooden posts, two in a cell: along it, or down it (`down`). Knee high, each with a paler head."""
+    at = lambda s, r, lo, hi: (((-r, lo, s - r), (r, hi, s + r)) if down else ((s - r, lo, -r), (s + r, hi, r)))
+    return _made_parts(out, [("post", tone(colour, (0.45, 0.27, 0.22, 1.0)), [at(s, 0.13, 0.0, 0.55) for s in (-0.25, 0.25)]),
+                             ("head", tone(colour, (0.62, 0.45, 0.34, 1.0), 1.35), [at(s, 0.14, 0.55, 0.63) for s in (-0.25, 0.25)])])
+
+
+def obelisk_piece(out, w, d, colour=None):
+    """outdoor-things: one of Ruin Valley's two pillars beside the sealed door: a thick stone column, over a person's height, on a wider foot."""
+    return _made_parts(out, [("shaft", tone(colour, (0.72, 0.74, 0.80, 1.0)), [((-0.3, 0.15, -0.3), (0.3, 2.0, 0.3))]),
+                             ("ends", tone(colour, (0.60, 0.62, 0.68, 1.0), 0.85), [((-0.4, 0.0, -0.4), (0.4, 0.15, 0.4)), ((-0.26, 2.0, -0.26), (0.26, 2.15, 0.26))])])
+
+
+def memorial_piece(out, w, d, colour=None):
+    """outdoor-things: the Memorial Pillar of Five Isle: a stepped stone cone over two cells by three, its origin the middle left cell's middle."""
+    steps = [(0.95, 1.45, 0.0, 0.5), (0.75, 1.15, 0.5, 1.1), (0.55, 0.85, 1.1, 1.7), (0.38, 0.55, 1.7, 2.3), (0.2, 0.3, 2.3, 2.9)]
+    solids = [((0.5 - hx, lo, -hz), (0.5 + hx, hi, hz)) for hx, hz, lo, hi in steps]
+    return _made_parts(out, [("stone", tone(colour, (0.62, 0.64, 0.70, 1.0)), solids[::2]), ("band", tone(colour, (0.54, 0.56, 0.62, 1.0), 0.85), solids[1::2])])
+
+
+def awning_piece(out, w, d, colour=None):
+    """outdoor-things: one cell of Two Island's stall: a counter, two thin legs and the awning over it."""
+    return _made_parts(out, [("counter", tone(colour, (0.80, 0.60, 0.20, 1.0), 0.8), [((-0.5, 0.0, -0.2), (0.5, 0.5, 0.3))]),
+                             ("legs", (0.55, 0.45, 0.35, 1.0), [((s - 0.03, 0.5, -0.19), (s + 0.03, 1.6, -0.13)) for s in (-0.45, 0.45)]),
+                             ("roof", tone(colour, (0.95, 0.85, 0.25, 1.0), 1.15), [((-0.5, 1.6, -0.5), (0.5, 1.72, 0.5))])])
+
+
+def pole_piece(out, w, d, colour=None):
+    """outdoor-things: an awning's pole."""
+    return _made_parts(out, [("pole", tone(colour, (0.80, 0.55, 0.75, 1.0)), [((-0.06, 0.0, -0.06), (0.06, 1.6, 0.06))]),
+                             ("foot", (0.45, 0.45, 0.50, 1.0), [((-0.14, 0.0, -0.14), (0.14, 0.1, 0.14))])])
+
+
+def basket_piece(out, w, d, colour=None):
+    """outdoor-things: a basket of flowers at the stall: a low basket with a heap in it."""
+    return _made_parts(out, [("basket", (0.62, 0.45, 0.28, 1.0), [((-0.32, 0.0, -0.32), (0.32, 0.3, 0.32))]),
+                             ("flowers", tone(colour, (0.85, 0.60, 0.65, 1.0), 1.15), [((-0.26, 0.3, -0.26), (0.26, 0.48, 0.26))])])
+
+
+# outdoor-things: Let's Go's own statue (a ball on its plinth, one cell wide and a cell and a half high) stands in Route 23's gate model: the one statue of the node
+# `statue01` at this place of the model (cells from its origin) is cut from it.
+LETSGO_STATUE = dict(area='area01', model='road023_2_00', node='statue01', at=(8.5, 12.83), middle=(8.5, 12.5), near=0.8)      # `at`: where its parts' centres lie; `middle`: its plinth's
+
+
+def letsgo_statue(out, models, unit=None):
+    """Let's Go's statue written to `out`, its foot at height 0 and its middle at the origin. False when the model or the node is not there."""
+    s = LETSGO_STATUE
+    if models is None:
+        return False
+    import import_letsgo_field as field
+    try:
+        rec = models.get(s['area'], s['model'], (0.0, 0.0, field.SCALE))
+    except (OSError, KeyError, SystemExit) as error:
+        print(f"rooms: Let's Go's statue cannot be read ({type(error).__name__}: {error}): made by rule", flush=True)
+        return False
+    keep = {(p['group'], p['first']) for p in rec['wparts']
+            if s['node'] in p['path'] and abs(p['centre'][0] - s['at'][0]) < s['near'] and abs(p['centre'][-1] - s['at'][1]) < s['near']}
+    if not keep:
+        return False
+    gf2glb.convert(rec['tmp'], rec['texdir'], out, root=(-s['middle'][0], -s['middle'][1], field.SCALE), skip_parts={(p['group'], p['first']) for p in rec['wparts']} - keep,
+                   lift=lambda x, z: 0.0, stand=lambda x, z: 0.0, authored=lambda x, z: 0.0)
+    return True
+
+
+def made_fill(made, out, fm, cell, models=None):
+    """One cell of a made fill (`made`, area_rules.MADE_LINES) written to `out`: a hedge in its green; a kerb, a statue or a pillar in the colour of FireRed's metatile
+    on `cell` (tile-colours.json). A statue is Let's Go's own where the models can be read."""
+    if made == 'hedge':
+        return hedge_piece(out, 1.0, 1.0)
+    if made == 'statue' and letsgo_statue(out, models):
+        return None
+    maker = {'kerb': kerb_piece, 'statue': statue_piece, 'pillar': post_piece, 'obelisk': obelisk_piece, 'memorial': memorial_piece, 'awning': awning_piece,
+             'pole': pole_piece, 'crate': crate_piece, 'pot': barrel_piece, 'basket': basket_piece,
+             'post': posts_piece, 'post column': lambda *a, **k: posts_piece(*a, down=True, **k)}[made]
+    size = 0.8 if made in ('crate', 'pot') else 1.0      # a crate or a pot stands inside its cell, the ground showing round it
+    return maker(out, size, size, colour=tile_colour.cell_rgb(PROTO, fm, cell))
 
 
 def glb_box(path):

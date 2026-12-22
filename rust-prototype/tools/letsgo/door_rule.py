@@ -144,6 +144,18 @@ def bare_body_cells(fm, maps, cover):
                   if fm['tiles'][c[1]][c[0]] == 'X' and (fm['cells'][c[1] * w + c[0]] & 0x3ff) in stone and cover[c[1]][c[0]] < 0.5)
 
 
+def building_wall_cells(fm, maps):
+    """mounds-in-buildings: the blocked cells FireRed draws a building on (`drawn_body_cells`, without the cave mouths, whose body is cliff) that are no stone: a wall,
+    a roof or a statue. Where Let's Go's building is narrower than FireRed's, the fill takes no rock on one (area_rules.fill): a mound never stands for a wall (D-703,
+    D-1277). Outdoors only."""
+    if fm.get('indoor') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return set()
+    built = dict(fm, warps=[w for w in fm.get('warps', []) if maps.get(w['map'], {}).get('map_type') != 'MAP_TYPE_UNDERGROUND'])
+    w = len(fm['tiles'][0])
+    stone = set(fm.get('stone_metatiles') or [])
+    return {c for c in drawn_body_cells(built, maps) if fm['tiles'][c[1]][c[0]] == 'X' and (fm['cells'][c[1] * w + c[0]] & 0x3ff) not in stone}
+
+
 def _kit_bodies(fm, maps, no_building):
     """[(body cells, the cells straight behind the doorway)] of each entry of `no_building` the kit draws a building behind (kit_body_cells)."""
     indoor = lambda mid: maps.get(mid, {}).get('indoor', False)
