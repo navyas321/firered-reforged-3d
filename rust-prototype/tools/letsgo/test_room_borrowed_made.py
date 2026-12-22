@@ -92,7 +92,7 @@ def test_the_table_makes_every_centers_escalators_and_none_is_borrowed():
     t = table()
     ups = [r for r in t["made_by_rule"] if r["kind"] == "escalator up"]
     downs = [r for r in t["made_by_rule"] if r["kind"] == "escalator down"]
-    assert len(ups) == 15 and len(downs) == 19 and all(r["how"] == "escalator_up" for r in ups) and all(r["how"] == "escalator_down" for r in downs)
+    assert len(ups) == 16 and len(downs) == 19 and all(r["how"] == "escalator_up" for r in ups) and all(r["how"] == "escalator_down" for r in downs)
     assert rooms.made_how(t, "ViridianCity_PokemonCenter_2F", "escalator down") == "escalator_down"
     assert rooms.made_how(t, "VermilionCity_PokemonCenter_1F", "escalator up") == "escalator_up"
 
