@@ -6266,6 +6266,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             culled = culled | ramped
             kept = [t for t in kept if not any(p_['key'] in ramped for p_ in t['parts'])]
             log(f'{mid} {md["row"]["model"]}: {len(ramped)} stair, flower bed or low wall piece(s) the border blend left standing through the game\'s ramp taken away (saffron-stairs-ramp)')
+        beds = area_rules.raised_beds([p_ for p_ in aparts if p_['key'] not in culled and p_['key'] not in placed], fm, ground_final, (lambda x, z, o=md['offset'] + map_offset: o))
+        if beds:
+            culled = culled | beds
+            kept = [t for t in kept if not any(p_['key'] in beds for p_ in t['parts'])]
+            log(f'{mid} {md["row"]["model"]}: {len(beds)} raised flower bed piece(s) on a cell one walks on taken away (BUG-ea42e471)')
         strip_boxes += [p_['bbox'] for p_ in aparts if p_.get('raised') and p_['key'] in culled]      # BUG-65bc14c9: where a raised strip stood (tiles)
         # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
         # kind no ground round it is, convert paints it as the ground round it (gf2glb.repaint_under), in model units.

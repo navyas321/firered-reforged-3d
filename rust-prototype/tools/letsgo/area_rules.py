@@ -1259,6 +1259,31 @@ def ramp_pieces(parts, ground, lift, seam, blocked=None):
     return {p['key'] for k, p in enumerate(cand) if k not in keep and (whole[k] if k in whole else hit[k])}
 
 
+BED_RIM = 0.12      # tiles over the ground drawn under it: a flower bed this high is a raised box, not a bed laid in the ground
+BED_HOLD = 0.25     # of a cell's area: a box holding this much of a walked cell stands on it
+
+
+def raised_beds(parts, fm, ground, lift=None):
+    """saffron-blocks-behind (BUG-ea42e471): the keys of the raised flower beds (brick planters) that stand on a cell one walks on. Their material is a
+    walking surface's (the ramp's pieces), so no prop rule saw them: an empty planter stood on the paving west of Silph Co. A bed laid flat in the
+    ground stays, as does one over cells FireRed blocks only, or on stairs."""
+    out = set()
+    for p in parts:
+        if ramp_piece(p) != 'flowerbed':
+            continue
+        x0, x1, z0, z1 = p['bbox']
+        cx, cz = p['centre']
+        top = max(v[1] for _, tri in p['tris'] for v in tri) + (lift(cx, cz) if lift else 0.0)
+        if top - ground(cx, cz) <= BED_RIM:
+            continue
+        for x in range(cell_of(x0, z0)[0], cell_of(x1, z1)[0] + 1):
+            for z in range(cell_of(x0, z0)[1], cell_of(x1, z1)[1] + 1):
+                held = max(0.0, min(x1, x + 0.5) - max(x0, x - 0.5)) * max(0.0, min(z1, z + 0.5) - max(z0, z - 0.5))
+                if held >= BED_HOLD and walkable(fm, x, z):
+                    out.add(p['key'])
+    return out
+
+
 def is_lamp(t):
     """Whether a prop thing is a street lamp: every part wears a material named for a lamp (lamp01_town006_area9, streetlamp01_01_area05)."""
     return t['kind'] == 'prop' and bool(t['parts']) and all(
