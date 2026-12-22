@@ -654,6 +654,17 @@ def bare_card_squares(fm, md_list, res):
 KNEES = (gf2glb.CARD_HANG, 0.8)      # tiles over the walked height: from over RED's feet to his waist
 
 
+PROTO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # rust-prototype, where tile-colours.json is
+
+
+def ground_say(fm, mid, cave, s, tx, tz):
+    """lawn-drawn-bare: convert's `say` for a model that stands at (tx, tz) tiles with scale `s`: how much soil FireRed's cell under a vertex asks for
+    (ground_pictures.ground_weight). None for a cave and for a released map, whose ground stays the model's."""
+    if cave or MAPS.get(mid, {}).get('released'):
+        return None
+    return lambda x, z: ground_pictures.ground_weight(PROTO, fm, int(math.floor(x * s + tx + 0.5)), int(math.floor(z * s + tz + 0.5)))
+
+
 def card_over_test(md, fm, grid, tx, tz):
     """safari-exits-sunk (BUG-b04c2799): `over(x, y, z)` for gf2glb.convert's `card_over`: whether a point (model units, as the scene is written) stands between
     RED's feet and his waist over a walked cell that is no tall grass. No card stays there, whatever lies below it (the Safari Zone's exits: a sheet of the
@@ -6221,7 +6232,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, water_lift=own_water_lift(md.get('own_sea'), (bridge_o if firered else md['offset'] + map_offset), bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))),
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
-                              open_cut=cuts, card_over=card_over, cut_ground=cut_ground, card_hangs=None if md['cave'] else card_hang_test(md, fm, grid, tx, tz),
+                              open_cut=cuts, card_over=card_over, say=ground_say(fm, mid, md['cave'], s, tx, tz), cut_ground=cut_ground, card_hangs=None if md['cave'] else card_hang_test(md, fm, grid, tx, tz),
                               lay=md.get('lay'), band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
@@ -6508,6 +6519,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             soil_rows = ground_cut.hole_soil_rows(holes, [terrain.soil_weights(md['rec']['m'], md['root'], w, h, res, md['cave']) for md in md_list], res,
                                                   [lambda x, z, md=md: not area_rules.beyond(md['seam'], x, z) for md in md_list])
             soil_rows = gate_opening.dirt_rows(soil_rows, gate_laid, w * res, h * res)
+            if not MAPS.get(mid, {}).get('released'):      # lawn-drawn-bare: the ground the game draws takes FireRed's picture too
+                soil_rows = ground_pictures.said_rows(soil_rows, holes, res, lambda x, z: ground_pictures.ground_weight(PROTO, fm, x, z))
             # pits: where the model's ground stands over the walked height round a hole's cut, the drawn ground meets it and eases down to the walked height
             overs = [md['stand_over'] for md in md_list if md.get('stand_over')]
             if overs and not firered:
