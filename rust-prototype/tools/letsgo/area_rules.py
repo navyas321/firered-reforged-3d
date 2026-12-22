@@ -4065,7 +4065,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock, own=True)
                 near = ranked(pools[kind], x, z)
                 chosen, far, tall_shrunk = None, [], False
-                if kind == 'tree' and (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
+                if kind == 'tree' and fill_kind(fm, x, z) == 'tree':      # (every tree of FireRed's, Route 16's row as the Safari's big ones: never a hedge where a tree fits)
                     tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
                     tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if more is not None else [])
                     for scales in (FILL_SCALES, FILL_SHRINK):
