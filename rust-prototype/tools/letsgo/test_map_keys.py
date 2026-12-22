@@ -307,7 +307,8 @@ def test_a_pass_after_import_map_moves_the_global_digest(tmp_path):
     """F2: water_then_walls runs over the made files after import_map: a map it is not run for would keep the old files."""
     copy = _copy(tmp_path)
     base = map_keys.global_digest(copy)
-    _edit(copy, 'import_letsgo_field', "    step('water pass')\n", "    step('water pass')\n    _changed_for_the_test = 1\n")
+    # Changed 12-22 (keeping()): the passes run inside `with stopped.keeping(out)`, so the added line takes that block's indentation.
+    _edit(copy, 'import_letsgo_field', "        step('water pass')\n", "        step('water pass')\n        _changed_for_the_test = 1\n")
     assert map_keys.global_digest(copy) != base, 'water_then_walls changed and no key moved: a stale map'
 
 

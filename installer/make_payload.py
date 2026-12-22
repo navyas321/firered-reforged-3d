@@ -25,7 +25,9 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROTO = ROOT / 'rust-prototype'
 sys.path.insert(0, str(PROTO / 'tools' / 'letsgo'))
+sys.path.insert(0, str(PROTO / 'tools'))
 import game_data  # noqa: E402
+import music_patch  # noqa: E402
 INST = ROOT / 'installer'
 CACHE = INST / '.cache'
 STAGE = CACHE / 'stage'
@@ -186,12 +188,14 @@ def firered_stages():
     return tuple(names)
 
 
-TOP_IMPORTERS = firered_stages()   # the importers that sit beside tools/letsgo
+# The importers that sit beside tools/letsgo, and music_patch.py, which the two music importers import.
+TOP_IMPORTERS = [*firered_stages(), 'music_patch.py']
 
 
 # The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they
 # shipped, RC-24) was missing from 0.10.5's package: its import of the Let's Go models failed for every player.
-ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-released.json')
+# tile-colours.json: FireRed's colour of each metatile, for the made pieces (tools/make_tile_colours.py; the player's PC has no decomp to read them from).
+ROOM_DATA = ('rooms.json', 'room-kinds.json', 'room-plans.json', 'room-plans-released.json', 'tile-colours.json')
 # Every table Setup stages from rust-prototype itself (tools/test_payload_importers.py holds the importers to it).
 # The Master Trainers' table (0.25.0): our own, checked in and compiled into the game (kind, class, level, moves, place, cell: numbers and
 # constants, no Let's Go text); the masters importer reads it to keep the cells already placed.
@@ -248,14 +252,18 @@ def stage_import_tools():
     audio = repo / 'rust-prototype' / 'reference' / 'gba-audio-tools'
     shutil.copytree(ref / 'src' / 'gba_audio', audio / 'src' / 'gba_audio',
                     ignore=shutil.ignore_patterns('_native*', '__pycache__'))
-    shutil.copytree(ref / 'core', audio / 'core')  # GPL source travels with the binary built from it
+    # music-as-the-gba: the pinned renderer with FireRed's own mixing stage. The patched copy is what is built, and what travels with the binary
+    # (GPL-3.0-or-later, as the file it came from), with the patch itself beside it.
+    music_patch.patch_core(ref / 'core', audio / 'core')
+    shutil.copy2(PROTO / 'tools' / 'music_patch.py', audio / 'music_patch.py')
     shutil.copy2(ref / 'LICENSE', audio / 'LICENSE')
     (audio / 'REVISION').write_text(GBA_AUDIO[1] + '\n', encoding='ascii')
-    core = ref / 'core'
+    core = audio / 'core'
     sources = GBA_AUDIO_SOURCES
     env = dict(os.environ, PATH=str(GCC.parent) + os.pathsep + os.environ.get('PATH', ''))
     run(GCC, '-shared', '-O2', '-static-libgcc', '-DGBA_AUDIO_BUILD_SHARED', '-I' + str(core),
         *[core / s for s in sources], '-o', audio / 'src' / 'gba_audio' / '_native-local.pyd', env=env)
+    (audio / 'src' / 'gba_audio' / '_native-local.pyd.patch').write_text(music_patch.patch_id(), encoding='ascii')
 
     hac = STAGE / 'importer' / 'hactool'
     hac.mkdir(parents=True)

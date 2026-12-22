@@ -4,6 +4,6 @@
     "viridian_forest"
   ],
   "changes": "The trees the forest's fill plants always have a crown: a trunk whose crown is another piece of the model is no longer planted alone as a tall bare pole",
-  "gains": "Viridian Forest, where tall bare trunks with no crowns stood among the trees",
+  "gains": "tidier lawns and fences",
   "at": "1.3.2"
 }

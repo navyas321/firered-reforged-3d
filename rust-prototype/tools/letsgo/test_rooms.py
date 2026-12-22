@@ -500,6 +500,24 @@ class Rules(unittest.TestCase):
                   "tilesets": ["primary/building", "secondary/pokemon_center"]}
         self.assertEqual(self.R.room_kinds(stairs, table, []), ({"stairs up": (1, 1, False)}, []))
 
+    def test_a_cabin_door_on_a_plain_cell_of_the_plan_is_a_kind_of_the_room(self):
+        # furn-made-by-rule: the S.S. Anne 3F corridor's cabin door at (0, 4) stands on a walkable cell with no behaviour: it was skipped, so no door was made.
+        table = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))
+        row = [r for r in table["rows"] if r["kind"] == "cabin door" and r["tileset"] == "secondary/ss_anne"][0]
+        mid = int(row["ids"][0], 16)
+        world_map = {"source": "T", "tiles": [[0]], "cells": [mid], "behaviors": [0], "tilesets": ["primary/general", "secondary/ss_anne"]}
+        self.assertEqual(self.R.room_kinds(world_map, table, []), ({"cabin door": (1, 1, False)}, []))
+
+    def test_only_a_way_up_is_made_as_a_flight_where_the_rule_finds_none(self):
+        import tempfile
+        R = self.R
+        out = os.path.join(tempfile.mkdtemp(), "f.glb")
+        size, ys = R.stairs_up_piece(out, 2.0, 3.0)      # the flight borrowed-furn-b makes: the rule here only chooses it
+        self.assertGreater(size[0], 1.5)
+        self.assertGreater(size[2], 2.5)
+        self.assertTrue(R.flight_instead_of_floor("stairs up") and R.flight_instead_of_floor("stairs"))
+        self.assertFalse(R.flight_instead_of_floor("stairs down") or R.flight_instead_of_floor("escalator up"))
+
     def test_tokens(self):
         self.assertEqual(self.R.tokens("bm_tv011"), {"bm", "tv"})
         self.assertIn("spaceshuttle", self.R.tokens("object02_SpaceShuttle"))
@@ -1346,7 +1364,7 @@ class CounterCorner(unittest.TestCase):
             art["unbound"] = 0.19
         return laid, {"letsgo": "x", "pieces": {"counter": art}}
 
-    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_stops(self):
+    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_gets_one_made(self):
         import tempfile
         import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
         u = (4.826, 0.722, 3.597)          # the 3F's counter piece's size: a U, no straight slab within 1.6 across (straight_run cuts none)
@@ -1357,19 +1375,13 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
         self.assertFalse(os.path.exists(os.path.join(folder, "room_counter_run.glb")))
-        # The same piece in a released room: the game keeps it and draws it, so its open corner stops the import.
-        laid, entry = self.room(folder, u, unbound=True)
-        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=True))
-        with self.assertRaises(SystemExit) as stop:
-            R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=True)
-        self.assertEqual(str(stop.exception), "rooms: CeladonCity_DepartmentStore_3F: the counter round a corner has no straight bar "
-                         "(room_cover.straight_run cut none from room_counter.glb): its corner would stay open")
-        # Drawn (fits within the bound) with no bar to cut: stops, named.
-        laid, entry = self.room(folder, u, unbound=False)
-        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=False))
-        with self.assertRaises(SystemExit) as stop:
-            R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
-        self.assertIn("rooms: Some_Room: the counter round a corner has no straight bar", str(stop.exception))
+        # The same piece in a released room (the game keeps it and draws it), and one drawn within the bound: no bar is cut, so one is made by
+        # rule and the corner closes. (Changed: both stopped the import until the Department Store 2F stopped the 1.3.2 import.)
+        for unbound, released in ((True, True), (False, False)):
+            laid, entry = self.room(folder, u, unbound=unbound)
+            self.assertFalse(R.left_out(entry["pieces"]["counter"], released=released))
+            R.counter_bars("Some_Room", laid, entry, set(), folder, released=released)
+            self.assertEqual(entry["pieces"]["counter"]["run"]["size"][:2], [1.0, 0.722])
         # Drawn with a straight part: its bar is cut (the 0.8 slab round the middle of its long side, as deep and high as the piece).
         laid, entry = self.room(folder, (2.0, 0.7, 0.6), unbound=False)
         R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
@@ -2195,10 +2207,67 @@ class StairsCutToCells(unittest.TestCase):
             for tunnel in ("UndergroundPath_EastWestTunnel", "UndergroundPath_NorthSouthTunnel"):
                 self.assertIn("flight", rooms[tunnel]["pieces"]["stairs up"]["cut"]["flight"], f"{tunnel}: its own flight, cut to its cells")
         if "CeladonCity_Hotel" in rooms:
-            self.assertEqual(left & self.NO_WAY_UP, self.NO_WAY_UP, "the hotel's model has no stairs part, no other room's flight up fits 2 x 1 cells whole and "
-                             "reaches the floor above, and the line's pick reaches 1.2 m: no way up")
+            # (12-21, changed: the owner, "Dropping off unacceptable": the hotel's way up, left floor until now, is a flight made by rule on its cells)
+            self.assertEqual(left & self.NO_WAY_UP, set())
+            self.assertEqual(rooms["CeladonCity_Hotel"]["pieces"]["stairs up"]["source"], "made:stairs_up")
             self.assertEqual(kept, {("CeladonCity_Condominiums_2F", "stairs up"), ("CeladonCity_Condominiums_3F", "stairs up")},
                              "the condominiums' model has no stairs part and no other room's flight up fits 2 x 2 cells whole: the line's is kept")
+
+
+class FloorAndRuns(unittest.TestCase):
+    """furn-never-left-out (B): the lump floor asked for a part far larger than its cell, and whole pieces laid along a run longer than the piece."""
+
+    @classmethod
+    def setUpClass(cls):
+        import import_letsgo_rooms
+        cls.R = import_letsgo_rooms
+
+    def test_a_part_under_a_quarter_of_its_cell_whole_asks_the_lower_floor(self):
+        R = self.R
+        big = ([0, 1500], [0, 40], [0, 1500])      # 15 x 15 cells on a 1 x 1 cell: 0.067
+        near = ([0, 150], [0, 40], [0, 150])       # 1.5 x 1.5: 0.67
+        self.assertEqual(R.lump_floor(big, (1, 1)), R.LOW_LUMPS)
+        self.assertIsNone(R.lump_floor(near, (1, 1)), "a part that nearly fits keeps the heap rule's floor")
+
+    def test_a_one_cell_piece_is_laid_whole_along_a_four_cell_run_of_a_kind_that_does_not_repeat(self):
+        R = self.R
+        piece = ([0, 100], [0, 70], [0, 100])      # 1 x 1 cell
+        self.assertFalse(R.squeeze_every(piece, 0, (4, 1), [(1, 1)])[2], "one piece for every run does not fit the 4 x 1 run")
+        sx, sz, fits, along = R.lay_along(piece, 0, (4, 1), [(1, 1)])
+        self.assertEqual((fits, along, sx, sz), (True, True, 1.0, 1.0), "four whole pieces at true size")
+        # a piece that fits every run as it is stays one piece
+        self.assertEqual(R.lay_along(piece, 0, (1, 1), [(1, 1)])[2:], (True, False))
+        # a piece that fits neither way is neither
+        huge = ([0, 900], [0, 70], [0, 900])
+        self.assertEqual(R.lay_along(huge, 0, (4, 1), [(1, 1)])[2:], (False, False))
+
+
+class FewLumpsAreGroupsToo(unittest.TestCase):
+    """furn-never-left-out (B): a part of fewer than MANY_LUMPS lumps offers no lump group, so a kind whose nearest whole piece is under a quarter of its cell (the S.S. Anne
+    Kitchen's food at 0.078) was left with that piece scaled; asked with a lower floor (`many`), the same part offers a lump or two of its own."""
+
+    def _part(self, n):
+        import import_letsgo_rooms as R
+
+        def quad(x0, x1, z0, z1, y):
+            cols = {0: [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]}
+            nr = [(0.0, 1.0, 0.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        lumps = [((1000 * k, 1000 * k + 100, 0, 100), quad(1000 * k, 1000 * k + 100, 0, 100, 40)) for k in range(n)]
+        m = object.__new__(R.Model)
+        m.m = {"bones": [{"name": "food", "parent": -1}]}
+        m.objects, m.splits, m.grouped, m.group_of, m.near_cache, m.lump_cache = {}, {}, {}, {}, {}, {}
+        m.lumps = lambda bone, _l=lumps: _l
+        m.lump_stack = lambda bone, _n=len(lumps): [[] for _ in range(_n)]
+        m.set_components = lambda bone: ({}, {})
+        m.lump_tops = lambda bone, _n=len(lumps): [40.0] * _n
+        m.figure_copies = lambda bone: []
+        return m
+
+    def test_a_part_of_ten_lumps_gives_no_group_until_the_floor_is_lowered(self):
+        m = self._part(10)
+        self.assertEqual(m.lump_groups(0, (1, 1)), [], "ten lumps are under MANY_LUMPS: the heap rule is not asked")
+        self.assertTrue(m.lump_groups(0, (1, 1), many=2), "asked with a floor of two, a lump of the part is a piece for the cell")
 
 
 class KitchenNeedsBody(unittest.TestCase):

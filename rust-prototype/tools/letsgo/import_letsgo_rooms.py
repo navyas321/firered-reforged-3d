@@ -45,6 +45,7 @@ import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import tile_colour  # noqa: E402
 import scene_fit  # noqa: E402
 import scene_ground  # noqa: E402
 import scene_pieces  # noqa: E402
@@ -156,6 +157,24 @@ def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
 MB_COUNTER = 0x80
 
 
+def kinds_from_plan(kinds, groups, with_tops, laid):
+    """walkable-furniture (owner 12-21): every piece rooms.rs lays in the plan is one the importer makes. room_kinds reads FireRed's cells for itself and passed
+    some over: furniture on a cell one walks on ("walked sofa", ...), and the cabin door on a cell it calls an exit mat. Each kind of the plan it has not
+    read becomes a kind here, its groups and size the plan's own; for a walked kind, the plain kind it read on the same cells (the Rocket warehouse's sofa on a
+    cell with a behaviour) goes. Changed in place."""
+    for k in sorted({p["kind"] for p in laid if p["kind"] not in kinds}):
+        mine = [p for p in laid if p["kind"] == k]
+        groups[k] = [{tuple(c) for c in p["cells"]} for p in mine]
+        cells = set().union(*groups[k])
+        with_tops[k] = cells
+        w, d = max((p["size"] for p in mine), key=lambda z: z[0] * z[1])
+        kinds[k] = (w, d, False)
+        plain = k[len(WALKED):] if k.startswith(WALKED) else None
+        if plain in kinds and not any(p["kind"] == plain for p in laid):      # (FireRed's two-cell chair is laid on its foot cell alone: no piece of it is left to make)
+            del kinds[plain]
+            groups.pop(plain, None)
+
+
 def room_kinds(world_map, table, corrections):
     """{kind: (largest piece's width, depth in cells, tall)} of the fixture kinds of one map, and the cells with no row
     or not named. Pieces are counted as touching cells of one kind (the room builder's rule); a piece is tall when
@@ -176,7 +195,9 @@ def room_kinds(world_map, table, corrections):
             if world_map["behaviors"][i] == 0 and (v >> 10) & 3 == 0:
                 # RC-15: a rug or a chair at a table is a plain cell, named by its metatile.
                 k = by.get((ts, mid))
-                if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "cushion"):
+                # furn-made-by-rule: a door or porthole made by rule on a walkable cell of the plan is its kind too (the S.S. Anne 3F corridor's cabin door at (0, 4)
+                # stands on a plain cell: it was skipped here and no door was made, with no log line)
+                if k is not None and (table["kinds"].get(k, {}).get("class") in ("cover", "cushion") or table["kinds"].get(k, {}).get("made") in ("door", "porthole")):
                     kinds.setdefault(k, set()).add((x, z))
                 continue
             # FireRed's behaviour names a counter whatever its picture (MB_COUNTER, 0x80: one talks across it; rooms.rs cell_kind).
@@ -303,6 +324,29 @@ def squeeze(e, quarter, want):
     sx, sz = min(1.0, want[0] / max(w, 0.01)), min(1.0, want[1] / max(d, 0.01))
     fits = min(sx, sz) >= 0.5 and (w * sx) * (d * sz) >= 0.5 * want[0] * want[1]
     return sx, sz, fits
+
+
+LOW_LUMPS = 2       # furn-never-left-out (B): the lump floor asked for a part that does not come near a cell whole (under a quarter)
+QUARTER_FIT = 0.25
+
+
+def lump_floor(e, size):
+    """furn-never-left-out (B): the floor `lump_groups` is asked with for a part of extent `e` on a cell of `size` (width, depth): None (the heap rule's MANY_LUMPS) unless the part,
+    whole, comes under a quarter of the cell on both of its turns (a quarter turn swaps its sides): then LOW_LUMPS, so a part of a few lumps (the S.S. Anne Kitchen's food, 0.078) offers
+    a lump or two of its own in place of the one piece scaled to a speck."""
+    return LOW_LUMPS if all(min(squeeze(e, q, size)[:2]) < QUARTER_FIT for q in (0, 1)) else None
+
+
+def lay_along(e, quarter, want, wants, shelf=False):
+    """furn-never-left-out (B step 2): a standing kind is laid as whole pieces along a run longer than its piece, as a `repeat` kind is, where one piece for every run does not fit
+    (`squeeze_every`: a 1 x 1 piece on a 4 x 1 run covers a quarter of it). (sx, sz, fits, along): the squeeze_every answer when it fits (along False), else the repeat layout's worst
+    on every run when that fits (along True), else squeeze_every's (no fit, along False)."""
+    one = squeeze_every(e, quarter, want, wants)
+    if one[2]:
+        return one + (False,)
+    sqs = [repeat_squeeze(e, quarter, w, shelf) for w in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants])]
+    rep_ = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+    return rep_ + (True,) if rep_[2] else one + (False,)
 
 
 def squeeze_every(e, quarter, want, wants):
@@ -1102,16 +1146,17 @@ class Model:
         """Whether no lump group of `groups` holds a whole figure of `copies` (as many triangles as one copy): every group is a cut one."""
         return not any(len(self.objects[g][1]) >= len(self.objects[copies[0]][1]) for g in groups)
 
-    def lump_groups(self, bone, want, most=12, contain=True, close=True, figures=True):
+    def lump_groups(self, bone, want, most=12, contain=True, close=True, figures=True, many=None):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain, close, figures)
+        many = MANY_LUMPS if many is None else many      # furn-never-left-out (B): a kind whose nearest piece is under a quarter asks a part of fewer lumps (the Kitchen's food)
+        key = (bone, tuple(want), contain, close, figures, many)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
-        if len(lumps) < MANY_LUMPS:
+        if len(lumps) < many:
             self.splits[key] = []
             return []
         wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25
@@ -1368,7 +1413,7 @@ class Model:
         key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene))
         if key not in self.cand_cache:
             self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene)
-        return list(self.cand_cache[key])
+        return [c for c in self.cand_cache[key] if not TAKEN_BASES[0] or (self.key, self.name(c[1])) not in TAKEN_BASES[0]]
 
     def find_candidates(self, words, stairs, names=(), device=False, scene=False):
         out = []
@@ -1507,6 +1552,7 @@ ROOM_STOPS = []   # [(room, message)] of the last import_rooms: the main program
 WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
+TAKEN_BASES = [frozenset()]   # RC-13a, set per kind by the selection: (model, part) the room's earlier pieces stand on; no candidate is one of them
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 TRIM = [False]   # set per kind by the selection: a counter is cut to its roofed part (without_open_bay, store-counters)
 SHELF_KINDS = ("shelf", "bookshelf")    # store-counters: the kinds whose free-standing pieces are closed at the back (room_cover.close_back)
@@ -1718,6 +1764,44 @@ def without_tray_sheets(tris, name_of):
     present = set(names.values())
     gone = {m for m, n in names.items() if n.startswith("tray") and (n + "_shadow" in present or (n.endswith("_shadow") and n[:-7] in present))}
     return [t for t in tris if t[0] not in gone]
+
+
+FLAT_TOP_BAND = 0.05    # BUG-00b2c402 (counter sheets): up-facing layers this many cells under a counter's top are the top (Indigo's counter: 0.646 under flaps at 0.688)
+
+
+def flat_counter_top(tris, unit=None):
+    """BUG-00b2c402, the counters drawn as thin layered sheets: a counter's top is one level. Every vertex of an up-facing triangle that lies under the counter's highest
+    surface by less than FLAT_TOP_BAND (a cell's share) is lifted to it, so a flap laid 0.04 over the top (Let's Go's Indigo Pokemon Center counter: 88 triangles at 0.646, 40 at
+    0.688) no longer shows as a second sheet with a toothed edge. Triangles are (material, (a, b, c), columns, normals), the positions columns[0] (y up); `columns.moved(positions)`
+    is the same columns with other positions. The underside is not closed here (a counter stands on the floor, which hides it; the vertex columns cannot grow)."""
+    unit = UNIT if unit is None else unit
+    ups = []
+    for t in tris:
+        q = [t[2][0][v] for v in t[1]]
+        a = [q[1][k] - q[0][k] for k in range(3)]
+        b = [q[2][k] - q[0][k] for k in range(3)]
+        n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5
+        if ln > 1e-9 and n[1] / ln > 0.9:
+            ups.append((t, q))
+    if not ups:
+        return tris
+    ymax = max(p[1] for _, q in ups for p in q)
+    lift = {}
+    for t, q in ups:
+        for v, p in zip(t[1], q):
+            if ymax - FLAT_TOP_BAND * unit <= p[1] < ymax:
+                lift.setdefault(id(t[2]), (t[2], set()))[1].add(v)
+    if not lift:
+        return tris
+    moved = {}
+    for key, (cols, vs) in lift.items():
+        pos = list(cols[0])
+        for v in vs:
+            p = pos[v]
+            pos[v] = (p[0], ymax) + tuple(p[2:])
+        moved[key] = cols.moved(pos)
+    return [(t[0], t[1], moved.get(id(t[2]), t[2]), t[3]) + tuple(t[4:]) for t in tris]
 
 
 FLOAT_OVER = 1.0     # room-part-picks: a lump that starts higher than this many cells over the piece's floor ...
@@ -2010,6 +2094,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             tris = without_floating(tris)
             if TRIM[0]:
                 tris = without_open_bay(tris)
+                tris = flat_counter_top(tris)
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -2037,6 +2122,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         tris = without_floating(tris)
         if TRIM[0]:
             tris = without_open_bay(tris)
+            tris = flat_counter_top(tris)
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 
@@ -3104,6 +3190,36 @@ def mirrored(tris, cx):
     return out
 
 
+def taken_bases(chosen):
+    """RC-13a: the bases the pieces already picked for a room stand on, as (model, part): the next kind takes another candidate."""
+    return frozenset((c["mdl"].key, c["mdl"].name(c["under"])) for c in chosen.values() if c.get("under") is not None)
+
+
+SHEET = 0.05      # a standing thing's part under this deep (metres) is a flat sheet: no furniture
+
+
+def stands_as_a_sheet(info, stairs, extent):
+    """Whether the pick for a standing kind is a sheet with no depth (the Celadon Department Store 2F's counter part, 1.194 x 0.65 x 0.016): it is not taken."""
+    return info["class"] == "piece" and not stairs and bool(extent) and min(extent[0][1] - extent[0][0], extent[2][1] - extent[2][0]) / UNIT < SHEET
+
+
+def draws_a_part_twice(mdl, under, chosen):
+    """RC-13a: whether a pick standing on `under` of `mdl` would draw a part twice: an earlier pick of the room already is that part, or stands on it."""
+    if under is None:
+        return False
+    base = (mdl.key, mdl.name(under))
+    return base in taken_bases(chosen) or any((c["mdl"].key, c["mdl"].name(c["bone"])) == base for c in chosen.values())
+
+
+def end_checks(manifest):
+    """The checks made over the made rooms: [(room, what is wrong)]. A fault names its room and never ends the run (stop-named-not-fatal): the list of rooms
+    is written for all of them, and the run ends with exit code 3."""
+    out = []
+    for name, model, part, one, other in doubled_bases(manifest):
+        out.append((name, f"a base is drawn twice in one room (RC-13a): {model}:{part} by {one} and {other}"))
+    return out
+
+
 def doubled_bases(manifest):
     """RC-13a: bases drawn twice in one room: a base two pieces stand on, or a base that is also a piece of its own.
     Wants none. (Two kinds may each take the same Let's Go piece: two cuts of one model, nothing drawn twice.)"""
@@ -3602,14 +3718,14 @@ def escalator_down_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, False)
 
 
-def counter_piece(out, w, d, colour=None):
+def counter_piece(out, w, d, colour=None, h=0.70):
     """borrowed-furn (12-21): a counter made by rule where the room's own model has none that fits its rows (a Center's upper floor, a gate, the Pokemon Tower): ONE straight cell of it,
-    which a kind that repeats lays side by side along each run (RC-19 i), 0.7 high: a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
+    which a kind that repeats lays side by side along each run (RC-19 i), `h` high (0.7): a body the cell's depth less a hand's width (the cell's whole width, so the pieces meet), a top
     slab a little proud of it. Floor at y = 0."""
     hz = max(min(d, 1.0) - 0.1, 0.3) / 2
     hx = 0.5
-    body = [((-hx, 0.0, -hz), (hx, 0.66, hz))]
-    top = [((-hx, 0.66, -hz * 1.06), (hx, 0.70, hz * 1.06))]
+    body = [((-hx, 0.0, -hz), (hx, h - 0.04, hz))]
+    top = [((-hx, h - 0.04, -hz * 1.06), (hx, h, hz * 1.06))]
     return _made_parts(out, [("body", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), body), ("top", tone(colour, (0.78, 0.62, 0.40, 1.0), 1.1), top)])
 
 
@@ -3623,6 +3739,11 @@ def monitor_piece(out, w, d, colour=None):
     return _made_parts(out, [("frame", tone(colour, (0.20, 0.21, 0.24, 1.0), 0.7), frame), ("screen", (0.30, 0.62, 0.72, 1.0), screen)])
 
 
+def flight_instead_of_floor(kind):
+    """furn-made-by-rule: a stairs kind (not one leading down) the rule finds no flight for is made as a flight (`stairs_up_piece`) on its cells, not left to show the floor or blocks."""
+    return kind.startswith("stairs") and not kind.endswith("down")
+
+
 MAKERS = {"beam": None, "door": None, "porthole": None}   # filled below, once every maker is defined
 
 
@@ -3634,6 +3755,8 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     the Mansion's shutter from a hideout, a Rocket machine in a Gym, a house's plant and shelf in one) is made by rule on FireRed's cells instead, for the kinds read in the 1.3.1 rooms
     (BORROWED_MADE_KINDS); never a way between floors, never a piece of a released room (it keeps what it shipped with). The room's own piece, fitted to its runs, and the same kind of
     building's, come before this."""
+    if place.split(",")[0] == "anywhere" and (kind.startswith(WALKED) or klass == "cushion") and made_how_for(kind):
+        return True      # walkable-furniture: the room's own piece or its family's, else made by rule
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
 
@@ -3650,12 +3773,23 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
+COLOURED = ("armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k in ("armchair", "settee"):
+        return k
+    if k.startswith("lounger "):
+        return "lounger"
+    if k.endswith("register"):
+        return "register"
+    if k.startswith(WALKED):
+        k = k[len(WALKED):]
+        k = {"chair": "armchair", "stool": "armchair", "yellow stool": "stool", "blue stool": "stool", "sofa": "settee", "deck chair": "lounger", "bed": "low_bed"}.get(k, k)
+        if k in ("armchair", "settee", "lounger", "stool", "telephone", "low_bed"):
+            return k
     if "first-aid" in k:
         return "firstaid"
     if "elevator" in k:
@@ -3716,6 +3850,29 @@ def hedge_piece(out, w, d, colour=None):
     lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
     top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
     return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
+
+
+def sea_rock_piece(out, w, d, colour=None):
+    """BUG-9f8873ae: a rock in the sea: a grey boulder of three lumps, its foot 0.4 under the water's surface (y 0) and its top over it. Its materials
+    are named as Let's Go names a sea rock's (the water kind): a name read as rock is ground to the wet step, which cut it off above the water."""
+    low = [((-0.38, -0.4, -0.3), (0.3, 0.14, 0.3))]
+    high = [((-0.22, 0.14, -0.2), (0.14, 0.34, 0.16))]
+    side = [((0.14, -0.4, -0.18), (0.42, 0.08, 0.22))]
+    return _made_parts(out, [("sea_rock", tuple(colour) if colour else (0.60, 0.63, 0.68, 1.0), low + side), ("sea_rock_top", (0.74, 0.77, 0.82, 1.0), high)])
+
+
+def kerb_piece(out, w, d, colour=None):
+    """kerb-mounds: one cell of a low stone wall: a grey run the cell's width, 0.4 high with a paler cap."""
+    wall = [((-0.5, 0.0, -0.25), (0.5, 0.32, 0.25))]
+    cap = [((-0.5, 0.32, -0.28), (0.5, 0.40, 0.28))]
+    return _made_parts(out, [("kerb", tone(colour, (0.62, 0.64, 0.68, 1.0)), wall), ("cap", tone(colour, (0.78, 0.80, 0.84, 1.0), 1.25), cap)])
+
+
+def made_fill(made, out, fm, cell):
+    """One cell of a made-by-rule fill (`made`: hedge or kerb) written to `out`; a kerb in the colour of FireRed's metatile on `cell` (tile-colours.json)."""
+    if made == 'kerb':
+        return kerb_piece(out, 1.0, 1.0, colour=tile_colour.cell_rgb(PROTO, fm, cell))
+    return hedge_piece(out, 1.0, 1.0)
 
 
 def glb_box(path):
@@ -3800,7 +3957,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -4038,13 +4195,14 @@ def left_out(art, released):
     return "unbound" in art and not released
 
 
-def counter_bars(name, laid, entry, bare_kinds, dest, released):
+def counter_bars(name, laid, entry, bare_kinds, dest, released, colour=None, must=False):
     """A counter's straight bar (room_cover.straight_run, `art["run"]`): a straight part of its own mesh, with its picture and colours, for
     each kind with blocking cells to cover (`bare_kinds`; the game lengthens a counter's run with it, never by stretching the whole curved
     piece) and for each counter FireRed draws round a corner (an L or a U, laid by the game as one row of pieces per rectangle, rooms.rs
     `rectangles`) and not as one whole piece: the game closes each corner with that bar, from the end of one rectangle's row to the side of
     the next one's (0.19.0, the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"). A cornered counter the game draws
-    with no bar to cut stops the import, naming the room and the piece: its corner would stay open. A counter the game leaves out
+    with no bar to cut (a piece with no depth, a U) has one made by rule at the counter's own height and in its colour (`colour`, FireRed's
+    on its cells; `must`: a counter that can only be laid as a bar), so its corner closes: no stop for a player. A counter the game leaves out
     (`left_out`, RC-19) lays no rows and so no corner (its cells show blocks like the rest of it): it needs no bar. `released`: the room
     is released (frozen).
     furn-fill-true-size: the bar is cut for every kind with cells to cover, so a run of fill cells is one bar and never one whole piece stretched or crushed to it."""
@@ -4052,7 +4210,7 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                 and not left_out(entry["pieces"].get(p["kind"], {}), released)}
     for k in sorted(set(bare_kinds) | cornered):
         art = entry["pieces"].get(k, {})
-        if art.get("path") and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
+        if art.get("path") and art.get("run", {}).get("path") != art["path"] and "joined_into" not in art and not art.get("scene") and (k == "counter" or k in bare_kinds):      # furn-fill-true-size: every kind with cells to cover has its bar, not only the counter
             src = os.path.join(dest, os.path.basename(art["path"]))
             run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
             size = room_cover.straight_run(src, os.path.join(dest, run_file))
@@ -4061,8 +4219,126 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
             else:
                 if os.path.exists(os.path.join(dest, run_file)):
                     os.remove(os.path.join(dest, run_file))
-                if k in cornered:
-                    raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
+                # (another kind's cells with no bar take whole copies of its piece, furn-fill-true-size; a counter's corner is closed by a bar made by rule)
+                if k == "counter" and (k in cornered or must):
+                    ys = art.get("y") or [0.0, art.get("size", [0, 0.7])[1]]
+                    size, _ = counter_piece(os.path.join(dest, run_file), 1.0, 1.0, colour=colour, h=ys[1] - ys[0])
+                    art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
+                    print(f"rooms: {name}: counter: no straight bar is cut from {os.path.basename(src)}: made by rule, {size}", flush=True)
+
+
+def _seat(out, colour, hx, hz, pad, back=0.0, arms=False):
+    """A walk-on seat in one cell, facing south: a low pad RED steps onto, a back at the cell's far edge (-z) and, for an armchair, two low arms. `hx`, `hz`: half sizes."""
+    seat = [((-hx, 0.0, -hz), (hx, pad, hz))]
+    frame = []
+    if back:
+        frame.append(((-hx, 0.0, -hz - 0.02), (hx, back, -hz + 0.1)))
+    if arms:
+        frame += [((s * hx - 0.06, 0.0, -hz), (s * hx + 0.06, pad + 0.12, hz)) for s in (-1, 1)]
+    parts = [("seat", tone(colour, (0.55, 0.72, 0.90, 1.0)), seat)]
+    if frame:
+        parts.append(("frame", tone(colour, (0.36, 0.52, 0.74, 1.0), 0.8), frame))
+    return _made_parts(out, parts)
+
+
+def armchair_piece(out, w, d, colour=None):
+    """walkable-furniture (owner 12-21): FireRed's armchair on a walked cell (the Celadon Hotel's)."""
+    return _seat(out, colour, 0.36, 0.36, 0.14, back=0.5, arms=True)
+
+
+def settee_piece(out, w, d, colour=None):
+    """walkable-furniture: a long sofa over its cells where the room has none: the pad and the back the whole length."""
+    return _seat(out, colour, max(w - 0.1, 0.3) / 2, max(d - 0.1, 0.3) / 2, 0.14, back=0.5)
+
+
+def lounger_piece(out, w, d, colour=None):
+    """walkable-furniture: a deck chair where the scene has none: a low slatted bed with its raised back."""
+    return _seat(out, colour, 0.30, max(d - 0.1, 0.3) / 2, 0.12, back=0.45)
+
+
+def register_piece(out, w, d, colour=None):
+    """walkable-furniture: a till: a stand at counter height, its box and its screen facing the front."""
+    stand = [((-0.3, 0.0, -0.3), (0.3, 0.66, 0.3))]
+    till = [((-0.24, 0.66, -0.2), (0.24, 0.8, 0.22))]
+    screen = [((-0.18, 0.8, -0.18), (0.18, 1.02, -0.08))]
+    return _made_parts(out, [("stand", tone(colour, (0.66, 0.50, 0.32, 1.0), 0.85), stand), ("till", tone(colour, (0.55, 0.56, 0.58, 1.0)), till), ("screen", tone(colour, (0.22, 0.30, 0.36, 1.0), 0.6), screen)])
+
+
+RED_WAIST = 0.5         # how far above his feet a thing between RED and the camera may reach
+SEAT_TOP = 0.45         # where RED's feet are on a seat of Let's Go's (the game stands him on the piece's own middle)
+
+
+def cuts_red(kind, height, plan):
+    """walkable-furniture: a walked seat (a chair, a stool, a sofa) whose back would stand between RED and the camera (it faces north: the camera looks from the south) and reaches over his
+    waist as he sits on it: such a seat is not used; the low one made by rule is."""
+    return kind in ("walked chair", "walked stool", "walked sofa", "armchair", "stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
+
+
+def stool_piece(out, w, d, colour=None):
+    """walkable-furniture: a square cushioned stool on a short dark base, in its tile's colour (the Pokemon Centers' yellow and blue pairs round the glass tables)."""
+    base = [((-0.22, 0.0, -0.22), (0.22, 0.1, 0.22))]
+    pad = [((-0.3, 0.1, -0.3), (0.3, 0.26, 0.3))]
+    return _made_parts(out, [("base", tone(colour, (0.35, 0.36, 0.40, 1.0), 0.55), base), ("pad", tone(colour, (0.90, 0.78, 0.35, 1.0)), pad)])
+
+
+def telephone_piece(out, w, d, colour=None):
+    """walkable-furniture: a telephone on a low stand, its handset across the top."""
+    stand = [((-0.2, 0.0, -0.2), (0.2, 0.24, 0.2))]
+    phone = [((-0.14, 0.24, -0.1), (0.14, 0.32, 0.12))]
+    handset = [((-0.18, 0.32, -0.04), (0.18, 0.38, 0.04))]
+    return _made_parts(out, [("stand", tone(colour, (0.60, 0.50, 0.36, 1.0), 0.85), stand), ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
+
+
+def low_bed_piece(out, w, d, colour=None):
+    """walkable-furniture: a bed over its cells where no model has one: a low frame, its cover and a pillow at the far edge."""
+    hx, hz = max(w - 0.1, 0.3) / 2, max(d - 0.1, 0.3) / 2
+    frame = [((-hx, 0.0, -hz), (hx, 0.12, hz))]
+    cover = [((-hx * 0.95, 0.12, -hz * 0.95), (hx * 0.95, 0.2, hz * 0.95))]
+    pillow = [((-hx * 0.7, 0.2, -hz * 0.9), (hx * 0.7, 0.3, -hz * 0.55))]
+    return _made_parts(out, [("frame", tone(colour, (0.50, 0.36, 0.24, 1.0), 0.7), frame), ("cover", tone(colour, (0.80, 0.40, 0.40, 1.0)), cover), ("pillow", (0.92, 0.92, 0.90, 1.0), pillow)])
+
+
+WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
+MADE_KINDS = ("beam", "door", "porthole", "firstaid", "stool")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+
+
+def shipped_with(pin, kind):
+    """Whether a released room's pinned entry holds `kind`: in the plan it shipped with, or as a pinned piece."""
+    return kind in pin.get("pieces", {}) or any(p["kind"] == kind for p in pin.get("plan", []))
+
+
+def unaccounted(plan, entry):
+    """walkable-furniture: the account of a room's furniture: every piece FireRed's plan lays, walked or blocked, that the room's entry has no art for: [(kind, cells)]."""
+    return [(p["kind"], p["cells"]) for p in plan if p["kind"] not in entry.get("pieces", {})]
+
+
+def runs_of(want, wants):
+    """The sizes a kind's runs are made at, its largest first: `want` (width, depth) and each of `wants`, each once, none with no size."""
+    return [r for r in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants]) if min(r) > 0]
+
+
+def stands_across(e, quarter, want):
+    """A part turned `quarter` turns stands across `want`: drawn under half its length there, and not under half turned once more."""
+    return min(squeeze(e, quarter, want)[:2]) < 0.5 <= min(squeeze(e, quarter + 1, want)[:2])
+
+
+def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log, colour=None):
+    """A counter that is not one piece over its group and would be drawn under half its length in a run (a U or a frame squeezed into each arm: the torn
+    counters) is laid as its own straight bar at true size, run by run (counter_bars cuts the bar; the game repeats it, as every counter)."""
+    art = entry["pieces"].get("counter", {})
+    if not art.get("path") or art.get("whole") or art.get("scene") or "joined_into" in art or art.get("worst", 1.0) >= 0.5:
+        return
+    counter_bars(name, laid, entry, {"counter"}, dest, released, colour=colour, must=True)
+    run = art["run"]
+    w, _, d = run["size"]
+    bar = [(0.0, w * UNIT), (0.0, 0.0), (0.0, d * UNIT)]
+    wants = [p["size"] for p in laid if p["kind"] == "counter"] or [art["want"]]
+    worst = round(min(min(repeat_squeeze(bar, 0, r)[:2]) for r in wants), 3)
+    log(f"rooms: {name}: counter: drawn at {art['worst']} of its length in a run, so laid as its own straight bar, {w} x {d}, at {worst}")
+    os.remove(os.path.join(dest, os.path.basename(art["path"])))
+    art.update(path=run["path"], size=list(run["size"]), repeat=True, counted=[1.0, 1.0], worst=worst)
+    for k in ("tops", "base_back", "unbound", "fitted", "anim"):
+        art.pop(k, None)
 
 
 def kit_piece(entry):
@@ -4208,6 +4484,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         if name not in plans:
             raise ValueError(f"rooms: {name}: no plan in room-plans.json (rooms.rs plans_json lays every room of rooms.json)")
         stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
+        kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
         laid = plans[name]
@@ -4307,14 +4584,17 @@ def make_rooms(run, rooms, log=print, announce=None):
         kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
         made_by_how = {}      # furn-made-by-rule: kind -> the maker its name gives, for a kind found nowhere
+        along = set()     # furn-never-left-out (B step 2): (room, kind, part) laid as whole pieces along its longer runs, though its kind does not `repeat`
+        flights = set()   # furn-made-by-rule: the stairs kinds made as a flight (borrowed-furn-b's stairs_up_piece)
         left_why = None
         for kind, want in sorted(kinds.items()):
+            TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
             TRIM[0] = kind == "counter"
             info = scoped(table["kinds"][kind], name)
             if info["class"] == "structure" and kind not in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
                 continue
-            if info.get("made") in ("beam", "door", "porthole", "firstaid"):
+            if info.get("made") in MADE_KINDS:
                 made_here[kind] = want
                 continue
             if info.get("none"):
@@ -4326,6 +4606,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # stand-in from another room (the Trainer Tower lobby's statue was the Champion room's): the piece is made here by rule, on FireRed's cells.
                 made_here[kind] = want
                 continue
+            if frozen(name) and not shipped_with(pinned.get(name, {}), kind):
+                thawed.add((name, kind))      # walkable-furniture: a kind the released room did not have when it shipped is chosen by the rules; what it shipped with stays pinned
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
@@ -4350,6 +4632,10 @@ def make_rooms(run, rooms, log=print, announce=None):
             if pin and any(c.get("over_pin") for c in hand):
                 # D-1285: a hand row that says `over_pin` takes a released room's piece by hand over the pin (Oak's Lab's own machine).
                 log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is let go for the hand row's piece (over_pin, D-1285)")
+                if "whole" in pin and any(c["piece"] == pin["source"] for c in hand):
+                    # the row takes the pinned part itself (to make it again, not to lay it otherwise): it stays one piece over its group, else the whole
+                    # counter is laid as a row in each rectangle and squeezed into each (the Pewter Museum's counter came out torn)
+                    whole[(name, kind)] = tuple(pin["whole"])
                 pin = None
                 thawed.add((name, kind))
             if frozen(name) and not pin and (name, kind) not in thawed:
@@ -4582,7 +4868,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 for size in sizes:
-                                    groups = bodied_groups(mdl, mdl.lump_groups(part, size, contain=not fixed), kind, fixed)
+                                    groups = bodied_groups(mdl, mdl.lump_groups(part, size, contain=not fixed, many=None if fixed else lump_floor(mdl.extent([o]), size)), kind, fixed)
                                     cands += [(rank0, g, mdl.extent([g])) for g in groups]
                                 # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
                                 # two long counters stands for each of FireRed's two counter runs; the whole part, both
@@ -4674,6 +4960,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 # RC-19: the largest piece's size (`want`: a cut group's whole box is one) and every other piece's, each within the bound
                                 # (a kind with one plain piece and a group piece was checked on the one plain size only: worst below the bound, not unbound).
                                 sq = squeeze_every(ext_m, q, want, wants_of[kind])
+                                if not sq[2] and info["class"] == "piece" and not stairs and not info.get("group") and (name, kind) not in whole and not (frozen(name) and (name, kind) not in thawed):
+                                    # furn-never-left-out (B step 2): whole pieces along the longer runs, for every standing kind, where one piece for all the runs does not fit
+                                    la = lay_along(ext_m, q, want, wants_of[kind])
+                                    if la[3]:
+                                        sq = la[:3]
+                                        along.add((name, kind, bone))
                             elif joins:
                                 sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
@@ -4745,6 +5037,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # 1F stairs would stand 1.25 high where the wall is 2.8), so it keeps its full height and is fitted
                             # along its run; the squeeze (not below 0.45) is the listed fault and the room stays buildable.
                             found = item[1:] + (place + f", none fits: fitted along its run, full height kept, squeezed to {whole_s:.2f} (a listed fault, bound {STAIRS_BOUND})",)
+                        elif stairs and flight_instead_of_floor(kind) and not frozen(name):
+                            made_here[kind] = want     # furn-made-by-rule: the Mansion 1F steps (squeezed to a third) are made as a flight, not left out whole
+                            flights.add(kind)
+                            made_by_how[kind] = "stairs_up"
+                            found = None
+                            log(f"rooms: {name}: {kind}: no flight fits (scaled whole {whole_s:.2f}): made by rule as a flight")
                         elif made_when_unbound(info, kind, stairs, frozen(name)):
                             # furn-made-by-rule slice 2 (owner 12-21 16:15: nothing is left to show a block): the piece no run of the kind can take within the bound is not drawn at a
                             # squeeze the game drops (RC-19 `unbound`): the kind is made by rule on FireRed's cells, below.
@@ -4755,18 +5053,37 @@ def make_rooms(run, rooms, log=print, announce=None):
                             unbound[(name, kind)] = whole_s
                     else:
                         found = item[1:] + (place + ", none fits: covers under half its cells",)
+            if not found and kind in flights:
+                unbound.pop((name, kind), None)
+                continue
+            if not found and floor_rule is not None and flight_instead_of_floor(kind) and not frozen(name):
+                unbound.pop((name, kind), None)
+                made_here[kind] = want
+                flights.add(kind)
+                made_by_how[kind] = "stairs_up"
+                log(f"rooms: {name}: {kind}: no flight fits its cells ({floor_rule['why']}): made by rule as a flight")
+                continue
             if not found and floor_rule is not None:
                 unbound.pop((name, kind), None)
                 floor_rule["why"] += "; the line has no piece for it either"
+                if kind == "stairs up":
+                    made_here[kind], made_by_how[kind] = want, "stairs_up"      # walkable-furniture (owner 12-21: nothing of FireRed's is left out): a flight made on its cells
+                    log(f"rooms: {name}: {kind}: no flight of its own fits ({floor_rule['why']}): made by rule on FireRed's cells")
+                    continue
                 entry.setdefault("left_out", {})[kind] = floor_rule
                 log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
+                continue
+            if found and cuts_red(kind, (found[2][1][1] - found[2][1][0]) / UNIT, plans[name]):
+                log(f"rooms: {name}: {kind}: Let's Go's seat would stand over RED's waist between him and the camera: made by rule (low)")
+                made_here[kind] = want
+                made_by_how[kind] = made_how_for(kind)
                 continue
             if found and made_instead_of_anywhere(kind, found[-1], info["class"], stairs, frozen(name)):
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
                 log(f"rooms: {name}: {kind}: the search found it only in another kind of building: made by rule ({made_by_how[kind]}) on FireRed's cells (borrowed-furn-b)")
                 continue
-            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind):
+            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind or ((kind.startswith(WALKED) or info["class"] == "cushion") and made_how_for(kind))):
                 # furn-made-by-rule (owner 12-21 16:15: no FireRed furniture is left undrawn): no part anywhere names this kind, so it is made by rule on FireRed's cells.
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
@@ -4777,6 +5094,15 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: none" + (f": the nearest candidates were turned down: {', '.join(nearest)}" if nearest else "") + f"; no piece, its cells show blocks (ROOM-PIECES K6); FA-9 wants a corrections row")
                 continue
             mdl, bone, e, under, joins_kind, scale, place = found
+            if info["class"] == "piece" and not stairs and not joins_kind and kind != "counter" and kind not in fitted and max(len(p["cells"]) for p in laid if p["kind"] == kind) > 1:
+                # A piece stood across its cells is turned to lie along them: the glass cases faced east over four cells in a row, so a case 3 long was drawn
+                # into one cell (0.29 of its length). Turned only where that draws it under half and the quarter turn does not (RC-19's bound).
+                _, e_t, q_t, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
+                if e_t and stands_across(e_t, q_t, want):
+                    QUARTER[(name, mdl.key, mdl.name(bone))] = (q_t + 1) % 4
+                    mdl.made_cache.clear()
+                    thawed.add((name, kind))       # (a released room's piece changes its size by this rule, as by D-505)
+                    log(f"rooms: {name}: {kind}: {mdl.name(bone)} stands across its cells, turned a quarter to lie along them")
             own_e = mdl.extent([bone])
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
@@ -4785,11 +5111,28 @@ def make_rooms(run, rooms, log=print, announce=None):
                 gx, gz, _ = squeeze(e_c, q_c, floor_rule["cells"]) if e_c else (1.0, 1.0, True)
                 line = (f"the line's own pick {mdl.key}:{mdl.name(bone)} ({place}) is drawn at {gx:.2f} x {gz:.2f} on its "
                         f"{floor_rule['cells'][0]} x {floor_rule['cells'][1]} cells")
+                if (min(gx, gz) < 0.5 or (name, kind) in unbound) and flight_instead_of_floor(kind) and not frozen(name):
+                    unbound.pop((name, kind), None)
+                    made_here[kind] = want
+                    flights.add(kind)
+                    made_by_how[kind] = "stairs_up"
+                    log(f"rooms: {name}: {kind}: {line}, below half: made by rule as a flight (furn-made-by-rule)")
+                    continue
                 if min(gx, gz) < 0.5 or (name, kind) in unbound:
                     unbound.pop((name, kind), None)
                     floor_rule["why"] += f"; {line}, below half (RC-19)"
+                    if kind == "stairs up":
+                        made_here[kind], made_by_how[kind] = want, "stairs_up"      # walkable-furniture (owner 12-21: nothing of FireRed's is left out): a flight made on its cells
+                        log(f"rooms: {name}: {kind}: no flight of its own fits ({floor_rule['why']}): made by rule on FireRed's cells")
+                        continue
                     entry.setdefault("left_out", {})[kind] = floor_rule
                     log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
+                    continue
+                if kind == "stairs up" and not way_up_whole(mdl, bone, kind, squeeze(e_c, q_c, want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)) and not frozen(name):
+                    made_here[kind] = want
+                    flights.add(kind)
+                    made_by_how[kind] = "stairs_up"
+                    log(f"rooms: {name}: {kind}: the line's pick is no way up: made by rule as a flight (furn-made-by-rule)")
                     continue
                 if kind == "stairs up" and not way_up_whole(mdl, bone, kind, squeeze(e_c, q_c, want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)):
                     # 0.17.2: a way up is kept only as one, by the test the line's own pick passes (`way_ok`: it reaches the height it leads to and its
@@ -4797,6 +5140,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                     # line's fallback, a house's 1.2 m flight: no way up, the fault the way-up test names. No piece, as where it is drawn below half.
                     floor_rule["why"] += (f"; {line}, but it is no way up: it does not reach the height a way up leads to or stand over half its "
                                           f"cells (0.17.2)")
+                    if kind == "stairs up":
+                        made_here[kind], made_by_how[kind] = want, "stairs_up"      # walkable-furniture (owner 12-21: nothing of FireRed's is left out): a flight made on its cells
+                        log(f"rooms: {name}: {kind}: no flight of its own fits ({floor_rule['why']}): made by rule on FireRed's cells")
+                        continue
                     entry.setdefault("left_out", {})[kind] = floor_rule
                     log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                     continue
@@ -4815,8 +5162,18 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
                 # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
                 lowered = lowest
+            if not frozen(name) and stands_as_a_sheet(info, stairs, e_c) and made_how_for(kind):
+                log(f"rooms: {name}: {kind}: {mdl.key}:{mdl.name(bone)} is a sheet with no depth, no {kind}: made by rule on FireRed's cells")
+                made_here[kind], made_by_how[kind] = want, made_how_for(kind)
+                continue
+            # (a kind that IS one named piece, D-1288: the Centers' two 2F machines are the PC on its desk whatever stands before them)
+            if not frozen(name) and not info.get("piece") and draws_a_part_twice(mdl, under, chosen) and made_how_for(kind):
+                log(f"rooms: {name}: {kind}: its base is a part the room already draws (RC-13a): made by rule on FireRed's cells")
+                made_here[kind], made_by_how[kind] = want, made_how_for(kind)
+                continue
             chosen[kind] = dict(hand=hand[0] if hand else None, mdl=mdl, bone=bone, e=e, place=place, under=under, stairs=stairs, info=info, joins=joins_kind, counted=counted,
                                 part=(own_e[0][1] - own_e[0][0]) * (own_e[2][1] - own_e[2][0]), floor=lowered, want=want)
+        TAKEN_BASES[0] = frozenset()
         for kind, want in sorted(made_here.items()):
             bw, bd = want_of.get(kind, want[:2])
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
@@ -4933,7 +5290,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
+                if (info.get("repeat") or (name, kind, ch["bone"]) in along) and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
                     item["repeat"] = True
                 item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + ([] if kind in joins else [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])])), 3)
             if (name, kind) in whole:
@@ -4991,7 +5348,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                     log(f"rooms: {name}: {kind} run {r[0]:.2f} x {r[1]:.2f} <- {mdl2.key}:{mdl2.name(bone2)} ({t['place']})")
                 item["fitted"] = made_runs
                 item["worst"] = round(min(min(squeeze(t["e"], t["q"], r)[:2]) for r, t in alts_of[(name, kind)].items()), 3)
-            if kind in fitted:
+            if kind == "rubble" and not item.get("joins"):
+                # mansion-rubble (BUG-05ef721b): the one tall rock, repeated, stood as rows of slabs; each run (grouped ones too: the game lays each piece) is a heap instead.
+                room_cover.heap_runs(item, os.path.join(dest, file), dest, file[:-4], [p["size"] for p in laid if p["kind"] == kind])
+                log(f"rooms: {name}: {kind} made as a heap on each run: " + ", ".join(f"{v['want']} -> {v['size']}" for v in item["fitted"]))
+            elif kind in fitted:
                 # BUG-cf3f1557: one file a run, made from the piece as written; the largest run's is the kind's own (path, size), the source file goes.
                 src_file = os.path.join(dest, file)
                 runs_made = []
@@ -5013,7 +5374,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             elif (name, kind) in unbound and info["class"] == "piece" and not frozen(name) and not item.get("joins") and not item.get("whole") and not item.get("scene"):
                 # furn-never-left-out (B): a kind with several runs that no one piece fits within the bound: each run takes the piece scaled whole to ITS size (one file each, the
                 # manifest's `fitted` as the game reads it), never one piece for all of them; `unbound` stays listed as a fault, and the game draws every run.
-                run_sizes = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                # (`ch["want"]`, this kind's own cells: the loop read `want`, left over from the selection loop, so a counter was scaled to another kind's cells, an
+                # elevator door's 3 x 0, and came out with no size)
+                run_sizes = runs_of(ch["want"], wants_of.get(kind, []))
                 if len(run_sizes) > 1:
                     src_file = os.path.join(dest, file)
                     made_runs = room_cover.run_pieces(src_file, dest, file[:-4], run_sizes)
@@ -5023,6 +5386,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for k in ("tops", "base_back"):
                         item.pop(k, None)
                     log(f"rooms: {name}: {kind} under the bound on its own: each run takes its own piece scaled whole: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_runs))
+            if item.get("whole") and info["class"] == "piece" and kind != "counter" and not frozen(name) and wants_of.get(kind):      # a counter's single cells are its bar's
+                # furn-fill-true-size (C iii): the one piece over the group is not the art of the kind's single cells elsewhere: each takes a variant of its own size
+                made_singles = room_cover.single_runs_of_whole(item, os.path.join(dest, file), dest, file[:-4], wants_of[kind])
+                if made_singles:
+                    log(f"rooms: {name}: {kind} one piece over its group, and its single runs each its own size: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_singles))
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
@@ -5035,13 +5403,17 @@ def make_rooms(run, rooms, log=print, announce=None):
         # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         # (A piece the game leaves out, RC-19 `unbound`, covers none of its cells: they are covered with blocks, as its own log says.)
+        counter_tone = cell_tone(proto, world.get(name), [c for p in laid if p["kind"] == "counter" for c in p["cells"]] or None)
+        bars_for_crushed_counters(name, laid, entry, wants_of, dest, frozen(name), log, colour=counter_tone)
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
-        counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name))
+        counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
+        for kind, cells in unaccounted(plans[name], entry):
+            log(f"rooms: {name}: ACCOUNT: FireRed's {kind} at {cells} has no piece")
         manifest["rooms"][name] = entry
 
     while WAY_NOTES:
@@ -5123,12 +5495,19 @@ def files_of(entry):
     return found
 
 
-def rooms_to_update(named, known, old):
+def room_names(world):
+    """{map id: the room name its map is made from} (world.json's `source`): a row may name a room by the map's id (ssanne_deck is SSAnne_Deck)."""
+    return {m["id"]: m["source"] for m in world["maps"]}
+
+
+def rooms_to_update(named, known, old, room_of=None):
     """D-1108: the rooms Setup's update names (FR3D_LETSGO_ROOMS) are made over the rooms the game has, every other room kept as it is.
     Returns the set of rooms to make, or None for a whole run: no room named, a room this importer does not know (a row written before
-    rows named rooms by rooms.json's names), or a manifest with nothing to keep."""
-    named = set(named)
-    if not named or named - set(known) or not isinstance(old, dict) or not isinstance(old.get("rooms"), dict):
+    rows named rooms by rooms.json's names), or a manifest with nothing to keep. A name that is no room but a map's id stands for that map's room (`room_of`,
+    room_names): a row that wrote ids must not make all the rooms for a player who comes from an older version."""
+    known = set(known)
+    named = {n if n in known else (room_of or {}).get(n, n) for n in named}
+    if not named or named - known or not isinstance(old, dict) or not isinstance(old.get("rooms"), dict):
         return None
     return named
 
@@ -5187,7 +5566,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             old = load_json(os.path.join(dest, "rooms.json"))
         except (OSError, ValueError):
             old = None
-        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old)
+        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old, room_names(load_json(game_data.data_file("world.json", proto))))
         if remade is None:
             log(f"rooms: FR3D_LETSGO_ROOMS names {sorted(set(named))}: a room this importer does not make, or no manifest to keep, so every room is made")
             old = None
@@ -5260,13 +5639,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
-    doubled = doubled_bases(manifest)
+    for room, why in end_checks({"rooms": {r["map"]: manifest["rooms"][r["map"]] for r in rows if r["map"] in manifest["rooms"]}}):      # the rooms this run made: a kept one is as the game has it
+        log(f"STOP {room}: {why}")
+        ROOM_STOPS.append((room, why))
     log(f"rooms: pieces squeezed past a half on an axis (width, depth; height kept): {len(scaled)} {scaled}")
     changed = [(n, before, t) for n, t, before in walls if before and before != t]
     log(f"rooms: wall pictures by shape: {len(walls)} rooms; differing from the part called wall: {len(changed)} {changed}; "
         f"rooms with no part called wall: {[n for n, t, before in walls if not before]}")
-    if doubled:
-        raise SystemExit(f"rooms: a base is drawn twice in one room (RC-13a): {doubled}")
     log(f"rooms: rooms left: {len(left)} {left}")
     manifest["left"] = [{"map": n, "why": w} for n, w in left]
     manifest["unbound"] = [{"map": n, "kind": k, "scale": round(s, 3)} for (n, k), s in sorted(unbound.items())]
@@ -5316,7 +5695,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
 MAKERS.update({"beam": beam_piece, "door": door_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece})
+               "fridge": fridge_piece, "panel": panel_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece})
 
 
 def made_how(rooms_data, name, kind):

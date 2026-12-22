@@ -63,6 +63,8 @@ pub mod seagallop;
 pub mod easy_chat;
 pub mod easy_chat_flow;
 pub mod braille;
+pub mod teachy_tv_art;
+pub mod teachy_tv_host;
 pub mod easy_chat_gfx;
 pub mod joypad;
 pub mod palette_fade;
@@ -1562,6 +1564,8 @@ pub struct Game {
     slip: bool,
     /// A spin step began since the field last asked: it plays the spin's sound (PlaySpinSound).
     pub spun: bool,
+    /// A warp taken from an escalator's tile this tick (field_effect.c EscalatorWarpEffect_2: `PlaySE(SE_ESCALATOR)` as the ride starts); the field plays the sound and clears it.
+    pub escalator: bool,
     /// The hooks the walk asked for since the field last took them (`sound_hooks`): the ledge's jump (PlayerJumpLedge, SE_LEDGE) and
     /// a step into a wall (PlayCollisionSoundIfNotFacingWarp, SE_WALL_HIT). Both the grid's step and free movement push here.
     pub step_sounds: Vec<&'static str>,
@@ -1630,6 +1634,7 @@ impl Game {
             spin: None,
             slip: false,
             spun: false,
+            escalator: false,
             climbing: false,
             map: id.into(),
             position,
@@ -2047,6 +2052,7 @@ impl Game {
             }
             self.update_escape_warp(world, &to_map);
             self.fell = here.behavior(self.position) == MB_FALL_WARP;
+            self.escalator = matches!(here.behavior(self.position), 0x6A | 0x6B);      // MB_UP_ESCALATOR, MB_DOWN_ESCALATOR
             // DoWarp's PlaySE(SE_EXIT): a mat, a cave's mouth, a ladder, a stairs.
             if warp_plays_exit(here.behavior(self.position)) {
                 self.step_sounds.push("exit");
@@ -3800,6 +3806,36 @@ mod tests {
         assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 2)), "north onto the stairs is no warp");
         complete(&mut g, &w, WEST, false);
         assert_eq!((&*g.map, g.position, g.facing), ("home", Cell(10, 2), WEST));
+    }
+    /// field_effect.c EscalatorWarpEffect_2: the ride begins with `PlaySE(SE_ESCALATOR)`, so a warp taken from an escalator's tile (a Pokemon Center's, MB_UP/DOWN_ESCALATOR)
+    /// is marked for the sound, and a warp from any other tile is not.
+    #[test]
+    fn a_warp_from_an_escalator_s_tile_is_marked_for_its_sound() {
+        let w = world();
+        let at = Cell(1, 6);
+        assert_eq!(w.map("viridian_center").behavior(at), 0x6A);
+        let mut hit = false;
+        for d in [NORTH, SOUTH, EAST, WEST] {
+            let from = at.offset(Cell(-d.0, -d.1));
+            if !w.map("viridian_center").walkable(from) {
+                continue;
+            }
+            let mut g = Game::new(&w, "viridian_center");
+            g.position = from;
+            g.update_elevation(&w); // the escalator's floor has its own elevation, which a new game's does not
+            complete(&mut g, &w, d, false);
+            if &*g.map == "viridian_center_2f" {
+                assert!(g.escalator, "the ride's sound is asked for");
+                hit = true;
+            }
+        }
+        assert!(hit, "an escalator warp was taken");
+        let mut g = Game::new(&w, "bedroom");
+        g.position = Cell(10, 3);
+        complete(&mut g, &w, NORTH, false);
+        complete(&mut g, &w, WEST, false);
+        assert_eq!(&*g.map, "home");
+        assert!(!g.escalator, "a stairs is no escalator");
     }
     #[test]
     fn source_ledges() {

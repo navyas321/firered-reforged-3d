@@ -97,8 +97,8 @@ for name in ('NOTES.md', 'NOTES-1.3.1.md'):
     assert style_problem(read('.github/release/' + name)) is None, name + ': ' + str(style_problem(read('.github/release/' + name)))
 
 
-# The last section is "What's coming": three bullets, the first says fix releases go on until every known problem is fixed, the other two are the README's two
-# coming lines word for word (owner 12-21: the old last section named things that are not planned).
+# The last section is "What's coming": the README's two coming lines word for word (owner 12-21: the old last section named things that are not planned), and no
+# line about fix releases (owner 12-22: "No need to include this para in release changelog").
 def readme_coming():
     text = read('README.md')
     a = text.index("## What's new and what's coming")
@@ -108,18 +108,17 @@ def readme_coming():
 
 def coming_problem(text):
     bullets = [l for l in section(text, "### What's coming").split('\n') if l.startswith('- ')]
-    if len(bullets) != 3:
-        return "What's coming: three bullets, not %d" % len(bullets)
-    if 'Fix releases' not in bullets[0] or 'known problem' not in bullets[0]:
-        return "What's coming: the first bullet says fix releases go on until every known problem is fixed"
-    if bullets[1:] != readme_coming():
+    if any('fix releases' in b.lower() for b in bullets):
+        return "What's coming: no line about fix releases"
+    if bullets != readme_coming():
         return "What's coming: the two feature lines are not the README's two coming lines word for word"
     return None
 
 
 assert len(readme_coming()) == 2, 'the README has two coming lines'
-assert coming_problem("x\n### What's coming\n\n- **Fix releases** keep going until every known problem is fixed.\n" + '\n'.join(readme_coming()) + '\n') is None
-assert 'word for word' in coming_problem("x\n### What's coming\n\n- **Fix releases** until every known problem is fixed.\n- one\n- two\n")
+assert coming_problem("x\n### What's coming\n\n" + '\n'.join(readme_coming()) + '\n') is None
+assert 'no line about fix releases' in coming_problem("x\n### What's coming\n\n- **Fix releases** keep going until every known problem is fixed.\n" + '\n'.join(readme_coming()) + '\n')
+assert 'word for word' in coming_problem("x\n### What's coming\n\n- one\n- two\n")
 for name in ('NOTES.md', 'NOTES-1.3.1.md'):
     assert coming_problem(read('.github/release/' + name)) is None, name + ': ' + str(coming_problem(read('.github/release/' + name)))
 

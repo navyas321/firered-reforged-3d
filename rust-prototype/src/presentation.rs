@@ -2150,6 +2150,91 @@ fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f
     }
     (pos, local, idx)
 }
+/// water-edge-unmade-maps: how far under the kit's grass the sheet of a pond of a map with no made files lies, as the made ponds' sheets lie under their land (-0.12).
+const POND_SINK: f32 = 0.12;
+/// The top of the kit's ground blocks (a block 0.04 thick centred at -0.015).
+const KIT_GROUND_TOP: f32 = 0.005;
+/// water-edge-unmade-maps, the foam ring: the made ponds' foam is a strip 0.15 a tile wide along the shore, its picture 0.69 a tile along it, v 0.15 at the shore to 0.85 inside
+/// (read from every donor's `_foam.glb`). One strip a cell edge not shared with the body, just inside the edge at the sheet's level (+0.002 over it): four corners and their
+/// picture coordinates, the first two on the shore line.
+const FOAM_WIDTH: f32 = 0.15;
+const FOAM_U_PER_TILE: f32 = 0.69;
+fn pond_foam_strips(cells: &[(i32, i32)], level: f32) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4])> {
+    let body: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &(x, z) in cells {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if body.contains(&(x + dx, z + dz)) {
+                continue;
+            }
+            let (cx, cz) = (x as f32 + dx as f32 * 0.5, z as f32 + dz as f32 * 0.5);
+            let (ax, az) = (-(dz as f32) * 0.5, dx as f32 * 0.5);
+            let (inx, inz) = (-(dx as f32) * FOAM_WIDTH, -(dz as f32) * FOAM_WIDTH);
+            let y = level + 0.002;
+            let along = |px: f32, pz: f32| (px * (dz != 0) as i32 as f32 + pz * (dx != 0) as i32 as f32) * FOAM_U_PER_TILE;
+            let (p0, p1) = ((cx - ax, cz - az), (cx + ax, cz + az));
+            out.push((
+                [[p0.0, y, p0.1], [p1.0, y, p1.1], [p1.0 + inx, y, p1.1 + inz], [p0.0 + inx, y, p0.1 + inz]],
+                [[along(p0.0, p0.1), 0.15], [along(p1.0, p1.1), 0.15], [along(p1.0, p1.1), 0.85], [along(p0.0, p0.1), 0.85]],
+            ));
+        }
+    }
+    out
+}
+/// The foam strips of a body as one mesh (`pond_foam_strips`), facing up.
+fn pond_foam_mesh(cells: &[(i32, i32)], level: f32) -> Mesh {
+    let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for (q, t) in pond_foam_strips(cells, level) {
+        let first = pos.len() as u32;
+        pos.extend(q);
+        uv.extend(t);
+        idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);      // facing up
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+/// The bank walls of a body as one mesh, each wall facing the water (`pond_bank_quads`), for the earth colour the kit's path has.
+fn pond_bank_mesh(cells: &[(i32, i32)], top: f32, floor: f32) -> Mesh {
+    let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for q in pond_bank_quads(cells, top, floor) {
+        let (ex, ez) = (q[1][0] - q[0][0], q[1][2] - q[0][2]);
+        let n = [-ez, 0.0, ex];      // into the water: the wall's left-to-right run turned a quarter
+        let first = pos.len() as u32;
+        for (k, p) in q.iter().enumerate() {
+            pos.push(*p);
+            nrm.push(n);
+            uv.push([if k == 1 || k == 2 { 1.0 } else { 0.0 }, if k < 2 { 0.0 } else { 1.0 }]);
+        }
+        idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+/// water-edge-unmade-maps, first slice: the bank of a pond of a map with no made files (Berry Forest). Its sheet is one rectangle a cell laid flush with the kit's grass, so its
+/// edge was a hard straight line with no bank. Each cell edge of a body that is not shared with another cell of the body is a wall from the ground's top down to the floor:
+/// four corners `[[x, y, z]; 4]` (top left, top right, bottom right, bottom left looking at the wall from the water), in the map's frame, one quad per edge.
+fn pond_bank_quads(cells: &[(i32, i32)], top: f32, floor: f32) -> Vec<[[f32; 3]; 4]> {
+    let body: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &(x, z) in cells {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if body.contains(&(x + dx, z + dz)) {
+                continue;
+            }
+            let (cx, cz) = (x as f32 + dx as f32 * 0.5, z as f32 + dz as f32 * 0.5);
+            let (ax, az) = (-(dz as f32) * 0.5, dx as f32 * 0.5);
+            out.push([[cx - ax, top, cz - az], [cx + ax, top, cz + az], [cx + ax, floor, cz + az], [cx - ax, floor, cz - az]]);
+        }
+    }
+    out
+}
 /// berry-pond-flat-2: the map whose made water (`<map>_water.glb` and `_bed.glb`: waves, tint, the sand under it) a pond of `map` wears. A map with a made water of its own
 /// wears it; a pond of a map with none wears the nearest made still water of its kind: a cave's pond (Seafoam B4F, Cerulean Cave B1F, the Icefall rooms, Navel Rock's
 /// base, which have no wave pictures of their own) the cave water of Seafoam B3F or Cerulean Cave 1F, an outdoor pond (Berry Forest, the Safari Zone) the river of Route 22.
@@ -2188,7 +2273,7 @@ fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f3
                 }
                 i += 1;
             }
-            out.push((0.0, body));
+            out.push((-POND_SINK, body));
         }
     }
     out
@@ -2214,6 +2299,11 @@ fn sea_uv(x: f32, z: f32) -> [f32; 2] {
 pub(super) struct OuterWater {
     pub map: String,
     pub bed: bool,
+}
+/// water-edge-unmade-maps: the foam ring laid round a pond of a map with no made files; `outer_water_look` gives it the donor's foam look (hidden until then).
+#[derive(Component)]
+pub(super) struct OuterFoam {
+    pub map: String,
 }
 /// The sea sheet and its bed as meshes: `pos` as drawn, `local` the same points in the owner map's frame (the picture's coordinates).
 fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (Mesh, Mesh) {
@@ -2255,11 +2345,14 @@ fn spawn_made_water(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, map: &
 /// Where the border fill (world_fill::FILL tiles) ends, past a map's edge, and how far the ground goes on from there.
 const OUTER_FROM: f32 = 8.0;
 const OUTER_TO: f32 = 56.5;
+/// sea-past-the-edge: where no side's sea is the import's, the game's sea goes on this far (tiles), one sheet with one picture: its strips ended at OUTER_TO in a
+/// straight line with the sky or a second sheet beyond it.
+const SEA_OUTER_TO: f32 = 600.0;
 /// R24: past a map's edge where no map joins, the ground goes on flat at the edge's height (the border fill's grass covers the first
 /// FILL tiles; the floor sheet under it is earth, never meant to be seen: past the fill it showed as brown striped faces and then the
 /// clear colour). Strips of grass from the fill's end outward, one quad per row or column of the edge, each at the edge's own height there
 /// (so an edge that slopes leaves no wall), each ending where another map's ground begins.
-fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>) {
+fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) {
     // Underground there is no lawn past the edge (a cave has no border fill either: world_fill::has_border_fill).
     if m.map_type == "MAP_TYPE_UNDERGROUND" {
         return;
@@ -2267,7 +2360,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
-    let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet);
+    let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet, sheet);
     if !sea_idx.is_empty() {
         let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
         spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
@@ -2291,6 +2384,12 @@ fn outer_sea(world: &firered_native_prototype::World, m: &firered_native_prototy
     }
     scenery.sea_level(on, id).map(|level| level - base)
 }
+/// sea-past-the-edge, one sea laid by one maker: the sides of `m` whose sea the import draws (`sea_edges`). Where the border is water the game lays the sea on every
+/// side, round the import's own sheet (`Scenery::sea_sheet_reach`), so no side is the import's: a harbour's or an island's sheet ended in a straight edge with the sky
+/// beyond it.
+fn import_sea_sides<'a>(world: &firered_native_prototype::World, m: &firered_native_prototype::Map, edges: &'a [String]) -> &'a [String] {
+    if super::world_fill::border_is_water(world, m) { &[] } else { edges }
+}
 /// The strips past a map's edge (`spawn_outer_ground`): the grass quads and, where the map's border is the sea (`wet`: the sea's height in the
 /// map's frame), the sea quads (BUG-5d7e1a40: the border fill's sea stopped at its 8 tiles and a lime plane went on to the horizon).
 #[derive(Default)]
@@ -2301,7 +2400,7 @@ struct OuterGround {
     sea_pos: Vec<[f32; 3]>,
     sea_idx: Vec<u32>,
 }
-fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>) -> OuterGround {
+fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) -> OuterGround {
     let (w, h) = (m.width() as f32, m.height() as f32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     let (mut sea_pos, mut sea_idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
@@ -2314,17 +2413,20 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         }
         let line = if along_x { if side < 0. { -0.5 } else { w - 0.5 } } else if side < 0. { -0.5 } else { h - 0.5 };
         let at = |d: f32, t: f32| if along_x { (line + side * d, t) } else { (t, line + side * d) };
-        let mut reach = OUTER_TO;
-        let mut d = OUTER_FROM;
-        while d <= OUTER_TO {
+        // the map's own sea sheet may run on past the fill's end (`Scenery::sea_sheet_reach`): the strip starts where the sheet stops
+        let from = if wet.is_some() { OUTER_FROM.max(sheet(name, ((lo + hi) / 2.).round() as i32)) } else { OUTER_FROM };
+        let far = if wet.is_some() && sea.is_empty() { SEA_OUTER_TO } else { OUTER_TO };
+        let mut reach = far;
+        let mut d = from;
+        while d <= far {
             let (x, z) = at(d, (lo + hi) / 2.);
             if beyond(x, z).is_some() {
                 reach = d - 1.;
                 break;
             }
-            d += 1.;
+            d += if d < OUTER_TO { 1. } else { 4. };
         }
-        if reach <= OUTER_FROM {
+        if reach <= from {
             return;
         }
         // Where the border is the sea the strip is sea, at the sea's height; else grass at the edge's own height.
@@ -2334,7 +2436,7 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         };
         let first = pos.len() as u32;
         let mut uv = uv;
-        for (d, t) in [(OUTER_FROM, lo), (OUTER_FROM, hi), (reach, hi), (reach, lo)] {
+        for (d, t) in [(from, lo), (from, hi), (reach, hi), (reach, lo)] {
             let (x, z) = at(d, t);
             pos.push([x, wet.unwrap_or_else(|| edge(x, z)), z]);
             if let Some(uv) = uv.as_mut() {
@@ -2354,7 +2456,10 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
     let mut z = -span;
     while z < h + span - 0.5 {
         for side in [-1., 1.] {
-            strip(true, side, z, z + 1.);
+            // the sea's first and last rows are as deep as the sea is long, so the far corners are sea too
+            let lo = if wet.is_some() && sea.is_empty() && z == -span { -SEA_OUTER_TO } else { z };
+            let hi = if wet.is_some() && sea.is_empty() && z + 1. >= h + span - 0.5 { h + SEA_OUTER_TO } else { z + 1. };
+            strip(true, side, lo, hi);
         }
         z += 1.;
     }
@@ -2497,7 +2602,7 @@ const FLAT_FLOOR_DEPTH: f32 = 2.5;
 fn flat_floor_y(floor_level: f32) -> f32 {
     floor_level - FLAT_FLOOR_DEPTH
 }
-fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String], wet: Option<f32>) {
+fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, g: &models::Heights, own: bool, beyond: &dyn Fn(f32, f32) -> Option<f32>, scenery_sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) {
     /// Under ground the game draws itself: how far under its lowest corner in each tile.
     const UNDER: f32 = 0.35;
     const WIDER_OWN: i32 = FLOOR_WIDER_OWN;
@@ -2507,7 +2612,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         while row < h + WIDER_OWN {
             row = floor_rows(c, a, meshes, m, g, beyond, row, None);
         }
-        spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea, wet);
+        spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea, wet, sheet);
         return;
     }
     // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
@@ -2899,6 +3004,10 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     for (owner, pair) in fill.sea_meshes() {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
+    if let Some(mesh) = fill.face_mesh() {
+        let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+    }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
@@ -3043,16 +3152,47 @@ impl FillMesh {
         debug_assert_eq!(idx.len(), owners.len() * 6);
         made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
     }
+    /// The banks and skirts of the fill: those that drop at least LIP_MIN_DROP (`tall`), else the low ones.
+    fn drops(&self, tall: bool) -> impl Iterator<Item = [[f32; 3]; 4]> {
+        fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)).filter(move |f| ((f[0][1] - f[3][1]).max(f[1][1] - f[2][1]) >= LIP_MIN_DROP) == tall)
+    }
+    /// fill-banks-wear-the-cliff: the faces that stand (a drop of LIP_MIN_DROP or more), in the cliff picture: along the edge, hung from each end's top. Read by
+    /// (x, z) as the ground is, the grass stood on them in stripes.
+    fn face_mesh(&self) -> Option<Mesh> {
+        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for face in self.drops(true) {
+            let first = pos.len() as u32;
+            let along = if face[0][0] == face[1][0] { 2 } else { 0 };
+            for (p, top) in face.into_iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
+                pos.push(p);
+                nrm.push([0., 1., 0.]);
+                uv.push([p[along], cliff_v(top, p[1])]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+        (!idx.is_empty()).then(|| {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                .with_inserted_indices(Indices::U32(idx))
+        })
+    }
     fn mesh(mut self) -> Option<Mesh> {
         if self.idx.is_empty() {
             return None;
         }
-        for bank in fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)) {
+        let low: Vec<_> = self.drops(false).collect();
+        for bank in low {
             let first = self.pos.len() as u32;
-            for p in bank {
+            // A low step goes on in the ground's picture, unfolded down the face: never read by (x, z) alone, which stands it in stripes.
+            let across = if bank[0][0] == bank[1][0] { 0 } else { 2 };
+            for (p, top) in bank.into_iter().zip([bank[0][1], bank[1][1], bank[1][1], bank[0][1]]) {
                 self.pos.push(p);
                 self.nrm.push([0., 1., 0.]);
-                self.uv.push([p[0], p[2]]);
+                let mut uv = [p[0], p[2]];
+                uv[across / 2] += top - p[1];
+                self.uv.push(uv);
             }
             // Both faces: the ray sees a bank from the high side or the low one.
             self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
@@ -3174,7 +3314,7 @@ struct FillJob {
 #[derive(Component)]
 pub(super) struct FillAhead;
 /// The outdoor maps across a border the player is within `limit` tiles of (`plan_for`'s rule): the maps a crossing can take him to.
-fn borders_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32) -> Vec<String> {
+pub(super) fn borders_near(world: &firered_native_prototype::World, map: &str, at: (i32, i32), limit: i32) -> Vec<String> {
     let cur = world.map(map);
     let (px, pz) = at;
     let (w, h) = (cur.width() as i32, cur.height() as i32);
@@ -3240,6 +3380,7 @@ pub(super) fn build_ahead_border(
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
             let sea = fill.sea_meshes();
+            let faces = fill.face_mesh();
             let grass = fill.mesh();
             j.ground = if grass.is_none() && sea.is_empty() {
                 None
@@ -3250,6 +3391,9 @@ pub(super) fn build_ahead_border(
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
                 let parent = e.id();
+                if let Some(mesh) = faces {
+                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
+                }
                 for (owner, pair) in sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
                 }
@@ -3392,6 +3536,13 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     }
     let own_water = own_water_bodies(m, terrain);
     spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
+    for (level, cells) in &own_water {
+        // water-edge-unmade-maps: the bank round the sunk sheet, from the kit's grass top down to the bed under it (the sand the made water's bed shows)
+        c.spawn((geo(), Mesh3d(meshes.add(pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER))), MeshMaterial3d(a.colors[PATH].clone()), Transform::from_translation(origin())));
+        // the foam ring just inside the shore: the donor's foam look, hidden until it is drawn
+        c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
+                 OuterFoam { map: pond_water_donor(&m.id).to_string() }, Transform::from_translation(origin())));
+    }
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
             let p = Vec3::new(x as f32, 0., z as f32);
@@ -4187,6 +4338,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
         let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
+        // BUG-ed438ef8: the whole counter is not drawn over a group it does not fit, nor shrunk onto a single cell: the bar stands there.
+        if let Some((sx, sz)) = art.whole {
+            if !firered_native_prototype::rooms::whole_is_laid(&p.kind, p.group.map(|_| [want_w, want_d]), [art.size.x, art.size.z], [sx, sz], art.run.is_some()) {
+                continue;
+            }
+        }
         // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
         // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
         let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| f.0).collect::<Vec<_>>(), want_w, want_d).map(|i| &art.fitted[i]);
@@ -4450,7 +4607,7 @@ const AHEAD_NEAR: i32 = 8;
 const AHEAD_DROP: i32 = 12;
 /// How far from a border (tiles) the player has to be for the Let's Go scene FILES of the maps across it to be asked for (crossing-ahead):
 /// twice `AHEAD_NEAR`, so they have landed by the time the pieces are made at `AHEAD_NEAR`; let go beyond `AHEAD_FAR_DROP` (no thrash at the line).
-const AHEAD_FAR: i32 = 2 * AHEAD_NEAR;
+pub(super) const AHEAD_FAR: i32 = 2 * AHEAD_NEAR;
 const AHEAD_FAR_DROP: i32 = AHEAD_FAR + 4;
 /// How much nearer another border has to be (tiles) before the held border is given up for it: on a small map with two borders in reach the
 /// pick would otherwise flip at the middle, letting one set go and reading the other each time the player walks over the line.
@@ -4618,7 +4775,7 @@ pub(super) fn build_ahead(
             .filter(|(n, _, _)| n.id != id)
             .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
     };
-    let sea = scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
+    let sea = import_sea_sides(world, map, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()));
     let wet = outer_sea(world, map, &scenery, preferences.letsgo_scenery, &id, base);
     let mut done = false;
     if !ahead.held.contains(&tag) {
@@ -4644,9 +4801,9 @@ pub(super) fn build_ahead(
                 }
                 break;
             }
-            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet);
+            spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet, &|side, row| scenery.sea_sheet_reach(&id, side, row, (map.width() as i32, map.height() as i32)));
         } else {
-            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, None);
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, None, &|_, _| 0.);
         }
         done = true;
         break;
@@ -5925,6 +6082,32 @@ pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f
 pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
     red.lerp(trainer, 0.5)
 }
+/// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
+pub(super) const PAIR_RANGE: f32 = 3.5;
+/// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
+/// camera's view the nearer hides the other, so the camera goes round them by the least turn (at most a quarter circle) that leaves it 65 degrees or more off the line; 0 when
+/// they already show side by side. `red` and `trainer` are ground positions (x, z).
+pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
+    let axis = (trainer[0] - red[0], trainer[1] - red[1]);
+    let len = axis.0.hypot(axis.1);
+    if len < 1e-3 {
+        return 0.;
+    }
+    // |cos| of the angle between the line RED-trainer and the camera's view (from the eye to the player: minus the boom's horizontal).
+    let along = |a: f32| ((axis.0 * -a.sin() + axis.1 * -a.cos()) / len).abs();
+    if along(angle) <= 50_f32.to_radians().cos() {
+        return 0.;
+    }
+    for degrees in 1..=90 {
+        for sign in [1., -1.] {
+            let turn = sign * (degrees as f32).to_radians();
+            if along(angle + turn) <= 65_f32.to_radians().cos() {
+                return turn;
+            }
+        }
+    }
+    0.
+}
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -6176,7 +6359,7 @@ pub(super) fn keep_scenes(
         }
     }
 }
-/// berry-pond-flat-2: the made water files (sheet and bed) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
+/// berry-pond-flat-2: the made water files (sheet, bed and foam) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
 /// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
 fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -6186,13 +6369,17 @@ fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &Ha
             continue;
         }
         for file in scenes.get(donor).into_iter().flatten() {
-            if super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) && !out.contains(file) {
+            if (super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) || super::letsgo_material::foam_file(file) == Some(donor)) && !out.contains(file) {
                 out.push(file.clone());
             }
         }
     }
     out.sort();
     out
+}
+#[cfg(test)]
+pub(super) fn donor_water_files_for_test(maps: &[String], scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+    donor_water_files(maps, scenes)
 }
 /// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
 /// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
@@ -6422,7 +6609,7 @@ pub(super) fn rebuild(
                         .map(|(n, _, no)| scenery.ground(preferences.letsgo_scenery, &n.id, x + o.x - no.x, z + o.z - no.z) - base)
                 };
                 let wet = outer_sea(&s.world, map, &scenery, preferences.letsgo_scenery, id, base);
-                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice()), wet));
+                timed!(sp.terrain, spawn_floor(&mut c, &a, &mut meshes, map, g, own, &beyond, import_sea_sides(&s.world, map, scenery.sea_edges.get(id.as_str()).map_or(&[][..], |v| v.as_slice())), wet, &|side, row| scenery.sea_sheet_reach(id, side, row, (map.width() as i32, map.height() as i32))));
             }
             // Everything else: made ahead of the border (`SceneAhead`) when it could be, else here.
             if !scenery_adopted.contains(&map_tag(id)) {
@@ -6599,7 +6786,7 @@ pub(super) fn animate(
         With<SceneCamera>,
     >,
     time: Res<Time>,
-    mut rig: Local<(Option<Vec3>, f32, String, f32)>,
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -6714,9 +6901,20 @@ pub(super) fn animate(
                 let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
                 *look = (Some(id), out);
             }
+            // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
+            None if look.0.is_some() && field.active() => {}
             None => *look = (None, false),
             _ => {}
         }
+        // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
+        // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
+        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id)).filter(|(at, _)| {
+            let d = (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z);
+            d > 0.2 && d <= PAIR_RANGE
+        });
+        let turn = pair.map_or(0., |(at, _)| pair_turn(p.angle, [s.displayed.x, s.displayed.z], at));
+        rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
+        let angle = p.angle + rig.4;
         let trainer = match (focus, *look) {
             (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)),
             _ => None,
@@ -6726,7 +6924,8 @@ pub(super) fn animate(
         let red = s.displayed + Vec3::Y * frame_height;
         // A sighting shows the trainer WITH RED: the camera aims between them (a point on the drawn ground's own height, never on
         // FireRed's flat one); a script's camera object is looked at alone.
-        let goal = scripted.unwrap_or_else(|| trainer.map_or(red, |t| sighting_goal(red, t)));
+        let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
@@ -6743,10 +6942,10 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom);
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
-        let direction = boom_direction(p.angle, pitch + rig.3);
+        let direction = boom_direction(angle, pitch + rig.3);
         // D-1146: it ends when the boom at his pitch no longer meets that building.
         let came = scenery.came_out.lock().ok().and_then(|g| g.clone());
         if came.as_ref().is_some_and(|b| !boom_meets(&s.world, &s.game.map, &scenery, target, direction, frame_boom, b)) {
@@ -6888,7 +7087,7 @@ mod fill_sea_look_tests {
         let m = world.map("route20");
         let flat = |_: f32, _: f32| 0.0f32;
         let none = |_: f32, _: f32| None;
-        let sea = outer_ground(m, &flat, &none, &[], Some(-0.5));
+        let sea = outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.);
         assert_eq!(crate::world_fill::FILL as f32, OUTER_FROM);
         assert!(sea.sea_pos.iter().all(|p| p[1] == -0.5));
         assert!(sea.sea_pos.iter().any(|p| p[0] == -0.5 - OUTER_FROM), "the west strip starts at the fill's end");
@@ -6897,6 +7096,53 @@ mod fill_sea_look_tests {
 
     /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
     /// leaves out where another map's ground begins.
+    /// sea-past-the-edge: the game's sea is one sheet to the far distance, corners and all, and starts where the map's own sheet stops.
+    #[test]
+    fn the_games_sea_goes_on_to_the_far_distance_and_starts_where_the_maps_own_sheet_stops() {
+        let world = world();
+        let m = world.map("route20");
+        let (w, h) = (m.width() as f32, m.height() as f32);
+        let flat = |_: f32, _: f32| 0.0f32;
+        let none = |_: f32, _: f32| None;
+        let sea = outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.);
+        let has = |g: &OuterGround, x: f32, z: f32| g.sea_pos.iter().any(|p| (p[0] - x).abs() < 1.5 && (p[2] - z).abs() < 1.5);
+        assert!(has(&sea, -0.5 - SEA_OUTER_TO, -SEA_OUTER_TO) && has(&sea, w - 0.5 + SEA_OUTER_TO, h + SEA_OUTER_TO), "the far corners are sea");
+        assert!(sea.sea_pos.iter().any(|p| p[2] == -0.5 - SEA_OUTER_TO), "the north side goes as far");
+        // the map's own sheet reaching 21 tiles west: no sea of the game's lies under it
+        let cut = outer_ground(m, &flat, &none, &[], Some(-0.5), &|side, _| if side == "left" { 21. } else { 0. });
+        assert!(cut.sea_pos.iter().any(|p| p[0] == -0.5 - 21.), "the west strips start at the sheet's end");
+        assert!(!cut.sea_pos.iter().any(|p| p[0] == -0.5 - OUTER_FROM), "and not at the fill's end");
+        // grass past a land border is as before: it ends at OUTER_TO
+        let land = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
+        assert!(land.pos.iter().all(|p| p[0] >= -0.5 - OUTER_TO && p[0] <= w - 0.5 + OUTER_TO));
+    }
+
+    /// sea-past-the-edge over the maps' borders: no water border without the game's sea on every side to the far distance, and none with a second maker (the
+    /// import's sides are not its own there).
+    #[test]
+    fn every_water_border_has_one_sea_to_the_far_distance_and_no_second_maker() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let every: Vec<String> = ["up", "down", "left", "right"].iter().map(|s| s.to_string()).collect();
+        let (mut wet_maps, flat, none) = (0, |_: f32, _: f32| 0.0f32, |_: f32, _: f32| None);
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            if !crate::world_fill::border_is_water(&world, m) {
+                assert_eq!(import_sea_sides(&world, m, &every), &every[..], "{}: a land border keeps the import's sea", m.id);
+                continue;
+            }
+            wet_maps += 1;
+            let sea = import_sea_sides(&world, m, &every);
+            assert!(sea.is_empty(), "{}: a second maker", m.id);
+            let g = outer_ground(m, &flat, &none, sea, Some(-0.5), &|_, _| 0.);
+            let (w, h) = (m.width() as f32, m.height() as f32);
+            for (side, hit) in [("left", g.sea_pos.iter().any(|p| p[0] == -0.5 - SEA_OUTER_TO)), ("right", g.sea_pos.iter().any(|p| p[0] == w - 0.5 + SEA_OUTER_TO)),
+                                ("up", g.sea_pos.iter().any(|p| p[2] == -0.5 - SEA_OUTER_TO)), ("down", g.sea_pos.iter().any(|p| p[2] == h - 0.5 + SEA_OUTER_TO))] {
+                assert!(hit, "{}: no sea {side}", m.id);
+            }
+            assert!(g.pos.is_empty(), "{}: grass past a sea border", m.id);
+        }
+        assert!(wet_maps > 6, "{wet_maps}");
+    }
+
     #[test]
     fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
         assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
@@ -6911,18 +7157,18 @@ mod fill_sea_look_tests {
         let (w, h) = (m.width() as f32, m.height() as f32);
         let flat = |_: f32, _: f32| 0.0f32;
         let none = |_: f32, _: f32| None;
-        let without = outer_ground(m, &flat, &none, &["right".to_string()], Some(-0.5));
+        let without = outer_ground(m, &flat, &none, &["right".to_string()], Some(-0.5), &|_, _| 0.);
         let corner = |g: &OuterGround, lo: f32, hi: f32, zlo: f32, zhi: f32| g.sea_pos.iter().any(|p| p[0] > lo && p[0] < hi && p[2] > zlo && p[2] < zhi);
         // right edge is the import's: the corners past it, above the map and under it, are sea
         assert!(corner(&without, w - 0.5 + OUTER_FROM, w + 60., -60., -0.5), "north-east corner field");
         assert!(corner(&without, w - 0.5 + OUTER_FROM, w + 60., h - 0.5, h + 60.), "south-east corner field");
         assert!(without.sea_pos.iter().all(|p| p[1] == -0.5));
         // a land border: grass strips, no sea corner
-        let land = outer_ground(m, &flat, &none, &["right".to_string()], None);
+        let land = outer_ground(m, &flat, &none, &["right".to_string()], None, &|_, _| 0.);
         assert!(land.sea_idx.is_empty(), "a land edge keeps its grass");
         // another map's ground at x > w + 20: no tile whose middle is there
         let wall = |x: f32, _: f32| if x > w + 20. { Some(0.) } else { None };
-        let cut = outer_ground(m, &flat, &wall, &["right".to_string()], Some(-0.5));
+        let cut = outer_ground(m, &flat, &wall, &["right".to_string()], Some(-0.5), &|_, _| 0.);
         assert!(!corner(&cut, w + 22., w + 60., -60., -0.5));
         assert!(corner(&cut, w - 0.5 + OUTER_FROM, w + 20., -60., -0.5));
     }
@@ -6959,7 +7205,7 @@ mod tests {
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
-    /// they are asked for by the pond's map, only the water sheet and bed of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
+    /// they are asked for by the pond's map, only the water sheet, bed and foam file of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
     #[test]
     fn a_pond_asks_for_its_donors_water_files_and_a_missing_one_asks_for_none() {
         let scenes: HashMap<String, Vec<String>> = HashMap::from([
@@ -6967,12 +7213,15 @@ mod tests {
             ("route17".to_string(), vec!["letsgo/route17_water.glb".to_string()]),
         ]);
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_water.glb".to_string()];
+        // The foam file is held too since a pond without made ground has a foam ring that wears the donor's foam material: without the file the ring never gets its look.
+        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()];
         assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
         assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
         assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
         assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
         assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+        let no_foam = HashMap::from([("route22".to_string(), ids(&["letsgo/route22_water.glb", "letsgo/route22_bed.glb"]))]);
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
@@ -7027,10 +7276,10 @@ mod tests {
         let flat = |_: f32, _: f32| 0.0f32;
         let none = |_: f32, _: f32| None;
         // as it was: no sea known, grass on every side
-        let grass = outer_ground(m, &flat, &none, &[], None);
+        let grass = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
         assert!(!grass.idx.is_empty() && grass.sea_idx.is_empty());
         // the sea's height known: every strip is sea, at that height, and no grass is left
-        let sea = outer_ground(m, &flat, &none, &[], Some(0.9));
+        let sea = outer_ground(m, &flat, &none, &[], Some(0.9), &|_, _| 0.);
         assert!(sea.idx.is_empty(), "{} grass indices past a sea border", sea.idx.len());
         assert_eq!(sea.sea_idx.len(), grass.idx.len(), "as many sea quads as there were grass quads");
         assert!(sea.sea_pos.iter().all(|p| (p[1] - 0.9).abs() < 1e-6));
@@ -8456,6 +8705,29 @@ mod tests {
         assert!(faults.is_empty(), "{} of {views} views have the room's cut walls left standing over RED:\n{}", faults.len(), faults.join("\n"));
     }
 
+    /// A trainer who walks up to RED from straight ahead (or comes from behind him) stands in the camera's line of sight and is hidden behind him, through the walk-up and the talk:
+    /// the camera is turned about the pair until the line between them is 65 degrees or more off its view; a trainer who already shows beside him changes nothing.
+    #[test]
+    fn a_trainer_in_reds_line_of_sight_is_turned_out_of_it_and_one_beside_him_is_left() {
+        let red = [10_f32, 10.];
+        let off_the_line = |angle: f32, trainer: [f32; 2]| {
+            let view = (-angle.sin(), -angle.cos());
+            let axis = (trainer[0] - red[0], trainer[1] - red[1]);
+            ((axis.0 * view.0 + axis.1 * view.1) / axis.0.hypot(axis.1)).abs().acos().to_degrees()
+        };
+        for angle in [0_f32, 1.0, -2.2] {
+            let view = (-angle.sin(), -angle.cos());
+            for (name, trainer) in [("ahead", [red[0] + 2. * view.0, red[1] + 2. * view.1]), ("behind", [red[0] - 2. * view.0, red[1] - 2. * view.1]), ("nearly ahead", [red[0] + 2. * view.0 + 0.5 * view.1, red[1] + 2. * view.1 - 0.5 * view.0])] {
+                let turn = pair_turn(angle, red, trainer);
+                assert!(turn != 0., "angle {angle}, {name}: the camera is turned");
+                assert!(turn.abs() <= std::f32::consts::FRAC_PI_2 + 1e-3, "angle {angle}, {name}: at most a quarter circle");
+                assert!(off_the_line(angle + turn, trainer) >= 65. - 0.6, "angle {angle}, {name}: turned off the line ({})", off_the_line(angle + turn, trainer));
+            }
+            let beside = [red[0] + 2. * view.1, red[1] - 2. * view.0];
+            assert_eq!(pair_turn(angle, red, beside), 0., "angle {angle}: one beside him is left");
+        }
+        assert_eq!(pair_turn(0., red, red), 0., "no line between two at one place");
+    }
     /// A trainer's sighting on ground that stands above FireRed's flat height (Route 3 is lifted by Let's Go's terrain) and on a flat map:
     /// at every step of the trainer's walk to RED the camera (the sighting's goal, clear_view, eye_of: the walking camera's own path)
     /// stays above the drawn ground under it, and both heads are in the picture.
@@ -10532,6 +10804,43 @@ mod fill_bank_tests {
         assert!(!skirts.iter().any(|s| s[0][2] == 1.5 && s[1][2] == 1.5), "no skirt between (1,1) and (1,2): {skirts:?}");
     }
 
+    fn floats<const N: usize>(mesh: &Mesh, of: bevy::mesh::MeshVertexAttribute) -> Vec<[f32; N]> {
+        match mesh.attribute(of).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
+            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
+            _ => unreachable!(),
+        }
+    }
+
+    /// fill-banks-wear-the-cliff: a made-up fill with a step of one tile and one of a tenth, run to its meshes: the tall face is the cliff's, its picture running along the
+    /// edge and down the face from its top; the low one and the cells stay in the grass mesh.
+    #[test]
+    fn a_tall_bank_wears_the_cliff_picture_hung_from_its_top_and_a_low_one_stays_grass() {
+        let mut fill = FillMesh::default();
+        for (x, h) in [(0, 1.0f32), (1, 0.0), (2, 0.1)] {
+            fill.corners.insert((x, 0), flat(h));
+            let first = fill.pos.len() as u32;
+            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5f32)] {
+                fill.pos.push([x as f32 + cx, h, cz]);
+                fill.nrm.push([0., 1., 0.]);
+                fill.uv.push([x as f32 + cx, cz]);
+            }
+            fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        let faces = fill.face_mesh().expect("the tall step has a face mesh");
+        let pos = floats::<3>(&faces, Mesh::ATTRIBUTE_POSITION);
+        let uv = floats::<2>(&faces, Mesh::ATTRIBUTE_UV_0);
+        assert_eq!(pos.len(), 4, "the one tall face: {pos:?}");
+        for (p, t) in pos.iter().zip(&uv) {
+            assert_eq!(t[0], p[2], "the picture runs along the edge");
+            assert_eq!(t[1], cliff_v(1.0, p[1]), "and hangs from the face's top");
+        }
+        let grass = fill.mesh().unwrap();
+        assert_eq!(floats::<3>(&grass, Mesh::ATTRIBUTE_POSITION).len(), 16, "three cells and the low bank");
+        let uv = floats::<2>(&grass, Mesh::ATTRIBUTE_UV_0);
+        assert!(uv[12] != uv[15] && uv[13] != uv[14], "no standing face wears a picture read by (x, z): {:?}", &uv[12..]);
+    }
+
     /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.
     #[test]
     fn level_cells_have_no_bank_and_a_slope_is_followed_edge_for_edge() {
@@ -10546,6 +10855,71 @@ mod fill_bank_tests {
         slope.insert((1, 0), flat(0.5));
         let banks = fill_banks(&slope);
         assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
+    }
+}
+
+#[cfg(test)]
+mod pond_bank_tests {
+    use super::pond_bank_quads;
+
+    /// A body of two cells side by side has a wall on each of its six outer edges and none between the two cells; every wall runs from the ground's top to the floor.
+    #[test]
+    fn a_pond_of_two_cells_has_six_bank_walls_and_none_between_them() {
+        let walls = pond_bank_quads(&[(3, 4), (4, 4)], 0.0, -0.4);
+        assert_eq!(walls.len(), 6);
+        assert!(walls.iter().all(|q| q[0][1] == 0.0 && q[1][1] == 0.0 && q[2][1] == -0.4 && q[3][1] == -0.4), "top to floor");
+        assert!(walls.iter().all(|q| !(q[0][0] == 3.5 + 0.5 && q[1][0] == 4.0)), "nothing at the shared edge x = 4");
+        assert!(!walls.iter().any(|q| q.iter().all(|p| p[0] == 4.0)), "no wall on the line between the two cells");
+        let one = pond_bank_quads(&[(0, 0)], 0.0, -0.4);
+        assert_eq!(one.len(), 4, "one cell: four walls");
+        assert!(one.iter().any(|q| q.iter().all(|p| p[0] == 0.5)) && one.iter().any(|q| q.iter().all(|p| p[2] == -0.5)));
+    }
+}
+
+#[cfg(test)]
+mod pond_sunk_tests {
+    use super::*;
+
+    /// The ponds of a map with no made files lie POND_SINK under the kit's grass, not flush with it, and their bank walls run from the grass top to the bed.
+    #[test]
+    fn berry_forests_ponds_are_sunk_and_walled_to_the_bed() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let bodies = own_water_bodies(world.map("berry_forest"), false);
+        assert!(!bodies.is_empty() && bodies.iter().all(|(level, _)| *level == -POND_SINK), "every body is sunk");
+        let (level, cells) = &bodies[0];
+        let mesh = pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER);
+        let walls = pond_bank_quads(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER).len();
+        assert!(walls >= 4, "a body has at least four walls");
+        assert_eq!(mesh.count_vertices(), walls * 4);
+        assert_eq!(mesh.indices().map(|i| i.len()), Some(walls * 6));
+        let ys: Vec<f32> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.iter().map(|p| p[1]).collect(),
+            other => panic!("positions: {other:?}"),
+        };
+        assert!(ys.iter().all(|y| *y == KIT_GROUND_TOP || *y == *level - SEA_BED_UNDER), "top at the grass, foot at the bed");
+    }
+}
+
+#[cfg(test)]
+mod pond_foam_tests {
+    use super::*;
+
+    /// A two-cell pond has a foam strip on each of its six outer edges and none on the shared one; each lies 0.15 inside the shore at the sheet's level plus 0.002, with the
+    /// donors' picture rates (0.69 a tile along the shore, v from 0.15 at the shore to 0.85).
+    #[test]
+    fn a_pond_of_two_cells_has_six_foam_strips_just_inside_its_shore() {
+        let strips = pond_foam_strips(&[(3, 4), (4, 4)], -0.12);
+        assert_eq!(strips.len(), 6);
+        for (q, uv) in &strips {
+            assert!(q.iter().all(|p| (p[1] - (-0.118)).abs() < 1e-6), "just over the sheet");
+            assert_eq!([uv[0][1], uv[1][1], uv[2][1], uv[3][1]], [0.15, 0.15, 0.85, 0.85]);
+        }
+        // the strip along the north edge (z = 3.5) of cell (3, 4): shore line x 2.5..3.5 at z 3.5, inner line 0.15 further south
+        let north = strips.iter().find(|(q, _)| q[0][2] == 3.5 && q[1][2] == 3.5 && q[0][0].min(q[1][0]) == 2.5).expect("the north strip of cell 3");
+        assert!((north.0[2][2] - 3.65).abs() < 1e-6 && (north.0[3][2] - 3.65).abs() < 1e-6, "0.15 inside, towards the water");
+        let (u0, u1) = (north.1[0][0], north.1[1][0]);
+        assert!(((u1 - u0).abs() - FOAM_U_PER_TILE).abs() < 1e-5, "0.69 of picture along one tile of shore");
+        assert!(!strips.iter().any(|(q, _)| q.iter().take(2).all(|p| p[0] == 3.5 && p[2] >= 3.5 && p[2] <= 4.5)), "no strip on the line between the cells");
     }
 }
 

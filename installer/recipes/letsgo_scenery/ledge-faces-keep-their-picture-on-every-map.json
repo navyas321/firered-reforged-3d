@@ -24,6 +24,6 @@
     "water_path"
   ],
   "changes": "The face of a one-way ledge keeps Let's Go's own picture wherever it stands along the jump, on every map: on the maps that did not take the rule the half of the face over the cell it is jumped onto was drawn in the ground's picture, a flat tan slab with a lip and no drop",
-  "gains": "a ledge on Route 4 and the other maps listed has its drop face, not a flat tan slab",
+  "gains": "better hills and ledges",
   "at": "1.3.2"
 }

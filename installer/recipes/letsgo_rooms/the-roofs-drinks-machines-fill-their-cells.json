@@ -1,0 +1,7 @@
+{
+  "id": "the-roofs-drinks-machines-fill-their-cells",
+  "areas": ["CeladonCity_DepartmentStore_Roof"],
+  "changes": "The drinks machines on the Celadon Department Store's roof stand side by side over all their cells",
+  "gains": "a row of drinks machines as wide as FireRed draws it",
+  "at": "1.3.2"
+}

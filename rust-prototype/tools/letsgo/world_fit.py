@@ -10,6 +10,7 @@ WORLD-reads-as-it-plays WR-7, WR-10). Pure Python (no numpy), shared by the fiel
 
 Positions are FireRed tiles unless named model units (100 per tile). An area model's root is (tx, tz, scale).
 """
+import step_clock
 import json
 import math
 import os
@@ -590,9 +591,12 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         if is_building(p) and not is_door(p) and not is_sign(p, cave):
             g = groups.setdefault(p['group'], [])
             g.extend(p['verts'])
+    # setup-speed: each group's box once. A group can be every house of a town, and the two loops below asked its box four times for each building that stays
+    # (Celadon's pairing: 290 of 384 s).
+    gbox = {g: _bbox(vs) for g, vs in groups.items()}
     owner = {}
-    for gi, vs in groups.items():
-        x0, x1, z0, z1 = _bbox(vs)
+    for gi in groups:
+        x0, x1, z0, z1 = gbox[gi]
         inside = [k for k, (i, _, _) in enumerate(moves)
                   if x0 - 0.6 <= found[i]['centre'][0] <= x1 + 0.6 and z0 - 0.6 <= found[i]['centre'][1] <= z1 + 0.6
                   and not str(found[i].get('node', '')).startswith('own_building:row')]      # (a row of houses is a part of a big group: no group is its)
@@ -606,7 +610,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
                 owner[g] = k
     rects = {}
     for gi, k in owner.items():
-        x0, x1, z0, z1 = _bbox(groups[gi])
+        x0, x1, z0, z1 = gbox[gi]
         r = rects.get(k)
         rects[k] = (x0, x1, z0, z1) if r is None else (min(r[0], x0), max(r[1], x1), min(r[2], z0), max(r[3], z1))
     # BUG-268a6413: a spare door's groups move with it, but their box keeps no other group of the model (its building is building_of's, by
@@ -615,19 +619,19 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     keeping = [r for k, r in rects.items() if moves[k][0] < drawn_n]
     for gi, vs in groups.items():
         if gi not in owner and not any(r[0] - 0.3 <= c[0] <= r[1] + 0.3 and r[2] - 0.3 <= c[1] <= r[3] + 0.3
-                                       for r in keeping for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
-            b = _bbox(vs)
+                                       for r in keeping for c in [((gbox[gi][0] + gbox[gi][1]) / 2, (gbox[gi][2] + gbox[gi][3]) / 2)]):
+            b = gbox[gi]
             report['buildings_without_door'].append(dict(group=gi, bbox=[round(c, 2) for c in b]))
             report['gone_parts'].extend((p['group'], p['first']) for p in all_parts if p['group'] == gi)
             log(f'{map_id}: building part (group {gi}) at x {b[0]:.1f}..{b[1]:.1f} z {b[2]:.1f}..{b[3]:.1f} has no door found: left where it is')
     # OB-7: what goes goes whole. The groups of a building no door holds are one building where their boxes touch; every part of it goes with it (its other
     # kinds too: the Mansion's ivy hangs under its node and is of kind ground), and the importer judges the building's box middle against the map, not each part's.
     gone_groups = sorted({g for g, _ in report['gone_parts'] if g in groups and g not in owner and not any(
-        r[0] - 0.3 <= (_bbox(groups[g])[0] + _bbox(groups[g])[1]) / 2 <= r[1] + 0.3 and r[2] - 0.3 <= (_bbox(groups[g])[2] + _bbox(groups[g])[3]) / 2 <= r[3] + 0.3
+        r[0] - 0.3 <= (gbox[g][0] + gbox[g][1]) / 2 <= r[1] + 0.3 and r[2] - 0.3 <= (gbox[g][2] + gbox[g][3]) / 2 <= r[3] + 0.3
         for r in keeping)})
     sets = []
     for g in gone_groups:
-        b = _bbox(groups[g])
+        b = gbox[g]
         hit = [st for st in sets if any(st['box'][0] - 0.25 <= b[1] and b[0] - 0.25 <= st['box'][1] and st['box'][2] - 0.25 <= b[3] and b[2] - 0.25 <= st['box'][3] for _ in [0])]
         merged = dict(groups={g}, box=b)
         for st in hit:
@@ -928,7 +932,7 @@ def node_matrix(n):
 
 PARSES = 0                # how many files were really read (a test counts them)
 CACHE_AGE = 3.0           # a file written this recently is never kept: two writes can share one file time (the clock ticks in milliseconds), a file older than this cannot
-CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); the oldest entries go first
+CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); what was kept first stays
 _kept = threading.local()
 
 
@@ -973,16 +977,17 @@ def glb_triangles(path, materials=False, pictures=False):
             return got
         for k in [k for k in cache if k[0] == key[0]]:
             del cache[k]                      # an older state of the same file
-        while cache and sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
-            del cache[next(iter(cache))]
-        if len(got) > CACHE_MAX:
-            return got                        # too big to keep (a map's fills: 758,000 triangles): nobody else holds this list, so it is handed out as it is, not copied
+        # What does not fit beside what is kept is not kept (a map's fills: 758,000 triangles): the steps read the files in the same order round after round, so
+        # dropping the oldest for the newest read every file again each round. Nobody else holds this list: it is handed out as it is, not copied.
+        if sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
+            return got
         cache[key] = got
     if materials:
         return [(n, m, list(t)) for n, m, t in got]
     return [(n, list(t)) for n, t in got]
 
 
+@step_clock.tally('glb read')
 def _read_triangles(path, materials=False, pictures=False):
     """The parse itself (see glb_triangles)."""
     global PARSES

@@ -5,6 +5,7 @@ line), and where a vertex lies strictly inside the laid ground (`inside`) and so
 own height, so no slit opens against the ground beside it or against another laid hole."""
 from fractions import Fraction
 
+import gf2glb
 import scenery_kinds
 import terrain
 
@@ -56,7 +57,9 @@ def layers(m, root, width, height, res, offset=0.0, cave=False, kind=None):
             name = m['materials'][poly['material']]['name'] or ''
             if not terrain.is_ground(name, cave) or terrain._statue(m, grp, name):
                 continue
-            kind_ok = (kind or paving_kind)(name, cave)
+            # lawn-card-is-no-ground: a cut card of grass (a tuft laid on the lawn) is never the ground a hole is laid with. The pass that writes the scene takes a
+            # hung card whole (gf2glb.hung_cards): laid by it, Pewter's cell (31,26) lost the hole mark and then the card, and nothing was drawn under one.
+            kind_ok = (kind or paving_kind)(name, cave) and not gf2glb.is_cut_card(m['materials'][poly['material']])
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
                 if f[t] in fill:
@@ -95,22 +98,30 @@ def _holes(mark):
             yield hole
 
 
-def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER):
+def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None):
     """The samples of every hole of `mark` laid: a boolean grid. A hole (marked samples touching by an edge or a corner) is laid whole or not at all, when
     under each sample `info` (`layers`) has paving or stone only, one layer (highest - lowest <= `one`), within `reach` of the walked height `grid`, and no
-    sample is in `never` (a set of (i, j): walk holes, water, ledge and stairs cells). `mark` is not changed."""
+    sample is in `never` (a set of (i, j): walk holes, water, ledge and stairs cells). `mark` is not changed.
+    route14-entrance-again: with `res` (samples to a cell) a hole is laid CELL BY CELL: a cell of the hole (its samples that are marked) is laid when each of them passes, and a
+    cell with one that does not (a ledge, a walk hole, a slab with a lawn lip over it) is left to its own rules, the game's sheet; the cells beside it that pass are still laid."""
     h = len(mark)
     w = len(mark[0]) if h else 0
     out = [[False] * w for _ in range(h)]
     eps = 1e-9
+    def passes(i, j):
+        v = info[j][i] if j < len(info) and i < len(info[j]) else None
+        return not ((i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps or abs(v[0] - grid[j][i]) > reach + eps or abs(v[1] - grid[j][i]) > reach + eps)
+
     for hole in _holes(mark):
-        ok = True
-        for i, j in hole:
-            v = info[j][i] if j < len(info) and i < len(info[j]) else None
-            if (i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps or abs(v[0] - grid[j][i]) > reach + eps or abs(v[1] - grid[j][i]) > reach + eps:
-                ok = False
-                break
-        if ok:
+        if res:
+            by_cell = {}
+            for i, j in hole:
+                by_cell.setdefault((i // res, j // res), []).append((i, j))
+            for samples in by_cell.values():
+                if all(passes(i, j) for i, j in samples):
+                    for i, j in samples:
+                        out[j][i] = True
+        elif all(passes(i, j) for i, j in hole):
             for i, j in hole:
                 out[j][i] = True
     return out
@@ -129,9 +140,11 @@ def lay_squares(laid, res, root=(0, 0, 1)):
     return out
 
 
-def inside(laid, res, x, z):
+def inside(laid, res, x, z, hole=None):
     """True when the point (x, z) (tiles) lies strictly inside the laid ground: every sample whose closed square holds the point is laid (a point on the
-    outline, or on the edge of a sample that is not laid, is not)."""
+    outline, or on the edge of a sample that is not laid, is not). route14-entrance-again: with `hole` (the grid of the samples of a hole that stays, the game's sheet at the walked
+    height) a sample of it beside the laid ones does not keep the vertex out: it is inside when at least one touching sample is laid and every other is laid or in `hole`, so the laid
+    cell and the sheet meet flush; a touching sample of real ground still keeps it out."""
     H = len(laid)
     W = len(laid[0]) if H else 0
     gx, gz = (x + 0.5) * res, (z + 0.5) * res
@@ -141,7 +154,10 @@ def inside(laid, res, x, z):
     seen = False
     for j in range(min(j0, j1), max(j0, j1) + 1):
         for i in range(min(i0, i1), max(i0, i1) + 1):
-            if not (0 <= i < W and 0 <= j < H) or not laid[j][i]:
+            if not (0 <= i < W and 0 <= j < H):
                 return False
-            seen = True
+            if laid[j][i]:
+                seen = True
+            elif not (hole is not None and j < len(hole) and i < len(hole[j]) and hole[j][i]):
+                return False
     return seen

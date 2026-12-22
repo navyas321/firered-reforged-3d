@@ -180,6 +180,26 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In some places a ledge of grass or rock hides RED's feet.
+- Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
+- Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
+- Maps: In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.
+- Maps: On the S.S. ANNE's deck a dark panel stands in the sky, the sea ends in flat plates and the walls round the door stand as loose panels.
+- Maps: On the S.S. ANNE's deck only the feet of the two tables are drawn, and a sailor walks in the air beside the deck.
+- Maps: On the first floor of the Celadon Department Store telephones as wide as a counter stand by the right wall.
+- Maps: On the first floor of the Celadon Department Store there is no elevator door behind the red mat.
+- Maps: Many counters are drawn as separate pieces with gaps, as in the Celadon Department Store, the Game Corner, Silph Co. 1F and the gate houses of Routes 11 and 12.
+- Maps: The stairs in the Celadon Hotel stand as a steep grey ladder, taller than the wall.
+- Maps: There is a black hole in the floor of the Celadon Hotel.
+- Maps: On arriving on Silph Co. 7F, machines hide RED's legs.
+- Maps: People on furniture stand at the wrong height: one sinks into a stool in the Pokémon Centers, one stands on the counter in Pewter's museum.
+- Maps: On the S.S. ANNE's third floor the portholes are missing from the corridor wall.
+- Maps: Some rooms have a black slot in the back wall, as in the Celadon Hotel and the volunteer house in Lavender Town.
+- Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout.
+- Maps: In the S.S. ANNE's kitchen some stove tops hang off the tables as loose sheets.
+- Maps: Some large machines are drawn as loose panels, as in OAK's lab, on Silph Co. 2F and 9F and in the Rocket Warehouse.
+- Maps: On Silph Co. 1F the lobby's fountains are drawn as rows of white seats.
+- Maps: On Silph Co. 4F a row of potted plants is drawn as a strip of grass.
 - Maps: In Saffron City some houses are drawn as bigger buildings with no door, Mr. Psychic's among them.
 - Maps: In Celadon City a tree by the north buildings hangs its leaves through RED.
 - Maps: In Celadon City the flower beds round the fountain are missing.
@@ -221,6 +241,5 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's coming
 
-- **Fix releases** (1.3.2, 1.3.3 and on) keep coming until every known problem above is fixed.
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
