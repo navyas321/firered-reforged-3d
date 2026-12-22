@@ -1,0 +1,12 @@
+{
+  "id": "a-buildings-steps-are-not-laid-over",
+  "areas": [
+    "cinnabar_island",
+    "lavender",
+    "pewter",
+    "seven_island_trainer_tower"
+  ],
+  "changes": "The ground laid over a building's door took the steps above it with it: Pokemon Tower's stairs and the museum's had dark slits. A building's own steps are left whole",
+  "gains": "whole steps at Pokemon Tower and the Pewter Museum",
+  "at": "1.4.0"
+}

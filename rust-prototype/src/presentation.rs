@@ -3106,9 +3106,10 @@ fn fill_rows(
             let (cx, cz) = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)][k];
             [x as f32 + cx, corners[k], z as f32 + cz]
         });
-        fill.land(quad, scenery.far_lawn(preferences.letsgo_scenery, id));
         // (far_land's order is north-west, north-east, south-east, south-west)
-        for face in super::far_land::faces((x, z), [corners[0], corners[3], corners[2], corners[1]], &far) {
+        let faces = super::far_land::faces((x, z), [corners[0], corners[3], corners[2], corners[1]], &far);
+        fill.land(quad, scenery.far_lawn(preferences.letsgo_scenery, id));
+        for face in faces {
             let [a, b] = face.ends.map(|e| (e.0 as f32 - 0.5, e.1 as f32 - 0.5));
             fill.faces.push([[a.0, face.top[0], a.1], [b.0, face.top[1], b.1], [b.0, face.foot, b.1], [a.0, face.foot, a.1]]);
         }
@@ -3714,7 +3715,7 @@ const BASIN_WATER_UP: f32 = 0.18;
 const JET_UP: f32 = 1.2;
 
 /// silph-fountains: the water over a fountain pool's cells and the rim round the whole of it.
-fn basin_quads(cells: &[firered_native_prototype::rooms::Cell]) -> (Quads, Quads) {
+fn basin_quads(cells: &[Cell]) -> (Quads, Quads) {
     let mut surface = Quads::default();
     let mut rim = Quads::default();
     for &c in cells {
