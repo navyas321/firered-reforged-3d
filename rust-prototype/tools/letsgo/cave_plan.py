@@ -34,13 +34,14 @@ def kinds(fm):
     t, b = fm['tiles'], fm['behaviors']
     w, h = len(t[0]), len(t)
     ways = stand_in.opened(fm, stand_in.warp_looks(fm))
+    wet = stand_in.cave_water(fm)      # FireRed's water, the currents it draws on floor tiles among it
     out = {}
     for z in range(h):
         for x in range(w):
             mb = b[z * w + x]
             if (x, z) in ways:
                 k = 'way out'
-            elif t[z][x] == 'W':
+            elif (x, z) in wet:
                 k = 'water'
             elif mb == stand_in.MB_FALL_WARP:
                 k = 'pit'
@@ -383,6 +384,21 @@ def bands(p):
             out[c] = (max(p['top'][c]) + KEPT_TOL if c in p['kept'] else None, max(p['top'][c]) + world_fit.HEAD)
         elif k in ('shaft', 'pit', 'thin ice') and c in p['level']:
             out[c] = (None, p['height'][p['level'][c]] + world_fit.HEAD)
+    # nothing of the model's ground or rock stands over water: its sheets over a pool go from just above the shore up (what lies under is the bed)
+    shore = {c: p['height'][n] for c, n in p['level'].items()}
+    edge = sorted(shore)
+    while edge:
+        next_ = {}
+        for x, z in edge:
+            for dx, dz in SIDES:
+                c = (x + dx, z + dz)
+                if p['kind'].get(c) == 'water' and c not in shore:
+                    next_[c] = max(next_.get(c, shore[(x, z)]), shore[(x, z)])
+        shore.update(next_)
+        edge = sorted(next_)
+    for c, k in p['kind'].items():
+        if k == 'water' and c in shore:
+            out[c] = (shore[c] + KEPT_TOL, shore[c] + world_fit.HEAD)
     return out
 
 

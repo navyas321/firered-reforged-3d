@@ -189,3 +189,46 @@ def test_the_setup_row_names_every_map_the_plan_takes():
         d = json.load(f)
     with open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'cave-floors-one-plan.json'), encoding='utf-8') as f:
         assert json.load(f)['areas'] == cave_plan.row_maps(d.get('maps', d))
+
+
+def shapes(rows, behaviour=(), tile=()):
+    w = len(rows[0])
+    b = dict(BEHAVIOUR, **dict(behaviour))
+    t = dict(TILE, **dict(tile))
+    return dict(id='made_up_shapes', map_type='MAP_TYPE_UNDERGROUND', tiles=[''.join(t.get(c, '.') for c in r) for r in rows],
+                behaviors=[b.get(c, 0) for r in rows for c in r], cells=[3 << 12] * (w * len(rows)), warps=[], tilesets=['primary/general', 'secondary/cave'])
+
+
+def left_over(p, x, z, y):
+    """The share of a flat model triangle pair over cell (x, z) at height y that the cut leaves (1 whole, 0 gone)."""
+    band = cave_plan.bands(p)
+    a, b, c, d = (x - .5, y, z - .5), (x + .5, y, z - .5), (x + .5, y, z + .5), (x - .5, y, z + .5)
+    pieces = [cave_plan.cut_pieces(t, band) for t in ((a, b, c), (a, c, d))]
+    return sum(1.0 if q is None else (1.0 if q else 0.0) for q in pieces) / 2
+
+
+def test_an_ice_floor_with_a_current_beside_it_leaves_no_model_sheet_on_either():
+    # Seafoam B3F (s1585-seafoam-b3f-ice-10-9, seafoam-b3f-steps-west): the model's ice stood torn over the floor and in pale sheets over the water
+    fm = shapes(['XXXXXXX', 'X..CCCX', 'X..CCCX', 'XXXXXXX'], behaviour={'C': 0x53}.items())
+    p = cave_plan.plan(fm)
+    assert p['kind'][(3, 1)] == p['kind'][(5, 2)] == 'water', 'a current on a floor tile is water'
+    assert (3, 1) not in p['top'] and (1, 1) in p['top']
+    y = p['height'][p['level'][(1, 1)]]
+    assert left_over(p, 1, 1, y + 0.4) == 0, 'a torn sheet over walked floor goes'
+    assert left_over(p, 3, 1, y + 0.4) == 0 == left_over(p, 5, 2, y + 0.4), 'a sheet over the water goes, far from the shore too'
+    assert left_over(p, 3, 1, y - 0.6) == 1, 'the bed under the water stays'
+    faces, _ = cave_plan.faces(fm, p)
+    floors = {(int(q[0][0] + .5), int(q[0][2] + .5)) for k, v in faces.items() if k.startswith('floor') for q in v}
+    assert {(1, 1), (2, 1), (1, 2), (2, 2)} <= floors, 'no black hole: every walked cell is laid'
+
+
+def test_the_cells_by_a_ladder_and_at_a_walls_foot_are_whole():
+    # Diglett's Cave north entrance round (6,3): the ladder at (6,4), floor north and beside it, rock at x 8
+    fm = shapes(['XXXXXXXXXX', 'X......XXX', 'X......XXX', 'X......XXX', 'X....H.XXX', 'X......XXX', 'XXXXXXXXXX'])
+    p = cave_plan.plan(fm)
+    y = p['height'][p['level'][(6, 3)]]
+    for c in ((6, 3), (6, 4), (5, 4), (5, 3)):
+        assert left_over(p, c[0], c[1], y + 0.3) == 0, ('a torn patch round the ladder goes', c)
+    faces, _ = cave_plan.faces(fm, p)
+    xs = [q[0] for k, v in faces.items() if k.startswith('floor') for f in v for q in f if abs(q[1] - y) < 1e-6 and 2.5 <= q[2] <= 3.5]
+    assert max(xs) >= 6.5 + cave_plan.FOOT_REACH - 1e-6, 'the floor goes on under the rock beside it, so the foot meets it'
