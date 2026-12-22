@@ -288,6 +288,9 @@ def make(names, root):
     # on an open cell is a flat cushion (Let's Go's floor cushion, zabuton), laid on its own cell the same way.
     kinds["rug"] = {"class": "cover", "letsgo": ["carpet", "rug", "mat"], "stand": True}
     kinds["seat"] = {"class": "cushion", "letsgo": ["zabuton", "cushion"], "stand": True}
+    # walkable-furniture (owner 12-21): seats on cells one walks on that Let's Go has no low part for: made by rule, RED steps onto them.
+    for name in ("armchair", "settee", "lounger head", "lounger foot"):
+        kinds[name] = {"class": "cushion", "letsgo": [], "made": name, "stand": True}
     for ts, ids, kind, note in WALKABLE:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]

@@ -501,3 +501,7 @@ TrainerTower | 2fb 382 2fd | counter | 0.19.0 rooms-sevii-by-rule: the front edg
 TrainerTower | 31c 378 371 31e 31f 379 321 322 32a 331 332 339 33a 346 373 37c 343 37b 340 341 325 326 32d 335 336 33d 33e 347 329 32e | wall | 0.19.0 rooms-sevii-by-rule: the tower's sloped glass corners round the roof and its front below it, every cell blocked: wall (was unclear: diagonal blue and green glass panels)
 TrainerTower | 392 393 394 395 396 397 398 399 39a 39b 39c 39d 39e 39f | monitor | 0.19.0 rooms-sevii-by-rule: the lit panel in the back wall of each floor's niche, one lamp per floor (1F one, 6F six): a floor indicator hung on the wall (was unclear: wall panels with orange lamps)
 IslandHarbor | 291 299 | monitor | 0.19.0 rooms-sevii-by-rule: the grey box with a screen on the wall beside the harbour door, blocked: a screen hung on the wall (was unclear: a ticket machine or an intercom)
+RestaurantHotel | 29f | armchair | blue armchair beside a table (walkable)
+RestaurantHotel | 2b0 2b8 2c0 | settee | long blue sofa along the wall (walkable)
+SSAnne | 384 | lounger head | deck chair, head half (walkable)
+SSAnne | 38c | lounger foot | deck chair, foot half (walkable)

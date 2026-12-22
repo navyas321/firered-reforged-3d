@@ -2195,8 +2195,9 @@ class StairsCutToCells(unittest.TestCase):
             for tunnel in ("UndergroundPath_EastWestTunnel", "UndergroundPath_NorthSouthTunnel"):
                 self.assertIn("flight", rooms[tunnel]["pieces"]["stairs up"]["cut"]["flight"], f"{tunnel}: its own flight, cut to its cells")
         if "CeladonCity_Hotel" in rooms:
-            self.assertEqual(left & self.NO_WAY_UP, self.NO_WAY_UP, "the hotel's model has no stairs part, no other room's flight up fits 2 x 1 cells whole and "
-                             "reaches the floor above, and the line's pick reaches 1.2 m: no way up")
+            # (12-21, changed: the owner, "Dropping off unacceptable": the hotel's way up, left floor until now, is a flight made by rule on its cells)
+            self.assertEqual(left & self.NO_WAY_UP, set())
+            self.assertEqual(rooms["CeladonCity_Hotel"]["pieces"]["stairs up"]["source"], "made:stairs_up")
             self.assertEqual(kept, {("CeladonCity_Condominiums_2F", "stairs up"), ("CeladonCity_Condominiums_3F", "stairs up")},
                              "the condominiums' model has no stairs part and no other room's flight up fits 2 x 2 cells whole: the line's is kept")
 

@@ -801,6 +801,30 @@
    ],
    "stand": true
   },
+  "armchair": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "armchair",
+   "stand": true
+  },
+  "settee": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "settee",
+   "stand": true
+  },
+  "lounger head": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "lounger head",
+   "stand": true
+  },
+  "lounger foot": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "lounger foot",
+   "stand": true
+  },
   "seat": {
    "class": "cushion",
    "letsgo": [
@@ -811,6 +835,40 @@
   }
  },
  "rows": [
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "29f"
+   ],
+   "kind": "armchair",
+   "note": "blue armchair beside a table (walkable)"
+  },
+  {
+   "tileset": "secondary/restaurant_hotel",
+   "ids": [
+    "2b0",
+    "2b8",
+    "2c0"
+   ],
+   "kind": "settee",
+   "note": "long blue sofa along the wall (walkable)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "384"
+   ],
+   "kind": "lounger head",
+   "note": "deck chair, head half (walkable)"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "38c"
+   ],
+   "kind": "lounger foot",
+   "note": "deck chair, foot half (walkable)"
+  },
   {
    "tileset": "primary/building",
    "ids": [

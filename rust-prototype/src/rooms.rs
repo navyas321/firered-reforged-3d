@@ -222,7 +222,13 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
             .by_metatile
             .get(&metatile(map, c))
             .filter(|k| kinds().kinds.get(*k).is_some_and(|i| matches!(i.class, Class::Cover | Class::Cushion)));
-        return walk_on.map_or(CellKind::Plain, |k| CellKind::Kind(k.clone()));
+        // walkable-furniture (owner 12-21): a chair or a sofa one walks on is the low walk-on seat, never a full one that would cut RED.
+        let seat = match kinds().by_metatile.get(&metatile(map, c)).map(String::as_str) {
+            Some("chair") => Some("armchair"),
+            Some("sofa") => Some("settee"),
+            _ => None,
+        };
+        return walk_on.cloned().or_else(|| seat.map(str::to_string)).map_or(CellKind::Plain, CellKind::Kind);
     }
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
@@ -1299,6 +1305,17 @@ fn whole_foot_runs(cells: &[Cell], foot: &dyn Fn(Cell) -> bool, band: &dyn Fn(Ce
     }
     out
 }
+/// Which way a walk-on seat faces (walkable-furniture): an armchair toward the table beside it, a settee away from the wall or the map's edge
+/// beside it, anything else south (its back at the cell's far edge).
+fn seat_front(kind: &str, c: Cell, table: &dyn Fn(Cell) -> bool, wall: &dyn Fn(Cell) -> bool) -> Side {
+    let sides = [(Side::East, Side::West), (Side::West, Side::East), (Side::South, Side::North), (Side::North, Side::South)];
+    match kind {
+        "armchair" => sides.iter().find(|(s, _)| table(c.offset(s.step()))).map_or(Side::South, |(s, _)| *s),
+        "settee" => sides.iter().find(|(_, back)| wall(c.offset(back.step()))).map_or(Side::South, |(s, _)| *s),
+        _ => Side::South,
+    }
+}
+
 pub fn plan(map: &Map) -> Plan {
     let k = kinds();
     let w = map.width() as i32;
@@ -1506,7 +1523,9 @@ pub fn plan(map: &Map) -> Plan {
             // RC-15a: a flat cushion on its own cell; one walks over it.
             let r = Rect::of_cell(c);
             let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
-            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front: Side::South, stand: true, against_wall: false, group: None, stairs: None });
+            // walkable-furniture: a seat faces the table beside it; a settee away from the wall it runs along.
+            let front = seat_front(n, c, &|o| map.in_bounds(o) && name(o) == Some("table"), &|o| !map.in_bounds(o) || band(o));
+            out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front, stand: true, against_wall: false, group: None, stairs: None });
             continue;
         }
         if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
