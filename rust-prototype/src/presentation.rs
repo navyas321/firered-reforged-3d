@@ -7031,6 +7031,10 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
     maps.filter(|id| installed(id)).map(|id| format!("{id}_ground")).collect()
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+#[path = "one_sea.rs"]
+mod one_sea;
+
 #[cfg(test)]
 mod fill_sea_look_tests {
     use super::*;
