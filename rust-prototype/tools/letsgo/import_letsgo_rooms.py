@@ -3003,7 +3003,8 @@ def wall_faces(model, texdir):
             if side is None and min(abs(cx - x0), abs(cx - x1), abs(cz - z0), abs(cz - z1)) > near:
                 continue
             thing = bool((own_room.words(named.get(j, set()), mat.get("name", "")) | {w.rstrip("0123456789") for w in tokens(t)}) & thing_words())      # (by its part, material or picture)
-            out.append(room_shell.Face(t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), side, run, j, thing, f, cols))
+            wall = any(n.startswith("wall") for n in named.get(j, set())) or mat.get("name", "").lower().startswith("wall")
+            out.append(room_shell.Face(t, size / 2, min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1]), side, run, j, thing, f, cols, wall))
     return out
 
 
@@ -3052,7 +3053,7 @@ def wall_measure(model, texdir):
     (lowest and highest vertex, in the model's units), and the rates up the wall (the fourth), each face's own, read exactly (face_rates). O2: the wall
     is what (a) is no thing, (b) lies along a side of the floor box facing the room, (c) runs along at least half of that side, of the storey one
     stands in; with no such face, the faces at the bounds that reach four fifths of the tallest, as before. (None with no upright faces at its bounds.)"""
-    faces = wall_faces(model, texdir)
+    faces = room_shell.wall_first(wall_faces(model, texdir))
     lengths = side_lengths(model) if faces else {}
     low, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
     kept = repeating(room_shell.along_the_side(low, lengths))
@@ -5369,7 +5370,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     {} for a room that does not."""
     if not mdl.m.get("bones"):
         return {}          # no part, nothing of its own
-    box = room_box(mdl)
+    box = getattr(mdl, "inner", None) or room_box(mdl)
     fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
     if fitted is None:
         return {}
@@ -5378,7 +5379,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     for p in plan:
         info = scoped(kinds.get(p["kind"], {}), name)
         if info.get("class") == "piece" and p["kind"] != "counter" and not info.get("piece") and not info.get("kit") and info.get("letsgo") and not p.get("group"):
-            runs.append({"kind": p["kind"], "words": set(info["letsgo"]), "class": "piece", "cells": [tuple(c) for c in p["cells"]], "size": tuple(p["size"][:2])})
+            runs.append({"kind": p["kind"], "words": set(info["letsgo"]), "class": "piece", "cells": [tuple(c) for c in p["cells"]], "size": tuple(p["size"][:2]), "parts": info.get("parts")})
     if not runs:
         return {}
     wanted = set().union(*(r["words"] for r in runs))
@@ -5391,14 +5392,22 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     standing = {k: (outline(e), (e[1][1] - FLOOR_Y) / UNIT) for k, e in extents.items()
                 if k not in held and not material_words(mdl, k, tokens(mdl.name(k))) & (thing_words() | {"wall", "floor", "floorlight"})}
     for r in runs:
-        if not any(r["words"] & words and own_room.at_place(outline(e), r["cells"]) for _, e, words in found):
+        if r["parts"]:      # a row names them: the largest is the thing, the rest go with it
+            names = {k: [mdl.name(k)] + [mdl.m["materials"][mi].get("name", "") for mi, *_ in mdl.triangles([k])] for k in extents}
+            mine = sorted(own_room.parts_named(names, r["parts"]), key=lambda k: -area(extents[k]))
+            if mine and mine[0] not in carried:
+                found.append((mine[0], extents[mine[0]], set(r["words"])))
+                carried[mine[0]] = mine[1:]
+                for k in mine:
+                    standing.pop(k, None)
+        elif not any(r["words"] & words and own_room.at_place(outline(e), r["cells"]) for _, e, words in found):
             part = own_room.stands_in(r["cells"], standing)
             if part is not None:
                 found.append((part, extents[part], set(r["words"])))
                 standing.pop(part)
     # O4b: what stands on or in a thing rides with it, and is no thing of its own (the machine's glass).
     for bone, e, words in sorted(found, key=lambda t: -area(t[1])):
-        if not any(bone in r for r in carried.values()):
+        if bone not in carried and not any(bone in r for r in carried.values()):
             within = set(mdl.under(bone))      # its own parts are in it already
             carried[bone] = own_room.riders(e, {k: o for k, o in extents.items() if k not in within and area(o) < 0.8 * area(e)}, UNIT)
     ridden = {k for r in carried.values() for k in r}
@@ -5444,6 +5453,13 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     return picks
 
 
+def fit_box(model, texdir):
+    """O3: the box a room's own model is fitted by: its floor box drawn in to where its wall faces stand. Kept on the model (`inner`)."""
+    box = room_box(model)
+    model.inner = box if box[0][0] <= -1e8 else room_shell.inner_box(box, wall_faces(model, texdir))
+    return model.inner
+
+
 def own_room_named(name):
     """The rooms that take their own things and shell: Oak's Lab, the Pokemon Centers and the Marts (design own rooms; the other fitting rooms follow)."""
     return name == "PalletTown_ProfessorOaksLab" or name.endswith(("PokemonCenter_1F", "_Mart"))
@@ -5466,7 +5482,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     from. `walkable`: FireRed's open cells; `cell_kinds`: the kinds of its cells."""
     if not mdl.m.get("bones"):
         return None, []
-    box = room_box(mdl)
+    box = getattr(mdl, "inner", None) or room_box(mdl)
     fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
     if fitted is None:
         return None, []
@@ -5683,6 +5699,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             continue
         own = model(room["letsgo"])
         texdir = textures_for(romfs, own.folder, work)
+        if own.m.get("bones"):
+            fit_box(own, texdir)
         entry = {"letsgo": room["letsgo"], "pieces": {}}
         # RC-2: the room's own floor (its floor part's picture) and wall (by shape, wall_texture).
         walked = own_room.floor_part(own, floor_parts_of(own))      # O1: the floor one walks; none at that level: the level faces' picture

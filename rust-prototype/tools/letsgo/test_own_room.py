@@ -1,5 +1,6 @@
 """Design own rooms, T1 and T2: the floor one walks, and the wall of the storey one stands in. Made-up models with the lab's and the Center's
 names and boxes; no game file."""
+import json
 import os
 import sys
 
@@ -267,3 +268,27 @@ def test_the_cells_behind_a_counter_are_no_walked_cells():
     walk = {(x, y) for x in range(5) for y in range(5)} - {(x, 2) for x in range(3)} - {(3, 0), (3, 1), (3, 2)}
     got = R.own_room.reached(walk, [(4, 4)])
     assert (4, 0) in got and (0, 4) in got and (0, 0) not in got and (2, 1) not in got
+
+
+def _face(side, at, wall, picture="p", area=1.0):
+    pts = [(at, 0.0, 0.0), (at, 100.0, 0.0), (at, 0.0, 100.0)] if side in "WE" else [(0.0, 0.0, at), (100.0, 0.0, at), (0.0, 100.0, at)]
+    return R.room_shell.Face(picture, area, 0.0, 100.0, side, (0.0, 100.0), 0, False, (0, 1, 2), {0: pts}, wall)
+
+
+def test_the_wall_is_read_on_the_parts_called_wall_first():
+    wall, shelf = _face("N", 50.0, True), _face("N", 0.0, False)
+    assert R.room_shell.wall_first([wall, shelf]) == [wall]
+    assert R.room_shell.wall_first([shelf]) == [shelf]
+
+
+def test_the_inner_box_stands_where_the_wall_faces_do():
+    # The Marts' floor runs half a cell under the walls.
+    faces = [_face("W", 50.0, True), _face("N", 50.0, True), _face("E", 90.0, False), _face("N", 0.0, False, area=9.0)]
+    assert R.room_shell.inner_box(((0.0, 600.0), (0.0, 400.0)), faces) == ((50.0, 600.0), (50.0, 400.0))
+
+
+def test_a_row_names_the_parts_of_a_thing_with_no_word():
+    # The Mart's fridge: nothing of it is called a fridge or a vending machine (BUG-2a2af189).
+    names = {1: ["f8b4fd999", "objset03_flame"], 2: ["f2d58090", "objset03_bottle"], 3: ["a5b19893", "shelf01_com"]}
+    assert R.own_room.parts_named(names, ["objset03"]) == [1, 2]
+    assert R.scoped(json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", "room-kinds.json"), encoding="utf-8"))["kinds"]["drinks fridge"], "ViridianCity_Mart")["parts"] == ["objset03"]

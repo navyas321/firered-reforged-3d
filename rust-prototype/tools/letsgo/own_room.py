@@ -67,6 +67,11 @@ def at_place(box, cells):
     return any(x0 < c + 2 and x1 > c - 1 and z0 < r + 2 and z1 > r - 1 for c, r in cells)
 
 
+def parts_named(names, rows):
+    """The parts a kind's row names for a thing with no word: {part: [its name, its materials']}, taken where one of them starts with one of `rows`."""
+    return [part for part, mine in names.items() if any(n.lower().startswith(r) for n in mine for r in rows)]
+
+
 def stands_in(cells, parts):
     """O4a by place and size: the part that stands on a run's `cells` where none carries the run's word: {part: (laid outline ((x0, x1), (z0, z1)), height)},
     in cells. A standing thing (a cell high or more), most of its outline on the cells; the one that covers the most of them. None: there is none."""

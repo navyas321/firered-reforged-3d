@@ -562,7 +562,14 @@
    "letsgo": [
     "vendingmachine",
     "icebox"
-   ]
+   ],
+   "in": {
+    "Mart": {
+     "parts": [
+      "objset03"
+     ]
+    }
+   }
   },
   "bed": {
    "class": "piece",

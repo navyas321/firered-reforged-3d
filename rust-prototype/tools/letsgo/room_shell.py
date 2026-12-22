@@ -4,7 +4,29 @@ from collections import namedtuple
 
 # side: "W", "E", "N" or "S" where the face lies along that edge of the floor box and faces the room, else None. run: (lowest, highest) point of the
 # face along that side. part: its part's number. thing: whether its part is a thing (a candidate of some kind, by name or material word).
-Face = namedtuple("Face", "picture area low high side run part thing tri cols")
+# wall: whether its part is called wall (by name, or by a material whose first word is wall).
+Face = namedtuple("Face", "picture area low high side run part thing tri cols wall", defaults=(False,))
+
+
+def wall_first(faces):
+    """O2: the faces of the parts called wall; all of them where a model names none (the Marts' floor runs under their walls, so the faces at its edge
+    are the fridge and the shelves)."""
+    return [f for f in faces if f.wall] or list(faces)
+
+
+def inner_box(box, faces):
+    """O3: the floor box ((x0, x1), (z0, z1)) drawn in, on each side, to where the faces of the parts called wall stand (their middle by area)."""
+    edges = {"W": box[0][0], "E": box[0][1], "N": box[1][0], "S": box[1][1]}
+    for side, axis, way in (("W", 0, 1), ("E", 0, -1), ("N", 2, 1), ("S", 2, -1)):
+        at = sorted((sum(f.cols[0][v][axis] for v in f.tri) / 3, f.area) for f in faces if f.wall and f.side == side)
+        half = sum(a for _, a in at) / 2
+        for p, a in at:
+            half -= a
+            if half <= 0:
+                if (p - edges[side]) * way > 0:
+                    edges[side] = p
+                break
+    return (edges["W"], edges["E"]), (edges["N"], edges["S"])
 
 
 def storey(faces, floor, unit):
