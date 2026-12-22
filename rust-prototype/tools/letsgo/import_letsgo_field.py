@@ -5202,6 +5202,12 @@ def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
     return reshaped, own_grounds, r2_met, aprons
 
 
+def outdoor_cut_ground(marked, stones):
+    """What an outdoor model's cut takes: a material that goes at a seam, but not a boulder over a marked map, and (`stones`: they are laid over the
+    sheet, hole_lay.stone_lay) not a road's stepping stones."""
+    return lambda n, ny: seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder') and not (stones and scenery_kinds.is_stepping_stone(n))
+
+
 def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, walk_holes, firered, forced, log):
     """What is cut out of one model's ground for the walked height `grid` (design family G, step 1; as it was): the mark, its exceptions, the laid ground
     (`md['lay']`), and `forced` (finish_ground) as holes. It writes no height. Changes `walk_holes` and `md` in place; returns the mark, or None."""
@@ -6236,8 +6242,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
         # a released map's scenes are the release's, byte for byte
         card_over = None if md['cave'] or MAPS.get(mid, {}).get('released') else card_over_test(md, fm, grid, tx, tz)
+        stones = None if md['cave'] or MAPS.get(mid, {}).get('released') else hole_lay.stone_lay(cut_mark, grid, res, (tx, tz, s))
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
-                      if md['cave'] else (lambda n, ny, marked=bool(mark_squares_model): seam_cut_material(n) and not (marked and scenery_kinds.standing_piece(n) == 'boulder'))) if cuts else None
+                      if md['cave'] else outdoor_cut_ground(bool(mark_squares_model), stones is not None)) if cuts else None
         seam_delta = seam_band(md, own_grid, res) if len(md_list) > 1 else None
         band = ((lambda x, z, tx=tx, tz=tz: (blend_at(fm, band_residuals, x * s + tx, z * s + tz) if band_residuals else 0.0) / s + (seam_delta(x * s + tx, z * s + tz) / s if seam_delta else 0.0))
                 if (band_residuals or seam_delta) else None)
@@ -6246,7 +6253,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               water_to=sea_water_to(bool(md.get('own_sea')) and not stand and 'sea_root' not in md and bool(border_sea_cells(fm, maps, open_edge=True) & set(W_cells))), shift=md['shift'], skip_parts=skip,
                               water_level=lake_level_at(lake_levels(bool(md.get('own_sea')) and not (stand or 'sea_root' in md), fm, grid, res, sea=border_sea_cells(fm, maps, open_edge=True) & set(W_cells)), tx, tz),
                               open_cut=cuts, card_over=card_over, say=ground_say(fm, mid, md['cave'], s, tx, tz), cut_ground=cut_ground, card_hangs=None if md['cave'] else card_hang_test(md, fm, grid, tx, tz),
-                              lay=md.get('lay'), band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
+                              lay=md.get('lay'), stones=stones, band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.soft_of(md['cave']), leave_out=gf2glb.is_cave_left_out if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered,

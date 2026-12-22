@@ -110,6 +110,12 @@ def is_walk(material):
     return kind(material) == 'walk'
 
 
+def is_stepping_stone(material):
+    """maps-one-by-one-ground: a road's flat stone slabs (letsgo_kinds.json `stepping_stones`): paving that is part of the picture, not of the sheet under it."""
+    n = (material or '').lower()
+    return any(re.search(p, n) for p in table()['stepping_stones'])
+
+
 def is_encounter_grass(material):
     """Let's Go's encounter grass (SF-8): shown only on FireRed's tall-grass cells."""
     n = (material or '').lower()

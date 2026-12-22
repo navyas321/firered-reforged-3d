@@ -118,6 +118,26 @@ def lay_model(mark, ground, grid, never, res, walked=lambda cx, cz: True, walk_h
     return out
 
 
+STONE_OVER = 0.01      # tiles a stepping stone stands over the sheet it lies on
+
+
+def stone_lay(mark, grid, res, root):
+    """maps-one-by-one-ground: `lay_ground_faces`' argument for the stepping stones over ground the game redraws (`mark`): where the model is cut away
+    for the game's sheet, its stones are not: they are laid on the walked height `grid`, just over the sheet. None where nothing is marked."""
+    if mark is None or not any(map(any, mark)):
+        return None
+    tx, tz, s = root
+
+    def y(x, z):
+        wx, wz = x * s + tx, z * s + tz
+        gx, gz = (wx + 0.5) * res, (wz + 0.5) * res
+        on = any(0 <= j < len(mark) and 0 <= i < len(mark[0]) and mark[j][i]
+                 for j in {math.floor(gz - 1e-6), math.floor(gz + 1e-6)} for i in {math.floor(gx - 1e-6), math.floor(gx + 1e-6)})
+        return (terrain.sample(res, grid, wx, wz) + STONE_OVER) / s if on else None
+
+    return dict(squares=lay_squares(mark, res, root), ground=scenery_kinds.is_stepping_stone, up=terrain.STAND_NORMAL, y=y)
+
+
 def lay_squares(laid, res, root=(0, 0, 1)):
     """One square (x0, x1, z0, z1) in the model's units (tile = model * s + t, exact Fractions, as ground_cut.mark_squares) for each laid sample."""
     tx, tz, s = (Fraction(v) for v in root)
