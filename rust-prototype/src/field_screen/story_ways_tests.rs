@@ -88,6 +88,17 @@ pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native
         .init_resource::<super::super::choice_screen::ChoiceDraw>()
         .init_resource::<ButtonInput<MouseButton>>()
         .add_message::<bevy::window::CursorMoved>()
+        .init_resource::<super::super::team_screen::Team>()
+        .init_resource::<super::super::launcher::Launcher>()
+        .init_resource::<super::super::battle_director::Director>()
+        .init_resource::<super::super::boxes_screen::BoxesScreen>()
+        .init_resource::<super::super::bag_screen::BagScreen>()
+        .init_resource::<super::super::evolution_screen::Evolution>()
+        .init_resource::<super::super::hand_back::HandBack>()
+        .init_resource::<super::super::ride_field::RideAsk>()
+        .add_message::<bevy::input::keyboard::KeyboardInput>()
+        // The screens a script's chooser opens, as pad_chooser_tests runs them: the move tutor's lesson is the POKeMON screen's.
+        .add_systems(Update, (super::super::boxes_screen::controls, super::super::team_screen::controls).chain().before(update))
         .add_systems(Update, super::super::choice_screen::controls.before(update));
     // As the program runs them (main.rs): a technique's line waits for its press (field_move_use.rs), and a pushed boulder is moved by the field
     // (surf_field.rs). Without them "used STRENGTH!" stayed up for ever and no boulder moved.
@@ -443,6 +454,18 @@ pub(super) fn winning() {
 /// "did not fire after a script" (Pokemon Tower 2F (4,10), Route 8's west gate (1,4), S.S. Anne 2F (30,2)) were never pushed at all.
 const PUSH_TICKS: usize = 12;
 
+/// The keys tried on a warp's own cell: the one way it is taken (`Map::warp_way`) first, then the rest.
+fn push_order(way: Option<Cell>) -> Vec<Cell> {
+    let all = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)];
+    way.into_iter().chain(all.into_iter().filter(|d| Some(*d) != way)).collect()
+}
+
+#[test]
+fn a_warps_own_way_is_pressed_before_the_keys_that_walk_him_off_it() {
+    assert_eq!(push_order(Some(Cell(-1, 0))), [Cell(-1, 0), Cell(0, 1), Cell(1, 0), Cell(0, -1)]);
+    assert_eq!(push_order(None), [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)]);
+}
+
 /// The grid's key `d` held for `ticks` ticks.
 fn hold_key(app: &mut App, d: Cell, ticks: usize) {
     for _ in 0..ticks {
@@ -482,7 +505,10 @@ fn read_facing(app: &mut App, target: Cell, fight: bool, said: &mut Vec<String>)
         let mut sim = app.world_mut().resource_mut::<Simulation>();
         let sim = &mut *sim;
         let d = Cell((target.0 - sim.game.position.0).signum(), (target.1 - sim.game.position.1).signum());
-        sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(d), ..Default::default() });
+        // Only to turn him: already facing it, the key is a step into the person, a bump of BUMP_FRAMES in which A is not heard (the ferry's sailor).
+        if sim.game.facing != d {
+            sim.game.tick(&sim.world, firered_native_prototype::Input { direction: Some(d), ..Default::default() });
+        }
     }
     for _ in 0..8 {
         frame(app, false);
@@ -861,7 +887,10 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
             }
             Ok(false) if here(app).0 == cur && cur != map && matches!(goal, Goal::At(_)) && pushed.insert((cur.clone(), pos)) => {
                 // A door's cell (the way out of a house) takes him on when he walks off it, as a player holds a key toward the wall or the mat: each way, a few frames.
-                for d in [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)] {
+                // The warp's own way first: another key walks him off a directional stairs or an arrow warp, and its own is then pressed beside it (Pokemon Tower's
+                // and the Lost Cave's stairs "do not take him on").
+                let way = { let sim = app.world().resource::<Simulation>(); let m = sim.world.map(&cur); m.warps.iter().find(|w| w.at == pos).and_then(|w| m.warp_way(w)) };
+                for d in push_order(way) {
                     pushes.push(format!("{d:?} from {:?}", here(app).1));
                     // The key is HELD a few ticks: the first only turns him toward it (FireRed turns in place before it steps), and an exit mat's arrow warp (MB_WEST_ARROW_WARP, or
                     // the other half of a wide mat) is taken by TryArrowWarp only while he stands on it facing that way with the key held.
@@ -1648,8 +1677,8 @@ fn the_ruby_path_leads_down_to_the_ruby() {
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder") || l.contains("Braille") || l.contains("MtEmber_Exterior_EventScript_Grunt");
-    go_beside(&mut app, "mt_ember_ruby_path_b5f", Cell(7, 8), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the RUBY: {e}"));
-    talk(&mut app, Cell(7, 8), false, &mut said);
+    go_beside(&mut app, "mt_ember_ruby_path_b5f", Cell(7, 7), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the RUBY: {e}"));
+    talk(&mut app, Cell(7, 7), false, &mut said);
     assert!(has(&app, "FLAG_GOT_RUBY") && holds(&app, "ITEM_RUBY"), "the RUBY: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
