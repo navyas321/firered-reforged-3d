@@ -6228,6 +6228,11 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     things, carried = [], {}
     found = own_things(mdl, wanted, sorted({r["size"] for r in runs}))
     extents = {k: mdl.extent([k]) for k in thing_parts(mdl) if mdl.extent([k])}
+    if name.endswith("_Mart"):
+        # The till, the signs and the binders on Let's Go's counter are the counter rule's to lay (counter_things): no run's thing carries them off.
+        # (A glass sheet as large as the whole counter was a shelf run's thing and took them all with it, so the rule found nothing to lay.)
+        load = {i for part in counter_load(mdl, set(extents), extents)[1:] for i in part}
+        extents = {k: e for k, e in extents.items() if k not in load}
     area = lambda e: (e[0][1] - e[0][0]) * (e[2][1] - e[2][0])
     outline = lambda e: lay(e[0], e[2])
     held = {b for b, _, _ in found}
@@ -6612,12 +6617,29 @@ def seats_offered(plan, pieces, own_key, frozen, building):
             if seat_words(k) and (not frozen or k.startswith(WALKED) or building == "center") and not str(v.get("source", "")).startswith(own_key + ":")}
 
 
+def counter_load(mdl, tops, extents, taken=()):
+    """What a Mart's counter rule lays, of the parts `tops` not in `taken`: (hosts: Let's Go's counter and glass cases; riders: the things on the
+    counter's height within their bounds; stands: what stands on the floor inside them; on_them: what stands on those)."""
+    hosts = [i for i, e in extents.items() if i in tops and tokens(mdl.name(i)) & {"counter", "showcase"} and e[1][0] <= FLOOR_Y + 0.1 * UNIT and e[1][1] <= FLOOR_Y + 0.75 * UNIT]
+    if not hosts:
+        return [], [], [], []
+    lx0, lx1 = min(extents[i][0][0] for i in hosts), max(extents[i][0][1] for i in hosts)
+    lz0, lz1 = min(extents[i][2][0] for i in hosts), max(extents[i][2][1] for i in hosts)
+    middle = lambda e: ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+    within = lambda p, x0, x1, z0, z1: x0 <= p[0] <= x1 and z0 <= p[1] <= z1
+    free = [i for i, e in extents.items() if i in tops and i not in taken and i not in hosts and within(middle(e), lx0, lx1, lz0, lz1)]
+    riders = [i for i in free if FLOOR_Y + 0.55 * UNIT <= extents[i][1][0] <= FLOOR_Y + 0.8 * UNIT]
+    stands = [i for i in free if extents[i][1][0] <= FLOOR_Y + 0.1 * UNIT and extents[i][1][1] - extents[i][1][0] > 0.3 * UNIT]
+    on_them = [i for i in free if i not in riders and i not in stands and extents[i][1][0] > FLOOR_Y + 0.55 * UNIT
+               and any(within(middle(extents[i]), *extents[s][0], *extents[s][2]) for s in stands)]
+    return hosts, riders, stands, on_them
+
+
 def counter_things(mdl, tops, extents, taken, counter, walkable, pieces, fr_box, written, extras):
     """The Mart's till, the counter's standing signs and the clerk's back desk (owner's photo, 12-22): laid by LET'S GO'S COUNTER, not by the room's box.
     A thing on the counter keeps its place along it and goes to the nearest of FireRed's counter cells; what stands inside the counter's L goes, with
     what stands on it, to blocked free cells behind FireRed's counter. Returns the parts laid."""
-    words = lambda i: tokens(mdl.name(i))
-    hosts = [i for i, e in extents.items() if i in tops and words(i) & {"counter", "showcase"} and e[1][0] <= FLOOR_Y + 0.1 * UNIT and e[1][1] <= FLOOR_Y + 0.75 * UNIT]
+    hosts, riders, stands, on_them = counter_load(mdl, tops, extents, taken)
     if not hosts or not counter:
         return set()
     lx0, lx1 = min(extents[i][0][0] for i in hosts), max(extents[i][0][1] for i in hosts)
@@ -6627,9 +6649,6 @@ def counter_things(mdl, tops, extents, taken, counter, walkable, pieces, fr_box,
     lay = lambda x, z: (cx0 + (x - lx0) / (lx1 - lx0) * (cx1 - cx0), cz0 + (z - lz0) / (lz1 - lz0) * (cz1 - cz0))
     middle = lambda e: ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
     within = lambda p, e: e[0][0] <= p[0] <= e[0][1] and e[2][0] <= p[1] <= e[2][1]
-    free = [i for i, e in extents.items() if i in tops and i not in taken and i not in hosts and within(middle(e), ((lx0, lx1), None, (lz0, lz1)))]
-    riders = [i for i in free if FLOOR_Y + 0.55 * UNIT <= extents[i][1][0] <= FLOOR_Y + 0.8 * UNIT]
-    stands = [i for i in free if extents[i][1][0] <= FLOOR_Y + 0.1 * UNIT and extents[i][1][1] - extents[i][1][0] > 0.3 * UNIT]
 
     def groups(parts, near):
         lumps = []
@@ -6657,7 +6676,7 @@ def counter_things(mdl, tops, extents, taken, counter, walkable, pieces, fr_box,
         x, z = min(counter, key=lambda c: (c[0] + 0.5 - px) ** 2 + (c[1] + 0.5 - pz) ** 2)
         inside = lambda v, low, half: low + 0.5 if half >= 0.5 else min(max(v, low + half), low + 1 - half)
         put(t, (inside(px, x, (x1 - x0) / UNIT / 2), inside(pz, z, (z1 - z0) / UNIT / 2)))
-    on_them = [i for i in free if i not in on_top and i not in stands and extents[i][1][0] > FLOOR_Y + 0.55 * UNIT and any(within(middle(extents[i]), extents[s]) for s in stands)]
+    on_them = [i for i in on_them if i not in on_top]
     (fx0, fx1), (fz0, fz1) = fr_box
     open_ = {(x, z) for x in range(cx0, cx1) for z in range(int(fz0), cz1 - 1) if (x, z) not in walkable and (x, z) not in pieces and (x, z) not in counter}
     for t in groups(stands + on_them, UNIT):
