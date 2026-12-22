@@ -24,29 +24,133 @@ const OPPONENT_FLAVOR: [&str; 3] = ["Handily", "Tenaciously", "Somehow"];
 const CHAMPION_FLAVOR: [&str; 3] = ["Coolly", "Somehow", "Barely"];
 
 fn species_name(names: &dyn Names, id: u16) -> String {
-    Default::default()
+    if id == SPECIES_EGG {
+        "EGG".to_string()
+    } else {
+        names.species(id)
+    }
 }
 
 fn flavor(list: &[&str; 3], i: u8) -> String {
-    Default::default()
+    text(list[(i as usize).min(2)]).unwrap_or("").to_string()
 }
 
 fn byte(words: &[u16], i: usize) -> u8 {
-    Default::default()
+    let w = words.get(i / 2).copied().unwrap_or(0);
+    if i % 2 == 0 {
+        w as u8
+    } else {
+        (w >> 8) as u8
+    }
 }
 
 fn fill(sentence: &str, vars: &Vars) -> Option<String> {
-    Default::default()
-}
-
-fn s(x: String) -> String {
-    Default::default()
+    Some(expand(text(sentence)?, vars))
 }
 
 /// The sentence for event `id` with its payload `words`; `counter` is the repeat tracker's counter (the champion's three lines are the same record read three times:
 /// 0, 1, 2). None for an event this part does not do or a payload too short for it.
 pub fn sentence(id: u16, words: &[u16], counter: u16, names: &dyn Names) -> Option<String> {
-    Default::default()
+    let mut v = Vars { player: names.player(), ..Vars::default() };
+    match id {
+        ev::GAVE_HELD_ITEM | ev::GAVE_HELD_ITEM_BAG | ev::TOOK_HELD_ITEM => {
+            let (item, mon) = (*words.first()?, *words.get(1)?);
+            v.str_var[0] = species_name(names, mon);
+            v.str_var[1] = names.item(item);
+            let name = match id {
+                ev::GAVE_HELD_ITEM => "GaveMonHeldItem",
+                ev::GAVE_HELD_ITEM_BAG => "GaveMonHeldItem2",
+                _ => "TookHeldItemFromMon",
+            };
+            fill(name, &v)
+        }
+        ev::GAVE_HELD_ITEM_PC => {
+            let (item, mon) = (*words.first()?, *words.get(1)?);
+            v.str_var[1] = species_name(names, mon);
+            v.str_var[0] = names.item(item);
+            fill("GaveMonHeldItemFromPC", &v)
+        }
+        ev::SWAPPED_HELD_ITEM => {
+            let (taken, given, mon) = (*words.first()?, *words.get(1)?, *words.get(2)?);
+            v.str_var[0] = species_name(names, mon);
+            v.str_var[1] = names.item(taken);
+            v.str_var[2] = names.item(given);
+            fill("SwappedHeldItemsOnMon", &v)
+        }
+        ev::SWAPPED_HELD_ITEM_PC => {
+            let (taken, given, mon) = (*words.first()?, *words.get(1)?, *words.get(2)?);
+            v.str_var[1] = species_name(names, mon);
+            v.str_var[2] = names.item(taken);
+            v.str_var[0] = names.item(given);
+            fill("SwappedHeldItemFromPC", &v)
+        }
+        ev::USED_PKMN_CENTER => fill("MonsWereFullyRestoredAtCenter", &v),
+        ev::DEPOSITED_ITEM_PC | ev::WITHDREW_ITEM_PC => {
+            v.str_var[0] = names.item(*words.first()?);
+            fill(if id == ev::DEPOSITED_ITEM_PC { "StoredItemInPC" } else { "WithdrewItemFromPC" }, &v)
+        }
+        ev::DEFEATED_GYM_LEADER | ev::DEFEATED_TRAINER => {
+            let (opp, mine, trainer) = (*words.first()?, *words.get(1)?, *words.get(2)?);
+            let (map, hp) = (byte(words, 6), byte(words, 7));
+            v.dynamic[0] = names.map_section(map);
+            v.dynamic[1] = if id == ev::DEFEATED_TRAINER && names.trainer_is_rival(trainer) { names.rival() } else { names.trainer(trainer) };
+            v.dynamic[2] = species_name(names, opp);
+            v.dynamic[3] = species_name(names, mine);
+            v.dynamic[4] = flavor(&OPPONENT_FLAVOR, hp);
+            fill(if id == ev::DEFEATED_GYM_LEADER { "TookOnGymLeadersMonWithMonAndWon" } else { "TookOnTrainersMonWithMonAndWon" }, &v)
+        }
+        ev::DEFEATED_E4_MEMBER => {
+            let (opp, mine, trainer) = (*words.first()?, *words.get(1)?, *words.get(2)?);
+            v.dynamic[0] = names.trainer(trainer);
+            v.dynamic[1] = species_name(names, opp);
+            v.dynamic[2] = species_name(names, mine);
+            v.dynamic[3] = flavor(&OPPONENT_FLAVOR, byte(words, 7));
+            fill("TookOnEliteFoursMonWithMonAndWon", &v)
+        }
+        ev::DEFEATED_CHAMPION => {
+            let (opp, mine) = (*words.first()?, *words.get(1)?);
+            match counter {
+                0 => {
+                    v.dynamic[0] = names.player();
+                    v.dynamic[1] = names.rival();
+                    fill("PlayerBattledChampionRival", &v)
+                }
+                1 => {
+                    v.dynamic[0] = names.rival();
+                    v.dynamic[1] = species_name(names, opp);
+                    v.dynamic[2] = names.player();
+                    v.dynamic[3] = species_name(names, mine);
+                    fill("PlayerSentOutMon1RivalSentOutMon2", &v)
+                }
+                _ => {
+                    v.dynamic[0] = flavor(&CHAMPION_FLAVOR, byte(words, 4));
+                    fill("WonTheMatchAsAResult", &v)
+                }
+            }
+        }
+        ev::DEFEATED_WILD_MON => {
+            let (defeated, caught) = (*words.first()?, *words.get(1)?);
+            let (n_def, n_caught, map) = (byte(words, 4), byte(words, 5), byte(words, 6));
+            v.dynamic[0] = names.map_section(map);
+            v.dynamic[1] = species_name(names, defeated);
+            v.dynamic[2] = n_def.to_string();
+            v.dynamic[3] = species_name(names, caught);
+            v.dynamic[4] = n_caught.to_string();
+            v.dynamic[5] = names.player();
+            let name = match (n_def, n_caught) {
+                (0, 1) => "CaughtWildMon",
+                (0, _) => "CaughtWildMons",
+                (1, 0) => "DefeatedWildMon",
+                (_, 0) => "DefeatedWildMons",
+                (1, 1) => "DefeatedWildMonAndCaughtWildMon",
+                (1, _) => "DefeatedWildMonAndCaughtWildMons",
+                (_, 1) => "DefeatedWildMonsAndCaughtWildMon",
+                (_, _) => "DefeatedWildMonsAndCaughtWildMons",
+            };
+            fill(name, &v)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
