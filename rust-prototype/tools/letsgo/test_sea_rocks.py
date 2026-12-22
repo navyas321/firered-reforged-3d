@@ -52,3 +52,16 @@ def test_the_row_names_every_map_with_a_sea_rock():
                                 "changes": "The rocks FireRed draws in the sea stand out of the water", "gains": "the sea's rocks"}, indent=2) + "\n")
     with open(path, encoding="utf-8") as f:
         assert json.load(f)["areas"] == want
+
+
+def part(mat, key, w, d, h=0.8):
+    return dict(mats=[mat], key=key, verts=[(0.0, 0.0, 0.0), (w, h, d), (w, 0.0, 0.0), (0.0, 0.0, d)])
+
+
+def test_lets_go_s_own_rock_is_the_part_nearest_two_cells_by_two_and_scaled_to_it():
+    parts = [part('sea_com', (0, 0), 2.0, 2.0), part('searock02_com', (1, 0), 6.0, 1.0), part('searock02_com', (2, 0), 1.0, 1.1), part('m/searock02_com|x', (3, 0), 1.6, 1.5)]
+    assert area_rules.sea_rock_part(parts)['key'] == (3, 0)
+    assert area_rules.sea_rock_part(parts[:1]) is None
+    fm = sea((0, 0, (0x110, 0x111, 0x118, 0x119)))
+    file, places = area_rules.sea_rock_source(fm, -0.5, "unused.glb", ("own.glb", 1.6, 0.8))
+    assert file == "own.glb" and places == [(0.5, -0.5 - 0.45 * 0.8 * 1.25, 0.5, 1.25)]

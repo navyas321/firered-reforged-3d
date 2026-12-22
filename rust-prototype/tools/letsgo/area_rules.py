@@ -3312,11 +3312,35 @@ def sea_rocks(fm):
             if fm['tiles'][z][x] == 'W' and (mid(x, z), mid(x + 1, z), mid(x, z + 1), mid(x + 1, z + 1)) in SEA_ROCKS]
 
 
-def sea_rock_source(fm, level, path):
-    """The sea rocks of a map as a source of the fills scene: the made rock written to `path` and its places (x, y, z, scale) at the water's `level`; None without any."""
+SEA_ROCK_SIZE = 2.0      # cells: FireRed's sea rock is pictured over two cells by two
+SEA_ROCK_SUNK = 0.45     # the share of its height that stands under the water
+
+
+def sea_rock_part(parts):
+    """Let's Go's own sea rock: of a model's parts wearing `searock02_com`, the one nearest in shape to two cells by two (the least out of square, then the nearest in
+    size), or None. Each part is one connected thing."""
+    def shape(p):
+        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
+        ys = [v[1] for v in p['verts']]
+        return max(xs) - min(xs), max(zs) - min(zs), max(ys) - min(ys)
+    rocks = [p for p in parts if any(m.split('|')[0].split('/')[-1].startswith('searock02') for m in p['mats'])]
+    rocks = [p for p in rocks if min(shape(p)) > 0.05]
+    if not rocks:
+        return None
+    w_d = lambda p: shape(p)[:2]
+    return min(rocks, key=lambda p: (round(max(w_d(p)) / min(w_d(p)), 1), abs(max(w_d(p)) - SEA_ROCK_SIZE), p['key']))
+
+
+def sea_rock_source(fm, level, path, lets_go=None):
+    """The sea rocks of a map as a source of the fills scene: (file, places (x, y, z, scale) about the water's `level`); None without any. `lets_go`: (file, width, height)
+    of Let's Go's own rock written with its foot at 0, scaled to FireRed's two cells; without it the made rock is written to `path`."""
     at = sea_rocks(fm)
     if not at:
         return None
+    if lets_go:
+        file, wide, high = lets_go
+        k = round(SEA_ROCK_SIZE / wide, 3)
+        return file, [(x, level - SEA_ROCK_SUNK * high * k, z, k) for x, z in at]
     import import_letsgo_rooms as rooms
     rooms.sea_rock_piece(path, 1.0, 1.0)
     return path, [(x, level, z, 1.0) for x, z in at]
