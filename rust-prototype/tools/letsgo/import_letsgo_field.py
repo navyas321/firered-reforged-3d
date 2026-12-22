@@ -6397,6 +6397,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     if key[3]:
                         # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
                         fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
+                    glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
