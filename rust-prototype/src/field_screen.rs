@@ -12146,8 +12146,8 @@ mod no_save_tests {
                     sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
                 }
                 tick(&mut rig.app, n % 4 == 0);
-                // The autosave is written on its own thread: its write is waited for, not raced with quick frames.
-                let _ = super::super::persistence::finish_writing(&rig.recovery);
+                // (the autosave is written on another thread: quick frames can all pass before it lands, so the write is joined)
+                super::super::persistence::finish_writing(&rig.recovery).unwrap();
                 if rig.recovery.exists() {
                     break;
                 }
