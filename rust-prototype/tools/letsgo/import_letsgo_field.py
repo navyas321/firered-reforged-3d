@@ -6010,6 +6010,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # model's ground or cliffs stands in it above the floor one walks in on (gate_opening). `gate_openings`: [(opening, floor)] for this map's gates.
     bt('generation 4 rules')
     gate_openings = []
+    gate_cells = set()     # stones-before-door: the blocked cells under a gate's own posts and walls
     gate_laid = set()      # the samples a gate's floor was laid on (they wear dirt in the hole picture)
     if not cave:
         for at_o, (pl_o, rec_o, d_o) in sorted(pl_of.items()):
@@ -6025,6 +6026,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 continue
             floor_o = terrain.sample(res, grid, at_o[0], at_o[1])
             gate_openings.append((op_o, floor_o))
+            gate_cells |= gate_opening.covered_cells(tris_o, fm['tiles'])
             glb_g = glb_of.get(tuple(at_o))
             if glb_g and os.path.exists(glb_g):
                 # a gate reads as a way in with a black mouth between its posts, just behind the arch (gate_opening.dark_sheet)
@@ -6857,6 +6859,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
+    gate_opening.cover_gate_cells(heights, gate_cells)
     # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
     hill, _ = hill_mound.plan(hill_mound.grass_hill_cells(fm, {tuple(f['cell']) for f in heights['fill'] if isinstance(f, dict) and f.get('kind') == 'rock' and f.get('drawn')})) if not cave and not fm.get('indoor') else (set(), set())
     if hill:
@@ -8082,7 +8085,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])} | {tuple(c) for c in hj.get('gate_cells', [])}
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
