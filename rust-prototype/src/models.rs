@@ -212,6 +212,12 @@ const MISSING: &str = "models/missing/missing.glb";
 
 /// The assets folder beside the exe (else ./assets).
 pub(super) fn asset_root() -> std::path::PathBuf {
+    // BUG-24511ded: asked once. Each call asked the file system whether the folder is there, and `hold_textures` called it every frame: 240 and 427 ms in
+    // frames with nothing new, on a busy disk. The folder stays where the program is.
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(find_asset_root).clone()
+}
+fn find_asset_root() -> std::path::PathBuf {
     std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets"))).filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into())
 }
 
@@ -856,6 +862,8 @@ pub(super) struct Heights {
     pub fences_planned: bool,
     /// BUG-247379e8: the ledge cells a Let's Go cliff piece lies over (the importer's `ledge_covered`): the game draws no cliff face of its own there.
     pub ledge_covered: std::collections::HashSet<(i32, i32)>,
+    /// BUG-445face1: the ledge cells in FireRed's paving (the importer's `ledge_paved`): the game draws no grass lip on them.
+    pub ledge_paved: std::collections::HashSet<(i32, i32)>,
     /// BUG-2561de2a: the cells a Sevii island's made cliff stands on (the importer's `made_rock`). The camera boom stops at them: their cover would let it pass as a
     /// thing that fades, and the made cliff is no such thing. Empty on every other map.
     pub made_rock: std::collections::HashSet<(i32, i32)>,
@@ -892,7 +900,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], far_lawn: None, land_reach: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], far_lawn: None, land_reach: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), ledge_paved: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), sea: None, walked_ground: false, lift: 0., moved: vec![], tops: vec![], fences_planned: false }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -2559,6 +2567,7 @@ pub(crate) fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::
                     .filter_map(|(side, key)| Some((side, h["land_reach"][key].as_array()?.iter().map(|r| (r[0].as_f64().unwrap_or(0.0) as f32, r[1].as_f64().unwrap_or(0.0) as f32)).collect())))
                     .collect(),
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
+                ledge_paved: h["ledge_paved"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,
                 sea,

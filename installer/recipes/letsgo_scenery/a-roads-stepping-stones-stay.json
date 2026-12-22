@@ -1,0 +1,12 @@
+{
+ "id": "a-roads-stepping-stones-stay",
+ "areas": [
+  "route2",
+  "route5",
+  "route7",
+  "route8"
+ ],
+ "changes": "A road's stone slabs stay.",
+ "gains": "Stone paths as drawn.",
+ "at": "1.4.0"
+}

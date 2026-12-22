@@ -206,16 +206,16 @@ def rock_thing(fm, x, z):
     return 'boulder' if metatile in BOULDERS.get(name, ()) else 'rubble' if metatile in RUBBLE.get(name, ()) else None
 
 
-# FireRed's sand or earth patch on a walked cave floor, by tile (Altering Cave, Tanoby Key).
-PATCHES = {'secondary/rock_tunnel': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
-           'secondary/digletts_cave': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
+# FireRed's sand or earth patch on a walked cave floor, by tile, for the two made caves that draw one. By map, not by tile set: the same tile numbers
+# are the plain floor of Rock Tunnel and Diglett's entrances.
+PATCHES = {'altering_cave': (755, 756, 757, 760, 761, 763, 764, 765, 768, 771, 772, 773),
+           'tanoby_key': (647, 702, 703, 706, 763, 765, 768, 769, 772)}
 
 
 def floor_patch(fm, x, z):
     """Whether the walked cell is a floor patch."""
     metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
-    tilesets = fm.get('tilesets') or []
-    return fm['tiles'][z][x] != 'X' and metatile >= 640 and len(tilesets) > 1 and metatile in PATCHES.get(tilesets[1], ())
+    return fm['tiles'][z][x] != 'X' and metatile >= 640 and metatile in PATCHES.get(fm.get('id'), ())
 
 
 def made_rock(fm, x, z):

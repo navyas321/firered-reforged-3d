@@ -183,3 +183,33 @@ if __name__ == '__main__':
     test_the_named_maps_are_cleared_after_the_released_importer_has_hashed_every_file_the_manifest_names()
     test_every_area_a_scenery_row_names_is_a_map_the_importer_makes()
     print('ok')
+
+
+def test_a_file_held_open_for_a_moment_is_removed_when_it_is_let_go(monkeypatch):
+    """12-22: a reader had one height file open while its map was cleared (WinError 32): the run of 160 maps ended there."""
+    asked, real = [], os.remove
+
+    def held(path):
+        asked.append(path)
+        if len(asked) < 4:
+            raise PermissionError(13, 'held by another program', path)
+        real(path)
+
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, 'a_height.json')
+        open(path, 'w').close()
+        monkeypatch.setattr(f.os, 'remove', held)
+        f.remove_when_free(path, pause=0)
+        assert len(asked) == 4 and not os.path.exists(path)
+        monkeypatch.setattr(f.os, 'remove', lambda p: held_for_good(p))
+        try:
+            f.remove_when_free(path, tries=3, pause=0)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError('a file held for good is an error')
+        monkeypatch.setattr(f.os, 'remove', real)
+
+
+def held_for_good(path):
+    raise PermissionError(13, 'held by another program', path)

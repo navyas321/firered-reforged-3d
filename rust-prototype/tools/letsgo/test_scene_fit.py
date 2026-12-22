@@ -113,6 +113,28 @@ class DeckGround(unittest.TestCase):
         self.assertEqual(low["beam"], ([(1, 0)], 1.2, 1.6))
         self.assertEqual(low["tall"], ([(4, 0)], 1.0, 5.0))
 
+    def test_the_foot_of_a_wall_over_a_walked_cell_goes_on_the_deck(self):
+        """The deck's cut left everything under a quarter cell: the foot of a cut rail lay across the planks as a white beam (BUG-eb16ea34)."""
+        import os
+        import tempfile
+        import gf2glb
+        import scene_ground
+        g = gf2glb.GLB()
+        g.j["materials"].append(dict(name="m"))
+        g.j["nodes"] += [dict(name="letsgo_root", children=[1, 2]), dict(name="floor", mesh=0), dict(name="beam", mesh=1)]
+        for name, pos in (("floor", [(-50.0, 0.0, -50.0), (-50.0, 0.0, 50.0), (150.0, 0.0, 50.0), (150.0, 0.0, -50.0)]),
+                          ("beam", [(0.0, 20.0, 0.0), (100.0, 20.0, 0.0), (100.0, 20.0, 20.0), (0.0, 20.0, 20.0)])):
+            g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc([0, 1, 2, 0, 2, 3], "SCALAR", 5125, 34963))]))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        path = os.path.join(tempfile.mkdtemp(), "s.glb")
+        g.save(path)
+        self.assertLess(scene_ground.DECK_BAND_LOW, 0.2)
+        cut, _ = scene_ground.cut_walk_band(path, {(0, 0), (1, 0)}, set(), 0, (0, 0), 0.0, scene_ground.DECK_BAND_LOW, 2.0)
+        self.assertEqual(sorted(cut), ["beam"], "the beam's foot goes; the floor stays")
+
     def test_the_walk_band_over_walkable_cells_is_cut_out_of_the_scene_and_the_cut_is_closed(self):
         """BUG-53dbaa31: deck rule 4 listed what stands lower than the clearance over a walkable cell (a wall the player walks through). Now it is cut: each
         triangle is split on the cell borders and at the head and clearance heights, and only the pieces in the walk band over a walkable cell are dropped

@@ -1401,6 +1401,21 @@ def test_a_prop_with_its_middle_on_a_walked_cell_is_seated_on_the_nearest_blocke
     assert lamp['key'] not in gone and len(kept) == 1
 
 
+def test_a_bench_on_a_walked_cell_goes_and_one_on_a_blocked_cell_stays():
+    fm = made_map(['......', 'XXXXXX', '......', '......', '......'])
+    ground = lambda x, z: 0.0
+    on_walk = part('prop', (3.0, 2.2), ('roadbench02_area07',), size=0.2)
+    res = area_rules.reseat([on_walk], fm, ground)
+    assert not res['moved'] and [r['thing'] for r in res['left_out']] == ['roadbench'], res
+    gone, kept, n = area_rules.cull([on_walk], fm, ground)
+    assert on_walk['key'] in gone
+    on_block = part('prop', (3.0, 1.0), ('roadbench02_area07_2',), size=0.2)
+    res = area_rules.reseat([on_block], fm, ground)
+    assert not res['moved'] and not res['left_out'], res
+    gone, kept, n = area_rules.cull([on_block], fm, ground)
+    assert on_block['key'] not in gone
+
+
 def test_a_prop_with_no_place_is_named_not_lost():
     fm = made_map(['......'] * 5)
     lamp = part('prop', (3.0, 2.2), ('lamp01_x',), size=0.2)
@@ -1421,3 +1436,18 @@ def test_a_cave_gate_in_a_mountain_keeps_no_made_mass_between_its_posts(tmp_path
     assert field.walls_without_no_cube(str(tmp_path), 'made_up', [[2, 2], [1, 1], [4, 3]], hj) == [[4, 3]]
     src = open(field.__file__, encoding='utf-8').read()
     assert src.index('gate_opening.cover_gate_cells(heights') < src.index('cliff_face = mountain_step(') and 'card_bare=' not in src
+
+
+def test_every_tree_cell_of_fire_reds_takes_a_tree_and_not_the_nearer_hedge():
+    """Batch 6 beside FireRed, L7: Route 16's row of trees north of its fence stood as clipped hedge lines."""
+    def tree(key, high, at):
+        x, z = at
+        tris = [('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x + 0.8, 0.0, z - 0.8), (x, high, z + 0.8))),
+                ('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x, high, z + 0.8), (x - 0.8, high, z)))]
+        p = dict(kind='tree', key=(0, key), path='', tris=tris, bbox=(x - 0.8, x + 0.8, z - 0.8, z + 0.8), centre=(x, z), low=0.0)
+        return dict(kind='tree', parts=[p], centre=(x, z), bbox=p['bbox'])
+    fm = made_map(['XX'], tree_metatiles=[20])
+    fm['cells'] = [20, 20]
+    hedge, big = tree(1, 0.4, (0.5, 0.0)), tree(2, 2.8, (9.0, 9.0))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('road016_2_00', [hedge, big])], [], ground=lambda x, z: 0.0)
+    assert [f['source']['first'] for f in out] == [2, 2], out

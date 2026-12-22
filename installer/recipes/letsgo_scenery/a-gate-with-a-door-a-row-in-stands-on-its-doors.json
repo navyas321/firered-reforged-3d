@@ -1,0 +1,9 @@
+{
+ "id": "a-gate-with-a-door-a-row-in-stands-on-its-doors",
+ "areas": [
+  "route12"
+ ],
+ "changes": "Route 12's gate house stood a row and a half north of its place",
+ "gains": "the gate between its two doors",
+ "at": "1.4.0"
+}

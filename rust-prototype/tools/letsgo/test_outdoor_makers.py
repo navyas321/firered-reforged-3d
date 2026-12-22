@@ -39,7 +39,7 @@ def test_the_same_number_of_another_tileset_is_no_sign():
 
 
 def test_the_mailbox_is_made_in_its_colour_and_seated(tmp_path, monkeypatch):
-    """The step to its end: the fill the plan gives is written as a model in its own red (the thin box's tile average is grass, BUG-023393bd) and seated."""
+    """The step to its end: the fill the plan gives is written as a model in its own pale blue, FireRed's postbox (the thin box's tile average is grass, BUG-023393bd), and seated."""
     import import_letsgo_rooms as rooms
     import standing_glb
     fm = town(0x32F)
@@ -57,7 +57,7 @@ def test_the_mailbox_is_made_in_its_colour_and_seated(tmp_path, monkeypatch):
         data = f.read()
     materials = json.loads(data[20:20 + int.from_bytes(data[12:16], "little")])["materials"]
     colours = {m["name"]: m["pbrMetallicRoughness"]["baseColorFactor"][:3] for m in materials}
-    assert colours["mailbox"] == pytest.approx([0.78, 0.24, 0.20], abs=0.01), colours
+    assert colours["mailbox"] == pytest.approx([0.68, 0.80, 0.92], abs=0.01), colours
 
 
 def test_a_sign_water_alone_holds_covered_stands():
