@@ -163,9 +163,11 @@ def test_a_room_that_runs_out_of_memory_is_named_not_bare():
     def broken(run, room, lines):
         raise MemoryError()
     rooms.make_one_room = broken
+    made = rooms._make_one({'map': 'SafariZone_Office'})
+    assert made['short'], 'once, beside the others: it is made again alone'
     try:
-        rooms._make_one({'map': 'SafariZone_Office'})
-        raise AssertionError('a MemoryError must stop the room')
+        rooms.again_alone([{'map': 'SafariZone_Office'}], [made], rooms._make_one, lambda line: None)
+        raise AssertionError('a MemoryError alone must stop the run')
     except MemoryError as e:
         assert str(e).startswith('rooms: SafariZone_Office ran out of memory'), str(e)
 
