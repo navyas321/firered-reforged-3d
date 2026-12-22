@@ -427,3 +427,21 @@ def test_a_grass_card_over_a_walked_hole_goes_and_one_over_tall_grass_stays():
     place = {0: (0.9, 0.5, 0.0), 1: (1.3, 0.5, 0.0), 2: (1.1, 0.5, 0.2)}
     hung = gf2glb.hung_cards([(0, 1, 2)], ['card'], lambda v: place[v], squares, lambda x, y, z: y > gf2glb.CARD_HANG)
     assert hung == {'card'}
+
+
+def test_the_gap_between_two_ledges_before_a_maps_edge_is_walked_as_a_slope():
+    """route17-18-kerb-133 (BUG-445face1): Route 17's ledge row is its last but one, with one plain cell between its two runs; the next map lies at the
+    foot. The ledges keep their drop to the border, the gap between them is no step, and both maps have one height on the border."""
+    res = 4
+    fm = dict(firered(['.......', '.......', 'LLL.LLL', '.......'], [dict(direction='down', offset=0, map='neighbour')]), map_type='MAP_TYPE_ROUTE')
+    nb = dict(firered(['.......'] * 3, [dict(direction='up', offset=0, map='made_up')]), id='neighbour', map_type='MAP_TYPE_ROUTE')
+    got = run(fm, [flat(-0.5, 6.5, 0.28, 4)], maps={'made_up': fm, 'neighbour': nb})
+    grid = got['grid']
+    column = lambda g, x: [g[j][int((x + 0.5) * res)] for j in range(len(g))]
+    for x in (1, 5):
+        assert column(grid, x)[int(1.0 * res)] - column(grid, x)[-1] > 0.4, 'a ledge stays a ledge'
+    gap = column(grid, 3)
+    assert max(abs(a - b) for a, b in zip(gap, gap[1:])) <= 0.25 + 1e-6 and 3 not in broken(got), gap
+    after = run(nb, [flat(-0.5, 6.5, 0.0, 3)], maps={'made_up': fm, 'neighbour': nb}, made={'made_up': dict(res=res, grid=grid)})
+    for x in (1, 3, 5):
+        assert abs(column(after['grid'], x)[0] - column(grid, x)[-1]) < 0.05, (x, column(after['grid'], x), column(grid, x))
