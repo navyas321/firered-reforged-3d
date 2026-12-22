@@ -1,0 +1,7 @@
+{
+  "id": "the-safari-gate-house-stands-past-the-way-out",
+  "areas": ["safari_zone_center"],
+  "changes": "The Safari Zone's gate house stands south of the way out, where FireRed draws its roof, and no longer over the path",
+  "gains": "the player is seen on the path to the gate",
+  "at": "1.4.0"
+}

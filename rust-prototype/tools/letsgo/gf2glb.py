@@ -2244,12 +2244,13 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 tris = [(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)]
                 middles = card_middles(tris, lambda v: (pos[v][0], pos[v][2]))
                 over = set()
+                blade = '_com_plane' in m['materials'][poly['material']]['name'].lower()
                 for k, tri in enumerate(tris):
                     if abs(sum(nrm[v][1] for v in tri) / 3) < terrain.STAND_NORMAL:
                         continue
                     mid = [sum(pos[v][a] for v in tri) / 3 for a in range(3)]
                     # the corners drawn in toward the middle: one that only touches a cell's edge is not over it
-                    if card_over(*mid) or any(card_over(*(0.8 * pos[v][a] + 0.2 * mid[a] for a in range(3))) for v in tri):
+                    if card_over(*mid, blade) or any(card_over(*(0.8 * pos[v][a] + 0.2 * mid[a] for a in range(3)), blade) for v in tri):
                         over.add(middles[k])
                 for k, middle in enumerate(middles):
                     if middle in over:

@@ -1,0 +1,7 @@
+{
+  "id": "towns-own-house-before-anothers",
+  "areas": ["celadon", "fuchsia", "saffron"],
+  "changes": "A house with no door of its own in the town's model was drawn as another town's: it is a copy of the town's own house where one fits",
+  "gains": "each town's own houses",
+  "at": "1.4.0"
+}

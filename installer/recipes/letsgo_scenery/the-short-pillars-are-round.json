@@ -1,0 +1,7 @@
+{
+  "id": "the-short-pillars-are-round",
+  "areas": ["indigo_plateau", "route23"],
+  "changes": "The short pillars on the way to the League were grey faceted blocks: they are round white posts",
+  "gains": "round white pillars",
+  "at": "1.4.0"
+}

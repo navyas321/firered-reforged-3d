@@ -45,3 +45,15 @@ def test_the_tree_step_cuts_the_whole_covered_tree():
     F.tree_fits(md, [tree, STORE], fm, lambda x, z: 0.0, said.append, 'celadon', lambda t: 0.0, trim)
     assert len(trim) == 2
     assert any('inside a building' in s for s in said)
+
+
+def test_a_tree_under_a_placed_house_is_found_where_the_house_stands(tmp_path):
+    """Route 8's hut, measured: placed over x 9.2..14.2, z 1.8..5.2, its roof 7.47 high, over the trunk at (11.8, 2.2) that tops out at 5.85; the model's own house
+    list did not reach the trunk."""
+    from test_tower_back import _glb
+    path = _glb(tmp_path / 'hut.glb', [('roof', [[(9.2, 7.47, 1.79), (14.2, 7.47, 1.79), (14.2, 7.47, 5.19), (9.2, 7.47, 5.19)]])])
+    trunk = _part('t', 'tree', 'area02_tree2_tree_miki', [((11.45, 4.76, 1.93), (12.18, 5.85, 2.46), (11.8, 5.0, 2.2))])
+    assert not area_rules.tree_under_roof([trunk], [STORE])
+    assert F.under_placed([trunk], F.placed_roofs([path]), 0.0)
+    assert not F.under_placed([trunk], F.placed_roofs([path]), 3.0), 'a trunk drawn above the roof is not under it'
+    assert not F.under_placed([trunk], [], 0.0)

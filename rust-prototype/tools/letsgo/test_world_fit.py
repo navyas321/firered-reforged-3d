@@ -127,14 +127,14 @@ def test_a_gate_entry_takes_the_gate_house_of_its_own_model_and_no_other_buildin
     assert not rep2['own_buildings'] and rep2['unmatched_tiles'] == [[8, 27]], 'a house is no gate house'
 
 
-def test_an_entry_in_a_row_of_houses_that_is_one_big_group_takes_the_house_row_with_its_door_at_the_entry():
+def test_an_entry_in_a_row_of_houses_that_is_one_big_group_takes_the_house_row():
     """Saffron's (27, 21): every house of the town is three groups, so the groups are no building; the cluster of parts (four houses touching, 24 long) is."""
     row = [part(7, 'town011_00_obj/area07_minka/h%d' % i, (6.0 * i, 6.0 * i + 6.0, 20.0, 23.0), first=i) for i in range(4)]
     far = part(7, 'town011_00_obj/area07_minka/far', (40.0, 46.0, 40.0, 44.0), first=9)      # another house of the same group, far off: makes the group a town
     shift, rep = fit(row + [far], [entry((9, 21))])
     taken = [o for o in rep['own_buildings'] if o['tile'] == [9, 21]]
     assert taken, rep['own_buildings']
-    assert abs(taken[0]['at'][0] - 9.0) <= 1.0, 'the door is at the entry\'s own house, not the row\'s middle (12): %s' % (taken[0]['at'],)
+    assert abs(taken[0]['at'][0] - 12.0) <= 1.0, 'the made door is the row\'s middle: the block step opens the way in at the entry (D-1366): %s' % (taken[0]['at'],)
     assert taken[0]['groups'] == [] and str(taken[0]['door']).startswith('own_building:row'), taken[0]
 
 
@@ -198,3 +198,13 @@ def test_route_16s_south_gate_is_a_gate_not_a_hut():
     assert scenery_kinds.door_kind('road016_2_00_gate02_entrance_01') == 'gate'
     for hut in ('road008_00_gate02_entrance', 'combldg_gate02_entrance', 'gate02_entrance', 'bldg_gate02'):
         assert scenery_kinds.door_kind(hut) == 'hut', hut
+
+
+def test_an_outdoor_sign_of_the_model_takes_firereds_sign_cell():
+    """OWN-SIGN (a, b): FireRed's signs lie in `signs` on every map, outdoors too (`props` of kind sign are on Pallet and Route 1 alone): read only from props, no
+    model sign was ever paired outdoors, and every one was taken away."""
+    fm = {'tiles': ['.' * 8] * 6, 'signs': [{'at': [4, 2]}]}
+    board = dict(part(7, 'town009_00_obj/bm_signboard01_01', (3.0, 3.8, 2.9, 3.3), y=0.86), mats=['bm_signboard01_01'])
+    shift, rep = world_fit.fit_moves([board], fm, {}, 'test', log=lambda *a: None, entry_list=[])
+    assert [s['cell'] for s in rep['signs']] == [[4, 2]], rep['signs']
+    assert (7, 0) not in rep['gone_parts']
