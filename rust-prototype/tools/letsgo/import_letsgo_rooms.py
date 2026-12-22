@@ -1103,16 +1103,17 @@ class Model:
         """Whether no lump group of `groups` holds a whole figure of `copies` (as many triangles as one copy): every group is a cut one."""
         return not any(len(self.objects[g][1]) >= len(self.objects[copies[0]][1]) for g in groups)
 
-    def lump_groups(self, bone, want, most=12, contain=True, close=True, figures=True):
+    def lump_groups(self, bone, want, most=12, contain=True, close=True, figures=True, many=None):
         """The Pewter rock ruling, as a rule for any cluster part: a piece of `want` cells takes one lump, or a small
         group of lumps side by side, of the part: its floor outline within the cells' size (a quarter more at most)
         and covering at least half of them. Returns up to `most` such groups as new objects (in self.objects), the
         fullest first (outline times height)."""
-        key = (bone, tuple(want), contain, close, figures)
+        many = MANY_LUMPS if many is None else many      # furn-never-left-out (B): a kind whose nearest piece is under a quarter asks a part of fewer lumps (the Kitchen's food)
+        key = (bone, tuple(want), contain, close, figures, many)
         if key in self.splits:
             return self.splits[key]
         lumps = self.lumps(bone)
-        if len(lumps) < MANY_LUMPS:
+        if len(lumps) < many:
             self.splits[key] = []
             return []
         wmax, dmax = want[0] * UNIT * 1.25, want[1] * UNIT * 1.25

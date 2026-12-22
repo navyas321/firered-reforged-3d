@@ -2220,6 +2220,34 @@ class StairsCutToCells(unittest.TestCase):
                              "the condominiums' model has no stairs part and no other room's flight up fits 2 x 2 cells whole: the line's is kept")
 
 
+class FewLumpsAreGroupsToo(unittest.TestCase):
+    """furn-never-left-out (B): a part of fewer than MANY_LUMPS lumps offers no lump group, so a kind whose nearest whole piece is under a quarter of its cell (the S.S. Anne
+    Kitchen's food at 0.078) was left with that piece scaled; asked with a lower floor (`many`), the same part offers a lump or two of its own."""
+
+    def _part(self, n):
+        import import_letsgo_rooms as R
+
+        def quad(x0, x1, z0, z1, y):
+            cols = {0: [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]}
+            nr = [(0.0, 1.0, 0.0)] * 4
+            return [(0, (0, 1, 2), cols, nr), (0, (0, 2, 3), cols, nr)]
+        lumps = [((1000 * k, 1000 * k + 100, 0, 100), quad(1000 * k, 1000 * k + 100, 0, 100, 40)) for k in range(n)]
+        m = object.__new__(R.Model)
+        m.m = {"bones": [{"name": "food", "parent": -1}]}
+        m.objects, m.splits, m.grouped, m.group_of, m.near_cache, m.lump_cache = {}, {}, {}, {}, {}, {}
+        m.lumps = lambda bone, _l=lumps: _l
+        m.lump_stack = lambda bone, _n=len(lumps): [[] for _ in range(_n)]
+        m.set_components = lambda bone: ({}, {})
+        m.lump_tops = lambda bone, _n=len(lumps): [40.0] * _n
+        m.figure_copies = lambda bone: []
+        return m
+
+    def test_a_part_of_ten_lumps_gives_no_group_until_the_floor_is_lowered(self):
+        m = self._part(10)
+        self.assertEqual(m.lump_groups(0, (1, 1)), [], "ten lumps are under MANY_LUMPS: the heap rule is not asked")
+        self.assertTrue(m.lump_groups(0, (1, 1), many=2), "asked with a floor of two, a lump of the part is a piece for the cell")
+
+
 class KitchenNeedsBody(unittest.TestCase):
     """kitchen-needs-body: a kitchen piece without a body is no kitchen. Made-up part: two door-front lumps (and, in one case, a counter lump small enough to
     join them) among 48 far-off specks (a heap: MANY_LUMPS). The counter run of Mr. Psychic's house is one lump too big for a cell's window, so its group of
