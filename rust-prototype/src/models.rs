@@ -855,6 +855,10 @@ pub(super) struct Heights {
     /// BUG-2561de2a: the cells a Sevii island's made cliff stands on (the importer's `made_rock`). The camera boom stops at them: their cover would let it pass as a
     /// thing that fades, and the made cliff is no such thing. Empty on every other map.
     pub made_rock: std::collections::HashSet<(i32, i32)>,
+    /// BUG-7ea60fd9 (F3, F4 of one far ground; the import's `far_reach`): the lawn the map's model wears (its asset label, how often it runs in a tile), and how
+    /// far the model's land goes past each edge ('w', 'e', 'n', 's': for each row or column, tiles and the height there in the file's frame). None, empty: none.
+    pub far_lawn: Option<(String, f32)>,
+    pub land_reach: Vec<(char, Vec<(f32, f32)>)>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
     /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
@@ -875,7 +879,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], hole_soil: vec![], hole_rim: vec![], cover: vec![], far_lawn: None, land_reach: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ledge_covered: Default::default(), made_rock: Default::default(), ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1191,6 +1195,14 @@ impl Scenery {
             return if cell >= -before && cell < len + after { most(c) as f32 } else { 0. };
         }
         self.sea_reach.get(map).into_iter().flatten().filter(|&&(s, a, b, _)| s == c && (a..=b).contains(&cell)).map(|r| r.3).max().unwrap_or(0) as f32
+    }
+    /// The lawn a map's far ground wears, where its height file names one.
+    pub fn far_lawn(&self, enabled: bool, map: &str) -> Option<&(String, f32)> {
+        self.heights.get(map).filter(|_| enabled).and_then(|h| h.far_lawn.as_ref())
+    }
+    /// How far the map's model has land of its own past each edge (`Heights::land_reach`), and the lift of its heights.
+    pub fn land_reach(&self, enabled: bool, map: &str) -> (&[(char, Vec<(f32, f32)>)], f32) {
+        (self.heights.get(map).filter(|_| enabled).map_or(&[][..], |h| &h.land_reach), self.level(map))
     }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
@@ -2494,6 +2506,11 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 fills,
                 grass_missing,
                 made_rock: h["made_rock"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
+                far_lawn: h["lawn"]["file"].as_str().zip(h["lawn"]["index"].as_u64()).map(|(file, i)| (format!("letsgo/{file}#Material{i}"), h["lawn"]["rate"].as_f64().unwrap_or(1.0) as f32)),
+                land_reach: [('w', "west"), ('e', "east"), ('n', "north"), ('s', "south")]
+                    .into_iter()
+                    .filter_map(|(side, key)| Some((side, h["land_reach"][key].as_array()?.iter().map(|r| (r[0].as_f64().unwrap_or(0.0) as f32, r[1].as_f64().unwrap_or(0.0) as f32)).collect())))
+                    .collect(),
                 ledge_covered: h["ledge_covered"].as_array().map(|a| a.iter().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect()).unwrap_or_default(),
                 ponds,
                 water_top,

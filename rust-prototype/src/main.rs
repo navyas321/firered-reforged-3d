@@ -1747,6 +1747,7 @@ fn main() {
         .add_systems(Update, presentation::note_pace.after(persistence::update).before(presentation::build_ahead).before(presentation::build_ahead_scenery).before(presentation::build_ahead_border))
         .add_systems(Update, presentation::build_ahead.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::build_ahead_scenery.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::far_lawn_look)
         .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))

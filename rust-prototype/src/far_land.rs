@@ -152,6 +152,33 @@ pub fn outer(bounds: (i32, i32, i32, i32), to: f32, far: &dyn Fn(Cell) -> Option
     out
 }
 
+/// A map's model has land of its own past an edge (`reach`: tiles for each row of the west and east sides or column of the north and south ones, and its height
+/// there): the whole cells it covers, and the height of the lattice at each corner where it ends. `rect` is the map's cells.
+pub fn model_land(rect: (i32, i32, i32, i32), reach: &[(char, Vec<(f32, f32)>)], lift: f32) -> (Vec<Cell>, Vec<(Cell, f32)>) {
+    let (x0, z0, x1, z1) = rect;
+    let (mut covered, mut ends) = (Vec::new(), std::collections::BTreeMap::<Cell, (f32, f32)>::new());
+    for (side, rows) in reach {
+        for (r, &(tiles, height)) in rows.iter().enumerate() {
+            let (n, r) = (tiles.floor() as i32, r as i32);
+            if n < 1 {
+                continue;
+            }
+            let (cells, corners): (Vec<Cell>, [Cell; 2]) = match side {
+                'w' => ((x0 - n..x0).map(|x| (x, z0 + r)).collect(), [(x0 - n, z0 + r), (x0 - n, z0 + r + 1)]),
+                'e' => ((x1 + 1..x1 + 1 + n).map(|x| (x, z0 + r)).collect(), [(x1 + 1 + n, z0 + r), (x1 + 1 + n, z0 + r + 1)]),
+                'n' => ((z0 - n..z0).map(|z| (x0 + r, z)).collect(), [(x0 + r, z0 - n), (x0 + r + 1, z0 - n)]),
+                _ => ((z1 + 1..z1 + 1 + n).map(|z| (x0 + r, z)).collect(), [(x0 + r, z1 + 1 + n), (x0 + r + 1, z1 + 1 + n)]),
+            };
+            covered.extend(cells);
+            for c in corners {
+                let e = ends.entry(c).or_insert((0.0, 0.0));
+                *e = (e.0 + height + lift, e.1 + 1.0);
+            }
+        }
+    }
+    (covered, ends.into_iter().map(|(c, (sum, n))| (c, sum / n)).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +249,15 @@ mod tests {
             assert!(f.ends[0].1 == 20 && f.ends[1].1 == 20, "only on the line of the sea");
             assert!((f.foot - (SEA - 0.3)).abs() < 1e-6 && f.top[0] - f.foot <= 1.0 && f.top[1] - f.foot <= 1.0);
         }
+    }
+
+    #[test]
+    fn a_models_own_land_takes_its_cells_and_the_far_ground_joins_at_its_end() {
+        let (covered, ends) = model_land((0, 0, 3, 2), &[('w', vec![(5.25, 0.5), (5.25, 0.7), (0.0, 0.0)])], 1.0);
+        assert_eq!(covered.len(), 10);
+        assert!(covered.contains(&(-5, 0)) && covered.contains(&(-1, 1)) && !covered.contains(&(-6, 0)) && !covered.contains(&(-1, 2)));
+        assert_eq!(ends.iter().map(|e| e.0).collect::<Vec<_>>(), vec![(-5, 0), (-5, 1), (-5, 2)]);
+        assert!((ends[0].1 - 1.5).abs() < 1e-6 && (ends[1].1 - 1.6).abs() < 1e-6 && (ends[2].1 - 1.7).abs() < 1e-6);
     }
 
     #[test]

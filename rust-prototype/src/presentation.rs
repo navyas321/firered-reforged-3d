@@ -2946,6 +2946,9 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
         let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
     }
+    for (label, mesh) in fill.lawn_meshes() {
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label)));
+    }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
@@ -2966,7 +2969,6 @@ fn fill_modelled(scenery: &models::Scenery, preferences: &Preferences, id: &str)
 #[derive(Default)]
 struct FillMesh {
     pos: Vec<[f32; 3]>,
-    nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
     idx: Vec<u32>,
     /// BUG-5d7e1a40: the cells of the fill that are sea (FireRed's border block is water), quads at the map's sea level.
@@ -2980,6 +2982,24 @@ struct FillMesh {
     far: std::collections::HashMap<(i32, i32), super::far_land::Kind>,
     heights: std::collections::HashMap<(i32, i32), f32>,
     faces: Vec<[[f32; 3]; 4]>,
+    /// F3: the far lawn that wears its owner's own lawn picture, apart for each picture.
+    lawns: Vec<LawnPart>,
+}
+/// F3 (BUG-7ea60fd9): the far land that wears one map's lawn: the picture's asset label and the quads.
+#[derive(Default)]
+struct LawnPart {
+    label: String,
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    idx: Vec<u32>,
+}
+/// A mesh of far lawn that takes its owner's picture once it is asked for (`far_lawn_look`).
+#[derive(Component)]
+pub(super) struct FarLawn(String);
+pub(super) fn far_lawn_look(mut c: Commands, server: Res<AssetServer>, laid: Query<(Entity, &FarLawn), Added<FarLawn>>) {
+    for (entity, lawn) in &laid {
+        c.entity(entity).insert(MeshMaterial3d(server.load::<StandardMaterial>(lawn.0.clone())));
+    }
 }
 /// What one cell of the border fill is made of (BUG-5d7e1a40).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -3008,6 +3028,41 @@ fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
     covered && matches!(kind, FillKind::Sea(_))
 }
 impl FillMesh {
+    /// One quad of far land (corners in the fill's order), on its owner's lawn where it has one (`lawn`: label, repeats a tile), else the kit's grass.
+    fn land(&mut self, corners: [[f32; 3]; 4], lawn: Option<&(String, f32)>) {
+        let (pos, uv, idx, rate) = match lawn {
+            Some((label, rate)) => {
+                let at = self.lawns.iter().position(|p| &p.label == label).unwrap_or_else(|| {
+                    self.lawns.push(LawnPart { label: label.clone(), ..Default::default() });
+                    self.lawns.len() - 1
+                });
+                let part = &mut self.lawns[at];
+                (&mut part.pos, &mut part.uv, &mut part.idx, *rate)
+            }
+            None => (&mut self.pos, &mut self.uv, &mut self.idx, 1.0),
+        };
+        let first = pos.len() as u32;
+        for v in corners {
+            pos.push(v);
+            uv.push([v[0] * rate, v[2] * rate]);
+        }
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    /// The far lawns that wear a picture of their own (and empties them): each picture's label and mesh.
+    fn lawn_meshes(&mut self) -> Vec<(String, Mesh)> {
+        std::mem::take(&mut self.lawns)
+            .into_iter()
+            .map(|p| {
+                let n = p.pos.len();
+                let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p.pos)
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+                    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, p.uv)
+                    .with_inserted_indices(Indices::U32(p.idx));
+                (p.label, mesh)
+            })
+            .collect()
+    }
     /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
     fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
         let (pos, local, idx, owners) = (std::mem::take(&mut self.sea_pos), std::mem::take(&mut self.sea_local), std::mem::take(&mut self.sea_idx), std::mem::take(&mut self.sea_owner));
@@ -3054,10 +3109,11 @@ impl FillMesh {
         if self.idx.is_empty() {
             return None;
         }
+        let up = vec![[0., 1., 0.]; self.pos.len()];
         Some(
             Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
                 .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
-                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nrm)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, up)
                 .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
                 .with_inserted_indices(Indices::U32(self.idx)),
         )
@@ -3099,6 +3155,17 @@ fn fill_rows(
             };
             fill.far.insert(cell.at, kind);
         }
+        // F4: where a map's model has land of its own past an edge, the far ground starts where that ends.
+        for (id, o) in around {
+            let m = world.map(id);
+            let (ox, oz) = (o.x.round() as i32, o.z.round() as i32);
+            let (reach, lift) = scenery.land_reach(preferences.letsgo_scenery, id);
+            let (covered, ends) = super::far_land::model_land((ox, oz, ox + m.width() as i32 - 1, oz + m.height() as i32 - 1), reach, lift);
+            for c in covered {
+                fill.far.remove(&c);
+            }
+            fill.heights.extend(ends);
+        }
     }
     // Each map's ground at the join, by the corner of its outline.
     type Edge<'a> = Box<dyn Fn(super::far_land::Cell) -> f32 + 'a>;
@@ -3122,6 +3189,9 @@ fn fill_rows(
         let cell = &cells[n];
         n += 1;
         let (x, z) = cell.at;
+        if !fill.far.contains_key(&cell.at) {
+            continue;      // the model's own land is drawn here
+        }
         let id = around[cell.owner].0.as_str();
         let m = world.map(id);
         let (w, h) = (m.width() as i32, m.height() as i32);
@@ -3145,13 +3215,11 @@ fn fill_rows(
         let far = |c: super::far_land::Cell| fill.far.get(&c).copied();
         let corners = [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)].map(|c| *fill.heights.entry(c).or_insert_with(|| super::far_land::corner(&owners, &far, c)));
         let y = corners.iter().sum::<f32>() / 4.0;
-        let first = fill.pos.len() as u32;
-        for ((cx, cz), cy) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)].into_iter().zip(corners) {
-            fill.pos.push([x as f32 + cx, cy, z as f32 + cz]);
-            fill.nrm.push([0., 1., 0.]);
-            fill.uv.push([x as f32 + cx, z as f32 + cz]);
-        }
-        fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        let quad: [[f32; 3]; 4] = std::array::from_fn(|k| {
+            let (cx, cz) = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)][k];
+            [x as f32 + cx, corners[k], z as f32 + cz]
+        });
+        fill.land(quad, scenery.far_lawn(preferences.letsgo_scenery, id));
         // (far_land's order is north-west, north-east, south-east, south-west)
         for face in super::far_land::faces((x, z), [corners[0], corners[3], corners[2], corners[1]], &far) {
             let [a, b] = face.ends.map(|e| (e.0 as f32 - 0.5, e.1 as f32 - 0.5));
@@ -3176,14 +3244,10 @@ fn fill_rows(
         let far = |c: super::far_land::Cell| fill.far.get(&c).copied();
         let heights = &mut fill.heights;
         let pieces = super::far_land::outer(bounds, SEA_OUTER_TO, &far, &mut |c| *heights.entry(c).or_insert_with(|| super::far_land::corner(&owners, &far, c)));
-        for (_, q) in pieces {
-            let first = fill.pos.len() as u32;
-            for v in [q[0], q[3], q[2], q[1]] {
-                fill.pos.push(v);
-                fill.nrm.push([0., 1., 0.]);
-                fill.uv.push([v[0], v[2]]);
-            }
-            fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        let owner_of: std::collections::HashMap<(i32, i32), usize> = cells.iter().map(|c| (c.at, c.owner)).collect();
+        for (from, q) in pieces {
+            let lawn = owner_of.get(&from).and_then(|&o| scenery.far_lawn(preferences.letsgo_scenery, around[o].0.as_str()));
+            fill.land([q[0], q[3], q[2], q[1]], lawn);
         }
     }
     n
@@ -3283,8 +3347,9 @@ pub(super) fn build_ahead_border(
             let mut fill = std::mem::take(&mut j.fill);
             let sea = fill.sea_meshes();
             let faces = fill.face_mesh();
+            let lawns = fill.lawn_meshes();
             let grass = fill.mesh();
-            j.ground = if grass.is_none() && sea.is_empty() {
+            j.ground = if grass.is_none() && sea.is_empty() && lawns.is_empty() {
                 None
             } else {
                 // One entity holds the view's fill (it is shown or let go as one): the grass is its own mesh, the sea (BUG-5d7e1a40) a child in the water material.
@@ -3293,6 +3358,9 @@ pub(super) fn build_ahead_border(
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
                 let parent = e.id();
+                for (label, mesh) in lawns {
+                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone()), Transform::default(), FarLawn(label), ChildOf(parent)));
+                }
                 if let Some(mesh) = faces {
                     c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
                 }
