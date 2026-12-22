@@ -4,9 +4,10 @@
   "CinnabarIsland_Gym",
   "CeladonCity_DepartmentStore_1F",
   "SaffronCity_Gym",
-  "TrainerTower_Lobby"
+  "TrainerTower_Lobby",
+  "PowerPlant"
  ],
- "changes": "A rug, a carpet, floor diamonds and floor emblems FireRed paints were not drawn",
- "gains": "Cinnabar's rug, the Dept. Store's carpet, Saffron's diamonds and the Trainer Tower's emblems are there",
+ "changes": "A rug, a carpet, floor diamonds, floor emblems and floor grates FireRed paints were not drawn",
+ "gains": "Cinnabar's rug, the Dept. Store's carpet, Saffron's diamonds, the Trainer Tower's emblems and the Power Plant's grates are there",
  "at": "1.4.0"
 }

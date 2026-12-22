@@ -4666,19 +4666,11 @@
     "2b1",
     "2b2",
     "2b3",
-    "2c1",
-    "2c3",
     "2c9",
     "2ca",
     "2cb",
-    "2cc",
-    "2be",
-    "2ce",
     "2d0",
     "2d1",
-    "2c4",
-    "2b7",
-    "2e1",
     "2f6",
     "2f7",
     "318",
@@ -4832,14 +4824,6 @@
    ],
    "kind": "rock",
    "note": "rubble and boulders"
-  },
-  {
-   "tileset": "secondary/power_plant",
-   "ids": [
-    "2bb"
-   ],
-   "kind": "floor",
-   "note": "grey grille panel set in the floor between the gratings (walkable, behaviour 8): a floor grating"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -8444,6 +8428,22 @@
    ],
    "kind": "floor mark",
    "note": "spanners lying on the floor"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2b7",
+    "2bb",
+    "2be",
+    "2c1",
+    "2c3",
+    "2c4",
+    "2cc",
+    "2ce",
+    "2e1"
+   ],
+   "kind": "floor mark",
+   "note": "the grates and door mats painted on the floor: the model's floor has none"
   },
   {
    "tileset": "secondary/cinnabar_gym",

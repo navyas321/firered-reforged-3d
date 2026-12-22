@@ -3158,7 +3158,7 @@ mod tests {
             /* (frdraw PokemonTower_5F: the purified zone, x 10 to 12) */ ("PokemonTower_5F", &[(10, 8), (11, 9), (12, 10)]), ("Route25_SeaCottage", &[(2, 6), (3, 7), (11, 5), (12, 6)]),
             ("CeruleanCity_House2", &[(7, 3), (8, 4), (9, 4), (5, 2), (7, 6)]), ("CeruleanCity_BikeShop", &[(2, 4), (9, 6)]),
             ("CeladonCity_DepartmentStore_1F", &[(6, 2)]), ("CeladonCity_DepartmentStore_5F", &[(6, 2)]),
-            /* painted floor a made room's own floor covered: the rug, the carpet round the desk, the diamonds */ ("CinnabarIsland_Gym", &[(4, 3), (5, 4), (6, 5)]), ("CeladonCity_DepartmentStore_1F", &[(2, 7), (5, 9), (10, 10)]), ("SaffronCity_Gym", &[(13, 11), (16, 11)]), ("TrainerTower_Lobby", &[(9, 11), (4, 12), (14, 13)])] {
+            /* painted floor a made room's own floor covered: the rug, the carpet round the desk, the diamonds */ ("CinnabarIsland_Gym", &[(4, 3), (5, 4), (6, 5)]), ("CeladonCity_DepartmentStore_1F", &[(2, 7), (5, 9), (10, 10)]), ("SaffronCity_Gym", &[(13, 11), (16, 11)]), ("TrainerTower_Lobby", &[(9, 11), (4, 12), (14, 13)]), ("PowerPlant", &[(3, 37), (6, 38), (3, 10), (5, 9)])] {
             let p = of(source);
             for &(x, z) in cells {
                 assert!(p.marked.contains(&Cell(x, z)), "{source}: no floor mark at ({x}, {z})");
