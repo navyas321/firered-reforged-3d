@@ -73,6 +73,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: In Celadon City a tree by the north buildings hangs its leaves through RED.
+- Maps: In Celadon City the flower beds round the fountain are missing.
+- Maps: In Celadon City the fountain is a dry stone ring on a plain block.
+- Maps: On Route 7 the Underground Path hut stands over a dark pit, with broken ground beside it.
 - Maps: In Rock Tunnel parts of the walls hang in torn sheets, and a plain grey block stands on the sand.
 - Maps: On Route 10 the round bushes beside the Pokémon Center are drawn as flat green blocks.
 - Maps: In Diglett's Cave rocks with grass on top stand on the walls, and the floor is torn round the ladder.

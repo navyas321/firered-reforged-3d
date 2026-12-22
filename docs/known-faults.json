@@ -1,6 +1,10 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
+    {"id": "celadon-crown-through-red", "area": "Maps", "sees": "In Celadon City a tree by the north buildings hangs its leaves through RED.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "celadon-flower-beds-missing", "area": "Maps", "sees": "In Celadon City the flower beds round the fountain are missing.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "celadon-fountain-dry-on-block", "area": "Maps", "sees": "In Celadon City the fountain is a dry stone ring on a plain block.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "route7-hut-over-pit", "area": "Maps", "sees": "On Route 7 the Underground Path hut stands over a dark pit, with broken ground beside it.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "rock-tunnel-walls-torn", "area": "Maps", "sees": "In Rock Tunnel parts of the walls hang in torn sheets, and a plain grey block stands on the sand.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "route10-bushes-as-blocks", "area": "Maps", "sees": "On Route 10 the round bushes beside the Pokémon Center are drawn as flat green blocks.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "digletts-cave-north-rocks-floor", "area": "Maps", "sees": "In Diglett's Cave rocks with grass on top stand on the walls, and the floor is torn round the ladder.", "since": "1.3.2", "kind": "fault", "in_readme": false},
