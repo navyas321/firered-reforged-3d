@@ -42,6 +42,12 @@ switch ($Do) {
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
     # A game that starts slowly (a loaded PC): four seconds before its first life sign (the file it writes while it lives), one second of play, then its result.
+    # A game busy for six seconds with nothing written (a long step): past a two-second check time it is NOT stopped (BUG-ff525c1d), it is busy.
+    'busy' {
+        $until = (Get-Date).AddSeconds(6)
+        while ((Get-Date) -lt $until) { $null = [Math]::Sqrt(2.0) }
+        Save $Result $Commit ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); exit 0
+    }
     'slow-start' {
         Start-Sleep -Seconds 4  # fg-wait-ok: the stand-in's own slow start
         Set-Content -Encoding ascii (Join-Path (Split-Path $Result) 'story-progress.json') '{"beat":"x"}'
@@ -189,7 +195,7 @@ Remove-Item $mine -Force
         ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
         (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
         $slowArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'slow-start', '-Commit', $commit)
-        $more = @{}
+        $more = @{ StallSeconds = 1; CpuWindowSeconds = 1 }      # (a run past its check time is stopped only when quiet AND without CPU: the windows are short here)
         if ($withSign) { $more.ClockFromFile = 'story-progress.json' }
         $slowOk = $true
         $slowWhy = ''
@@ -199,6 +205,15 @@ Remove-Item $mine -Force
         if ($slowOk -ne $withSign) { $wrong += "${name}: the runner $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" })" }
         if (-not $withSign -and $slowWhy -notmatch 'no end after 3 s') { $wrong += "${name}: the three-second clock from the start should have stopped it ($slowWhy)" }
     }
+    # BUG-ff525c1d: the seconds are a CHECK TIME. A game still using the CPU past it is left running, with one line saying so; the run passes.
+    Remove-Item -ErrorAction SilentlyContinue (Join-Path $dir 'past-check-time.txt')
+    ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+    (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    $busyOk = $true; $busyWhy = ''
+    try { $null = & $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'busy', '-Commit', $commit) -RunDir $dir -InPlace -StampFrom (New-StampFile $commit) -TimeoutSeconds 2 -StallSeconds 1 -CpuWindowSeconds 1 } catch { $busyOk = $false; $busyWhy = $_.Exception.Message }
+    Write-Output ('{0,-40} {1}' -f 'busy past the check time', $(if ($busyOk) { 'passed' } else { "failed ($busyWhy)" }))
+    if (-not $busyOk) { $wrong += "busy past the check time: stopped though it used the CPU ($busyWhy)" }
+    if (-not (Test-Path (Join-Path $dir 'past-check-time.txt'))) { $wrong += 'busy past the check time: no line says it is past its check time' }
     # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
     # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
     $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'

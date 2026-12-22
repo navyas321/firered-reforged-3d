@@ -4311,8 +4311,15 @@ pub(super) fn update(
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
+                // The picture is in its place: the Pokemon cries (SpriteCB_FieldMoveMonSlideOnscreen, field_effect.c 2938-2942).
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
             } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
@@ -12983,6 +12990,8 @@ mod day_care_tests;
 mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
+#[cfg(test)]
+mod field_move_cry_tests;
 
 #[cfg(test)]
 mod safari_tests;

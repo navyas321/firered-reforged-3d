@@ -1558,6 +1558,66 @@ def repaint_under(xz, colours, ground_v, boxes, soil_channel=0, ring=UNDER_RING)
     return out, done
 
 
+ISLAND_CELL = 100.0       # lawn-islands-read-as-soil: model units in a cell (importer SCALE 0.01)
+ISLAND_CELLS = 12         # ... the most cells one lawn island may have
+ISLAND_LAWN = 0.3         # ... a soil weight under this is lawn (the lawn's own are 0.06 to 0.18) ...
+ISLAND_SOIL = 0.9         # ... over this, dirt
+ISLAND_RING = 0.6         # ... the share of the ring of cells round an island that must be dirt
+
+
+def lawn_islands(xz, colours, ground_v, tuft_v, soil_channel=0, cell=ISLAND_CELL):
+    """lawn-islands-read-as-soil (Viridian, Routes 3, 4, 14, 22 and 24: grass in flat squares on dirt): the model paints a few cells lawn inside dirt (weights under
+    ISLAND_LAWN among weights over ISLAND_SOIL), and with no grass tuft on them the ground's grass picture shows there as a flat lime square with straight edges. A group of
+    at most ISLAND_CELLS lawn cells (a cell is lawn when most of its ground vertices are, dirt when most are dirt; 4-neighbours) of which ISLAND_RING of the ring of cells
+    round it (8-neighbours) is dirt, and that no grass card (`tuft_v`, the vertices of the grass cards' faces) stands in, takes the dirt weight: each of its ground
+    vertices that is lawn, inside the group's cells (their edges too), is written 255 in `soil_channel`. A lawn patch with tufts, or a lawn too large, or one at a
+    dirt's edge (a ring mostly of lawn), is Let's Go's own lawn and stays. Returns (colours, the vertices repainted)."""
+    where = {}
+    for v in ground_v:
+        where.setdefault((int(xz[v][0] // cell), int(xz[v][1] // cell)), []).append(v)
+    weight = lambda v: colours[v][soil_channel] / 255.0
+    lawn = {c for c, vs in where.items() if sum(1 for v in vs if weight(v) < ISLAND_LAWN) * 2 > len(vs)}
+    soil = {c for c, vs in where.items() if sum(1 for v in vs if weight(v) > ISLAND_SOIL) * 2 > len(vs)}
+    tufted = {(int(xz[v][0] // cell), int(xz[v][1] // cell)) for v in tuft_v}
+    out, done, seen = list(colours), set(), set()
+    for start in sorted(lawn):
+        if start in seen:
+            continue
+        group, i = [start], 0
+        seen.add(start)
+        while i < len(group) and len(group) <= ISLAND_CELLS:
+            x, z = group[i]
+            i += 1
+            for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if n in lawn and n not in seen:
+                    seen.add(n)
+                    group.append(n)
+        if len(group) > ISLAND_CELLS:
+            while i < len(group):       # (the rest of a large lawn is walked too, so it is not met again as a small group)
+                x, z = group[i]
+                i += 1
+                for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                    if n in lawn and n not in seen:
+                        seen.add(n)
+                        group.append(n)
+            continue
+        ring = {(x + dx, z + dz) for x, z in group for dx in (-1, 0, 1) for dz in (-1, 0, 1)} - set(group)
+        if sum(1 for c in ring if c in soil) < ISLAND_RING * len(ring) or any(c in tufted for c in group):
+            continue
+        x0, x1 = min(c[0] for c in group) * cell, (max(c[0] for c in group) + 1) * cell
+        z0, z1 = min(c[1] for c in group) * cell, (max(c[1] for c in group) + 1) * cell
+        gset = set(group)
+        for c in {(x + dx, z + dz) for x, z in group for dx in (-1, 0, 1) for dz in (-1, 0, 1)}:
+            for v in where.get(c, ()):
+                px, pz = xz[v]
+                if x0 <= px <= x1 and z0 <= pz <= z1 and weight(v) < ISLAND_LAWN and (c in gset or c in soil):
+                    t = list(out[v])
+                    t[soil_channel] = 255
+                    out[v] = type(colours[v])(t) if not isinstance(colours[v], list) else t
+                    done.add(v)
+    return out, done
+
+
 def two_sided(mat, mask):
     """Whether a material is drawn from both sides: a cut-out (`mask`), a material Let's Go draws unculled (CullMode 2), and a door, doorway,
     gate leaf or cave gate (scenery_kinds.is_door_sheet, BUG-c8f5c8c9), a sheet with no back."""
@@ -1812,6 +1872,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                for i in poly['faces']})
             painted, repainted = repaint_under([(c[0], c[2]) for c in cols[0]], cols[7], ground_v, under, soil_channel)
             if repainted:
+                cols = dict(cols)
+                cols[7] = painted
+                colr = [c[soil_channel] / 255.0 for c in cols[7]]
+        if 7 in cols:
+            # lawn-islands-read-as-soil: a few lawn cells inside dirt that no grass card stands in read as the dirt round them (a copy: `decoded` keeps the mesh's own)
+            shader_of = lambda poly: m['materials'][poly['material']]['shader'] or ''
+            ground_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith('FieldGroundShader') for i in poly['faces']})
+            tuft_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith(('FieldGrassShader', 'FieldEncGrassShader')) for i in poly['faces']})
+            painted, islands = lawn_islands([(c[0], c[2]) for c in cols[0]], cols[7], ground_i, tuft_i, soil_channel)
+            if islands:
                 cols = dict(cols)
                 cols[7] = painted
                 colr = [c[soil_channel] / 255.0 for c in cols[7]]

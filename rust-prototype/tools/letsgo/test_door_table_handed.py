@@ -171,6 +171,7 @@ def test_a_whole_run_makes_the_table_once_whatever_the_number_of_parts():
         mp.setattr(f.par, 'workers', lambda n: 4)
         # main() exports the door models' pictures first (door_panels.export_textures, from the game's files): this test is of the door table, with no romfs
         mp.setattr(f.door_panels, 'export_textures', lambda *args, **k: None)
+        mp.setattr(f, 'key_globals', lambda *a, **k: ('', ''))   # the map keys read the game's files: none here
 
         def run_parts(parts, neighbours, out_, work_, launch, **k):
             for j, part in enumerate(parts):

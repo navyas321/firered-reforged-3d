@@ -1,0 +1,65 @@
+"""walked-steps-one-level (Fuchsia's trench in front of the Center): a walked cell whose own ground drops more than 0.3 inside it, between a walked neighbour on its high level and
+one on its low level, takes the level halfway between, so no step over 0.3 is left; a drop bigger than 0.7, a slope, stairs, a ledge, a cave are kept. Made-up cells: no game file.
+Run from rust-prototype/tools/letsgo: python -I -m pytest -q test_walked_steps.py"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import wet_rules  # noqa: E402
+
+HI, LO = 0.24, -0.25
+
+
+def row(drop_at=3, n=6, drop=(HI, LO), inside=8):
+    """One walked row of n cells: HI before the cell `drop_at`, LO after it; the cell itself has `inside` samples, half at HI and half at LO."""
+    fm = dict(tiles=['.' * n], behaviors=[0] * n)
+    level, samples = {}, {}
+    for x in range(n):
+        if x == drop_at:
+            samples[(x, 0)] = [drop[0]] * (inside // 2) + [drop[1]] * (inside // 2)
+        else:
+            samples[(x, 0)] = [drop[0] if x < drop_at else drop[1]] * inside
+        level[(x, 0)] = sum(samples[(x, 0)]) / inside
+    return fm, samples, level, set(level)
+
+
+def test_a_drop_inside_one_cell_is_spread_over_the_cell_and_leaves_no_step_over_the_limit():
+    fm, samples, level, walk = row()
+    got = wet_rules.drop_cells(fm, samples, level, walk)
+    assert list(got) == [(3, 0)], got
+    mid = got[(3, 0)][0]
+    assert abs(mid - (HI + LO) / 2) < 1e-9
+    assert HI - mid <= wet_rules.STEP_LIMIT and mid - LO <= wet_rules.STEP_LIMIT, 'each border is under the limit'
+
+
+def test_a_drop_with_no_walked_neighbour_on_one_of_its_levels_is_kept():
+    fm, samples, level, walk = row(drop_at=0)        # nothing on the high side
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+    fm, samples, level, walk = row(drop_at=5)        # nothing on the low side
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+
+
+def test_a_small_a_great_or_a_sloping_drop_is_kept():
+    fm, samples, level, walk = row(drop=(HI, HI - 0.25))
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}, 'under the limit'
+    fm, samples, level, walk = row(drop=(HI + 0.6, LO))
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}, 'a wall or a pit, over the longest'
+    fm, samples, level, walk = row()
+    samples[(3, 0)] = [HI - 0.06 * k for k in range(9)]       # a slope: no gap between its samples
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+
+
+def test_stairs_a_ledge_and_a_cave_are_kept():
+    fm, samples, level, walk = row()
+    fm['behaviors'][3] = 0x2A
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+    fm, samples, level, walk = row()
+    fm['map_type'] = 'MAP_TYPE_UNDERGROUND'
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+
+
+def test_a_cell_with_one_ground_sample_has_no_drop_inside_it_and_is_kept():
+    fm, samples, level, walk = row()
+    samples[(3, 0)] = [HI]          # one sample: nothing to split
+    level[(3, 0)] = HI
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
