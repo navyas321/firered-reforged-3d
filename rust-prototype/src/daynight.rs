@@ -248,12 +248,16 @@ fn daylight(hour: f32) -> f32 {
 /// The day's own sky (the game's FIELD_SKY, 137 201 225) and haze (170 214 235), the same numbers the game had before the cycle.
 pub const DAY_SKY: [f32; 3] = [137. / 255., 201. / 255., 225. / 255.];
 pub const DAY_HAZE: [f32; 3] = [170. / 255., 214. / 255., 235. / 255.];
-const KEYS: [(f32, [f32; 3], [f32; 3], [f32; 3]); 8] = [
+const KEYS: [(f32, [f32; 3], [f32; 3], [f32; 3]); 10] = [
     (0., [0.02, 0.03, 0.09], [0.04, 0.06, 0.14], [0.10, 0.14, 0.34]),
     (4.5, [0.02, 0.03, 0.09], [0.04, 0.06, 0.14], [0.10, 0.14, 0.34]),
     (5.75, [0.62, 0.62, 0.80], [0.70, 0.68, 0.80], [0.80, 0.76, 0.96]),
     (7., DAY_SKY, DAY_HAZE, [1., 1., 1.]),
     (18., DAY_SKY, DAY_HAZE, [1., 1., 1.]),
+    // Dusk starts at 18:00, and the blue has to reach the orange of 19:00 through a lilac and a rose: straight between the two the sky is a flat
+    // grey-beige at 18:30 (0.73, 0.65, 0.59), which the 12-21 reel showed on the Sevii islands as no dusk at all.
+    (18.3, [0.72, 0.66, 0.84], [0.76, 0.72, 0.88], [0.90, 0.80, 0.98]),
+    (18.6, [0.92, 0.62, 0.62], [0.94, 0.72, 0.68], [1., 0.70, 0.62]),
     (19., [0.93, 0.52, 0.30], [0.95, 0.66, 0.46], [1., 0.62, 0.42]),
     (20., [0.25, 0.20, 0.42], [0.28, 0.24, 0.45], [0.38, 0.32, 0.62]),
     (21.5, [0.02, 0.03, 0.09], [0.04, 0.06, 0.14], [0.10, 0.14, 0.34]),
@@ -374,6 +378,22 @@ pub fn model_dim(look: &Look) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// The sky never goes grey between day and dusk (the 12-21 reel at 18:30: a flat pale grey sky): every sky colour from 18:00 to 19:00 keeps its colour,
+    /// and it is warm (more red than blue) from 18:30 on.
+    #[test]
+    fn the_dusk_sky_is_never_grey() {
+        let mut h = 18.0f32;
+        while h <= 19.0 {
+            let s = look_at(h).sky;
+            let (hi, lo) = (s[0].max(s[1]).max(s[2]), s[0].min(s[1]).min(s[2]));
+            assert!(hi - lo >= 0.18, "grey at {h}: {s:?}");
+            if h >= 18.5 {
+                assert!(s[0] > s[2], "not warm at {h}: {s:?}");
+            }
+            h += 0.05;
+        }
+    }
+
     use super::*;
 
     /// TD-2: an hour of play is one day; the clock keeps every frame's part and wraps at midnight.

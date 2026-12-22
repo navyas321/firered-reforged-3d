@@ -99,6 +99,35 @@ def narrowed_standing(m, mesh, gone0, leave_out=None):
     return tris, [x[:3] for x in tris]
 
 
+def close_roof_panes(m, mesh, pos):
+    """A house's roof window is Let's Go's own (FireRed's houses have none): its pane is the wall window's picture laid on the roof slope, and nothing is
+    lit behind it, so the glass drew black (a hole in the roof: Four Island, Two Island, Viridian, Route 25). In a mesh that holds a `window` material and a
+    `rooftile` one, every window triangle that lies on a slope (its normal more up or down than level, 0.5) is given to the roof's own tile. The mesh is changed in place; a second call
+    finds no up-facing window triangle left."""
+    names = [m['materials'][p['material']]['name'] or '' for p in mesh['polys']]
+    win = [i for i, n in enumerate(names) if n.startswith('window')]
+    roof = [i for i, n in enumerate(names) if n.startswith('rooftile')]
+    if not win or not roof:
+        return 0
+    moved = []
+    for i in win:
+        faces = list(mesh['polys'][i]['faces'])
+        keep = []
+        for k in range(0, len(faces) - 2, 3):
+            a, b, c = (pos[v] for v in faces[k:k + 3])
+            u, w = [b[j] - a[j] for j in range(3)], [c[j] - a[j] for j in range(3)]
+            ny, nl = u[2] * w[0] - u[0] * w[2], sum(x * x for x in (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])) ** 0.5
+            if nl > 1e-9 and abs(ny) / nl > 0.5:
+                moved += faces[k:k + 3]
+            else:
+                keep += faces[k:k + 3]
+        if len(keep) != len(faces):
+            mesh['polys'][i]['faces'] = keep
+    if moved:
+        mesh['polys'][roof[0]]['faces'] = list(mesh['polys'][roof[0]]['faces']) + moved
+    return len(moved) // 3
+
+
 def clear_caches():
     """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
     by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
@@ -1584,6 +1613,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]
             if max(xs) < clip[0] or min(xs) > clip[1] or max(zs) < clip[2] or min(zs) > clip[3]:
                 continue
+        close_roof_panes(m, mesh, pos)
         mat_names = {m['materials'][p['material']]['name'] for p in mesh['polys']}
         if moves and mat_names and all(any(k in n for k in BUILDING_MATS) for n in mat_names):
             moved = []
