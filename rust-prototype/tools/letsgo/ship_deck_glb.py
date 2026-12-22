@@ -6,6 +6,7 @@ import statistics
 import struct
 
 import fence_plan
+import glb_stage
 import room_cover
 import scene_fit
 import scene_ground
@@ -46,7 +47,7 @@ def keep_below(path, y_raw):
     body += b" " * (-len(body) % 4)
     new = bytearray(data[:12]) + struct.pack("<I", len(body)) + bytes(data[16:20]) + body + bytes(data[20 + jlen:])
     struct.pack_into("<I", new, 8, len(new))
-    open(path, "wb").write(bytes(new))
+    glb_stage.put(path, bytes(new))
     return out
 
 
