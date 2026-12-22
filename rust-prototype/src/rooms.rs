@@ -1636,8 +1636,10 @@ pub fn plan(map: &Map) -> Plan {
     let cells: Vec<Cell> = (0..h).flat_map(|z| (0..w).map(move |x| Cell(x, z))).collect();
     let mut kind_of: HashMap<Cell, CellKind> = cells.iter().map(|&c| (c, cell_kind(map, c))).collect();
     let released = rooms().rooms.iter().any(|r| r.map == map.source && r.released && !r.turned);
+    // (turned or not, what a release shipped keeps its plan, RC-24)
+    let shipped = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
     // ROOMS row 18: the ends of a row of windows are part of that window: one long window, not a tall frame at each side (a released room keeps its plan).
-    if !released {
+    if !shipped {
         let is = |k: &HashMap<Cell, CellKind>, c: Cell, n: &str| matches!(k.get(&c), Some(CellKind::Kind(s)) if s == n);
         let ends: Vec<Cell> = cells.iter().copied().filter(|&c| is(&kind_of, c, "window end") && [Cell(1, 0), Cell(-1, 0)].iter().any(|&d| is(&kind_of, c.offset(d), "window"))).collect();
         for c in ends {
@@ -1755,7 +1757,7 @@ pub fn plan(map: &Map) -> Plan {
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
-            && (base_band(above) || (!released && class(below) == Some(Class::Piece) && map.in_bounds(above) && !blocked(above) && on_partition(c)))
+            && (base_band(above) || (!shipped && class(below) == Some(Class::Piece) && map.in_bounds(above) && !blocked(above) && on_partition(c)))
             // lavender-cabinets (BUG-88264516): a cabinet's upper cell is the cabinet, whatever wall stands over it (Lavender's volunteer house
             // (11, 4), under a partition's end, stood as a brown block).
             && metatile(map, below) != ("secondary/fan_club_daycare".to_owned(), CABINET_FOOT_TILE)
