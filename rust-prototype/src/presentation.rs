@@ -1729,6 +1729,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
+    // sevii-pad-planks: on a map the Sevii rule made, the game's own face quads wear the made rock, not the cliff picture's brown planks.
+    let face_stone = super::world_fill::game_face_is_made_rock(&g.made_rock);
     let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
@@ -1885,7 +1887,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colour)
             .with_inserted_indices(Indices::U32(idx));
-        let material = [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone();
+        let material = if k == 2 && face_stone { a.kit_stone.clone() } else { [&a.kit_grass, &a.kit_path, &a.kit_cliff][k].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
     }
     next_row
