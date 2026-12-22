@@ -1085,3 +1085,53 @@ def one_water(has_sea, ponds, sea_levels):
     under = (min(sea_levels) - 0.12) if sea_levels else None
     beds = [dict(p, level=min(p['level'], under) if under is not None else p['level']) for p in ponds]
     return [], beds
+
+
+DECK_PAST = 0.51      # tiles: how far past the deck's cells a jetty's plank still belongs to it
+
+
+def planks_onto_deck(path, dry):
+    """BUG-85f4b3db (the jetty's planks, seen again in 1.3.2): the town's jetty stands half a cell off FireRed's cells, so the face at its end hung past
+    the dock's deck over the water, a lone brown plank. A vertex of a bridge material (bridge_stays_whole) over water, within DECK_PAST of a `dry` cell,
+    goes onto that cell's edge; the piece stays whole. Returns the number of vertices moved."""
+    import low_over_walked
+    import wet_rules
+    j, b, start = _read(path)
+    b = bytearray(b)
+    moved = 0
+
+    def onto(x, z):
+        near = None
+        for cx, cz in dry:
+            nx, nz = min(max(x, cx - 0.5), cx + 0.5), min(max(z, cz - 0.5), cz + 0.5)
+            d = max(abs(nx - x), abs(nz - z))
+            if near is None or d < near[0]:
+                near = (d, nx, nz)
+        return near if near and 1e-6 < near[0] <= DECK_PAST else None
+    for i, m in list(low_over_walked._nodes(j)):
+        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
+            mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+            if not bridge_stays_whole(mat.split('|')[0]):
+                continue
+            ai = p['attributes']['POSITION']
+            rows = [tuple(r) for r in _accessor(j, bytes(b), start, ai)]
+            n = 0
+            for k, v in enumerate(rows):
+                x, y, z = (m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
+                got = onto(x, z)
+                if got:
+                    step = low_over_walked._local(m, (got[1] - x, got[2] - z))
+                    rows[k] = tuple(v[r] + step[r] for r in range(3))
+                    n += 1
+            if n:
+                p['attributes']['POSITION'] = wet_rules._append(j, b, start, rows, ai)
+                moved += n
+    if moved:
+        b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+        j['buffers'][0]['byteLength'] = len(b) - start
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return moved

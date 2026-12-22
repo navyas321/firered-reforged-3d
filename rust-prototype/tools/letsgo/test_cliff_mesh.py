@@ -487,3 +487,12 @@ def test_the_lids_edge_runs_straight_along_a_side_and_does_not_wander_by_the_pos
     posts = [dict(plain=False, key=(k, 3), kind=kind, narrow=False) for k in range(12) for kind in ('straight', 'outer', 'inner')]
     assert {cliff_mesh._row_offset(p, 0, 2, 'lid') for p in posts} == {cliff_mesh.LID_IN}
     assert {cliff_mesh._row_offset(p, 0, 2, 'lip') for p in posts} == {cliff_mesh.LID_IN - cliff_mesh.LIP}
+
+
+def test_a_gateways_jambs_stand_plain_and_no_other_side():
+    """BUG-48d7ae15: the passage through Navel Rock's one-thick wall: the two faces that look at each other over it are flat; a thick rock's and a wide way's are not."""
+    rows = ['.......', '.......', 'XX...XX', '.......', 'XXX.XXX', 'XXX.XXX', 'X.....X', '.......']
+    wall = lambda x, z: rows[z][x] == 'X'
+    got = cliff_mesh.gateway_jambs(7, 8, wall)
+    assert got == {(1, 2, (1, 0)), (5, 2, (-1, 0))}, got
+    assert cliff_mesh.gateway_jambs(7, 8, lambda x, z: x in (0, 6) and z == 1) == set(), 'five cells wide is no gateway'

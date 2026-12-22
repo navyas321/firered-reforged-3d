@@ -105,7 +105,22 @@ def drop_entries(path, drop):
     return gone
 
 
-def close_record(record_path, queue, faults_path=None, write_readme=True):
+def drop_rules(path, drop):
+    """Takes the rules of known_faults_rules.json that name an entry in `drop` out of the file at `path` (one rule a line): check_rules refuses a rule whose entry
+    is gone, so closing a record left the list's own test red until somebody took the rule out by hand."""
+    p = pathlib.Path(path)
+    raw = p.read_bytes().decode('utf-8')
+    end = '\r\n' if '\r\n' in raw else '\n'      # its line ends stay as they are
+    lines = raw.replace('\r\n', '\n').split('\n')
+    gone = [m.group(1) for line in lines for m in [re.match(r'\s*\{"match": .*"entry": "([^"]+)"\}', line)] if m and m.group(1) in drop]
+    keep = [line for line in lines if not any(re.match(r'\s*\{"match": .*"entry": "%s"\}' % re.escape(e), line) for e in gone)]
+    text = re.sub(r',(\s*\n\s*\])', r'\1', '\n'.join(keep))
+    json.loads(text)
+    p.write_bytes(text.replace('\n', end).encode('utf-8'))
+    return gone
+
+
+def close_record(record_path, queue, faults_path=None, write_readme=True, rules_path=None):
     """What closing a record does to the known-faults list: the entries its `known` field names come off the list (docs/known-faults.json and the README's
     list made from it), unless another open record in `queue` still names them. Called by tools/playtest.ps1 -Close (and the close of older records) after the record
     has moved to closed. Returns the ids dropped."""
@@ -115,6 +130,8 @@ def close_record(record_path, queue, faults_path=None, write_readme=True):
     if not drop:
         return []
     gone = drop_entries(faults_path or kf.FILE, drop)
+    if rules_path or not faults_path:
+        drop_rules(rules_path or RULES, gone)
     if gone and write_readme:
         kf.main(['write-readme'])
     return gone

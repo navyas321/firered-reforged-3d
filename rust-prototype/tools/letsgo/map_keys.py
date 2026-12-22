@@ -257,12 +257,53 @@ def forget(out, mids, fragments=True):
     """The entries of `mids` taken out of maps.keys.json, and every <map>_key.json a stopped run left: called before a map is made again, so a map made
     again (or stopped) never keeps the key of its old files (F4). Nothing is written when there is no keys file."""
     mids = set(mids)
+    state = unpassed(out)
+    if mids & set(state['maps']):
+        set_unpassed(out, set(state['maps']) - mids, state['passing'])
     if os.path.exists(os.path.join(out, FILE)):
         old = load(out)
         if mids & set(old):
             save(out, {m: e for m, e in old.items() if m not in mids})
     if fragments:
         take_fragments(out)
+
+
+# import-stop-keeps: a map keeps its key as soon as its files are whole, so a run that stops leaves it to the next. The passes over all the maps made
+# (wet rules, borders, walls) run after the last part: until they have, the map is listed here, and the next run runs them over it.
+UNPASSED = 'maps.unpassed.json'
+
+
+def unpassed(out):
+    """{'maps': the maps made whose run has not run its passes, 'passing': a run began them and did not end}."""
+    try:
+        with open(os.path.join(out, UNPASSED), encoding='utf-8') as f:
+            d = json.load(f)
+        return {'maps': list(d['maps']), 'passing': bool(d.get('passing'))}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {'maps': [], 'passing': False}
+
+
+def set_unpassed(out, mids, passing=False):
+    p = os.path.join(out, UNPASSED)
+    if not mids:
+        if os.path.exists(p):
+            os.remove(p)
+        return
+    with open(p + '.part', 'w', encoding='utf-8') as f:
+        json.dump({'maps': sorted(mids), 'passing': passing}, f)
+    os.replace(p + '.part', p)
+
+
+def keep_made(out, global_digest, reach):
+    """The key fragments of the maps just made put into maps.keys.json now, and the maps listed as not passed yet. Returns their names."""
+    got = take_fragments(out)
+    if not got:
+        return []
+    entries = load(out)
+    entries.update({m: rekey(e, global_digest, reach) for m, e in got.items()})
+    save(out, entries)
+    set_unpassed(out, set(unpassed(out)['maps']) | set(got))
+    return sorted(got)
 
 
 def save(out, entries):
