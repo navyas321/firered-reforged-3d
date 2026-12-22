@@ -168,3 +168,10 @@ def test_the_map_step_writes_the_decks_mesh_names_it_and_cuts_the_models_planks(
     assert [s['path'] for s in scenes][:2] == ['letsgo/a.glb', 'letsgo/a_deck.glb'] and scenes[0]['sha256'] != 'x'
     assert (tmp_path / 'a_deck.glb').exists()
     assert wet_rules.apply(str(tmp_path), 'a', m, log=lambda s: None) is False, 'the step ran: the entry names the deck file'
+
+
+def test_no_fill_thing_stands_on_a_deck_but_a_fence():
+    """Rule e: a deck takes no planted thing; FireRed's fence cells on it stay."""
+    m = dict(tiles=['W.W', 'W.W'], behaviors=[0] * 6, cells=[LAWN, PLANK, LAWN] * 2, tilesets=['primary/general'])
+    fills = [dict(cell=[1, 0], kind='tree'), dict(cell=[1, 1], kind='fence'), dict(cell=[0, 0], kind='rock')]
+    assert deck.fills_off(fills, m) == {(1, 0)}

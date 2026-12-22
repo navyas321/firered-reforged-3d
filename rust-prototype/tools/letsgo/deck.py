@@ -231,3 +231,7 @@ def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
         return None
     return dict(path='letsgo/%s' % (DECK_FILE % mid), source="the decks FireRed has where Let's Go's own pieces do not fit them: top, kerbs and sides in the pier's own pictures",
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
+
+
+def fills_off(fills, fm):
+    return set()
