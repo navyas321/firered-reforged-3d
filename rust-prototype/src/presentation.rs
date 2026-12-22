@@ -3934,6 +3934,8 @@ pub(super) struct PoolWater;
 struct Quads {
     /// Cells to a repeat up a wall block's side (0: the same as along it).
     rows: f32,
+    /// N1: the wall's picture is a sheet, taken once over each side of the room: [x0, z0, length along x, length along z]; none: a tile.
+    sheet: Option<[f32; 4]>,
     pos: Vec<[f32; 3]>,
     nrm: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
@@ -3964,11 +3966,12 @@ impl Quads {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
         let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
-        let uv = |along0: f32, along1: f32| [[along0 / per, 0.], [along1 / per, 0.], [along1 / per, -h / up], [along0 / per, -h / up]];
-        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
-        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
-        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
-        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
+        let (from_x, per_x, from_z, per_z) = self.sheet.map_or((0., per, 0., per), |[x, z, lx, lz]| (x, lx, z, lz));
+        let uv = |along0: f32, along1: f32, from: f32, per: f32| [[(along0 - from) / per, 0.], [(along1 - from) / per, 0.], [(along1 - from) / per, -h / up], [(along0 - from) / per, -h / up]];
+        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1, from_x, per_x));
+        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0, from_x, per_x));
+        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0, from_z, per_z));
+        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1, from_z, per_z));
         self.floor(r, h, per);
     }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
@@ -4332,7 +4335,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         marks.spawn(c, meshes, picture.clone());
     }
-    let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
+    let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
+    let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
     let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
     // O6: a side of the room's own shell stands in place of that side's strip.
     let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
@@ -4343,7 +4347,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let cut = firered_native_prototype::rooms::cut_runs(&drawn);
     let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
     for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
-        let mut own = Quads { rows: look.wall_rows, ..Default::default() };
+        let mut own = Quads { rows: look.wall_rows, sheet, ..Default::default() };
         for &i in &boxes {
             own.block(drawn[i].rect, drawn[i].height, look.wall.1);
         }
@@ -4386,7 +4390,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
-    let mut caps = Quads { rows: look.wall_rows, ..Default::default() };
+    let mut caps = Quads { rows: look.wall_rows, sheet, ..Default::default() };
     let loose: Vec<_> = drawn.iter().enumerate().filter(|(i, _)| !with_wall.contains(i)).map(|(_, b)| b.clone()).collect();
     for b in firered_native_prototype::rooms::ledge_caps(&loose) {
         caps.block(b.rect, b.height, look.wall.1);
@@ -7334,6 +7338,19 @@ mod tests {
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
+    /// N1: a sheet wall is taken once over the room's side: a north wall of 20 cells runs its picture from 0 to 1, a tile repeats by its cells.
+    #[test]
+    fn a_sheet_wall_is_taken_once_along_a_side() {
+        let north = firered_native_prototype::rooms::Rect { lo: [-0.5, -0.5], hi: [19.5, -0.3] };
+        let widest = |sheet| {
+            let mut q = Quads { sheet, ..Default::default() };
+            q.block(north, 2.8, 4.);
+            q.uv[..4].iter().map(|u| u[0]).fold(0.0_f32, f32::max)
+        };
+        assert!((widest(Some([-0.5, -0.5, 20., 10.])) - 1.).abs() < 1e-6, "once");
+        assert!(widest(None) > 4., "a tile repeats");
+    }
+
     #[test]
     fn a_pond_sheet_has_the_made_waters_picture_scale_and_look() {
         let (pos, local, idx) = pond_sheet_points(-0.12, &[(18, 13), (19, 13)]);
@@ -7548,6 +7565,7 @@ mod tests {
             floor: (Handle::default(), 1.),
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
+            wall_once: false,
             trim: Vec::new(),
             shell: Default::default(),
             shell_floor: None,

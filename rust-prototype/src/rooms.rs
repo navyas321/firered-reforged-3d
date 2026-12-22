@@ -1609,6 +1609,9 @@ pub fn plan(map: &Map) -> Plan {
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
             && base_band(Cell(c.0, c.1 - 1))
+            // lavender-cabinets (BUG-88264516): the wall a top is drawn in goes on above: the end of a partition with floor over it is no wall row, and the
+            // cell under it is the piece's own (Lavender's volunteer house (11, 4), the upper half of its cabinet, stood as a brown block).
+            && (name(c) != Some("plant") || base_band(Cell(c.0, c.1 - 2)))
             && !base_foot(Cell(c.0, c.1 - 1))
     };
     let band = |c: Cell| base_band(c) || top(c);
@@ -1746,7 +1749,7 @@ pub fn plan(map: &Map) -> Plan {
         if hung {
             // ssanne-3f-doors: a foot run that stands forward as the wall it is (`straight`) has its face on the cells' own room side: a thing hung there
             // goes on that face, never on the plane above a ledge that is not drawn (the S.S. Anne 3F's portholes stood inside the wall).
-            out.pieces.push(hung_piece(n, group, &inside, &|c| foot(c) && !straight.contains(&c)));
+            out.pieces.push(hung_piece(n, group, &inside, &|c| foot(c) && !straight.contains(&c), &|c| map.in_bounds(c) && band(c)));
             continue;
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
@@ -1964,6 +1967,23 @@ pub fn plan(map: &Map) -> Plan {
     if roof {
         for b in out.walls.iter_mut() {
             b.height = b.height.min(WALL_LOW);
+        }
+    } else {
+        // posters-mid-floor: the wall a thing hangs on (its own cells and the ones behind its face) stands full height, or the thing stood upright over a low wall,
+        // in mid-floor. The camera cuts such a wall like any other when it is in the way.
+        let held: HashSet<Cell> = out.pieces.iter().filter(|p| p.class == Class::Wall).flat_map(|p| {
+            let step = p.front.step();
+            let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
+            let along = 1 - axis;
+            let behind = (p.rect.lo[axis] - way * 0.5).round() as i32;
+            let span = (p.rect.lo[along] + 0.5).round() as i32..=(p.rect.hi[along] - 0.5).round() as i32;
+            p.cells.iter().copied().chain(span.map(move |a| if axis == 0 { Cell(behind, a) } else { Cell(a, behind) }))
+        }).collect();
+        for b in out.walls.iter_mut().filter(|b| b.height == WALL_LOW) {
+            let [x, z] = b.rect.centre();
+            if held.contains(&Cell(x.round() as i32, z.round() as i32)) {
+                b.height = WALL_HIGH;
+            }
         }
     }
     out
@@ -2289,8 +2309,8 @@ fn opposite(s: Side) -> Side {
     }
 }
 
-/// A thing hung on the wall: on the face of the wall the room lies in front of.
-fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot: &dyn Fn(Cell) -> bool) -> Piece {
+/// A thing hung on the wall: on the face of the wall the room lies in front of. `wall`: the cells of the wall mass.
+fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot: &dyn Fn(Cell) -> bool, wall: &dyn Fn(Cell) -> bool) -> Piece {
     let (x0, x1) = (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap());
     let (z0, z1) = (cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
     let open = |d: Cell| cells.iter().any(|&c| !cells.contains(&c.offset(d)) && inside(c.offset(d)));
@@ -2304,7 +2324,16 @@ fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot:
     } else if open(Cell(-1, 0)) {
         (Side::West, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x0 as f32 - 0.5, z1 as f32 + 0.5] })
     } else {
-        (Side::North, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z0 as f32 - 0.5] })
+        // posters-mid-floor: on the upper row of a wall two cells deep, the thing is seen (as FireRed draws it) from the room below the wall's lower row: it goes down to that face.
+        let mut z = z1 + 1;
+        while wall(Cell(x0, z)) && !inside(Cell(x0, z)) && z - z1 < 3 {
+            z += 1;
+        }
+        if z > z1 + 1 && inside(Cell(x0, z)) {
+            (Side::South, Rect { lo: [x0 as f32 - 0.5, z as f32 - 0.5], hi: [x1 as f32 + 0.5, z as f32 - 0.5] })
+        } else {
+            (Side::North, Rect { lo: [x0 as f32 - 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z0 as f32 - 0.5] })
+        }
     };
     Piece { kind: kind.to_string(), class: Class::Wall, cells, rect, front, stand: false, against_wall: true, group: None, stairs: None }
 }
@@ -3419,6 +3448,34 @@ mod tests {
         let covered = |x: f32, z: f32| drawn.iter().any(|b| b.rect.lo[0] <= x && b.rect.hi[0] >= x && b.rect.lo[1] <= z && b.rect.hi[1] >= z);
         let bare: Vec<i32> = (1..m.width() as i32 - 1).filter(|x| !covered(*x as f32, 6.0) || !covered(*x as f32, 6.4)).collect();
         assert!(bare.is_empty(), "row 6 is bare at columns {bare:?}");
+    }
+
+    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell is on a wall: the line it hangs on (`on_wall_face`) is the face of a
+    /// full-height wall.
+    #[test]
+    fn a_thing_hung_on_one_wall_cell_is_on_a_wall() {
+        let w = world();
+        let mut off = Vec::new();
+        for m in w.maps.iter().filter(|m| thin_walls(m)) {
+            let p = plan(m);
+            let drawn = drawn_walls(m, &p);
+            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
+                if stands_free(&drawn, piece.front, on_wall_face(&drawn, piece.front, piece.rect)) {
+                    off.push(format!("{} {} {:?} {:?}", m.source, piece.kind, piece.cells[0], piece.front));
+                }
+            }
+        }
+        assert!(off.is_empty(), "{} hung things on no wall: {off:?}", off.len());
+    }
+
+    /// lavender-cabinets (BUG-88264516): FireRed's two blue cabinets are two cells each; neither is a block of wall.
+    #[test]
+    fn the_volunteer_houses_cabinets_are_two_cells_each() {
+        let w = world();
+        let p = plan(w.maps.iter().find(|m| m.source == "LavenderTown_VolunteerPokemonHouse").unwrap());
+        for x in [0, 11] {
+            assert!(p.pieces.iter().any(|q| q.kind == "plant" && q.cells.contains(&Cell(x, 4)) && q.cells.contains(&Cell(x, 5))), "the cabinet at column {x}: {:?}", p.pieces.iter().filter(|q| q.kind == "plant").map(|q| q.cells.clone()).collect::<Vec<_>>());
+        }
     }
 
     /// hideout-white-panel: a made-up wall face at x 3.1; a thing on it stands on a wall, one with no wall or only a low one behind it stands free.
