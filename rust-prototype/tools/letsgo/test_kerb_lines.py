@@ -10,7 +10,9 @@ import area_rules  # noqa: E402
 
 PRIMARY, SECONDARY = "primary/general", "secondary/fuchsia_city"
 CASES = [("fence", "secondary/saffron_city", 0x320), ("fence", "secondary/fuchsia_city", 0x33F), ("hedge", SECONDARY, 0x294), ("hedge", PRIMARY, 0x13E),
-         ("hedge", PRIMARY, 0x5), ("kerb", SECONDARY, 0x338), ("bare", "secondary/vermilion_city", 0x2D5), ("bare", PRIMARY, 0x1C1)]
+         ("hedge", PRIMARY, 0x5), ("kerb", SECONDARY, 0x338), ("bare", "secondary/vermilion_city", 0x2D5), ("bare", PRIMARY, 0x1C1),
+         ("fence", "secondary/saffron_city", 0x318), ("fence", "secondary/saffron_city", 0x347), ("hedge", "secondary/viridian_city", 0x28D),
+         ("hedge", "secondary/lavender_town", 0x2E0), ("hedge", PRIMARY, 0x157)]
 
 
 def town(secondary, metatile):

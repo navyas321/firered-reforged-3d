@@ -3282,11 +3282,15 @@ def fence_cells_a_fill_piece_touches(fm, cover, fill_boxes):
 # world_fit.FENCES and a map's `fence_metatiles` (the common railings only, not a town's own tileset), and `stone_metatiles`, which takes in a town's
 # hedges and rails by their grey and dark pixels. So a blocked cell of these was a rock: a mound.
 _LINES = {
-    ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D),      # the blue rail
+    ('secondary/saffron_city', 'fence'): (0x319, 0x31A, 0x31C, 0x31D, 0x31E, 0x320, 0x322, 0x323, 0x325, 0x326, 0x328, 0x329, 0x32A, 0x32D, 0x32E, 0x30D,
+                                          0x318, 0x344, 0x345, 0x346, 0x347),      # the blue rail
     ('secondary/fuchsia_city', 'fence'): (0x33F,),                                        # white posts round a pond
     ('secondary/fuchsia_city', 'hedge'): (0x293, 0x294, 0x295, 0x29B, 0x29C),             # the pens' hedge walls
     ('secondary/fuchsia_city', 'kerb'): (0x338,),                                         # a low grey stone wall
-    ('primary/general', 'hedge'): (0x005, 0x13D, 0x13E, 0x13F),                           # round clipped bushes and the flat hedge rows
+    ('primary/general', 'hedge'): (0x005, 0x13D, 0x13E, 0x13F, 0x146, 0x14D, 0x157),                           # round clipped bushes and the flat hedge rows
+    # round clipped bushes of one town's or route's own tiles
+    ('secondary/viridian_city', 'hedge'): (0x285, 0x286, 0x287, 0x28D),
+    ('secondary/lavender_town', 'hedge'): (0x2E0,),                                       # Route 12
     # Vermilion's gangway to the S.S. ANNE (x 23, z 35..39): its striped awning, the paving under it and plain pier paving. No post, no rail: nothing stands there.
     ('secondary/vermilion_city', 'bare'): (0x2D5, 0x2DD),
     ('primary/general', 'bare'): (0x1C1,),
