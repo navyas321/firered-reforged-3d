@@ -63,7 +63,11 @@ class ModelGround:
 
     def at(self, x, z):
         """(height, material) of the ground at a point, the face nearest the walked height; None where the model has none."""
-        walk, best = terrain.sample(self.res, self.grid, x, z), None
+        walk = terrain.sample(self.res, self.grid, x, z)
+        return min(self.under(x, z), key=lambda t: abs(t[0] - walk), default=None)
+
+    def under(self, x, z):
+        """(height, material) of every face of ground over or under a point."""
         for (a, b, c), name in self.faces.get((math.floor(x + 0.5), math.floor(z + 0.5)), ()):
             d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
             if abs(d) < 1e-12:
@@ -72,10 +76,7 @@ class ModelGround:
             v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
             if u < -1e-6 or v < -1e-6 or u + v > 1 + 1e-6:
                 continue
-            y = u * a[1] + v * b[1] + (1 - u - v) * c[1]
-            if best is None or abs(y - walk) < abs(best[0] - walk):
-                best = (y, name)
-        return best
+            yield u * a[1] + v * b[1] + (1 - u - v) * c[1], name
 
 
 def lay_model(mark, ground, grid, never, res):

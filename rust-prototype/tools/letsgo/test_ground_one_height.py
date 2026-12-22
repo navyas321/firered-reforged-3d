@@ -168,6 +168,8 @@ def test_the_models_ground_is_laid_on_the_walk_and_takes_firereds_paving():
     assert not any(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res)), 'no hole where the model has ground'
     assert all(md['cut_mark'][j][i] for j in range(3 * res) for i in range(5 * res, 6 * res)), 'the game draws where the model has none'
     assert md['lay']['y'](2.5, 1.0) == 0.0
+    over = md['stand_over']      # the ring round a hole is listed by it (hole_rim), where the game's lawn joint lies
+    assert over[0][0] == 0.0 and abs(over[0][2 * res] + 0.37) < 1e-6 and over[0][6 * res - 1] is None
 
 
 def test_a_walked_cell_under_water_is_raised_before_the_cut():

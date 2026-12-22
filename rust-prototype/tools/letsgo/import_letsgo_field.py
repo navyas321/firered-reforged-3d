@@ -574,6 +574,9 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
     for i, j in walk_holes:
         mark[j][i] = True
     ground = hole_lay.ModelGround(m, root, res, grid, offset, cave=md['cave'])
+    # pits: how far the model's highest ground stands over the walked height (hole_rim_rows lists the ring round a hole by it; the game's joint reads the list)
+    md['stand_over'] = [[max((y for y, _ in ground.under((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)), default=None) for i in range(W_)] for j in range(H_)]
+    md['stand_over'] = [[None if v is None else v - grid[j][i] for i, v in enumerate(row)] for j, row in enumerate(md['stand_over'])]
     laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, ()), res)
     md['lay'] = None
     n = sum(map(sum, laid))
