@@ -89,6 +89,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("pc.on", Sound::Effect("SE_PC_ON")),
     ("pc.off", Sound::Effect("SE_PC_OFF")),
     ("shop", Sound::Effect("SE_SHOP")),
+    // hall_of_fame.c 466 and 573: the record is saved, and the applause when the screen is left.
+    ("save", Sound::Effect("SE_SAVE")),
+    ("applause", Sound::Effect("SE_APPLAUSE")),
     ("door", Sound::Effect("SE_DOOR")),
     ("bump", Sound::Effect("SE_WALL_HIT")),
     ("ledge", Sound::Effect("SE_LEDGE")),
