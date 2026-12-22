@@ -24,7 +24,9 @@ class Passes:
         self.walls, self.water = [], []
 
     def __enter__(self):
-        self.saved = (f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops, f.par.workers)
+        self.saved = (f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops, f.par.workers, f.hung_layers.apply, f.low_over_walked.apply)
+        f.low_over_walked.apply = lambda *a, **k: False
+        f.hung_layers.apply = lambda *a, **k: False      # (it reads the scenes, which here are no real files)
         f.world = lambda: c.made_up_world()
         # water-pass-parallel: the passes go through the importer's pool; these stand-ins live in this process, so the pool runs its units here, one after another
         f.par.workers = lambda units=None, memory_each=0: 1
@@ -35,7 +37,7 @@ class Passes:
         return self
 
     def __exit__(self, *a):
-        f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops, f.par.workers = self.saved
+        f.world, f.wall_faces.write_walls, f.prop_blocks.write_blocks, f.wet_rules.apply, f.wet_rules.record_tops, f.par.workers, f.hung_layers.apply, f.low_over_walked.apply = self.saved
 
     def write_walls(self, out, mid, entry, fm, sample, bridge):
         self.walls.append(mid)
@@ -75,6 +77,7 @@ def run(base, mids_of):
             mids = mids_of(casc, run_)
             f.write_walls(out, mids)
             f.water_pass(out, mids=mids)
+            assert not f.stopped.STOPPED, f.stopped.STOPPED[:2]      # a pass that reads these made-up files and stops a map fails here, not in a later test
             return c.folder(out), p.walls, p.water, made
         finally:
             shutil.rmtree(root)

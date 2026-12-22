@@ -5,6 +5,7 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import step_clock
 import array
 import hashlib
 import itertools
@@ -164,7 +165,7 @@ def _roof_mapping(uv, pos, roof_faces, pane):
 def clear_caches():
     """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
     by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
-    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS, _PICTURES, _PENDING):
+    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS, _PICTURES, _PENDING, _SOURCES, _KEPT):
         cache.clear()
     _WHOLE.clear()
     stop_prefetch()
@@ -360,6 +361,107 @@ def tree_ids(m, mesh, where=''):
         return {}
     cols = _columns(mesh)
     return tree_crowns.trees(slim, cols, crown_owners(m, mesh, where, cols))
+
+
+_SOURCES = {}      # (id(mesh), texdir, soil_channel, crowns) -> what a kept sub-mesh takes from its whole mesh (`_whole_tables`)
+_KEPT = {}         # (the same, the parts taken away) -> the sub-mesh of the kept parts (`kept_submesh`)
+
+
+def _whole_tables(m, mesh, cols, texdir, soil_channel, crowns, where):
+    """The per-vertex tables that a mesh's parts share, made once from the WHOLE mesh: the roof panes closed, the lawn islands repainted, the doorway
+    mask and the crown owners all read neighbours, so a sub-mesh of a few parts takes them from here and never makes its own."""
+    key = (id(mesh), texdir, soil_channel, crowns)
+    got = _SOURCES.get(key)
+    if got is None or got['mesh'] is not mesh:
+        pos = [tuple(v[:3]) for v in cols[0]]
+        close_roof_panes(m, mesh, pos, cols)
+        painted = cols.get(7)
+        if painted is not None:
+            shader_of = lambda poly: m['materials'][poly['material']]['shader'] or ''
+            ground_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith('FieldGroundShader') for i in poly['faces']})
+            tuft_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith(('FieldGrassShader', 'FieldEncGrassShader')) for i in poly['faces']})
+            got_paint, islands = lawn_islands([(c[0], c[2]) for c in cols[0]], painted, ground_i, tuft_i, soil_channel)
+            if islands:
+                painted = got_paint
+        got = _SOURCES[key] = dict(
+            mesh=mesh, painted=painted, mask=light_mask(m, mesh, cols, texdir),
+            owner=crown_owners(m, mesh, where) if crowns else {},
+            tree=sorted({i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader') for i in poly['faces']}),
+            part={v: comp for comp in mesh_parts(mesh, len(pos)) for v in comp}, cells={})
+    return got
+
+
+def kept_submesh(m, mesh, cols, gi, skip_parts, texdir, soil_channel, crowns, where):
+    """setup-speed: (the sub-mesh of the parts of group `gi` that `skip_parts` keeps, its columns, its whole mesh's tables, its vertices' numbers in the
+    whole mesh, its doorway mask), once for each source and kept set: a thing of a few vertices was walked and written with its whole model's tens of
+    thousands. The vertices keep their order; a crown's trunk stays with it."""
+    whole = _whole_tables(m, mesh, cols, texdir, soil_channel, crowns, where)
+    away = frozenset(low for g, low in skip_parts if g == gi)
+    key = (id(mesh), texdir, soil_channel, crowns, away)
+    got = _KEPT.get(key)
+    if got is None or got[0] is not whole:
+        gone = {v for v, comp in whole['part'].items() if comp[0] in away}
+        polys = [dict(p, faces=[v for t in range(0, len(p['faces']) - 2, 3) if p['faces'][t] not in gone for v in p['faces'][t:t + 3]]) for p in mesh['polys']]
+        used = {v for p in polys for v in p['faces']}
+        used |= {whole['owner'][v] for v in used if v in whole['owner']}
+        keep = sorted(used)
+        new = {old: i for i, old in enumerate(keep)}
+        for p in polys:
+            p['faces'] = [new[v] for v in p['faces']]
+        sub = dict(mesh, polys=polys)
+        sub_cols = {k: [c[v] for v in keep] for k, c in cols.items()}
+        if 7 in cols:
+            sub_cols[7] = [whole['painted'][v] for v in keep]
+        mask = {new[v]: f for v, f in whole['mask'].items() if v in new}
+        if whole['mask'] and not mask:
+            mask = {-1: 1.0}      # the whole mesh has a mask, so the kept one carries colours too (all 1.0)
+        _DECODED[id(sub)] = (sub, len(keep), sub_cols)
+        _OWNERS[id(sub)] = (sub, {new[v]: new[t] for v, t in whole['owner'].items() if v in new and t in new})
+        got = _KEPT[key] = (whole, sub, sub_cols, keep, mask)
+    return got[1], got[2], got[0], got[3], got[4]
+
+
+def kept_canopy_normals(pos, nrm, tree_v, whole, keep, cols, lift, stand):
+    """S-9's canopy normals of a kept sub-mesh, number for number as the whole mesh gave them: a canopy's centre is the mean of the tree vertices round
+    it, the parts taken away included (each moved by `lift` under its part's middle, as it was). Only the cells round the kept ones are read."""
+    radius = 150.0
+    exact = (lambda p: (f32(p[0]), f32(p[1]), f32(p[2]))) if stand is not None else (lambda p: tuple(p[:3]))
+    cells = whole['cells'].get(stand is not None)
+    if cells is None:
+        cells = whole['cells'][stand is not None] = {}
+        for v in whole['tree']:
+            p = exact(cols[0][v])
+            cells.setdefault((int(p[0] // radius), int(p[2] // radius)), []).append((v, p))
+    mine = set(keep[i] for i in tree_v)
+    near = set()
+    for i in tree_v:
+        kx, kz = int(pos[i][0] // radius), int(pos[i][2] // radius)
+        near.update((kx + dx, kz + dz) for dx in (-1, 0, 1) for dz in (-1, 0, 1))
+    places = {keep[i]: pos[i] for i in tree_v}
+    normals = {keep[i]: nrm[i] for i in tree_v}
+    moved = {}
+    for cell in near:
+        for v, p in cells.get(cell, ()):
+            if v in mine:
+                continue
+            if lift is not None:
+                comp = whole['part'][v]
+                dy = moved.get(comp[0])
+                if dy is None:
+                    sx = sz = 0.0
+                    for u in comp:
+                        q = exact(cols[0][u])
+                        sx += q[0]
+                        sz += q[2]
+                    dy = moved[comp[0]] = lift(sx / len(comp), sz / len(comp))
+                p = (p[0], p[1] + dy, p[2])
+            places[v] = p
+            normals[v] = (0.0, 1.0, 0.0)
+    bent = canopy_normals(places, normals, places)
+    out = list(nrm)
+    for i in tree_v:
+        out[i] = bent[keep[i]]
+    return out
 
 
 def owner_runs(owner):
@@ -943,7 +1045,7 @@ def canopy_normals(pos, nrm, verts, radius=150.0, blend=0.85):
         k = (int(pos[v][0] // cell), int(pos[v][2] // cell))
         grid.setdefault(k, []).append(v)
     sums = {k: (sum(pos[v][0] for v in vs), sum(pos[v][1] for v in vs), sum(pos[v][2] for v in vs), len(vs)) for k, vs in grid.items()}
-    out = list(nrm)
+    out = dict(nrm) if isinstance(nrm, dict) else list(nrm)
     for v in verts:
         kx, kz = int(pos[v][0] // cell), int(pos[v][2] // cell)
         sx = sy = sz = n = 0
@@ -1371,6 +1473,22 @@ def card_middles(tris, place):
     return out
 
 
+CARD_HANG = 0.2      # tiles: a card's corner this far over the walked height, where the ground under it is cut away, hangs in the air
+
+
+def hung_cards(tris, middles, place, squares, hangs):
+    """route7-flat-lawn: the middles of the cards (`card_middles`) that hang in the air over the cut: a corner inside one of `squares` for which `hangs(x, y, z)` says
+    it stands over the walked height there. Route 7's lawn cards at the top of a drop stayed whole by their middles and hung 0.3 of a cell out over the path below,
+    half a tile up. `tris` are triples of vertex keys, `place(key)` the vertex's (x, y, z)."""
+    out = set()
+    for k, tri in enumerate(tris):
+        for v in tri:
+            x, y, z = place(v)
+            if any(sq[0] < x < sq[1] and sq[2] < z < sq[3] for sq in squares) and hangs(x, y, z):
+                out.add(middles[k])
+    return out
+
+
 def card_cut(xz, squares, middle=None):
     """card-with-its-ground: a grass card (a cut card, `is_cut_card`: a tuft laid on the lawn) is never cut along the outline of the squares. It goes whole with
     the ground it stands on, judged once for the whole card by its middle (`middle`, from `card_middles`; a lone triangle's own when None), as an encounter
@@ -1624,9 +1742,10 @@ def two_sided(mat, mask):
     return bool(mask or mat['values'].get('CullMode', 0) == 2 or scenery_kinds.is_door_sheet(mat['name']))
 
 
+@step_clock.tally('convert')
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None, kept_only=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1674,7 +1793,14 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier).
     under: [(x0, x1, z0, z1)] in model units, the boxes of the things SF-5 took away that lay over the ground (SF-5b, area_rules.covered_ground):
-    the ground faces' vertices under them are repainted as the ground round them where `repaint_under` says (before any cut reads a colour)."""
+    the ground faces' vertices under them are repainted as the ground round them where `repaint_under` says (before any cut reads a colour).
+    kept_only: (a fill's thing) a group `skip_parts` takes from is cut to its kept parts before anything is walked or written (`kept_submesh`); only
+    root, skip_parts, lift, stand, authored, soft, place, rock_all and crowns go with it."""
+    if kept_only:
+        other = (clip, shift, thing_lift, bridge, bridge_dy, bridge_move, bridge_band, water_lift, water_to, water_level, band, bend, under, flat, open_cut,
+                 cut, tree_clip, lay, drop, collapsed)
+        if moves or seat_moves_only or any(x is not None for x in other):
+            raise ValueError('kept_only: an argument that reads the parts taken away')
     choose_ = (lambda *a: choose(*a, rock_all=True)) if rock_all else choose
     m = load_model(mdl_path)
     g = GLB()
@@ -1701,6 +1827,12 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # passed over here instead of being worked through to an empty mesh (the fills' converts were most of a map's time).
         if skip_parts and any(k[0] == gi for k in skip_parts) and all((gi, min(c)) in skip_parts for c in mesh_parts(mesh, len(cols[0]))):
             continue
+        skip_here, source, keep, source_mask = skip_parts, None, None, None
+        if kept_only and skip_parts and any(k[0] == gi for k in skip_parts):
+            full_cols = cols
+            mesh, cols, source, keep, source_mask = kept_submesh(m, mesh, cols, gi, skip_parts, texdir, soil_channel, crowns,
+                                                              f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}')
+            n, skip_here = len(keep), None
         pos = [tuple(v[:3]) for v in cols[0]]
         if clip:
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]
@@ -1735,9 +1867,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         drawn_pieces = None
         if drop is not None or stand is not None:
             gone0 = set()
-            if skip_parts and any(k[0] == gi for k in skip_parts):
+            if skip_here and any(k[0] == gi for k in skip_here):
                 for comp in mesh_parts(mesh, len(pos)):
-                    if (gi, min(comp)) in skip_parts:
+                    if (gi, min(comp)) in skip_here:
                         gone0.update(comp)
             tris0, tris0_slim = narrowed_standing(m, mesh, gone0, leave_out)
             # The tree each crown part hangs from: decided once from the file's own places (tree_crowns), never from where it is drawn.
@@ -1875,7 +2007,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 cols = dict(cols)
                 cols[7] = painted
                 colr = [c[soil_channel] / 255.0 for c in cols[7]]
-        if 7 in cols:
+        if 7 in cols and source is None:      # (a kept sub-mesh wears the paint its whole mesh took)
             # lawn-islands-read-as-soil: a few lawn cells inside dirt that no grass card stands in read as the dirt round them (a copy: `decoded` keeps the mesh's own)
             shader_of = lambda poly: m['materials'][poly['material']]['shader'] or ''
             ground_i = sorted({i for poly in mesh['polys'] if shader_of(poly).startswith('FieldGroundShader') for i in poly['faces']})
@@ -1886,7 +2018,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 cols[7] = painted
                 colr = [c[soil_channel] / 255.0 for c in cols[7]]
         tree_v = [i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader') for i in poly['faces']]
-        if tree_v:
+        if tree_v and source is not None:
+            nrm = kept_canopy_normals(pos, nrm, sorted(set(tree_v)), source, keep, full_cols, lift, stand)
+        elif tree_v:
             # S-9: the canopy normals depend on the positions only through their differences (a lift moves a whole
             # object), so a mesh converted again with its parts at the same relative places gets them from the first.
             y0 = pos[0][1] if pos else 0.0
@@ -1899,9 +2033,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # picture BY WORLD POSITION (a top-down mapping of the ground, tiled in world units), never its own picture
         # stretched along the slope it was a face of: it gets vertices of its own, standing up, with planar coordinates.
         gone = set()
-        if skip_parts and any(k[0] == gi for k in skip_parts):
+        if skip_here and any(k[0] == gi for k in skip_here):
             for comp in mesh_parts(mesh, len(pos)):
-                if (gi, min(comp)) in skip_parts:
+                if (gi, min(comp)) in skip_here:
                     gone.update(comp)
         flagged = {}
         uv_ext = {3: [], 4: []}
@@ -2003,6 +2137,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 f = poly['faces']
                 card = is_cut_card(m['materials'][poly['material']])
                 middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
+                hung = hung_cards([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], middles, lambda v: pos[v], open_cut, card_hangs) if card and card_hangs else set()
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -2011,9 +2146,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         continue
                     xz = [(pos[v][0], pos[v][2]) for v in tri]
                     near = squares_near(open_cut, open_bounds, xz)
-                    if not near:
+                    goes = card and middles[t // 3] in hung      # (a hung card goes whole, its triangles outside the squares too)
+                    if not near and not goes:
                         continue
-                    pieces, changed = card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
+                    pieces, changed = ([], True) if goes else card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
                     if not changed:
                         continue
                     if (pi, t) in flagged or (pi, t) in cuts:
@@ -2073,7 +2209,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                            lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
-        mask = light_mask(m, mesh, cols, texdir)
+        mask = light_mask(m, mesh, cols, texdir) if source is None else source_mask
         colours = [tuple(x / 255.0 for x in c) for c in cols[7]] if 7 in cols else ([(1.0, 1.0, 1.0, 1.0)] * n if mask else None)
         if colours is not None and len(pos) > n_old:
             colours = colours + col_ext
@@ -2231,7 +2367,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # `crowns` False (a battle arena): no fill and no census reads this file's trees, and an arena's trees are not laid out as a field's batched
         # forest is (btl_N_grass mesh 18 has crown parts with no trunk of their class): asking would stop the import for nothing.
         owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if crowns else {}
-        if owner:
+        if owner or (source is not None and source['owner']):      # (the whole mesh's crowns are named even where the kept parts hold none)
             # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
             # vertex numbers.
             g.j['meshes'][-1]['extras'] = dict(lg_crowns=owner_runs(owner), lg_mesh=grp['mesh'])

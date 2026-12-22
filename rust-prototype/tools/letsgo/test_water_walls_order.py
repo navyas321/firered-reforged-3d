@@ -19,8 +19,11 @@ def test_the_walls_are_written_after_the_water_pass_over_the_same_maps(monkeypat
 
 
 def test_both_import_paths_end_with_the_one_helper_and_no_walls_before_the_water_pass():
-    import inspect
-    src = inspect.getsource(imp.main)
+    # main is found by its name in the file as it is now: the line numbers an imported module remembers slip when the file grows under a running suite
+    import ast
+    with open(imp.__file__, encoding='utf-8') as fh:
+        text = fh.read()
+    src = next(ast.get_source_segment(text, n) for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == 'main')
     assert src.count('water_then_walls(') == 2, 'the one-worker path and the several-parts path'
     assert 'water_pass(out' not in src, 'no direct water pass in main: it runs inside water_then_walls'
     assert 'write_walls(out, made,' not in src, 'the one-worker path writes no walls of its own before the water pass'

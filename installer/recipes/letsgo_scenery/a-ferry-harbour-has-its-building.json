@@ -1,0 +1,17 @@
+{
+  "id": "a-ferry-harbour-has-its-building",
+  "areas": [
+    "three_isle_port",
+    "navel_rock_exterior",
+    "birth_island_exterior",
+    "two_island",
+    "four_island",
+    "five_island",
+    "six_island",
+    "seven_island",
+    "one_island"
+  ],
+  "changes": "The ferry harbour you walk into on the Sevii islands had no building: only blocks stood there. A house of the island's own now stands in the harbour's cells, its door where you go in.",
+  "gains": "buildings at the island ferry harbours",
+  "at": "1.3.2"
+}
