@@ -1269,8 +1269,14 @@ pub(super) fn fade_made_rock(
             Some(h) => h.clone(),
             None => {
                 let Some(base) = standard.get(&material.0) else { continue };
+                let mut base = base.clone();
+                if firered_native_prototype::cutaway::made_dark(&name.0) {
+                    // gate-grey-slab: a black doorway answers no light; the plain material's sheen drew it as a grey slab under the sun.
+                    base.base_color = Color::BLACK;
+                    base.reflectance = 0.;
+                }
                 let handle = field.add(FieldMaterial {
-                    base: base.clone(),
+                    base,
                     extension: LgExt {
                         p: LgParams {
                             kind: 0,
