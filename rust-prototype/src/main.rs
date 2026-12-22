@@ -1705,6 +1705,7 @@ fn main() {
         .add_systems(Update, models::warm.after(models::cache))
         .add_systems(Update, models::late_clips.before(models::update))
         .add_systems(Update, models::ride_mount.after(models::update))
+        .add_systems(Update, models::ride_clock.after(models::update).after(models::ride_mount))
         .add_systems(Update, |sim: Res<Simulation>, mut last: Local<String>| {
             // crash-log.txt says which map the player was on.
             if *last != sim.game.map {
