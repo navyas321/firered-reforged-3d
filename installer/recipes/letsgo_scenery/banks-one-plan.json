@@ -67,5 +67,5 @@
   ],
   "changes": "Every bank is made by one rule. Each edge of land over water has one face: the model's own where it closes a whole side, otherwise one made to the finished ground, wearing the picture that fits the land (sand under a beach, rock under rock, never grass or a single tile's picture). No ground is left lying over the water, each water body has one bed, and the foam lies flat along the edge.",
   "gains": "banks without gaps, double walls, ground floating on the water or faces that wear the wrong picture",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }
