@@ -1,0 +1,11 @@
+{
+  "id": "a-cave-door-under-the-sky-has-a-mouth",
+  "areas": [
+    "mt_ember_exterior",
+    "four_island",
+    "navel_rock_exterior"
+  ],
+  "changes": "The cave doors on Mt. Ember, Four Island and Navel Rock have their cave mouth",
+  "gains": "you can see where to go in",
+  "at": "1.4.0"
+}

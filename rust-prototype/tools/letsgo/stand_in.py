@@ -5,6 +5,7 @@ Pure Python: no game file is read here.
 """
 import collections
 import math
+import os
 import re
 import statistics
 
@@ -285,6 +286,19 @@ PIER_GROUND = {
 }
 
 
+def spring_rim_picture(dst):
+    """The hot spring's rim: FireRed's red-brown stone as a small square picture, a darker joint between the stones."""
+    from PIL import Image
+    out = Image.new('RGB', (64, 64), SPRING_RIM_RGB)
+    joint = tuple(int(v * 0.7) for v in SPRING_RIM_RGB)
+    for y in range(64):
+        for x in range(64):
+            if y % 32 < 2 or (x + 16 * (y // 32)) % 32 < 2:
+                out.putpixel((x, y), joint)
+    out.save(dst)
+    return dst
+
+
 def plank_picture(src, dst):
     """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
     from PIL import Image
@@ -304,6 +318,10 @@ def plank_picture(src, dst):
 # FireRed's plain grass and its flowers, so the plain grass wore Cinnabar's soil and the yellow paths of Three Island and the Water
 # Labyrinth's yellow patch wore grass, BUG-7a94a54c.)
 YELLOW = (238, 230, 139)       # FireRed's sand yellow: 9 in 10 of the pixels of the islands' MB_SAND metatiles (the census)
+SAND_TILES = frozenset((0xD9,))      # FireRed draws it as sand with no sand behaviour (BUG-48d7ae15: Navel Rock's ground)
+# the bare rock walls of Navel Rock, Mt. Ember and Kindle Road (secondary/sevii_islands_123): FireRed draws no grass on them
+BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359, 0x35B,
+                                                       0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 YELLOW_GROUND = {
     'primary/general': frozenset((126, 127, 151, 152, 153, 154, 160, 162, 163, 164, 165, 166, 168, 170, 171, 172, 173, 174, 175, 188, 192,
                                   193, 200, 201, 212, 219, 220, 221, 228, 258, 259, 260, 261, 268, 269, 270, 276, 277, 278, 284, 285, 286,
@@ -349,7 +367,7 @@ def cell_class(fm, x, z, yellow=None):
     cells = fm.get('cells') or []
     if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in PIER_GROUND.get(t, ()) for t in fm.get('tilesets') or []):
         return 'plank'
-    if b in (MB_SAND, MB_SHALLOW_WATER):
+    if b in (MB_SAND, MB_SHALLOW_WATER) or len(cells) == len(behaviours) and cells[z * w + x] & 0x3ff in SAND_TILES and 'primary/general' in (fm.get('tilesets') or []):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
         return 'rock'
@@ -395,38 +413,35 @@ def shown_picture_of(shown, names):
     return of
 
 
+# no-flat-strip (BUG-03882d61), rule P: a class's picture that is DATA, not searched: the donor only says how many of it lie on a tile. The rock's was
+# searched among the donor's flat faces, and one donor showed none but a cliff's side strip flat: brown planks on 15 to 121 cells of an island.
+CLASS_PICTURE_NAMES = {'rock': 'rock01_com'}
+
+
 def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
     (SeviiError, naming the map and the class)."""
-    area, by_material, steep = {}, {}, {}
+    area, by_material = {}, {}
     for m, t in faces:
-        ny = _normal_y(t)
-        if abs(ny) < FLOOR_NORMAL:
-            for pic in picture_of(m):
-                steep[pic] = steep.get(pic, 0.0) + _area(t)
-        if ny < FLOOR_NORMAL:
+        if _normal_y(t) < FLOOR_NORMAL:
             continue
         a = _area(t)
         for pic in picture_of(m):
             area[pic] = area.get(pic, 0.0) + a
             by_material[(pic, m)] = by_material.get((pic, m), 0.0) + a
-    # BUG-305f1886: a cliff or rock picture the donor shows on more steep area than flat is a cliff's SIDE picture: laid flat it is a plank. No class wears one.
-    # Only a cliff's or rock's picture is judged so: the ground pictures (grass, soil, sand) are ground whatever a cliff of the donor wears them on (Cinnabar's grass01_com shows
-    # on more steep area than flat on the made files, its cliffs' grassy sides, and is every island's grass).
-    rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
-    area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
     for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
             continue
-        got = [(a, p) for p, a in area.items() if re.match(pat, p)]
-        if not got:
-            raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        # h04 316/325: a cliff picture, however flat its donor shows it, is a strip made for a side (cliff01_com: 512 by 128): the rock floor takes a rock picture when there is one
-        pic = max(got, key=lambda ap: (not ap[1].startswith('cliff'), ap))[1]
-        out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
+        pic = CLASS_PICTURE_NAMES.get(cls)
+        if pic is None:
+            got = [(a, p) for p, a in area.items() if re.match(pat, p)]
+            if not got:
+                raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
+            pic = max(got)[1]
+        out[cls] = (pic, max(((a, m) for (p, m), a in by_material.items() if p == pic), default=(0.0, None))[1])
     return out
 
 
@@ -615,7 +630,9 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
-SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far out past the wall's foot, its top just over the floor
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.2      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far into the pool, its top this far over the floor
+SPRING_STEP_UP = 0.1      # tiles: the rim on a side one walks in from: a low step, not a wall
+SPRING_RIM_RGB = (166, 131, 120)      # FireRed's own: the mean of the red-brown stone round Ember Spa's water (its metatiles' pictures)
 
 
 def terrace_looks(mat_tris, looks):
@@ -861,7 +878,7 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     if 'band_height' not in looks:
         return made
     made.setdefault('top', [])
-    made.update(wall2=[], ledge=[], lip=[])
+    made.update(wall2=[], ledge=[], lip=[], rim=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
     def ends(x, z, side):
         sx, sz = side
@@ -897,12 +914,33 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
         if (x, z, side) in rimmed:
             o, up, foot = out[0] + SPRING_RIM_OUT, ground(x, z) + SPRING_RIM_UP, ground(x + side[0], z + side[1])
-            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
-            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            made['rim'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            back = [at(a, 0, foot), at(b, 0, foot), at(b, 0, up), at(a, 0, up)]      # the cell's edge, both ways round: the water's sheet and its bed end inside the rim
+            made['rim'] += [back, back[::-1]]
+            made['rim'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
             for p in (a, b):
                 if met[p] == 1:
                     end = [at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)]
-                    made['lip'] += [end, end[::-1]]
+                    made['rim'] += [end, end[::-1]]
+    height = len(fm['tiles'])
+    for z in range(height):
+        for x in range(width):
+            if not spring(x, z):
+                continue
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):      # the sides one walks in from: FireRed's steps
+                nx, nz = x + dx, z + dz
+                if spring(nx, nz) or not (0 <= nx < width and 0 <= nz < height) or is_wall(nx, nz):
+                    continue
+                a, b = ends_of_step = ((x + dx * .5 - dz * .5, z + dz * .5 + dx * .5), (x + dx * .5 + dz * .5, z + dz * .5 - dx * .5))
+                up, foot = ground(nx, nz) + SPRING_STEP_UP, ground(x, z)
+                edge = lambda p, y: (p[0], y, p[1])
+                into = lambda p, y: (p[0] - dx * SPRING_RIM_OUT, y, p[1] - dz * SPRING_RIM_OUT)
+                back = [edge(a, foot), edge(b, foot), edge(b, up), edge(a, up)]
+                face = [into(a, foot), into(b, foot), into(b, up), into(a, up)]
+                made['rim'] += [back, back[::-1], face, face[::-1], [edge(a, up), into(a, up), into(b, up), edge(b, up)]]
+                for p in ends_of_step:
+                    end = [edge(p, foot), into(p, foot), into(p, up), edge(p, up)]
+                    made['rim'] += [end, end[::-1]]
     return made
 
 
@@ -984,6 +1022,61 @@ def rock_faces(cells, open_sides, ground, height, least):
     return dict(wall=quads)
 
 
+WHITE_STEPS = frozenset((0x89, 0x91))      # FireRed's grey steps with white edges (Bond Bridge, Water Path, Navel Rock, the Sevii ledges)
+STEP_NOSE = 0.12                             # tiles: how wide a tread's white edge is
+STEP_GREY, STEP_WHITE = (123, 123, 131), (232, 238, 248)      # read from metatile 0x91 of general
+STEP_EDGE = 0.05      # tiles: how high a stone tread's front edge stands over the walked ground
+
+
+def rock_steps(fm, ground, noses=None):
+    """sevii-rock-steps (BUG-9f535b9a): (treads, fronts) for FireRed's rock stairs (MB_ROCK_STAIRS), two treads a cell across the way up, each flat at the
+    ground of its middle and STEP_EDGE over it, with its front edge down to the ground there. The way down is the cell's lowest side; on level ground, south."""
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    treads, fronts = [], []
+    for i, b in enumerate(behaviours):
+        if b != MB_ROCK_STAIRS:
+            continue
+        x, z = i % w, i // w
+        low = min(((0, 1), (0, -1), (1, 0), (-1, 0)), key=lambda d: ground(x + d[0] / 2, z + d[1] / 2))
+        if ground(x, z) - ground(x + low[0] / 2, z + low[1] / 2) <= 0.02:
+            low = (0, 1)
+        dx, dz = low
+        at = lambda s, t: (x + dx * s + abs(dz) * t, z + dz * s + abs(dx) * t)      # s: down the stairs, t: across them
+        for s0, s1 in ((-0.5, 0.0), (0.0, 0.5)):
+            top = ground(*at((s0 + s1) / 2, 0)) + STEP_EDGE
+            corners = [at(s, t) for s in (s0, s1) for t in (-0.5, 0.5)]
+            x0, x1 = min(c[0] for c in corners), max(c[0] for c in corners)
+            z0, z1 = min(c[1] for c in corners), max(c[1] for c in corners)
+            treads.append([(x0, top, z0), (x1, top, z0), (x1, top, z1), (x0, top, z1)])
+            if noses is not None:      # the white edge along the tread's lower side
+                edge = [at(sn, t) for sn in (s1 - STEP_NOSE, s1) for t in (-0.5, 0.5)]
+                x0, x1 = min(c[0] for c in edge), max(c[0] for c in edge)
+                z0, z1 = min(c[1] for c in edge), max(c[1] for c in edge)
+                y = top + 0.004
+                noses.append([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
+            # the edge's two ends, so ordered that its face looks down the stairs
+            a, c = at(s1, -0.5 * (dz - dx)), at(s1, 0.5 * (dz - dx))
+            ya, yc = min(ground(*a), top), min(ground(*c), top)
+            if top - min(ya, yc) > 0.005:
+                fronts.append([(a[0], top, a[1]), (a[0], ya, a[1]), (c[0], yc, c[1]), (c[0], top, c[1])])
+    return treads, fronts
+
+
+def picture_size(path):
+    """(width, height) of a picture file: a PNG, or the KTX2 a glb holds (material_picture writes a donor's picture out as it lies there)."""
+    import struct
+
+    import mips
+    with open(path, 'rb') as f:
+        head = f.read(28)
+    if mips.is_ktx2(head):
+        return struct.unpack_from('<II', head, 20)
+    from PIL import Image
+    with Image.open(path) as im:
+        return im.size
+
+
 def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
     own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
@@ -993,6 +1086,10 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     for kind, quads in sorted(faces.items()):
         if not quads:
             continue
+        if (kind.startswith('floor') or kind in ('top', 'ledge')) and pictures[kind] and os.path.exists(pictures[kind]):      # rule P: a strip cannot reach a face that looks up, whatever chose it
+            wide, high = picture_size(pictures[kind])
+            if wide >= 3 * high:
+                raise SeviiError(f'{os.path.basename(path)}: the kind {kind} looks up and its picture {os.path.basename(pictures[kind])} is a strip ({wide} by {high})')
         pos, nrm, uv, idx = [], [], [], []
         r = rates[kind]
         for q in quads:
@@ -1000,7 +1097,7 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind in ('wall', 'wall2', 'top', 'ledge') and ny / ln >= FLOOR_NORMAL:
+            if kind in ('wall', 'wall2', 'top', 'ledge', 'rim') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):
@@ -1050,3 +1147,44 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
             del g.j[k]
     g.save(path)
     return path
+
+
+def step_faces(fm, ground, rock, rate, work):
+    """(faces, pictures, rates) of a made island's stairs for write_faces: FireRed's white-edged step tiles (WHITE_STEPS) as grey treads with a white edge, its
+    other rock stairs in the island's rock picture `rock` (its rate `rate`); empty where the map has no stairs. kindle-road-steps (BUG-26a22704)."""
+    from PIL import Image
+    cells = fm.get('cells') or []
+    faces, pictures, rates = {}, {}, {}
+    for white in (True, False):
+        mine = dict(fm, behaviors=[b if (white == (i < len(cells) and cells[i] & 0x3ff in WHITE_STEPS)) else 0 for i, b in enumerate(fm.get('behaviors') or [])])
+        noses = [] if white else None
+        treads, fronts = rock_steps(mine, ground, noses)
+        if not treads:
+            continue
+        if not white:
+            faces.update(floor_step=treads, stepfront=fronts)
+            for kind in ('floor_step', 'stepfront'):
+                pictures[kind], rates[kind] = rock, rate
+            continue
+        faces.update(floor_greystep=treads, greyfront=fronts, floor_nose=noses)
+        for kind, rgb in (('floor_greystep', STEP_GREY), ('greyfront', STEP_GREY), ('floor_nose', STEP_WHITE)):
+            png = os.path.join(work, 'step_%s.png' % kind)
+            Image.new('RGB', (16, 16), rgb).save(png)
+            pictures[kind], rates[kind] = png, 1.0
+    return faces, pictures, rates
+
+
+def bare_rock_tops(fm):
+    """Whether most of the map's rock walls are FireRed's bare rock (BARE_ROCK)."""
+    ids = set().union(*(BARE_ROCK.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    w = len(fm['tiles'][0])
+    walls = [c & 0x3ff for i, c in enumerate(fm.get('cells') or []) if fm['tiles'][i // w][i % w] == 'X' and c & 0x3ff >= 640]
+    return 2 * sum(c in ids for c in walls) > len(walls)
+
+
+def rock_tops(fm, faces, pictures, rates):
+    """navel-rock-exterior-133: on a map of bare rock the tops and the lips of its walls wear the donor's rock ground, not its grass."""
+    if 'floor_rock' in pictures and bare_rock_tops(fm):
+        for kind in ('top', 'lip', 'ledge'):
+            if faces.get(kind):
+                pictures[kind], rates[kind] = pictures['floor_rock'], rates['floor_rock']

@@ -662,6 +662,21 @@ def cliff_triangles(m, root, prefix):
     return out
 
 
+def placed_triangles(m, root):
+    """Every triangle ((material name, [(x, y, z)]) in tiles) of the model `m` at `root`, as the scene written from it holds them before the ground is shaped."""
+    tx, tz, s = root
+    out = []
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                out.append((name, [(cols[0][v][0] * s + tx, cols[0][v][1] * s, cols[0][v][2] * s + tz) for v in f[t:t + 3]]))
+    return out
+
+
 def _holds(tri, x, z):
     """Whether the top-down shape of a triangle ((x, y, z) points) holds the point (x, z)."""
     (ax, _, az), (bx, _, bz), (cx, _, cz) = tri

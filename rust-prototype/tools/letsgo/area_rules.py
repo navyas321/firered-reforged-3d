@@ -34,6 +34,15 @@ def cell_hash(x, z):
 ROCK_WHOLE = 0.9   # R24: Routes 24 and 25 stand a rock fill only from rock pieces at least this wide (cells): a pebble on every cell of a rock mass left it bare
 
 
+MB_CYCLING_ROAD_WATER = 0x1B
+
+
+def cycling_water(fm):
+    """route17-canals (BUG-18d92d0a): the water under the Cycling Road: open cells of this behaviour, which FireRed draws as water and RED surfs."""
+    behaviours, w = fm.get('behaviors') or [], len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(behaviours) if b == MB_CYCLING_ROAD_WATER}
+
+
 def roofed_water(fm):
     """BUG-1aadb31e (Vermilion (11..15,14)): the cells under a roof that stands out over the water: passable cells at the water's own elevation (1, behaviour 0) with no
     way to them from land. FireRed draws water under the roof; a walk deck laid on them stood apart in the sea."""
@@ -1973,6 +1982,32 @@ def _tri_centres(tris):
     return e[4]
 
 
+def past_the_warp(parts, src_face, dst_face, k, ground, fm, cells, at, opening, kx=1.0, kz=1.0):
+    """safari-center-tan-sheet (BUG-bab8a30e): a way out one walks into (its arrow points the way the building's door faces, so the building stands on the
+    walker's side) whose building walls in cells FireRed walks stands past the warp instead, mirrored over the cells' far side: its door faces the walker and
+    FireRed draws its roof there. Returns {dst, kxz, axis (0 = x, 2 = z), plane} of the mirrored placement, or None (not such a way out, nothing walled in,
+    or the mirror walls cells in too)."""
+    behaviours, w = fm.get('behaviors') or [], len(fm['tiles'][0])
+    arrows = {world_fit.ARROW_WARPS[b] for b in (behaviours[z * w + x] for x, z in cells if behaviours) if b in world_fit.ARROW_WARPS}
+    if arrows != {opening}:
+        return None
+    inside = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c not in 'XW'} - {tuple(c) for c in cells}
+
+    def shut(dst, ax, az):      # (the tall measure: a house with a door in its front is open at walking height; its roof covers the cells all the same)
+        return walled_in(_placed_samples(parts, src_face, dst, k, ground, None, ax, az, tall=True, walk=walked(fm))[0], inside)
+
+    if not shut(dst_face, kx, kz):
+        return None
+    step = {'up': -0.5, 'down': 0.5, 'left': -0.5, 'right': 0.5}[opening]
+    i = 0 if opening in ('left', 'right') else 1
+    plane = at[i] + step
+    dst = tuple(2 * plane - v if n == i else v for n, v in enumerate(dst_face))
+    kxz = (-kx, kz) if i == 0 else (kx, -kz)
+    if shut(dst, *kxz):
+        return None
+    return dict(dst=dst, kxz=kxz, axis=0 if i == 0 else 2, plane=plane)
+
+
 def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None, stop=None):
     """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
     triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
@@ -3699,9 +3734,15 @@ def fill_kind(fm, x, z):
             # A building's own cells its Let's Go building leaves bare take undergrowth (the kit's rule, WR-3): a
             # second building on them would be a building FireRed does not have.
             return 'tree'
-    if harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+    if quay_edge(fm, x, z):
         return 'fence'
     return 'rock'
+
+
+def quay_edge(fm, x, z):
+    """R6: whether (x, z) is a cell of a harbour on the water's edge."""
+    w = len(fm['tiles'][0])
+    return harbour(fm) and any(0 <= x + dx < w and 0 <= z + dz < len(fm['tiles']) and fm['tiles'][z + dz][x + dx] == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))
 
 
 DOOR_LINE = 2      # pewter-museum-rocks: how far in front of a door (cells, in a straight line) no mound stands
@@ -4337,6 +4378,8 @@ class LowFills:
                 order.setdefault(n, len(order))
             first = 'fence' if kind == 'fence' else 'rock'
             ranked = sorted(pool, key=lambda s: (s[1]['kind'] != first, order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
+            if kind == 'fence' and quay_edge(fm, x, z):      # R6, rock on the jetty: a quay's end takes a fence, never a boulder
+                ranked = [s for s in ranked if s[1]['kind'] == 'fence']
             fits = []
             for n, t in ranked:
                 k = _inside_cell(t)
