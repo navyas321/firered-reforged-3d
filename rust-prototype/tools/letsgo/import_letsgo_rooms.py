@@ -2348,6 +2348,29 @@ def without_hanging(tris, floor):
     return [t for u, ts in units.items() if u not in hung for t in ts], [boxes[u][2] for u in sorted(hung)]
 
 
+def raised(tris, reach):
+    """N5 (gate-1f-stair): triangles stretched upward about their lowest point until they stand `reach` high (a flight lower than the floor it leads to); the
+    plan is not touched. `tris` itself where they reach it."""
+    used = [t[2][0][v][1] for t in tris for v in t[1]]
+    low, high = min(used), max(used)
+    if high - low >= reach - 1e-9 or high - low <= 1e-9:
+        return tris
+    k = reach / (high - low)
+
+    def upright(n, k=k):
+        x, y, z = n[0], n[1] / k, n[2]
+        length = math.sqrt(x * x + y * y + z * z) or 1.0
+        return (x / length, y / length, z / length)
+    memo, out = {}, []
+    for mi, f, cols, nr in tris:
+        if id(cols) not in memo:
+            pos = [(p[0], low + (p[1] - low) * k, p[2]) + tuple(p[3:]) for p in cols[0]]
+            memo[id(cols)] = (cols.moved(pos), Normals(lambda nr=nr: [upright(n) for n in nr]))
+        c2, nn = memo[id(cols)]
+        out.append((mi, f, c2, nn))
+    return out
+
+
 def turned(tris, quarter, centre):
     """Triangles with positions and normals turned about y by `quarter` quarter turns (+x -> +z for 1) about the
     centre, with fresh columns per source mesh."""
@@ -2749,13 +2772,21 @@ def cut_to_cells(own, name, kind, laid, words):
     run = 2 if q in (0, 2) else 0
     size = ((e[2 - run][1] - e[2 - run][0]) / UNIT, (e[1][1] - e[1][0]) / UNIT, (e[run][1] - e[run][0]) / UNIT)
     record = {"flight": own.name(flight), "way": way, "flight_size": [round(v, 3) for v in size], "cells": [cells[0], cells[1]]}
-    if size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6:
+    fits = size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6
+    low_one = way == "up" and e[1][1] - e[1][0] < STAIRS_REACH      # N5: the room's own flight, raised to the floor it leads to, never another room's
+    if fits and not low_one:
         how = f"own room, D-1023: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) fits its {cells[0]} x {cells[1]} cells unscaled"
         return (own, flight, own.extent([flight]), None, None, 1.0, how), None
-    window = cells_window(tris, e, q, cells)
-    kept, clipped, capped = clip_to_window(tris, window)
+    if fits:
+        window, kept, clipped, capped = ((e[0][0], e[0][1]), (e[2][0], e[2][1])), tris, 0, 0
+    else:
+        window = cells_window(tris, e, q, cells)
+        kept, clipped, capped = clip_to_window(tris, window)
     if not kept:
         raise SystemExit(f"rooms: {name}: {kind}: {own.name(flight)} keeps no triangle in its cells' window {window} (D-1104)")
+    if way == "up":      # after the cut, which may take the flight's top: what is kept stands to the reach
+        lower = raised(kept, STAIRS_REACH)
+        low_one, kept = low_one or lower is not kept, lower
     bone, _, k = own.objects[flight] if flight in own.objects else (flight, None, None)
     obj = len(own.m["bones"]) + len(own.objects)
     own.objects[obj] = (bone, kept, "cut" if k is None else f"{k}cut")
@@ -2771,6 +2802,8 @@ def cut_to_cells(own, name, kind, laid, words):
     record.update({"window": [[round(v / UNIT, 3) for v in window[0]], [round(v / UNIT, 3) for v in window[1]]], "entry": q, "clipped": clipped, "caps": capped})
     how = (f"own room, D-1104: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) does not fit its {cells[0]} x {cells[1]} "
            f"cells: cut to them from its entry, unscaled: {clipped} triangles clipped on the planes, {capped} cap quads close the cut faces")
+    if low_one:
+        how += f"; raised to the {STAIRS_REACH / UNIT:.2f} it leads to (N5)"
     return (own, obj, own.extent([obj]), None, None, 1.0, how), record
 
 
@@ -3937,7 +3970,7 @@ ESCALATOR_RISE = 2.6      # an escalator reaches what it leads to: 0.9 of the wa
 ESCALATOR_TREADS = 13
 
 
-def _escalator(out, w, d, colour, up, treads=None, rise=None):
+def _escalator(out, w, d, colour, up, treads=None, rise=None, picture=None):
     """borrowed-furn-b (the Pokemon Centers' escalators): Let's Go's Center is one floor and no model draws a way between floors, so none is taken from a house or a gate (a flight of
     stairs is another kind of thing): a belt of 13 treads made on FireRed's cells (`w` wide, `d` long, a hand's width less across), rising (up) from the front (+z, y = 0) to the back
     to ESCALATOR_RISE, or (down) sinking from y = 0 to -ESCALATOR_RISE; a rail on each side stepped with the treads. Facing south."""
@@ -3956,8 +3989,11 @@ def _escalator(out, w, d, colour, up, treads=None, rise=None):
         rails = [("prism", x - 0.06, x + 0.06, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, front - 0.05, hz - 0.08), (x + 0.03, front + 0.56, hz - 0.02)) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, back - 0.05, -hz + 0.02), (x + 0.03, back + 0.56, -hz + 0.08)) for x in (-hx * 0.9, hx * 0.9)]
-        return _made_parts(out, [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
-                                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)])
+        parts = [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
+        if picture:      # BUG-1f1cbd9d: the room's own picture on the flight; the colour only shades it
+            parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (1.0, 0.7, 0.5))]
+        return _made_parts(out, parts)
     treads, rails = [], []
     for i in range(n):
         z1 = hz - i * dz
@@ -4022,12 +4058,38 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
 
-def stairs_up_piece(out, w, d, colour=None):
+def stairs_up_piece(out, w, d, colour=None, picture=None):
     """borrowed-furn-b (the Route gates' stairs, 1F): the gate's own model draws no flight that fits and a house's stairs are another kind of building's, so none is taken: a flight made
     over FireRed's cells (`w` wide, `d` long), a step to every 0.45 of its run, rising from the front (+z, where one steps on, y = 0) to the height it leads to (ESCALATOR_RISE), a
     banister each side stepped with the treads. Facing south. A flight rises no more than its run (BUG-d147ac5c: 2.6 in the one cell of the
     Celadon Hotel's flight stood as a ladder, taller than the wall)."""
-    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d))
+    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d), picture=picture)
+
+
+def stairs_down_piece(out, w, d, colour=None, picture=None):
+    """N5: a way down where the room's model has no flight of its own: the made flight mirrored into the floor, from its front (+z, y = 0) down by the rise of
+    the made flight up, between two dark sides that end at the floor, a rail over each side. Facing south."""
+    hx, hz = max(w - 0.2, 0.3) / 2, d / 2
+    n = max(4, round(d / 0.45))
+    dz, step = d / n, min(ESCALATOR_RISE, d) / n
+    treads = [((-hx * 0.8, -step * (i + 1) - 0.08, hz - (i + 1) * dz), (hx * 0.8, -step * (i + 1), hz - i * dz)) for i in range(n)]
+    xs = (-hx * 0.9, hx * 0.9)
+    sides = [((x - 0.06, -step * n - 0.08, -hz), (x + 0.06, 0.0, hz)) for x in xs]
+    rails = [((x - 0.05, 0.55, -hz), (x + 0.05, 0.65, hz)) for x in xs]
+    rails += [((x - 0.03, 0.0, z - 0.03), (x + 0.03, 0.56, z + 0.03)) for x in xs for z in (-hz + 0.05, hz - 0.05)]
+    parts = [("treads", tone(colour, (0.55, 0.55, 0.60, 1.0), 0.9), treads), ("sides", tone(colour, (0.16, 0.16, 0.19, 1.0), 0.3), sides),
+             ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
+    if picture:
+        parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (0.85, 0.35, 0.5))]
+    return _made_parts(out, parts)
+
+
+def flight_picture(how, entry, copies, dest):
+    """room-stairs-grey (BUG-1f1cbd9d): the picture a made flight of stairs wears, the room's own wall picture (the file `copies` puts there for `entry["wall"]`), or None."""
+    if how not in ("stairs_up", "stairs_down") or not entry.get("wall"):
+        return None
+    worn = os.path.join(dest, os.path.basename(entry["wall"]["texture"]))
+    return next((src for src, dst, *_ in copies if dst == worn), None)
 
 
 APART_KINDS = ("plant",)      # things that stand one by one: never one piece over a group's box
@@ -4049,7 +4111,7 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
+COLOURED = ("office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up", "stairs_down",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
@@ -4440,7 +4502,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         maker = {"door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece}[how]
+                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "stairs_down": stairs_down_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece}[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
@@ -5817,7 +5879,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
             maker = MAKERS[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
-            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
+            worn = flight_picture(how, entry, copies, dest)
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else
@@ -6368,7 +6431,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 
 MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
+               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "stairs_down": stairs_down_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece})
 
 
