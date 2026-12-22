@@ -712,13 +712,15 @@ class GLB:
         self.j['buffers'] = [dict(byteLength=self.size)]
         js = json.dumps(self.j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
-        with open(path, 'wb') as f:
+        tmp = '%s.%d.part' % (path, os.getpid())      # a run cut off here leaves no half file under the name a later run takes
+        with open(tmp, 'wb') as f:
             f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + self.size))
             f.write(struct.pack('<II', len(js), 0x4E4F534A))
             f.write(js)
             f.write(struct.pack('<II', self.size, 0x004E4942))
             for piece in self.pieces:
                 f.write(piece)
+        bntx.put_whole(tmp, path)
 
 # D-505 (Route 3's pale dirt patches): the ground's grass and soil pictures are blended by the soil weight at each vertex, as Let's Go's
 # terrain does, not picked one per face (S-24's cut line left whole faces of the paler grass picture inside a dirt path). The grass picture

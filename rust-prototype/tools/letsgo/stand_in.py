@@ -5,6 +5,7 @@ Pure Python: no game file is read here.
 """
 import collections
 import math
+import os
 import re
 import statistics
 
@@ -328,15 +329,30 @@ PIER_GROUND = {
 }
 
 
+def save_picture(img, path):
+    """gf2glb.save_picture: a derived picture, whole or not at all."""
+    import gf2glb
+    gf2glb.save_picture(img, path)
+
+
+def put_picture(data, path):
+    """A picture's own bytes (a KTX2 file out of a made glb: read it with picture_rgba) put at `path` whole or not at all."""
+    import bntx
+    tmp = '%s.%d.part' % (path, os.getpid())
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    bntx.put_whole(tmp, path)
+
+
 def plank_picture(src, dst):
     """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
     from PIL import Image
-    with Image.open(src) as im:
-        top = im.convert('RGBA').crop((0, 0, im.width, im.height // 2))
+    im = picture_rgba(src)
+    top = im.crop((0, 0, im.width, im.height // 2))
     out = Image.new('RGBA', (top.width, top.height * 2))
     out.paste(top, (0, 0))
     out.paste(top, (0, top.height))
-    out.save(dst)
+    save_picture(out, dst)
     return dst
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
@@ -803,7 +819,7 @@ def material_picture(path, material, dest):
         if tex is None:
             return None
         view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
-        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        put_picture(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']], dest)
         return dest
     return None
 
@@ -823,7 +839,7 @@ def named_picture(path, name, dest):
         if tex is None:
             return None
         view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
-        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        put_picture(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']], dest)
         return dest
     return None
 
@@ -1177,5 +1193,5 @@ def tinted(path, target, dest):
             px[..., i] *= target[i] / max(mean[i], 1e-9)
         else:
             px[..., i] = 255 - (255 - px[..., i]) * (255 - target[i]) / max(255 - mean[i], 1e-9)
-    Image.fromarray(np.clip(np.rint(px), 0, 255).astype(np.uint8), 'RGBA').save(dest, 'PNG')
+    save_picture(Image.fromarray(np.clip(np.rint(px), 0, 255).astype(np.uint8), 'RGBA'), dest)
     return dest
