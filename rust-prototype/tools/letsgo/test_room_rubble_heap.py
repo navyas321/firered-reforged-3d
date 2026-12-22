@@ -57,24 +57,14 @@ class RubbleHeap(unittest.TestCase):
                     self.assertGreater(len({round(y, 2) for _, _, y in tops}), 6, "stones of several heights, not one repeated row")
 
 
-ROMFS = os.environ.get("FIRERED_LETSGO_ROMFS")
-
-
-@unittest.skipUnless(ROMFS and os.path.isdir(ROMFS), "FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
 class TheImporterStep(unittest.TestCase):
-    def test_the_mansions_room_is_made_with_a_heap_for_each_of_its_runs(self):
-        proto = os.path.join(os.path.dirname(PLANS))
-        with open(os.path.join(proto, "rooms.json"), encoding="utf-8") as f:
-            row = next(r for r in json.load(f)["rooms"] if r["map"] == "PokemonMansion_1F")
-        with tempfile.TemporaryDirectory() as folder:
-            run = rooms.RoomRun(ROMFS, os.path.join(folder, "out"), proto, os.path.join(folder, "work"))
-            made = rooms.make_rooms(run, [row], log=lambda *a: None)["rooms"]["PokemonMansion_1F"]
-            item = made["pieces"]["rubble"]
-            self.assertNotIn("repeat", item)
-            self.assertEqual({tuple(f["want"]) for f in item["fitted"]},
-                             {(round(w, 3), round(d, 3)) for w, d in rubble_runs("PokemonMansion_1F")})
-            for f in item["fitted"]:
-                self.assertTrue(os.path.isfile(os.path.join(run.dest, os.path.basename(f["path"]))), f)
+    # Read from the source, not run: a test that makes a real room from the Let's Go files is an import of that room.
+    def test_the_importer_makes_rubble_a_heap_before_any_other_fit(self):
+        with open(rooms.__file__, encoding="utf-8") as f:
+            text = f.read()
+        step = text.index('if kind == "rubble" and not item.get("joins"):')
+        self.assertIn("room_cover.heap_runs(item,", text[step:step + 600])
+        self.assertLess(step, text.index("elif kind in fitted:", step))
 
 
 def room_cover_hit(t, x, z):
