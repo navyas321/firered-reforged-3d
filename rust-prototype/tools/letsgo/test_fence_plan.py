@@ -150,3 +150,9 @@ def test_a_span_placed_by_its_scale_and_turn_ends_on_the_next_post():
         assert all(abs(o + g - e) < 1e-9 for o, g, e in zip((x, y, z), got, end)), (end, got)
         assert abs(turned(q, (0.0, 0.0, 1.0))[1]) < 1e-9, 'the rail is not rolled onto its side'
         assert posts == run['posts']
+
+
+def test_the_models_triangles_are_read_as_joined_pieces_with_their_boxes():
+    post = lambda x: [((x - 0.1, 0.0, 1.0), (x + 0.1, 0.0, 1.0), (x, 0.4, 1.1))]
+    got = F.model_pieces(post(1.0) + post(2.0))
+    assert [len(p['tris']) for p in got] == [1, 1] and [p['box'] for p in got] == [(0.9, 1.1, 1.0, 1.1), (1.9, 2.1, 1.0, 1.1)]

@@ -347,3 +347,13 @@ def placements(run, length):
         cy, sy, cp, sp = math.cos(yaw / 2), math.sin(yaw / 2), math.cos(pitch / 2), math.sin(pitch / 2)
         spans.append((x0, y0, z0, (math.hypot(flat, rise) / length, 1.0, 1.0), (sy * sp, sy * cp, cy * sp, cy * cp)))      # about y after about z
     return posts, spans
+
+
+def model_pieces(tris):
+    """Rule c: the model's fence as the plan reads it, from its triangles (((x, y, z) x3)): [{'id', 'box', 'tris'}], the joined pieces seen from above."""
+    flat = [tuple((v[0], v[2]) for v in t) for t in tris]
+    piece_of, boxes = area_rules.fence_pieces(flat)
+    mine = {}
+    for t, k in zip(tris, piece_of):
+        mine.setdefault(k, []).append(t)
+    return [dict(id=k, box=boxes[k], tris=mine[k]) for k in sorted(boxes)]
