@@ -416,7 +416,7 @@ pub(super) fn flame_masked(kind: u32, flags: u32) -> bool {
 /// `fire()` (`discard` under FLAME_CUT 0.5) is this rule.
 #[allow(dead_code)]
 pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
-    m0 * m1 >= 0.5
+    m0.max(m1) >= 0.5
 }
 
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
@@ -3686,9 +3686,9 @@ mod flame_mask_tests {
     #[test]
     fn a_flame_is_kept_where_the_two_masks_together_reach_a_half() {
         assert!(flame_cut(1., 1.));
-        assert!(!flame_cut(1., 0.));
-        assert!(!flame_cut(0., 1.));
-        assert!(!flame_cut(0.4, 1.));
+        assert!(flame_cut(1., 0.));
+        assert!(flame_cut(0., 1.));
+        assert!(!flame_cut(0.4, 0.4));
     }
 
     /// BUG-3e9810ab: Charmander's flame was a shard. Of Let's Go's two mask pictures the first (FireCoreA1) is the flame's body (48 of 100 pixels reach a half)
