@@ -4033,7 +4033,8 @@ def _made_parts(out, parts, tops_out=False, skin=None):
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
             if solid[0] == "body":      # a smooth body of revolution about the cell's middle: `rings` of (y, radius) from the ground up, closed at the top (y apex)
-                _, rings, apex, sides = solid
+                _, rings, apex, sides, *at = solid
+                cx, cz = at or (0.0, 0.0)
                 first = len(pos)
                 for k, (y, r) in enumerate(rings):
                     (ya, ra), (yb, rb) = rings[max(k - 1, 0)], rings[min(k + 1, len(rings) - 1)]
@@ -4042,7 +4043,7 @@ def _made_parts(out, parts, tops_out=False, skin=None):
                     for i in range(sides + 1):
                         c, s = math.cos(2 * math.pi * i / sides), math.sin(2 * math.pi * i / sides)
                         laid[len(pos)] = (2.0 * i / sides, y * 1.6)
-                        pos.append((r * c, y, r * s))
+                        pos.append((cx + r * c, y, cz + r * s))
                         nr.append((nx / ln * c, ny / ln, nx / ln * s))
                 for k in range(len(rings) - 1):
                     for i in range(sides):
@@ -4052,7 +4053,7 @@ def _made_parts(out, parts, tops_out=False, skin=None):
                 top = first + (len(rings) - 1) * (sides + 1)
                 for i in range(sides):
                     laid[len(pos)] = (2.0 * (i + 0.5) / sides, apex * 1.6)
-                    pos.append((0.0, apex, 0.0))
+                    pos.append((cx, apex, cz))
                     nr.append((0.0, 1.0, 0.0))
                     idx += [top + i, len(pos) - 1, top + i + 1]
                 continue
@@ -4546,9 +4547,11 @@ def pool_piece(out, w, d, colour=None):
                              ("water", (0.38, 0.62, 0.82, 1.0), [((-hx, 0.24, -hz), (hx, 0.27, hz))])])
 
 
-def made_by_run(how):
-    """Whether a made kind takes a file for each size of run the room lays (BUG-c0f42b3f: one machine stretched or shrunk over another run read as loose panels)."""
-    return how in ("pool", "office_desk", "rail", "conveyor", "machine")
+def made_by_run(how, kind=None):
+    """Whether a made kind takes a file for each size of run the room lays (BUG-c0f42b3f: one machine stretched or shrunk over another run read as loose panels).
+    rooms-read-b: so does rubble made under another kind's name (the Power Plant's rock: one 6.6 cell strip squeezed onto each run); the Mansion's own
+    `rubble` kind is made a heap of each run further on."""
+    return how in ("pool", "office_desk", "rail", "conveyor", "machine", "drum") or how == "rubble" and kind != "rubble"
 
 
 def made_runs_of(entry, plan, kind, maker, dest, stem, **colour):
@@ -4719,6 +4722,14 @@ def pillar_piece(out, w, d, colour=None):
     foot = [((-r * 1.3, 0.0, -r * 1.3), (r * 1.3, 0.2, r * 1.3))]
     cap = [((-r * 1.3, 2.6, -r * 1.3), (r * 1.3, 2.8, r * 1.3))]
     return _made_parts(out, [("shaft", tone(colour, (0.70, 0.68, 0.64, 1.0)), shaft), ("ends", tone(colour, (0.60, 0.58, 0.54, 1.0), 0.85), foot + cap)])
+
+
+def drum_piece(out, w, d, colour=None):
+    """rooms-read-b (the Trainer Tower's posts): a low white drum on each cell, as FireRed draws them: a grey body, an orange band, a white domed top."""
+    body = [("body", [(0.0, 0.31), (0.46, 0.31)], 0.46, 16, x, z) for x, z in _along(w, d)]
+    band = [("body", [(0.46, 0.33), (0.56, 0.33)], 0.56, 16, x, z) for x, z in _along(w, d)]
+    top = [("body", [(0.56, 0.31), (0.74, 0.29), (0.86, 0.19)], 0.92, 16, x, z) for x, z in _along(w, d)]
+    return _made_parts(out, [("body", (0.72, 0.73, 0.70, 1.0), body), ("band", (0.90, 0.46, 0.18, 1.0), band), ("top", (0.97, 0.97, 0.97, 1.0), top)])
 
 
 def vent_piece(out, w, d, colour=None):
@@ -6306,6 +6317,9 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             within = set(mdl.under(bone))      # its own parts are in it already
             carried[bone] = own_room.riders(e, {k: o for k, o in extents.items() if k not in within}, UNIT)
     ridden = {k for r in carried.values() for k in r}
+    # rooms-read-b: a thing in the air (a jar on a wall shelf, a vase on a desk) is no floor furniture, and makes the shelf or desk that carries it none either.
+    in_air = {w for r in runs if own_room.off_floor(r["kind"], float("inf")) for w in r["words"]}
+    found = [(b, e, words - in_air if (e[1][0] - FLOOR_Y) / UNIT > own_room.OFF_FLOOR else words) for b, e, words in found]
     for bone, e, words in found:
         mine = [k for k in mdl.under(bone) if k in extents]
         if bone in ridden or mine and all(k in ridden for k in mine) or bone in mdl.objects and carried.get(mdl.objects[bone][0]):
@@ -6319,6 +6333,8 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         q = SIDE_TURN[r["side"]] if own_room.at_place(t["box"], r["cells"]) else made(mdl, [t["bone"]], False, False)[2]
         e = t["e"]
         size = ((e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT)
+        if r["words"] != {"gatecounter"}:
+            q = own_room.turn_to_run(q, SIDE_TURN[r["side"]], size, r["size"])
         cells = (r["size"][1], r["size"][0]) if q % 2 else r["size"]
         lumps = [(x0 / UNIT, x1 / UNIT, z0 / UNIT, z1 / UNIT, surface_area(tris) / UNIT ** 2) for bone in [t["bone"]] + carried.get(t["bone"], []) for (x0, x1, z0, z1), tris in mdl.lumps(bone)]
         if r["words"] == {"gatecounter"}:      # one part holds the room's counters: each run takes the lumps that stand on it
@@ -6769,7 +6785,10 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
                        "turn": 0, "scale": round(scale, 3), "source": mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"])})
     used, drawn, placed = set(), [], []
     for kind, runs in sorted(seats.items()):
-        got = own_room.takes(runs, [t if n not in used else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
+        wide = max(max(v) - min(v) + 1 for cells in runs for v in zip(*cells))
+        fits = lambda t: (not own_room.off_floor(kind, (t["y"][0] - FLOOR_Y) / UNIT)
+                          and max(t["box"][0][1] - t["box"][0][0], t["box"][1][1] - t["box"][1][0]) <= 2 * wide + 0.5)      # (a heap of the room's things is none of them)
+        got = own_room.takes(runs, [t if n not in used and fits(t) else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
         if got is None:
             continue
         for cells, n in zip(runs, got):
@@ -7669,7 +7688,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                "made by rule (D-1288, owner 16:15): Let's Go has no first-aid box, and the Center's cell is not left bare" if how == "firstaid" else
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
-                                               f"made by rule (borrowed-furn-b): the room's own model has no {kind} part, so none is taken from another room's" if how in ("fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up") else
+                                               f"made by rule (borrowed-furn-b): the room's own model has no {kind} part, so none is taken from another room's" if how in ("fridge", "panel", "pillar", "drum", "vent", "cable", "escalator_up", "escalator_down", "stairs_up") else
                                                f"made by rule (borrowed-furn): the room's own building has no {kind} that fits, and none is taken from another kind of building" if how in ("counter", "monitor", "shelf", "wall_lamp", "lamp_post") else
                                                "made by rule (ROOMS-WHOLE rule 3): the room's own model has no carpet, and FireRed draws a rug" if how == "rug" else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
@@ -7681,7 +7700,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 runs = [p["size"] for p in plans[name] if p["kind"] == kind]
                 if runs:
                     entry["pieces"][kind]["fitted"] = counter_runs(dest, file[:-4], runs, tint)
-            if made_by_run(how) and (how != "machine" or not frozen(name)) and any(p["kind"] == kind for p in plans[name]):
+            if made_by_run(how, kind) and (how != "machine" or not frozen(name)) and any(p["kind"] == kind for p in plans[name]):
                 # (a work table is made for each run it stands on, as a counter is: one file laid on every run was a slab or a stub)
                 made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4], **({"colour": tint} if how in COLOURED else {}))
             if kind == "counter" and recounts(room, frozen(name)):
@@ -7852,6 +7871,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                                       "size": [round((max(p[i] for p in pts2) - min(p[i] for p in pts2)) / UNIT, 3) for i in (0, 1, 2)],
                                       "source": mdl2.key + ":" + mdl2.name(bone2), **({"at": list(r[2:])} if len(r) > 2 else {})})
                     log(f"rooms: {name}: {kind} run {r[0]:.2f} x {r[1]:.2f} <- {mdl2.key}:{mdl2.name(bone2)} ({t['place']})")
+                if kind == "plant":
+                    for v in made_runs:
+                        got = room_cover.pots_in_a_row(os.path.join(dest, os.path.basename(v["path"])), v["want"])
+                        if got:
+                            v["size"] = got
                 item["fitted"] = made_runs
                 item["worst"] = round(min(min(squeeze(t["e"], t["q"], r)[:2]) for r, t in alts_of[(name, kind)].items()), 3)
             if kind == "rubble" and not item.get("joins"):
@@ -8317,7 +8341,7 @@ def quay_rail_piece(out, w, d, colour=None):
 
 MAKERS.update({"rug": rug_piece, "round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "menu_slips": menu_slips_piece, "slim_bin": slim_bin_piece, "book_table": book_table_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
-               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
+               "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "drum": drum_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
 
 

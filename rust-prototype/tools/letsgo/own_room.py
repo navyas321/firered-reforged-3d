@@ -268,6 +268,29 @@ def stands_on_blocked(box, blocked, held):
     return all(blocked(*c) and c not in held for c in cells)
 
 
+# rooms-read-b: a thing whose foot is this far up (cells) stands on a desk or on a wall shelf, not on the floor: it is none of FireRed's floor furniture.
+OFF_FLOOR = 0.5
+FLOOR_KINDS = ("plant", "cupboard", "bookshelf", "dresser", "display case", "table", "desk", "stool", "seat", "chair", "sofa", "bed")
+
+
+def off_floor(kind, foot):
+    """Whether a thing of Let's Go's whose foot is `foot` cells over the floor cannot stand as FireRed's `kind`: a kitchen jar on a shelf stood as a
+    house's cupboard and plants, a vase on the desk as a cabin's potted plant."""
+    return foot > OFF_FLOOR and kind.endswith(FLOOR_KINDS)
+
+
+def turn_to_run(q, side_turn, size, run):
+    """The quarter turns for a thing of `size` (width, depth, as its model has it) on a run of `run` (width, depth, in its side's frame): `q`, unless that
+    lays the thing's long side across the run's (both clearly long one way: a table a metre wide on three cells); then `side_turn` where that lies along
+    it, else a quarter further."""
+    long = lambda a: a[0] > a[1]
+    oblong = lambda a: max(a) >= 1.25 * max(min(a), 1e-6)
+    lies = lambda t: long(size) == long((run[1], run[0]) if t % 2 else run)
+    if not (oblong(size) and oblong(run)) or lies(q):
+        return q
+    return side_turn if lies(side_turn) else (q + 1) % 4
+
+
 # O4b: a thing rides with what stands on or in it.
 RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must be
 

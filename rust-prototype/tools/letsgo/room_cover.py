@@ -1340,6 +1340,29 @@ def run_pieces(src, dest, stem, runs):
     return made
 
 
+POT_WIDE = 1.2      # a plant no wider than this is one pot; a wider one is a planter, laid as it is
+
+
+def pots_in_a_row(path, want):
+    """rooms-read-b: FireRed draws a pot on each cell of a run of potted plants; `path` (one pot, standing for the whole run) is rewritten as a copy of it on
+    each cell of `want`'s width, none wider than a cell. Returns the new size [width, height, depth], or None where the run is one cell or the piece is
+    a planter."""
+    j, binary, prims = _glb_prims(path)
+    pts = [v for p in prims for t in p[4] for v in t]
+    wide, deep = (max(v[i] for v in pts) - min(v[i] for v in pts) for i in (0, 2))
+    n = int(round(want[0]))
+    if n < 2 or max(wide, deep) > POT_WIDE:
+        return None
+    s = min(1.0, 0.92 / max(wide, deep))
+    mid = [(max(v[i] for v in pts) + min(v[i] for v in pts)) / 2 for i in (0, 2)]
+    step = want[0] / n
+    offs = [-want[0] / 2 + (k + 0.5) * step for k in range(n)]
+    copies = [(pr, names, comps, [tuple(((v[0] - mid[0]) * s + x, v[1] * s, (v[2] - mid[1]) * s) + tuple(v[3:]) for v in t) for x in offs for t in tris])
+              for pr, _, names, comps, tris in prims]
+    _write_glb(path, j, binary, copies, None)
+    return [round(offs[-1] - offs[0] + wide * s, 3), round(max(v[1] for v in pts) * s, 3), round(deep * s, 3)]
+
+
 def rail_end(src, dst, want, side=0.35):
     """museum-beige-block (BUG-3ae8fec8): the end panel of a stairwell's own railing for a run of `want` = (width, depth) cells: of the stairs piece `src`, the
     part that reaches highest over the floor (the railing), its run along one side that goes the run's long way, cut to that length as a counter is
