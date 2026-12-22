@@ -173,6 +173,13 @@ pub(super) struct PokemonScreen {
 }
 
 /// FireRed's type indexes of a kind ("{12, 3}" in the core data).
+impl PokemonScreen {
+    /// A SOFTBOILED's HP bars are running: the card's note waits for them (it is not drawn meanwhile).
+    pub(super) fn note_hidden(&self) -> bool {
+        self.hp_shown.soft.is_some()
+    }
+}
+
 pub(super) fn types(data: &Data, species: u16) -> Vec<usize> {
     types_of(data, species, 0)
 }

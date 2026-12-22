@@ -24,6 +24,23 @@ pub(super) fn moved(before: &str, now: &str, same_windows: bool, covered: bool) 
     same_windows && !covered && before != now
 }
 
+/// The sound of a cursor move: the Bag's rows and pockets have their own (SE_BAG_CURSOR, SE_BAG_POCKET: item_menu.c:681, :1134, :1141), every other screen's is SE_SELECT. The
+/// selection text's second part is the Bag's `pocket/cursors/mode`: the pocket changed is a pocket sound, the cursors changed a row sound; the bag's mode alone changing, or any
+/// other screen's selection, is the common cursor.
+pub(super) fn cursor_hook(before: &str, now: &str) -> &'static str {
+    let bag = |s: &str| s.split('|').nth(1).map(|b| b.split('/').map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+    let (a, b) = (bag(before), bag(now));
+    if a.len() == 3 && b.len() == 3 && a != b {
+        if a[0] != b[0] {
+            return "bag.pocket";
+        }
+        if a[1] != b[1] {
+            return "bag.cursor";
+        }
+    }
+    "menu.cursor"
+}
+
 /// What every screen has selected, as one text: the start menu, the bag (pocket, cursors, mode), the team (cursor, mode),
 /// the Pokedex (cursor, tab), the boxes (with ITEM's small menu), OPTION's row and the launcher.
 #[allow(clippy::too_many_arguments)]
@@ -124,7 +141,7 @@ pub(super) fn update(
     if windows && !seen.windows {
         sound.sounds.hook("menu.open");
     } else if moved(&seen.selection, &now, shape == seen.shape && (windows || launcher.open || choice), seen.covered) {
-        sound.sounds.hook("menu.cursor");
+        sound.sounds.hook(cursor_hook(&seen.selection, &now));
     }
     let mut pressed = false;
     if windows || launcher.open || choice {
@@ -213,5 +230,47 @@ mod tests {
         assert_eq!(lookup("menu.confirm"), lookup("menu.cursor"));
         assert_eq!(lookup("menu.back"), lookup("menu.cursor"));
         assert_eq!(lookup("menu.refuse"), Some(Sound::Effect("SE_FAILURE")));
+    }
+
+    /// The system itself, on an open Bag (items_menu: FireRed's ListMenuChangeSelection in item_menu.c): a row moved plays SE_BAG_CURSOR (item_menu.c:681), a pocket changed
+    /// SE_BAG_POCKET (item_menu.c:1134, :1141), not the plain SE_SELECT of the other menus.
+    #[test]
+    fn the_bags_rows_and_pockets_have_their_own_sounds() {
+        use firered_native_prototype::sound::{song_number, Request};
+        let mut app = App::new();
+        app.insert_resource(ButtonInput::<KeyCode>::default())
+            .insert_resource(Preferences::load(Default::default()))
+            .init_resource::<super::super::gamepad::Pad>()
+            .init_resource::<super::super::start_menu::StartMenu>()
+            .init_resource::<BagScreen>()
+            .init_resource::<super::super::team_screen::Team>()
+            .init_resource::<super::super::trainer_card::TrainerCard>()
+            .init_resource::<super::super::pokedex_screen::PokedexScreen>()
+            .init_resource::<super::super::boxes_screen::BoxesScreen>()
+            .init_resource::<super::super::launcher::Launcher>()
+            .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
+            .init_resource::<super::super::fame_screen::FameScreen>()
+            .insert_resource(super::super::field_screen::Field::new(0))
+            .insert_resource(SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
+            .add_systems(Update, update);
+        app.world_mut().resource_mut::<BagScreen>().open_bag();
+        app.update();
+        let _ = app.world_mut().resource_mut::<SoundPlayer>().sounds.take_requests();
+        let asked = |app: &mut App| app.world_mut().resource_mut::<SoundPlayer>().sounds.take_requests();
+        let item = Some(("POTION", 5));
+        app.world_mut().resource_mut::<BagScreen>().press(Press::Down, 3, item, "");
+        app.update();
+        assert_eq!(asked(&mut app), [Request::Effect(song_number("SE_BAG_CURSOR").unwrap())], "a row moved");
+        app.world_mut().resource_mut::<BagScreen>().press(Press::Right, 3, item, "");
+        app.update();
+        assert_eq!(asked(&mut app), [Request::Effect(song_number("SE_BAG_POCKET").unwrap())], "a pocket changed");
+    }
+
+    /// The table: the two hooks are FireRed's own two sounds.
+    #[test]
+    fn the_bag_hooks_are_firered_s_two_sounds() {
+        use firered_native_prototype::sound_hooks::{lookup, Sound};
+        assert_eq!(lookup("bag.cursor"), Some(Sound::Effect("SE_BAG_CURSOR")));
+        assert_eq!(lookup("bag.pocket"), Some(Sound::Effect("SE_BAG_POCKET")));
     }
 }

@@ -26,6 +26,8 @@ $dir = Join-Path $root 'FireRed Reforged 3D'
 $result = Join-Path $root 'result.json'
 New-Item -ItemType Directory -Force $root | Out-Null
 $script:failed = 0
+$script:calls = 0
+$script:StuckMinutes = 5       # a Setup call that shows no progress (no new log or trail line, no file written) AND used no processor time for this long is stuck, as the run watchdog judges
 # A test install registers itself in its OWN Add/Remove Programs entry (setup's --register-as: the real registration code, under
 # HKCU\Software\FR3DSetupTest-<name>), never the player's: there is nothing of the player's to back up or put back, and a killed
 # run leaves only this key, never the player's entry.
@@ -39,7 +41,24 @@ function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 function Invoke-Setup([string]$Exe, [string[]]$Arguments) {
     if (Test-Path $result) { Remove-Item $result }
     $quoted = ($Arguments + @('--register-as', $regName)) | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
-    $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -Wait
+    # Not -Wait for ever: a Setup that shows no progress (no new line in its log or trail, no file written) and used no processor time for StuckMinutes is stopped by its own pid and the call FAILS with
+    # Setup's own trail printed (C11 12-21: an update call waited 26 minutes with no CPU and the next call's trail overwrote where it stood). Each call's trail is kept beside the run.
+    $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru
+    $trail = Join-Path ([IO.Path]::GetTempPath()) 'fr3d-setup-last.txt'
+    $seen = ''; $since = Get-Date; $stuck = $false
+    while (-not $p.WaitForExit(30000)) {
+        $p.Refresh()
+        $now = '{0}|{1}|{2}|{3}' -f $p.TotalProcessorTime.TotalSeconds, (Get-Item -LiteralPath $trail -ErrorAction SilentlyContinue).LastWriteTimeUtc.Ticks, (Get-Item -LiteralPath (Join-Path $dir 'setup-log.txt') -ErrorAction SilentlyContinue).LastWriteTimeUtc.Ticks, $p.WorkingSet64
+        if ($now -ne $seen) { $seen = $now; $since = Get-Date }
+        elseif (((Get-Date) - $since).TotalMinutes -ge $script:StuckMinutes) { $stuck = $true; break }
+    }
+    if (Test-Path -LiteralPath $trail) { $script:calls++; Copy-Item -LiteralPath $trail -Destination (Join-Path $root ('setup-trail-{0}.txt' -f $script:calls)) -Force }
+    if ($stuck) {
+        Write-Host ('STUCK  Setup made no progress for {0} minutes (pid {1}); its trail:' -f $script:StuckMinutes, $p.Id)
+        if (Test-Path -LiteralPath $trail) { Get-Content -LiteralPath $trail -Tail 12 | ForEach-Object { Write-Host ('   ' + $_) } }
+        & taskkill.exe /PID $p.Id /T /F | Out-Null
+        return [pscustomobject]@{ Code = -1; Json = $null }
+    }
     $json = $null
     if (Test-Path $result) { $json = Get-Content $result -Raw -Encoding UTF8 | ConvertFrom-Json }
     return [pscustomobject]@{ Code = $p.ExitCode; Json = $json }

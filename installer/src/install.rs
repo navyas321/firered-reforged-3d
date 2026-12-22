@@ -270,6 +270,9 @@ struct Ctx<'a> {
     began: std::time::Instant,
     /// What the last helper program that ended with a failure printed last (`Stop`); `finish_part` reads it into the failed part.
     stop: Option<Stop>,
+    /// The maps (and rooms) the last helper program ended without making whole, as (name, step): it finished with exit code 3 and named each in a "STOPPED MAP" line
+    /// (stop-named-not-fatal). Setup goes on with the others made; `stopped_groups` puts these into the import notes.
+    stopped: Vec<(String, String)>,
 }
 
 impl Ctx<'_> {
@@ -350,7 +353,7 @@ impl Drop for Updating {
 }
 
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
-    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None };
+    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
@@ -456,9 +459,13 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
         let result = if nothing { Ok(String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
         if let Ok(added) = &result {
+            let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
                 .iter()
-                .map(|g| crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" }))
+                .map(|g| {
+                    let n = crate::notes::note(&g.group, lg_sources.clone(), if g.group == "letsgo_pokemon" { added.trim_end_matches('.') } else { "" });
+                    crate::notes::with_stopped(n, &old, g.areas.as_deref(), stopped_of(&g.group, &cx.stopped))
+                })
                 .collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -472,6 +479,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ if nothing => ALREADY_ADDED.to_string(),
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
+        };
+        let ok = if cx.stopped.is_empty() || result.is_err() {
+            ok
+        } else {
+            format!("{ok} {} area(s) could not be finished; the next update makes them again (the log names them).", cx.stopped.len())
         };
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
         index += 1;
@@ -776,21 +788,71 @@ pub fn letsgo_space(lg: &LetsGo) -> u64 {
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
 /// can't be cancelled: stopping halfway would leave new and old game files mixed.
-fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
-    let dir = &plan.dir;
-    trail("checking the install folder");
-    if system::in_use(&dir.join(GAME_EXE)) {
-        return Err(format!("{APP_NAME} is running. Close the game and try again."));
+/// How many times, and how far apart, Setup tries to open the game's exe for writing before it says the game is running (a program that just ran it, or a scanner, may hold it
+/// for a moment; C11 12-21: an update waited with no line in its log between writing its marker and recreating the log).
+const IN_USE_TRIES: u32 = 5;
+const IN_USE_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One line, in the log when it is open and kept for it when it is not yet (and always in the trail).
+fn say(cx: &mut Ctx, early: &mut Vec<String>, text: &str) {
+    if cx.log.is_some() {
+        cx.log(text);
+    } else {
+        trail(text);
+        early.push(text.to_string());
     }
+}
+
+/// Everything `install_game` does before its log is recreated, each step with a line in the setup log first: the check of the game's exe (tried `tries` times, `gap` apart, each
+/// failure saying what the system answered), the check of the folder, the folder's creation. An install folder that is already ours (it holds the game or Setup's marker) gets its log
+/// before the first step, so a step that waits is the last line of a log that exists; any other folder gets it once its checks have passed (Setup writes nothing into a
+/// folder that is someone else's). `setup-log.txt` is the log; the lines said before it exists are written to its head.
+fn prepare_folder(dir: &Path, cx: &mut Ctx, tries: u32, gap: std::time::Duration) -> Result<(), String> {
+    let log_path = dir.join("setup-log.txt");
+    let mut early: Vec<String> = Vec::new();
+    if dir.join(GAME_EXE).exists() || dir.join(system::MARKER).exists() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path.clone());
+    }
+    say(cx, &mut early, "checking the install folder");
+    say(cx, &mut early, "checking that the game's exe is not running");
+    let exe = dir.join(GAME_EXE);
+    for attempt in 1..=tries {
+        match system::exe_held(&exe) {
+            None => break,
+            Some(why) if attempt < tries => {
+                say(cx, &mut early, &format!("the game's exe cannot be opened for writing ({why}); a program that ran it a moment ago or a scanner may still hold it; trying again (try {attempt} of {tries})"));
+                std::thread::sleep(gap);
+            }
+            Some(why) => {
+                say(cx, &mut early, &format!("the game's exe still cannot be opened for writing after {tries} tries ({why})"));
+                return Err(format!("{APP_NAME} is running. Close the game and try again."));
+            }
+        }
+    }
+    say(cx, &mut early, "checking that the folder holds only this game's or Setup's files");
     // The same check the window makes before Next, so an unattended run can't fill someone
     // else's folder either.
     if !system::folder_is_ours_or_empty(dir) {
         return Err(format!("{} already has other files in it. Choose an empty or new folder.", dir.display()));
     }
+    say(cx, &mut early, "making the install folder if it is not there");
     std::fs::create_dir_all(dir).map_err(|_| format!("Setup can't create the folder {}. Choose another folder.", dir.display()))?;
-    let log_path = dir.join("setup-log.txt");
-    cx.log = File::create(&log_path).ok();
-    cx.st.lock().unwrap().log_path = Some(log_path);
+    if cx.log.is_none() {
+        cx.log = File::create(&log_path).ok();
+        cx.st.lock().unwrap().log_path = Some(log_path);
+        for line in &early {
+            if let Some(f) = cx.log.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String> {
+    let dir = &plan.dir;
+    prepare_folder(dir, cx, IN_USE_TRIES, IN_USE_GAP)?;
     cx.log(&format!("{APP_NAME} setup log. Install folder: {}", dir.display()));
     // What the update could not add again from remembered files (BUG-6d8abaac): in the log, not only in the window.
     for line in crate::choices::not_added_log(&plan.not_added_again) {
@@ -1023,6 +1085,17 @@ impl Tool {
         if status.success() {
             return Ok(lines);
         }
+        // A helper that ended with exit code 3 and named the maps that stopped made all the others: Setup goes on, says each in its log, and the notes do not
+        // call those maps up to date (the next update makes them again). A failure that is no map's own ends as it did.
+        let stopped: Vec<String> = std::mem::take(&mut self.out.lock().unwrap().stopped);
+        if status.code() == Some(EXIT_STOPPED) && !stopped.is_empty() {
+            for line in &stopped {
+                cx.log(line);
+            }
+            cx.stopped = stopped.iter().filter_map(|l| stopped_map(l)).collect();
+            cx.log(&format!("{} map(s) not whole: made again by the next update", cx.stopped.len()));
+            return Ok(lines);
+        }
         // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
         // with no line in the result or the log that said why).
         let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: self.out.lock().unwrap().stages.join("\n") };
@@ -1047,6 +1120,7 @@ impl Drop for Tool {
 /// its own part). The second is left running when the main one ends well: its own part takes it up (`BdBeside::finish`).
 fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str), beside: &mut BdBeside) -> Result<Vec<String>, String> {
     cx.stop = None;
+    cx.stopped.clear();
     let mut tool = Tool::start(cmd, cx, scrub_keys)?;
     let mut polls = 0u32;
     let status = loop {
@@ -1294,6 +1368,23 @@ fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
     }
 }
 
+/// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
+const STOPPED_MAP: &str = "STOPPED MAP ";
+const EXIT_STOPPED: i32 = 3;
+
+/// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
+fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
+    stopped.iter().filter(|(_, step)| (step == "rooms") == (group == "letsgo_rooms")).filter(|_| group == "letsgo_rooms" || group == "letsgo_scenery").map(|(name, _)| name.clone()).collect()
+}
+
+/// The (map, step) a "STOPPED MAP <map>: step <step>: <error>" line names.
+fn stopped_map(line: &str) -> Option<(String, String)> {
+    let rest = line.strip_prefix(STOPPED_MAP)?;
+    let (name, rest) = rest.split_once(": step ")?;
+    let step = rest.split_once(": ").map_or(rest, |(s, _)| s);
+    Some((name.trim().to_string(), step.trim().to_string()))
+}
+
 /// What a helper printed, already scrubbed: the last 400 lines (where failures are reported), every "== <stage>"
 /// line import_all.py prints, and the last "field: <area> (n of N)" and "pokemon <n>/<total> <key>: ..." lines, for
 /// progress.
@@ -1301,6 +1392,8 @@ fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
 struct ToolOutput {
     tail: std::collections::VecDeque<String>,
     stages: Vec<String>,
+    /// Every "STOPPED MAP <map>: step <step>: <error>" line printed (the tail keeps only the last 400).
+    stopped: Vec<String>,
     /// Every line printed so far (the tail keeps only the last 400).
     lines: u64,
     /// The progress lines printed since the last look, for `log_progress` to write to the setup log as they come.
@@ -1330,6 +1423,9 @@ impl ToolOutput {
         }
         if line.starts_with("== ") {
             self.stages.push(line.clone());
+        }
+        if line.starts_with(STOPPED_MAP) {
+            self.stopped.push(line.clone());
         }
         // Only a line that carries a count is the importer's place: "field: wet rules x took 26 s", "field: x is made again" and the like
         // changed the bar's place to the start of the stage (setup-map-count).
@@ -2091,6 +2187,10 @@ fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, p
         Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
         None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
     };
+    match plan.keyed_maps.as_deref() {
+        Some(maps) => cmd.env("FR3D_LETSGO_KEYED_MAPS", maps),
+        None => cmd.env_remove("FR3D_LETSGO_KEYED_MAPS"),
+    };
     // The rooms the same way (D-1108): the rooms importer makes these over the rooms the game has and keeps every other room as it is.
     match plan.rooms.as_deref() {
         Some(rooms) => cmd.env("FR3D_LETSGO_ROOMS", rooms),
@@ -2107,6 +2207,8 @@ struct LetsGoPlan {
     field_maps: Option<String>,
     /// The rooms made for some rooms only (`FR3D_LETSGO_ROOMS`, rooms.json's room names, comma between), D-1108.
     rooms: Option<String>,
+    /// Of `field_maps`, the maps named only by keyed rows (`FR3D_LETSGO_KEYED_MAPS`): the importer skips one whose key stands (SETUP-MAP-CACHE).
+    keyed_maps: Option<String>,
 }
 
 /// The scripts to run for these groups and, when the scenery is made for some maps only (`Recipe::areas`), the maps the field importer
@@ -2117,7 +2219,7 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
     let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
     let rooms = areas("letsgo_rooms");
-    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms } };
+    let Some(named) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return LetsGoPlan { scripts, field_maps: None, rooms, keyed_maps: None } };
     // setup-remake-named: a stage a row names (kit, battle, spawns) is made whole and its script runs; the maps it names are made by area; the field script runs only when a map is named.
     let stage_script = |a: &str| match a {
         "kit" => Some(LETSGO_SCRIPTS[1]),
@@ -2129,7 +2231,10 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let stages: Vec<&str> = named.iter().filter_map(|a| stage_script(a)).collect();
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
     let scripts = scripts.into_iter().filter(|s| if *s == LETSGO_SCRIPTS[0] { !maps.is_empty() } else { !scenery.iter().any(|x| x == s) || stages.contains(s) }).collect();
-    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms }
+    // The maps named only by keyed rows (SETUP-MAP-CACHE): those of the maps made by area; a stage name is never a map.
+    let keyed_all = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").keyed_areas;
+    let keyed = maps.iter().filter(|m| keyed_all.contains(**m)).map(|m| m.as_str()).collect::<Vec<_>>().join(",");
+    LetsGoPlan { scripts, field_maps: (!maps.is_empty()).then(|| maps.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(",")), rooms, keyed_maps: Some(keyed).filter(|k| !k.is_empty()) }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -2358,7 +2463,7 @@ mod tests {
         let st: super::Shared = Default::default();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
         let mut ticks_saw_count = false;
@@ -2429,7 +2534,7 @@ mod tests {
         let keys = dir.join("prod.keys");
         std::fs::write(&keys, "header_key = 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\n").unwrap();
         let bd = bd_for_test(&keys);
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log_path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut commands: Vec<String> = Vec::new();
         let mut run = |cx: &mut Ctx, cmd: &mut std::process::Command| {
             let line = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
@@ -2786,7 +2891,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-progress-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
@@ -2925,7 +3030,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-stop-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_rooms.py & echo rooms: Route25_SeaCottage: a piece has no cell & exit 1"]);
         let e = run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap_err();
@@ -2941,6 +3046,38 @@ mod tests {
         let log = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(log.contains("STOPPED: rooms: Route25_SeaCottage: a piece has no cell"), "{log}");
+    }
+
+    /// stop-named-not-fatal: a helper that ends with exit code 3 after naming the maps that stopped is no failure: its lines are in the log, `cx.stopped` holds
+    /// each (map, step) for the notes, and the part is not stopped; exit code 3 with no such line, and any other code, still fail as before.
+    #[test]
+    fn a_helper_that_names_stopped_maps_and_ends_with_exit_3_is_not_a_failure() {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-stopped-maps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-log.txt");
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_field.py & echo STOPPED MAP route12: step wet rules: ValueError: a crown & echo STOPPED MAP Room_B: step rooms: SystemExit: rooms: Room_B & exit 3"]);
+        run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).expect("the other maps were made: Setup goes on");
+        assert_eq!(cx.stopped, vec![("route12".to_string(), "wet rules".to_string()), ("Room_B".to_string(), "rooms".to_string())]);
+        assert!(cx.stop.is_none());
+        assert_eq!(stopped_of("letsgo_scenery", &cx.stopped), vec!["route12".to_string()]);
+        assert_eq!(stopped_of("letsgo_rooms", &cx.stopped), vec!["Room_B".to_string()]);
+        assert!(stopped_of("letsgo_people", &cx.stopped).is_empty());
+        let mut none = crate::system::hidden("cmd");
+        none.args(["/C", "echo == import_letsgo_field.py & echo boom & exit 3"]);
+        assert_eq!(run_tool_with(&mut none, &mut cx, false, |_, _| {}).unwrap_err(), "helper exit code 3", "exit 3 with no map named is a failure");
+        assert!(cx.stopped.is_empty());
+        let mut other = crate::system::hidden("cmd");
+        other.args(["/C", "echo STOPPED MAP route12: step wet rules: x & exit 1"]);
+        assert_eq!(run_tool_with(&mut other, &mut cx, false, |_, _| {}).unwrap_err(), "helper exit code 1");
+        drop(cx);
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(log.contains("STOPPED MAP route12: step wet rules: ValueError: a crown") && log.contains("2 map(s) not whole"), "{log}");
     }
 
     /// Proposal 8 (the coordinator's C): Brilliant Diamond is not made again because Let's Go's Pokémon were; its sizes and strides are written again
@@ -3006,7 +3143,7 @@ mod tests {
         assert!(super::clears_whole_scenery(true, None, &super::letsgo_plan(&[group("letsgo_scenery", None)]).scripts), "the whole scenery still empties them");
         // No scenery in the plan: no map list, the scripts of the groups made.
         let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
-        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
+        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None, keyed_maps: None });
         // D-1108: the rooms for two rooms, with the scenery for one map: each list goes to its own importer.
         let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter"])), group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
         assert_eq!((plan.field_maps.as_deref(), plan.rooms.as_deref()), (Some("pewter"), Some("SSAnne_2F_Corridor,SilphCo_3F")));
@@ -3057,7 +3194,7 @@ mod tests {
         let env = |cmd: &std::process::Command, name: &str| cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
         let env_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_FIELD_MAPS");
         let rooms_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_ROOMS");
-        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from) };
+        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from), keyed_maps: None };
         let work = Path::new("work");
         let romfs = Path::new("romfs");
         let all = &LETSGO_SCRIPTS[..];
@@ -3070,6 +3207,35 @@ mod tests {
         assert_eq!(env_of(&other), Some(None), "an update of other groups removes it too");
         let rooms = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, &plan(None, Some("SSAnne_2F_Corridor,SilphCo_3F")));
         assert_eq!(rooms_of(&rooms), Some(Some("SSAnne_2F_Corridor,SilphCo_3F".to_string())), "D-1108: an update of named rooms passes exactly those rooms");
+        // SETUP-MAP-CACHE: the maps named only by keyed rows are passed too, and removed from every other run.
+        let keyed_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_KEYED_MAPS");
+        let with_keys = super::LetsGoPlan { scripts: vec![], field_maps: Some("pewter,route24".into()), rooms: None, keyed_maps: Some("route24".into()) };
+        let keyed = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, &with_keys);
+        assert_eq!(keyed_of(&keyed), Some(Some("route24".to_string())), "the keyed maps of an update are passed");
+        assert_eq!(keyed_of(&some), Some(None), "an update with no keyed rows removes the variable");
+        assert_eq!(keyed_of(&whole), Some(None), "a whole import removes it too");
+    }
+
+    /// SETUP-MAP-CACHE: the maps passed as keyed are the ones every named row wrote keyed; a map a row that is not keyed names is a floor.
+    #[test]
+    fn the_scenery_plan_passes_the_maps_only_keyed_rows_name() {
+        let row = |id: &str, areas: &[&str], keyed: bool| crate::notes::Row { id: id.into(), was: None, areas: areas.iter().map(|a| a.to_string()).collect(), changes: None, gains: None, keyed };
+        let mut scenery = crate::notes::Recipe { group: "letsgo_scenery".into(), folder: String::new(), from: String::new(), recipe: 1, stages: vec![], needs: vec![], rows: vec![
+            row("old", &["pewter", "route24"], false), row("new", &["route24", "cerulean"], true)], areas: Some(vec!["cerulean".into(), "pewter".into(), "route24".into()]), keyed_areas: vec!["cerulean".into()] };
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps.as_deref(), Some("cerulean"), "route24 is named by an old row too: a floor");
+        scenery.keyed_areas.clear();
+        // With a stage a row names beside the maps: the stage runs whole, the maps by area, and only a map (never the stage name) goes to the key.
+        scenery.stages = [0, 1, 3, 4].iter().map(|i| super::LETSGO_SCRIPTS[*i].to_string()).collect();
+        scenery.areas = Some(vec!["battle".into(), "cerulean".into(), "pewter".into()]);
+        scenery.keyed_areas = vec!["battle".into(), "cerulean".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps.as_deref(), plan.keyed_maps.as_deref(), plan.scripts.clone()), (Some("cerulean,pewter"), Some("cerulean"), vec!["import_letsgo_field.py", "import_letsgo_battle.py"]));
+        scenery.areas = Some(vec!["battle".into()]);
+        scenery.keyed_areas = vec!["battle".into()];
+        let plan = super::letsgo_plan(&[scenery.clone()]);
+        assert_eq!((plan.field_maps, plan.keyed_maps, plan.scripts), (None, None, vec!["import_letsgo_battle.py"]), "a stage alone: no maps, no key");
+        scenery.keyed_areas.clear();
+        assert_eq!(super::letsgo_plan(&[scenery.clone()]).keyed_maps, None, "no keyed map: nothing is passed");
     }
 
     #[test]
@@ -3134,6 +3300,59 @@ mod tests {
         let table = &table[..table.find("\n]").expect("the table's end")];
         let theirs: Vec<&str> = table.lines().filter_map(|l| l.trim().strip_prefix("('")?.split('\'').next()).collect();
         assert_eq!(theirs, super::LETSGO_SCRIPTS);
+    }
+
+    /// C11 12-21 (an update that waited with no line in its log): every step before the log is recreated says so in the log first, in order; an install folder that is already ours has
+    /// its log before the first step, a new folder gets the lines at the head of the log it makes once its checks pass.
+    #[test]
+    fn each_step_before_the_log_is_recreated_has_its_line_in_the_log() {
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let steps = ["checking the install folder", "checking that the game's exe is not running", "checking that the folder holds only this game's or Setup's files", "making the install folder if it is not there"];
+        for (name, ours) in [("ours", true), ("fresh", false)] {
+            let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("prepare-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            if ours {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join(super::GAME_EXE), b"exe").unwrap();
+                std::fs::write(dir.join("setup-log.txt"), "the older log").unwrap();
+            }
+            let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+            super::prepare_folder(&dir, &mut cx, 2, std::time::Duration::from_millis(5)).unwrap();
+            drop(cx);
+            let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+            let mut at = 0;
+            for step in steps {
+                let found = log[at..].find(step).unwrap_or_else(|| panic!("{name}: no line '{step}' (in order) in the log: {log}"));
+                at += found + step.len();
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// The check of the game's exe tries again and says what the system answered each time instead of waiting silently; a held exe ends as "running" after the last try.
+    #[test]
+    fn a_held_game_exe_is_tried_again_with_a_line_each_time_and_then_reported() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let st: super::Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join("fr3d-setup-test").join(format!("held-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(super::GAME_EXE);
+        std::fs::write(&exe, b"exe").unwrap();
+        let _holder = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&exe).unwrap();
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let err = super::prepare_folder(&dir, &mut cx, 3, std::time::Duration::from_millis(5)).unwrap_err();
+        drop(cx);
+        assert!(err.contains("is running"), "{err}");
+        let log = std::fs::read_to_string(dir.join("setup-log.txt")).unwrap();
+        assert!(log.contains("trying again (try 1 of 3)") && log.contains("trying again (try 2 of 3)"), "a line for each try: {log}");
+        assert!(log.contains("still cannot be opened for writing after 3 tries"), "{log}");
+        drop(_holder);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// BL-3107: the marker is in the folder while the work runs and gone once it ends (after a panic too: see
@@ -3267,7 +3486,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
@@ -3401,7 +3620,7 @@ mod tests {
     fn with_cx<R>(cancel: &AtomicBool, f: impl FnOnce(&mut Ctx) -> R) -> R {
         let st: Shared = Default::default();
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         f(&mut cx)
     }
 
@@ -3560,7 +3779,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = system::hidden("cmd.exe");
         cmd.args(["/C", "start /B ping -n 40 127.0.0.1 > nul & echo the last line"]);
         let began = std::time::Instant::now();
@@ -3605,7 +3824,7 @@ mod tests {
         let (st2, cancel2, script) = (st.clone(), cancel.clone(), script.to_string());
         let handle = std::thread::spawn(move || {
             let repaint = || {};
-            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
+            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
             let mut cmd = system::hidden("powershell.exe");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
             let _ = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});
