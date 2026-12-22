@@ -7,6 +7,7 @@ BLOCK_SHARE of the cell (the importer's own "covered" share, wall_faces.FACE_SHO
 The game reads the file beside <map>_walls.json (models.rs) and refuses a step onto those cells. A map with no such cell gets no file.
 Paving and a low step ring round the prop are other materials and stay walkable.
 """
+import glb_stage
 import json
 import math
 import os
@@ -69,9 +70,9 @@ def write_blocks(out, mid, entry, fm, log=print):
     if not found:
         return []
     cells = [[x, z] for x, z, _, _ in found]
-    json.dump({'cells': cells, 'rule': f'D-1020: covered by a solid prop by at least {BLOCK_SHARE} of the cell, FireRed collision none',
+    glb_stage.put(os.path.join(out, blocks_name(mid)), json.dumps({'cells': cells, 'rule': f'D-1020: covered by a solid prop by at least {BLOCK_SHARE} of the cell, FireRed collision none',
                'by': [{'cell': [x, z], 'material': m, 'share': round(s, 3)} for x, z, m, s in found]},
-              open(os.path.join(out, blocks_name(mid)), 'w'))
+              ).encode())
     for x, z, m, s in found:
         log(f"{mid}: cell ({x},{z}) blocked, FireRed lets it walk: Let's Go prop {m} covers {s:.2f} of it (D-1020, share >= {BLOCK_SHARE})")
     return cells
