@@ -651,6 +651,20 @@ fn drop_boulders(app: &mut App, keep: &[Cell], said: &mut Vec<String>) -> Result
     Ok(fell)
 }
 
+/// STRENGTH turned on the way a player does it: he walks beside a boulder of the floor he stands on and presses A on it (EventScript_StrengthBoulder sets the flag).
+fn use_strength(app: &mut App, said: &mut Vec<String>) {
+    let map = here(app).0;
+    let none = |_: &str| false;
+    for boulder in boulder_cells(app) {
+        if go_beside(app, &map, boulder, &none, false, said).is_ok() {
+            talk(app, boulder, false, said);
+            assert!(has(app, "FLAG_SYS_USE_STRENGTH"), "A on the boulder at {boulder:?} of {map} turns STRENGTH on: {said:?}");
+            return;
+        }
+    }
+    panic!("no boulder of {map} can be walked to");
+}
+
 /// The cells the field's boulders stand on, in order.
 fn boulder_cells(app: &App) -> Vec<Cell> {
     let mut v: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && firered_native_prototype::mew_truck::is_pushable_script(&a.object.script)).map(|a| a.at).collect();
@@ -1087,15 +1101,15 @@ fn the_league_leads_from_its_center_through_five_rooms_to_the_hall_of_fame() {
 #[test]
 fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     let (mut app, dir) = story("route22_gate_north", spawn_of("route22_gate_north"), &BADGES);
-    give(&mut app, "ITEM_HM04");
-    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     let mut said = vec![];
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
     // The guards' way ends at Victory Road's mouth: the road is walked in, and the upper end of Route 23 (the Plateau's side) is reached from the road's far exit, not on foot from the south.
     let mouth = go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
+    use_strength(&mut app, &mut said);
     let mut first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
     assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder search pushed one onto the floor switch and the rock barrier is gone: said {said:?}");
     first.maps.extend(mouth.maps);
+    use_strength(&mut app, &mut said);
     let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("through the road to the Plateau: {e}"));
     let seen: Vec<String> = first.maps.iter().chain(way.maps.iter()).cloned().collect();
     eprintln!("victory road: {seen:?}");
@@ -1460,8 +1474,6 @@ fn the_ferry_runs_from_vermilion_to_one_island_and_back() {
 #[test]
 fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_articuno() {
     let (mut app, dir) = story("seafoam_islands_1f", spawn_of("seafoam_islands_1f"), &BADGES[..6]);
-    give(&mut app, "ITEM_HM04");
-    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
@@ -1469,6 +1481,7 @@ fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_arti
         if here(&app).0 != floor {
             go(&mut app, floor, ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("down to {floor}: {e}"));
         }
+        use_strength(&mut app, &mut said);
         let fell = drop_boulders(&mut app, &keep, &mut said).unwrap_or_else(|e| panic!("{floor}: the boulders: {e}"));
         eprintln!("{floor}: {fell} boulders fell");
         assert!(fell >= 1, "{floor}: boulders are let fall (the floor below shows theirs)");
@@ -1481,6 +1494,7 @@ fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_arti
         talk(&mut app, Cell(9, 2), true, &mut said);
     }
     assert!(battle_on(&app), "ARTICUNO battles: {said:?}");
+    go(&mut app, "route20", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out to Route 20: {e}"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1514,6 +1528,7 @@ fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
     assert!(way.maps.iter().any(|m| m == "icefall_cave_b1f"), "the way goes through the floor below: {:?}", way.maps);
     talk(&mut app, Cell(12, 16), false, &mut said);
     assert!(holds(&app, "ITEM_HM07"), "HM07 is picked up: {said:?}");
+    go(&mut app, "four_island", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out to Four Island: {e}"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1565,6 +1580,7 @@ fn the_dotted_hole_leads_down_the_brailles_exits_to_the_sapphire_and_the_thief()
     }
     talk(&mut app, Cell(7, 7), false, &mut said);
     assert!(has(&app, "FLAG_LEARNED_YES_NAH_CHANSEY"), "the thief's word is heard: {said:?}");
+    go(&mut app, "ruin_valley", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out to Ruin Valley: {e}"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
