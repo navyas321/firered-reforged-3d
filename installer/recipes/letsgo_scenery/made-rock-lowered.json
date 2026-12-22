@@ -103,5 +103,5 @@
   ],
   "changes": "Sevii cliffs and made cave walls carry the ground under them, so the camera lowers rock that stands in its way",
   "gains": "no see-through walls, bars or brown floor beside you in the Sevii caves and cliffs",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }
