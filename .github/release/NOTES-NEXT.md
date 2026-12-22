@@ -59,6 +59,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Route 14's entrance paving is whole, with no torn pieces or cracks (and the like on other maps).
 - The signs at the north end of Route 23 and in Viridian City stand on level ground, not in square dirt pits.
+- Celadon City's Gym sign has no brown block beside it.
 
 **Rooms**
 
