@@ -3294,7 +3294,13 @@ _LINES = {
     # Vermilion's gangway to the S.S. ANNE (x 23, z 35..39): its striped awning, the paving under it and plain pier paving. No post, no rail: nothing stands there.
     ('secondary/vermilion_city', 'bare'): (0x2D5, 0x2DD),
     ('primary/general', 'bare'): (0x1C1,),
+    # outdoor-things (12-22), the road to the League (Route 23's gates, the Indigo Plateau's walk): a Pokemon statue on its plinth (the cell with the plaque),
+    # its head in the cell above (no thing of its own), and the short white round pillars.
+    ('secondary/indigo_plateau', 'statue'): (0x29F, 0x2EF, 0x324, 0x2E0, 0x31C),
+    ('secondary/indigo_plateau', 'bare'): (0x297, 0x2B7, 0x2D8, 0x307),
+    ('secondary/indigo_plateau', 'pillar'): (0x2C6, 0x2C7, 0x2E8, 0x2E9, 0x2EA, 0x2EB),
 }
+MADE_LINES = ('hedge', 'kerb', 'statue', 'pillar')      # the kinds a piece is made or cut for; a fence takes the map's fence run, `bare` takes nothing
 LINE_METATILES = {(tileset, m): kind for (tileset, kind), ids in _LINES.items() for m in ids}
 
 
@@ -3781,10 +3787,10 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
                 continue
-            if made in ('hedge', 'kerb'):
+            if made in MADE_LINES:
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
-                    # one file a colour: a kerb is the stone of its own metatile, so the metatile is in the model's name
-                    model='made:kerb:%d' % (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) if made == 'kerb' else 'made:hedge',
+                    # one file a colour: a stone thing is the colour of its own metatile, so the metatile is in the model's name (a hedge is one green)
+                    model='made:hedge' if made == 'hedge' else 'made:%s:%d' % (made, fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff),
                     made=made, group=0, first=0, at=[0.0, 0.0], parts=[[0, 0]], low=0.0)))
                 continue
             if (x, z) in ways:

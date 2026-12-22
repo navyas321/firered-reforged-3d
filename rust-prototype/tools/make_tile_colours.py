@@ -113,7 +113,7 @@ def maps_with_rooms(world):
 
 
 def add_kerbs(made, decomp, maps):
-    """kerb-mounds: the colour of every outdoor low stone wall (area_rules.line_kind 'kerb'), which the field importer makes by rule."""
+    """kerb-mounds: the colour of every outdoor stone thing the field importer makes by rule (area_rules.line_kind: low wall, statue, short pillar)."""
     sys.path.insert(0, str(PROTO / 'tools' / 'letsgo'))
     import area_rules
     pictures = Pictures(decomp)
@@ -122,7 +122,7 @@ def add_kerbs(made, decomp, maps):
             continue
         for z, line in enumerate(m['tiles']):
             for x, ch in enumerate(line):
-                if ch == 'X' and area_rules.line_kind(m, x, z) == 'kerb':
+                if ch == 'X' and area_rules.line_kind(m, x, z) in ('kerb', 'statue', 'pillar'):
                     mid = m['cells'][z * len(line) + x] & 0x3FF
                     got = pictures.rgb(m['tilesets'], mid)
                     made.setdefault('|'.join(m['tilesets']), {})[str(mid)] = list(got) if got else None
