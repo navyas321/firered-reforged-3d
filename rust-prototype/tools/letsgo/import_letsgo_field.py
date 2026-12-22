@@ -7614,6 +7614,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         pictures['floor_plank'] = stand_in.plank_picture(pictures['floor_plank'], os.path.join(work, 'pier_planks.png'))
         rates['floor_plank'] = stand_in.PLANK_RATE
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
+    stand_in.rock_tops(fm, faces_out, pictures, rates)      # BUG-48d7ae15: bare rock wears no lawn
     if any(b == stand_in.MB_ROCK_STAIRS for b in fm.get('behaviors') or ()):      # BUG-9f535b9a, BUG-26a22704: FireRed's rock stairs are steps, not a flat floor
         for kind_faces, got in zip((faces_out, pictures, rates), stand_in.step_faces(fm, ground, pictures['floor_rock'], rates['floor_rock'], work)):
             kind_faces.update(got)

@@ -318,6 +318,10 @@ def plank_picture(src, dst):
 # FireRed's plain grass and its flowers, so the plain grass wore Cinnabar's soil and the yellow paths of Three Island and the Water
 # Labyrinth's yellow patch wore grass, BUG-7a94a54c.)
 YELLOW = (238, 230, 139)       # FireRed's sand yellow: 9 in 10 of the pixels of the islands' MB_SAND metatiles (the census)
+SAND_TILES = frozenset((0xD9,))      # FireRed draws it as sand with no sand behaviour (BUG-48d7ae15: Navel Rock's ground)
+# the bare rock walls of Navel Rock, Mt. Ember and Kindle Road (secondary/sevii_islands_123): FireRed draws no grass on them
+BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359, 0x35B,
+                                                       0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
 YELLOW_GROUND = {
     'primary/general': frozenset((126, 127, 151, 152, 153, 154, 160, 162, 163, 164, 165, 166, 168, 170, 171, 172, 173, 174, 175, 188, 192,
                                   193, 200, 201, 212, 219, 220, 221, 228, 258, 259, 260, 261, 268, 269, 270, 276, 277, 278, 284, 285, 286,
@@ -363,7 +367,7 @@ def cell_class(fm, x, z, yellow=None):
     cells = fm.get('cells') or []
     if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in PIER_GROUND.get(t, ()) for t in fm.get('tilesets') or []):
         return 'plank'
-    if b in (MB_SAND, MB_SHALLOW_WATER):
+    if b in (MB_SAND, MB_SHALLOW_WATER) or len(cells) == len(behaviours) and cells[z * w + x] & 0x3ff in SAND_TILES and 'primary/general' in (fm.get('tilesets') or []):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
         return 'rock'
@@ -1171,8 +1175,16 @@ def step_faces(fm, ground, rock, rate, work):
 
 
 def bare_rock_tops(fm):
-    return False
+    """Whether most of the map's rock walls are FireRed's bare rock (BARE_ROCK)."""
+    ids = set().union(*(BARE_ROCK.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    w = len(fm['tiles'][0])
+    walls = [c & 0x3ff for i, c in enumerate(fm.get('cells') or []) if fm['tiles'][i // w][i % w] == 'X' and c & 0x3ff >= 640]
+    return 2 * sum(c in ids for c in walls) > len(walls)
 
 
 def rock_tops(fm, faces, pictures, rates):
-    return None
+    """navel-rock-exterior-133: on a map of bare rock the tops and the lips of its walls wear the donor's rock ground, not its grass."""
+    if 'floor_rock' in pictures and bare_rock_tops(fm):
+        for kind in ('top', 'lip', 'ledge'):
+            if faces.get(kind):
+                pictures[kind], rates[kind] = pictures['floor_rock'], rates['floor_rock']

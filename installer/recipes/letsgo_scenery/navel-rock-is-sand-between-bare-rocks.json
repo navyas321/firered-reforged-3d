@@ -1,0 +1,15 @@
+{
+  "id": "navel-rock-is-sand-between-bare-rocks",
+  "areas": [
+    "navel_rock_exterior",
+    "mt_ember_exterior",
+    "mt_ember_summit",
+    "kindle_road",
+    "two_island",
+    "cape_brink",
+    "three_isle_port"
+  ],
+  "changes": "Navel Rock is sand between bare rocks, as in FireRed; no lawn on the rock tops there, on Mt. Ember or on Kindle Road",
+  "gains": "the islands look like FireRed's",
+  "at": "1.4.0"
+}
