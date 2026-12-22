@@ -194,7 +194,7 @@ STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a
 STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
 
 
-ALONE_OFF = 0.1      # a walked cell stands off its neighbour by this: its side shows
+ALONE_OFF = 0.08     # a walked cell stands off its neighbour by this: its side shows
 
 
 def drop_cells(fm, samples, level, walk):
