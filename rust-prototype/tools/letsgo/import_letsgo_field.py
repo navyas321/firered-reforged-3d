@@ -5784,21 +5784,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         pl = over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
         sk = SCALE * k
         turn = None      # safari-center-tan-sheet: a house round walked cells before a way out stands past it
-        if jp is None and d['opening'] in OUTWARD:
+        if d['opening'] in OUTWARD:
             turn = area_rules.past_the_warp([p_ for p_ in building_parts(models, rec, d) if p_['key'] in pl['keep']], pl['src'], pl['dst'], k, ground_final, fm,
                                             e['cells'], e['at'], d['opening'], *(pl.get('axis') or (1.0, 1.0)))
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, roof_tinted(rec, pl['roof'], models.work) if pl.get('roof') else rec, dst)
-        if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
-            scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
+        info = convert_pl(pl, roof_tinted(rec, pl['roof'], models.work) if pl.get('roof') else rec, dst)
         if turn:
             scene_ground.mirror_glb(dst, turn['axis'], turn['plane'])
             pl = dict(pl, dst=turn['dst'], axis=turn['kxz'])
             d = dict(d, opening=BACK[d['opening']])
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): {rec["name"]} stands past the way out, its door facing the walker (BUG-bab8a30e)')
-        if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
-            scene_ground.shear_y(dst, jp['axis'], jp['plane'], jp['slope'])
-            scene_ground.clip_at_plane(dst, jp['axis'], jp['plane'], jp['keep'])
         if tower_back.seen_from_the_north(mid, maps, same_town.PIECE_OF):
             tower_back.dress(dst, log, f'{mid}: {rec["name"]}')
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),

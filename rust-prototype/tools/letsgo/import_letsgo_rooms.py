@@ -6443,22 +6443,22 @@ def make_rooms(run, rooms, log=print, announce=None):
             if is_sheet(cells):
                 entry["wall"]["once"] = True
             # O2: the wall's bands (a wainscot, a cornice), in every room.
-            trim = wall_trim(own, texdir)
-            if trim:
+            bands = wall_trim(own, texdir)
+            if bands:
                 entry["wall"]["trim"] = []
-                for one in trim:
-                    file = f"{own.folder}_{one['texture']}.png"
+                for trim in bands:
+                    file = f"{own.folder}_{trim['texture']}.png"
                     from PIL import Image
-                    with Image.open(os.path.join(texdir, one["texture"] + ".png")) as im:
-                        shown = shown_rows(trim_faces(own, texdir, one["texture"]), im.height)
-                    mended = f"{own.folder}_{one['texture']}_shown_{room['letsgo'].replace('/', '_')}.png"
-                    if paint_unshown(os.path.join(texdir, one["texture"] + ".png"), os.path.join(dest, mended), shown):      # lorelei-glass-walls: a sheet's other parts
-                        log(f"rooms: {name}: wall band {file}: {shown.count(False)} of {len(shown)} rows no wall of the room shows are painted out")
+                    with Image.open(os.path.join(texdir, trim["texture"] + ".png")) as im:
+                        shown = shown_rows(trim_faces(own, texdir, trim["texture"]), im.height)
+                    mended = f"{own.folder}_{trim['texture']}_shown_{room['letsgo'].replace('/', '_')}.png"
+                    if paint_unshown(os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, mended), shown):      # lorelei-glass-walls: a sheet's other parts
+                        log(f"rooms: {name}: wall trim {file}: {shown.count(False)} of {len(shown)} rows no wall of the room shows are painted out")
                         file = mended
                     else:
-                        copies.append((os.path.join(texdir, one["texture"] + ".png"), os.path.join(dest, file)))
-                    entry["wall"]["trim"].append({**one, "texture": "letsgo/rooms/" + file})
-                    log(f"rooms: {name}: wall band {file} {one['share']:.0%}, {one['band']}")
+                        copies.append((os.path.join(texdir, trim["texture"] + ".png"), os.path.join(dest, file)))
+                    entry["wall"]["trim"].append({**trim, "texture": "letsgo/rooms/" + file})
+                    log(f"rooms: {name}: wall trim {file} {trim['share']:.0%}, band {trim['band']}")
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
