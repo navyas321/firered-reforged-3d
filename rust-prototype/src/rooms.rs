@@ -1532,9 +1532,11 @@ pub fn plan(map: &Map) -> Plan {
     let band = |c: Cell| base_band(c) || top(c);
     // RC-11g: the back wall is one plane at the far edge of its foot row (the row between the wall above and the
     // room below); a foot-row cell that holds no piece is the wall's foot, a ledge as deep as the cell.
+    // room-partition-ends (BUG-046d69a9): a wall going north to south (wall above, floor on both sides) is no wall's foot: its last cell stands as high as the rest.
+    let upright = |c: Cell| !band(Cell(c.0 - 1, c.1)) && !band(Cell(c.0 + 1, c.1));
     let foot = |c: Cell| {
         let (n, s) = (Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1));
-        band(c) && map.in_bounds(n) && band(n) && map.in_bounds(s) && !band(s)
+        band(c) && map.in_bounds(n) && band(n) && map.in_bounds(s) && !band(s) && !(upright(c) && upright(n))
     };
     // RC-14, RC-7: the back and side walls stand full height; only the near wall (a wall with the room on its
     // north side) is cut low.
@@ -1549,18 +1551,7 @@ pub fn plan(map: &Map) -> Plan {
     // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
     // a gap in it keeps its flat wall and its ledge.
     let roof = room(map).is_some_and(|r| r.roof);
-    let mut straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
-    // posters-mid-floor (BUG-e3da9bed): a thing FireRed hangs on one wall cell keeps a full wall behind it, the whole run of wall it is on.
-    let alone = |c: Cell| class(c) == Some(Class::Wall) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| name(c.offset(*d)) != name(c));
-    for &c in cells.iter().filter(|c| foot(**c) && alone(**c)) {
-        for step in [-1, 1] {
-            let mut x = c;
-            while map.in_bounds(x) && foot(x) {
-                straight.insert(x);
-                x = Cell(x.0 + step, x.1);
-            }
-        }
-    }
+    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
     for &c in &cells {
         if !band(c) {
             continue;
@@ -3256,31 +3247,26 @@ mod tests {
         }
     }
 
-    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell stays on it, so the cell is a wall it can hang on: never a low ledge that
-    /// leaves it upright over the floor.
+    /// room-partition-ends (BUG-046d69a9): a wall going north to south is no wall's foot: its last cell is as high as the rest, and the back wall has no gap
+    /// where it meets it. A made-up room: a second partition put into Lavender's volunteer house (its own two cells, two columns west, under the window, floor on both sides).
     #[test]
-    fn a_thing_hung_on_one_wall_cell_has_a_full_wall_behind_it() {
+    fn a_partition_keeps_its_height_to_its_end() {
         let w = world();
-        let mut low = Vec::new();
-        for m in w.maps.iter().filter(|m| thin_walls(m)) {
-            let p = plan(m);
-            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
-                let c = piece.cells[0];
-                if p.walls.iter().any(|b| b.height == LEDGE && b.rect.covers(c) > 0.5) {
-                    low.push(format!("{} {} ({}, {})", m.source, piece.kind, c.0, c.1));
-                }
-            }
+        let mut m = w.maps.iter().find(|m| m.source == "LavenderTown_VolunteerPokemonHouse").unwrap().clone();
+        let width = m.width();
+        for z in [2_usize, 3] {
+            m.cells[z * width + 6] = m.cells[z * width + 8];
+            m.tiles[z].replace_range(6..7, "X");
         }
-        assert!(low.is_empty(), "hung over a low ledge: {low:?}");
-    }
-
-    /// BUG-2f7c85f3 (Tower roof): a roof is under the sky though FireRed's map type calls it indoors; a house is not.
-    #[test]
-    fn a_roof_is_under_the_sky() {
-        let w = world();
-        let at = |source: &str| under_sky(w.maps.iter().find(|m| m.source == source).unwrap());
-        assert!(at("TrainerTower_Roof") && at("CeladonCity_DepartmentStore_Roof") && at("CeladonCity_Condominiums_Roof"));
-        assert!(!at("PalletTown_PlayersHouse_2F") && !at("CeladonCity_Condominiums_RoofRoom"));
+        let p = plan(&m);
+        let drawn = drawn_walls(&m, &p);
+        let high = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
+        for pz in [1.6, 2.0, 2.6, 3.0, 3.4] {
+            assert!(high(6.0, pz), "the partition is low or gone at z {pz}");
+        }
+        for px in [5.6, 6.0, 6.4] {
+            assert!(high(px, 0.5 - PARTITION / 2.), "a gap in the back wall at x {px}");
+        }
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).

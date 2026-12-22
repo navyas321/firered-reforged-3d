@@ -1305,9 +1305,9 @@ pub(super) fn roamers_line(map: &str, cells: &[Cell]) -> String {
 }
 
 /// A roamer on RED's cell while the battle runs. The game does not start a second battle for it (roaming.rs `contact_may_start` needs no battle
-/// running), and the take only says so: "roamer touches RED during the battle at (x,z)" (None when none is on his cell).
+/// running), and the take only says so: "roamer touches the player during the battle at (x,z)" (None when none is on his cell).
 pub(super) fn touch_line(cells: &[Cell], red: Cell) -> Option<String> {
-    cells.contains(&red).then(|| format!("roamer touches RED during the battle at ({},{})", red.0, red.1))
+    cells.contains(&red).then(|| format!("roamer touches the player during the battle at ({},{})", red.0, red.1))
 }
 
 /// SE_DOOR and SE_SLIDING_DOOR as numbers, the way the sound engine's request log holds them.
@@ -2327,7 +2327,7 @@ mod tests {
         assert_eq!(roamers_line("route1", &[]), "roamers route1: ");
         assert_ne!(roamers_line("route1", &[Cell(15, 10)]), roamers_line("route1", &[Cell(15, 11)]), "a roamer that moved changes the line");
         assert!(roamers_due(0) && roamers_due(60) && roamers_due(120) && !roamers_due(1) && !roamers_due(59));
-        assert_eq!(touch_line(&[Cell(3, 4), Cell(15, 14)], Cell(15, 14)).as_deref(), Some("roamer touches RED during the battle at (15,14)"));
+        assert_eq!(touch_line(&[Cell(3, 4), Cell(15, 14)], Cell(15, 14)).as_deref(), Some("roamer touches the player during the battle at (15,14)"));
         assert_eq!(touch_line(&[Cell(3, 4)], Cell(15, 14)), None);
     }
 
