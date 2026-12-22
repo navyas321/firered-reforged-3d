@@ -3780,6 +3780,19 @@ def stairs_up_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)))
 
 
+APART_KINDS = ("plant",)      # things that stand one by one: never one piece over a group's box
+
+
+def offered_one_piece(klass, kind, stairs, group):
+    """RC-11k: whether a group of one kind that is no rectangle (`group`: its cells) is offered ONE piece over its bounding box. silph-4f-plants (BUG-90e88e5d): never potted
+    plants, which stand one by one (Silph Co. 4F's row took another room's low flower bed over its box and read as a strip of grass)."""
+    if klass != "piece" or stairs or kind in APART_KINDS or not group:
+        return False
+    w = max(c[0] for c in group) - min(c[0] for c in group) + 1
+    d = max(c[1] for c in group) - min(c[1] for c in group) + 1
+    return len(group) < w * d
+
+
 def made_when_unbound(info, kind, stairs, released):
     """furn-made-by-rule slice 2: whether a kind whose nearest piece fits no run within the bound (RC-19, which the game drops: its cells show blocks) is made by rule instead: a
     furniture kind of class piece, in a room that is not released (a released room keeps what it shipped with), never a way up and never the counter (its own straight bar draws it)."""
@@ -4817,7 +4830,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 gbox, gside = boxes.get(kind, ((gw, gd), "south"))
                 own_w = max(c[0] for c in group) - min(c[0] for c in group) + 1 if group else 0
                 own_d = max(c[1] for c in group) - min(c[1] for c in group) + 1 if group else 0
-                if info["class"] == "piece" and not stairs and group and len(group) < own_w * own_d:
+                if offered_one_piece(info["class"], kind, stairs, group):
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
                     for place, keys in zip(("own room", "field kit", "named piece", "same kind of building", "anywhere"), places):
                         for key in keys:

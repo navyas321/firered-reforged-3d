@@ -1,0 +1,9 @@
+{
+  "id": "potted-plants-stand-one-by-one",
+  "areas": [
+    "SilphCo_4F"
+  ],
+  "changes": "A row of potted plants on Silph Co. 4F was drawn as one low flower bed over its cells and read as a strip of grass; each plant stands on its own",
+  "gains": "4F's potted plants",
+  "at": "1.3.3"
+}
