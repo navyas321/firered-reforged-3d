@@ -1,0 +1,24 @@
+{
+ "id": "made-hedges-have-leaves",
+ "areas": [
+  "celadon",
+  "cerulean",
+  "fuchsia",
+  "green_path",
+  "pewter",
+  "route10",
+  "route12",
+  "route16",
+  "route18",
+  "route22",
+  "route24",
+  "route25",
+  "three_island",
+  "vermilion",
+  "viridian",
+  "water_path"
+ ],
+ "changes": "The hedges and round bushes the game makes itself where Let's Go has none that fits were plain dark green blocks in steps (beside Nugget Bridge, by Pewter's museum, in Fuchsia's pens, on Green Path): they asked for no picture. They now carry a leaf picture",
+ "gains": "hedges with leaves",
+ "at": "1.3.3"
+}
