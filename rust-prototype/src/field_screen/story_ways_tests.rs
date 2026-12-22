@@ -84,6 +84,9 @@ pub(super) fn story(map: &str, at: Cell, flags: &[&str]) -> (App, firered_native
     if let Some(lead) = app.world_mut().resource_mut::<Session>().state.party.first_mut() {
         lead.moves = [15, 70, 148, 249];
     }
+    for hm in ["ITEM_HM01", "ITEM_HM03", "ITEM_HM04", "ITEM_HM06"] {
+        give(&mut app, hm);
+    }
     app.init_resource::<super::super::menu_repeat::MenuRepeat>()
         .init_resource::<super::super::choice_screen::ChoiceDraw>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -153,13 +156,58 @@ fn key(app: &mut App, k: Option<KeyCode>) {
         sim.game.tick(&sim.world, firered_native_prototype::Input::default());
     }
     app.update();
-    let map = app.world().resource::<Simulation>().game.map.clone();
+    let (map, at, slid) = {
+        let g = &app.world().resource::<Simulation>().game;
+        (g.map.clone(), g.position, g.slipping())
+    };
+    TRAIL.with(|t| {
+        let mut t = t.borrow_mut();
+        if t.last().is_none_or(|(m, c, _)| *m != map || *c != at) {
+            t.push((map.clone(), at, slid));
+        }
+    });
     VISITED.with(|v| {
         let mut v = v.borrow_mut();
         if v.last() != Some(&map) {
             v.push(map);
         }
     });
+}
+
+thread_local! {
+    /// Each cell he stood on, in order (map, cell, sliding): what a puzzle's walk leaves in the log, so that it is read as walked for real.
+    static TRAIL: std::cell::RefCell<Vec<(String, Cell, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Written when the walk ends, passed or not, to the file FR3D_WALK_TRAIL names: the walk's cells map by map (a slide marked `~`) and the boulders where it ended.
+struct Walked(&'static str);
+
+impl Walked {
+    fn write(&self) {
+        let Ok(path) = std::env::var("FR3D_WALK_TRAIL") else { return };
+        let mut out = format!("== {}\n", self.0);
+        TRAIL.with(|t| {
+            let mut last = String::new();
+            for (map, c, slid) in t.borrow().iter() {
+                if *map != last {
+                    out.push_str(&format!("\n{map}:"));
+                    last = map.clone();
+                }
+                out.push_str(&format!(" {},{}{}", c.0, c.1, if *slid { "~" } else { "" }));
+            }
+        });
+        out.push('\n');
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = f.write_all(out.as_bytes());
+        }
+    }
+}
+
+impl Drop for Walked {
+    fn drop(&mut self) {
+        self.write();
+    }
 }
 
 /// The field waits on a screen of its own (the Hall of Fame's record, the credits): the scene's script is over what these tests follow.
@@ -262,7 +310,7 @@ fn plan_over(app: &App, goal: &Goal, through: bool) -> Result<Vec<(Cell, Cell)>,
             if g.map != start.map {
                 (g.screen_held, g.fade_done) = (false, true);
             }
-            if (moved || n > 12) && !g.busy() && !g.spinning() {
+            if (moved || n > 12) && !g.busy() && !g.spinning() && !g.slipping() {
                 break;
             }
         }
@@ -270,7 +318,7 @@ fn plan_over(app: &App, goal: &Goal, through: bool) -> Result<Vec<(Cell, Cell)>,
         if !moved && g.surf.is_none() && g.start_surf(world, surfer()) {
             for _ in 0..200 {
                 g.tick(world, Input::default());
-                if !g.busy() && !g.spinning() {
+                if !g.busy() && !g.spinning() && !g.slipping() {
                     break;
                 }
             }
@@ -288,7 +336,7 @@ fn plan_over(app: &App, goal: &Goal, through: bool) -> Result<Vec<(Cell, Cell)>,
             let at = Cell(g.position.0 + d.0, g.position.1 + d.1);
             let next = settle_step(&g, d);
             let warped = next.map != g.map;
-            let reached = if through { next.map == map && matches!(goal, Goal::At(c) if next.position == *c) } else { goal.reached(&sim.world.map(&map), at, warped, next.position) };
+            let reached = if through { matches!(goal, Goal::At(c) if (next.map == map && next.position == *c) || (warped && g.map == map && at == *c)) } else { goal.reached(&sim.world.map(&map), at, warped, next.position) };
             if reached {
                 // Each cell of the way with the key that was pressed to arrive on it: one press onto an arrow tile slides him over a whole chain of them, and the cell he stops on is
                 // not the one beside him (the Rocket warehouse's arrows), so the key is the plan's own, not a guess from where the cell lies.
@@ -516,13 +564,16 @@ fn read_facing(app: &mut App, target: Cell, fight: bool, said: &mut Vec<String>)
         }
     }
     for _ in 0..8 {
-        frame(app, false);
+        key(app, None);
     }
     {
         // A on what he faces, as the field's own tests press it (`Input::interact`): the game starts the person's or the sign's script.
         let mut sim = app.world_mut().resource_mut::<Simulation>();
         let sim = &mut *sim;
         sim.game.tick(&sim.world, Input { interact: true, ..Default::default() });
+    }
+    for _ in 0..6 {
+        key(app, None);
     }
     settle(app, said);
     if !(fight && battle_on(app)) {
@@ -535,6 +586,23 @@ fn cells_hash(cells: &[u16]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     cells.hash(&mut h);
     h.finish()
+}
+
+/// The thin ice at `cell` broken under him (on, off, on again): he stands on the floor below.
+fn drop_through(app: &mut App, cell: Cell, said: &mut Vec<String>) {
+    let steps = ice_drop_steps(&[cell], &|c| plan(app, &Goal::At(c)).is_ok()).unwrap_or_else(|| panic!("no way onto the thin ice at {cell:?} from {:?}", here(app)));
+    for c in steps {
+        walk_through(app, c, said).unwrap_or_else(|e| panic!("onto the ice at {c:?}: {e}"));
+        settle_all(app, said);
+    }
+    assert_eq!(here(app).0, "icefall_cave_b1f", "through the ice at {cell:?}: {:?} {said:?}", here(app));
+}
+
+/// From the B1F part under 1F's (8, 3): the ladder (15, 16) up into the pocket of the 1F that holds the HM07 ball.
+fn up_to_the_balls_pocket(app: &mut App, said: &mut Vec<String>) {
+    walk_through(app, Cell(15, 16), said).unwrap_or_else(|e| panic!("to the ladder (15, 16): {e}"));
+    settle_all(app, said);
+    assert_eq!(here(app).0, "icefall_cave_1f", "up the ladder into the ball's pocket: {said:?}");
 }
 
 /// The thin-ice drop on Icefall Cave's 1F: its steps (`ice_drop_steps`) walked, the fall settled. True when he stands on another map after it.
@@ -624,6 +692,12 @@ fn map_path(world: &firered_native_prototype::World, from: &str, to: &str, dead:
 type Part = (String, usize);
 const ANY_PART: usize = usize::MAX;
 
+/// Two cells beside each other are joined on foot: the same height, or one of them a stair between heights (0, 15) or water (1, surfed from the bank).
+fn heights_join(m: &firered_native_prototype::Map, a: Cell, b: Cell) -> bool {
+    let (a, b) = (m.elevation(a), m.elevation(b));
+    a == b || matches!(a, 0 | 1 | 15) || matches!(b, 0 | 1 | 15)
+}
+
 /// The part of `map` that `at` belongs to: the cells joined to it over walkable terrain (a warp's cell that is not walkable takes its neighbour's), numbered by
 /// the part's first cell. `ANY_PART` when neither it nor a neighbour is walkable.
 fn part_of(m: &firered_native_prototype::Map, at: Cell) -> usize {
@@ -635,7 +709,7 @@ fn part_of(m: &firered_native_prototype::Map, at: Cell) -> usize {
     while let Some(c) = queue.pop_front() {
         first = first.min((c.1, c.0));
         for n in [Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1), Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1)] {
-            if m.in_bounds(n) && m.terrain_walkable(n) && seen.insert(n) {
+            if m.in_bounds(n) && m.terrain_walkable(n) && heights_join(m, c, n) && seen.insert(n) {
                 queue.push_back(n);
             }
         }
@@ -848,6 +922,8 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
         }
         let now = (here(app).1, movable(app));
         if now.0 != *want_pos || now.1 != *want_boulders {
+            let why = { let sim = app.world().resource::<Simulation>(); let g = &sim.game; let m = sim.world.map(&map); let to = Cell(g.position.0 + 2 * d.0, g.position.1 + 2 * d.1); format!("strength {} busy {} pushing {} dialogue {} locked {} pending {:?} npcs ahead {:?} beyond walkable {} elevation {}", g.strength, g.busy(), g.pushing, g.dialogue.is_some(), g.script_locked, g.pending_script, m.npcs.iter().filter(|x| x.at == Cell(g.position.0 + d.0, g.position.1 + d.1) || x.at == to).map(|x| (x.at, x.script.clone(), x.elevation, x.invisible)).collect::<Vec<_>>(), m.terrain_walkable(to), m.elevation(to)) };
+            eprintln!("PUSHWHY {why} pending push {:?} boulders in the field {:?}", app.world().resource::<Simulation>().game.pending_push, app.world().resource::<Field>().actors.actors.iter().filter(|a| a.object.script == "EventScript_StrengthBoulder").map(|a| (a.at, a.present)).collect::<Vec<_>>());
             return Err(format!("[{}] {map}: boulder push {n} of {} ({d:?}) from {:?}: he is at {:?} with boulders {:?}; the search expected {want_pos:?} and {want_boulders:?}", { let g = &app.world().resource::<Simulation>().game; format!("elev {} coll {:?} surf {} facing {:?}", g.elevation, g.last_collision, g.surf.is_some(), g.facing) }, keys.len(), before.0, now.0, now.1));
         }
     }
@@ -857,6 +933,12 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
 /// Every boulder of the floor he stands on, but those standing on `keep`, pushed down a hole it can reach (the Seafoam Islands' floors fill one another: a boulder let fall shows the
 /// one of the floor below; on B3F the two that stand at (23, 8) and (24, 8) stay, they are what stops the current). The number that fell.
 fn drop_boulders(app: &mut App, keep: &[Cell], said: &mut Vec<String>) -> Result<usize, String> {
+    {
+        let sim = app.world().resource::<Simulation>();
+        let m = sim.world.map(&here(app).0);
+        let holes: Vec<Cell> = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.behavior(*c) == firered_native_prototype::MB_FALL_WARP).collect();
+        eprintln!("BOULDERS {} stand {:?} holes {holes:?} kept {keep:?}", here(app).0, boulder_cells(app));
+    }
     let mut fell = 0;
     for _ in 0..16 {
         match push_with(app, None, keep) {
@@ -873,6 +955,13 @@ fn drop_boulders(app: &mut App, keep: &[Cell], said: &mut Vec<String>) -> Result
 
 /// STRENGTH turned on the way a player does it: he walks beside a boulder of the floor he stands on and presses A on it (EventScript_StrengthBoulder sets the flag).
 fn use_strength(app: &mut App, said: &mut Vec<String>) {
+    // Under Modern STRENGTH is on by itself with the badge and HM04 (FH-6): there is nothing to turn on, and walking at a boulder pushes it.
+    {
+        let session = app.world().resource::<Session>();
+        if firered_native_prototype::field_move::is_on(&session.data, &session.state, firered_native_prototype::field_move::STRENGTH) {
+            return;
+        }
+    }
     let map = here(app).0;
     let none = |_: &str| false;
     for boulder in boulder_cells(app) {
@@ -1020,9 +1109,18 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     pushes.push(format!("{d:?} from {:?}", here(app).1));
                     // The key is HELD a few ticks: the first only turns him toward it (FireRed turns in place before it steps), and an exit mat's arrow warp (MB_WEST_ARROW_WARP, or
                     // the other half of a wide mat) is taken by TryArrowWarp only while he stands on it facing that way with the key held.
+                    {
+                        let g = &app.world().resource::<Simulation>().game;
+                        let m = app.world().resource::<Simulation>().world.map(&cur);
+                        eprintln!("PUSHWARP {d:?} from {:?}: the game's stair warp there {:?} screen held {} elevation {}", g.position, m.stair_warp(g.position, d).map(|w| (w.at, w.map.clone())), g.screen_held, g.elevation);
+                    }
                     hold_key(app, d, PUSH_TICKS);
-                    for _ in 0..12 {
-                        frame(app, false);
+                    for _ in 0..40 {
+                        key(app, None);
+                    }
+                    {
+                        let g = &app.world().resource::<Simulation>().game;
+                        eprintln!("PUSHPROBE {d:?} at {:?} {:?} facing {:?} locked {} dialogue {} busy {} warps {} pushing {} pending {:?} active {}", g.map, g.position, g.facing, g.script_locked, g.dialogue.is_some(), g.busy(), g.warps, g.pushing, g.pending_script, app.world().resource::<Field>().active());
                     }
                     if here(app).0 != cur {
                         break;
@@ -1066,19 +1164,12 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 }
                 let state = cells_hash(&app.world().resource::<Simulation>().world.map(&cur).cells) ^ if has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE") { 0x9e37_79b9 } else { 0 };
                 let m = world.map(&cur);
-                let live: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && opens(&a.object.script)).map(|a| a.at).collect();
+                let live: Vec<Cell> = app.world().resource::<Field>().actors.actors.iter().filter(|a| a.present && (opens(&a.object.script) || matches!(a.object.script.as_str(), "EventScript_CutTree" | "EventScript_RockSmash"))).map(|a| a.at).collect();
                 let signs: Vec<Cell> = m.signs.iter().filter(|s| opens(&s.script)).map(|s| s.at).chain(live).collect();
                 let mut did = false;
                 let mut diag = format!("signs {signs:?}");
                 'signs: for at in signs {
                     if read.contains(&(cur.clone(), at, state)) {
-                        continue;
-                    }
-                    // The Mansion's statue is a switch that turns over at every YES (PokemonMansion_EventScript_SecretSwitch: ResetSwitch when the flag is set).
-                    // Once it is on and the way is still shut, a second read would turn it OFF again, and the error would then be the off state's.
-                    // He leaves it on, so the error names what is still shut with the switch on.
-                    if has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE") && m.signs.iter().any(|s| s.at == at && s.script.ends_with("_EventScript_Statue")) {
-                        diag += &format!(" [{at:?}: the switch is on and stays on]");
                         continue;
                     }
                     for n in beside_cells(app, at) {
@@ -1099,6 +1190,16 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     }
                 }
                 if !did && cur != map {
+                    if let Goal::At(t) = &goal {
+                        if throughs.insert((cur.clone(), pos, *t)) {
+                            if let Ok(path) = plan_over(app, &goal, true) {
+                                if follow(app, path)? || here(app).0 != cur {
+                                    settle_all(app, said);
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     if let Some(n) = next_map {
                         last_err = format!("{e}; signs {diag}; read {} switch flag {}", read.len(), has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE"));
                         // Icefall Cave's 1F: the way down may be through the thin ice (on, off, on again breaks it and he falls to the B1F): taken as a door.
@@ -1107,6 +1208,11 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                         }
                         // This warp is no way on foot: another warp to the same map is tried before the map is given up.
                         let more = if let Goal::At(t) = &goal {
+                            {
+                                let g = &app.world().resource::<Simulation>().game;
+                                let m = world.map(&cur);
+                                eprintln!("WARPDROP {cur} {pos:?} -> {n} warp {t:?} behaviour {:#x} surf {} on water {}: {e}", m.behavior(*t), g.surf.is_some(), m.water(g.position));
+                            }
                             failed_warps.insert((cur.clone(), *t));
                             world.map(&cur).warps.iter().any(|w| w.map == n && !failed_warps.contains(&(cur.clone(), w.at)))
                         } else {
@@ -1269,6 +1375,15 @@ fn silph_co_leads_from_its_door_to_giovanni_and_the_president() {
     go_beside(&mut app, "silph_co_5f", Cell(22, 21), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to the CARD KEY: {e}"));
     talk(&mut app, Cell(22, 21), false, &mut said);
     assert!(holds(&app, "ITEM_CARD_KEY"), "the CARD KEY is picked up on 5F: {said:?}");
+    // The president's side of 11F is come to by the pad on 7F (5, 8), in a part of 7F no stairs lead to: the pad on 3F (13, 14) sets him down in it, at (5, 4).
+    winning();
+    go_beside(&mut app, "silph_co_3f", Cell(13, 14), &any_door, false, &mut said).unwrap_or_else(|e| panic!("to 3F's pad: {e}"));
+    walk_through(&mut app, Cell(13, 14), &mut said).unwrap_or_else(|e| panic!("onto 3F's pad: {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "silph_co_7f", "3F's pad takes him to 7F: {said:?}");
+    walk_through(&mut app, Cell(5, 8), &mut said).unwrap_or_else(|e| panic!("onto 7F's pad: {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "silph_co_11f", "the pad takes him to 11F: {said:?}");
     // The trigger cell beside the president's room starts GIOVANNI's battle; the way is won (every battle of it is) and goes on.
     let way = go(&mut app, "silph_co_11f", Cell(5, 15), &any_door, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
     eprintln!("silph: {:?}", way.maps);
@@ -1344,6 +1459,11 @@ fn the_mansion_gives_the_secret_key_and_cinnabars_gym_leads_to_blaine() {
                 break;
             }
         }
+        // (A stairs warp takes him only going its own way: the 1F's (25, 27) goes down to the west.)
+        if here(app).0 != map && here(app).1 == to {
+            hold_key(app, Cell(-1, 0), 40);
+            settle_all(app, said);
+        }
         assert_eq!(here(app).0, map, "the Mansion: after {to:?} he is at {:?}, said {:?}", here(app), said.iter().rev().take(5).collect::<Vec<_>>());
     };
     step(&mut app, "pokemon_mansion_2f", Cell(10, 13), &mut said);
@@ -1403,7 +1523,12 @@ fn the_league_leads_from_its_center_through_five_rooms_to_the_hall_of_fame() {
     let opens = |l: &str| l.starts_with("PokemonLeague_") || l.contains("Champion");
     // Each room's way on is shut until its own is beaten (the script's setmetatile opens it), so there is no way to plan past it: room by room.
     for (room, leader) in [("league_lorelei", Some(Cell(6, 5))), ("league_bruno", Some(Cell(6, 5))), ("league_agatha", Some(Cell(6, 5))), ("league_lance", Some(Cell(6, 8))), ("league_champion", None)] {
-        go(&mut app, room, ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into {room}: {e}"));
+        let into = go(&mut app, room, ANY, &opens, false, &mut said);
+        // The champion's own scene runs on arrival and carries him to the Hall of Fame.
+        if room == "league_champion" && here(&app).0 == "hall_of_fame" {
+            break;
+        }
+        into.unwrap_or_else(|e| panic!("into {room}: {e}"));
         settle_all(&mut app, &mut said);
         if let Some(at) = leader {
             go_beside(&mut app, room, at, &opens, true, &mut said).unwrap_or_else(|e| panic!("to {room}'s own: {e}"));
@@ -1446,6 +1571,7 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
 /// presses 2F's second; after it the road leads out to the Plateau.
 #[test]
 fn victory_roads_four_switches_are_each_pressed_by_a_boulder() {
+    let _walked = Walked("victory_roads_four_switches_are_each_pressed_by_a_boulder");
     let (mut app, dir) = story("route22_gate_north", spawn_of("route22_gate_north"), &BADGES);
     let mut said = vec![];
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
@@ -1458,6 +1584,10 @@ fn victory_roads_four_switches_are_each_pressed_by_a_boulder() {
     ] {
         if here(&app).0 != floor {
             go(&mut app, floor, ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to {floor}: {e}"));
+        }
+        // 3F's switch is reached with the boulder of the west side: from the stairs at (5, 2).
+        if floor == "victory_road_3f" {
+            go(&mut app, floor, Cell(5, 3), &opens, false, &mut said).unwrap_or_else(|e| panic!("to 3F's west stairs: {e}"));
         }
         use_strength(&mut app, &mut said);
         assert!(push_onto(&mut app, switch, &[]).unwrap_or_else(|e| panic!("{floor}: {e}")), "{floor}: a boulder reaches the switch at {switch:?}");
@@ -1728,11 +1858,12 @@ fn route_12_past_the_snorlax_leads_over_13_14_and_15_to_fuchsia() {
     let mut said = vec![];
     let none = |_: &str| false;
     // Route 12's gate has a way out on each side: through it, and out by its south door, or he is back where he went in.
-    go(&mut app, "route12_north_entrance_1f", Cell(6, 9), &none, false, &mut said).unwrap_or_else(|e| panic!("into the gate: {e}"));
+    go(&mut app, "route12_gate_1f", Cell(6, 9), &none, false, &mut said).unwrap_or_else(|e| panic!("into the gate: {e}"));
     walk_to(&mut app, Cell(6, 10)).unwrap_or_else(|e| panic!("to the gate's south door: {e}"));
     hold_key(&mut app, Cell(0, 1), 60);
     settle_all(&mut app, &mut said);
-    assert_eq!(here(&app), ("route12".to_string(), Cell(14, 21)), "out on the gate's south side: {said:?}");
+    let (map, at) = here(&app);
+    assert!(map == "route12" && at.0 == 14 && at.1 >= 21, "out on the gate's south side (the held key walks on from the door): {map} {at:?} {said:?}");
     go_beside(&mut app, "route12", Cell(14, 70), &none, false, &mut said).unwrap_or_else(|e| panic!("to the SNORLAX: {e}"));
     talk(&mut app, Cell(14, 70), true, &mut said);
     assert!(battle_on(&app), "the SNORLAX wakes: {said:?}");
@@ -1897,6 +2028,7 @@ fn the_ferry_runs_from_vermilion_to_one_island_and_back() {
 /// floor's current when he enters it; B4F is entered with both of its boulders in, its current is stopped, and ARTICUNO at (9, 2) is reached from the cell below it: a battle.
 #[test]
 fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_articuno() {
+    let _walked = Walked("the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_articuno");
     let (mut app, dir) = story("seafoam_islands_1f", spawn_of("seafoam_islands_1f"), &BADGES[..6]);
     // HM04, as a player who has STRENGTH holds it: under Modern the boulders move for the badge and the HM (surf::keep), not for the move alone.
     give(&mut app, "ITEM_HM04");
@@ -1928,11 +2060,15 @@ fn the_seafoam_islands_lead_through_the_boulders_to_the_stopped_current_and_arti
 /// Rockets, the Grunts beaten): VAR_MAP_SCENE_ICEFALL_CAVE_BACK is 1 and she is gone.
 #[test]
 fn icefall_caves_back_room_starts_loreleis_scene_and_the_rockets_are_beaten() {
-    let (mut app, dir) = story("icefall_cave_entrance", spawn_of("icefall_cave_entrance"), &BADGES[..7]);
+    // The back room's way starts above the Entrance's waterfall (WATERFALL's climb is the cave smoke's): the ladder at (9, 7), the 1F's room at (2, 8) and its door (3, 6).
+    let (mut app, dir) = story("icefall_cave_entrance", Cell(9, 8), &BADGES[..7]);
     give(&mut app, "ITEM_HM04");
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.contains("StrengthBoulder") || l.contains("RockSmash");
+    walk_through(&mut app, Cell(9, 7), &mut said).unwrap_or_else(|e| panic!("up the ladder: {e}"));
+    settle_all(&mut app, &mut said);
+    assert_eq!(here(&app).0, "icefall_cave_1f", "{said:?}");
     go(&mut app, "icefall_cave_back", Cell(12, 17), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the back room: {e}"));
     settle_all(&mut app, &mut said);
     assert_eq!(var_of(&app, "VAR_MAP_SCENE_ICEFALL_CAVE_BACK"), 1, "the scene is over: {said:?}");
@@ -1944,13 +2080,17 @@ fn icefall_caves_back_room_starts_loreleis_scene_and_the_rockets_are_beaten() {
 /// the ladder, and the ball at 1F (12,16), which no floor walk on 1F reaches, is taken. No grant: the HM07 in the bag is the one picked up.
 #[test]
 fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
+    let _walked = Walked("icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball");
     let (mut app, dir) = story("icefall_cave_entrance", spawn_of("icefall_cave_entrance"), &BADGES[..7]);
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
     assert!(!holds(&app, "ITEM_HM07"), "the bag starts without it");
-    let way = go_beside(&mut app, "icefall_cave_1f", Cell(12, 16), &none, false, &mut said).unwrap_or_else(|e| panic!("to the HM07 ball: {e}"));
-    assert!(way.maps.iter().any(|m| m == "icefall_cave_b1f"), "the way goes through the floor below: {:?}", way.maps);
+    // FireRed's way: the thin ice at 1F (8, 3) broken under him lands on the B1F's part that holds the ladder to the ball's pocket, (15, 16).
+    go(&mut app, "icefall_cave_1f", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("into the 1F: {e}"));
+    drop_through(&mut app, Cell(8, 3), &mut said);
+    up_to_the_balls_pocket(&mut app, &mut said);
+    go_beside(&mut app, "icefall_cave_1f", Cell(12, 16), &none, false, &mut said).unwrap_or_else(|e| panic!("to the HM07 ball: {e}"));
     talk(&mut app, Cell(12, 16), false, &mut said);
     assert!(holds(&app, "ITEM_HM07"), "HM07 is picked up: {said:?}");
     go(&mut app, "four_island", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out to Four Island: {e}"));
@@ -1960,11 +2100,14 @@ fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
 /// Icefall Cave's puzzle alone (BUG-c622cc18): from B1F, under the thin ice of 1F, the ice is slid across, the ladder climbed, and the HM07 ball at 1F (12,16) is picked up.
 #[test]
 fn icefalls_sliding_floor_from_below_the_thin_ice_leads_to_the_hm07_ball() {
-    let (mut app, dir) = story("icefall_cave_b1f", Cell(8, 14), &BADGES[..7]);
+    let _walked = Walked("icefalls_sliding_floor_from_below_the_thin_ice_leads_to_the_hm07_ball");
+    // (8, 3) is where the drop through 1F's thin ice (8, 3) lands: the B1F part that holds the ladder to the ball.
+    let (mut app, dir) = story("icefall_cave_b1f", Cell(8, 3), &BADGES[..7]);
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
     assert!(!holds(&app, "ITEM_HM07"), "the bag starts without it");
+    up_to_the_balls_pocket(&mut app, &mut said);
     go_beside(&mut app, "icefall_cave_1f", Cell(12, 16), &none, false, &mut said).unwrap_or_else(|e| panic!("to the HM07 ball: {e}"));
     talk(&mut app, Cell(12, 16), false, &mut said);
     assert!(holds(&app, "ITEM_HM07"), "HM07 is picked up: {said:?}");
@@ -2235,6 +2378,7 @@ fn resort_gorgeous_leads_to_selphys_house_and_her_wish() {
 /// boulders already on their switches stay walls) until the seventh: FLAG_SYS_UNLOCKED_TANOBY_RUINS, the way to the Ruins.
 #[test]
 fn sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins() {
+    let _walked = Walked("sevault_canyon_leads_to_the_tanoby_key_whose_boulders_open_the_ruins");
     let (mut app, dir) = story("sevault_canyon_entrance", spawn_of("sevault_canyon_entrance"), &BADGES[..7]);
     winning();
     let mut said = vec![];

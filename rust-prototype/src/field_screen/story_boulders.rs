@@ -74,7 +74,8 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
                 let to = Cell(n.0 + d.0, n.1 + d.1);
                 // A hole is a cell a boulder is pushed onto though no one may stand on it: the story walks' `open` leaves out every warp's cell (the holes of the Seafoam Islands are fall
                 // warps), which let no boulder fall on any floor ("0 boulders fell"). The player's own step onto `n` still asks `open`.
-                if !((floor.open)(to) || (floor.hole)(to)) || (floor.door)(to) || b.contains(&to) || !(floor.step)(n, to) {
+                // (A boulder keeps the height it came at over a transition cell, elevation 0: the pusher's height, which `to` must join too. Victory Road 2F's (9, 11).)
+                if !((floor.open)(to) || (floor.hole)(to)) || (floor.door)(to) || b.contains(&to) || !(floor.step)(n, to) || !(floor.step)(*p, to) {
                     continue;
                 }
                 let mut nb = b.clone();

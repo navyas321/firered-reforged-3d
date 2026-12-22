@@ -114,11 +114,68 @@ mod road_tests {
         assert_eq!(road_checks(&script), 15);
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let nobody = Default::default();
-        let mut at = ("route16".to_string(), Cell(19, 13));
-        for (map, x, y) in script.iter().filter_map(|s| if let Step::WalkTo(m, x, y) = s { Some((*m, *x, *y)) } else { None }) {
-            assert!(road_way(&world, (&at.0, at.1), world.map(&at.0).elevation(at.1), (map, Cell(x, y)), &nobody).is_some(), "no way from {at:?} to {map} {x},{y}");
-            at = (map.to_string(), Cell(x, y));
+        // Where he stands, when the script says so: a held key (`Walk`) names only the columns it ends in, and the walks after it are the next test's.
+        let mut at = Some(("route16".to_string(), Cell(19, 13)));
+        for step in &script {
+            match step {
+                Step::Place(map, x, y, _) => at = Some((map.to_string(), Cell(*x, *y))),
+                Step::Walk(..) => at = None,
+                Step::WalkTo(map, x, y) => {
+                    if let Some(from) = &at {
+                        assert!(road_way(&world, (&from.0, from.1), world.map(&from.0).elevation(from.1), (map, Cell(*x, *y)), &nobody).is_some(), "no way from {from:?} to {map} {x},{y}");
+                    }
+                    at = Some((map.to_string(), Cell(*x, *y)));
+                }
+                _ => {}
+            }
         }
+    }
+
+    /// C19: every walk the script tells him to make is walked by the game's own steps, gates and their doors included: the held keys and the
+    /// chosen ways arrive (the attendants' scripts are not run here: they are the field's tests').
+    #[test]
+    fn the_cycling_road_scripts_walks_arrive_through_the_gates() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route16");
+        let nobody = Default::default();
+        let mut walks = 0;
+        for step in cyclingroad_script() {
+            match step {
+                Step::Place(map, x, y, facing) => {
+                    game = firered_native_prototype::Game::new(&world, map);
+                    game.position = Cell(x, y);
+                    game.facing = facing;
+                }
+                // The turnings back are the field's; every `Walk` and `WalkTo` must arrive.
+                Step::Walk(..) | Step::WalkTo(..) => {
+                    walks += 1;
+                    let arrived = |g: &firered_native_prototype::Game| match step {
+                        Step::Walk(_, m, lo, hi) => g.map == m && (lo..=hi).contains(&g.position.0) && g.motion.is_none(),
+                        Step::WalkTo(m, x, y) => g.map == m && g.position == Cell(x, y) && g.motion.is_none(),
+                        _ => unreachable!(),
+                    };
+                    for n in 0.. {
+                        if arrived(&game) {
+                            break;
+                        }
+                        assert!(n < 20_000, "{step:?}: stands on {} at {:?}", game.map, game.position);
+                        let direction = match step {
+                            Step::Walk(k, ..) => Some(match k {
+                                bevy::prelude::KeyCode::ArrowLeft => firered_native_prototype::WEST,
+                                bevy::prelude::KeyCode::ArrowRight => firered_native_prototype::EAST,
+                                bevy::prelude::KeyCode::ArrowUp => firered_native_prototype::NORTH,
+                                _ => firered_native_prototype::SOUTH,
+                            }),
+                            Step::WalkTo(m, x, y) => road_way(&world, (game.map.as_str(), game.position), game.collision_elevation(&world), (m, Cell(x, y)), &nobody),
+                            _ => None,
+                        };
+                        game.tick(&world, firered_native_prototype::Input { direction, ..Default::default() });
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(walks >= 8, "the script walks through both gates: {walks}");
     }
 }
 
@@ -605,6 +662,14 @@ impl RideSmoke {
         }
         self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
     }
+    /// The frames of the step under way for which he has stood on `at` with no line up.
+    fn stood_for(&mut self, at: Cell, line_up: bool) -> u32 {
+        if self.t <= 1 || line_up || self.cell_last != Some(at) {
+            self.cell_last = Some(at);
+            self.ticks_arrived = u64::from(self.t);
+        }
+        self.t - self.ticks_arrived as u32
+    }
     /// A step that ran out of frames before its signal: a named failure, so the run does not pass on in silence.
     fn ran_out(&mut self, why: String) {
         let name = format!("{:?} ends", self.script.get(self.at));
@@ -618,6 +683,9 @@ impl RideSmoke {
         println!("ride smoke: step {} {:?}", self.at, self.script.get(self.at));
     }
 }
+
+/// A walk that moves him nowhere for this many frames has no way (C19: it pushed against a gate's wall to the end of the run).
+const STUCK_FRAMES: u32 = 300;
 
 /// RD-7: RED on Let's Go's own bicycle, with no Pokemon to ride and then with one (R6's rule: the Pokemon first). Pictures bike-*.png.
 fn bicycle_script() -> Vec<Step> {
@@ -950,7 +1018,9 @@ fn cyclingroad_script() -> Vec<Step> {
     v.extend([Step::Place("route18", 49, 9, Cell(-1, 0)), Step::Scenery, Step::TurnedBack(ArrowLeft, "road: Route 18's gate turns the rider back", "ride-road-02b-route18-rider")]);
     // Off the ARCANINE again (X), to walk up to the road with the BICYCLE only in the bag.
     v.extend([Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::Press(KeyX), Step::Wait(60)]);
-    v.extend([Step::SetupRoad(true), Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::Walk(ArrowLeft, "route16", 0, 19), Step::Wait(60)]);
+    v.extend([Step::SetupRoad(true), Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::Walk(ArrowLeft, "route16_gate_1f", 0, 11),
+        // Through the gate by its far door's cell, then out.
+        Step::WalkTo("route16_gate_1f", 2, 12), Step::Walk(ArrowLeft, "route16", 0, 19), Step::Wait(60)]);
     v.extend([Step::Check("road: on the BICYCLE on the road"), Step::Shot("ride-road-03-on-the-road")]);
     v.extend([Step::UseBicycle, Step::Wait(60), Step::Check("road: the BICYCLE is not got off"), Step::Shot("ride-road-04-cannot-get-off"), Step::Press(Space), Step::Wait(30)]);
     v.extend([Step::WalkTo("route17", 3, 20), Step::Check("road: on Route 17's slope"), Step::LetGo, Step::Check("road: the slope took him down"), Step::Shot("ride-road-05-slope")]);
@@ -960,7 +1030,7 @@ fn cyclingroad_script() -> Vec<Step> {
     x(&mut v, "road: back on the BICYCLE", "ride-road-08-bicycle-again");
     x(&mut v, "road: changed to the ARCANINE", "ride-road-09-arcanine-again");
     v.extend([Step::WalkTo("route18", 40, 9), Step::Check("road: at Route 18's gate, still riding"), Step::Shot("ride-road-10-far-end")]);
-    v.extend([Step::Walk(ArrowRight, "route18", 49, 59), Step::Wait(60), Step::Check("road: through the far gate, the flag clear"), Step::Shot("ride-road-11-past-the-gate")]);
+    v.extend([Step::Walk(ArrowRight, "route18_gate_1f", 0, 11), Step::WalkTo("route18_gate_1f", 10, 6), Step::Walk(ArrowRight, "route18", 49, 59), Step::Wait(60), Step::Check("road: through the far gate, the flag clear"), Step::Shot("ride-road-11-past-the-gate")]);
     x(&mut v, "road: past it he walks again", "ride-road-12-walking");
     v
 }
@@ -2297,6 +2367,8 @@ pub(super) fn drive(
                 let item = session.data.ids["ITEM_BICYCLE"];
                 let persistence::Session { data, state, .. } = &mut *session;
                 let _ = state.bag.add(data, &mut state.events, item, 1);
+                // FireRed's gates ask for the flag, not the item (the OnTransition lifts their trigger by FLAG_GOT_BICYCLE).
+                state.events.flag_set(0x271);
             } else {
                 session.state.play = Some(Play::Story);
                 p.wild_encounters = false;
@@ -2311,9 +2383,10 @@ pub(super) fn drive(
             sm.next();
         }
         Step::Walk(k, map, low, high) => {
+            let still = sm.stood_for(s.game.position, s.game.dialogue.is_some());
             if s.game.map == map && (low..=high).contains(&s.game.position.0) && s.game.motion.is_none() {
                 sm.next();
-            } else if sm.t > 1800 {
+            } else if still > STUCK_FRAMES || sm.t > 1800 {
                 sm.check(&format!("walked to {map} x {low}..{high}"), false, format!("on {} at {:?}, dialogue {:?}", s.game.map, s.game.position, s.game.dialogue));
                 sm.next();
             } else if s.game.dialogue.is_some() {
@@ -2325,9 +2398,11 @@ pub(super) fn drive(
             }
         }
         Step::WalkTo(map, x, y) => {
+            // No way at all, or a way that moves him nowhere, fails at once by its place; it never stands to the frame budget.
+            let still = sm.stood_for(s.game.position, s.game.dialogue.is_some());
             if s.game.map == map && s.game.position == Cell(x, y) && s.game.motion.is_none() {
                 sm.next();
-            } else if sm.t > 20000 {
+            } else if still > STUCK_FRAMES || sm.t > 20000 {
                 sm.check(&format!("walked to {map} {x},{y}"), false, format!("on {} at {:?}, dialogue {:?}", s.game.map, s.game.position, s.game.dialogue));
                 sm.next();
             } else if s.game.dialogue.is_some() {
