@@ -1,0 +1,9 @@
+{
+  "id": "the-cycling-roads-red-lamps-stand",
+  "areas": [
+    "route17"
+  ],
+  "changes": "FireRed's red street lamps along the Cycling Road were not there",
+  "gains": "The red lamps stand along both sides of the Cycling Road",
+  "at": "1.4.0"
+}

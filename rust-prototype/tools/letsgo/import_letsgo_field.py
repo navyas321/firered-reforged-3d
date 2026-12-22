@@ -68,6 +68,7 @@ import over_neighbour
 import fence_apply
 import fence_glb
 import fence_run
+import road_lamps
 import scene_ground  # noqa: E402
 import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
@@ -7130,6 +7131,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
     entries_out.extend(harbour_post_scenes(out, mid, fm, models))
+    if road_lamps.lamp_cells(fm):      # route17-lamps: Let's Go's road light at each foot FireRed draws
+        row = next(r for rs in plan().values() for r in rs if r['model'] == road_lamps.MODEL)
+        lamp = road_lamps.lets_go_road_lamp(models, row, SCALE, models.work)
+        entries_out.extend(road_lamps.scenes(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z), lamp))
     entries_out.extend(awning_scenes(out, mid, fm, lambda x, z: terrain.sample(res, grid, x, z)))
     sea_edges = SHIPS[mid]['sea_edges'] if mid in SHIPS else []
     if stand:
