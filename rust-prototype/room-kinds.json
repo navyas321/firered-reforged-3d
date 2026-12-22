@@ -207,6 +207,9 @@
   "warp pad": {
    "class": "structure"
   },
+  "floor mark": {
+   "class": "structure"
+  },
   "hole": {
    "class": "structure"
   },
@@ -348,7 +351,7 @@
     "emblem",
     "crest"
    ],
-   "made": "panel"
+   "made": "crest"
   },
   "stair panel": {
    "class": "piece",
@@ -436,6 +439,20 @@
     "kitchen",
     "kitchenset"
    ]
+  },
+  "sink": {
+   "class": "piece",
+   "letsgo": [
+    "kitchen"
+   ],
+   "in": {
+    "SSAnne": {
+     "own_parts": [
+      "kitchen02"
+     ]
+    }
+   },
+   "made": "counter"
   },
   "shelf": {
    "class": "piece",
@@ -739,7 +756,13 @@
    "letsgo": [
     "machine",
     "machinery"
-   ]
+   ],
+   "in": {
+    "RocketHideout_B3F": {
+     "piece": "t007r08/t007r0801_00:machine05_001+machine_01_002",
+     "repeat": true
+    }
+   }
   },
   "network machine": {
    "class": "piece",
@@ -835,6 +858,11 @@
    "letsgo": [],
    "made": "office_desk"
   },
+  "round window": {
+   "class": "wall",
+   "letsgo": [],
+   "made": "porthole"
+  },
   "cabin door": {
    "class": "wall",
    "letsgo": [],
@@ -844,6 +872,18 @@
    "class": "wall",
    "letsgo": [],
    "made": "doorway"
+  },
+  "orb lamp": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "orb_lamp",
+   "stand": true
+  },
+  "glass screen": {
+   "class": "cushion",
+   "letsgo": [],
+   "made": "glass_screen",
+   "stand": true
   },
   "rug": {
    "class": "cover",
@@ -2933,9 +2973,7 @@
     "33f",
     "346",
     "347",
-    "364",
-    "3a2",
-    "3a4"
+    "364"
    ],
    "kind": "wall",
    "note": "office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)"
@@ -3831,7 +3869,6 @@
     "2ae",
     "2b6",
     "2be",
-    "2d0",
     "2fb",
     "354",
     "356",
@@ -3854,9 +3891,7 @@
     "2f5",
     "2f6",
     "2d5",
-    "2d6",
-    "2d8",
-    "2d9"
+    "2d6"
    ],
    "kind": "wall",
    "note": "ship walls, corridor walls, wall foot"
@@ -3950,8 +3985,7 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "2bf",
-    "2d1"
+    "2bf"
    ],
    "kind": "counter",
    "note": "grey kitchen worktop"
@@ -3959,10 +3993,6 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
-    "2d2",
-    "2d3",
-    "2da",
-    "2db",
     "2ea",
     "2eb"
    ],
@@ -3972,7 +4002,29 @@
   {
    "tileset": "secondary/ss_anne",
    "ids": [
+    "2d0",
+    "2d1",
     "2d4",
+    "2d8",
+    "2d9"
+   ],
+   "kind": "table",
+   "note": "the galley's island table, its dishes on it"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
+    "2d2",
+    "2d3",
+    "2da",
+    "2db"
+   ],
+   "kind": "sink",
+   "note": "the sink at the lower end of an island table"
+  },
+  {
+   "tileset": "secondary/ss_anne",
+   "ids": [
     "2f2"
    ],
    "kind": "food",
@@ -6010,9 +6062,7 @@
     "2be",
     "2bf",
     "2c3",
-    "2c6",
-    "2c7",
-    "2cb"
+    "2c7"
    ],
    "kind": "pool",
    "note": "pool water and its edges (surfed, MB_OCEAN_WATER; 2a8 has a ladder)"
@@ -6913,20 +6963,6 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "3ad",
-    "3af",
-    "3b5",
-    "3b7",
-    "3bd",
-    "3bf",
-    "3b6"
-   ],
-   "kind": "wall",
-   "note": "0.17.3 rooms-near: named wall (was unclear: yellow octagonal panels (Silph Co lobby): a feature wall or pillars)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
     "3ef"
    ],
    "kind": "machine",
@@ -7032,8 +7068,8 @@
     "319",
     "31a"
    ],
-   "kind": "shutter",
-   "note": "0.17.3 rooms-near: named shutter (was unclear: yellow slatted panels: blinds or crates)"
+   "kind": "table",
+   "note": "the yellow-topped tables"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -7399,7 +7435,7 @@
     "2c6",
     "2ce"
    ],
-   "kind": "window",
+   "kind": "round window",
    "note": "indoor-wall-details: the Fighting Dojo's round window (was taken for a statue)"
   },
   {
@@ -8133,6 +8169,132 @@
    "note": "blue cushioned stool (walkable)"
   },
   {
+   "tileset": "secondary/cerulean_gym",
+   "ids": [
+    "2a0",
+    "2a3",
+    "2a4",
+    "2ab",
+    "2ac",
+    "2c6"
+   ],
+   "kind": "floor mark",
+   "note": "the pool ladders and the diving board, painted under RED"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "2b6",
+    "2b7"
+   ],
+   "kind": "floor mark",
+   "note": "the flowers in the floor, painted under RED"
+  },
+  {
+   "tileset": "secondary/pokemon_league",
+   "ids": [
+    "386",
+    "3a0",
+    "38e",
+    "3dd",
+    "3a2",
+    "395",
+    "3dc",
+    "39d",
+    "3d8",
+    "3e0",
+    "3d4",
+    "3e3",
+    "3db",
+    "3d5"
+   ],
+   "kind": "orb lamp",
+   "note": "the four lamps with green orbs"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "3a5",
+    "3a6",
+    "3a7",
+    "3ad",
+    "3af",
+    "3b5",
+    "3b6",
+    "3b7",
+    "3bd",
+    "3bf"
+   ],
+   "kind": "counter",
+   "note": "the president's desk, the yellow eight-sided table"
+  },
+  {
+   "tileset": "secondary/silph_co",
+   "ids": [
+    "399",
+    "39a",
+    "39b",
+    "39c",
+    "3a1",
+    "3a2",
+    "3a3",
+    "3a4"
+   ],
+   "kind": "bed",
+   "note": "the two beds"
+  },
+  {
+   "tileset": "secondary/celadon_gym",
+   "ids": [
+    "2b3"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's emblem on the back wall"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2b4"
+   ],
+   "kind": "gym crest",
+   "note": "the gym's emblem on the back wall"
+  },
+  {
+   "tileset": "secondary/pewter_gym",
+   "ids": [
+    "28c"
+   ],
+   "kind": "window",
+   "note": "the small windows of the back wall"
+  },
+  {
+   "tileset": "secondary/cerulean_gym",
+   "ids": [
+    "2cb"
+   ],
+   "kind": "round window",
+   "note": "the round lamps on the back wall"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "312",
+    "316",
+    "31a",
+    "31e"
+   ],
+   "kind": "sofa",
+   "note": "the benches at the sides"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2de"
+   ],
+   "kind": "stool",
+   "note": "the stools before the counters"
+  },
+  {
    "tileset": "primary/building",
    "ids": [
     "043",
@@ -8760,28 +8922,6 @@
     "2cf"
    ],
    "why": "the lower edge of something on the wall row"
-  },
-  {
-   "tileset": "secondary/cinnabar_gym",
-   "ids": [
-    "2b4"
-   ],
-   "why": "an emblem on the wall"
-  },
-  {
-   "tileset": "secondary/celadon_gym",
-   "ids": [
-    "2b3"
-   ],
-   "why": "an emblem on the wall"
-  },
-  {
-   "tileset": "secondary/celadon_gym",
-   "ids": [
-    "2b6",
-    "2b7"
-   ],
-   "why": "flowers in the floor, walked over"
   }
  ]
 }

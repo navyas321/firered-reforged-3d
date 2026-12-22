@@ -4082,6 +4082,31 @@ def fridge_piece(out, w, d, colour=None):
                              ("handle", tone(colour, (0.35, 0.35, 0.38, 1.0), 0.5), bar), ("cap", tone(colour, (0.62, 0.66, 0.68, 1.0), 0.8), cap)])
 
 
+def crest_piece(out, w, d, colour=None):
+    """A gym's badge sign (BUG-6804e1f8): a round badge on the wall in a darker ring, in its tile's colour, where the room's own model has no emblem."""
+    cy, back = 1.45, -max(d, 0.1) / 2
+    return _made_parts(out, [("ring", tone(colour, (0.55, 0.57, 0.60, 1.0), 0.7), [("disc", 0.0, cy, back + 0.02, 0.36, 0.04, 24)]),
+                             ("face", tone(colour, (0.82, 0.84, 0.86, 1.0), 1.2), [("disc", 0.0, cy, back + 0.035, 0.28, 0.07, 24)]),
+                             ("boss", tone(colour, (0.95, 0.96, 0.97, 1.0), 1.4), [("disc", 0.0, cy, back + 0.05, 0.13, 0.10, 24)])])
+
+
+def orb_lamp_piece(out, w, d, colour=None):
+    """D-1397: the Champion room's lamps, on cells one walks on: a post with a green orb, at the back edge of the lower of its two rows (z 0 to 0.25 from the
+    footprint's middle), whole in height."""
+    return _made_parts(out, [("foot", tone(colour, (0.45, 0.47, 0.55, 1.0), 0.8), [((-0.22, 0.0, 0.01), (0.22, 0.2, 0.24))]),
+                             ("post", tone(colour, (0.75, 0.76, 0.80, 1.0)), [((-0.14, 0.2, 0.06), (0.14, 1.1, 0.19))]),
+                             ("cap", (0.93, 0.83, 0.40, 1.0), [((-0.2, 1.1, 0.03), (0.2, 1.28, 0.22))]),
+                             ("orb", (0.30, 0.80, 0.45, 1.0), [("disc", 0.0, 1.38, 0.125, 0.1, 0.18, 12)])])
+
+
+def glass_screen_piece(out, w, d, colour=None):
+    """D-1397: Silph Co.'s blue glass on cells one walks on: framed panes as wide as its footprint, at the back edge of its lower row."""
+    hx = max(w - 0.1, 0.4) / 2
+    frame = [((-hx, 0.0, 0.04), (hx, 0.15, 0.2)), ((-hx, 1.15, 0.04), (hx, 1.25, 0.2))]
+    frame += [((x - 0.04, 0.15, 0.04), (x + 0.04, 1.15, 0.2)) for x in (-hx + 0.04, 0.0, hx - 0.04)]
+    return _made_parts(out, [("frame", (0.38, 0.46, 0.66, 1.0), frame), ("glass", (0.62, 0.80, 0.95, 1.0), [((-hx + 0.08, 0.15, 0.09), (hx - 0.08, 1.15, 0.13))])])
+
+
 def panel_piece(out, w, d, colour=None):
     """borrowed-furn-b (a Mart's poster, a Gym's picture): a flat panel hung on the wall behind its cells where the room's own model has none: a frame a hand's width in from the
     cell's sides, 0.8 high at 1.0, 0.04 deep against the wall (its back, -z). Facing south like the other makers."""
@@ -4250,7 +4275,7 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
+COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "crest", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
@@ -7136,7 +7161,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-MAKERS.update({"stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
+MAKERS.update({"orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})

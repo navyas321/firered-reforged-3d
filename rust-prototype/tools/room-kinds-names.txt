@@ -161,7 +161,7 @@ School | 289 28a | plant | potted palm
 School | 299 29a | desk | 2x1 desk with an open notebook
 School | 2ac | desk | single yellow desk
 School | 2a6 | exit mat | red mat
-SilphCo | 288 289 28c 28d 28e 290 291 294 295 296 297 298 29c 29d 29e 29f 2a5 2a7 2ae 2e5 2de 2df 2e6 2e7 2e8 2eb 2ec 2f4 2fc 330 338 33e 33f 346 347 364 3a2 3a4 | wall | office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)
+SilphCo | 288 289 28c 28d 28e 290 291 294 295 296 297 298 29c 29d 29e 29f 2a5 2a7 2ae 2e5 2de 2df 2e6 2e7 2e8 2eb 2ec 2f4 2fc 330 338 33e 33f 346 347 364 | wall | office walls, partitions and wall foot (Silph Co, Rocket Hideout, Rocket Warehouse)
 SilphCo | 313 314 315 31b 31c 31d 323 324 325 36d 36e 36f | office desk | silph-desks-blocks (BUG-0d2e0eb3): the grey work tables of Silph Co. and the Rocket floors, named wall before and drawn as white blocks
 SilphCo | 28a 292 | unclear | grey panel with a grille on the wall: a vent or a machine
 SilphCo | 28b 293 37f 387 3f5 3f6 | telephone | phone on a small desk
@@ -224,16 +224,18 @@ TrainerTower | 36d 374 37a | wall | yellow stripe wall (roof)
 SSAnne | 281 3bf | doorway | 1x2 wooden cabin door (warp)
 SSAnne | 282 33a 33b 39b | porthole | round ship window
 SSAnne | 288 | void | black outside the ship's rooms
-SSAnne | 283 284 285 286 287 28b 293 28c 28d 295 28e 28f 290 294 2a6 2a7 2ad 2ae 2b6 2be 2d0 2fb 354 356 365 366 373 374 37a 37b 37c 381 382 38b 393 39a 3a3 2e2 2e6 2e7 2f5 2f6 2d5 2d6 2d8 2d9 | wall | ship walls, corridor walls, wall foot
+SSAnne | 283 284 285 286 287 28b 293 28c 28d 295 28e 28f 290 294 2a6 2a7 2ad 2ae 2b6 2be 2fb 354 356 365 366 373 374 37a 37b 37c 381 382 38b 393 39a 3a3 2e2 2e6 2e7 2f5 2f6 2d5 2d6 | wall | ship walls, corridor walls, wall foot
 SSAnne | 289 28a | bin | rubbish bin
 SSAnne | 291 | unclear | white striped panel, 2x1: a curtain or a blind (cabins)
 SSAnne | 292 | unclear | green patterned square (cabins): a rug or a bedspread
 SSAnne | 2a8 2a9 2b5 2e5 2ab 2ac 2b3 2b4 2b0 2b1 2b8 2b9 2e0 2e1 2e8 2e9 2f0 2f1 2f8 2f9 355 3a0 3a1 3a2 3b8 3b9 3ba 3bb 394 395 3a8 3af 3b7 3bd 39c | stairs | ship stairs and their warp cells (up and down)
 SSAnne | 2ca 2cb 2cc | exit opening | black gap below the exit mat
 SSAnne | 33e 35e 35f | exit mat | red mat
-SSAnne | 2bf 2d1 | counter | grey kitchen worktop
-SSAnne | 2d2 2d3 2da 2db 2ea 2eb | kitchen | sinks and stove top
-SSAnne | 2d4 2f2 | food | pots and plates of food (kitchen)
+SSAnne | 2bf | counter | grey kitchen worktop
+SSAnne | 2ea 2eb | kitchen | sinks and stove top
+SSAnne | 2d0 2d1 2d4 2d8 2d9 | table | the galley's island table, its dishes on it
+SSAnne | 2d2 2d3 2da 2db | sink | the sink at the lower end of an island table
+SSAnne | 2f2 | food | pots and plates of food (kitchen)
 SSAnne | 304 | unclear | grey box in the kitchen: an oven or a bin
 SSAnne | 2f3 2f4 | town map | map on the wall (captain's office)
 SSAnne | 2fa 302 | bookshelf | 1x2 yellow (captain's office)
@@ -383,7 +385,7 @@ CinnabarGym | 2a5 2a6 | gate | the lower cells of the quiz gates (a script sets 
 CinnabarGym | 2ad | exit mat | blue mat
 CinnabarGym | 2b7 | gym statue | statue at the entrance
 CinnabarGym | 2d2 2da | picture | 1x2 framed picture
-CeruleanGym | 288 289 28a 290 291 292 293 298 299 29a 29b 2a8 2b0 2d3 2b7 2bb 2bc 2bd 2be 2bf 2c3 2c6 2c7 2cb | pool | pool water and its edges (surfed, MB_OCEAN_WATER; 2a8 has a ladder)
+CeruleanGym | 288 289 28a 290 291 292 293 298 299 29a 29b 2a8 2b0 2d3 2b7 2bb 2bc 2bd 2be 2bf 2c3 2c7 | pool | pool water and its edges (surfed, MB_OCEAN_WATER; 2a8 has a ladder)
 CeruleanGym | 285 28d 295 2a6 286 287 28f 297 2a7 28e 296 2ae 2af | wall | gym walls and pool sides
 CeruleanGym | 294 | unclear | grey spout with a white drop on the wall: a fountain head or an emblem
 CeruleanGym | 2c9 | exit mat | blue mat
@@ -467,12 +469,11 @@ Lab | 31f 326 | table | 0.17.3 rooms-near: named table (was unclear: brown box w
 Museum | 300 301 | bookshelf | 0.19.0 rooms-sevii-by-rule: the top of the Resort Gorgeous house's green bookshelf (its lower half is Building 033/034, the 2x2 low green bookshelf) (was unclear: green bar at the wall foot)
 PewterGym | 2c7 2cf | notice | 0.17.3 rooms-near: named notice (was unclear: grey scroll or plaque on a stand (Fighting Dojo))
 SilphCo | 3ae 3a8 | statue | 0.17.3 rooms-near: named statue (was unclear: silver sphere on a stand: an ornament or a model)
-SilphCo | 3ad 3af 3b5 3b7 3bd 3bf 3b6 | wall | 0.17.3 rooms-near: named wall (was unclear: yellow octagonal panels (Silph Co lobby): a feature wall or pillars)
 SilphCo | 3ef | machine | 0.17.3 rooms-near: named machine (was unclear: white object with a dark centre: a sink or a machine)
 SilphCo | 3f4 | machine | 0.17.3 rooms-near: named machine (was unclear: grey box: a machine or a safe)
 PokemonMansion | 282 283 284 285 286 287 28c 28d 28e 28f 297 290 291 295 29b 29c 29d 29f 2b0 2b5 2b6 2b7 2c6 2b8 2b9 2ba 2bb 2bc 2c0 2c2 2c3 2c4 2c8 2c9 2ca 288 289 2db 2dd 2e5 37a 2eb 2ec 2e8 2e9 2ea 348 349 34a 333 347 334 346 33b 33c 33d 33f 343 345 351 352 353 357 37d 363 | floor | walkable floor with a behaviour (MB_CAVE): boards, tiles, carpet, dirt; the warp mats in it
 PokemonMansion | 2f8 2f9 2fa | vent | 0.17.3 rooms-near: named vent (was unclear: grey barred panel, 3x1: an iron grille or radiator)
-PokemonMansion | 310 311 312 318 319 31a | shutter | 0.17.3 rooms-near: named shutter (was unclear: yellow slatted panels: blinds or crates)
+PokemonMansion | 310 311 312 318 319 31a | table | the yellow-topped tables
 PokemonMansion | 325 36c 326 36d 327 36e | machine | 0.17.3 rooms-near: named machine (was unclear: blue and grey panels with buttons at the floor (walkable): floor vents or machines)
 PokemonMansion | 2a6 | wall | 0.17.3 rooms-near: named wall (was unclear: white and pink strip with grey blocks: a wall foot or a shelf)
 Condominiums | 2ce | machine | 0.17.3 rooms-near: named machine (was unclear: blue box with a red base and a green tick: a machine or a cabinet)
@@ -504,7 +505,7 @@ IslandHarbor | 292 29a | window | indoor-wall-details: the small window in the h
 FuchsiaGym | 298 299 2a0 2a1 | window | indoor-wall-details: the barred window, 2x2
 CeladonGym | 284 | window | indoor-wall-details: the arched window's top (its foot is 28c)
 School | 28d 28f | window end | indoor-wall-details: the two ends of the row of windows (a kind of their own: the window a released room shipped stays as it is)
-PewterGym | 2c6 2ce | window | indoor-wall-details: the Fighting Dojo's round window (was taken for a statue)
+PewterGym | 2c6 2ce | round window | indoor-wall-details: the Fighting Dojo's round window (was taken for a statue)
 Museum | 2bd 2c5 | framed panel | indoor-wall-details: the ornate framed panel on the wall, 1x2
 SilphCo | 2f3 2fb | button panel | indoor-wall-details: the lift car's button panel, 1x2
 SilphCo | 2f0 2f8 | lamp rail | indoor-wall-details: the lift car's lamps and hand rail
@@ -583,3 +584,15 @@ CinnabarGym | 2af | gym statue | walkable-furniture: the top, foot or side of a 
 ViridianGym | 2a1 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
 PokemonCenter | 2f5 | walked yellow stool | yellow cushioned stool (walkable)
 PokemonCenter | 2fd | walked blue stool | blue cushioned stool (walkable)
+CeruleanGym | 2a0 2a3 2a4 2ab 2ac 2c6 | floor mark | the pool ladders and the diving board, painted under RED
+CeladonGym | 2b6 2b7 | floor mark | the flowers in the floor, painted under RED
+SilphCo | 362 363 36a 36b | glass screen | the blue glass on cells one walks on
+PokemonLeague | 386 3a0 38e 3dd 3a2 395 3dc 39d 3d8 3e0 3d4 3e3 3db 3d5 | orb lamp | the four lamps with green orbs
+SilphCo | 3a5 3a6 3a7 3ad 3af 3b5 3b6 3b7 3bd 3bf | counter | the president's desk, the yellow eight-sided table
+SilphCo | 399 39a 39b 39c 3a1 3a2 3a3 3a4 | bed | the two beds
+CeladonGym | 2b3 | gym crest | the gym's emblem on the back wall
+CinnabarGym | 2b4 | gym crest | the gym's emblem on the back wall
+PewterGym | 28c | window | the small windows of the back wall
+CeruleanGym | 2cb | round window | the round lamps on the back wall
+DepartmentStore | 312 316 31a 31e | sofa | the benches at the sides
+DepartmentStore | 2de | stool | the stools before the counters

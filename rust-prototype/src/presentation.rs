@@ -4246,7 +4246,7 @@ fn cut_piece_of(centre: Vec3, side: firered_native_prototype::rooms::Side, lw: f
 /// an elevator door's car is two units, a shutter's box half a unit.
 pub(super) const WALL_PIECE_PROUD: f32 = 0.3;
 pub(super) fn off_the_wall(depth: f32, scale: Vec3) -> f32 {
-    depth * scale.x / 2.
+    depth * scale.z / 2.
 }
 pub(super) fn stands_out_of_its_wall(depth: f32) -> bool {
     depth > WALL_PIECE_PROUD
@@ -4409,6 +4409,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 c.entity(e).insert(CutWall { rect: in_world(run) });
             }
         }
+    }
+    // A roof room stands on its tower (rooms::roof_body): the building goes down under it, so the floor hangs on no sky.
+    if let Some(r) = firered_native_prototype::rooms::roof_body(m, &plan) {
+        let [x, z] = r.centre();
+        let [w, d] = r.size();
+        block(c, a, Vec3::new(x, -4.01, z), Vec3::new(w, 8., d), BLUE);
     }
     // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
     for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
@@ -6963,7 +6969,8 @@ pub(super) fn rebuild(
             let under = plan.as_ref().and_then(|p| {
                 if n.is_doll() { firered_native_prototype::rooms::doll_rest(p, n.at) } else { firered_native_prototype::rooms::surface_at(p, n.at).map(|piece| (piece, n.at)) }
             });
-            let rest = under.map_or(0., |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
+            let seat = plan.as_ref().and_then(|p| firered_native_prototype::rooms::seat_rest(p, n.at));
+            let rest = under.map_or(seat.unwrap_or(0.), |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
             let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);

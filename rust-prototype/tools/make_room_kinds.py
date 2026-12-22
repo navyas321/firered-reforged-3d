@@ -37,7 +37,7 @@ NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "room-kinds-nam
 # names that are this kind, best first (research/furniture-facts.md sections 3 and 5; FA-9, RC-4).
 STRUCTURE = ["void", "wall", "floor", "exit mat", "exit opening", "doorway", "stairs", "stairs up",
              "stairs down", "escalator up", "escalator down", "sea", "pool", "pier",
-             "ship hull", "spin arrow", "stop pad", "warp pad", "hole", "gate", "railing", "invisible wall"]
+             "ship hull", "spin arrow", "stop pad", "warp pad", "floor mark", "hole", "gate", "railing", "invisible wall"]
 WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "picture", "board"],
         "notice": ["calendar", "board", "pamphlet", "picture"], "poster": ["picture", "board", "poster"],
         "blackboard": ["board", "blackboard"], "monitor": ["tv", "monitor"],
@@ -55,7 +55,7 @@ PIECE = {
     "stair panel": [],
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],
-    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "shelf": ["shelf"],
+    "cupboard": ["shelf"], "kitchen": ["kitchen", "kitchenset"], "sink": ["kitchen"], "shelf": ["shelf"],
     "statue": ["statue"], "wireless monitor": ["machine", "pc"], "display case": ["showcase"],
     "gym statue": ["statue"], "computer": ["pc", "machine"], "desk": ["desk", "table"],
     "first-aid box": [], "healing machine": ["machine"], "records machine": ["machine", "pc"],
@@ -108,7 +108,11 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
-SCOPED = {"drinks fridge": {"Mart": {"own_parts": ["objset03"]}},
+# hideout-plain-machines (BUG-6fc71f4d): B3F's wall machines are one part of its model, so no run took one and grey boxes stood: the Hideout's own
+# machine of B1F is set over FireRed's cells.
+SCOPED = {"machine": {"RocketHideout_B3F": {"piece": "t007r08/t007r0801_00:machine05_001+machine_01_002", "repeat": True}},
+          "sink": {"SSAnne": {"own_parts": ["kitchen02"]}},
+          "drinks fridge": {"Mart": {"own_parts": ["objset03"]}},
           "monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
@@ -209,7 +213,7 @@ def read_names(path):
 # of their own), and metatiles read and not settled (no row, no piece).
 THINGS = [('RestaurantHotel', 'settee', ['2b0', '2b8', '2c0']), ('SSAnne', 'lounger', ['384', '38c']), ('Condominiums', 'sofa', ['2e5 2e6 2e7', '2e0 2e1 2e2']), ('FanClubDaycare', 'chair', ['2c0', '2c8']), ('FanClubDaycare', 'chair', ['2c1', '2c9']), ('FanClubDaycare', 'sofa', ['2c2 2c3', '2ca 2cb']), ('SilphCo', 'sofa', ['328 329 32a'])]
 PARTS_ONLY = [('Building', '047 057 08c 0f5 0f6 155 156 0d2 132 102 12e'), ('Building', '240 241'), ('Building', '038 03e 03f 0bb 0bc 0bd 11b 11c 11d 182'), ('Building', '03b 03c 0be 11e 14d 14e'), ('Building', '03d 0ba 11a'), ('Building', '039 03a 0e8 0e9 148 149'), ('RestaurantHotel', '281'), ('SSAnne', '30b'), ('Condominiums', '2c8 2c9 340 341 342 343'), ('GenericBuilding1', '28b 28d'), ('GenericBuilding2', '2c8 2c9'), ('GenericBuilding2', '2e8 2e9 2ef'), ('GenericBuilding2', '32e 331'), ('PokemonCenter', '294 300 340'), ('PokemonCenter', '2cd 2ce'), ('DepartmentStore', '2be 2bf 31b'), ('DepartmentStore', '30b 30c'), ('FanClubDaycare', '2b0 2b1 2d1 2d2'), ('FanClubDaycare', '2a8 2a9 328 329'), ('School', '281 282'), ('BikeShop', '294'), ('BurgledHouse', '297'), ('SeaCottage', '29b'), ('Museum', '2dc'), ('Museum', '2ae 2ca'), ('Museum', '296'), ('Lab', '2b0 2b1 2b2'), ('Lab', '293 294 2df'), ('GameCorner', '2d5 2e9 2ea'), ('SilphCo', '300 301 34d 34e'), ('SafariZoneBuilding', '2e8 2e9'), ('SafariZoneBuilding', '2b2'), ('TrainerTower', '2d5 2d6'), ('PewterGym', '2af'), ('CeruleanGym', '2d0 2d1'), ('VermilionGym', '2b9'), ('VermilionGym', '2b0'), ('CeladonGym', '2b8'), ('FuchsiaGym', '288'), ('SaffronGym', '296'), ('CinnabarGym', '2af'), ('ViridianGym', '2a1')]
-UNSETTLED = [('PokemonCenter', '295 2f6 36b 36f', 'the foot of a grey thing on the wall row'), ('FanClubDaycare', '2f0 2cf 2e7', 'the lower edge of something on the wall row'), ('School', '290', 'floor with a shadow under the desk'), ('BikeShop', '28c', 'a wrench lying on the floor'), ('SeaCottage', '2a8', 'the foot of a machine'), ('Museum', '2b5 2c6 2f8', 'the foot of a tall yellow thing or of a stand'), ('Lab', '2b5 2b6 323 327 328 329 32a 32e 30b', "the feet of the lab's machines"), ('GameCorner', '2ca 2cb 2da 304 2a8 2a9 2d8 2d9 2de', 'the ends of the slot machine rows and the prize shelf; 2de may be a seat'), ('SilphCo', '30d 30e 30f 37e 383 384 3f7', 'the feet of office machines'), ('TrainerTower', '2cd 2cf', 'the lower edge of something on the wall row'), ('CinnabarGym', '2b4', 'an emblem on the wall'), ('CeladonGym', '2b3', 'an emblem on the wall'), ('CeladonGym', '2b6 2b7', 'flowers in the floor, walked over')]
+UNSETTLED = [('PokemonCenter', '295 2f6 36b 36f', 'the foot of a grey thing on the wall row'), ('FanClubDaycare', '2f0 2cf 2e7', 'the lower edge of something on the wall row'), ('School', '290', 'floor with a shadow under the desk'), ('BikeShop', '28c', 'a wrench lying on the floor'), ('SeaCottage', '2a8', 'the foot of a machine'), ('Museum', '2b5 2c6 2f8', 'the foot of a tall yellow thing or of a stand'), ('Lab', '2b5 2b6 323 327 328 329 32a 32e 30b', "the feet of the lab's machines"), ('GameCorner', '2ca 2cb 2da 304 2a8 2a9 2d8 2d9 2de', 'the ends of the slot machine rows and the prize shelf; 2de may be a seat'), ('SilphCo', '30d 30e 30f 37e 383 384 3f7', 'the feet of office machines'), ('TrainerTower', '2cd 2cf', 'the lower edge of something on the wall row')]
 
 
 def make(names, root):
@@ -292,11 +296,20 @@ def make(names, root):
     # silph-fountains: the Silph lobby's two pools are laid as rectangles by the plan; Let's Go's part for one repeated as rows of white seats. Each run is a made pool.
     kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
+    # the Fighting Dojo's two windows are round with a cross of bars (BUG-6804e1f8): Let's Go's window part is a square dark one.
+    kinds["round window"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     kinds["cabin door"] = {"class": "wall", "letsgo": [], "made": "door"}
     kinds["back doorway"] = {"class": "wall", "letsgo": [], "made": "doorway"}
     # indoor-wall-details: a wall thing no model holds is made flat on the wall in its tile's colour; Let's Go's own comes first where a model has one.
     for name, how in (("window", "panel"), ("window end", "panel"), ("framed panel", "panel"), ("button panel", "panel"), ("gym crest", "panel"), ("lamp rail", "lamp_rail")):
         kinds[name]["made"] = how
+    # D-1397 (R15): a standing thing on cells one walks on is drawn too, at the back edge: RED never stands inside it.
+    for name, how in (("orb lamp", "orb_lamp"), ("glass screen", "glass_screen")):
+        kinds[name] = {"class": "cushion", "letsgo": [], "made": how, "stand": True}
+    kinds["gym crest"]["made"] = "crest"      # a gym's badge sign is round (BUG-6804e1f8)
+    # the galley's sinks: a kitchen unit of the room's own; where no model holds one, the worktop made by rule.
+    if "sink" in kinds:
+        kinds["sink"]["made"] = "counter"
     # FireRed's spin and stop tiles are Let's Go's own panels where the room has them (a material of this name).
     kinds["spin arrow"]["panel"] = "panel_green01_02"
     kinds["stop pad"]["panel"] = "panel_yellow01_01"
