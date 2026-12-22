@@ -2147,12 +2147,13 @@ ROOF_REACH = 0.3     # a trunk with a building over it and over this far round i
 
 def tree_under_roof(parts, houses, reach=ROOF_REACH):
     """A town tree that stands inside a building (Celadon's store front: a Let's Go street tree whose trunk the placed store covers, its crown
-    coming out of the wall as a loose bush): a building triangle higher than the whole tree lies over the trunk's middle and over the four
-    points `reach` tiles round it. A tree beside a house, or under its eaves, has at least one of them open."""
+    coming out of the wall as a loose bush; Route 8's gate: the leaves hung in the doorway): a building triangle higher than the trunk lies
+    over the trunk's middle and over the four points `reach` tiles round it. A tree beside a house, or under its eaves, has at least one of
+    them open. The crown may stand above the roof (the gate's tree does): the trunk says where the tree stands."""
     trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
     tx = sum(p['centre'][0] for p in trunks) / len(trunks)
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
-    top = max(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
     roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
 
     def over(x, z):
