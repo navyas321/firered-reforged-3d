@@ -73,3 +73,45 @@ def test_a_made_computer_is_no_bar_no_run_is_cut_from_it(tmp_path):
     R.counter_bars("Lab", [{"kind": "computer", "cells": [(0, 1), (1, 1), (2, 1), (3, 1)]}], entry, {"computer"}, str(tmp_path), False)
     assert "run" not in entry["pieces"]["computer"]
     assert not (tmp_path / "lab_computer_run.glb").exists()
+
+
+def test_every_center_is_offered_its_own_seats_and_table_released_or_not():
+    plan = [{"kind": "walked blue stool", "cells": [(3, 5)]}, {"kind": "table", "cells": [(1, 6)]}, {"kind": "plant", "cells": [(0, 1)]}]
+    pieces = {"walked blue stool": {"source": "made:stool"}, "table": {"source": "t004r03/t004r0301_00:bm_table02"}, "plant": {"source": "t002pc01/x:plant"}}
+    for frozen in (False, True):
+        got = R.seats_offered(plan, pieces, "t002pc01/x", frozen, "center")
+        assert set(got) == {"walked blue stool", "table"}, (frozen, got)
+    assert set(R.seats_offered(plan, pieces, "t002pc01/x", True, "other")) == {"walked blue stool"}, "a released house keeps its table"
+
+
+def test_a_table_with_a_cloth_hanging_under_its_top_is_one_thing_on_every_route():
+    """Rule 2 (ROOMS-WHOLE): the thing with what holds it, covers it and lies on it, whatever its height; the same object when nothing does."""
+    m = model()
+    whole = m.whole_of(3)
+    assert whole != 3 and m.objects[whole][1] == [tri("book a"), tri("case a")]
+    assert m.whole_of(3) == whole
+    m.children, m.splits, m.near_cache = {0: [1]}, {}, {}
+    assert m.whole_of(3) == 3, "nothing holds it: the thing itself"
+
+
+def test_the_pin_and_the_own_pick_take_the_whole_thing():
+    src = open(R.__file__, encoding="utf-8").read()
+    assert 'if t["bone"] in mdl.objects else None' not in src, "a part that is no cluster has its case too"
+    assert "bone = mdl.whole_of(bone)" in src
+
+
+def test_the_rooms_own_thing_wins_over_another_buildings_pin_and_no_staircase_stands_for_an_escalator():
+    own = "t006r02/t006r0201_00"
+    assert R.pin_yields("t001r01/x:icebox01", own, "fridge", True, False)
+    assert R.pin_yields(own + ":icebox01", own, "fridge", True, False) is None
+    assert R.pin_yields("t001r01/x:icebox01", own, "fridge", False, False) is None, "nothing of its own: the pin stays"
+    assert R.pin_yields("t011r01/t011r0102_00:stairs_t011r0102", own, "escalator up", False, False)
+    assert R.pin_yields("t011r01/t011r0102_00:stairs_t011r0102", own, "stairs up", False, False) is None
+    assert R.pin_yields("r025r01/r025r0101_00:pc01_1+bm_desk02_1", own, "PC", True, True) is None, "a hand row stays"
+
+
+def test_a_centers_counter_ends_take_the_lamp_and_no_copy_of_the_bar():
+    fill = [{"at": [4, 3], "kind": "counter", "h": 0.7}, {"at": [10, 3], "kind": "counter", "h": 0.7}, {"at": [1, 1], "kind": "bookshelf", "h": 0.9}]
+    left, ends = R.counter_ends(fill, [{"at": [4.5, 3.4]}])
+    assert [f["kind"] for f in left] == ["bookshelf"]
+    assert ends == [(10, 3)], "the own lamp stands on (4, 3) already"
