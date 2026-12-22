@@ -6,9 +6,14 @@ usage: python test_rows_name_what_exists.py   (or pytest)
 import glob
 import json
 import os
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import game_data  # noqa: E402
 PROTO = os.path.join(HERE, '..', '..')
+sys.path.insert(0, HERE)
+import game_data  # noqa: E402
 RECIPES = os.path.join(PROTO, '..', 'installer', 'recipes')
 SINCE = (1, 3, 2)
 # notes.rs STAGE_AREAS: the scenery's stages a row names beside its maps.
@@ -53,7 +58,7 @@ def rows_from_here_on():
 
 def names():
     rooms = {r['map'] for r in json.load(open(os.path.join(PROTO, 'rooms.json'), encoding='utf-8'))['rooms']}
-    world = json.load(open(os.path.join(PROTO, 'data', 'world.json'), encoding='utf-8'))['maps']
+    world = json.load(open(game_data.data_file('world.json', PROTO), encoding='utf-8'))['maps']
     return rooms, {m['id'] for m in (world.values() if isinstance(world, dict) else world)}
 
 

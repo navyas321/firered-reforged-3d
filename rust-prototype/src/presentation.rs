@@ -2150,6 +2150,91 @@ fn pond_sheet_points(level: f32, cells: &[(i32, i32)]) -> (Vec<[f32; 3]>, Vec<[f
     }
     (pos, local, idx)
 }
+/// water-edge-unmade-maps: how far under the kit's grass the sheet of a pond of a map with no made files lies, as the made ponds' sheets lie under their land (-0.12).
+const POND_SINK: f32 = 0.12;
+/// The top of the kit's ground blocks (a block 0.04 thick centred at -0.015).
+const KIT_GROUND_TOP: f32 = 0.005;
+/// water-edge-unmade-maps, the foam ring: the made ponds' foam is a strip 0.15 a tile wide along the shore, its picture 0.69 a tile along it, v 0.15 at the shore to 0.85 inside
+/// (read from every donor's `_foam.glb`). One strip a cell edge not shared with the body, just inside the edge at the sheet's level (+0.002 over it): four corners and their
+/// picture coordinates, the first two on the shore line.
+const FOAM_WIDTH: f32 = 0.15;
+const FOAM_U_PER_TILE: f32 = 0.69;
+fn pond_foam_strips(cells: &[(i32, i32)], level: f32) -> Vec<([[f32; 3]; 4], [[f32; 2]; 4])> {
+    let body: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &(x, z) in cells {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if body.contains(&(x + dx, z + dz)) {
+                continue;
+            }
+            let (cx, cz) = (x as f32 + dx as f32 * 0.5, z as f32 + dz as f32 * 0.5);
+            let (ax, az) = (-(dz as f32) * 0.5, dx as f32 * 0.5);
+            let (inx, inz) = (-(dx as f32) * FOAM_WIDTH, -(dz as f32) * FOAM_WIDTH);
+            let y = level + 0.002;
+            let along = |px: f32, pz: f32| (px * (dz != 0) as i32 as f32 + pz * (dx != 0) as i32 as f32) * FOAM_U_PER_TILE;
+            let (p0, p1) = ((cx - ax, cz - az), (cx + ax, cz + az));
+            out.push((
+                [[p0.0, y, p0.1], [p1.0, y, p1.1], [p1.0 + inx, y, p1.1 + inz], [p0.0 + inx, y, p0.1 + inz]],
+                [[along(p0.0, p0.1), 0.15], [along(p1.0, p1.1), 0.15], [along(p1.0, p1.1), 0.85], [along(p0.0, p0.1), 0.85]],
+            ));
+        }
+    }
+    out
+}
+/// The foam strips of a body as one mesh (`pond_foam_strips`), facing up.
+fn pond_foam_mesh(cells: &[(i32, i32)], level: f32) -> Mesh {
+    let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+    for (q, t) in pond_foam_strips(cells, level) {
+        let first = pos.len() as u32;
+        pos.extend(q);
+        uv.extend(t);
+        idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);      // facing up
+    }
+    let n = pos.len();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+/// The bank walls of a body as one mesh, each wall facing the water (`pond_bank_quads`), for the earth colour the kit's path has.
+fn pond_bank_mesh(cells: &[(i32, i32)], top: f32, floor: f32) -> Mesh {
+    let (mut pos, mut nrm, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for q in pond_bank_quads(cells, top, floor) {
+        let (ex, ez) = (q[1][0] - q[0][0], q[1][2] - q[0][2]);
+        let n = [-ez, 0.0, ex];      // into the water: the wall's left-to-right run turned a quarter
+        let first = pos.len() as u32;
+        for (k, p) in q.iter().enumerate() {
+            pos.push(*p);
+            nrm.push(n);
+            uv.push([if k == 1 || k == 2 { 1.0 } else { 0.0 }, if k < 2 { 0.0 } else { 1.0 }]);
+        }
+        idx.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(idx))
+}
+/// water-edge-unmade-maps, first slice: the bank of a pond of a map with no made files (Berry Forest). Its sheet is one rectangle a cell laid flush with the kit's grass, so its
+/// edge was a hard straight line with no bank. Each cell edge of a body that is not shared with another cell of the body is a wall from the ground's top down to the floor:
+/// four corners `[[x, y, z]; 4]` (top left, top right, bottom right, bottom left looking at the wall from the water), in the map's frame, one quad per edge.
+fn pond_bank_quads(cells: &[(i32, i32)], top: f32, floor: f32) -> Vec<[[f32; 3]; 4]> {
+    let body: std::collections::HashSet<(i32, i32)> = cells.iter().copied().collect();
+    let mut out = Vec::new();
+    for &(x, z) in cells {
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if body.contains(&(x + dx, z + dz)) {
+                continue;
+            }
+            let (cx, cz) = (x as f32 + dx as f32 * 0.5, z as f32 + dz as f32 * 0.5);
+            let (ax, az) = (-(dz as f32) * 0.5, dx as f32 * 0.5);
+            out.push([[cx - ax, top, cz - az], [cx + ax, top, cz + az], [cx + ax, floor, cz + az], [cx - ax, floor, cz - az]]);
+        }
+    }
+    out
+}
 /// berry-pond-flat-2: the map whose made water (`<map>_water.glb` and `_bed.glb`: waves, tint, the sand under it) a pond of `map` wears. A map with a made water of its own
 /// wears it; a pond of a map with none wears the nearest made still water of its kind: a cave's pond (Seafoam B4F, Cerulean Cave B1F, the Icefall rooms, Navel Rock's
 /// base, which have no wave pictures of their own) the cave water of Seafoam B3F or Cerulean Cave 1F, an outdoor pond (Berry Forest, the Safari Zone) the river of Route 22.
@@ -2188,7 +2273,7 @@ fn own_water_bodies(m: &firered_native_prototype::Map, terrain: bool) -> Vec<(f3
                 }
                 i += 1;
             }
-            out.push((0.0, body));
+            out.push((-POND_SINK, body));
         }
     }
     out
@@ -2214,6 +2299,11 @@ fn sea_uv(x: f32, z: f32) -> [f32; 2] {
 pub(super) struct OuterWater {
     pub map: String,
     pub bed: bool,
+}
+/// water-edge-unmade-maps: the foam ring laid round a pond of a map with no made files; `outer_water_look` gives it the donor's foam look (hidden until then).
+#[derive(Component)]
+pub(super) struct OuterFoam {
+    pub map: String,
 }
 /// The sea sheet and its bed as meshes: `pos` as drawn, `local` the same points in the owner map's frame (the picture's coordinates).
 fn made_water_meshes(pos: Vec<[f32; 3]>, local: &[[f32; 2]], idx: Vec<u32>) -> (Mesh, Mesh) {
@@ -2899,6 +2989,10 @@ fn spawn_border_fill(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, world
     for (owner, pair) in fill.sea_meshes() {
         spawn_made_water(c, a, meshes, &owner, pair, Transform::default(), None);
     }
+    if let Some(mesh) = fill.face_mesh() {
+        let material = if kit_on { a.kit_cliff.clone() } else { a.colors[GRASS].clone() };
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
+    }
     if let Some(mesh) = fill.mesh() {
         let material = if kit_on { a.kit_grass.clone() } else { a.colors[GRASS].clone() };
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::default()));
@@ -3043,16 +3137,47 @@ impl FillMesh {
         debug_assert_eq!(idx.len(), owners.len() * 6);
         made.into_iter().map(|(owner, p, l, i)| (owner, made_water_meshes(p, &l, i))).collect()
     }
+    /// The banks and skirts of the fill: those that drop at least LIP_MIN_DROP (`tall`), else the low ones.
+    fn drops(&self, tall: bool) -> impl Iterator<Item = [[f32; 3]; 4]> {
+        fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)).filter(move |f| ((f[0][1] - f[3][1]).max(f[1][1] - f[2][1]) >= LIP_MIN_DROP) == tall)
+    }
+    /// fill-banks-wear-the-cliff: the faces that stand (a drop of LIP_MIN_DROP or more), in the cliff picture: along the edge, hung from each end's top. Read by
+    /// (x, z) as the ground is, the grass stood on them in stripes.
+    fn face_mesh(&self) -> Option<Mesh> {
+        let (mut pos, mut nrm, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for face in self.drops(true) {
+            let first = pos.len() as u32;
+            let along = if face[0][0] == face[1][0] { 2 } else { 0 };
+            for (p, top) in face.into_iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
+                pos.push(p);
+                nrm.push([0., 1., 0.]);
+                uv.push([p[along], cliff_v(top, p[1])]);
+            }
+            idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+        (!idx.is_empty()).then(|| {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+                .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, nrm)
+                .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+                .with_inserted_indices(Indices::U32(idx))
+        })
+    }
     fn mesh(mut self) -> Option<Mesh> {
         if self.idx.is_empty() {
             return None;
         }
-        for bank in fill_banks(&self.corners).into_iter().chain(fill_skirts(&self.corners, &self.floors, &self.places)) {
+        let low: Vec<_> = self.drops(false).collect();
+        for bank in low {
             let first = self.pos.len() as u32;
-            for p in bank {
+            // A low step goes on in the ground's picture, unfolded down the face: never read by (x, z) alone, which stands it in stripes.
+            let across = if bank[0][0] == bank[1][0] { 0 } else { 2 };
+            for (p, top) in bank.into_iter().zip([bank[0][1], bank[1][1], bank[1][1], bank[0][1]]) {
                 self.pos.push(p);
                 self.nrm.push([0., 1., 0.]);
-                self.uv.push([p[0], p[2]]);
+                let mut uv = [p[0], p[2]];
+                uv[across / 2] += top - p[1];
+                self.uv.push(uv);
             }
             // Both faces: the ray sees a bank from the high side or the low one.
             self.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
@@ -3240,6 +3365,7 @@ pub(super) fn build_ahead_border(
             let place = place_of(world, &cur, &j.via);
             let mut fill = std::mem::take(&mut j.fill);
             let sea = fill.sea_meshes();
+            let faces = fill.face_mesh();
             let grass = fill.mesh();
             j.ground = if grass.is_none() && sea.is_empty() {
                 None
@@ -3250,6 +3376,9 @@ pub(super) fn build_ahead_border(
                     e.insert((Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass.clone())));
                 }
                 let parent = e.id();
+                if let Some(mesh) = faces {
+                    c.spawn((Geometry, Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::default(), ChildOf(parent)));
+                }
                 for (owner, pair) in sea {
                     spawn_made_water(&mut c, &a, &mut meshes, &owner, pair, Transform::default(), Some(parent));
                 }
@@ -3392,6 +3521,13 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     }
     let own_water = own_water_bodies(m, terrain);
     spawn_pond_sheets(c, a, meshes, &own_water, &m.id, "own_water_bodies");
+    for (level, cells) in &own_water {
+        // water-edge-unmade-maps: the bank round the sunk sheet, from the kit's grass top down to the bed under it (the sand the made water's bed shows)
+        c.spawn((geo(), Mesh3d(meshes.add(pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER))), MeshMaterial3d(a.colors[PATH].clone()), Transform::from_translation(origin())));
+        // the foam ring just inside the shore: the donor's foam look, hidden until it is drawn
+        c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
+                 OuterFoam { map: pond_water_donor(&m.id).to_string() }, Transform::from_translation(origin())));
+    }
     for (z, row) in m.tiles.iter().enumerate() {
         for (x, tile) in row.bytes().enumerate() {
             let p = Vec3::new(x as f32, 0., z as f32);
@@ -6202,7 +6338,7 @@ pub(super) fn keep_scenes(
         }
     }
 }
-/// berry-pond-flat-2: the made water files (sheet and bed) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
+/// berry-pond-flat-2: the made water files (sheet, bed and foam) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
 /// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
 fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -6212,13 +6348,17 @@ fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &Ha
             continue;
         }
         for file in scenes.get(donor).into_iter().flatten() {
-            if super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) && !out.contains(file) {
+            if (super::letsgo_material::water_file(file).is_some_and(|(m, _)| m == donor) || super::letsgo_material::foam_file(file) == Some(donor)) && !out.contains(file) {
                 out.push(file.clone());
             }
         }
     }
     out.sort();
     out
+}
+#[cfg(test)]
+pub(super) fn donor_water_files_for_test(maps: &[String], scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+    donor_water_files(maps, scenes)
 }
 /// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
 /// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
@@ -6997,7 +7137,7 @@ mod tests {
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
-    /// they are asked for by the pond's map, only the water sheet and bed of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
+    /// they are asked for by the pond's map, only the water sheet, bed and foam file of the donor, none twice; a donor with no such files (a missing install) asks for nothing.
     #[test]
     fn a_pond_asks_for_its_donors_water_files_and_a_missing_one_asks_for_none() {
         let scenes: HashMap<String, Vec<String>> = HashMap::from([
@@ -7005,12 +7145,15 @@ mod tests {
             ("route17".to_string(), vec!["letsgo/route17_water.glb".to_string()]),
         ]);
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_water.glb".to_string()];
+        // The foam file is held too since a pond without made ground has a foam ring that wears the donor's foam material: without the file the ring never gets its look.
+        let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()];
         assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
         assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
         assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
         assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
         assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+        let no_foam = HashMap::from([("route22".to_string(), ids(&["letsgo/route22_water.glb", "letsgo/route22_bed.glb"]))]);
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.
@@ -10593,6 +10736,43 @@ mod fill_bank_tests {
         assert!(!skirts.iter().any(|s| s[0][2] == 1.5 && s[1][2] == 1.5), "no skirt between (1,1) and (1,2): {skirts:?}");
     }
 
+    fn floats<const N: usize>(mesh: &Mesh, of: bevy::mesh::MeshVertexAttribute) -> Vec<[f32; N]> {
+        match mesh.attribute(of).unwrap() {
+            bevy::mesh::VertexAttributeValues::Float32x2(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
+            bevy::mesh::VertexAttributeValues::Float32x3(v) => v.iter().map(|a| std::array::from_fn(|i| a[i])).collect(),
+            _ => unreachable!(),
+        }
+    }
+
+    /// fill-banks-wear-the-cliff: a made-up fill with a step of one tile and one of a tenth, run to its meshes: the tall face is the cliff's, its picture running along the
+    /// edge and down the face from its top; the low one and the cells stay in the grass mesh.
+    #[test]
+    fn a_tall_bank_wears_the_cliff_picture_hung_from_its_top_and_a_low_one_stays_grass() {
+        let mut fill = FillMesh::default();
+        for (x, h) in [(0, 1.0f32), (1, 0.0), (2, 0.1)] {
+            fill.corners.insert((x, 0), flat(h));
+            let first = fill.pos.len() as u32;
+            for (cx, cz) in [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5f32)] {
+                fill.pos.push([x as f32 + cx, h, cz]);
+                fill.nrm.push([0., 1., 0.]);
+                fill.uv.push([x as f32 + cx, cz]);
+            }
+            fill.idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        }
+        let faces = fill.face_mesh().expect("the tall step has a face mesh");
+        let pos = floats::<3>(&faces, Mesh::ATTRIBUTE_POSITION);
+        let uv = floats::<2>(&faces, Mesh::ATTRIBUTE_UV_0);
+        assert_eq!(pos.len(), 4, "the one tall face: {pos:?}");
+        for (p, t) in pos.iter().zip(&uv) {
+            assert_eq!(t[0], p[2], "the picture runs along the edge");
+            assert_eq!(t[1], cliff_v(1.0, p[1]), "and hangs from the face's top");
+        }
+        let grass = fill.mesh().unwrap();
+        assert_eq!(floats::<3>(&grass, Mesh::ATTRIBUTE_POSITION).len(), 16, "three cells and the low bank");
+        let uv = floats::<2>(&grass, Mesh::ATTRIBUTE_UV_0);
+        assert!(uv[12] != uv[15] && uv[13] != uv[14], "no standing face wears a picture read by (x, z): {:?}", &uv[12..]);
+    }
+
     /// Cells at one height, and a cell beside none, need no bank; the bank's top and bottom meet the cells' own edge heights, so no gap is left between the two steps.
     #[test]
     fn level_cells_have_no_bank_and_a_slope_is_followed_edge_for_edge() {
@@ -10607,6 +10787,71 @@ mod fill_bank_tests {
         slope.insert((1, 0), flat(0.5));
         let banks = fill_banks(&slope);
         assert_eq!(banks, vec![[[0.5, 0.5, -0.5], [0.5, 1.0, 0.5], [0.5, 0.5, 0.5], [0.5, 0.0, -0.5]]]);
+    }
+}
+
+#[cfg(test)]
+mod pond_bank_tests {
+    use super::pond_bank_quads;
+
+    /// A body of two cells side by side has a wall on each of its six outer edges and none between the two cells; every wall runs from the ground's top to the floor.
+    #[test]
+    fn a_pond_of_two_cells_has_six_bank_walls_and_none_between_them() {
+        let walls = pond_bank_quads(&[(3, 4), (4, 4)], 0.0, -0.4);
+        assert_eq!(walls.len(), 6);
+        assert!(walls.iter().all(|q| q[0][1] == 0.0 && q[1][1] == 0.0 && q[2][1] == -0.4 && q[3][1] == -0.4), "top to floor");
+        assert!(walls.iter().all(|q| !(q[0][0] == 3.5 + 0.5 && q[1][0] == 4.0)), "nothing at the shared edge x = 4");
+        assert!(!walls.iter().any(|q| q.iter().all(|p| p[0] == 4.0)), "no wall on the line between the two cells");
+        let one = pond_bank_quads(&[(0, 0)], 0.0, -0.4);
+        assert_eq!(one.len(), 4, "one cell: four walls");
+        assert!(one.iter().any(|q| q.iter().all(|p| p[0] == 0.5)) && one.iter().any(|q| q.iter().all(|p| p[2] == -0.5)));
+    }
+}
+
+#[cfg(test)]
+mod pond_sunk_tests {
+    use super::*;
+
+    /// The ponds of a map with no made files lie POND_SINK under the kit's grass, not flush with it, and their bank walls run from the grass top to the bed.
+    #[test]
+    fn berry_forests_ponds_are_sunk_and_walled_to_the_bed() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let bodies = own_water_bodies(world.map("berry_forest"), false);
+        assert!(!bodies.is_empty() && bodies.iter().all(|(level, _)| *level == -POND_SINK), "every body is sunk");
+        let (level, cells) = &bodies[0];
+        let mesh = pond_bank_mesh(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER);
+        let walls = pond_bank_quads(cells, KIT_GROUND_TOP, *level - SEA_BED_UNDER).len();
+        assert!(walls >= 4, "a body has at least four walls");
+        assert_eq!(mesh.count_vertices(), walls * 4);
+        assert_eq!(mesh.indices().map(|i| i.len()), Some(walls * 6));
+        let ys: Vec<f32> = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x3(v)) => v.iter().map(|p| p[1]).collect(),
+            other => panic!("positions: {other:?}"),
+        };
+        assert!(ys.iter().all(|y| *y == KIT_GROUND_TOP || *y == *level - SEA_BED_UNDER), "top at the grass, foot at the bed");
+    }
+}
+
+#[cfg(test)]
+mod pond_foam_tests {
+    use super::*;
+
+    /// A two-cell pond has a foam strip on each of its six outer edges and none on the shared one; each lies 0.15 inside the shore at the sheet's level plus 0.002, with the
+    /// donors' picture rates (0.69 a tile along the shore, v from 0.15 at the shore to 0.85).
+    #[test]
+    fn a_pond_of_two_cells_has_six_foam_strips_just_inside_its_shore() {
+        let strips = pond_foam_strips(&[(3, 4), (4, 4)], -0.12);
+        assert_eq!(strips.len(), 6);
+        for (q, uv) in &strips {
+            assert!(q.iter().all(|p| (p[1] - (-0.118)).abs() < 1e-6), "just over the sheet");
+            assert_eq!([uv[0][1], uv[1][1], uv[2][1], uv[3][1]], [0.15, 0.15, 0.85, 0.85]);
+        }
+        // the strip along the north edge (z = 3.5) of cell (3, 4): shore line x 2.5..3.5 at z 3.5, inner line 0.15 further south
+        let north = strips.iter().find(|(q, _)| q[0][2] == 3.5 && q[1][2] == 3.5 && q[0][0].min(q[1][0]) == 2.5).expect("the north strip of cell 3");
+        assert!((north.0[2][2] - 3.65).abs() < 1e-6 && (north.0[3][2] - 3.65).abs() < 1e-6, "0.15 inside, towards the water");
+        let (u0, u1) = (north.1[0][0], north.1[1][0]);
+        assert!(((u1 - u0).abs() - FOAM_U_PER_TILE).abs() < 1e-5, "0.69 of picture along one tile of shore");
+        assert!(!strips.iter().any(|(q, _)| q.iter().take(2).all(|p| p[0] == 3.5 && p[2] >= 3.5 && p[2] <= 4.5)), "no strip on the line between the cells");
     }
 }
 

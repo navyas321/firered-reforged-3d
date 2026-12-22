@@ -6,6 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import import_letsgo_rooms as rooms  # noqa: E402
+import game_data  # noqa: E402
 
 
 def entry(*files, **more):
@@ -82,7 +83,7 @@ def test_every_rooms_row_names_rooms_except_these_and_why():
     import glob
     import json
     known = [r["map"] for r in json.load(open(os.path.join(ROOT, "rooms.json"), encoding="utf-8"))["rooms"]]
-    room_of = rooms.room_names(json.load(open(os.path.join(ROOT, "data", "world.json"), encoding="utf-8")))
+    room_of = rooms.room_names(json.load(open(game_data.data_file("world.json", ROOT), encoding="utf-8")))
     whole, named = {}, 0
     for path in glob.glob(os.path.join(ROOT, "..", "installer", "recipes", "letsgo_rooms", "*.json")):
         if path.endswith("_group.json"):
