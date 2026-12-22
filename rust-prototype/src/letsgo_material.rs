@@ -416,7 +416,7 @@ pub(super) fn flame_masked(kind: u32, flags: u32) -> bool {
 /// `fire()` (`discard` under FLAME_CUT 0.5) is this rule.
 #[allow(dead_code)]
 pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
-    m0 * m1 >= 0.5
+    m0.max(m1) >= 0.5
 }
 
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
@@ -3686,9 +3686,20 @@ mod flame_mask_tests {
     #[test]
     fn a_flame_is_kept_where_the_two_masks_together_reach_a_half() {
         assert!(flame_cut(1., 1.));
-        assert!(!flame_cut(1., 0.));
-        assert!(!flame_cut(0., 1.));
-        assert!(!flame_cut(0.4, 1.));
+        assert!(flame_cut(1., 0.));
+        assert!(flame_cut(0., 1.));
+        assert!(!flame_cut(0.4, 0.4));
+    }
+
+    /// BUG-3e9810ab: Charmander's flame was a shard. Of Let's Go's two mask pictures the first (FireCoreA1) is the flame's body (48 of 100 pixels reach a half)
+    /// and the second (FireCoreA2) is sparse (5 of 100); the cut asked for both, so what stayed was 1 to 4 pixels in 100 of the tail. Either one keeps the pixel.
+    #[test]
+    fn a_flame_keeps_the_pixels_of_either_mask_so_its_body_is_not_cut_to_a_shard() {
+        assert!(flame_cut(0.9, 0.1), "the body mask reaches a half, the sparse one does not: kept");
+        assert!(flame_cut(0.1, 0.9), "the sparse mask alone keeps its spots");
+        assert!(flame_cut(0.5, 0.0), "exactly a half is kept");
+        assert!(!flame_cut(0.49, 0.49), "neither reaches a half: thrown away");
+        assert!(!flame_cut(0., 0.));
     }
 
     /// Only a flame that carries a mask picture (slot 4) is the masked one; a flame made before has none, and the gas keeps its own way.

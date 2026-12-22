@@ -159,7 +159,8 @@ class PlainHits(unittest.TestCase):
         # D-1164 (tools/build_move_parts.py OWN_FORMS): the moves kinds 152-386 learn have no generic hit left but these three whose FireRed
         # scripts are only a splat
         # D-1280: and POWER TRIP, an added Gen 9 move paired with PURSUIT's splat-only script (the plain recipe for its type, as every added move)
-        self.assertEqual(sorted(plain), ['MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND', 'MOVE_POWER_TRIP'])
+        # BUG-08145ec0 (generic-move-looks): and those four take a look of the kit's by type and category (OWN_FORMS): no plain hit is left
+        self.assertEqual(sorted(plain), [])
 
 
 class BareMoves(unittest.TestCase):
@@ -511,3 +512,16 @@ class Bodies(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+    def test_the_four_moves_that_fell_to_the_plain_hit_take_the_form_of_their_type_and_category(self):
+        # BUG-08145ec0: POUND (NORMAL physical) a fist, DOUBLE SLAP (NORMAL physical, many hits) a paw, MIRROR MOVE (FLYING status) the copy of the user, POWER TRIP (DARK
+        # physical) the user's glow then PURSUIT's shade; each move's row says it, and none is the bare splat any more.
+        want = {'MOVE_POUND': ['fist', 'splat'], 'MOVE_DOUBLE_SLAP': ['paw', 'splat'], 'MOVE_MIRROR_MOVE': ['afterimage', 'ring_user'],
+                'MOVE_POWER_TRIP': ['glow_user', 'shade', 'splat']}
+        for mid, forms in want.items():
+            self.assertEqual(bp.OWN_FORMS[mid], forms, mid)
+            self.assertEqual(O1[mid]['forms'], forms, mid)
+            self.assertNotIn(O1[mid]['forms'], (['splat'], ['glow']), mid)
+        self.assertEqual([O1[m]['type'] for m in want], ['NORMAL', 'NORMAL', 'FLYING', 'DARK'])
+        self.assertTrue(set(sum(want.values(), [])) <= set(load('move-parts.json')['forms']), 'every form is one the kit draws')

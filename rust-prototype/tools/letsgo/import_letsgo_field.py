@@ -1651,22 +1651,64 @@ def cached(fn):
     return run
 
 
+def runs_of(cells, along):
+    """The maximal runs of neighbouring cells in a line among `cells` (a set of (x, z)): `along` 0 = the same z, x after x; 1 = the same x. -> [[cell, ...]] ordered along the line."""
+    out = []
+    for c in sorted(cells, key=lambda c: (c[1], c[0]) if along == 0 else (c[0], c[1])):
+        prev = (c[0] - 1, c[1]) if along == 0 else (c[0], c[1] - 1)
+        if out and out[-1][-1] == prev:
+            out[-1].append(c)
+        else:
+            out.append([c])
+    return out
+
+
 def give_low_things(fills, lows, wanted):
     """plain-blocks: of the fills of rock or fence cells that `wanted` names, each takes the LOW thing `lows` (area_rules.LowFills) picks for its cell: its source, scale and
-    size replaced, `low` set. A cell no low thing fits is left as it was. -> the set of cells that took one."""
+    size replaced, `low` set. A cell no low thing fits is left as it was. -> the set of cells that took one.
+    R15 (vermilion-quay-wedge, D-1313): a run of neighbouring cells in a line (three or more) takes a thing of the map's own ONCE across the whole run at its own size
+    (`LowFills.pick_run`), on the run's middle cell; the other cells of the run draw nothing of their own and count as taken. Only what no run takes goes cell by cell."""
+    todo = {tuple(f['cell']): f for f in fills if f['kind'] in ('rock', 'fence') and not f.get('low') and wanted(f)}
     took = set()
-    for f in fills:
-        if f['kind'] not in ('rock', 'fence') or f.get('low') or not wanted(f):
-            continue
-        pick = lows.pick(f['cell'][0], f['cell'][1], f['kind'])
-        if pick is None:
-            continue
+
+    def take(f, pick, covered):
         was = 'nosource' if f['source'] is None else 'placed'
         for k in ('stretch', 'mound', 'mound_fallback', 'shrunk', 'intrudes', 'dropped'):
             f.pop(k, None)
         f.update(pick)
         f['was'] = was
         took.add(tuple(f['cell']))
+        for c in covered:
+            if tuple(c) != tuple(f['cell']) and tuple(c) in todo:
+                g = todo[tuple(c)]
+                g['was'] = 'nosource' if g['source'] is None else 'placed'
+                g['source'] = None
+                g['low'] = True
+                for k in ('stretch', 'mound', 'mound_fallback', 'shrunk', 'intrudes', 'dropped'):
+                    g.pop(k, None)
+                took.add(tuple(c))
+
+    left = set(todo)
+
+    def across(run):
+        got = lows.pick_run(run, todo[run[0]]['kind']) if len(run) >= 3 else None
+        if got is None:
+            return
+        window, pick = got
+        take(todo[tuple(pick['cell'])], pick, window)
+        left.difference_update(tuple(c) for c in window)
+        i = run.index(window[0])
+        across(run[:i])
+        across(run[i + len(window):])
+
+    for along in (0, 1):
+        for run in runs_of(left, along):
+            across(run)
+    for c in sorted(left, key=lambda c: (c[1], c[0])):
+        f = todo[c]
+        pick = lows.pick(c[0], c[1], f['kind'])
+        if pick is not None:
+            take(f, pick, ())
     return took
 
 
@@ -5180,6 +5222,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         back_o = make_back_of(e_o, o_, host_o, host_glb) if host_o is not None else None
         if back_o is not None:
             host_glb = back_o
+        gap_o = building_backs.host_extent(host_glb, o_['face'], o_['side'])[0] if host_o is not None else 0.0
+        if not building_backs.opening_wanted(gap_o, back_o is not None):
+            # standing-slabs: the host stops short of the face and got no back: the frame just drawn and a dark pocket would stand alone in front of nothing
+            entries_out.pop()
+            try:
+                os.remove(dst_f)
+            except OSError:
+                pass
+            log(f'{mid}: entry {e_o["at"]}: the host stops {gap_o:.2f} short of the face and no back was made: no frame and no dark pocket drawn (standing-slabs)')
+            continue
         blocked_o = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
         gone_o, closed_o = scene_ground.cut_over_cells(host_glb, wall_cs, blocked_o, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
         scene_ground.dark_pocket(host_glb, o_['face'], (sx_, sz_), 0.9, ground_final(*o_['face']), world_fit.CLEARANCE, half=len(wall_cs) / 2.0)
@@ -6049,21 +6101,31 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for f in heights['fill']:
             f.pop('drawn', None)
             src = f['source']
-            if src is None or src['model'] not in rows_by_model or tuple(f['cell']) in skip_cells:
+            if src is None or (src['model'] not in rows_by_model and not src.get('made')) or tuple(f['cell']) in skip_cells:
                 continue
-            key = (src['model'], tuple(tuple(k) for k in src['parts']), bool(f.get('mound')) and src['model'] not in mine, bool(src.get('slice')))
+            key = (src['model'], tuple(tuple(k) for k in src['parts']), bool(f.get('mound')) and src['model'] not in mine, bool(src.get('slice')), src.get('turn', 0))
             if key not in placed_at:
+                if key not in made_things and src.get('made') == 'hedge':
+                    # R15 (D-1313): the made-by-rule hedge of a cell whose bush would be a toy (import_letsgo_rooms.hedge_piece)
+                    import import_letsgo_rooms as rooms_made
+                    tmp = os.path.join(models.work, 'fill_%s_made_hedge.glb' % mid)
+                    rooms_made.hedge_piece(tmp, 1.0, 1.0)
+                    made_things[key] = tmp
                 if key not in made_things:
                     row = rows_by_model[src['model']]
                     rec = models.get(row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
                     keep = {tuple(k) for k in src['parts']}
                     skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
                     froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
+                    # D-1282 (stone-rows-turn): a mound's turn: the file turned about its middle (the root turned with it: stand_in.turned_root's rule), as area_rules.turn_thing plans it
+                    yaw = math.radians(key[4])
+                    if key[4]:
+                        froot = (froot[0] * round(math.cos(yaw)) + froot[1] * round(math.sin(yaw)), -froot[0] * round(math.sin(yaw)) + froot[1] * round(math.cos(yaw)), SCALE)
                     tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(made_things)))
                     # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`; a card of a trunkless tree
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
-                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave),
+                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
                                    authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2])      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     if key[3]:
                         # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle

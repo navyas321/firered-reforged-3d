@@ -115,7 +115,7 @@
     "BIKER": {"kind": "person", "pack": "tr0046_00_gang", "id": 53},
     "ROCKER": {"kind": "person", "pack": "tr0041_00_denkigroup", "id": 26},
     "ROCKET_M": {"kind": "person", "pack": "tr0055_00_rocketm", "id": 49},
-    "SCIENTIST": {"kind": "person", "was": "scientist", "pack": "tr0086_00_nresearcher", "note": "the lab-coat researcher 0.7.3 drew; tr0054_00_scientist is a long-haired man in a plaid shirt, not FireRed's scientist in the white coat (D-317)", "id": 55},
+    "SCIENTIST": {"kind": "person", "was": "scientist", "pack": "tr0044_00_researcher", "note": "Let's Go's own researcher (as TRAINER_PIC_SCIENTIST since #1394); was the lab townsman tr0086_00_nresearcher; tr0054_00_scientist is a long-haired man in a plaid shirt, not FireRed's scientist in the white coat (D-317)", "id": 55},
     "CHANNELER": {"kind": "person", "pack": "tr0050_00_shaman", "id": 58},
     "SAILOR": {"kind": "person", "pack": "tr0045_00_sailor", "id": 62},
     "FISHER": {"kind": "person", "pack": "tr0040_00_angler", "id": 57},
