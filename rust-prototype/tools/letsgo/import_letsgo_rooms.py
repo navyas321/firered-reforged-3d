@@ -3579,6 +3579,24 @@ def made_repeats(how):
     return how == "shelf"
 
 
+def wall_lamp_piece(out, w, d):
+    """underpass-wall-lamps: FireRed's lamp on the back wall (the Underground Path's): a plate, a short arm and a lit glass above a person's head, flat against the
+    back of its cell (-z); not a table lamp on a chest of drawers."""
+    z = -max(d, 0.1) / 2
+    plate = [((-0.14, 1.52, z), (0.14, 1.86, z + 0.04))]
+    arm = [((-0.04, 1.62, z + 0.04), (0.04, 1.68, z + 0.16))]
+    glass = [((-0.17, 1.62, z + 0.10), (0.17, 1.90, z + 0.30))]
+    return _made_parts(out, [("plate", (0.62, 0.63, 0.55, 1.0), plate), ("arm", (0.45, 0.46, 0.50, 1.0), arm), ("glass", (1.0, 0.96, 0.62, 1.0), glass)])
+
+
+def lamp_post_piece(out, w, d):
+    """roof-lamp-posts-thick: FireRed's thin post on the Trainer Tower's roof: a foot plate and a slim pole with a capped head, whatever cells it is drawn over
+    (the grey 0.8 pillar filled half a view from the door)."""
+    return _made_parts(out, [("foot", (0.55, 0.57, 0.62, 1.0), [((-0.18, 0.0, -0.18), (0.18, 0.08, 0.18))]),
+                             ("pole", (0.88, 0.89, 0.92, 1.0), [((-0.05, 0.08, -0.05), (0.05, 1.9, 0.05))]),
+                             ("head", (0.45, 0.46, 0.52, 1.0), [((-0.09, 1.9, -0.09), (0.09, 2.02, 0.09))])])
+
+
 def porthole_piece(out, w, d):
     """S1: a ship's porthole is a small round window (0.55 of a cell across) in a brass ring, at the height of the corridor's eye line, not
     the Champion's room's tall window the kind took before: a ring, a dark blue glass and a cross of brass bars."""
@@ -5517,7 +5535,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
                                                f"made by rule (borrowed-furn-b): the room's own model has no {kind} part, so none is taken from another room's" if how in ("fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up") else
-                                               f"made by rule (borrowed-furn): the room's own building has no {kind} that fits, and none is taken from another kind of building" if how in ("counter", "monitor", "shelf") else
+                                               f"made by rule (borrowed-furn): the room's own building has no {kind} that fits, and none is taken from another kind of building" if how in ("counter", "monitor", "shelf", "wall_lamp", "lamp_post") else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
@@ -6028,7 +6046,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
-               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "shelf": shelf_piece})
+               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece})
 
 
 def made_how(rooms_data, name, kind):
