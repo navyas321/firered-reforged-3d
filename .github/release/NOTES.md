@@ -152,7 +152,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.
 - Maps: On the S.S. ANNE's deck a dark panel stands in the sky, the sea ends in flat plates and the walls round the door stand as loose panels.
 - Maps: Many counters are drawn as separate pieces with gaps, as in the Celadon Department Store, the Game Corner, Silph Co. 1F and the gate houses of Routes 11 and 12.
-- Maps: On arriving on Silph Co. 7F, machines hide RED's legs.
 - Maps: People on furniture stand at the wrong height: one sinks into a stool in the Pokémon Centers, one stands on the counter in Pewter's museum.
 - Maps: Some rooms have a black slot in the back wall, as in the Celadon Hotel and the volunteer house in Lavender Town.
 - Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout, where a grey wedge also stands through the side of a flight.
@@ -220,7 +219,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.
 - Sevii Islands: Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.
 - Maps: In the Celadon Department Store some counters are plain grey-violet boxes.
-- Maps: In the Celadon Department Store a white slab lies on the floor beside the stairs.
 - Maps: In Viridian Gym and the Rocket Warehouse the walls are plain dark blocks.
 - Maps: In the Underground Path plain black blocks stand along the back.
 - Maps: On the Trainer Tower's roof plain grey blocks and a floor hang in black.
