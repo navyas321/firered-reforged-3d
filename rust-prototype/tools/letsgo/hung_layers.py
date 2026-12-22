@@ -21,6 +21,9 @@ IN_CELL = (-0.375, -0.125, 0.125, 0.375)      # walked-sheet: the places of a ce
 ROUNDED = 0.5      # walked-sheet: in a cell the layer goes from, its rounded rim goes too (a face up by this much): left, it hung as a ring round nothing
 
 
+RIM = 0.2      # BUG-5b47c98b: and the steep bank under a layer that went goes down to this much (Route 3 (55,14): its lip went, its bank face hid RED's shoes)
+
+
 def _height_at(tri, x, z):
     (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
     d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
@@ -139,7 +142,7 @@ def apply(out, mid, fm, entry, log=print):
     with open(hpath, encoding='utf-8') as fh:
         heights = json.load(fh)
     scenes = [(e, os.path.join(out, os.path.basename(e['path']))) for e in entry['scenes']]
-    cut, over = 0, set()
+    cut, over, levels = 0, set(), {}
     for _ in range(4):      # what a cut leaves of a face that reached part way into the next cell has its middle there: read again until nothing hangs
         cells = hung_cells([f for _, f in scenes], fm, heights['grid'], heights['res'], heights.get('holes'))
         taken = 0
@@ -151,6 +154,12 @@ def apply(out, mid, fm, entry, log=print):
         if not taken:
             break
         cut, over = cut + taken, over | set(cells)
+        levels.update(cells)
+    for e, f in scenes if levels else []:      # the bank left under what went (BUG-5b47c98b): upright walls stay
+        n = wet_rules.cut_ground(f, levels, up=RIM)
+        if n:
+            cut += n
+            e['sha256'] = wet_rules.hashlib.sha256(open(f, 'rb').read()).hexdigest()
     boxes = lips([f for _, f in scenes], fm, heights['grid'], heights['res'])
     if boxes:
         taken = 0
