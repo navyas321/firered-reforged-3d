@@ -833,33 +833,6 @@
         ]
       },
       {
-        "cells": [
-          [
-            1,
-            7
-          ],
-          [
-            2,
-            7
-          ],
-          [
-            3,
-            7
-          ],
-          [
-            4,
-            7
-          ]
-        ],
-        "group": null,
-        "kind": "walked sofa",
-        "side": "north",
-        "size": [
-          3.9200000762939453,
-          0.9200000166893005
-        ]
-      },
-      {
         "against_wall": true,
         "cells": [
           [
@@ -1046,29 +1019,6 @@
         "side": "south",
         "size": [
           0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            4,
-            17
-          ],
-          [
-            5,
-            17
-          ],
-          [
-            6,
-            17
-          ]
-        ],
-        "group": null,
-        "kind": "walked sofa",
-        "side": "north",
-        "size": [
-          2.9200000762939453,
           0.9200000166893005
         ]
       },
@@ -1659,29 +1609,6 @@
         "side": "south",
         "size": [
           0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            4,
-            17
-          ],
-          [
-            5,
-            17
-          ],
-          [
-            6,
-            17
-          ]
-        ],
-        "group": null,
-        "kind": "walked sofa",
-        "side": "north",
-        "size": [
-          2.9200000762939453,
           0.9200000166893005
         ]
       },
@@ -6806,22 +6733,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -9498,22 +9409,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -10725,22 +10620,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -13449,22 +13328,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -16708,22 +16571,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -18569,22 +18416,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -20225,22 +20056,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -21558,22 +21373,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -23256,22 +23055,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -26079,21 +25862,6 @@
       {
         "cells": [
           [
-            22,
-            4
-          ]
-        ],
-        "group": null,
-        "kind": "walked chair",
-        "side": "south",
-        "size": [
-          0.8399999737739563,
-          0.8399999737739563
-        ]
-      },
-      {
-        "cells": [
-          [
             26,
             4
           ]
@@ -27054,22 +26822,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -29199,29 +28951,6 @@
         ]
       },
       {
-        "cells": [
-          [
-            31,
-            3
-          ],
-          [
-            32,
-            3
-          ],
-          [
-            33,
-            3
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          2.9200000762939453,
-          0.9200000166893005
-        ]
-      },
-      {
         "against_wall": true,
         "cells": [
           [
@@ -29639,29 +29368,6 @@
         ]
       },
       {
-        "cells": [
-          [
-            20,
-            16
-          ],
-          [
-            21,
-            16
-          ],
-          [
-            22,
-            16
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          2.9200000762939453,
-          0.9200000166893005
-        ]
-      },
-      {
         "against_wall": true,
         "cells": [
           [
@@ -29827,25 +29533,6 @@
         "size": [
           3.0,
           4.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            2,
-            22
-          ],
-          [
-            3,
-            22
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
         ]
       },
       {
@@ -30237,37 +29924,6 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
-        ]
-      },
-      {
-        "cells": [
-          [
-            23,
-            3
-          ],
-          [
-            24,
-            3
-          ],
-          [
-            25,
-            3
-          ],
-          [
-            26,
-            3
-          ],
-          [
-            27,
-            3
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          4.920000076293945,
-          0.9200000166893005
         ]
       },
       {
@@ -31097,107 +30753,6 @@
       {
         "cells": [
           [
-            3,
-            3
-          ],
-          [
-            4,
-            3
-          ],
-          [
-            5,
-            3
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          2.9200000762939453,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            8,
-            3
-          ],
-          [
-            9,
-            3
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            14,
-            3
-          ],
-          [
-            15,
-            3
-          ],
-          [
-            16,
-            3
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          2.9200000762939453,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            19,
-            3
-          ],
-          [
-            20,
-            3
-          ],
-          [
-            21,
-            3
-          ],
-          [
-            22,
-            3
-          ],
-          [
-            23,
-            3
-          ],
-          [
-            24,
-            3
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          5.920000076293945,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
             27,
             5
           ]
@@ -31463,46 +31018,6 @@
         ],
         "group": null,
         "kind": "machine",
-        "side": "south",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            17,
-            24
-          ],
-          [
-            18,
-            24
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
-        "side": "south",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            24,
-            24
-          ],
-          [
-            25,
-            24
-          ]
-        ],
-        "group": null,
-        "kind": "walked machine",
         "side": "south",
         "size": [
           1.9199999570846558,
@@ -41476,29 +40991,6 @@
       {
         "cells": [
           [
-            18,
-            4
-          ],
-          [
-            19,
-            4
-          ],
-          [
-            20,
-            4
-          ]
-        ],
-        "group": null,
-        "kind": "walked sofa",
-        "side": "south",
-        "size": [
-          2.9200000762939453,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
             21,
             4
           ]
@@ -42631,22 +42123,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -48109,22 +47585,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -56269,22 +55729,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -57990,22 +57434,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -59128,29 +58556,6 @@
         "side": "south",
         "size": [
           0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            8,
-            9
-          ],
-          [
-            9,
-            9
-          ],
-          [
-            10,
-            9
-          ]
-        ],
-        "group": null,
-        "kind": "walked sofa",
-        "side": "north",
-        "size": [
-          2.9200000762939453,
           0.9200000166893005
         ]
       },
@@ -67442,22 +66847,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -69941,22 +69330,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },
@@ -74362,22 +73735,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -77574,22 +76931,6 @@
         "against_wall": true,
         "cells": [
           [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
             0,
             3
           ],
@@ -79002,22 +78343,6 @@
         "side": "east",
         "size": [
           1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            14,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "walked network machine",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
           0.9200000166893005
         ]
       },

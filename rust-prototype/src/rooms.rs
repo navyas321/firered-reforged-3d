@@ -227,16 +227,30 @@ pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
 
 pub const WALKED: &str = "walked ";
 /// The kinds that are a thing standing in the room wherever FireRed draws them, on a blocked cell or a walked one.
-pub const WALKED_FURNITURE: [&str; 15] = ["telephone", "chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "network machine", "plant", "boxes", "game console", "machine", "bicycle parts"];
+// (no "network machine": one walks on none, and the one walked cell the table calls so is a Center 2F's wall corner, metatile 320, One Island's machine's too)
+pub const WALKED_FURNITURE: [&str; 14] = ["telephone", "chair", "stool", "sofa", "deck chair", "bed", "desk", "display case", "register", "plant", "boxes", "game console", "machine", "bicycle parts"];
 
 /// walkable-furniture (owner 12-21): furniture one walks on is furniture all the same, under its own kind name ("walked chair"), so no piece a room
 /// shipped changes. A walked cell over a blocked cell of the same kind is that piece's top: the piece's own height draws it.
+/// One right under a blocked cell of the same kind is that piece's foot, drawn by the piece behind it: no second thing (`is_foot`). A machine's foot lies
+/// under a computer too (the Pokemon Mansion's cabinets: FireRed draws both down to the same base tiles).
+fn under_its_own(n: &str, above: Option<&str>) -> bool {
+    above == Some(n) || (n == "machine" && above == Some("computer"))
+}
+
+fn is_foot(map: &Map, c: Cell) -> bool {
+    let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
+    let above = Cell(c.0, c.1 - 1);
+    let n = named(c).filter(|n| WALKED_FURNITURE.contains(n));
+    n.is_some_and(|n| map.shipped_walkable(c) && map.in_bounds(above) && !map.shipped_walkable(above) && under_its_own(n, named(above)))
+}
+
 fn walked_kind(map: &Map, c: Cell) -> Option<String> {
     let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
     let below = Cell(c.0, c.1 + 1);
     let n = named(c).filter(|n| WALKED_FURNITURE.contains(n))?;
     let key = metatile(map, c);
-    if kinds().parts.contains(&key) || (n == "chair" && kinds().tops.contains(&key)) {
+    if kinds().parts.contains(&key) || (n == "chair" && kinds().tops.contains(&key)) || is_foot(map, c) {
         return None;
     }
     let top = map.in_bounds(below) && !map.shipped_walkable(below) && named(below) == Some(n);
@@ -271,6 +285,9 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if map.shipped_walkable(c) && !kinds().by_metatile.get(&key).and_then(|k| kinds().kinds.get(k)).is_some_and(|i| i.stand) {
         if let Some(k) = walked_kind(map, c) {
             return CellKind::Kind(k);
+        }
+        if is_foot(map, c) {
+            return CellKind::Plain;
         }
     }
     match kinds().by_metatile.get(&key) {
@@ -4715,6 +4732,29 @@ mod tests {
             let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
         }
+    }
+
+    /// The foot FireRed draws under a blocked thing (the Pokemon Mansion's machines, the Centers' 2F network machine) is no second thing: no walked
+    /// piece stands right under a blocked cell of its own kind.
+    #[test]
+    fn the_foot_of_a_blocked_thing_is_no_second_piece() {
+        let w = world();
+        let mut wrong = Vec::new();
+        for r in &rooms().rooms {
+            let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
+            for p in plan(m).pieces.iter().filter(|p| p.kind.starts_with(WALKED)) {
+                for &c in &p.cells {
+                    let above = Cell(c.0, c.1 - 1);
+                    let named = |c: Cell| kinds().by_metatile.get(&metatile(m, c)).cloned();
+                    if m.in_bounds(above) && !m.shipped_walkable(above) && named(c).is_some_and(|n| under_its_own(&n, named(above).as_deref())) {
+                        wrong.push((r.map.clone(), p.kind.clone(), c));
+                    }
+                }
+            }
+        }
+        assert!(rooms().rooms.iter().filter_map(|r| w.maps.iter().find(|m| m.source == r.map)).all(|m| plan(m).pieces.iter().all(|p| p.kind != "walked network machine" && p.kind != "walked machine")),
+            "a Center 2F's corner and a Mansion cabinet's foot are no machine");
+        assert!(wrong.is_empty(), "{} walked cells are feet: {:?}", wrong.len(), &wrong[..wrong.len().min(12)]);
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).

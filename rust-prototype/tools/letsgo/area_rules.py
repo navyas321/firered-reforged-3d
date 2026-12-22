@@ -377,6 +377,7 @@ def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
 
 
+LEVEL_TOP = 0.85       # a face whose normal points up this much is level: a cliff's top, never the foot of a wall
 WALL_SLIVER = 0.1      # cave-wall-foot: how far into a walked cell the middle of a wall's triangle may lie and the triangle still be the wall beside it
 
 
@@ -394,11 +395,15 @@ def wall_foot_beside(fm, corners):
     return False
 
 
-def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz):
+def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz, level_keys=()):
     """SF-10: whether a cave wall's triangle goes because it stands on the walked `cell`: `c` is what the drop step is given (the middle in model units and, fourth, its corners
-    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside)."""
-    if not walkable(fm, *cell) or (round(c[0], 3), round(c[1], 3), round(c[2], 3)) in floor_keys:
+    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside); a level face that is no floor (`level_keys`,
+    a cliff's top) is no foot and goes (Victory Road 1F: cliff tops a tile up over the cells beside the wall)."""
+    key = (round(c[0], 3), round(c[1], 3), round(c[2], 3))
+    if not walkable(fm, *cell) or key in floor_keys:
         return False
+    if key in level_keys:
+        return True
     return not (len(c) >= 4 and wall_foot_beside(fm, [(p[0] * s + tx, p[1] * s + tz) for p in c[3]]))
 
 
@@ -3332,14 +3337,18 @@ SEA_ROCK_SIZE = 2.0      # cells: FireRed's sea rock is pictured over two cells 
 SEA_ROCK_SUNK = 0.45     # the share of its height that stands under the water
 
 
+def rock_verts(p):
+    """The places of a part's triangles (`model_parts`), in tiles."""
+    return [v for _, tri in p['tris'] for v in tri]
+
+
 def sea_rock_part(parts):
     """Let's Go's own sea rock: of a model's parts wearing `searock02_com`, the one nearest in shape to two cells by two (the least out of square, then the nearest in
-    size), or None. Each part is one connected thing."""
+    size), or None. Each part is one connected thing, as `model_parts` gives it."""
     def shape(p):
-        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
-        ys = [v[1] for v in p['verts']]
+        xs, ys, zs = zip(*rock_verts(p))
         return max(xs) - min(xs), max(zs) - min(zs), max(ys) - min(ys)
-    rocks = [p for p in parts if any(m.split('|')[0].split('/')[-1].startswith('searock02') for m in p['mats'])]
+    rocks = [p for p in parts if any((m or '').split('|')[0].split('/')[-1].startswith('searock02') for m, _ in p['tris'])]
     rocks = [p for p in rocks if min(shape(p)) > 0.05]
     if not rocks:
         return None

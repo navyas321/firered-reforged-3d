@@ -123,3 +123,35 @@ def test_the_import_runs_the_step_and_puts_nothing_on_its_cells():
         src = f.read()
     assert 'doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log)' in src
     assert 'mound_cells -= doorless' in src and "heights['cover'][z][x] = 1.0      # doorless-houses" in src
+    assert 'second = row_copy = doorless_copy(models, src, e, fm, ground_final)' in src      # (doorless-fit: its own test reads the game's files)
+
+
+def test_a_house_that_leads_nowhere_is_no_landmark_and_asks_no_room_its_name():
+    """The made door leads into no room (map None): the first import of 1.3.2 stopped Celadon and Saffron on a question about that room's name."""
+    import import_letsgo_field as field
+    assert not field.landmark(doorless_houses.entry_of((8, 11, 5, 7)))
+    assert field.landmark(dict(kind='house', map='pallet_town_lab')) and not field.landmark(DOOR)
+
+
+def test_the_made_entry_goes_through_the_importers_own_placement():
+    # second_copy and place_building as the import runs them, nothing stubbed: the made entry leads nowhere (no map), which landmark() reads
+    import import_letsgo_field as importer
+    from test_area_rules import made_map
+    from test_gate_slide import solid
+    door = dict(opening='down', bbox=(1.0, 2.0, 2.875, 3.0), centre=(1.5, 2.9375), node='door', parts=[(1, 0)], kind='house')
+    rec = dict(doors=[door], name='town')
+    parts = [solid((1, 0), 0.0, 4.0, 0.0, 3.0, 2.0)]
+
+    class Models:
+        def aparts(self, r, trees=True):
+            return parts
+        boxes = aparts
+
+        def lighten(self, r):
+            pass
+    box = (3, 6, 1, 3)
+    rows = [''.join('X' if 3 <= x <= 6 and 1 <= z <= 3 else '.' for x in range(10)) for z in range(6)]
+    entry = doorless_houses.entry_of(box)
+    assert entry['map'] is None and importer.landmark(entry) is False
+    got = importer.second_copy(Models(), [(rec, door, 'own')], entry, made_map(rows), lambda x, z: 0.0)
+    assert got is not None and got['cells'] == []

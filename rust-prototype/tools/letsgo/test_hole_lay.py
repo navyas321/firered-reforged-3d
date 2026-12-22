@@ -261,3 +261,17 @@ def test_the_cell_by_cell_row_names_only_table_maps_that_are_not_caves_and_inclu
     rows = ilf.plan()
     for m in j['areas']:
         assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m
+
+
+def test_a_cut_card_of_grass_is_never_the_ground_a_hole_is_laid_with():
+    """lawn-card-is-no-ground (Pewter (31,26)): a hung card goes whole in the pass that writes the scene, so a mark freed for it left nothing drawn under one."""
+    def laid(card):
+        m = model([('grass01_com', -0.5, 2.5, 0.25, 0.25, True)])
+        if card:
+            m['materials'][0].update(shader='FieldGrassShader02', switches={'DiscardEnable': True}, values={'UVSet01': 1})
+        info = hole_lay.layers(m, ROOT, W // RES, 1, RES, kind=hole_lay.lawn_kind)
+        mark = [[2 <= i <= 3 for i in range(W)] for _ in range(RES)]
+        return sum(map(sum, hole_lay.lay_holes(mark, info, [[0.0] * W for _ in range(RES)], set(), res=RES)))
+
+    assert laid(False) == 2 * RES        # the model's lawn a quarter over the walk: laid, as before
+    assert laid(True) == 0               # the same picture as a card: the hole stays, the game draws its ground
