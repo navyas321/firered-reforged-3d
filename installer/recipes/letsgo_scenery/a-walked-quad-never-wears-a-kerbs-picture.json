@@ -1,0 +1,10 @@
+{
+  "id": "a-walked-quad-never-wears-a-kerbs-picture",
+  "areas": [
+    "vermilion",
+    "ssanne_exterior"
+  ],
+  "changes": "Ground the game lays on a walked cell never takes the picture of a kerb strip: it takes the nearest floor's",
+  "gains": "no white and orange bars over the quay at Vermilion",
+  "at": "1.3.3"
+}
