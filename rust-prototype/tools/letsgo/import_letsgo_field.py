@@ -2620,6 +2620,15 @@ def island_house_cands(models, entry, fm, maps, log, mid):
     return out
 
 
+def own_town_houses(md_list, entry):
+    """BUG-b232e688: the house doors of the map's own models, owned by another way in or not, nearest first; [] for any other kind of entry (a Center, Mart, Gym
+    or landmark keeps its own rules). Drawn as a copy, one of these goes before another town's house."""
+    if entry['kind'] != 'house' or landmark_door(entry):
+        return []
+    got = [(md['rec'], d) for md in md_list for d in md['rec']['doors'] if d['kind'] == 'house']
+    return sorted(got, key=lambda c: math.hypot(c[1]['centre'][0] - entry['at'][0], c[1]['centre'][1] - entry['at'][1]))
+
+
 def of_its_kind(rec, door, entry):
     """Whether a building is of the entry's own kind (landmark-own-kind): the Game Corner's and the Tower's are LANDMARK_DOORS'; a Center, Mart or Gym is one
     whose walls are a Center's, Mart's or Gym's (Route 5's Day Care calls its door a shop's and stood as Fuchsia's Mart); any other entry takes its kind as before."""
@@ -5591,6 +5600,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 pl = place_building(models, [one], e, fm, ground_final, log, pinned=north, taken=occupied)
                 if pl:
                     break
+        if pl is None and second is None and mine_door is None and md_list:
+            town = own_town_houses(md_list, e)
+            if town:
+                pl = place_building(models, town, e, fm, ground_final, log, pinned=north, taken=occupied)
+                if pl:
+                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): a copy of the town\'s own house {pl["door"]["node"]}')
         pl = pl or (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
         if landmark_door(e) and not (pl and of_its_kind(pl['rec'], pl['door'], e)):
             ways_ = [e_ for e_ in all_entries if e_['kind'] != 'cave']

@@ -35,3 +35,15 @@ def test_every_rule_made_island_has_its_colours_and_the_houses_are_asked_for():
     assert len(table['primary/general|secondary/sevii_islands_45']) > 100
     src = open(imp.__file__, encoding='utf-8').read()
     assert 'island_house_cands(models, e, fm, maps' in src
+
+
+def test_a_house_with_no_door_of_its_own_is_first_a_copy_of_its_own_towns_house():
+    """BUG-b232e688: a town's doors that other ways in own are left out of the stand-ins, so the next town's house was lent (Celadon (11, 14): Cerulean's)."""
+    door = lambda kind, x: dict(kind=kind, centre=(x, 5.0), node='door%d' % x)
+    near, far, shop = door('house', 4), door('house', 30), door('shop', 6)
+    rec = dict(name='town_x', doors=[far, shop, near])
+    got = imp.own_town_houses([dict(rec=rec)], dict(at=(5, 5), kind='house'))
+    assert [d for _, d in got] == [near, far]
+    assert imp.own_town_houses([dict(rec=rec)], dict(at=(5, 5), kind='shop')) == [], 'a Mart, Center or Gym keeps its own kind rule'
+    src = open(imp.__file__, encoding='utf-8').read()
+    assert 'own_town_houses(md_list, e)' in src
