@@ -65,26 +65,6 @@ def test_a_cave_with_no_rock_of_its_own_is_never_filled_with_a_neighbours_grass_
     assert any(f.get('source') for f in out), 'a bare rock is still planted'
 
 
-def test_a_big_safari_tree_cell_takes_a_tree_and_not_the_nearer_hedge_and_no_cell_of_the_block_takes_a_rock():
-    """BUG-18fb0872 seen again: Safari east's fill planted a hedge piece 0.4 high (tree06) as the tree of a big tree's cells, and metatiles 757, 804 and 805 of the
-    same trees were left out of the list and took rocks."""
-    def tree(key, high, at):
-        x, z = at
-        tris = [('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x + 0.8, 0.0, z - 0.8), (x, high, z + 0.8))),
-                ('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x, high, z + 0.8), (x - 0.8, high, z)))]
-        p = dict(kind='tree', key=(0, key), path='', tris=tris, bbox=(x - 0.8, x + 0.8, z - 0.8, z + 0.8), centre=(x, z), low=0.0)
-        return dict(kind='tree', parts=[p], centre=(x, z), bbox=p['bbox'])
-    for n in (117, 164, 165, 166):
-        fm = made_map(['XX'], tilesets=['primary/general', 'secondary/fuchsia_city'])
-        fm['cells'] = [640 + n] * 2
-        assert area_rules.fill_kind(fm, 0, 0) == 'tree', n
-    hedge, big = tree(1, 0.4, (0.5, 0.0)), tree(2, 2.8, (9.0, 9.0))
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('gogo_park_00', [hedge, big])], [], ground=lambda x, z: 0.0)
-    assert [f['source']['first'] for f in out] == [2, 2], out
-    out = area_rules.fill(fm, [[0.0, 0.0]], [('gogo_park_00', [hedge])], [], ground=lambda x, z: 0.0)
-    assert [f['source']['first'] for f in out] == [1, 1], 'with no tree at all the cell is not left open'
-
-
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]
@@ -172,6 +152,79 @@ def test_a_lamp_post_is_taken_away_whole_or_stays_whole_and_stands_on_the_ground
     assert len(gone) == 3 and kept == []
     gone, kept, n = area_rules.cull(lamp, fm2, lambda x, z: 1.5)
     assert len(gone) == 3 and kept == []
+
+
+def test_a_cave_fill_takes_no_crystal_that_stands_on_its_point():
+    """BUG-0b7aa320's Cerulean rows: the cave's hanging crystals were stood on floor cells, point down."""
+    def cone(x, foot, top):
+        def ring(r, y):
+            return [(x + r, y, 0.0), (x, y, r), (x - r, y, 0.0), (x, y, -r)]
+        a, b = ring(foot, 0.0), ring(top, 1.0)
+        tris = [('crystal_t004d01_02', t) for i in range(4) for t in ((a[i], a[(i + 1) % 4], b[i]), (a[(i + 1) % 4], b[(i + 1) % 4], b[i]))]
+        r = max(foot, top)
+        return dict(kind='rock', key=(0, x), centre=(x, 0), bbox=(x - r, x + r, -r, r), tris=tris, low=0.0, path='')
+    down, up = cone(0, 0.02, 0.3), cone(3, 0.3, 0.02)
+    assert area_rules.point_down(down) and not area_rules.point_down(up)
+    assert [p['key'] for p in area_rules.boulders([down, up], cave=False)] == [(0, 0), (0, 3)], 'outdoors as before'
+    # Victory Road's drums: a cliff column is Let's Go's to place, never a cell's rock
+    drum = dict(up, key=(0, 9), tris=[('column01_01', t) for _, t in up['tris']])
+    assert area_rules.is_column(drum) and not area_rules.is_column(up)
+
+
+def test_mountain_cells_are_firereds_wall_and_top_never_a_single_rock():
+    fm = made_map(['XXX.'])
+    fm['tilesets'] = ['primary/general', 'secondary/x']
+    fm['cells'] = [113, 159, 121, 113]
+    assert area_rules.mountain_cells(fm) == {(0, 0), (2, 0)}
+    assert not area_rules.mountain_cells(dict(fm, indoor=True))
+
+
+def test_a_mountain_of_4_by_3_cells_has_no_single_rock_and_a_closed_top(tmp_path, monkeypatch):
+    """cliffs-as-boulders (BUG-74d4b493): Route 22's mountain stood as one boulder a cell."""
+    import import_letsgo_field as field
+    import cliff_mesh
+    import stand_in
+    uv = ((0.0, 0.0),) * 3
+    wall = [((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 2.0, 0.0)), ((0.0, 0.0, 0.0), (1.0, 2.0, 0.0), (0.0, 2.0, 0.0))]
+    faces = [('ground01', ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)), uv)] + [('cliff01_com', t, uv) for t in wall]
+    written = {}
+
+    def write(dst, faces_out, pictures, rates, meshes, mesh_pictures, foot=None):
+        written.update(faces_out)
+        open(dst, 'wb').write(b'mountain')
+    monkeypatch.setattr(field.gf2glb, 'convert', lambda tmp, texdir, dst, **kw: open(dst, 'wb').write(b'model'))
+    monkeypatch.setattr(stand_in, 'glb_faces', lambda path, detail=False: faces)
+    monkeypatch.setattr(stand_in, 'material_picture', lambda glb, mat, dst: dst)
+    monkeypatch.setattr(stand_in, 'picture_rate', lambda f, mat: 1.0)
+    monkeypatch.setattr(stand_in, 'write_faces', write)
+    monkeypatch.setattr(cliff_mesh, 'band_templates', lambda f: {})
+    fm = made_map(['......', '.XXXX.', '.XXXX.', '.XXXX.', '......'])
+    fm['tilesets'] = ['primary/general', 'secondary/x']
+    fm['cells'] = [113 if ch == 'X' else 1 for row in fm['tiles'] for ch in row]
+    cells = {(x, z) for x in range(1, 5) for z in range(1, 4)}
+    heights = dict(fill=[dict(cell=list(c), kind='rock', source=dict(model='m')) for c in sorted(cells)], cover=[[0.0] * 6 for _ in range(5)])
+    md = dict(area='area01', row=dict(model='road'), rec=dict(tmp='t', texdir='x'))
+    # the model's own rise under one cell is not the wall's height: the made mass stands there too
+    rise = [((0.6, 0.5, 0.6), (1.4, 0.5, 0.6), (1.0, 0.5, 1.4))]
+    got = field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, rise, [md], str(tmp_path), None, lambda *a: None)
+    assert got['path'] == 'letsgo/made_cliffs.glb'
+    assert heights['fill'] == [] and all(heights['cover'][z][x] == 1.0 for x, z in cells), 'no single rock on it'
+    tops = {(round(sum(v[0] for v in q) / 4), round(sum(v[2] for v in q) / 4)) for name, quads in written.items() for q in quads
+            if max(v[1] for v in q) - min(v[1] for v in q) < 1e-6 and q[0][1] > 1.0}
+    assert tops == cells, 'no hole in its top'
+    left = field.walls_without_no_cube(str(tmp_path), 'made', [[1, 1], [0, 0]], heights)
+    assert left == [[0, 0]], 'and no filler of the game on it'
+    # and where the model's own cliff stands at that height, nothing is made over it
+    high = [((-1.0, 5.0, -1.0), (20.0, 5.0, -1.0), (-1.0, 5.0, 20.0))]
+    heights['fill'] = [dict(cell=list(c), kind='rock', source=dict(model='m')) for c in sorted(cells)]
+    assert field.mountain_step(str(tmp_path), 'made', fm, heights, lambda x, z: 0.0, high, [md], str(tmp_path), None, lambda *a: None) is None and heights['fill'] == []
+
+
+def test_a_low_crystal_is_no_stone_of_a_cell():
+    """BUG-2ade1ce1: a flat pink splash and pale shards lay on Cerulean Cave 2F's floor."""
+    piece = lambda h, name: dict(tris=[(name, ((0.0, 0.0, 0.0), (0.6, 0.0, 0.0), (0.3, h, 0.3)))])
+    assert area_rules.is_shard(piece(0.24, 'crystal_t004d01_02|crystal_01_t004d01'))
+    assert not area_rules.is_shard(piece(0.8, 'crystal_01')) and not area_rules.is_shard(piece(0.24, 'rock01')), 'a standing crystal, a low rock'
 
 
 def test_fill_kind_reads_firered_tiles():
@@ -468,7 +521,7 @@ def _stone_parts(group=7, at=(4.0, 4.0), side=0.6):
     ]
     parts = []
     for n, (a, b) in enumerate(((0, 1), (2, 3), (4, 5))):
-        tris = [('column01_01_r023d02', t) for t in faces[a] + faces[b]]
+        tris = [('rock01_r023d02', t) for t in faces[a] + faces[b]]      # no column picture: BUG-0b7aa320 takes those from the pool
         xs = [v[0] for _, t in tris for v in t]
         zs = [v[2] for _, t in tris for v in t]
         bbox = (min(xs), max(xs), min(zs), max(zs))
@@ -517,7 +570,8 @@ def test_mc11_census_no_rock_of_victory_roads_floors_is_a_face_of_a_stone():
             rec = models.get(row['area'], row['model'], root)
             parts = area_rules.model_parts(rec['m'], root, True, gf2glb.decode_vertices, rec['placed'])
             rocks = area_rules.boulders(parts, cave=True)
-            assert rocks, mid
+            # BUG-0b7aa320: the floors' models hold no stone but their cliff columns, and those are no cell's rock
+            assert not any(area_rules.is_column(r) for r in rocks), mid
             small = [(r['key'], len(r['tris'])) for r in rocks if len(r['tris']) < 12]
             assert not small, (mid, small[:5])
             models.cache.clear()
@@ -1268,6 +1322,71 @@ def test_a_lone_stone_the_cliff_rule_spares_is_drawn_by_the_stone_fill_as_a_low_
     assert area_rules.MOUND_HIGH < 1.0, 'a low stone: under head height'
 
 
+def mountain_made(tmp_path, monkeypatch, md_list, gates=(), trees=(), gate_tris=(), ground=lambda x, z: 0.0):
+    """mountain_step run to its end on a mountain of 4 by 3 cells; (its answer, the cells that take the made mass)."""
+    import import_letsgo_field as field
+    import stand_in
+    uv = ((0.0, 0.0),) * 3
+    faces = [('ground01', ((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)), uv), ('cliff01_com', ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 2.0, 0.0)), uv)]
+    made = set()
+
+    def wall_faces(mid, fm, at, looks, rock, own, log, maps, floors=True):
+        made.update((x, z) for z in range(5) for x in range(6) if rock(x, z))
+        return [], []
+    monkeypatch.setattr(field.gf2glb, 'convert', lambda tmp, texdir, dst, **kw: open(dst, 'wb').write(b'model'))
+    monkeypatch.setattr(stand_in, 'glb_faces', lambda path, detail=False: faces)
+    monkeypatch.setattr(stand_in, 'donor_looks', lambda f, cliffs=False: dict(wall_height=2.0))
+    monkeypatch.setattr(stand_in, 'terrace_looks', lambda f, looks: {})
+    monkeypatch.setattr(field, 'sevii_wall_faces', wall_faces)
+    monkeypatch.setattr(field, 'sevii_wall_pictures', lambda *a: None)
+    monkeypatch.setattr(stand_in, 'write_faces', lambda dst, *a, **kw: open(dst, 'wb').write(b'mountain'))
+    fm = made_map(['......', '.XXXX.', '.XXXX.', '.XXXX.', '......'])
+    fm['tilesets'] = ['primary/general', 'secondary/x']
+    fm['cells'] = [113 if ch == 'X' else 0 for row in fm['tiles'] for ch in row]
+    heights = dict(fill=[], cover=[[0.0] * 6 for _ in range(5)])
+    if gate_tris:      # import_map's order: the placed gate takes its cells first
+        import gate_opening
+        gate_opening.cover_gate_cells(heights, gate_opening.covered_cells(gate_tris, fm['tiles']))
+    got = field.mountain_step(str(tmp_path), 'made_up', fm, heights, ground, [], md_list, str(tmp_path), {}, lambda s: None, gates=gates, trees=trees)
+    return got, made
+
+
+MD = [dict(area='a', row=dict(model='m'), rec=dict(tmp='', texdir=''))]
+
+
+def test_the_gates_cells_then_the_ground_plan_then_the_mountain_run_to_their_end(tmp_path, monkeypatch):
+    """#1699 with #1703: the gate's cells are told first, the map's ground is planned once (`finish_ground`), then the made mass stands on that ground."""
+    import gate_opening
+    import import_letsgo_field as field
+    import terrain
+    from test_ground_one_height import ROOT, firered, flat, model
+    fm = firered(['......', '.XXXX.', '.XXXX.', '.XXXX.', '......'])
+    fm['tilesets'] = ['primary/general', 'secondary/x']
+    post = lambda x: [((x, 0.0, 1.6), (x + 0.2, 0.0, 1.6), (x, 2.0, 1.6)), ((x, 0.0, 2.4), (x + 0.2, 0.0, 2.4), (x, 2.0, 2.4))]
+    tris = post(1.6) + post(3.2)
+    cells = gate_opening.covered_cells(tris, fm['tiles'])
+    grid = [[0.0] * 24 for _ in range(20)]
+    md = dict(rec=dict(m=model([flat(-0.5, 5.5, 0.5, 5)])), root=ROOT, cave=False, res=4, offset=0.0, holes=[[False] * 24 for _ in range(20)])
+    field.finish_ground(fm, [md], 6, 5, 4, grid, 0.0, set(), None, [], [], False, False, lambda s: None)
+    got, made = mountain_made(tmp_path, monkeypatch, MD, gate_tris=tris, ground=lambda x, z: terrain.sample(4, grid, x, z))
+    assert cells and got and not set(cells) & made and (1, 1) in made, (sorted(cells), sorted(made))
+    src = open(field.__file__, encoding='utf-8').read()
+    order = [src.index(k) for k in ('gate_cells |= gate_opening.covered_cells(', '= finish_ground(dict(fm, id=mid)', 'gate_opening.cover_gate_cells(heights', 'cliff_face = mountain_step(')]
+    assert order == sorted(order)
+
+
+def test_a_map_with_no_model_of_its_own_takes_no_made_mountain(tmp_path, monkeypatch):
+    """The 30 Sevii maps under the open sky (rows=[] and a donor): the call read md_list[0] and stopped every one."""
+    assert mountain_made(tmp_path, monkeypatch, []) == (None, set())
+
+
+def test_the_made_mountain_stays_off_a_gate_and_off_the_models_trees(tmp_path, monkeypatch):
+    gate = (0.6, 2.4, 0.6, 1.4, 2.4)      # over cells (1,1) and (2,1)
+    tree = [((3.4, 1.5, 2.4), (4.6, 1.5, 2.4), (4.6, 1.5, 3.6)), ((3.4, 1.5, 2.4), (4.6, 1.5, 3.6), (3.4, 1.5, 3.6))]      # over cell (4,3)
+    got, made = mountain_made(tmp_path, monkeypatch, MD, gates=[gate], trees=tree)
+    assert got and made == {(x, z) for x in range(1, 5) for z in range(1, 4)} - {(1, 1), (2, 1), (4, 3)}, sorted(made)
+
+
 def test_a_prop_with_its_middle_on_a_walked_cell_is_seated_on_the_nearest_blocked_cell():
     """RE-SEAT: a lamp of the map's own model standing on a cell FireRed walks was taken away; it is moved to the nearest free blocked cell."""
     fm = made_map(['......', 'XXXXXX', '......', '......', '......'])
@@ -1289,6 +1408,19 @@ def test_a_prop_with_no_place_is_named_not_lost():
     assert not res['moved'] and [r['thing'] for r in res['left_out']] == ['lamp01_x'] and res['left_out'][0]['why'], res
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "area_rules.reseat(" in src and "props_left_out=report.get('props_left_out', [])" in src
+
+
+def test_a_cave_gate_in_a_mountain_keeps_no_made_mass_between_its_posts(tmp_path, monkeypatch):
+    """Review of #1703, M2: the gate covers its cells and the mountain comes after it, in import_map's order, to the walls file."""
+    import json
+    import import_letsgo_field as field
+    post = lambda x: [((x, 0.0, 1.6), (x + 0.2, 0.0, 1.6), (x, 2.0, 1.6)), ((x, 0.0, 2.4), (x + 0.2, 0.0, 2.4), (x, 2.0, 2.4))]
+    got, made = mountain_made(tmp_path, monkeypatch, MD, gate_tris=post(1.6) + post(3.2))      # posts beside the way in: cells (2,2) and (3,2) between them
+    assert got and not {(2, 2), (3, 2)} & made and (1, 1) in made, sorted(made)
+    hj = dict(gate_cells=[[2, 2], [3, 2]], mountain=[[1, 1]])
+    assert field.walls_without_no_cube(str(tmp_path), 'made_up', [[2, 2], [1, 1], [4, 3]], hj) == [[4, 3]]
+    src = open(field.__file__, encoding='utf-8').read()
+    assert src.index('gate_opening.cover_gate_cells(heights') < src.index('cliff_face = mountain_step(') and 'card_bare=' not in src
 
 
 def test_every_tree_cell_of_fire_reds_takes_a_tree_and_not_the_nearer_hedge():

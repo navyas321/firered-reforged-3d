@@ -8,6 +8,7 @@ import harbour_rules as hr  # noqa: E402
 import json
 import pytest
 import wet_rules  # noqa: E402
+import register_areas  # noqa: E402
 import shore  # noqa: E402
 
 LEVEL = -0.5
@@ -154,7 +155,7 @@ def test_an_inland_pond_just_under_its_lawn_gets_faces_of_the_lawns_earth_from_t
     assert got['runs'] and all(not r['material'][0].split('|')[-1].startswith('grass') for r in got['runs'])
 
 
-WORLD = {m['id']: m for m in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json'), encoding='utf-8'))['maps']}
+WORLD = register_areas.world()
 
 @pytest.mark.parametrize('mid,at', [('green_path', (68, 5)), ('kindle_road', (16, 23)), ('memorial_pillar', (15, 28)), ('outcast_island', (16, 22))])
 def test_every_shore_edge_of_a_made_island_gets_its_foam_strip(mid, at):
@@ -179,3 +180,21 @@ def test_a_quays_wall_wears_one_picture_where_the_models_lawn_lies_under_its_pav
     north = [e for e in got['edges'] if e['water'][1] == 1 and e['d'] == (0, -1)]
     assert len(north) == 4 and {e['class'] for e in north} == want, [(e['water'], e['class']) for e in north]
 
+
+
+def test_the_banks_plan_runs_over_every_water_map_of_the_game():
+    """Review of #1699: the plan was tried on the first 11 water maps only. Every map with water: its own cells, one level, flat heights, no model."""
+    import json
+    import game_data
+    with open(game_data.data_file('world.json', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), encoding='utf-8') as f:
+        maps = json.load(f)['maps']
+    ran = 0
+    for fm in maps:
+        w, d = len(fm['tiles'][0]), len(fm['tiles'])
+        levels = {(x, z): LEVEL for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+        if not levels:
+            continue
+        got = shore.plan(fm, [], dict(res=1, grid=[[0.0] * w for _ in range(d)]), levels, {})
+        assert set(got['beds']) == set(levels), fm['id']
+        ran += 1
+    assert ran > 11, ran

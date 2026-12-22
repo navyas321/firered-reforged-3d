@@ -63,3 +63,15 @@ def test_the_pole_is_pale_blue_grey_on_a_pink_foot(tmp_path):
 def test_the_sand_of_the_exit_paths_takes_no_post_and_no_mound():
     fm = dict(tilesets=['primary/general', 'secondary/fuchsia_city'], tiles=['XXX.'], cells=[0xDB, 0xDC, 0xDD, 0x8], behaviors=[0] * 4)
     assert [area_rules.line_kind(fm, x, 0) for x in range(3)] == ['bare'] * 3 and not area_rules.mound_cells(fm)
+
+
+def test_the_sand_row_names_every_map_with_that_sand():
+    import os
+
+    import game_data
+    here = os.path.dirname(os.path.abspath(__file__))
+    maps = json.load(open(game_data.data_file('world.json', os.path.join(here, '..', '..')), encoding='utf-8'))['maps']
+    want = {m['id'] for m in maps if not m.get('indoor') and m.get('map_type') != 'MAP_TYPE_UNDERGROUND' and len(m.get('tilesets') or ()) > 1
+            and any(c == 'X' and (m['tilesets'][0], m['cells'][z * len(row) + x] & 0x3ff) in area_rules.EXIT_SAND for z, row in enumerate(m['tiles']) for x, c in enumerate(row))}
+    with open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'the-sand-of-the-exit-paths-is-bare.json'), encoding='utf-8') as f:
+        assert set(json.load(f)['areas']) == want

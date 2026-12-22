@@ -243,7 +243,8 @@ def _rocks(pos, idx, cells, rocks=frozenset()):
 
 def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing, surfed=frozenset(), rocks=frozenset()):
     """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken.
-    `boxes` ({(x0, x1, z0, z1): height}) with `pick` (which primitives, as `_standing` gives them): what of those lies over a box above its height goes."""
+    `boxes` ({(x0, x1, z0, z1): height}) with `pick` (which primitives, as `_standing` gives them): what of those lies over a box above its height goes.
+    `surfed`, `rocks`: the cells he walks or surfs and FireRed's own rocks in the water (a sea rock over the former goes whole)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     uses = collections.Counter(nd['mesh'] for nd in j['nodes'] if 'mesh' in nd)

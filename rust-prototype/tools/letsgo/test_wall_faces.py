@@ -46,3 +46,12 @@ def test_every_blocked_tree_cell_the_kit_dresses_is_undergrowth_in_the_report():
     m = {'tiles': ['XXXX', 'XXXX', '....'], 'cells': [0x0e] * 12, 'behaviors': [0] * 12, 'map_type': 'MAP_TYPE_ROUTE', 'tree_metatiles': [0x0e],
          'bush_metatiles': [], 'fence_metatiles': [], 'stone_metatiles': [], 'props': []}
     assert sorted(r.fillers(m, lambda x, z: 0.0, True, (), True, 3)) == [(x, z, 'bush') for x in range(4) for z in range(2)]
+
+
+def test_a_cave_lists_no_cell_for_the_games_bush_on_which_a_stone_stands(tmp_path, monkeypatch):
+    """BUG-d497c68c: a bright bush stood in Rock Tunnel beside its own stone."""
+    monkeypatch.setattr(wall_faces, 'map_samples', lambda *a: 'samples')
+    monkeypatch.setattr(wall_faces, 'bare_cells', lambda fm, s: [(1, 1), (2, 2)])
+    monkeypatch.setattr(wall_faces, 'stood_on', lambda s, x, z: (x, z) == (1, 1))
+    assert wall_faces.write_walls(str(tmp_path), 'made', dict(cave=True), {}, None, None) == [(2, 2)]
+    assert wall_faces.write_walls(str(tmp_path), 'made', dict(), {}, None, None) == [(1, 1), (2, 2)], 'outdoors as before'

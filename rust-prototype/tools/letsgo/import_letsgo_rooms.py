@@ -4514,16 +4514,19 @@ def cave_rock_piece(out, size, colour=None):
     base = tuple(colour) if colour else (0.55, 0.50, 0.46, 1.0)
     return _made_parts(out, [("cave_rock", base, low), ("cave_rock_top", tone(base, base, 1.15), high)])
 
+MAILBOX_FRONT = 0.62      # tiles south of its cell's middle (Saffron (40, 38): the house's wall pieces reach 0.47)
+
 
 def mailbox_piece(out, w, d, colour=None):
     """every-thing-has-maker: FireRed's postbox (beside FireRed's drawing, 12-22): a cell wide and a cell and a half high, a pale blue body on a grey foot
-    under a grey-white round top, a dark slot."""
-    foot = [((-0.40, 0.0, -0.30), (0.40, 0.14, 0.30))]
-    body = [((-0.40, 0.14, -0.30), (0.40, 1.10, 0.30))]
-    top = ((1.10, 0.42), (1.22, 0.40), (1.34, 0.33), (1.43, 0.22), (1.50, 0.08))
-    slot = [((-0.24, 0.86, 0.30), (0.24, 0.94, 0.32))]
+    under a grey-white stepped top, a dark slot. FireRed draws it before a house, and Let's Go's house may reach over the cell: it stands at the cell's front edge."""
+    f, h = MAILBOX_FRONT, 0.13      # (h: half its depth, the back clear of a wall that reaches 0.47)
+    foot = [((-0.40, 0.0, f - h), (0.40, 0.14, f + h))]
+    body = [((-0.40, 0.14, f - h), (0.40, 1.10, f + h - 0.01))]
+    top = [((-0.38, 1.10, f - h), (0.38, 1.26, f + h)), ((-0.30, 1.26, f - h), (0.30, 1.40, f + h)), ((-0.18, 1.40, f - 0.10), (0.18, 1.50, f + 0.10))]
+    slot = [((-0.24, 0.86, f + h - 0.02), (0.24, 0.94, f + h))]
     return _made_parts(out, [("mailbox_foot", (0.50, 0.54, 0.60, 1.0), foot), ("mailbox", tone(colour, (0.68, 0.80, 0.92, 1.0)), body),
-                             ("mailbox_top", (0.90, 0.92, 0.94, 1.0), [("body", top, 1.50, 16)]), ("mailbox_slot", (0.20, 0.24, 0.32, 1.0), slot)])
+                             ("mailbox_top", (0.90, 0.92, 0.94, 1.0), top), ("mailbox_slot", (0.20, 0.24, 0.32, 1.0), slot)])
 
 
 def kerb_piece(out, w, d, colour=None):

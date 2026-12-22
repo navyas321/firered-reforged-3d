@@ -362,6 +362,8 @@ impl Flow {
                     bag.add(data, events, item, n);
                     state.pc_remove(item, n);
                     state.pc_compact();
+                    let (id, words) = crate::quest_log_uses::pc_item(false, item);
+                    state.quest_events.push((id, words.to_vec()));
                     Phase::Message(format!("Withdrew {n}\n{name}(s)."), Next::Withdraw(from))
                 } else {
                     Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(from))
@@ -370,6 +372,8 @@ impl Flow {
             Way::Deposit => {
                 if state.pc_add(item, n) {
                     state.bag.remove(data, item, n);
+                    let (id, words) = crate::quest_log_uses::pc_item(true, item);
+                    state.quest_events.push((id, words.to_vec()));
                     Phase::Message(format!("Deposited {n}\n{name}(s)."), Next::Deposit(from))
                 } else {
                     Phase::Message("There's no room to\nstore items.".into(), Next::Deposit(from))
@@ -393,6 +397,22 @@ mod tests {
     }
     fn answer(flow: &mut Flow, row: u16, data: &CoreData, state: &mut State) {
         flow.answer(row, data, state);
+    }
+
+    /// What goes between the BAG and the PC is told to the quest log: the item stored, the item withdrawn.
+    #[test]
+    fn what_is_stored_and_withdrawn_is_queued_for_the_quest_log() {
+        let data = CoreData::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); crate::core::PC_ITEMS_COUNT];
+        let potion = data.ids["ITEM_POTION"];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, potion, 5));
+        let mut flow = Flow::new(true);
+        flow.transfer(Way::Deposit, 0, potion, 2, &data, &mut state);
+        flow.transfer(Way::Withdraw, 0, potion, 1, &data, &mut state);
+        use crate::quest_log::ev::{DEPOSITED_ITEM_PC, WITHDREW_ITEM_PC};
+        assert_eq!(state.quest_events, vec![(DEPOSITED_ITEM_PC, vec![potion]), (WITHDREW_ITEM_PC, vec![potion])]);
     }
 
     /// The quantity question is printed at once (item_pc.c 960; the deposit's is item_menu.c 1314) and its amount is apart (item_pc.c 964, 973; item_menu.c 1318): the phases that print at once, and what each

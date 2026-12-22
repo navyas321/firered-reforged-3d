@@ -370,7 +370,7 @@ def test_a_hole_left_beside_ground_that_was_not_laid_meets_its_edge():
     grid = [[0.0] * 16 for _ in range(4)]
     reshaped = [[i >= 2 * res for i in range(16)] for _ in range(4)]
     mark = ilf.cut_of_model(fm, fm['id'], md, 4, 1, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
-    rows = ground_cut.hole_rim_rows(mark, md['stand_over'], set(), res, lambda c: True)
+    rows = ground_cut.hole_rim_rows(mark, md['stand_over'], set(), res, lambda c: False)
     assert mark[1][2 * res] and rows and abs((ord(rows[1][2 * res - 1]) - 48) * ground_cut.RIM_UNIT - 0.2) <= ground_cut.RIM_UNIT
     rust = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'src', 'presentation.rs'), encoding='utf-8').read()
     assert 'hole_rim_corner(&g.hole_rim' in rust
@@ -464,6 +464,24 @@ def test_a_grass_card_over_a_walked_hole_goes_and_one_over_tall_grass_stays():
     assert hung == {'card'}
 
 
+def test_the_gap_between_two_ledges_before_a_maps_edge_is_walked_as_a_slope():
+    """route17-18-kerb-133 (BUG-445face1): Route 17's ledge row is its last but one, with one plain cell between its two runs; the next map lies at the
+    foot. The ledges keep their drop to the border, the gap between them is no step, and both maps have one height on the border."""
+    res = 4
+    fm = dict(firered(['.......', '.......', 'LLL.LLL', '.......'], [dict(direction='down', offset=0, map='neighbour')]), map_type='MAP_TYPE_ROUTE')
+    nb = dict(firered(['.......'] * 3, [dict(direction='up', offset=0, map='made_up')]), id='neighbour', map_type='MAP_TYPE_ROUTE')
+    got = run(fm, [flat(-0.5, 6.5, 0.28, 4)], maps={'made_up': fm, 'neighbour': nb})
+    grid = got['grid']
+    column = lambda g, x: [g[j][int((x + 0.5) * res)] for j in range(len(g))]
+    for x in (1, 5):
+        assert column(grid, x)[int(1.0 * res)] - column(grid, x)[-1] > 0.4, 'a ledge stays a ledge'
+    gap = column(grid, 3)
+    assert max(abs(a - b) for a, b in zip(gap, gap[1:])) <= 0.25 + 1e-6 and 3 not in broken(got), gap
+    after = run(nb, [flat(-0.5, 6.5, 0.0, 3)], maps={'made_up': fm, 'neighbour': nb}, made={'made_up': dict(res=res, grid=grid)})
+    for x in (1, 3, 5):
+        assert abs(column(after['grid'], x)[0] - column(grid, x)[-1]) < 0.05, (x, column(after['grid'], x), column(grid, x))
+
+
 def test_a_moat_round_a_hut_takes_the_walked_level_and_a_drop_with_land_below_stays():
     # Route 7's Underground Path hut (mend-route7-front1): blocked cells a tile down between the hut and the path
     res = 4
@@ -475,3 +493,39 @@ def test_a_moat_round_a_hut_takes_the_walked_level_and_a_drop_with_land_below_st
     grid = [[0.0] * (6 * res) for _ in range(res)] + [[-1.0] * (6 * res) for _ in range(2 * res)]
     assert not ilf.area_rules.lay_closed_pits(firered(cliff), [[False] * (6 * res) for _ in range(3 * res)], grid, res), 'a drop with lower land beyond it'
 
+
+
+def test_a_ledge_the_model_steps_itself_keeps_the_models_ledge():
+    """Route 7's flat dark plank strip (runs/tour-next/batch-3-5/left-g-route7-15-13.png): the model has the drop, its lip and its face on FireRed's ledge row;
+    the row's samples were cut and the game drew a bare cliff-picture face for the ledge."""
+    fm = firered(['......', '......', 'LLLLLL', '......', '......'])
+    res = 4
+    top, low = -0.5, -1.0
+    quads = [("grass01_com", -0.5, 5.5, -0.5, 2.25, top, top), None]
+    quads[1] = ('cliff01_com', -0.5, 5.5, 2.25, 2.5, -0.59, -0.59)
+    quads.append((LAWN, -0.5, 5.5, 2.5, 4.5, low, low))
+    m = model(quads)
+    grid = [[low if (j + 0.5) / res - 0.5 > 2.5 else top for i in range(6 * res)] for j in range(5 * res)]
+    md = dict(rec=dict(m=m), root=ROOT, cave=False, res=res, offset=0.0, holes=[[False] * (6 * res) for _ in range(5 * res)])
+    reshaped = [[True] * (6 * res) for _ in range(5 * res)]
+    ilf.cut_of_model(fm, fm['id'], md, 6, 5, res, grid, 0.0, reshaped, None, set(), False, set(), lambda line: None)
+    ledge = range(2 * res, 3 * res)
+    assert not any(md['cut_mark'][j][i] for j in ledge for i in range(6 * res)), 'the ledge row is the model\'s'
+
+
+def test_the_import_levels_a_terraced_cave_with_its_currents_as_water(monkeypatch):
+    """Review of #1699, must-fix 5: the water pass reads a terraced cave's currents and falls as water (wet_map), so the levels the import sets before
+    the cut do too, else current cells are raised as land and the pass lays floor plates on them (Seafoam B3F)."""
+    fm = firered(['...'])
+    fm.update(id='made_up_cave', map_type='MAP_TYPE_UNDERGROUND', behaviors=[0, 0x53, 0])
+    monkeypatch.setitem(ilf.MAPS, 'made_up_cave', dict(terraced=True))
+    monkeypatch.setattr(ilf, 'plan', lambda: {'made_up_cave': {}})
+    seen = {}
+
+    def levels(got, *rest):
+        seen['tiles'] = got['tiles']
+        return [], []
+
+    monkeypatch.setattr(ilf.wet_rules, 'level_from_models', levels)
+    ilf.finish_ground(fm, [dict(rec={}, root=ROOT, cave=True, offset=0.0)], 3, 1, 4, [[0.0] * 12 for _ in range(4)], 0.0, set(), None, [], [], True, False, lambda line: None)
+    assert seen['tiles'] == ['.W.'], seen
