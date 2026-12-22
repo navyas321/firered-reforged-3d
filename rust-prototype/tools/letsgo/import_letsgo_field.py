@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, tile_colour, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
+import same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -565,8 +565,7 @@ def bridge_offset(md):
 
 def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
     """G2 (design family G): lay by default. Every marked sample or walk hole with ground of the model's under it is no hole: that ground, its own
-    picture and weights, is laid on the walked height (`md['lay']`). The game's sheet stays where the model has none. A laid sample in a cell FireRed
-    paves whose model ground is no paving is named in `md['paved']`, to wear the paving's picture. Returns the mark less the laid samples."""
+    picture and weights, is laid on the walked height (`md['lay']`). The game's sheet stays where the model has none. Returns the mark less the laid samples."""
     root, m = md['root'], md['rec']['m']
     tx, tz, s = root
     H_, W_ = h * res, w * res
@@ -583,15 +582,6 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
     if not n:
         return cut_mark
     log(f"{mid}: lay by default: {n} of {sum(map(sum, mark))} marked sample(s) wear the model's own ground on the walked height")
-    project = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
-    paved = hole_lay.paved_cells(fm, lambda cell: tile_colour.cell_rgb(project, fm, cell))
-    md['paved'] = set()
-    for j, row in enumerate(laid):
-        for i, on in enumerate(row):
-            if on and (i // res, j // res) in paved:
-                under = ground.at((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)
-                if scenery_kinds.kind(harbour_rules.picture_part(under[1])) != 'paving':
-                    md['paved'].add((i // res, j // res))
     walk_holes.difference_update({(i, j) for i, j in walk_holes if laid[j][i]})
     staying = ground_cut.without_freed(mark, laid)
 
@@ -6672,24 +6662,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
-    paved_over = sorted({c for md in md_list for c in md.get('paved') or ()})
-    if paved_over:
-        # G2: where FireRed paves and the model wears another ground, the laid cell takes the picture of the paving round it
-        files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
-        layers, rates = harbour_rules.classes(files, w, h, res)
-        stone = {}
-        for (j, i), items in layers.items():
-            y, cls, name = max(items)
-            if cls == 'land' and scenery_kinds.kind(harbour_rules.picture_part(name)) == 'paving':
-                stone.setdefault((i // res, j // res), name)
-        if stone:
-            quads = [(c, stone[min(sorted(stone), key=lambda n: (math.hypot(n[0] - c[0], n[1] - c[1]), n))]) for c in paved_over]
-            paved_dst = os.path.join(out, '%s_paved.glb' % mid)
-            info = harbour_rules.write_walk(paved_dst, quads, rates, files, grid, res, lift=0.006, tiles=fm['tiles'])
-            if info:
-                entries_out.append(dict(path='letsgo/%s' % os.path.basename(paved_dst), source="the picture of the paving round them, over the cells FireRed paves where the model's ground is another",
-                                        sha256=hashlib.sha256(open(paved_dst, 'rb').read()).hexdigest(), **info))
-                log(f"{mid}: {len(quads)} cell(s) FireRed paves wear the paving round them")
     if holes is not None and (mid in HARBOUR_MAPS or cave):
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]

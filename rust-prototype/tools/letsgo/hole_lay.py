@@ -15,23 +15,7 @@ ONE_LAYER = 0.05   # two faces this near are one layer (a tile and its edge stri
 LAY_FAR = 1.5        # the most the model's ground is moved onto the walk (Saffron's ramp is the largest case)
 HOLE_FAR = 0.5       # and at a walk hole
 RING_STEP = 0.75     # the game's (world_fill.rs): two neighbouring samples of the walk further apart than this stand as a square bank face, never a slope
-# What FireRed paves, by its own picture of the cell (tile_colour): the walked plain ground it draws in a grey. Grass, dirt and sand are all 0.29 or more
 # between their strongest and weakest colour; every paving's picture is within 0.16.
-PAVED_GREY = 0.16       # the most the mean colour's channels differ
-PAVED_LIGHT = 0.45      # and the least their mean: darker is shade or rock, no paving
-
-
-def paved_cells(fm, colour):
-    """The cells FireRed paves. `colour((x, z))`: (r, g, b) in 0..1 of the cell's picture, or None."""
-    out = set()
-    for z, line in enumerate(fm['tiles']):
-        for x, ch in enumerate(line):
-            got = colour((x, z)) if ch == '.' else None
-            if got and max(got) - min(got) <= PAVED_GREY and sum(got) / 3 >= PAVED_LIGHT:
-                out.add((x, z))
-    return out
-
-
 class ModelGround:
     """G2 (design family G): the model's up-facing ground of any kind, to be laid on the walked height. Where several faces lie over a point, the one
     nearest the walked height there is the ground; a cut card of grass and a prop's fill are none."""
