@@ -1,0 +1,14 @@
+{
+  "id": "a-bridges-walked-cell-is-the-decks-to-its-edges",
+  "areas": [
+    "cerulean",
+    "route12",
+    "route13",
+    "route24",
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "At a bridge's edges and ends part of a walked cell took the ground under the bridge, so a person standing there sank into the deck. The whole cell takes the deck's height",
+  "gains": "No one stands sunk in a bridge's floor",
+  "at": "1.3.3"
+}
