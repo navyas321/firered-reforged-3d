@@ -108,3 +108,13 @@ def test_a_laid_sample_no_face_covers_goes_back_to_the_sheet(tmp_path, monkeypat
     lay['covered'].add(lay['squares'][1])
     md = dict(lay=lay, cut_mark=[[False], [False]])
     assert imp.give_back(md) == 1 and md['cut_mark'] == [[True], [False]]
+
+
+def test_what_the_cut_left_of_a_ground_face_is_laid_and_covers_its_samples(tmp_path, monkeypatch):
+    """The samples that stay the game's are cut out of the model's ground first; the rest of each face it cut still lies over laid samples. Left out of
+    the laying, those samples went back to the sheet while the face stayed drawn over them: the two in one place."""
+    lay = paved()
+    corners = drawn(tmp_path, monkeypatch, name=PAVE, shader='FieldGroundShader01', lay=lay, open_cut=[(3.0, 4.0, 0.0, 4.0)], cut_ground=lambda n, ny: True)
+    assert lay.get('covered') == set(lay['squares'])
+    assert any(x == 0.0 and y == 0.5 for x, y, z in corners) and not any(x < 2.0 and y != 0.5 for x, y, z in corners), sorted(set(corners))
+    assert not any(x > 3.0 for x, y, z in corners), 'the cut stays open'
