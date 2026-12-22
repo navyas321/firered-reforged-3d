@@ -907,7 +907,10 @@ impl Actors {
                 // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
                 elevation: a.current_elevation(here),
                 movement: format!("{}", a.object.movement),
-                graphics: own_class_graphics(&self.map, &a.object, crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok())),
+                graphics: own_class_graphics(&self.map, &a.object, {
+                    let table = crate::people_models::table();
+                    table.on_map(&self.map, &table.resolve(&a.object.graphics, |v| state.events.var_get(v).ok()))
+                }),
                 local_id: a.object.local_id,
                 leaving: a.also(),
                 invisible: !a.visible,

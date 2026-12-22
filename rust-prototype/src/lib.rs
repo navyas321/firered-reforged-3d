@@ -719,6 +719,9 @@ impl World {
         // same objects by local id, present when their flag is clear.
         for m in &mut w.maps {
             m.npcs.retain(|n| keep(&m.id, n));
+            for n in &mut m.npcs {
+                n.graphics = people_models::table().on_map(&m.id, &n.graphics);
+            }
         }
         // BUG-4ad0d9d7: each map gets its two tilesets' attribute tables, shared, for `set_metatile` (FireRed reads a cell's behaviour from the
         // metatile on it). An import that kept the tables keeps one for every tileset a map names: a map without is a broken import.
