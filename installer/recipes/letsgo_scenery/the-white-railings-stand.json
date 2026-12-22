@@ -1,0 +1,15 @@
+{
+  "id": "the-white-railings-stand",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "fuchsia",
+    "resort_gorgeous",
+    "route11",
+    "route16",
+    "three_isle_port"
+  ],
+  "at": "1.3.3",
+  "changes": "The white railings beside gates, ponds and roofs are railings, not rock mounds",
+  "gains": "the white railings"
+}

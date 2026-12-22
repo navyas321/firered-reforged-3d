@@ -551,6 +551,33 @@ def _clip_poly(poly, axis, bound, keep_below):
     return out
 
 
+def bar_joins(path, top=0.9, near=0.15):
+    """Whether a counter's part joins into one bar with the next (the counter rule, owner 12-22): seen from above, a top covers at least `top` of its floor
+    outline within `near` of its highest point. A showcase whose top does not draw, a curved segment and a desk with its own ends do not: laid side by side
+    they are two rails, a row with gaps or separate desks."""
+    tris = read_glb(path)
+    pts = [v for t in tris for v in t]
+    if not pts:
+        return False
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    z0, z1 = min(p[2] for p in pts), max(p[2] for p in pts)
+    floor = max(p[1] for p in pts) - near
+    flat = [(a, b, c, (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])) for a, b, c in tris]
+    flat = [t for t in flat if abs(t[3]) > 1e-12]
+    n, hit = 24, 0
+    for i in range(n):
+        px = x0 + (i + .5) * (x1 - x0) / n
+        for k in range(n):
+            pz = z0 + (k + .5) * (z1 - z0) / n
+            for a, b, c, d in flat:
+                l1 = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / d
+                l2 = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / d
+                if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6 and l1 * a[1] + l2 * b[1] + (1 - l1 - l2) * c[1] >= floor:
+                    hit += 1
+                    break
+    return hit / (n * n) >= top
+
+
 def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None):
     """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
     horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred

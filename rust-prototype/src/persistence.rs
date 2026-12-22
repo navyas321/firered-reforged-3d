@@ -132,6 +132,8 @@ pub(super) struct Session {
     /// The party is lent to a screen (the boxes' Summary of a boxed Pokémon shows it in the party's place): nothing is written
     /// while it is, so a save never holds the lent party. `boxes_screen` sets it and clears it with the party back.
     pub(super) party_lent: bool,
+    /// The quest log's recording hook (quest_log_hook.rs): fed each game tick, cut by every save.
+    pub(super) quest: firered_native_prototype::quest_log_hook::Hook,
     /// ChangeBoxPokemonNickname (field_specials.c 1629): the party kept aside (and the box and place) while the naming screen has the boxed
     /// Pokemon in the party's place; `team_screen::end_box_naming` puts it back and the name on the boxed one.
     pub(super) box_naming: Option<(Vec<firered_native_prototype::core::Pokemon>, usize, usize)>,
@@ -582,6 +584,7 @@ impl Session {
             saved: None,
             save_failed: false,
             party_lent: false,
+            quest: Default::default(),
             box_naming: None,
             converted: false,
         };
@@ -766,6 +769,8 @@ impl Session {
     }
     /// The save of the game as it is now.
     fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
+        // QuestLog_CutRecording: the scene under way is kept as it stands, with the save (quest_log.c SaveQuestLogData).
+        self.quest.cut(&mut self.state.quest_log);
         self.absorb_fixture_items(game);
         let position = Position::capture(game);
         self.state.play = Some(Play::Story);
@@ -1963,6 +1968,32 @@ pub(crate) mod tests {
             let reloaded = Session::open(save, true, &mut third, &world);
             assert_eq!((reloaded.state.play, reloaded.converted), (Some(Play::Story), false), "{what}: converted once");
         }
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The quest log's recording hook (slice 5b): a few ticks of play, a save cuts the scene under way and it is in the file, with its map; a load reads it back; a game
+    /// that has not played a tick saves no quest log at all.
+    #[test]
+    fn a_save_keeps_the_scene_under_way_and_a_load_reads_it_back() {
+        use firered_native_prototype::quest_log_hook::Observed;
+        let world = world();
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-quest-scene-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        session.save_now(&game).unwrap();
+        assert!(session.state.quest_log.is_unused(), "no tick played: nothing recorded");
+        let o = |x: i32, moving: bool| Observed { map: "pallet".into(), x, y: 12, facing: Some(firered_native_prototype::quest_log_tap::Dir::East), moving, ..Default::default() };
+        for (x, moving) in [(10, false), (10, true), (11, false)] {
+            let Session { quest, state, .. } = &mut session;
+            quest.observe(&mut state.quest_log, &o(x, moving));
+        }
+        session.save_now(&game).unwrap();
+        let mut again = Game::new(&world, "pallet");
+        let loaded = Session::open(save, true, &mut again, &world);
+        assert_eq!(loaded.state.quest_log.count(), 1);
+        assert_eq!(loaded.state.quest_log.maps(), ["pallet".to_string()]);
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
