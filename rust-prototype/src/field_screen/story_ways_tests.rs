@@ -1005,11 +1005,13 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 };
                 return Err(format!("{around}; {cur}: he stands at {:?} and the warp's cell {target:?} does not take him on (said {said:?}; pushed {pushes:?}; map now {:?}; pending {:?}; flags tea {} fuji {})", here(app).1, here(app).0, app.world().resource::<Simulation>().game.pending_script, has(app, "FLAG_GOT_TEA"), has(app, "FLAG_RESCUED_MR_FUJI")));
             }
+            // A walk that ends short of the goal (a scene moved him or held him on the way: the S.S. Anne's rival) is planned again from where he stands; one that
+            // leaves him where he started, with nothing said to settle, is no way (it used to count as arrived).
             Ok(false) => {
-                if here(app).0 == cur {
-                    return Ok(Way { maps: VISITED.with(|v| v.borrow().clone()) });
-                }
                 settle_all(app, said);
+                if here(app) == (cur.clone(), pos) {
+                    return Err(format!("{cur}: the walk to {goal:?} ends at {pos:?} and goes no further (said {said:?})"));
+                }
             }
             Err(e) if e.contains("no way over walkable cells") => {
                 // Boulders in the way: the pushes that open it (once for each cell he stands on), then the way is planned again.
