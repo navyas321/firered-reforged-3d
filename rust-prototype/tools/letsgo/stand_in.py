@@ -1165,6 +1165,33 @@ def picture_size(path):
         return im.size
 
 
+def is_strip(path):
+    """Rule P's strip: a picture three or more times wider than high (a cliff's side picture)."""
+    wide, high = picture_size(path)
+    return wide >= 3 * high
+
+
+def up_picture(measured, faces, looks, kind, dest):
+    """top-strip: the picture for a face that looks up (`kind`: 'top' or 'ledge') of a made cliff, written to `dest`, and the material it is of. `looks[kind]`'s
+    where that is no strip; else the donor's soil band, else its floor, the first that is no strip (Road007's cliff top is 512 by 128, and route7 stopped on it);
+    where every one is a strip, a square cut out of the middle of the first."""
+    first = None
+    for material in (looks[kind], looks.get('ledge'), looks.get('floor')):
+        path = material and material_picture(measured, material, dest)
+        if not path:
+            continue
+        if not os.path.exists(path) or not is_strip(path):      # (rule P reads the files that are there)
+            return path, material
+        first = first or material
+    if first is None:
+        return None, looks[kind]
+    path = material_picture(measured, first, dest)
+    wide, high = picture_size(path)
+    left = (wide - high) // 2
+    save_picture(picture_rgba(path).crop((left, 0, left + high, high)), dest)
+    return dest, first
+
+
 def write_steps(out, fm, ground, colour=None):
     """BUG-9f535b9a on Let's Go's own maps: the treads of `rock_steps` as stone blocks down to the ground, one glb at `out`; how many (none: no file)."""
     treads, _ = rock_steps(fm, ground)

@@ -7311,13 +7311,17 @@ def sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, tag, faces
         rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
     if (walls or meshes_) and tops:
         faces_out['top'] = tops
-        pictures['top'] = stand_in.material_picture(measured, looks['top'], os.path.join(work, '%s_cliff_top.png' % tag))
-        rates['top'] = stand_in.picture_rate(faces, looks['top'])
+        pictures['top'], mat_ = stand_in.up_picture(measured, faces, looks, 'top', os.path.join(work, '%s_cliff_top.png' % tag))
+        rates['top'] = stand_in.picture_rate(faces, mat_)
     if walls and 'band_height' in looks:
         for kind, mat_ in (('wall2', looks['wall2']), ('ledge', looks['ledge']), ('lip', looks.get('top', looks['wall']))):
             if made_.get(kind):
                 faces_out[kind] = made_[kind]
-                pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s.png' % (tag, kind)))
+                dest_ = os.path.join(work, '%s_%s.png' % (tag, kind))
+                if kind == 'ledge':      # it looks up (top-strip)
+                    pictures[kind], mat_ = stand_in.up_picture(measured, faces, looks, kind, dest_)
+                else:
+                    pictures[kind] = stand_in.material_picture(measured, mat_, dest_)
                 rates[kind] = stand_in.picture_rate(faces, mat_)
     if made_.get('rim'):      # ember-spa-rim: the pool's rim in FireRed's own colour, not the wall's
         faces_out['rim'] = made_['rim']
@@ -7330,7 +7334,10 @@ def sevii_ceiling_lids(faces_out, pictures, rates, ceiling, donor_glb, faces, de
     """Q2 (BUG-2cf6cddb): the lids of a Sevii cave's blocked cells (`faces_out['top']`) wear the donor's own cave ceiling (`ceiling`: stand_in.ceiling_material) at its rate,
     where it has one; the cliff top stays on the lips. `faces`: glb_faces of `donor_glb`."""
     if ceiling and faces_out.get('top'):
-        pictures['top'] = stand_in.material_picture(donor_glb, ceiling, dest)
+        path = stand_in.material_picture(donor_glb, ceiling, dest)
+        if path and os.path.exists(path) and stand_in.is_strip(path):
+            return      # the lids look up: they keep the cliff top's picture (top-strip)
+        pictures['top'] = path
         rates['top'] = stand_in.picture_rate(faces, ceiling)
 
 
