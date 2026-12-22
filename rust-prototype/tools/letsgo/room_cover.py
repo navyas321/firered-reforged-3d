@@ -1199,6 +1199,24 @@ def scaled_piece(src, dst, scale):
     return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3), round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
 
 
+WALL_TOP = 2.75      # a thing on the wall ends here at the latest: the game's wall is 2.8 high
+
+
+def under_the_wall(path):
+    """rooms-wall-top: a thing hung on the wall that reaches over the wall's top (the Celadon and Fuchsia gyms' windows, 2.85 high from 0.75) is pressed down to end
+    under it, its foot where it was and as wide as it was. Returns ([width, height, depth], [foot, top]), or None for one that already ends under it."""
+    j, binary, prims = _glb_prims(path)
+    pts = [v for p in prims for t in p[4] for v in t]
+    low, high = min(v[1] for v in pts), max(v[1] for v in pts)
+    if high <= WALL_TOP or low >= WALL_TOP:
+        return None
+    s = (WALL_TOP - low) / (high - low)
+    out = [(pr, names, comps, [tuple((v[0], low + (v[1] - low) * s) + tuple(v[2:]) for v in t) for t in tris]) for pr, _, names, comps, tris in prims]
+    _write_glb(path, j, binary, out, os.path.splitext(os.path.basename(path))[0])
+    size = [round(max(v[i] for v in pts) - min(v[i] for v in pts), 3) for i in (0, 2)]
+    return [size[0], round(WALL_TOP - low, 3), size[1]], [round(low, 3), WALL_TOP]
+
+
 # mansion-rubble: one stone of a heap: the rubble's own rock drawn this wide and deep, its height between the two; stones this far apart, in cells
 HEAP_STONE, HEAP_HIGH, HEAP_STEP = 0.72, (0.32, 0.78), 0.38
 
