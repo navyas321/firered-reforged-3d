@@ -127,6 +127,14 @@ def test_no_seat_cuts_through_red():
         assert ys[1] - 0.12 <= rooms.RED_WAIST, (how, ys)
 
 
+def test_a_sofa_whose_back_faces_the_camera_and_reaches_over_red_s_waist_is_the_low_one():
+    """The Condominiums' and Silph Co. 11F's walked sofas, as their plans lay them, at the heights the import read for Let's Go's sofa (bm_sofa03_1: 1.137)."""
+    plans = load("room-plans.json")["rooms"]
+    for room in ("CeladonCity_Condominiums_2F", "CeladonCity_Condominiums_3F", "SilphCo_11F"):
+        assert rooms.cuts_red("walked sofa", 1.137, plans[room]), room
+    assert rooms.made_how_for("walked sofa") == "settee"
+
+
 def test_every_maker_for_a_walked_cell_stays_in_its_cells_and_under_red_s_waist(tmp_path):
     """The kinds no Let's Go model holds (reports/walkable-furniture.md's "no" lines) and the low seats: in the cells, nothing over the waist of one who walks there."""
     for kind, w, d, top in (("walked yellow stool", 1, 1, 0.3), ("walked blue stool", 1, 1, 0.3), ("walked telephone", 1, 1, 0.45), ("walked bed", 1, 2, 0.35),

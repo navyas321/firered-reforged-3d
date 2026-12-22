@@ -4261,9 +4261,9 @@ SEAT_TOP = 0.45         # where RED's feet are on a seat of Let's Go's (the game
 
 
 def cuts_red(kind, height, plan):
-    """walkable-furniture: a walked chair whose back would stand between RED and the camera (it faces north: the camera looks from the south) and reaches over his
+    """walkable-furniture: a walked seat (a chair, a stool, a sofa) whose back would stand between RED and the camera (it faces north: the camera looks from the south) and reaches over his
     waist as he sits on it: such a seat is not used; the low one made by rule is."""
-    return kind in ("walked chair", "walked stool", "armchair", "stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
+    return kind in ("walked chair", "walked stool", "walked sofa", "armchair", "stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
 
 
 def stool_piece(out, w, d, colour=None):
@@ -5066,7 +5066,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                 continue
             if found and cuts_red(kind, (found[2][1][1] - found[2][1][0]) / UNIT, plans[name]):
-                log(f"rooms: {name}: {kind}: Let's Go's chair would stand over RED's waist between him and the camera: made by rule (low)")
+                log(f"rooms: {name}: {kind}: Let's Go's seat would stand over RED's waist between him and the camera: made by rule (low)")
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
                 continue
