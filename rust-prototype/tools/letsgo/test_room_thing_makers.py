@@ -43,3 +43,14 @@ def test_every_piece_the_plans_lay_of_these_kinds_is_made_in_its_cells(tmp_path)
         size, ys = rooms.MAKERS[kind](str(tmp_path / "p.glb"), w, d, colour=tint)
         assert size[0] <= max(w, 1) + 0.08 and size[2] <= max(d, 1) + 0.08, (kind, room, w, d, size)
         assert abs(ys[0]) < 1e-6 and 0.3 <= ys[1] <= 2.01, (kind, room, ys)
+
+
+def test_the_importer_makes_every_kind_as_the_kind_table_says():
+    """F1, F2 of the joined head's review: the kind's own `made` comes before the maker its name gives (the orb lamps, glass screens and vases
+    were blocks that lifted RED; a gym's crest or a window no part names was a block on the wall). Every kind of the table."""
+    table = load("room-kinds.json")["kinds"]
+    wrong = {k: rooms.maker_for(v, k) for k, v in table.items() if v.get("made") and rooms.maker_for(v, k) != v["made"]}
+    assert not wrong, wrong
+    assert rooms.maker_for({}, "plant") == "plant"
+    for kind in ("orb lamp", "glass screen", "flower vase"):
+        assert not table[kind].get("stand"), f"{kind}: stood behind, never on"

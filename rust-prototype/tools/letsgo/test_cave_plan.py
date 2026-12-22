@@ -442,3 +442,22 @@ def test_cerulean_cave_1fs_flat_grey_sheets_are_cut_by_the_one_plan():
         assert p['kind'][(x, z)] == 'floor', (x, z)
         sheet = ((x - 0.5, 0.0, z - 0.5), (x + 0.5, 0.0, z - 0.5), (x + 0.5, 0.0, z + 0.5))
         assert cut('greenblend01_com', sheet) == [], ((x, z), cut('greenblend01_com', sheet))
+
+
+def test_ice_cells_wear_the_floor_in_firereds_ice_colour(tmp_path, monkeypatch):
+    """cave-ice: Icefall's ice cells wore the plain rock floor. Laid to its end on the made-up cave (its ice cell is (2, 5))."""
+    from PIL import Image
+    import stand_in
+    import tile_colour
+    monkeypatch.setattr(tile_colour, 'cave_rgb', lambda proto, mid: dict(ice=(130, 215, 250)))
+    fm = made_up()
+    looks = {}
+    for name, grey in (('floor', 90), ('cliff', 60)):
+        Image.new('RGB', (4, 4), (grey, grey, grey)).save(tmp_path / (name + '.png'))
+        looks[name] = (str(tmp_path / (name + '.png')), 1.0)
+    written = {}
+    real = stand_in.write_faces
+    monkeypatch.setattr(stand_in, 'write_faces', lambda path, faces, pictures, rates, **kw: (written.update(pictures), real(path, faces, pictures, rates, **kw)))
+    cave_plan.lay(str(tmp_path), 'made_up_cave', fm, cave_plan.plan(fm), looks)
+    assert stand_in.colour_far(stand_in.mean_colour(written['floor_ice']), (130, 215, 250)) <= 2
+    assert written['floor'] == looks['floor'][0], 'the plain floor keeps its picture'

@@ -25,7 +25,7 @@ def test_no_made_cave_stays_further_from_firereds_colour_than_the_set_distance()
     assert len(ids) >= 67
     for mid in ids:
         want = tile_colour.cave_rgb(F.PROTO, mid)
-        assert set(want) == {'floor', 'wall'}, mid
+        assert set(want) - {'ice'} == {'floor', 'wall'}, mid
         area = stand_in.donor(maps[mid])[0]
         for part, seen in (('floor', FLOORS), ('wall', WALLS)):
             others = list(seen.values())

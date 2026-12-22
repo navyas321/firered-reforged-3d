@@ -4430,6 +4430,13 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), d
     return report
 
 
+def lane_fence_drawn(heights):
+    """The cells a fence is written on for the lane census: the fence fills that are drawn, and the fence plan's own cells (fences-one-rule: the height
+    file's `fence`, fence_apply.claim), where the plan takes the model's pieces away, lays its own runs and no fill is made."""
+    return ({tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')}
+            | {tuple(c) for c in heights.get('fence', [])})
+
+
 def door_panel_entry(mid, jobs, models, out, log, fm):
     """find-building-doors-black-holes: the door panels of a map's drawn buildings, as ONE scene of the map (a closed door, laid still on its
     doorway: the kit's own doors are still too). Let's Go sets each door from its placement file (door_panels): a door belongs to the doorway
@@ -6960,9 +6967,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # the model's lies. Cover counts the area a piece fills, so a thin cliff piece along a cell left it under half and the cube stood in front of it too.
     cover_model_walls_and_bodies(mid, fm, maps, heights, mat_tris, cave, log)
     if holes is not None and lane:
-        # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
+        # R17: the census counts the fence that is WRITTEN (the drawn fills and the fence plan's runs: lane_fence_drawn), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
-                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')},
+                    filled=lane_fence_drawn(heights),
                     drawn=ground_cut_holes(md_list, mark_holes, walk_holes))
     # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
     for (x, z), v in lowered.items():

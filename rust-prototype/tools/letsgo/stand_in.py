@@ -5,6 +5,7 @@ Pure Python: no game file is read here.
 """
 import collections
 import math
+import os
 import re
 import statistics
 
@@ -328,15 +329,30 @@ PIER_GROUND = {
 }
 
 
+def save_picture(img, path):
+    """gf2glb.save_picture: a derived picture, whole or not at all."""
+    import gf2glb
+    gf2glb.save_picture(img, path)
+
+
+def put_picture(data, path):
+    """A picture's own bytes (a KTX2 file out of a made glb: read it with picture_rgba) put at `path` whole or not at all."""
+    import bntx
+    tmp = '%s.%d.part' % (path, os.getpid())
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    bntx.put_whole(tmp, path)
+
+
 def plank_picture(src, dst):
     """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
     from PIL import Image
-    with Image.open(src) as im:
-        top = im.convert('RGBA').crop((0, 0, im.width, im.height // 2))
+    im = picture_rgba(src)
+    top = im.crop((0, 0, im.width, im.height // 2))
     out = Image.new('RGBA', (top.width, top.height * 2))
     out.paste(top, (0, 0))
     out.paste(top, (0, top.height))
-    out.save(dst)
+    save_picture(out, dst)
     return dst
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
@@ -360,6 +376,18 @@ YELLOW_GROUND = {
     # card sevii-berry-pattern: the forests' tilesets, worked out the same way (test_the_yellow_ground_table_is_firered_s_own_tiles holds them to the decomp)
     'secondary/berry_forest': frozenset((652, 659, 661, 668, 671)),
     'secondary/viridian_forest': frozenset((652, 659, 661, 668, 681)),
+    # Kanto's outdoor tilesets, worked out the same way (test_every_outdoor_tileset_s_yellow_ground_is_firered_s_own): a wall's grass check asks every map
+    'secondary/cave': frozenset(), 'secondary/cerulean_cave': frozenset(), 'secondary/digletts_cave': frozenset(), 'secondary/island_harbor': frozenset(),
+    'secondary/lavender_town': frozenset(), 'secondary/mt_ember': frozenset(), 'secondary/navel_rock': frozenset(), 'secondary/pallet_town': frozenset(),
+    'secondary/pewter_city': frozenset(), 'secondary/rock_tunnel': frozenset(), 'secondary/saffron_city': frozenset(),
+    'secondary/seafoam_islands': frozenset(), 'secondary/viridian_city': frozenset(),
+    'secondary/celadon_city': frozenset((825, 832, 833, 834, 841, 847)),
+    'secondary/cerulean_city': frozenset((669, 670, 671, 679, 686, 687, 691, 692, 693, 744)),
+    'secondary/cinnabar_island': frozenset((640,)),
+    'secondary/fuchsia_city': frozenset((650, 670, 685, 686, 724, 725, 731, 732, 733, 739, 740, 815, 816, 817)),
+    'secondary/indigo_plateau': frozenset((656, 666, 667, 674, 676, 679, 708, 709, 790, 791, 802, 803, 804)),
+    'secondary/ss_anne': frozenset((938, 961)),
+    'secondary/vermilion_city': frozenset((641, 647, 648, 649, 704, 705, 754, 758, 759, 768, 769)),
 }
 
 
@@ -803,7 +831,7 @@ def material_picture(path, material, dest):
         if tex is None:
             return None
         view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
-        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        put_picture(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']], dest)
         return dest
     return None
 
@@ -823,7 +851,7 @@ def named_picture(path, name, dest):
         if tex is None:
             return None
         view = j['bufferViews'][j['images'][j['textures'][tex['index']]['source']]['bufferView']]
-        open(dest, 'wb').write(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']])
+        put_picture(b[start + view.get('byteOffset', 0): start + view.get('byteOffset', 0) + view['byteLength']], dest)
         return dest
     return None
 
@@ -1177,5 +1205,5 @@ def tinted(path, target, dest):
             px[..., i] *= target[i] / max(mean[i], 1e-9)
         else:
             px[..., i] = 255 - (255 - px[..., i]) * (255 - target[i]) / max(255 - mean[i], 1e-9)
-    Image.fromarray(np.clip(np.rint(px), 0, 255).astype(np.uint8), 'RGBA').save(dest, 'PNG')
+    save_picture(Image.fromarray(np.clip(np.rint(px), 0, 255).astype(np.uint8), 'RGBA'), dest)
     return dest
