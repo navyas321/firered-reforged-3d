@@ -7649,6 +7649,18 @@ mod tests {
         assert_eq!(source.matches(concat!("a.kit_", "cliff")).count(), 1);
     }
 
+    /// two-island-striped-field (BUG-2cf6cddb): the tall planked wall behind Six Island's harbour house is in no made file: `FillMesh::face_mesh` draws it, the
+    /// side of the border land down to the sea. Over one step such a side wears the stone, never the cliff's strip repeated.
+    #[test]
+    fn the_tall_side_the_border_fill_draws_over_a_sevii_sea_wears_rock_not_the_strip() {
+        let mut fill = FillMesh::default();
+        fill.corners.insert((3, 30), [2.7; 4]);
+        fill.floors.insert((3, 30), -0.4);
+        fill.places.insert((3, 30));
+        assert!(fill.face_mesh(false).is_none(), "no strip on a side three tiles high");
+        assert!(fill.face_mesh(true).is_some(), "the stone");
+    }
+
     /// Diglett's Cave's south entrance: underground a flat floor is soil, never grass or the cliff picture's green band; a face stays cliff.
     #[test]
     fn an_underground_floor_is_never_grass_or_a_flat_sheet_of_cliff() {
