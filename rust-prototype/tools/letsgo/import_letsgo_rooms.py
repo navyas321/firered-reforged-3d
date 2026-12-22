@@ -5392,6 +5392,22 @@ def bush_piece(out, w, d, colour=None):
     return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.64, 16)])])
 
 
+# How far beyond FireRed's grid a thing may wholly lie and still be of the room (its walls' own thickness).
+WALL_REACH = 1.0
+
+
+def beyond_the_walls(extras, size, box_of):
+    """(kept, gone): an extra that lies wholly more than WALL_REACH outside the grid of `size` (width, depth) is Let's Go's surroundings. FireRed's room ends at
+    its walls with black round it, so it is not made. (A roof has no walls, and keeps them: the caller's.) `box_of(path)`: the glb's (min, max) corners."""
+    kept, gone = [], []
+    for e in extras:
+        lo, hi = box_of(e["path"])
+        x0, x1, z0, z1 = (e["at"][k // 2] + v * e.get("scale", 1.0) for k, v in enumerate((lo[0], hi[0], lo[2], hi[2])))
+        away = max(-x1, x0 - size[0], -z1, z0 - size[1])
+        (gone if away > WALL_REACH else kept).append(e)
+    return kept, gone
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
@@ -6647,7 +6663,31 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 out[along] = p[along] + shift
                 return tuple(out)
             return laid_tris(got, carry)
-        tris = [t for i, got in of_part.items() for t in placed(i, got)]
+        def clear(got, side=side, cell_edge=cell_edge):
+            """rooms-people: a thing of a side that reaches into the cell where FireRed's person stands goes back to that cell's edge (narrower), never the
+            person: the Centers' shelf behind the receptionist, a bed under a man, a house's shelf through a woman."""
+            axis, deep = (2, 1) if side == "N" else (0, 0)
+            pts = [t[2][0][v] for t in got for v in t[1]]
+            lo, hi = [min(q[k] for q in pts) / UNIT for k in range(3)], [max(q[k] for q in pts) / UNIT for k in range(3)]
+            floor = FLOOR_Y / UNIT
+            for who in people:
+                off = cell_edge - 1 - who[deep] if side == "E" else who[deep] - cell_edge
+                along = who[1 - deep]
+                limit = who[deep] + (0.8 if side == "E" else 0.2)
+                if not (0 <= off <= 1 and lo[2 - axis] < along + 0.8 and hi[2 - axis] > along + 0.2 and lo[1] < floor + 1.5 and hi[1] > floor + 0.2):
+                    continue
+                if (lo[axis] >= limit) if side == "E" else (hi[axis] <= limit):
+                    continue
+                keep = max if side == "E" else min
+
+                def back(q, axis=axis, keep=keep, limit=limit):
+                    out = list(q)
+                    out[axis] = keep(q[axis], limit * UNIT)
+                    return tuple(out)
+                got = laid_tris(got, back)
+                lo[axis], hi[axis] = (max(lo[axis], limit), hi[axis]) if side == "E" else (lo[axis], min(hi[axis], limit))
+            return got
+        tris = [t for i, got in of_part.items() for t in (clear(placed(i, got)) if got else [])]
         if side == "N":
             length, ways = fx1 - fx0, [(x - fx0, x + 1 - fx0) for x, z in warps if z == fz0]
         else:
@@ -6929,6 +6969,7 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
                     heights[kind] = round(high * scale, 3)
         used |= set(got)
         drawn.append(kind)
+    bodies = []
     blocked = lambda x, z: (x, z) not in walkable and fx0 <= x < fx1 and fz0 <= z < fz1
     for n, t in enumerate(things):
         if n in used:
@@ -6941,8 +6982,18 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         deep = 0 if x1 - x0 <= z1 - z0 else 1
         behind = [tuple(math.floor(at[k] + (side * 0.5 if k == deep else 0)) for k in (0, 1)) for side in (-1, 1)]
         hung = (min(x1 - x0, z1 - z0) <= 0.25 and high >= 0.3 * UNIT and t["y"][0] >= FLOOR_Y + 0.4 * UNIT and any(c not in walkable for c in behind))
+        # rooms-sheets: ONE rule for a flat top in the air. It rides with the body under it (by outline and height, also over blocked cells) and is not drawn
+        # where that body is not. With no body under it, one over walked floor (a counter's top, its glass) goes with what is by it, or is not drawn.
         flat = high <= own_room.FLAT_HIGH * UNIT
-        # a sheet in the air over walked floor (a counter's top, its glass) does not lie where it is: it goes with what is under it, or is not drawn
+        if flat and FLOOR_Y + own_room.FLAT_HIGH * UNIT < t["y"][0] < FLOOR_Y + 1.8 * UNIT:
+            under = own_room.under_a_sheet(t["model"], t["y"][0], bodies)
+            if under is not None:
+                if under[0] is None:
+                    if dropped is not None:
+                        dropped.append(mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"]))
+                else:
+                    put(t, (at[0] + under[0][0], at[1] + under[0][1]))
+                continue
         floating = (flat and not thin and t["y"][0] > FLOOR_Y + own_room.FLAT_HIGH * UNIT
                     and any(x0 < cx + 0.5 < x1 and z0 < cz + 0.5 < z1 and not blocked(cx, cz) for cx in range(int(x0), int(x1) + 1) for cz in range(int(z0), int(z1) + 1)
                             if fx0 <= cx < fx1 and fz0 <= cz < fz1))
@@ -6966,6 +7017,7 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
             near = UNIT / 4
             shift = next((d for (a, b, c, e), d in placed if a < mx1 + near and mx0 < b + near and c < mz1 + near and mz0 < e + near
                           and own_room.stands_on_blocked(((x0 + d[0], x1 + d[0]), (z0 + d[1], z1 + d[1])), blocked, set())), None)
+        bodies.append((t["model"], t["y"][0], shift))
         if shift is None:
             if dropped is not None:
                 dropped.append(mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"]))
@@ -6974,6 +7026,31 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         placed.append((t["model"], shift))
         held = held | {(x, z) for x in range(int(x0 + shift[0] + 1e-6), int(x1 + shift[0] - 1e-6) + 1) for z in range(int(z0 + shift[1] + 1e-6), int(z1 + shift[1] - 1e-6) + 1)}
     return drawn
+
+
+def shut_door(mdl, texdir, dest, stem):
+    """rooms-shut-doors: one door of the room's own shutter (Silph Co.'s CARD KEY doors: a sheet between two posts), for the game to stand where a script
+    shuts a doorway: {"path", "along": the file's long floor axis, "width" along it, in cells}; None for a model with no shutter."""
+    lumps = []
+    for i, bone in enumerate(mdl.m["bones"]):
+        if bone["name"].startswith("shutter_"):
+            lumps += [lt for _, lt in (mdl.lumps(i) if hasattr(mdl, "lumps") else [(None, mdl.triangles([i]))])]
+    boxes = []
+    for tris in lumps:
+        pts = [t[2][0][v] for t in tris for v in t[1]]
+        boxes.append(([min(q[k] for q in pts) for k in range(3)], [max(q[k] for q in pts) for k in range(3)]))
+    sheets = [(lo, hi, k) for k, (lo, hi) in enumerate(boxes) if min(hi[0] - lo[0], hi[2] - lo[2]) <= 0.02 * UNIT and max(hi[0] - lo[0], hi[2] - lo[2]) >= 0.4 * UNIT]
+    if not sheets:
+        return None
+    lo, hi, _ = min(sheets, key=lambda s: (s[0][2], s[0][0]))
+    near = 0.3 * UNIT
+    door = [k for k, (a, b) in enumerate(boxes) if all(a[j] <= hi[j] + near and lo[j] <= b[j] + near for j in (0, 2))]
+    a = [min(boxes[k][0][j] for k in door) for j in range(3)]
+    b = [max(boxes[k][1][j] for k in door) for j in range(3)]
+    file = f"{stem}_shut.glb"
+    write_piece(mdl, texdir, [t for k in door for t in lumps[k]], os.path.join(dest, file), ((a[0] + b[0]) / 2, FLOOR_Y, (a[2] + b[2]) / 2))
+    along = "x" if b[0] - a[0] >= b[2] - a[2] else "z"
+    return {"path": "letsgo/rooms/" + file, "along": along, "width": round(max(b[0] - a[0], b[2] - a[2]) / UNIT, 3)}
 
 
 def make_rooms(run, rooms, log=print, announce=None):
@@ -8157,6 +8234,36 @@ def make_rooms(run, rooms, log=print, announce=None):
                     extras = extras + center_lamps(model(CENTER_LAMP_MODEL), bare_ends, romfs, work, dest, stem, len(extras))
                     log(f"rooms: {name}: the counter's ends take Let's Go's ball lamp: {bare_ends}")
             extras = extras + added_things(rooms_data.get("added", []), name, dest, stem, len(extras))
+            # (after every extra has its file's number: a number given again would write over a kept one)
+            if not room.get("roof"):
+                file_of = lambda path: os.path.join(dest, os.path.basename(path))
+                extras, far = beyond_the_walls(extras, (len(fr["tiles"][0]), len(fr["tiles"])), lambda path: glb_box(file_of(path)))
+                if far:
+                    for e in far:
+                        os.remove(file_of(e["path"]))
+                    log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
+            sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
+            stood, under, drawn = [], [], []
+            for e in extras:
+                if e["source"].startswith("made:"):
+                    continue
+                path = os.path.join(dest, os.path.basename(e["path"]))
+                (ax, az), s = e["at"], e.get("scale", 1.0)
+                laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
+                if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
+                    stood.append(e)
+                    xs, zs = ([p[i] for _, t in laid for p in t] for i in (0, 2))
+                    under.append(((min(xs), max(xs)), (min(zs), max(zs))))
+                    os.remove(path)
+                else:
+                    drawn.append((e, path, laid))
+            for e, path, laid in drawn:      # its top does not stay in the air without it
+                if own_room.lay_on(laid, under):
+                    stood.append(e)
+                    os.remove(path)
+            if stood:
+                extras = [e for e in extras if e not in stood]
+                log(f"rooms: {name}: not drawn, standing on floor RED walks on (D-1403): {sorted({e['source'] for e in stood})}")
             if extras:
                 entry["extras"] = extras
                 log(f"rooms: {name}: {len(extras)} thing(s) FireRed has no cell for: {[e['source'] for e in extras]}")
@@ -8166,6 +8273,11 @@ def make_rooms(run, rooms, log=print, announce=None):
             if "quay" not in cache_quay:
                 cache_quay["quay"] = quay_room.sources(sys.modules[__name__], romfs, work, pier=room["quay"])
             quay_room.dress(entry, fr, plans[name], cache_quay["quay"], dest, name, log=log)
+        if own_room_named(name) and name.startswith("SilphCo_"):
+            door = shut_door(own, texdir, dest, stem)
+            if door:
+                entry["shut_door"] = door
+                log(f"rooms: {name}: the room's own shutter for the doorways a script shuts")
         ways = doorway_ways(fr, table, rooms_data["corrections"], name, dest, stem) if fr and not room.get("quay") else []      # (a quay hall draws its own way out)
         if ways:
             entry["extras"] = entry.get("extras", []) + ways
