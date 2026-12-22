@@ -273,7 +273,7 @@ pub(super) fn fade_most(closed_over: bool) -> f32 {
     if closed_over { 1. } else { 0.85 }
 }
 
-/// The buffer's bytes (a fixed 176: eleven vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 304: nineteen vectors, twelve of them the lines to the people near RED), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -2544,7 +2544,7 @@ mod tests {
             app.update();
             let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
             let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 176), "{map}: the fade is on and its cap is {cap}");
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 304), "{map}: the fade is on and its cap is {cap}");
         }
     }
 
@@ -2618,7 +2618,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 176), "the shade the weather wrote stays, in the sixth vector of 176 bytes");      // (176: the lines to the people near RED, four vectors more)
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 304), "the shade the weather wrote stays, in the sixth vector of 304 bytes");      // (304: the lines to the people near RED, twelve vectors)
         assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {

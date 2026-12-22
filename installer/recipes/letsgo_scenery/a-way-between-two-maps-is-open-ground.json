@@ -1,0 +1,10 @@
+{
+  "id": "a-way-between-two-maps-is-open-ground",
+  "areas": [
+    "bond_bridge",
+    "green_path"
+  ],
+  "changes": "The ways into Berry Forest and Pattern Bush are open gaps between the trees, not grey cave gates",
+  "gains": "entrances that look as they do in FireRed",
+  "at": "1.4.0"
+}

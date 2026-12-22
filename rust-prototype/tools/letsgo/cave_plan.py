@@ -7,6 +7,7 @@ import re
 import statistics
 
 import scenery_kinds
+import cave_marks
 import stand_in
 from PIL import Image
 import terrain
@@ -510,6 +511,9 @@ def faces(fm, p, rock=None, made=False, walls=()):
                         flat('floor', i + dx * s_, j + dz * s_, y)
                     over = rock(c[0], c[1], side) if rock else None
                     upright('wall', i, j, side, y, over if over is not None and over > y else y + wall_height, out_by=FOOT_REACH)
+    for x, z in cave_marks.dent_cells(fm):       # cave-floor-marks: FireRed's round grey dents, laid on the floor
+        if (x, z) in p['level']:
+            cave_marks.dents(add, x, z, p['height'][p['level'][(x, z)]])
     for c, low in sorted(bottom.items()):
         if kind[c] != 'shaft':
             continue
@@ -560,6 +564,9 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
             pictures[k] = ice_picture(os.path.join(out, '%s_floor_ice.png' % mid), fm, pictures[k])
         if k == 'floor_patch':
             pictures[k] = patch_picture(os.path.join(out, '%s_floor_patch.png' % mid), fm, pictures[k])
+        if k in ('floor_dent', 'floor_dent_rim'):
+            shade = cave_marks.DENT_SHADE if k == 'floor_dent' else cave_marks.RIM_SHADE
+            pictures[k] = shaded_picture(os.path.join(out, '%s_%s.png' % (mid, k)), pictures[k], shade)
         if k.endswith('_crack'):
             pictures[k] = os.path.join(out, 'ice_crack.png')
             stand_in.save_picture(Image.new('RGB', (4, 4), CRACK_DARK), pictures[k])
@@ -591,8 +598,17 @@ def patch_picture(path, fm, floor):
     patch = [c for c in cells if stand_in.floor_patch(fm, *c)]
     plain = [c for c in cells if not stand_in.floor_patch(fm, *c)]
     usual = lambda cs: statistics.mode([fm['cells'][z * w + x] & 0x3ff for x, z in cs])
-    rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
+    table = tile_colour.patch_rgb(rooms.PROTO, fm.get('id', ''))
+    if table:      # cave-floor-marks: the colours of the patch's middle tile and of the floor round it
+        rgb = [table['patch'], table['plain']]
+    else:
+        rgb = [tile_colour.metatile_rgb(rooms.PROTO, fm['tilesets'], usual(cs)) if cs else None for cs in (patch, plain)]
     tint = [a / max(b, 1e-3) for a, b in zip(*rgb)] if all(rgb) else (0.75, 0.66, 0.5)
+    return shaded_picture(path, floor, tint)
+
+
+def shaded_picture(path, floor, tint):
+    """The picture `floor`, each channel by its share of `tint`, written to `path`."""
     img = stand_in.picture_rgba(floor).convert('RGB')
     stand_in.save_picture(Image.merge('RGB', [band.point(lambda v, t=t: min(255, round(v * t))) for band, t in zip(img.split(), tint)]), path)
     return path

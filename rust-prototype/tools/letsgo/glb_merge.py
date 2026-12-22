@@ -10,6 +10,7 @@ of a Let's Go model (gf2glb.convert skip_parts), and its primitives index into t
 (v0.18.6) held 221 MB of vertex data of which 27 MB was distinct: 96 meshes each carried a 63,529-vertex list (3.4 MB) and
 drew 29 to 355 of its vertices. The used vertices keep their order, and the indices are renumbered to them. Standard library only.
 """
+import glb_stage
 import hashlib
 import json
 import struct
@@ -52,7 +53,7 @@ class Out:
         js += b' ' * ((4 - len(js) % 4) % 4)
         out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
         out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
-        open(path, 'wb').write(out)
+        glb_stage.put(path, out)
 
 
 COMPONENT = {5120: 'b', 5121: 'B', 5122: 'h', 5123: 'H', 5125: 'I', 5126: 'f'}
@@ -293,8 +294,7 @@ def trim(path):
     js += b' ' * ((4 - len(js) % 4) % 4)
     blob = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(out))
     blob += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(out), 0x004E4942) + out
-    with open(path, 'wb') as f:
-        f.write(blob)
+    glb_stage.put(path, blob)
 
 
 def merge(sources, path):

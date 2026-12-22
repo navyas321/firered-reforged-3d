@@ -45,6 +45,17 @@ def test_metatile_four_of_another_tileset_is_no_flower_bed(maker):
     assert maker['tile_letter'](2, 4, GENERAL) == 'g'      # what FireRed's behaviour says comes first
 
 
+def test_berry_forest_s_flower_clumps_are_flower_cells(maker):
+    """outdoor-never-drawn: FireRed's Berry Forest draws its own flower clump, metatile 0x282 of its tile set, on walked cells: the same tile number elsewhere is no flower."""
+    words = [0x282, 0x282 | 1 << 10, 4]
+    files = {'block': struct.pack('<3H', *words), 'data/tilesets/primary/general/metatile_attributes.bin': bytes(4 * 640),
+             'data/tilesets/secondary/berry_forest/metatile_attributes.bin': bytes(4 * 16), 'data/tilesets/secondary/pallet_town/metatile_attributes.bin': bytes(4 * 16)}
+    maker['read'] = files.__getitem__
+    layout = dict(width=3, height=1, blockdata_filepath='block', primary_tileset=GENERAL)
+    assert maker['decode_layout'](dict(layout, secondary_tileset='gTileset_BerryForest'))['tiles'] == ['fXf']
+    assert maker['decode_layout'](dict(layout, secondary_tileset='gTileset_PalletTown'))['tiles'] == ['.Xf']
+
+
 def test_every_real_bed_cell_is_a_flower_cell():
     import game_data
     with open(game_data.data_file('world.json', str(TOOLS.parent)), encoding='utf-8') as f:

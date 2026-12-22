@@ -1356,8 +1356,6 @@ pub(super) struct RoomArt {
     /// A room drawn as one whole Let's Go scene (the S.S. Anne's deck), by the map's source name, with where the scene's origin
     /// stands in cells from the map's own origin and its turn about that origin in degrees. It takes the place of the room builder and the stand-in's blocks.
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
-    /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
-    pub rails: HashMap<String, DeckRail>,
     /// The scene's own material animation (the deck's sea), by the map's source name: read from the sidecar the room import names in `scene.anim`.
     pub anims: HashMap<String, std::sync::Arc<super::scene_anim::SceneAnimData>>,
     /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
@@ -1370,25 +1368,18 @@ pub(super) struct DeckPiece {
     pub z: f32,
     pub turn: f32,
     pub scale: f32,
+    pub cut: Option<[f32; 4]>,
 }
 impl DeckPiece {
     /// The piece of a manifest entry with its model loaded (`scene`).
     pub fn from_entry(e: firered_native_prototype::rooms::DeckPieceEntry, scene: Handle<Scene>) -> Self {
-        Self { scene, x: e.x, z: e.z, turn: e.turn, scale: e.scale }
+        Self { scene, x: e.x, z: e.z, turn: e.turn, scale: e.scale, cut: e.cut }
     }
     /// Where the game puts the piece: over its FireRed cells (cell units from the map's origin, `origin` the map's place), turned as the scene is turned
     /// (the piece was cut in the scene's own frame), at the one scale that fits it into its cells, standing on y = 0. The scene's own `at` is not read.
     pub fn placed(&self, origin: Vec3) -> Transform {
         Transform::from_translation(Vec3::new(self.x, 0., self.z) + origin).with_rotation(Quat::from_rotation_y(self.turn.to_radians())).with_scale(Vec3::splat(self.scale))
     }
-}
-/// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
-/// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
-/// 2 south, 3 west of the walkable cell (x, z).
-pub(super) struct DeckRail {
-    pub bar: Handle<Scene>,
-    pub cap: Option<Handle<Scene>>,
-    pub edges: Vec<(i32, i32, u8)>,
 }
 /// look-cerulean-gym-pool-water-black: a room's water as the Let's Go water material makes it: a flat body in the material's own colour
 /// (Base_Color2, as the importer's glTF colour) with the net map (WaterNetTex01, a black picture with light ripple lines) laid over it
@@ -1725,11 +1716,6 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     info!("scene animation {map}: {m} {t} moves in the file and is not played");
                 }
                 out.anims.insert(map.clone(), std::sync::Arc::new(d));
-            }
-            if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
-                let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
-                let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
-                out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
             }
             if !r["deck_pieces"].is_null() {
                 match firered_native_prototype::rooms::deck_piece_entries(&r["deck_pieces"]) {
