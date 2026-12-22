@@ -2381,6 +2381,29 @@ def without_hanging(tris, floor):
     return [t for u, ts in units.items() if u not in hung for t in ts], [boxes[u][2] for u in sorted(hung)]
 
 
+def raised(tris, reach):
+    """N5 (gate-1f-stair): triangles stretched upward about their lowest point until they stand `reach` high (a flight lower than the floor it leads to); the
+    plan is not touched. `tris` itself where they reach it."""
+    used = [t[2][0][v][1] for t in tris for v in t[1]]
+    low, high = min(used), max(used)
+    if high - low >= reach - 1e-9 or high - low <= 1e-9:
+        return tris
+    k = reach / (high - low)
+
+    def upright(n, k=k):
+        x, y, z = n[0], n[1] / k, n[2]
+        length = math.sqrt(x * x + y * y + z * z) or 1.0
+        return (x / length, y / length, z / length)
+    memo, out = {}, []
+    for mi, f, cols, nr in tris:
+        if id(cols) not in memo:
+            pos = [(p[0], low + (p[1] - low) * k, p[2]) + tuple(p[3:]) for p in cols[0]]
+            memo[id(cols)] = (cols.moved(pos) if hasattr(cols, 'moved') else {**cols, 0: pos}, Normals(lambda nr=nr: [upright(n) for n in nr]))
+        c2, nn = memo[id(cols)]
+        out.append((mi, f, c2, nn))
+    return out
+
+
 def turned(tris, quarter, centre):
     """Triangles with positions and normals turned about y by `quarter` quarter turns (+x -> +z for 1) about the
     centre, with fresh columns per source mesh."""
@@ -2782,13 +2805,21 @@ def cut_to_cells(own, name, kind, laid, words):
     run = 2 if q in (0, 2) else 0
     size = ((e[2 - run][1] - e[2 - run][0]) / UNIT, (e[1][1] - e[1][0]) / UNIT, (e[run][1] - e[run][0]) / UNIT)
     record = {"flight": own.name(flight), "way": way, "flight_size": [round(v, 3) for v in size], "cells": [cells[0], cells[1]]}
-    if size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6:
+    fits = size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6
+    low_one = way == "up" and e[1][1] - e[1][0] < STAIRS_REACH      # N5: the room's own flight, raised to the floor it leads to, never another room's
+    if fits and not low_one:
         how = f"own room, D-1023: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) fits its {cells[0]} x {cells[1]} cells unscaled"
         return (own, flight, own.extent([flight]), None, None, 1.0, how), None
-    window = cells_window(tris, e, q, cells)
-    kept, clipped, capped = clip_to_window(tris, window)
+    if fits:
+        window, kept, clipped, capped = ((e[0][0], e[0][1]), (e[2][0], e[2][1])), tris, 0, 0
+    else:
+        window = cells_window(tris, e, q, cells)
+        kept, clipped, capped = clip_to_window(tris, window)
     if not kept:
         raise SystemExit(f"rooms: {name}: {kind}: {own.name(flight)} keeps no triangle in its cells' window {window} (D-1104)")
+    if way == "up":      # after the cut, which may take the flight's top: what is kept stands to the reach
+        lower = raised(kept, STAIRS_REACH)
+        low_one, kept = low_one or lower is not kept, lower
     bone, _, k = own.objects[flight] if flight in own.objects else (flight, None, None)
     obj = len(own.m["bones"]) + len(own.objects)
     own.objects[obj] = (bone, kept, "cut" if k is None else f"{k}cut")
@@ -2804,6 +2835,8 @@ def cut_to_cells(own, name, kind, laid, words):
     record.update({"window": [[round(v / UNIT, 3) for v in window[0]], [round(v / UNIT, 3) for v in window[1]]], "entry": q, "clipped": clipped, "caps": capped})
     how = (f"own room, D-1104: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) does not fit its {cells[0]} x {cells[1]} "
            f"cells: cut to them from its entry, unscaled: {clipped} triangles clipped on the planes, {capped} cap quads close the cut faces")
+    if low_one:
+        how += f"; raised to the {STAIRS_REACH / UNIT:.2f} it leads to (N5)"
     return (own, obj, own.extent([obj]), None, None, 1.0, how), record
 
 
@@ -4366,17 +4399,6 @@ def panel_piece(out, w, d, colour=None):
     return _made_parts(out, [("frame", tone(colour, (0.45, 0.34, 0.22, 1.0), 0.7), frame), ("face", tone(colour, (0.85, 0.80, 0.68, 1.0), 1.2), inner)])
 
 
-def round_window_piece(out, w, d, colour=None):
-    """The Fighting Dojo's round window (R15: FireRed's shape, Let's Go has none): a wooden ring, pale glass and two crossed bars, hung on the wall behind its
-    cells with its middle 1.6 up. Facing south like the other makers."""
-    r, hz, cy = max(min(w, 1.0) - 0.16, 0.3) / 2, max(d, 0.1) / 2, 1.6
-    wood = (0.40, 0.25, 0.15, 1.0)
-    ring = [("disc", 0.0, cy, -hz + 0.02, r, 0.04, 24)]
-    glass = [("disc", 0.0, cy, -hz + 0.045, r * 0.8, 0.01, 24)]
-    bars = [((-r * 0.8, cy - 0.02, -hz + 0.05), (r * 0.8, cy + 0.02, -hz + 0.06)), ((-0.02, cy - r * 0.8, -hz + 0.05), (0.02, cy + r * 0.8, -hz + 0.06))]
-    return _made_parts(out, [("frame", wood, ring), ("glass", (0.62, 0.80, 0.90, 1.0), glass), ("bars", wood, bars)])
-
-
 def pillar_piece(out, w, d, colour=None):
     """borrowed-furn-b (the Trainer Tower's pillars, a lamp post): a square column on its cell, a hand's width in, floor to the ceiling (2.8) with a wider foot and cap."""
     r = min(max(w - 0.3, 0.3), max(d - 0.3, 0.3)) / 2
@@ -4454,7 +4476,7 @@ def escalator_down_piece(out, w, d, colour=None):
     return _escalator(out, w, d, colour, False)
 
 
-def stairs_down_piece(out, w, d, colour=None):
+def stairs_down_piece(out, w, d, colour=None, picture=None):
     """Family R (the class maker for a way down): solid steps going down from the floor at its front (+z), a step to every 0.45 of its run and no deeper than its run,
     each standing on the flight's bottom; a side each whole from that bottom to a hand's breadth over the steps, and a wall closing the deep end. Thin slabs with
     rails hung over them read as a ladder."""
@@ -4466,8 +4488,11 @@ def stairs_down_piece(out, w, d, colour=None):
     treads = [((-hx + 0.08, low, hz - (i + 1) * dz), (hx - 0.08, -step * (i + 1), hz - i * dz)) for i in range(n)]
     sides = [("prism", x0, x0 + 0.08, hz, low, 0.1, -hz, low, -deep + 0.1) for x0 in (-hx, hx - 0.08)]
     end = [((-hx, low, -hz - 0.0), (hx, 0.1, -hz + 0.04))]
-    return _made_parts(out, [("treads", tone(colour, (0.62, 0.62, 0.66, 1.0), 0.9), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
-                             ("end", tone(colour, (0.30, 0.30, 0.34, 1.0), 0.5), end)])
+    parts = [("treads", tone(colour, (0.62, 0.62, 0.66, 1.0), 0.9), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+             ("end", tone(colour, (0.30, 0.30, 0.34, 1.0), 0.5), end)]
+    if picture:      # room-stairs-grey (BUG-1f1cbd9d): the room's own wall picture, the sides and the end darker
+        parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (0.85, 0.35, 0.25))]
+    return _made_parts(out, parts)
 
 
 def counter_piece(out, w, d, colour=None, h=0.70, long=1.0, deep=None):
@@ -4533,7 +4558,7 @@ def stairs_up_piece(out, w, d, colour=None, picture=None):
 
 def flight_picture(how, entry, copies, dest):
     """room-stairs-grey (BUG-1f1cbd9d): the picture a made flight of stairs wears, the room's own wall picture (the file `copies` puts there for `entry["wall"]`), or None."""
-    if how != "stairs_up" or not entry.get("wall"):
+    if how not in ("stairs_up", "stairs_down") or not entry.get("wall"):
         return None
     worn = os.path.join(dest, os.path.basename(entry["wall"]["texture"]))
     return next((src for src, dst, *_ in copies if dst == worn), None)
@@ -7708,6 +7733,17 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             f.write(json.dumps(data, indent=1) + chr(10))
         log(f"rooms: pinned {wanted} in room-plans-released.json")
     return manifest
+
+
+def round_window_piece(out, w, d, colour=None):
+    """The Fighting Dojo's round window (R15: FireRed's shape, Let's Go has none): a wooden ring, pale glass and two crossed bars, hung on the wall behind its
+    cells with its middle 1.6 up. Facing south like the other makers."""
+    r, hz, cy = max(min(w, 1.0) - 0.16, 0.3) / 2, max(d, 0.1) / 2, 1.6
+    wood = (0.40, 0.25, 0.15, 1.0)
+    ring = [("disc", 0.0, cy, -hz + 0.02, r, 0.04, 24)]
+    glass = [("disc", 0.0, cy, -hz + 0.045, r * 0.8, 0.01, 24)]
+    bars = [((-r * 0.8, cy - 0.02, -hz + 0.05), (r * 0.8, cy + 0.02, -hz + 0.06)), ((-0.02, cy - r * 0.8, -hz + 0.05), (0.02, cy + r * 0.8, -hz + 0.06))]
+    return _made_parts(out, [("frame", wood, ring), ("glass", (0.62, 0.80, 0.90, 1.0), glass), ("bars", wood, bars)])
 
 
 def quay_rail_piece(out, w, d, colour=None):

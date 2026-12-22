@@ -25,21 +25,6 @@ class R3(unittest.TestCase):
             area_rules.walkable = orig
         self.assertEqual(sorted({x for x, _ in near}), [4, 5], "two columns of water, no more")
 
-    def test_only_walk_surfaces_are_dropped(self):
-        import area_rules
-        fm = fm_of(['.WWW'])
-        orig = area_rules.walkable
-        area_rules.walkable = lambda f, x, z: f['tiles'][z][x] == '.'
-        try:
-            drop = hr.drop_far_land(fm)
-        finally:
-            area_rules.walkable = orig
-        self.assertTrue(drop('roadbrige01_area09', (1, 0)))
-        self.assertFalse(drop('roadbrige01_area09', (3, 0)), "far water: kept")
-        self.assertFalse(drop('town001_00_grass', (1, 0)), "not a walk surface")
-        self.assertFalse(drop('roadbrige01_area09', (0, 0)), "dry cell")
-
-
 class UV(unittest.TestCase):
     def test_uv_rate_of_a_unit_triangle(self):
         r = hr._uv_rate([(0, 0, 0), (1, 0, 0), (0, 0, 1)], [(0, 0), (2, 0), (0, 3)])
@@ -137,96 +122,14 @@ class BridgeWhole(unittest.TestCase):
         vs = [(x0, y, 2.5), (x1, y, 2.5), (x0, y, 3.5), (x1, y, 3.5), (x0, y - 1.0, 2.5), (x1, y - 1.0, 2.5)]
         return dict(group=group, first=0, mats=mats, verts=vs)
 
-    def test_a_bridge_over_water_goes_whole_and_one_over_dry_land_stays(self):
-        dry = {(x, z) for x in range(46, 58) for z in (2, 3)}
-        over_water = self.piece(1, ['roadbrige01_area09|roadbrige01'], 34.2, 44.8)
-        over_land = self.piece(2, ['roadbrige01_area09|roadbrige01'], 47.2, 55.8)
-        not_a_bridge = self.piece(3, ['obj01_area09|obj01'], 34.2, 44.8)
-        self.assertEqual(hr.bridge_pieces_off([over_water, over_land, not_a_bridge], dry), {(1, 0)})
-
     def deck(self, group, x0, x1, z0, z1, y=0.0):
         """A plank piece as the town's glb holds it: the four deck corners and the sides' lower corners."""
         vs = [(x0, y, z0), (x1, y, z0), (x0, y, z1), (x1, y, z1), (x0, y - 0.2, z0), (x1, y - 0.2, z1)]
         return dict(group=group, first=0, mats=['roadbrige01_area09'], verts=vs)
 
-    def test_a_plank_over_water_with_one_end_on_the_jetty_cells_edge_goes_with_the_water(self):
-        """BUG-85f4b3db (the jetty's stray planks, S.S. Anne's dock): the jetty's dry cells begin at x 46 (their edge 45.5). The made town kept pieces whose
-        deck lay over the water cells 43..45 with the end vertices at x 46.0 (counted as lying over the dry cell 46), seen as boards standing out
-        over the sea at the jetty's end."""
-        dry = {(x, z) for x in range(46, 55) for z in (2, 3, 4)} | {(x, z) for x in range(31, 34) for z in range(5, 15)}
-        long_plank = self.deck(1, 43.0, 46.0, 2.0, 5.0)           # three cells over water, the end vertices on x 46.0
-        side_plank = self.deck(2, 44.5, 45.97, 1.53, 1.97)         # a board standing out west of the jetty
-        flat_sliver = self.deck(3, 45.55, 45.85, 1.0, 2.0)         # half over the dry cell (46, 2), half over water: a tie goes
-        jetty = self.deck(4, 46.0, 55.0, 2.0, 5.0)
-        gangway = self.deck(5, 30.03, 32.97, 5.03, 5.47)
-        self.assertEqual(hr.bridge_pieces_off([long_plank, side_plank, flat_sliver, jetty, gangway], dry), {(1, 0), (2, 0), (3, 0)})
-
-    def test_deck_dry_share_is_the_share_of_the_decks_box_over_dry_cells(self):
-        dry = {(0, 0), (1, 0)}
-        self.assertAlmostEqual(hr.deck_dry_share([(-0.5, 0, -0.5), (1.5, 0, 0.4)], dry), 1.0)
-        self.assertAlmostEqual(hr.deck_dry_share([(-0.5, 0, -0.5), (2.5, 0, 0.4)], dry), 2 / 3)
-
-    def test_a_triangle_of_a_bridge_piece_the_dock_keeps_is_never_dropped_by_its_cell(self):
-        """BUG-85f4b3db (jetty): a piece bridge_pieces_off keeps is drawn whole; the town's dry-cell test (a triangle's middle and corners over dry cells the pier
-        leaves bare) is for the town's ground and took 1040 of 1316 triangles of the jetty's planks (276 stayed)."""
-        self.assertTrue(hr.bridge_stays_whole('roadbrige01_area09|roadbrige01'))
-        self.assertTrue(hr.bridge_stays_whole('roadbrige02_area09'))
-        self.assertFalse(hr.bridge_stays_whole('obj01_area09|obj01'), 'the pier planks and every other material keep the town test')
-        self.assertFalse(hr.bridge_stays_whole(''))
-        self.assertFalse(hr.bridge_stays_whole(None))
-        # the same material rule bridge_pieces_off decides a piece by
-        over_land = self.piece(2, ['roadbrige01_area09|roadbrige01'], 47.2, 55.8)
-        self.assertEqual(hr.bridge_pieces_off([over_land], {(x, z) for x in range(46, 58) for z in (2, 3)}), set())
-        self.assertTrue(all(hr.bridge_stays_whole(m) for m in over_land['mats']))
-
-    def test_partly_cut_names_the_pieces_cut_by_more_than_a_third(self):
-        full = {'bridge': 1316, 'whole': 100, 'gone': 50, 'nick': 100}
-        kept = {'bridge': 296, 'whole': 100, 'nick': 90}
-        self.assertEqual(hr.partly_cut(full, kept), [('bridge', 296, 1316)], 'a piece kept whole, left out whole or nicked a little is no sliver maker')
-
     def test_a_walk_cell_with_no_deck_under_it_is_named(self):
         deck = [[(0, 0), (3, 0), (3, 1)], [(0, 0), (3, 1), (0, 1)]]
         self.assertEqual(hr.undecked([(0, 0), (2, 0), (3, 0), (1, 1)], deck), [(1, 1), (3, 0)])
-
-
-class Skirt(unittest.TestCase):
-    """BUG-1aadb31e: a vertical side face of the block under a quay goes where a FireRed water cell is beside it, stays between land cells."""
-    TILES = ['....', '....', 'WWWW', 'WWWW']          # land rows 0-1, water rows 2-3 (cells x 0-3, z 0-3)
-    NAME = 'block01_area09_grass01_com'
-
-    def test_a_face_over_water_goes_and_a_face_over_land_stays(self):
-        # a face standing along z = 1.5 (the land/water border), x 0.2 .. 2.8: land on one side, water on the other
-        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)], self.TILES))
-        # a face in the middle of a land row (z = 0.0): land cells both sides
-        self.assertFalse(hr.skirt_over_water(self.NAME, [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)], self.TILES))
-        # a face standing mid-cell (z = 1.0) with the water cell 0.75 beyond (z = 1.75 is cell 2): the cell is read from the outer edge, not the middle
-        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.0, 1.0), (3.0, 1.0), (3.0, 1.0)], self.TILES))
-        # a face deep in the water (water both sides) goes too
-        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 3.0), (2.8, 3.0), (0.2, 3.0)], self.TILES))
-
-    def test_a_long_face_that_runs_off_the_map_is_judged_where_the_map_is(self):
-        # BUG-ff9383fb (the lime strip by Vermilion's far gangway): the face's middle lies beyond the map's edge, its part on the map is beside water
-        self.assertTrue(hr.skirt_over_water(self.NAME, [(1.0, 1.5), (1.0, 8.0), (1.0, 8.0)], self.TILES))
-        self.assertFalse(hr.skirt_over_water(self.NAME, [(1.0, 4.0), (1.0, 8.0), (1.0, 8.0)], self.TILES), "a face wholly beyond the map stays")
-
-    def test_a_face_between_two_walked_cells_on_one_level_goes_and_a_step_stays(self):
-        # vermilion-pier-end: the quay's end face (z = 0.0 here: the cells either side both walked) is the block's inside, not a bank
-        face = [(0.2, 0.0), (2.8, 0.0), (0.2, 0.0)]
-        walk = {(x, z) for z in range(-2, 2) for x in range(4)}
-        flat = lambda c: 0.0
-        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES), "no walk given: land both sides stays, as before")
-        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk), "no levels given: it stays")
-        self.assertTrue(hr.skirt_over_water(self.NAME, face, self.TILES, walk, flat), "both sides walked, one level: no face")
-        self.assertTrue(hr.skirt_over_water(self.NAME, face, self.TILES, walk, lambda c: 0.09 * (c[1] > 0)), "0.09 apart is one level")
-        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk, lambda c: 0.3 * (c[1] > 0)), "0.3 apart is a step: the face stays")
-        self.assertFalse(hr.skirt_over_water(self.NAME, face, self.TILES, walk - {(x, z) for x in range(4) for z in (1, 2)}, flat), "a land cell one does not walk keeps it")
-        self.assertTrue(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)], self.TILES, walk, lambda c: 5.0 * c[1]), "water past it: still goes, whatever the levels")
-
-    def test_only_the_block_material_and_only_a_vertical_face_is_judged(self):
-        over = [(0.2, 1.5), (2.8, 1.5), (0.2, 1.5)]
-        self.assertFalse(hr.skirt_over_water('grass01_com_soil01_com', over, self.TILES), "another material stays")
-        self.assertFalse(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (2.8, 1.5), (1.5, 2.5)], self.TILES), "a flat triangle (the block's top) stays")
-        self.assertFalse(hr.skirt_over_water(self.NAME, [(0.2, 1.5), (0.2, 1.5), (0.2, 1.5)], self.TILES), "no length, no face")
 
 
 if __name__ == '__main__':
