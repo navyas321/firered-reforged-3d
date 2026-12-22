@@ -286,6 +286,19 @@ PIER_GROUND = {
 }
 
 
+def spring_rim_picture(dst):
+    """The hot spring's rim: FireRed's red-brown stone as a small square picture, a darker joint between the stones."""
+    from PIL import Image
+    out = Image.new('RGB', (64, 64), SPRING_RIM_RGB)
+    joint = tuple(int(v * 0.7) for v in SPRING_RIM_RGB)
+    for y in range(64):
+        for x in range(64):
+            if y % 32 < 2 or (x + 16 * (y // 32)) % 32 < 2:
+                out.putpixel((x, y), joint)
+    out.save(dst)
+    return dst
+
+
 def plank_picture(src, dst):
     """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
     from PIL import Image
@@ -613,7 +626,9 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
-SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far out past the wall's foot, its top just over the floor
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.2      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far into the pool, its top this far over the floor
+SPRING_STEP_UP = 0.1      # tiles: the rim on a side one walks in from: a low step, not a wall
+SPRING_RIM_RGB = (166, 131, 120)      # FireRed's own: the mean of the red-brown stone round Ember Spa's water (its metatiles' pictures)
 
 
 def terrace_looks(mat_tris, looks):
@@ -859,7 +874,7 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     if 'band_height' not in looks:
         return made
     made.setdefault('top', [])
-    made.update(wall2=[], ledge=[], lip=[])
+    made.update(wall2=[], ledge=[], lip=[], rim=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
     def ends(x, z, side):
         sx, sz = side
@@ -895,12 +910,33 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
         if (x, z, side) in rimmed:
             o, up, foot = out[0] + SPRING_RIM_OUT, ground(x, z) + SPRING_RIM_UP, ground(x + side[0], z + side[1])
-            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
-            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            made['rim'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            back = [at(a, 0, foot), at(b, 0, foot), at(b, 0, up), at(a, 0, up)]      # the cell's edge, both ways round: the water's sheet and its bed end inside the rim
+            made['rim'] += [back, back[::-1]]
+            made['rim'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
             for p in (a, b):
                 if met[p] == 1:
                     end = [at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)]
-                    made['lip'] += [end, end[::-1]]
+                    made['rim'] += [end, end[::-1]]
+    height = len(fm['tiles'])
+    for z in range(height):
+        for x in range(width):
+            if not spring(x, z):
+                continue
+            for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):      # the sides one walks in from: FireRed's steps
+                nx, nz = x + dx, z + dz
+                if spring(nx, nz) or not (0 <= nx < width and 0 <= nz < height) or is_wall(nx, nz):
+                    continue
+                a, b = ends_of_step = ((x + dx * .5 - dz * .5, z + dz * .5 + dx * .5), (x + dx * .5 + dz * .5, z + dz * .5 - dx * .5))
+                up, foot = ground(nx, nz) + SPRING_STEP_UP, ground(x, z)
+                edge = lambda p, y: (p[0], y, p[1])
+                into = lambda p, y: (p[0] - dx * SPRING_RIM_OUT, y, p[1] - dz * SPRING_RIM_OUT)
+                back = [edge(a, foot), edge(b, foot), edge(b, up), edge(a, up)]
+                face = [into(a, foot), into(b, foot), into(b, up), into(a, up)]
+                made['rim'] += [back, back[::-1], face, face[::-1], [edge(a, up), into(a, up), into(b, up), edge(b, up)]]
+                for p in ends_of_step:
+                    end = [edge(p, foot), into(p, foot), into(p, up), edge(p, up)]
+                    made['rim'] += [end, end[::-1]]
     return made
 
 
@@ -1036,7 +1072,7 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind in ('wall', 'wall2', 'top', 'ledge') and ny / ln >= FLOOR_NORMAL:
+            if kind in ('wall', 'wall2', 'top', 'ledge', 'rim') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):

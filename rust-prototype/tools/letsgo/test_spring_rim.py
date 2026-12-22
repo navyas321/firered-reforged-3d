@@ -25,8 +25,7 @@ def tops():
 
 def test_every_side_of_the_pool_has_a_rim_high_at_a_wall_and_a_low_step_at_the_floor():
     assert stand_in.SPRING_RIM_UP >= 0.2 and 0.05 < stand_in.SPRING_STEP_UP < stand_in.SPRING_RIM_UP
-    at = {(round(sum(p[0] for p in q) / 4), round(sum(p[2] for p in q) / 4), round(q[0][1], 3)) for q in tops()}
-    assert len(tops()) == 4 and sorted(y for _, _, y in at) == sorted([stand_in.SPRING_STEP_UP] + [stand_in.SPRING_RIM_UP] * 3), tops()
+    assert sorted(round(q[0][1], 3) for q in tops()) == sorted([stand_in.SPRING_STEP_UP] + [stand_in.SPRING_RIM_UP] * 3), tops()
     step = [q for q in tops() if abs(q[0][1] - stand_in.SPRING_STEP_UP) < 1e-9][0]
     assert {round(p[0], 3) for p in step} == {1.5 - stand_in.SPRING_RIM_OUT, 1.5}, 'the step lies along the floor side, inside the pool'
 

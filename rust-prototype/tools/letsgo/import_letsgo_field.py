@@ -7536,6 +7536,10 @@ def sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, tag, faces
                 faces_out[kind] = made_[kind]
                 pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s.png' % (tag, kind)))
                 rates[kind] = stand_in.picture_rate(faces, mat_)
+    if made_.get('rim'):      # ember-spa-rim: the pool's rim in FireRed's own colour, not the wall's
+        faces_out['rim'] = made_['rim']
+        pictures['rim'] = stand_in.spring_rim_picture(os.path.join(work, '%s_rim.png' % tag))
+        rates['rim'] = 1.0
     return {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_mesh%d.png' % (tag, n_))) for n_, m_ in enumerate(sorted(meshes_))}
 
 
