@@ -139,6 +139,11 @@ impl Trail {
         self.settle();
         self.moved = false;
     }
+    /// Whether the Pokemon's place is water (`water(x, z)`: the cell holds water): the player surfed there, or a door or warp set him beside it.
+    /// It walks behind him on land only; drawn there it stood under the sea, a flat dark shape seen through it.
+    pub fn stands_in_water(&self, water: impl Fn(i32, i32) -> bool) -> bool {
+        water(self.at[0].round() as i32, self.at[1].round() as i32)
+    }
     /// Where the player was at the last look (the head of the trail).
     pub fn head(&self) -> Option<[f32; 2]> {
         self.points.last().map(|p| p.at)
@@ -448,6 +453,14 @@ impl Pop {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pokemon_whose_place_is_water_is_known_to_stand_in_it() {
+        // Through a warp onto (3, 3) facing north, with the sea on the row behind him.
+        let mut t = super::Trail::default();
+        t.through_door("m", [3., 3.], [0., -1.]);
+        assert!(t.stands_in_water(|_, z| z == 4), "the cell behind him is the sea: {:?}", t.at());
+        assert!(!t.stands_in_water(|_, z| z == 2), "water before him is not under the Pokemon");
+    }
     use super::*;
 
     fn a_mon() -> Pokemon {

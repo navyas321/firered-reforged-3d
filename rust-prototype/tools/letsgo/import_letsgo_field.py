@@ -6459,7 +6459,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rock_cells = []      # BUG-2561de2a: the made cliff's cells, for the camera boom (heights `made_rock`)
     if stand:
         building_tris = [t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
-        built = world_fit.building_cells(fm, world_fit.building_boxes(building_tris))
+        built = sevii_built(fm, world_fit.building_boxes(building_tris), gate_cells)
         entries_out.append(sevii_ground(mid, fm, models, stand[0]['rec'], lambda x, z: terrain.sample(res, grid, x, z), out, built, log, maps, world_fit.building_plan(building_tris)))
         rock_cells = made_rock_cells(fm, built)
     sea_levels = []      # R1b: the flat plane of each water file written for this map
@@ -7276,6 +7276,12 @@ STONE_GROUP = 2      # BUG-2cf6cddb: a group of blocked rock cells this small is
 PORT_GROUP = 15      # BUG-2cf6cddb: the biggest group an arrow warp opens into that is still a building (FireRed's port: 5 x 3 cells under each pier)
 
 
+def sevii_built(fm, boxes, gate_cells):
+    """The cells of a made map where no made cliff stands: what the buildings show, and what a cave gate covers (gate_opening.covered_cells).
+    A wall on a gate's own cell stood as a black torn sheet of cliff through its doorway and over its roof (Sevault Canyon's way into the Tanoby Key)."""
+    return world_fit.building_cells(fm, boxes) | set(gate_cells)
+
+
 def sevii_spared(fm, built=()):
     """BUG-2cf6cddb (C3): the blocked rock cells of a Sevii map that are NOT a cliff wall, as a set. Rock is what FireRed draws as rock, not what is left over:
     a group (4-connected) of at most STONE_GROUP cells is a stone, and a group of at most PORT_GROUP cells that an arrow warp opens into is a building's cells
@@ -7430,6 +7436,8 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
             cls = max(sorted(set(near)), key=near.count) if near else 'grass'
             quads.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     wanted = [c for c in stand_in.GROUND_CLASSES + stand_in.PIER_CLASSES if c in quads]
+    if 'rock' not in wanted and any(stand_in.rock_wall_cell(fm, x, z) and rock(x, z) for z in range(h) for x in range(w)):
+        wanted.append('rock')      # BUG-9f535b9a: the picture its rock walls' tops wear, where no cell one walks on is rock
     work = os.path.join(models.work, 'sevii')
     os.makedirs(work, exist_ok=True)
 
@@ -7471,7 +7479,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         cut = fence_run.cut_samples(dst, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor'))
         if cut:
             log(f'{mid}: made rock: {cut} triangle(s) under a building cut away')
-    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
+    log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads.get(c, ()))} cells in {pic}' for c, (pic, _) in sorted(pics.items()))
         + (f"; rock walls (SV-4) in {looks['wall']} {looks['wall_height']:.2f} high, {len(walls)} faces" if walls else ''))
     return dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3) from bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())
