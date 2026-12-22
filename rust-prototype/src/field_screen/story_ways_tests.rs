@@ -1124,7 +1124,8 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     let back = |x: &str| world.map(x).warps.iter().any(|w| w.map == cur);
                     let mut left = false;
                     for (at, _) in doors.iter().filter(|(_, x)| *x == cur || back(x)) {
-                        if detours.insert((cur.clone(), *at)) && walk_goal(app, &Goal::At(*at)).is_ok_and(|taken| taken) {
+                        // Gone through: a door ends the walk on another map (Ok(false)), a warp pad sets him down elsewhere on this one.
+                        if detours.insert((cur.clone(), *at)) && walk_goal(app, &Goal::At(*at)).is_ok_and(|taken| taken || here(app).0 != cur || (here(app).1 != *at && here(app).1 != pos)) {
                             detoured_from.insert(cur.clone());
                             settle_all(app, said);
                             left = true;
