@@ -102,6 +102,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Landing pads and banks are rock, not planks or stripes; water holes in the lawns have round corners (28 maps).
 - The islands' stones, ports and caves wear matching walls.
+- Berry Forest and Pattern Bush are made like the other islands, with Let's Go's forest floor, cliff walls and trees.
 
 **Rooms**
 
