@@ -25,6 +25,8 @@ pub(super) struct Floor<'a> {
     pub hole: &'a dyn Fn(Cell) -> bool,
     /// A boulder is not pushed onto the cell (a cave door).
     pub door: &'a dyn Fn(Cell) -> bool,
+    /// Thin ice (the Icefall Cave's): the first step onto the cell cracks it, a second step onto it breaks it and he falls, so the cell is crossed once in a whole way.
+    pub thin: &'a dyn Fn(Cell) -> bool,
 }
 
 const DIRS: [Cell; 4] = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)];
@@ -42,13 +44,14 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
     if done(start, &bs) {
         return Some(Vec::new());
     }
-    type State = (Cell, Vec<Cell>);
+    // his cell, the boulders, and the thin ice cracked so far (the game keeps it in the session's flags: part of what a state is)
+    type State = (Cell, Vec<Cell>, Vec<Cell>);
     let mut came: HashMap<State, (State, Cell)> = HashMap::new();
-    let first: State = (start, bs);
+    let first: State = (start, bs, Vec::new());
     let mut seen: HashSet<State> = HashSet::from([first.clone()]);
     let mut queue = VecDeque::from([first.clone()]);
     while let Some(s) = queue.pop_front() {
-        let (p, b) = &s;
+        let (p, b, ice) = &s;
         for d in DIRS {
             let n = Cell(p.0 + d.0, p.1 + d.1);
             let next: State = if let Some(i) = b.iter().position(|c| *c == n) {
@@ -63,9 +66,17 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
                     nb[i] = to;
                     nb.sort_by_key(|c| (c.0, c.1));
                 }
-                (*p, nb)
+                (*p, nb, ice.clone())
             } else if (floor.open)(n) {
-                (n, b.clone())
+                let mut ni = ice.clone();
+                if (floor.thin)(n) {
+                    if ni.contains(&n) {
+                        continue;
+                    }
+                    ni.push(n);
+                    ni.sort_by_key(|c| (c.0, c.1));
+                }
+                (n, b.clone(), ni)
             } else {
                 continue;
             };
@@ -121,7 +132,7 @@ pub(super) fn replay(floor: &Floor, start: Cell, boulders: &[Cell], keys: &[Cell
 mod tests {
     use super::*;
 
-    /// A made-up room from rows of text: `#` wall, `.` floor, `o` a boulder, `@` where he starts, `H` a hole, `S` a floor switch.
+    /// A made-up room from rows of text: `#` wall, `.` floor, `o` a boulder, `@` where he starts, `H` a hole, `S` a floor switch, `~` thin ice.
     struct Room {
         rows: Vec<Vec<char>>,
     }
@@ -150,7 +161,8 @@ mod tests {
             let open = |c: Cell| self.at(c) != '#';
             let hole = |c: Cell| self.at(c) == 'H';
             let door = |_: Cell| false;
-            let floor = Floor { open: &open, hole: &hole, door: &door };
+            let thin = |c: Cell| self.at(c) == '~';
+            let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin };
             solve(&floor, self.find('@')[0], &self.find('o'), want, 100_000)
         }
     }
@@ -185,7 +197,7 @@ mod tests {
         let keys = r.solve(Want::Stand(Cell(3, 1))).unwrap();
         let open = |c: Cell| r.at(c) != '#';
         let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
         let after = replay(&floor, r.find('@')[0], &r.find('o'), &keys);
         assert_eq!(after.last().unwrap().0, Cell(3, 1));
         assert_eq!(after.last().unwrap().1, vec![Cell(4, 1)], "the boulder rests at the end of the gap");
@@ -198,7 +210,7 @@ mod tests {
         let keys = r.solve(Want::Stand(Cell(3, 0))).unwrap();
         let open = |c: Cell| r.at(c) != '#';
         let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
         assert!(replay(&floor, r.find('@')[0], &r.find('o'), &keys).last().unwrap().1.is_empty(), "it fell");
     }
 
@@ -224,7 +236,21 @@ mod tests {
         let r = Room::new(&["@.......", "..o.o.o.", "........", ".o.o.o.o", "........", "#######X"]);
         let open = |c: Cell| r.at(c) != '#' && r.at(c) != 'X';
         let (hole, door) = (|_: Cell| false, |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
         assert!(solve(&floor, Cell(0, 0), &r.find('o'), Want::Stand(Cell(7, 5)), 50).is_none());
+    }
+
+    /// Thin ice is crossed once: a way over it is found, but a boulder pushed back across it needs him on the ice a second time (it has cracked, the second step breaks it
+    /// and he falls), so that way is none; and where the ice can be gone round, the way round is taken.
+    #[test]
+    fn thin_ice_is_crossed_once_in_a_whole_way() {
+        let r = Room::new(&["#@.~.G#"]);
+        assert_eq!(r.solve(Want::Stand(r.find('G')[0])).unwrap(), vec![Cell(1, 0); 4], "over the ice once");
+        // the boulder east of the ice is to go west onto the switch: he crosses to its east side (the ice cracks) and must follow it back over the ice (it breaks)
+        let r = Room::new(&["#@.S.~.o..#"]);
+        assert!(r.solve(Want::Press(r.find('S')[0])).is_none(), "the way back over the cracked ice is no way");
+        // with a second corridor beside, the way back is round the ice, and it is found
+        let r = Room::new(&["#@.S.~.o..#", "#.........#"]);
+        assert!(r.solve(Want::Press(r.find('S')[0])).is_some(), "round the ice");
     }
 }

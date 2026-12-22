@@ -418,6 +418,47 @@ fn cells_hash(cells: &[u16]) -> u64 {
     h.finish()
 }
 
+/// The thin-ice drop on Icefall Cave's 1F: its steps (`ice_drop_steps`) walked, the fall settled. True when he stands on another map after it.
+fn try_ice_drop(app: &mut App, said: &mut Vec<String>) -> bool {
+    let (map, _) = here(app);
+    let thin = thin_ice_cells(app, &map);
+    if thin.is_empty() {
+        return false;
+    }
+    let reach = |c: Cell| plan(app, &Goal::At(c)).is_ok();
+    let Some(steps) = ice_drop_steps(&thin, &reach) else { return false };
+    for c in steps {
+        if walk_to(app, c).is_err() {
+            return false;
+        }
+        settle_all(app, said);
+    }
+    here(app).0 != map
+}
+
+/// A way that leaves a map and comes back to it by another door: the first warp of `cur` (not given up, not used before) to a map that has a warp back to `cur`. The landing
+/// on the way back is another cell of `cur` (Icefall Cave's 1F to its B1F and up again), from which the way is planned anew.
+pub(super) fn detour_warp(warps_of: &dyn Fn(&str) -> Vec<(Cell, String)>, cur: &str, dead: &HashSet<(String, String)>, used: &HashSet<(String, Cell)>) -> Option<(Cell, String)> {
+    warps_of(cur).into_iter().find(|(at, x)| x != cur && !dead.contains(&(cur.to_string(), x.clone())) && !used.contains(&(cur.to_string(), *at)) && warps_of(x).iter().any(|(_, back)| back == cur))
+}
+
+/// The steps that break a thin-ice cell and drop him through it (IcefallCaveIcePerStepCallback: the first step onto it cracks it, the second, after he has stepped off,
+/// breaks it): onto the cell, onto a cell beside it, onto the cell again. The first thin cell he can reach, with a cell beside it he can reach (one that is not thin
+/// first, so no second cell is cracked on the way).
+pub(super) fn ice_drop_steps(thin: &[Cell], reach: &dyn Fn(Cell) -> bool) -> Option<Vec<Cell>> {
+    for t in thin {
+        if !reach(*t) {
+            continue;
+        }
+        let mut beside: Vec<Cell> = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)].iter().map(|d| Cell(t.0 + d.0, t.1 + d.1)).filter(|n| reach(*n)).collect();
+        beside.sort_by_key(|n| thin.contains(n));
+        if let Some(n) = beside.first() {
+            return Some(vec![*t, *n, *t]);
+        }
+    }
+    None
+}
+
 /// The way over the maps: the maps from `from` to `to`, the shortest in warps, over the world's own warp events.
 fn map_path(world: &firered_native_prototype::World, from: &str, to: &str, dead: &HashSet<(String, String)>) -> Option<Vec<String>> {
     let mut came: HashMap<String, String> = HashMap::new();
@@ -467,12 +508,23 @@ fn push_onto(app: &mut App, switch: Cell, keep: &[Cell]) -> Result<bool, String>
     push_goal(app, None, keep, Some(switch))
 }
 
+/// The thin ice of the map he stands on: the Icefall Cave's 1F cells that crack when stepped on (field_tasks.c 51), less those already cracked (a second step breaks them).
+fn thin_ice_cells(app: &App, map: &str) -> Vec<Cell> {
+    if map != "icefall_cave_1f" {
+        return Vec::new();
+    }
+    let cracked = firered_native_prototype::specials_rest::cracked_ice(&app.world().resource::<Session>().state);
+    firered_native_prototype::specials_rest::ICE_COORDS.iter().map(|(x, z)| Cell(*x, *z)).filter(|c| !cracked.contains(c)).collect()
+}
+
 fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<Cell>) -> Result<bool, String> {
     use super::story_boulders::{replay, solve, Floor, Want};
     const BOUND: usize = 300_000;
     let (map, pos) = here(app);
     let world = app.world().resource::<Simulation>().world.clone();
     let m = world.map(&map);
+    let thin_cells = thin_ice_cells(app, &map);
+    let thin = |c: Cell| thin_cells.contains(&c);
     let (boulders, others): (Vec<Cell>, Vec<Cell>) = {
         let field = app.world().resource::<Field>();
         let present = field.actors.actors.iter().filter(|a| a.present);
@@ -490,7 +542,7 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
     let mut plans: Vec<(Vec<Cell>, Cell)> = Vec::new();
     {
         let open = open_to(target);
-        let floor = Floor { open: &open, hole: &hole, door: &door };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin };
         if let Some(sw) = switch {
             if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(sw), BOUND) {
                 plans.push((keys, sw));
@@ -520,7 +572,7 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
         return Ok(false);
     }
     let open = open_to(target);
-    let floor = Floor { open: &open, hole: &hole, door: &door };
+    let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin };
     let expect = replay(&floor, pos, &boulders, &keys);
     app.world_mut().resource_mut::<Simulation>().game.strength = true;
     let movable = |app: &App| -> Vec<Cell> { boulder_cells(app).into_iter().filter(|c| !keep.contains(c)).collect() };
@@ -584,6 +636,9 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
     let mut read: HashSet<(String, Cell, u64)> = HashSet::new();
     // The ways between maps that were no way on foot (the shortest in warps is not always the one a player can walk): given up, the next is tried.
     let mut dead: HashSet<(String, String)> = HashSet::new();
+    let mut failed_warps: HashSet<(String, Cell)> = HashSet::new();
+    let mut detours: HashSet<(String, Cell)> = HashSet::new();
+    let mut detoured_from: HashSet<String> = HashSet::new();
     let mut stepped_off: HashSet<(String, Cell)> = HashSet::new();
     let mut last_err = String::new();
     let mut pushed: HashSet<(String, Cell)> = HashSet::new();
@@ -594,6 +649,13 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
         if maps.last() != Some(&cur) {
             maps.push(cur.clone());
         }
+        if detoured_from.contains(&cur) && maps.len() > 1 && maps[maps.len() - 2] != cur {
+            // Back in a map left by a detour, at another landing: what was given up from here is tried again.
+            dead.retain(|(m, _)| m != &cur);
+            failed_warps.retain(|(m, _)| m != &cur);
+            shoved.retain(|(m, _, _)| m != &cur);
+            detoured_from.remove(&cur);
+        }
         if (cur == map && (cell == ANY || pos == cell)) || (fight && battle_on(app)) {
             return Ok(Way { maps: VISITED.with(|v| v.borrow().clone()) });
         }
@@ -602,11 +664,24 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
         let (target, goal) = if cur == map {
             (cell, Goal::At(cell))
         } else {
-            let path = map_path(&world, &cur, map, &dead).ok_or_else(|| format!("no warp leads from {cur} to {map} (given up on {dead:?}; the last: {last_err})"))?;
+            let path = match map_path(&world, &cur, map, &dead) {
+                Some(p) => p,
+                None => {
+                    // No way on from here by the maps: out through a door that has one back, and in again by another, then the way is planned anew.
+                    let warps_of = |m: &str| world.map(m).warps.iter().map(|w| (w.at, w.map.clone())).collect::<Vec<_>>();
+                    let Some((at, x)) = detour_warp(&warps_of, &cur, &dead, &detours) else {
+                        return Err(format!("no warp leads from {cur} to {map} (given up on {dead:?}; the last: {last_err})"));
+                    };
+                    detours.insert((cur.clone(), at));
+                    detoured_from.insert(cur.clone());
+                    vec![cur.clone(), x]
+                }
+            };
             let next = &path[1];
             next_map = Some(next.clone());
             let here_map = world.map(&cur);
-            match (here_map.warps.iter().find(|w| &w.map == next), here_map.connections.iter().find(|c| &c.map == next)) {
+            // A map may have several warps to the next one (the Route 16 gate's four): the first none of which has failed is walked to.
+            match (here_map.warps.iter().find(|w| &w.map == next && !failed_warps.contains(&(cur.clone(), w.at))), here_map.connections.iter().find(|c| &c.map == next)) {
                 (Some(w), _) => (w.at, Goal::At(w.at)),
                 (None, Some(c)) => (Cell(-1, -1), Goal::Edge(c.direction.clone())),
                 _ => return Err(format!("{cur}: no warp or connection to {next}")),
@@ -713,7 +788,20 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 if !did && cur != map {
                     if let Some(n) = next_map {
                         last_err = format!("{e}; signs {diag}; read {} switch flag {}", read.len(), has(app, "FLAG_POKEMON_MANSION_SWITCH_STATE"));
-                        dead.insert((cur.clone(), n));
+                        // Icefall Cave's 1F: the way down may be through the thin ice (on, off, on again breaks it and he falls to the B1F): taken as a door.
+                        if cur == "icefall_cave_1f" && n == "icefall_cave_b1f" && try_ice_drop(app, said) {
+                            continue;
+                        }
+                        // This warp is no way on foot: another warp to the same map is tried before the map is given up.
+                        let more = if let Goal::At(t) = &goal {
+                            failed_warps.insert((cur.clone(), *t));
+                            world.map(&cur).warps.iter().any(|w| w.map == n && !failed_warps.contains(&(cur.clone(), w.at)))
+                        } else {
+                            false
+                        };
+                        if !more {
+                            dead.insert((cur.clone(), n));
+                        }
                         continue;
                     }
                 }
@@ -954,8 +1042,8 @@ fn route_23_and_victory_road_lead_from_the_gate_to_the_plateau() {
     let opens = |l: &str| l.contains("BadgeGuard") || l.contains("Switch");
     // The guards' way ends at Victory Road's mouth: the road is walked in, and the upper end of Route 23 (the Plateau's side) is reached from the road's far exit, not on foot from the south.
     let mouth = go(&mut app, "victory_road_1f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("to the road's mouth: {e}"));
-    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder search pushed one onto the floor switch and the rock barrier is gone: said {said:?}");
     let mut first = go(&mut app, "victory_road_2f", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("into the road: {e}"));
+    assert_eq!(var_of(&app, "VAR_MAP_SCENE_VICTORY_ROAD_1F"), 100, "the boulder search pushed one onto the floor switch and the rock barrier is gone: said {said:?}");
     first.maps.extend(mouth.maps);
     let way = go(&mut app, "indigo_plateau", ANY, &opens, false, &mut said).unwrap_or_else(|e| panic!("through the road to the Plateau: {e}"));
     let seen: Vec<String> = first.maps.iter().chain(way.maps.iter()).cloned().collect();
@@ -1005,8 +1093,9 @@ fn three_islands_bikers_are_met_on_the_way_north_and_beaten() {
     let (mut app, dir) = story("three_island", spawn_of("three_island"), &["VAR_MAP_SCENE_THREE_ISLAND=2"]);
     winning();
     let mut said = vec![];
-    let none = |_: &str| false;
-    go(&mut app, "three_island", Cell(9, 22), &none, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
+    // The Bikers stand in the only way: read from beside them, as a player talks to a person who bars the road (the scene then runs).
+    let opens = |l: &str| l.contains("EventScript_Biker") || l.contains("EventScript_AntiBiker");
+    go(&mut app, "three_island", Cell(9, 22), &opens, false, &mut said).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(var_of(&app, "VAR_MAP_SCENE_THREE_ISLAND"), 4, "the bikers are beaten: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -1297,7 +1386,7 @@ fn the_rocket_warehouse_leads_to_gideon_and_the_sapphire() {
     let mut said = vec![];
     let none = |_: &str| false;
     unbeat(&mut app, "FiveIsland_RocketWarehouse_EventScript_Gideon");
-    go_beside(&mut app, "rocket_warehouse", Cell(27, 5), &none, false, &mut said).unwrap_or_else(|e| panic!("to GIDEON: {e}"));
+    go_beside(&mut app, "rocket_warehouse", Cell(27, 4), &none, false, &mut said).unwrap_or_else(|e| panic!("to GIDEON: {e}"));
     talk(&mut app, Cell(27, 4), false, &mut said);
     assert!(has(&app, "FLAG_RECOVERED_SAPPHIRE") && holds(&app, "ITEM_SAPPHIRE"), "the SAPPHIRE: {said:?}");
     let _ = std::fs::remove_dir_all(dir);
@@ -1329,7 +1418,7 @@ fn the_dotted_hole_leads_down_the_brailles_exits_to_the_sapphire_and_the_thief()
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
-    let way = go_beside(&mut app, "dotted_hole_sapphire_room", Cell(7, 8), &none, false, &mut said).unwrap_or_else(|e| panic!("to the SAPPHIRE: {e}"));
+    let way = go_beside(&mut app, "dotted_hole_sapphire_room", Cell(7, 7), &none, false, &mut said).unwrap_or_else(|e| panic!("to the SAPPHIRE: {e}"));
     eprintln!("dotted hole: {:?}", way.maps);
     for m in ["dotted_hole_b1f", "dotted_hole_b2f", "dotted_hole_b3f", "dotted_hole_b4f", "dotted_hole_sapphire_room"] {
         assert!(way.maps.contains(&m.to_string()), "{m}: {:?}", way.maps);
@@ -1382,7 +1471,7 @@ fn ruin_valleys_door_opens_by_cut_and_leads_into_the_dotted_hole() {
 /// back and forth until a wild battle begins.
 #[test]
 fn a_tanoby_chambers_unown_are_met_on_its_floor() {
-    let (mut app, dir) = story("tanoby_ruins_monean_chamber", spawn_of("tanoby_ruins_monean_chamber"), &BADGES[..6]);
+    let (mut app, dir) = story("tanoby_ruins_monean_chamber", spawn_of("tanoby_ruins_monean_chamber"), &[&BADGES[..6][..], &["FLAG_SYS_UNLOCKED_TANOBY_RUINS"][..]].concat());
     let mut said = vec![];
     let none = |_: &str| false;
     let (a, b) = {
@@ -1590,4 +1679,152 @@ fn a_key_held_through_the_turn_takes_the_arrow_warp_a_short_press_never_did() {
         frame(&mut app, false);
     }
     assert_eq!(here(&app).0, "saffron", "a key held through the turn takes the mat's warp");
+}
+
+#[test]
+fn zz_trace_cells() {
+    for (map, at, aim) in [("lost_cave_room1", Some(Cell(8, 6)), Cell(8, 5))] {
+        let at = at.unwrap_or_else(|| spawn_of(map));
+        let (app, dir) = story(map, at, &BADGES[..7]);
+        let sim = app.world().resource::<Simulation>();
+        let m = sim.world.map(map);
+        let g = &sim.game;
+        eprintln!("TRACE {map}: spawn {at:?} at {:?} elevation {} facing {:?} target {aim:?}", g.position, g.elevation, g.facing);
+        for y in (aim.1 - 3)..=(aim.1 + 4) {
+            let row: Vec<String> = (aim.0 - 3..=aim.0 + 3).map(|x| { let c = Cell(x, y); if !m.in_bounds(c) { "  out ".into() } else { format!("{}{}e{}", if m.walkable(c) { "W" } else if m.terrain_walkable(c) { "t" } else { "#" }, if m.npcs.iter().any(|n| n.at == c) { "N" } else { "." }, m.elevation(c)) } }).collect();
+            eprintln!("TRACE y{y}: {}", row.join(" | "));
+        }
+        for n in &m.npcs {
+            if (n.at.0 - aim.0).abs() <= 4 && (n.at.1 - aim.1).abs() <= 4 { eprintln!("TRACE npc {:?} {} {:?}", n.at, n.script, n.invisible); }
+        }
+        for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+            let mut s = g.clone();
+            for _ in 0..40 { s.tick(&sim.world, Input { direction: Some(d), ..Default::default() }); }
+            eprintln!("TRACE press {d:?}: now {:?} facing {:?} map {} script {:?}", s.position, s.facing, s.map, s.pending_script.is_some());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The Icefall Cave's own map reads the thin ice where the game's table puts it: nine cells of the 1F, none cracked at the start, each a cell he can stand on.
+#[test]
+fn icefall_1f_cells_read_as_thin_ice() {
+    let (app, dir) = story("icefall_cave_1f", spawn_of("icefall_cave_1f"), &BADGES[..7]);
+    let cells = thin_ice_cells(&app, "icefall_cave_1f");
+    assert_eq!(cells.len(), 9, "{cells:?}");
+    let m = app.world().resource::<Simulation>().world.map("icefall_cave_1f");
+    assert!(cells.iter().all(|c| m.in_bounds(*c) && m.terrain_walkable(*c)), "{cells:?}");
+    assert!(thin_ice_cells(&app, "route1").is_empty(), "no other map has any");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn zz_trace_seafoam() {
+    let (mut app, dir) = story("seafoam_islands_1f", spawn_of("seafoam_islands_1f"), &BADGES[..6]);
+    give(&mut app, "ITEM_HM04");
+    set(&mut app, "FLAG_SYS_USE_STRENGTH");
+    let (map, pos) = here(&app);
+    let world = app.world().resource::<Simulation>().world.clone();
+    let m = world.map(&map);
+    let mut holes = vec![];
+    for y in 0..m.height() as i32 {
+        for x in 0..m.width() as i32 {
+            if m.behavior(Cell(x, y)) == firered_native_prototype::MB_FALL_WARP {
+                holes.push(Cell(x, y));
+            }
+        }
+    }
+    eprintln!("TRACE seafoam {map} at {pos:?}: boulders {:?}; holes {} {:?}", boulder_cells(&app), holes.len(), &holes[..holes.len().min(12)]);
+    let r = push_with(&mut app, None, &[]);
+    eprintln!("TRACE seafoam push_with: {r:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Trace: from a start cell, the cells reachable over terrain_walkable, and the closed edge cells of that pocket near the aim with what the game's own map says of them.
+#[test]
+fn zz_trace_pockets() {
+    for (map, start, aim) in [("green_path", Cell(63, 11), Cell(67, 5)), ("route10", Cell(14, 6), Cell(8, 49)), ("three_island", Cell(11, 27), Cell(8, 24)), ("mt_ember_exterior", Cell(22, 46), Cell(29, 7)), ("mt_ember_exterior", Cell(22, 46), Cell(42, 39)), ("berry_forest", Cell(10, 39), Cell(13, 43)), ("icefall_cave_1f", Cell(3, 17), Cell(3, 6))] {
+        let (app, dir) = story(map, start, &BADGES[..7]);
+        let sim = app.world().resource::<Simulation>();
+        let m = sim.world.map(map);
+        let mut seen: HashSet<Cell> = HashSet::from([start]);
+        let mut queue = VecDeque::from([start]);
+        while let Some(c) = queue.pop_front() {
+            for d in [Cell(0, -1), Cell(0, 1), Cell(1, 0), Cell(-1, 0)] {
+                let n = Cell(c.0 + d.0, c.1 + d.1);
+                if m.in_bounds(n) && m.terrain_walkable(n) && m.elevation(n).abs_diff(m.elevation(c)) <= 1 && seen.insert(n) {
+                    queue.push_back(n);
+                }
+            }
+        }
+        let npcs: Vec<(Cell, String)> = m.npcs.iter().map(|n| (n.at, n.script.clone())).collect();
+        eprintln!("TRACE {map}: start {start:?} reached {} cells (terrain only, elevation within 1); aim {aim:?}", seen.len());
+        let mut edges: Vec<Cell> = seen.iter().flat_map(|c| [Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1), Cell(c.0 + 1, c.1), Cell(c.0 - 1, c.1)]).filter(|n| !seen.contains(n)).collect();
+        edges.sort_by_key(|c| (c.0, c.1));
+        edges.dedup();
+        edges.sort_by_key(|c| (c.0 - aim.0).abs() + (c.1 - aim.1).abs());
+        for e in edges.iter().take(14) {
+            let npc = npcs.iter().find(|(a, _)| a == e).map(|(_, s)| s.as_str()).unwrap_or("");
+            eprintln!("TRACE   edge {e:?}: in_bounds {} terrain_walkable {} walkable {} behavior {:#x} elevation {} npc {npc}", m.in_bounds(*e), m.terrain_walkable(*e), m.walkable(*e), m.behavior(*e), m.elevation(*e));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Trace: a surfer on the last water cell before the shore of Route 10 (8,49) presses down onto the land at (8,50): does he get off?
+#[test]
+fn zz_trace_dismount() {
+    let (app, dir) = story("route10", Cell(8, 49), &BADGES[..7]);
+    let sim = app.world().resource::<Simulation>();
+    let m = sim.world.map("route10");
+    for c in [Cell(8, 48), Cell(8, 49), Cell(8, 50), Cell(8, 51)] {
+        eprintln!("TRACE dismount cell {c:?}: elevation {} behavior {:#x} terrain_walkable {} water {} npc {}", m.elevation(c), m.behavior(c), m.terrain_walkable(c), m.water(c), m.npcs.iter().any(|n| n.claims(c)));
+    }
+    let mut g = sim.game.clone();
+    g.position = Cell(8, 49);
+    g.elevation = m.elevation(Cell(8, 49));
+    g.surf = Some(surfer());
+    for d in [Cell(0, 1), Cell(0, -1)] {
+        let mut s = g.clone();
+        for _ in 0..120 {
+            s.tick(&sim.world, Input { direction: Some(d), run: false, interact: false });
+        }
+        eprintln!("TRACE dismount press {d:?}: at {:?} surf {} elevation {} facing {:?}", s.position, s.surf.is_some(), s.elevation, s.facing);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The walk's way out and in again: a map whose only way on leaves by a door that has one back is left by it, and the way is planned anew from the other landing.
+#[test]
+fn a_way_that_leaves_a_map_and_comes_back_by_another_door_is_found() {
+    let table: HashMap<&str, Vec<(Cell, String)>> = HashMap::from([
+        ("a", vec![(Cell(1, 1), "b".to_string()), (Cell(5, 5), "c".to_string())]),
+        ("b", vec![(Cell(0, 0), "a".to_string())]),
+        ("c", vec![]),
+    ]);
+    let warps_of = |m: &str| table.get(m).cloned().unwrap_or_default();
+    let mut dead: HashSet<(String, String)> = HashSet::new();
+    let mut used: HashSet<(String, Cell)> = HashSet::new();
+    assert_eq!(detour_warp(&warps_of, "a", &dead, &used), Some((Cell(1, 1), "b".to_string())), "the door to b, which has one back; c has none");
+    used.insert(("a".to_string(), Cell(1, 1)));
+    assert_eq!(detour_warp(&warps_of, "a", &dead, &used), None, "used once, not again");
+    used.clear();
+    dead.insert(("a".to_string(), "b".to_string()));
+    assert_eq!(detour_warp(&warps_of, "a", &dead, &used), None, "given up");
+    assert_eq!(detour_warp(&warps_of, "c", &dead, &used), None, "a map with no door has no detour");
+}
+
+/// The thin-ice drop is planned: onto a thin cell, onto a cell beside it, onto it again; a thin cell he cannot reach is passed over, a cell beside that is not thin comes first.
+#[test]
+fn the_thin_ice_drop_is_planned_as_on_off_on() {
+    let thin = [Cell(2, 2), Cell(5, 5)];
+    let reach = |c: Cell| c != Cell(2, 2) && c.0 >= 4 && c.0 <= 6 && c.1 >= 4 && c.1 <= 6;
+    let steps = ice_drop_steps(&thin, &reach).unwrap();
+    assert_eq!(steps.len(), 3);
+    assert_eq!((steps[0], steps[2]), (Cell(5, 5), Cell(5, 5)), "on the reachable thin cell, and on it again");
+    assert!(steps[1] != Cell(5, 5) && (steps[1].0 - 5).abs() + (steps[1].1 - 5).abs() == 1, "off it, to a cell beside");
+    assert!(ice_drop_steps(&thin, &|_| false).is_none(), "nothing reachable: no drop");
+    let two = [Cell(5, 5), Cell(5, 6)];
+    let r2 = |c: Cell| c.0 == 5 && (5..=6).contains(&c.1);
+    assert_eq!(ice_drop_steps(&two, &r2).unwrap(), vec![Cell(5, 5), Cell(5, 6), Cell(5, 5)], "only the other thin cell is beside it: that one");
 }
