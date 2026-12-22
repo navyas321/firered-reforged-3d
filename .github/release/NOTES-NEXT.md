@@ -107,6 +107,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Cave walls have no black gaps at their foot.
 - No fence is drawn across open ground you walk through.
 - The Copycat girl's house in Saffron City looks like the other houses of its row.
+- Seen from the routes beside it, Saffron City shows its own houses, not rock mounds.
 
 **Maps: Sevii Islands**
 
