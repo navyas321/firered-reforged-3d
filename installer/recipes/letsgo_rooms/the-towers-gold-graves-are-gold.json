@@ -1,0 +1,9 @@
+{
+  "id": "the-towers-gold-graves-are-gold",
+  "areas": [
+    "PokemonTower_7F"
+  ],
+  "changes": "The gravestones FireRed draws gold on the Pokemon Tower's top floor are gold stones, not dark ones",
+  "gains": "the gold graves FireRed has",
+  "at": "1.4.0"
+}

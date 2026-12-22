@@ -4291,6 +4291,16 @@ def binoculars_piece(out, w, d, colour=None):
     return _made_parts(out, [("foot", (0.30, 0.32, 0.36, 1.0), feet), ("post", (0.55, 0.57, 0.62, 1.0), posts), ("tube", tone(colour, (0.72, 0.24, 0.22, 1.0)), tubes)])
 
 
+def gold_grave_piece(out, w, d, colour=None):
+    """rooms-causes row 19: FireRed's gold grave (the Pokemon Tower), one to a cell: a low base, an upright stone with a rounded head and a darker plate on its face."""
+    base, stone, plate = [], [], []
+    for x, z in _along(w, d):
+        base.append(((x - 0.42, 0.0, z - 0.3), (x + 0.42, 0.18, z + 0.34)))
+        stone += [((x - 0.3, 0.18, z - 0.14), (x + 0.3, 0.86, z + 0.1)), ("disc", x, 0.86, z - 0.02, 0.3, 0.24, 20)]
+        plate.append(((x - 0.18, 0.38, z + 0.1), (x + 0.18, 0.78, z + 0.12)))
+    return _made_parts(out, [("base", (0.66, 0.52, 0.20, 1.0), base), ("stone", (0.93, 0.74, 0.22, 1.0), stone), ("plate", (0.55, 0.40, 0.10, 1.0), plate)])
+
+
 def rubble_piece(out, w, d, colour=None):
     """room-thing-makers: broken stone on each of its cells: three blocks of unlike sizes, turned about cell by cell so no two neighbours are the same."""
     big, small = [], []
@@ -7894,7 +7904,7 @@ def quay_rail_piece(out, w, d, colour=None):
 MAKERS.update({"round_window": round_window_piece, "quay_rail": quay_rail_piece, "stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece, "plaque": plaque_piece, "plinth": plinth_piece, "console": console_piece, "table_computer": table_computer_piece, "game_box": game_box_piece, "rack": rack_piece, "network": network_machine_piece, "rail": rail_piece, "conveyor": conveyor_piece, "fish_tank": fish_tank_piece, "stove": stove_piece, "flower_vase": flower_vase_piece, "orb_lamp": orb_lamp_piece, "glass_screen": glass_screen_piece, "crest": crest_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
-               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
+               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "gold_grave": gold_grave_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
 
 
 def made_how(rooms_data, name, kind):

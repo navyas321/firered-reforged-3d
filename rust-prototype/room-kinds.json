@@ -863,6 +863,12 @@
    "letsgo": [],
    "made": "quay_rail"
   },
+  "gold gravestone": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "gold_grave",
+   "repeat": true
+  },
   "round window": {
    "class": "wall",
    "letsgo": [],
@@ -5237,9 +5243,6 @@
   {
    "tileset": "secondary/pokemon_tower",
    "ids": [
-    "289",
-    "2dc",
-    "2dd",
     "291",
     "293",
     "2a5",
@@ -5257,7 +5260,17 @@
     "2e4"
    ],
    "kind": "gravestone",
-   "note": "headstone (gold or purple)"
+   "note": "purple headstone"
+  },
+  {
+   "tileset": "secondary/pokemon_tower",
+   "ids": [
+    "289",
+    "2dc",
+    "2dd"
+   ],
+   "kind": "gold gravestone",
+   "note": "gold headstone"
   },
   {
    "tileset": "secondary/pokemon_tower",

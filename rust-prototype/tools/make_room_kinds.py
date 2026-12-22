@@ -296,6 +296,7 @@ def make(names, root):
     kinds["fountain"] = {"class": "piece", "letsgo": [], "made": "pool"}
     # D-1389: a harbour's rails stand on floor as pieces; quay_room lays the handrail on each run.
     kinds["quay rail"] = {"class": "piece", "letsgo": [], "made": "quay_rail"}
+    kinds["gold gravestone"] = {"class": "piece", "letsgo": [], "made": "gold_grave", "repeat": True}
     kinds["porthole"] = {"class": "wall", "letsgo": [], "made": "porthole"}
     # the Fighting Dojo's two windows are round with a cross of bars (BUG-6804e1f8): Let's Go's window part is a square dark one.
     kinds["round window"] = {"class": "wall", "letsgo": [], "made": "porthole"}
