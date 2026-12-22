@@ -579,39 +579,61 @@ def cave_mouths(buildings):
     return {(int(b['tile'][0]) + dx, int(b['tile'][1]) + dz) for b in buildings if b.get('kind') == 'cave' for dx in (-1, 0, 1) for dz in (0, 1)}
 
 
-def drop_gate_foot(path, door, foot, over=0.3):
+def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     """BUG-7641b5a8 (route10-mouth-torn): a cave's gate moved onto FireRed's door cell keeps its foot at the height of the ledge it was modelled on, so its posts
-    ended in the air over the lower ground of the way. The lowest vertices of each `cave_gate` node standing within three cells of `door` (x, z) are set down to
-    `foot` where they stand more than `over` above it; the top stays. Returns how many vertices moved."""
+    ended in the air over the lower ground of the way. In each `cave_gate` node standing within three cells of `door` (x, z) every connected piece is judged by its
+    own lowest point: where that is more than `over` above `foot`, the piece's lowest vertices are set down to it; the top stays. A piece whose lowest point is
+    over `head` above the floor is the lintel's cap or the roof and stays. Heights and places are read through the node's parents (the scene's root holds the
+    model in centimetres). Returns how many vertices moved."""
+    import low_over_walked      # it imports this module
     with open(path, 'rb') as f:
         raw = bytearray(f.read())
     n = struct.unpack_from('<I', raw, 12)[0]
     j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
     moved = 0
-    for node in j.get('nodes', []):
-        if 'cave_gate' not in (node.get('name') or '') or 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+    for i, m in list(low_over_walked._nodes(j)):
+        node = j['nodes'][i]
+        if 'cave_gate' not in (node.get('name') or '') or abs(m[1][0]) > 1e-9 or abs(m[1][2]) > 1e-9 or abs(m[1][1]) < 1e-9:
             continue
-        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
-        places = []
+        rows, parent = [], {}
+
+        def find(k):
+            while parent.setdefault(k, k) != k:
+                parent[k] = parent[parent[k]]
+                k = parent[k]
+            return k
+
         for prim in j['meshes'][node['mesh']]['primitives']:
             a = j['accessors'][prim['attributes']['POSITION']]
             v = j['bufferViews'][a['bufferView']]
             step = v.get('byteStride', 12)
             at = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
-            places += [(at + k * step, a) for k in range(a['count'])]
-        world = [(off, a, [struct.unpack_from('<3f', raw, off)[k] * s[k] + t[k] for k in range(3)]) for off, a in places]
-        if not world or not any(abs(p[0] - door[0]) <= 3 and abs(p[2] - door[1]) <= 3 for _, _, p in world):
+            keys = []
+            for k in range(a['count']):
+                q = struct.unpack_from('<3f', raw, at + k * step)
+                world = [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]
+                keys.append(tuple(round(c, 3) for c in world))
+                rows.append((at + k * step, a, world, keys[-1]))
+            idx = [r[0] for r in _accessor(j, bytes(raw), start, prim['indices'])] if 'indices' in prim else list(range(a['count']))
+            for t0 in range(0, len(idx) - 2, 3):
+                for k in idx[t0 + 1:t0 + 3]:
+                    parent[find(keys[k])] = find(keys[idx[t0]])
+        if not any(abs(p[0] - door[0]) <= 3 and abs(p[2] - door[1]) <= 3 for _, _, p, _ in rows):
             continue
-        low = min(p[1] for _, _, p in world)
-        if low - foot <= over:
-            continue
-        local = (foot - t[1]) / s[1]
-        for off, a, p in world:
-            if p[1] <= low + 0.05:
-                struct.pack_into('<f', raw, off + 4, local)
-                if 'min' in a:
-                    a['min'][1] = min(a['min'][1], local)
-                moved += 1
+        pieces = collections.defaultdict(list)
+        for row in rows:
+            pieces[find(row[3])].append(row)
+        local = (foot - m[1][3]) / m[1][1]
+        for piece in pieces.values():
+            low = min(p[1] for _, _, p, _ in piece)
+            if not over < low - foot <= head:
+                continue
+            for off, a, p, _ in piece:
+                if p[1] <= low + 0.05:
+                    struct.pack_into('<f', raw, off + 4, local)
+                    if 'min' in a:
+                        a['min'][1] = min(a['min'][1], local)
+                    moved += 1
     if moved:
         text = json.dumps(j, separators=(',', ':')).encode()
         text += b' ' * (-len(text) % 4)

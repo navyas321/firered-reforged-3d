@@ -102,3 +102,22 @@ def test_a_cave_walls_face_reaches_its_cap(tmp_path):
     assert ys == [0.5, 1.0, 1.0, 1.0, 1.0, 1.0], ys
     assert hr.weld_cliff_lips(path) == 0
 
+
+def test_each_post_of_a_cave_gate_is_judged_by_its_own_foot(tmp_path):
+    # as the importer writes it: centimetres under a root that scales and shifts them onto the tiles; one post on the ground, one in the air, a cap over both
+    g = gf2glb.GLB()
+    mi = g.material('m', None, False, False, color=(0.5, 0.5, 0.5, 1.0))
+    ground = [(700.0, 873.0, 1800.0), (740.0, 873.0, 1800.0), (700.0, 1200.0, 1800.0)]
+    air = [(900.0, 963.0, 1800.0), (940.0, 963.0, 1800.0), (900.0, 1200.0, 1800.0)]
+    cap = [(700.0, 1210.0, 1800.0), (940.0, 1210.0, 1800.0), (700.0, 1230.0, 1800.0)]
+    prim = dict(attributes=dict(POSITION=g.acc(ground + air + cap, 'VEC3', minmax=True)), indices=g.acc(list(range(9)), 'SCALAR', comp=5125, target=34963),
+                material=mi, mode=4)
+    g.j['meshes'].append(dict(primitives=[prim]))
+    g.j['nodes'].append(dict(name='road_cave_gate_01', mesh=0))
+    g.j['nodes'].append(dict(name='letsgo_root', translation=[1.0, 0, 0], scale=[0.01, 0.01, 0.01], children=[0]))
+    g.j['scenes'][0]['nodes'].append(1)
+    path = str(tmp_path / 'two.glb')
+    g.save(path)
+    assert hr.drop_gate_foot(path, (9, 19), 8.73) == 2
+    ys = [round(v[1], 3) for _, _, t in world_fit.glb_triangles(path, materials=True) for v in t]
+    assert ys == [8.73, 8.73, 12.0, 8.73, 8.73, 12.0, 12.1, 12.1, 12.3], ys
