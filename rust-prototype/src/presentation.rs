@@ -11187,7 +11187,7 @@ mod sway_tests {
     fn a_frame_in_which_nothing_moves_marks_no_tree() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default())
-            .insert_resource(Preferences { effects: true, ..default() })
+            .insert_resource({ let mut p = Preferences::load(std::path::PathBuf::from("no-such-preferences.ini")); p.effects = true; p })
             .insert_resource(battle_screen::Screen::new(true))
             .init_resource::<super::super::battle_director::Director>()
             .init_resource::<Gust>()
@@ -11218,7 +11218,7 @@ mod sway_seen_tests {
     fn a_tree_nothing_of_which_is_drawn_is_not_swayed() {
         let mut app = App::new();
         app.insert_resource(Time::<()>::default())
-            .insert_resource(Preferences { effects: true, ..default() })
+            .insert_resource({ let mut p = Preferences::load(std::path::PathBuf::from("no-such-preferences.ini")); p.effects = true; p })
             .insert_resource(battle_screen::Screen::new(true))
             .init_resource::<super::super::battle_director::Director>()
             .init_resource::<Gust>()
@@ -11226,7 +11226,7 @@ mod sway_seen_tests {
             .add_systems(Update, (sway, |q: Query<Entity, (With<Sway>, Changed<Transform>)>, mut m: ResMut<Marked>| m.0 = q.iter().collect()).chain());
         let tree = || (Sway { base: Quat::IDENTITY, phase: 1.0, amount: 0.05 }, Transform::default());
         let w = app.world_mut();
-        let mut with_part = |w: &mut World, seen: bool| {
+        let mut with_part = |w: &mut bevy::ecs::world::World, seen: bool| {
             let mut view = ViewVisibility::default();
             if seen {
                 view.set();
