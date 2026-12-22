@@ -255,3 +255,20 @@ def test_the_ceiling_over_a_walked_cell_is_left_where_the_model_has_it():
     y = p['height'][p['level'][(2, 1)]]
     ceiling = ((1.6, y + 4.6, 0.7), (2.4, y + 5.5, 0.9), (2.1, y + 4.9, 1.3))
     assert cave_plan.cut_pieces(ceiling, cave_plan.bands(p)) is None
+
+
+def test_a_bare_wall_cell_is_a_made_block_and_a_lone_rock_is_none():
+    """BUG-0b7aa320: Victory Road's rows of wall cells stood as stone drums."""
+    fm = made_up()
+    p = cave_plan.plan(fm)
+    assert cave_plan.wall_cells(p['kind'], {(5, 3), (6, 3), (3, 1)}) == {(5, 3), (6, 3)}
+    assert cave_plan.wall_cells({(1, 1): 'rock', (0, 1): 'floor', (2, 1): 'floor', (1, 0): 'floor', (1, 2): 'floor'}, {(1, 1)}) == set(), 'a lone rock stays one'
+    out, _ = cave_plan.faces(fm, p, walls={(5, 3), (6, 3)})
+    inside = lambda q: all(4.5 <= v[0] <= 6.5 and 2.5 <= v[2] <= 3.5 for v in q)
+    flat = lambda q: max(v[1] for v in q) == min(v[1] for v in q)
+    lids = [q for q in out['wall'] if flat(q) and inside(q)]
+    high = max(p['height']) + 1.0
+    assert sorted(lids)[0][0][1] == high and len(lids) == 2, 'one lid a cell, over its neighbours floor'
+    assert not any(flat(q) and inside(q) and q[0][1] < high for k, qs in out.items() if k.startswith('floor') for q in qs), 'no floor under the block'
+    south = [q for q in out['wall'] if not flat(q) and inside(q) and all(v[2] == 3.5 for v in q)]
+    assert len(south) == 2 * cave_plan.RES and {max(v[1] for v in q) for q in south} == {high}, 'its south side on the cell line, up to the lid'

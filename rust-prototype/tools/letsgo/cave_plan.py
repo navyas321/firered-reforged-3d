@@ -268,10 +268,17 @@ def grid_of(fm, p):
     return [[at(i, j) for i in range(w * RES)] for j in range(h * RES)]
 
 
-def faces(fm, p, rock=None, made=False):
+def wall_cells(kind, cells):
+    """Which of `cells` are wall: rock cells beside rock or the map's edge. A lone blocked cell in open floor is a rock standing there, no wall."""
+    return {c for c in cells if kind.get(c) == 'rock' and any(kind.get((c[0] + dx, c[1] + dz), 'rock') == 'rock' for dx, dz in SIDES)}
+
+
+def faces(fm, p, rock=None, made=False, walls=()):
     """({kind: [quad]}, [(cell, side, height)] the sides beside water, for the banks rule). A quad is four (x, y, z) corners in order round it.
     Every sample of a top that is not kept is one floor quad; every side of every sample is one of the design's five cases. `rock(x, z, side)`:
-    how high the model's rock stands over the line behind that side, or None. `made`: a made cave, whose wall stands on the cell line."""
+    how high the model's rock stands over the line behind that side, or None. `made`: a made cave, whose wall stands on the cell line.
+    `walls` (BUG-0b7aa320): the rock cells Let's Go's model leaves bare, each a made wall: its sides on the cell lines and a lid, a block in the
+    cliff's picture (the fill stood a drum on each)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     kind, top = p['kind'], p['top']
     w_, h_ = w * RES, h * RES
@@ -326,6 +333,8 @@ def faces(fm, p, rock=None, made=False):
                     upright('wall', i, j, side, bottom[q], y)
                 elif kind.get(q) == 'water':
                     water.append((c, side, y))
+                elif q in walls:       # the made wall's own side closes it
+                    continue
                 else:       # rock, or the map's edge
                     if made:
                         continue
@@ -350,15 +359,31 @@ def faces(fm, p, rock=None, made=False):
             add('wall', [(cx - 0.5, low, z0), (cx - 0.5, low, z1), (cx - 0.5, y, z1), (cx - 0.5, y, z0)])
             add('wall', [(cx + 0.5, low, z1), (cx + 0.5, low, z0), (cx + 0.5, y, z0), (cx + 0.5, y, z1)])
     lowest = min([v for row in grid for v in row if v is not None] + list(bottom.values()) + [0.0])
+    walked = {c: p['height'][n] for c, n in p['level'].items()}
+    lid = {c: max([walked[(c[0] + dx, c[1] + dz)] for dx in (-1, 0, 1) for dz in (-1, 0, 1) if (c[0] + dx, c[1] + dz) in walked] or list(walked.values()) or [0.0]) + wall_height
+           for c in walls}
+    for c, high in sorted(lid.items()):
+        x, z = c
+        add('wall', [(x - 0.5, high, z - 0.5), (x + 0.5, high, z - 0.5), (x + 0.5, high, z + 0.5), (x - 0.5, high, z + 0.5)])
+        for dx, dz in SIDES:
+            q = (x + dx, z + dz)
+            if not (0 <= q[0] < w and 0 <= q[1] < h):
+                continue
+            for k in range(RES):       # seen from the neighbour: its samples along the shared line
+                i = q[0] * RES + (k if not dx else 0 if dx > 0 else RES - 1)
+                j = q[1] * RES + (k if not dz else 0 if dz > 0 else RES - 1)
+                under = lid[q] if q in lid else grid[j][i] if grid[j][i] is not None else lowest
+                if high - under > 1e-6:
+                    upright('wall', i, j, (-dx, -dz), under, high)
     add('top', [(-0.5, round(lowest - UNDER, 3), -0.5), (-0.5, round(lowest - UNDER, 3), h - 0.5), (w - 0.5, round(lowest - UNDER, 3), h - 0.5),
                 (w - 0.5, round(lowest - UNDER, 3), -0.5)])
     return out, water
 
 
-def lay(out, mid, fm, p, looks, rock=None, made=False):
+def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
     """The one writer of a cave's floor: `<mid>_floor.glb` in `out` and the grid of every walked sample. `looks`: dict(floor=(png, rate),
     cliff=(png, rate)). Returns (the grid, the sides beside water, the file's path)."""
-    made_faces_, water = faces(fm, p, rock, made)
+    made_faces_, water = faces(fm, p, rock, made, walls)
     pictures, rates = {}, {}
     for k in made_faces_:
         picture = looks['floor'] if k.startswith('floor') else looks['cliff']

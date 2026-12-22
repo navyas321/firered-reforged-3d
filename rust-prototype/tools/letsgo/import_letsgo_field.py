@@ -6494,6 +6494,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if md_l.get('lay'):
             log(f"{mid}: lay by default: {md_l['lay'].get('pieces', 0)} piece(s) of the model's ground laid on the walked height")
     if floor_plan:
+        floor_at = len(entries_out)
         entries_out.append(cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work))
     if holes is not None and mid in HARBOUR_MAPS:
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
@@ -6855,7 +6856,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if given:
             log(mid, 'blocked cells that take a low thing of the map: %d (no donor %d, plain building body %d)' % (
                 len(given), sum(1 for f in heights['fill'] if f.get('low') and tuple(f['cell']) in given and f.get('was') == 'nosource'), len(given & plain)))
-    sources = place_fills(kit_body - given)
+    # BUG-0b7aa320: in a planned cave a wall cell the model leaves bare gets the plan's made wall, and no fill stands on it (it stood a drum there)
+    made_walls = cave_plan.wall_cells(floor_plan['kind'], {tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'rock'}) if floor_plan else set()
+    if made_walls:
+        entries_out[floor_at] = cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work, made_walls)
+        log(mid, 'bare wall cells that take a made wall in place of a fill (BUG-0b7aa320):', len(made_walls))
+    sources = place_fills((kit_body - given) | made_walls)
     # pewter-ledge-corner (1.3.1): where two runs of the model's cliff stop short of each other, their cross-sections are carried to where they meet (ledge_corner)
     cliff_bridges, cliff_bridge_tris = ledge_corner.sources([os.path.join(out, os.path.basename(e['path'])) for e in entries_out if not e.get('fills') and e['path'].endswith('.glb')], models.work, mid)
     if cliff_bridges:
@@ -6878,7 +6884,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             for f in heights['fill']:
                 if tuple(f['cell']) in now:
                     f.pop('dropped', None)
-            sources = place_fills((dropped - now) | (kit_body - given))
+            sources = place_fills((dropped - now) | (kit_body - given) | made_walls)
             log(mid, 'fills dropped because they stood on a cell one walks on or over a way in:', len(dropped), '(%d of them take a low thing of the map)' % len(now))
         if sources or cliff_bridges:
             glb_merge.merge(sources + cliff_bridges, fills_path)
@@ -6902,6 +6908,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
     # off it); a cell whose fill was dropped, or that has none, keeps its cover and the game's own filler stands on it.
     for f in heights['fill']:
+        if tuple(f['cell']) in made_walls:
+            f['drawn'] = True       # its block is the floor file's: the game stands no cube in it
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
     # vp-cobble-rest (D-1273, G3): a stone cell the model's own wall (rock or building pieces) lies on is covered by it: the game stands its kit cube only where nothing of
@@ -7815,14 +7823,14 @@ def sevii_islands(maps):
                   key=lambda mid: (stand_in.ISLAND_TILESETS.index(stand_in.secondary(maps[mid])), mid))
 
 
-def cave_floor_scene(out, mid, fm, p, md_list, work):
+def cave_floor_scene(out, mid, fm, p, md_list, work, walls=()):
     """D-1352: a model cave's floor file, laid by the plan in the model's own floor and cliff pictures; returns its scene."""
     md = md_list[0]
     tmp = os.path.join(work, 'cave_floor')
     os.makedirs(tmp, exist_ok=True)
     whole = os.path.join(tmp, '%s_model.glb' % mid)
     gf2glb.convert(md['rec']['tmp'], md['rec']['texdir'], whole, root=md['root'])
-    _, _, path = cave_plan.lay(out, mid, fm, p, cave_plan.model_looks(whole, fm, tmp, mid))
+    _, _, path = cave_plan.lay(out, mid, fm, p, cave_plan.model_looks(whole, fm, tmp, mid), walls=walls)
     return dict(path='letsgo/%s' % os.path.basename(path), source="the cave's floor planned from FireRed's cells (D-1352), in the pictures of bin/archive/field/%s/%s.gfpak" % (md['area'], md['row']['model']),
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest())
 
