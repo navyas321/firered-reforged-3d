@@ -982,6 +982,38 @@ def rock_faces(cells, open_sides, ground, height, least):
     return dict(wall=quads)
 
 
+STEP_EDGE = 0.05      # tiles: how high a stone tread's front edge stands over the walked ground
+
+
+def rock_steps(fm, ground):
+    """sevii-rock-steps (BUG-9f535b9a): (treads, fronts) for FireRed's rock stairs (MB_ROCK_STAIRS), two treads a cell across the way up, each flat at the
+    ground of its middle and STEP_EDGE over it, with its front edge down to the ground there. The way down is the cell's lowest side; on level ground, south."""
+    w = len(fm['tiles'][0])
+    behaviours = fm.get('behaviors') or []
+    treads, fronts = [], []
+    for i, b in enumerate(behaviours):
+        if b != MB_ROCK_STAIRS:
+            continue
+        x, z = i % w, i // w
+        low = min(((0, 1), (0, -1), (1, 0), (-1, 0)), key=lambda d: ground(x + d[0] / 2, z + d[1] / 2))
+        if ground(x, z) - ground(x + low[0] / 2, z + low[1] / 2) <= 0.02:
+            low = (0, 1)
+        dx, dz = low
+        at = lambda s, t: (x + dx * s + abs(dz) * t, z + dz * s + abs(dx) * t)      # s: down the stairs, t: across them
+        for s0, s1 in ((-0.5, 0.0), (0.0, 0.5)):
+            top = ground(*at((s0 + s1) / 2, 0)) + STEP_EDGE
+            corners = [at(s, t) for s in (s0, s1) for t in (-0.5, 0.5)]
+            x0, x1 = min(c[0] for c in corners), max(c[0] for c in corners)
+            z0, z1 = min(c[1] for c in corners), max(c[1] for c in corners)
+            treads.append([(x0, top, z0), (x1, top, z0), (x1, top, z1), (x0, top, z1)])
+            # the edge's two ends, so ordered that its face looks down the stairs
+            a, c = at(s1, -0.5 * (dz - dx)), at(s1, 0.5 * (dz - dx))
+            ya, yc = min(ground(*a), top), min(ground(*c), top)
+            if top - min(ya, yc) > 0.005:
+                fronts.append([(a[0], top, a[1]), (a[0], ya, a[1]), (c[0], yc, c[1]), (c[0], top, c[1])])
+    return treads, fronts
+
+
 def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
     own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""

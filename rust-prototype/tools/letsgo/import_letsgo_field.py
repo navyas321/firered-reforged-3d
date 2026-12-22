@@ -7516,6 +7516,11 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         pictures['floor_plank'] = stand_in.plank_picture(pictures['floor_plank'], os.path.join(work, 'pier_planks.png'))
         rates['floor_plank'] = stand_in.PLANK_RATE
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
+    treads, fronts = stand_in.rock_steps(fm, ground)      # BUG-9f535b9a: FireRed's rock stairs are stone steps, not a flat floor
+    if treads:
+        faces_out.update(floor_step=treads, stepfront=fronts)
+        for kind in ('floor_step', 'stepfront'):
+            pictures[kind], rates[kind] = pictures['floor_rock'], rates['floor_rock']
     dst = os.path.join(out, '%s_ground.glb' % mid)
     stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
     if plan:      # the made rock's faces under a building's own plan (the fine grid, world_fit.SUB to a cell) lie inside the building: cut away, so a roof's corner over a rock cell shows no rock through it (Cape Brink (11, 14)); an L's open corner keeps its rock
