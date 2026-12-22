@@ -100,7 +100,7 @@ KIT = {"rock": ["buildmodel/kairiki_rock"], "healing machine": ["buildmodel/pc_m
 # the records machine and the wireless monitor are the PC on its desk the 1F PC is (the part of Bill's PC that the owner called great).
 PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 # ROOM-PIECES K7: the one piece a kind is named for, searched right after the room's own model and the kit's: the Centers' computer on its desk, for a room with none of its own.
-# (The first-aid box has no word above: Let's Go draws none outside a Center, so nothing is drawn.)
+# (The first-aid box has no word above: Let's Go has none, and the Center's first-aid box is made by rule on its cell: D-1288 drew nothing, the owner reversed it 12-21.)
 # A gym with no statue of its own (Viridian Gym) takes the League's statue: the champion room's figure (statue-whole-figure).
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
@@ -108,7 +108,7 @@ SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_di
           # day-care-pieces (12-21): the Day Care's counter group (Four Island: a 4-cell and a 2-cell arm) is the department store's counter section (a top and a front, one
           # cell wide: 1.0 x 1.8), laid whole along each arm, not a whole 6.9 x 2.8 counter of another building squeezed to 0.72. Route 5's Day Care has no counter.
           "counter": {"PokemonDayCare": {"piece": "t007r05/t007r0503_00:r0503_counter#lumps10"}},
-          "first-aid box": {"PokemonCenter": {"none": True}},
+          "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},
           # statue-figures-rest: FireRed draws a creature on the pedestal in these rooms (read from the tileset pictures: the plinth's upper half stands on the cell above), so
