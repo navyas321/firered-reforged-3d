@@ -21,6 +21,8 @@ REV = '037335f4c725d7c9aecdac87066f2002b4bd7e14'
 ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 WIDTH, HEIGHT = 240, 160
 NOISE_TILE, NOISE_PALETTE = 0x1F, 3
+# sBg1EndGraphic (teachy_tv.c): 8 x 2 tiles of BG1 at (20, 10), palette 0 (CopyToBgTilemapBufferRect_ChangePalette(.., 0x11) keeps the entries' own)
+END_CARD_TILES = [[0xD1 + i for i in range(8)], [0xE1 + i for i in range(8)]]
 
 
 def read_palettes(text):
@@ -119,6 +121,15 @@ def noise_tile(pixel):
     return [''.join('.' if pixel(NOISE_TILE, x, y) & 15 == 0 else ALPHABET[NOISE_PALETTE * 16 + (pixel(NOISE_TILE, x, y) & 15)] for x in range(8)) for y in range(8)]
 
 
+def end_card(pixel):
+    """The picture BG1 shows for 127 frames after the POKe DUDE has walked home (sBg1EndGraphic): 16 strings of 64 characters, ALPHABET[index] of palette 0 or '.' for index 0."""
+    rows = []
+    for tile_row in END_CARD_TILES:
+        for y in range(8):
+            rows.append(''.join('.' if pixel(t, x, y) & 15 == 0 else ALPHABET[pixel(t, x, y) & 15] for t in tile_row for x in range(8)))
+    return rows
+
+
 def grass_pattern(c_source):
     """sGrassAnimArray of teachy_tv.c: the 0 / 1 of each of its cells in order (8 to a line)."""
     import re
@@ -179,7 +190,7 @@ def main():
     sprites = dict(host=dict(frame_width=16, frame_height=32, **host), grass=dict(frame_width=16, frame_height=16, **grass), grass_pattern=pattern)
     # TeachyTvBg2AnimController: BG2's cells in rows 1-12, columns 2-27 are tile 0x1F of palette 3, flipped by Random() & 3 (bit 10 across, bit 11 down), every frame
     noise = noise_tile(pixel)
-    out = dict(revision=REV, alphabet=ALPHABET, noise=noise, colors=colors, screen=compose(raw('graphics/teachy_tv/screen.bin'), pixel),
+    out = dict(revision=REV, alphabet=ALPHABET, noise=noise, end_card=end_card(pixel), colors=colors, screen=compose(raw('graphics/teachy_tv/screen.bin'), pixel),
                title=compose(raw('graphics/teachy_tv/title.bin'), pixel),
                route1=dict(width=16 * BLOCKS_WIDE, height=16 * BLOCKS_HIGH, scroll=scroll, colors=r_colors, rows=r_rows), sprites=sprites)
     (ROOT / 'data/teachy_tv.json').write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')

@@ -1199,7 +1199,7 @@ class Wet(unittest.TestCase):
         self.assertEqual(after, [], "all of it was off the shore half")
         strips = wet_rules.shore_strips(self.POND, before, after)
         north = sorted(st[:4] for st in strips if st[9] == (0, 1))
-        self.assertEqual(north, [(x - 0.5, 0.5, x + 0.5, 0.5) for x in (2, 3, 4)], "one strip along each north shore edge that had foam (a triangle's middle) within 1.5 cells: the quad's two triangles' middles are 2.3 and 3.7")
+        self.assertEqual(north, [(x - 0.5, 0.5, x + 0.5, 0.5) for x in (2, 3, 4, 5)], "one strip along each north shore edge that had foam (a triangle's middle) within 1.5 cells (the quad's two triangles' middles are 2.3 and 3.7), and along the next, whose nearest foam is of the same shore (sea-foam-gap)")
         self.assertTrue(all(abs(st[5] + 0.47) < 1e-6 for st in strips), "at the foam's own height over the water")
         self.assertFalse([st for st in strips if st[9] == (0, -1)], "the south shore had none near")
         # An edge whose foam is still there after W5 is not given another.

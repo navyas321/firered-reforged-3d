@@ -698,6 +698,18 @@ pub struct LaidRow {
     pub long: usize,
 }
 
+/// A piece laid whole over a group is laid only when it overhangs the group's box by no more than this, in cells (room_cover.WHOLE_OVER).
+pub const WHOLE_OVER: f32 = 0.1;
+
+/// BUG-ed438ef8: whether the game lays a kind's whole piece (`piece` its width and depth, `squeeze` its own) on a plan piece. `group` is the box of its group in the piece's frame,
+/// None for a plan piece outside every group. A group too small for it (a Center's second, smaller counter) and a counter's single cell are left to the counter's bar.
+pub fn whole_is_laid(kind: &str, group: Option<[f32; 2]>, piece: [f32; 2], squeeze: [f32; 2], has_bar: bool) -> bool {
+    match group {
+        Some(want) => !has_bar || (piece[0] * squeeze[0] <= want[0] + WHOLE_OVER && piece[1] * squeeze[1] <= want[1] + WHOLE_OVER),
+        None => !(has_bar && kind == "counter"),
+    }
+}
+
 /// RC-11j made whole: the scale on a piece's own width and depth that keeps it within `want_w` x `want_d`: each axis squeezed as far as it
 /// must be, never stretched (height is never scaled).
 pub fn squeeze(want_w: f32, want_d: f32, own_w: f32, own_d: f32) -> [f32; 2] {
@@ -3277,6 +3289,18 @@ mod tests {
                 laid_row(i, at, q.front, size, scale, repeat, want_w)
             })
             .collect()
+    }
+
+    /// BUG-ed438ef8: the Indigo Plateau Center's counter. The whole U (6.92 x 2.92) is laid on its own 7 x 3 group, not on the small L group beside it and not shrunk onto the
+    /// single cell, where the bar stands; a kind with no bar is laid as before.
+    #[test]
+    fn a_whole_counter_is_laid_only_on_a_group_it_fits() {
+        let u = [6.92, 2.92];
+        assert!(whole_is_laid("counter", Some([6.92, 2.92]), u, [1., 1.], true));
+        assert!(!whole_is_laid("counter", Some([1.92, 1.92]), u, [1., 1.], true), "the small group");
+        assert!(!whole_is_laid("counter", None, u, [1., 1.], true), "the single cell");
+        assert!(whole_is_laid("machine", None, u, [1., 1.], true), "another kind's single cell is laid as before");
+        assert!(whole_is_laid("counter", Some([1.92, 1.92]), u, [1., 1.], false), "with no bar the piece is all there is");
     }
 
     /// receipts-12-06-19 (the owner, 12-05: "Mart counter has breaks; FireRed clerk fully enclosed by counter"): FireRed's Mart counter

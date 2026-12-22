@@ -3761,8 +3761,14 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).contains(pid.trim())
     }
 
+    /// A helper's own wait for another's file, in its script: what happens next is ordered by the file, never by how long PowerShell takes to start on a busy PC.
+    /// Bounded (two minutes) so a helper that never gets the file ends and the test fails instead of hanging.
+    fn awaits(file: &str) -> String {
+        format!("for ($i = 0; $i -lt 1200 -and -not (Test-Path '{file}'); $i++) {{ Start-Sleep -Milliseconds 100 }}")
+    }
+
     fn wait_for(file: &Path) {
-        for _ in 0..200 {
+        for _ in 0..1200 {
             if file.exists() {
                 return;
             }
@@ -3784,9 +3790,9 @@ mod tests {
     fn the_reading_starts_when_the_importer_has_begun_and_the_part_takes_it_up() {
         let dir = crate::testdir::TestDir::new("beside-order");
         let d = dir.path().to_string_lossy().replace('\'', "''");
-        let main = format!("Start-Sleep -Milliseconds 300; [Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 4; Set-Content '{d}\\main-ended' x");
-        // The reading is slow to start, as PowerShell is on a PC under load (a reading that waited for the whole of the main run's four seconds failed that way).
-        let side = format!("Start-Sleep -Seconds 6; Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
+        // The importer ends only once the reading has written its first file: the two ran beside each other, whatever a busy PC made each start cost.
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; Set-Content '{d}\\main-ended' x", awaits(&format!("{d}\\side-started")));
+        let side = format!("Set-Content '{d}\\side-started' x; Start-Sleep -Seconds 1; Set-Content '{d}\\side-ended' x");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
             let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
@@ -3827,12 +3833,13 @@ mod tests {
     fn an_importer_that_fails_ends_the_reading_and_shows_its_own_cause() {
         let dir = crate::testdir::TestDir::new("beside-main-fails");
         let d = dir.path().to_string_lossy().replace('\'', "''");
-        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 3; [Console]::Out.WriteLine('the field importer broke'); exit 3";
+        // The importer fails only once the reading has said its process id (on a busy PC it had been ended before it could).
+        let main = format!("[Console]::Out.WriteLine('== import_letsgo_field.py'); {}; [Console]::Out.WriteLine('the field importer broke'); exit 3", awaits(&format!("{d}\\side.pid")));
         let side = format!("Set-Content '{d}\\side.pid' $PID; Start-Sleep -Seconds 100");
         let cancel = AtomicBool::new(false);
         with_cx(&cancel, |cx| {
             let mut beside = BdBeside::Waiting { cmd: ps(&side), room: 0, work: dir.path().to_path_buf() };
-            let out = run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside);
+            let out = run_tool_beside(&mut ps(&main), cx, false, |_, _| {}, &mut beside);
             assert!(out.is_err());
             assert_eq!(cx.stop.as_ref().and_then(|s| s.cause.clone()).as_deref(), Some("the field importer broke"));
             wait_for(&dir.path().join("side.pid"));
