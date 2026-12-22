@@ -5038,6 +5038,9 @@ def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, 
         # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample. Before the
         # lay, so that a sample the closing marks is laid where the model has ground, never laid and marked both
         cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
+        if not firered:      # a ledge the model draws itself is not cut for the game to draw
+            ground = hole_lay.ModelGround(md['rec']['m'], md['root'], res, grid, md['offset'] + map_offset, cave=md['cave'])
+            cut_mark = hole_lay.keep_models_ledges(cut_mark, walk_holes, ground, grid, res, ground_cut.ledge_runs(fm))
     if not firered and (cut_mark is not None or walk_holes):
         cut_mark = lay_model_ground(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
     if cut_mark is not None and forced and not firered:
