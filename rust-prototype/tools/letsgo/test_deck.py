@@ -145,3 +145,26 @@ def test_the_deck_step_run_to_its_end_on_a_made_up_map(tmp_path):
         assert any(abs(v[1] - 0.5) < 0.01 for t in tris(model, 'grass') for v in t if abs(v[0] - x) <= 0.5 and abs(v[2] - z) <= 0.5), 'no hole on the neck'
     top = tris(dst, 'floor_deck')
     assert abs(area(top) - 10.0) < 1e-3 and tris(dst, 'deck_side') and tris(dst, 'deck_kerb')
+
+
+def test_the_map_step_writes_the_decks_mesh_names_it_and_cuts_the_models_planks(tmp_path):
+    """What the importer runs on a map: the files the map's entry names, its height file, the pictures taken from the models' own materials."""
+    import json
+    import stand_in
+    import wet_rules
+    from PIL import Image
+    w, h = 6, 6
+    tiles, cells = [['W'] * w for _ in range(h)], [LAWN] * (w * h)
+    for z in range(1, 4):
+        tiles[z][1], cells[z * w + 1] = '.', PLANK
+    m = dict(id='a', tiles=[''.join(r) for r in tiles], behaviors=[0] * (w * h), cells=cells, tilesets=['primary/general'])
+    pic = str(tmp_path / 'p.png')
+    Image.new('RGB', (8, 8), (90, 60, 30)).save(pic)
+    model = stand_in.write_faces(str(tmp_path / 'a.glb'), dict(roadbrige=[[(0.5, 0.0, 0.5), (1.5, 0.0, 0.5), (1.5, 0.0, 1.5), (0.5, 0.0, 1.5)]]), dict(roadbrige=pic), dict(roadbrige=0.25))
+    json.dump(dict(res=1, width=w, height=h, grid=[[0.0] * (w + 2) for _ in range(h + 2)], ponds=[], buildings=[]), open(tmp_path / 'a_height.json', 'w'))
+    json.dump({'a': dict(scenes=[dict(path='letsgo/a.glb', sha256='x')])}, open(tmp_path / 'scenery.json', 'w'))
+    assert wet_rules.apply(str(tmp_path), 'a', m, log=lambda s: None) is True
+    scenes = json.load(open(tmp_path / 'scenery.json'))['a']['scenes']
+    assert [s['path'] for s in scenes][:2] == ['letsgo/a.glb', 'letsgo/a_deck.glb'] and scenes[0]['sha256'] != 'x'
+    assert (tmp_path / 'a_deck.glb').exists()
+    assert wet_rules.apply(str(tmp_path), 'a', m, log=lambda s: None) is False, 'the step ran: the entry names the deck file'
