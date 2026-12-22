@@ -54,3 +54,23 @@ def test_the_rooms_own_flight_is_the_piece_raised_and_inside_its_cells(monkeypat
     assert found[0] is own, "the room's own flight, never a borrowed one"
     (x0, x1), (y0, y1), (z0, z1) = found[2]
     assert (x1 - x0) / U <= 1 + 1e-6 and (z1 - z0) / U <= 2 + 1e-6 and abs((y1 - y0) - rooms.STAIRS_REACH) < 1e-6
+
+
+def table():
+    import json
+    import os
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'rooms.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def test_no_row_forces_a_made_flight_on_a_gate_that_has_its_own():
+    """A made_by_rule row is read before the own flight: the gate houses hold none, and are on the own-flight list."""
+    t = table()
+    for n in ('Route11_EastEntrance_1F', 'Route12_NorthEntrance_1F', 'Route15_WestEntrance_1F', 'Route16_NorthEntrance_1F', 'Route18_EastEntrance_1F'):
+        assert rooms.made_how(t, n, 'stairs up') is None and rooms.STAIRS_CUT[n] == ('stairs up',), n
+
+
+def test_a_store_floor_with_no_flight_of_its_own_takes_the_made_one():
+    t = table()
+    for i in range(1, 6):
+        assert rooms.made_how(t, 'CeladonCity_DepartmentStore_%dF' % i, 'stairs up') == 'stairs_up'
