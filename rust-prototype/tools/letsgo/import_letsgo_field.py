@@ -802,6 +802,15 @@ def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
     return y2
 
 
+def terrace_tall(x, z, y, t, s, tx, tz, o):
+    """Whether the vertex (model units) stands above the wall's foot: more than WALL_FOOT over the walking height at its foot (`terrace_bend`'s names)."""
+    xt, zt = x * s + tx, z * s + tz
+    if t[0](xt, zt) is None:
+        return False
+    fx, fz = t[3](xt, zt)
+    return y * s + o > t[0](fx, fz) + WALL_FOOT
+
+
 def terrace_ground(fm, grid, res):
     """MC-10: the walking height of a map whose floor has several levels, as one smooth function: between the centres of cells one walks on
     it is the straight line from one centre's height to the next (a drop of a level becomes a ramp over the cell, never a step within
@@ -6087,6 +6096,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
                 return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
+            bend_fn.tall = lambda x, z, y, tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace: terrace_tall(x, z, y, t, s, tx, tz, o)
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
             # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
             if scenery_kinds.is_floor_face(name, ny, True):
