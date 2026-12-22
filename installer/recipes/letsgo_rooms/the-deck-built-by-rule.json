@@ -1,0 +1,9 @@
+{
+  "id": "the-deck-built-by-rule",
+  "areas": [
+    "SSAnne_Deck"
+  ],
+  "changes": "The S.S. Anne's deck is built on FireRed's own cells from Let's Go's planks, rail and hull: one straight rail round the bow, a whole cabin with its doorway, windows and portholes, deck chairs and cargo as FireRed draws them",
+  "gains": "a whole deck",
+  "at": "1.4.0"
+}

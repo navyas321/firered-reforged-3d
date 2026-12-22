@@ -3208,7 +3208,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     heights = json.load(open(hpath, encoding='utf-8'))
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']]
     res = heights['res']
-    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water to look at
+    roofed = area_rules.roofed_water(fm) | area_rules.cycling_water(fm)      # BUG-1aadb31e, BUG-18d92d0a: water to look at, whatever the collision says
     if roofed:
         fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
     sunk_sheets = sink_pool_water(dict(fm, id=mid), files, heights['grid'], res, log)

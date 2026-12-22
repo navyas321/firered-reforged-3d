@@ -144,7 +144,7 @@ def test_a_cell_one_walks_on_shows_its_firered_class_in_the_donors_picture_of_th
             'cliff01_com_sand01_com': ['cliff01_com', 'sand01_com'], 'wall': ['cliff09_com']}
     faces = [('grass01_com_soil01_com', up), ('grass02_com', big), ('cliff01_com_sand01_com', up), ('wall', side), ('wall', side)]
     assert stand_in.class_pictures(faces, pics.get, 'm') == dict(grass=('grass02_com', 'grass02_com'), path=('soil01_com', 'grass01_com_soil01_com'),
-                                                                 sand=('sand01_com', 'cliff01_com_sand01_com'), rock=('cliff01_com', 'cliff01_com_sand01_com'))
+                                                                 sand=('sand01_com', 'cliff01_com_sand01_com'), rock=('rock01_com', None))
     assert stand_in.pictures_in('grass01_com_soil01_com', ['soil01_com', 'grass01_com', 'grass01', 'sand01_com']) == ['grass01_com', 'soil01_com']
     try:
         stand_in.class_pictures(faces[:2], pics.get, 'one_island')
@@ -670,13 +670,8 @@ def test_a_class_never_wears_a_picture_the_donor_shows_on_more_steep_area_than_f
     faces = [('cliff02_area02_grass01_com', big), ('cliff02_area02', up), ('cliff02_area02', side), ('cliff02_area02', side), ('cliff02_area02', side), ('rock01_com', small), ('grass01_com', up), ('soil01_com', up), ('sand01_com', up)]
     got = stand_in.class_pictures(faces, of, 'm')
     assert got['rock'][0] == 'rock01_com'
-    # without a flat rock picture the import stops and names the class: no side picture is laid flat
-    try:
-        stand_in.class_pictures([f for f in faces if f[0] != 'rock01_com'], of, 'm')
-    except stand_in.SeviiError as e:
-        assert 'rock' in str(e)
-    else:
-        raise AssertionError('a class whose only picture is a cliff side must stop the import')
+    # with no flat rock face on the donor the rock's picture is still the named one: no side picture is laid flat
+    assert stand_in.class_pictures([f for f in faces if f[0] != 'rock01_com'], of, 'm')['rock'] == ('rock01_com', None)
     assert stand_in.CLASS_DONORS['rock'] == ('area02', 'town001_00') and stand_in.CLASS_DONORS['sand'] == ('area02', 'road020_00')
     assert stand_in.CLASS_DONORS['path'] == ('area02', 'road022_00'), 'the islands\' paths wear a Kanto route\'s light soil'
 

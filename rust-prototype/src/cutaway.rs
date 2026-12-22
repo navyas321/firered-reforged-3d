@@ -99,7 +99,7 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 }
 
 /// People and items within view that the fade also opens a line to, and how far from RED they may stand (tiles).
-pub const OTHERS_MOST: usize = 4;
+pub const OTHERS_MOST: usize = 12;
 pub const OTHERS_WITHIN: f32 = 7.0;
 
 /// FireRed's camera looks down, so a house hides nobody; ours looks from the south. What stands between the camera and a person, a trainer or an item ball near RED
@@ -459,12 +459,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_nearest_few_in_view_are_looked_at_and_the_shader_looks_at_as_many() {
+    fn all_in_view_are_looked_at_and_the_shader_looks_at_as_many() {
         let red = [10., 1.15, 10.];
         let heads: Vec<[f32; 3]> = [6., 1., 3., 2., 5., 20.].iter().map(|d| [10. + d, 1.15, 10.]).collect();
-        assert_eq!(others(red, &heads).iter().map(|h| h[0] - 10.).collect::<Vec<_>>(), vec![1., 2., 3., 5.]);
+        assert_eq!(others(red, &heads).iter().map(|h| h[0] - 10.).collect::<Vec<_>>(), vec![1., 2., 3., 5., 6.]);
+        // BUG-a5b2d00c: the most people any outdoor map has within 7 cells of a walked cell is 11 (Three Island): none is left out
+        let crowd: Vec<[f32; 3]> = (0..11).map(|i| [10. + 0.6 * i as f32, 1.15, 10.]).collect();
+        assert_eq!(others(red, &crowd).len(), 11);
         assert!(others(red, &[[10., 1.15, 18.]]).is_empty());
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         assert!(shader.contains(&format!("others: array<vec4<f32>, {OTHERS_MOST}>")) && shader.contains(&format!("i < {OTHERS_MOST}u")));
+        let lowered = include_str!("../shaders/letsgo_lowered.wgsl").replace("\r\n", "\n");
+        assert!(lowered.contains(&format!("others: array<vec4<f32>, {OTHERS_MOST}>")) && lowered.contains(&format!("i < {OTHERS_MOST}u")), "both shaders look at as many as the Rust list holds");
     }
 }
