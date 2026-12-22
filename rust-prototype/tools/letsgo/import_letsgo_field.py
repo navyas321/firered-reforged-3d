@@ -3366,6 +3366,18 @@ def block_mate(fm, entry, entries, own_doors, ours):
     return next((o for o in entries if o is not entry and tuple(o['at']) in own_doors and {tuple(c) for c in o['cells']} & block), None)
 
 
+PORCH_FOOT = 0.5      # tiles over the building's floor: a porch, a step or a rail stands on the floor
+PORCH_HIGH = 1.25     # tiles over the floor: and reaches no higher than this
+
+
+def may_be_porch(part, floor):
+    """mart-roof-floats (BUG-3e281cee): whether a part of a building can be a porch or a step at all: it stands on the floor, is low, and is no wall.
+    A roof's eave ring, a canopy or a wall is never one: taken off whole, it leaves a level of the building with nothing drawn (Viridian's Mart: its
+    roof's three lower rings, over one walked cell at one side, went all round, and the roof floated over the walls)."""
+    ys = [v[1] for _, tri in part['tris'] for v in tri]
+    return bool(ys) and min(ys) - floor <= PORCH_FOOT and max(ys) - floor <= PORCH_HIGH and not all('wall' in (n or '').lower() for n, _ in part['tris'])
+
+
 def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
     """The parts of a placed building (a porch, steps) that stand over a cell one walks on, each judged alone, taken off `keep`, and with them the
     rest of any material whose parts all stand outside the door's wall (a porch is made of one material, some of its parts cover a cell only with
@@ -3373,13 +3385,13 @@ def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True
     low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     off = set()
     for p in parts:
-        if p['kind'] == 'building':
+        if p['kind'] == 'building' and may_be_porch(p, low):
             cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
             if cells:
                 off.add(p['key'])
     first = lambda p: sorted({n for n, _ in p['tris']})[0] if p['tris'] else None
     for m in {first(p) for p in parts if p['key'] in off}:
-        group = [p for p in parts if p['kind'] == 'building' and first(p) == m]
+        group = [p for p in parts if p['kind'] == 'building' and first(p) == m and may_be_porch(p, low)]
         if group and all(beyond_door(p, door) for p in group):
             off |= {p['key'] for p in group}
     return set(keep) - off
@@ -4131,7 +4143,8 @@ def over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log):
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS} | {tuple(c) for c in e['cells']} | {tuple(c) for c in (pl.get('cut') or ())}
-    res = area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']], lambda p: beyond_door(orig[p['key']], d), allow=lambda sl: door_stays(pl, d, e, sl))
+    foot = min((v[1] for p in orig.values() for _, tri in p['tris'] for v in tri), default=0.0)
+    res = area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']], lambda p: beyond_door(orig[p['key']], d) and may_be_porch(orig[p['key']], foot), allow=lambda sl: door_stays(pl, d, e, sl))
     if res['off']:
         pl = dict(pl, keep=set(pl['keep']) - res['off'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): {len(res["off"])} porch or step part(s) of {rec["name"]} {d["node"]} over cells FireRed walks are not drawn (OVER-WALKED rule B)')
