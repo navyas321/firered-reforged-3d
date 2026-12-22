@@ -985,9 +985,16 @@ def rock_faces(cells, open_sides, ground, height, least):
     return dict(wall=quads)
 
 
-def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
+def foot_of(ground):
+    """Rule C (BUG-74a32a17): the ground a made-rock vertex stands over, the highest floor that touches its place: the game lowers the rock toward it and never
+    under it, so a side whose top edge carries a walked floor stays."""
+    return lambda x, z: max(ground(x + dx, z + dz) for dx in (-0.05, 0.05) for dz in (-0.05, 0.05))
+
+
+def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None, foot=None):
     """The faces as one glb: a mesh per kind ('floor', 'wall') in its picture (`pictures[kind]`, a png) mapped at the donor's
-    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height."""
+    own rate (`rates[kind]`, picture units to a tile): a floor by its x and z, a wall by its length along and its height. `foot` (foot_of): every mesh that is
+    no floor carries in a second UV set the ground under each vertex, the mark of made rock the camera lowers."""
     from gf2glb import GLB
     g = GLB()
     g.j['nodes'].append(dict(name='sevii', children=[]))
@@ -1019,6 +1026,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         mid = g.material('sevii_' + kind, pictures[kind], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        if foot and not kind.startswith('floor'):
+            prim['attributes']['TEXCOORD_1'] = g.acc([(foot(p[0], p[2]), 0.0) for p in pos], 'VEC2')
         g.j['meshes'].append(dict(name=kind, primitives=[prim]))
         g.j['nodes'].append(dict(name=kind, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)
@@ -1042,6 +1051,8 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
         mid = g.material('sevii_cliff_%d' % n_, mesh_pictures[mat], False, False)
         prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc(nrm, 'VEC3'), TEXCOORD_0=g.acc(uv, 'VEC2')),
                     indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mid)
+        if foot:
+            prim['attributes']['TEXCOORD_1'] = g.acc([(foot(p[0], p[2]), 0.0) for p in pos], 'VEC2')
         g.j['meshes'].append(dict(name='cliff_%d' % n_, primitives=[prim]))
         g.j['nodes'].append(dict(name='cliff_%d' % n_, mesh=len(g.j['meshes']) - 1))
         g.j['nodes'][0]['children'].append(len(g.j['nodes']) - 1)

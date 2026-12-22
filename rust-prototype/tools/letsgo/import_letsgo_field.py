@@ -7228,7 +7228,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         rates['floor_plank'] = stand_in.PLANK_RATE
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
     dst = os.path.join(out, '%s_ground.glb' % mid)
-    stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
+    stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures, foot=stand_in.foot_of(ground))
     if plan:      # the made rock's faces under a building's own plan (the fine grid, world_fit.SUB to a cell) lie inside the building: cut away, so a roof's corner over a rock cell shows no rock through it (Cape Brink (11, 14)); an L's open corner keeps its rock
         cut = fence_run.cut_samples(dst, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor'))
         if cut:
@@ -7303,7 +7303,7 @@ def cave_rock(mid, fm, out, scenes, heights, work, log=print, stone=None):
         glb_merge.merge([(path, [(float(x), ground(x, z), float(z), k if ky == 1.0 else (k, k * ky, k)) for x, z in sorted(cells)])], dst)
     else:
         made = stand_in.rock_faces(cells, open_sides, ground, looks['wall_height'], lambda x, z: stand_in.rock_least(ground, x, z))
-        stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])))
+        stand_in.write_faces(dst, made, dict(wall=picture), dict(wall=stand_in.picture_rate(faces, looks['wall'])), foot=stand_in.foot_of(ground))
     for x, z in cells:
         heights['cover'][z][x] = 1.0
     # a box with no top (a lone one) shows no cover samples: the walls file must still not list its cell (walls_without_no_cube)
@@ -7917,7 +7917,7 @@ def make_sevii(mid, fm, models, out, log=print):
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, donor_glb, faces, work, '%s_%s' % (area, name), faces_out, pics_, rates_)
         sevii_ceiling_lids(faces_out, pics_, rates_, ceiling, donor_glb, faces, os.path.join(work, '%s_%s_ceiling.png' % (area, name)))
-        stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics)
+        stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics, foot=stand_in.foot_of(ground))
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()),
                 dict(path='letsgo/%s' % os.path.basename(floor_path), source='made by rule (D-1352) from FireRed\'s cells and bin/archive/field/%s/%s.gfpak' % (area, name),

@@ -272,3 +272,24 @@ def test_a_bare_wall_cell_is_a_made_block_and_a_lone_rock_is_none():
     assert not any(flat(q) and inside(q) and q[0][1] < high for k, qs in out.items() if k.startswith('floor') for q in qs), 'no floor under the block'
     south = [q for q in out['wall'] if not flat(q) and inside(q) and all(v[2] == 3.5 for v in q)]
     assert len(south) == 2 * cave_plan.RES and {max(v[1] for v in q) for q in south} == {high}, 'its south side on the cell line, up to the lid'
+
+
+def test_made_rock_carries_its_foot_and_a_floor_none(tmp_path):
+    """Rule C (BUG-74a32a17): the game lowers a made-rock vertex toward the ground under it, never under a floor that touches it."""
+    from PIL import Image
+    import json as json_
+    import struct
+    import stand_in
+    fm = made_up()
+    p = cave_plan.plan(fm)
+    looks = {}
+    for name in ('floor', 'cliff'):
+        Image.new('RGB', (4, 4)).save(tmp_path / (name + '.png'))
+        looks[name] = (str(tmp_path / (name + '.png')), 1.0)
+    _, _, path = cave_plan.lay(str(tmp_path), 'made_up_cave', fm, p, looks, walls={(5, 3), (6, 3)})
+    b = open(path, 'rb').read()
+    j = json_.loads(b[20:20 + struct.unpack_from('<I', b, 12)[0]])
+    marked = {m['name']: 'TEXCOORD_1' in m['primitives'][0]['attributes'] for m in j['meshes']}
+    assert marked['wall'] and not any(v for k, v in marked.items() if k.startswith('floor')), marked
+    foot = stand_in.foot_of(lambda x, z: 1.0 if z < 2.5 else 0.0)
+    assert foot(3.0, 2.5) == 1.0 and foot(3.0, 3.0) == 0.0, 'the higher floor at a step, so a riser under it stays'

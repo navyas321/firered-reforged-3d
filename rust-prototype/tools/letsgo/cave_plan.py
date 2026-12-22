@@ -389,8 +389,10 @@ def lay(out, mid, fm, p, looks, rock=None, made=False, walls=()):
         picture = looks['floor'] if k.startswith('floor') else looks['cliff']
         pictures[k], rates[k] = picture
     path = os.path.join(out, '%s_floor.glb' % mid)
-    stand_in.write_faces(path, made_faces_, pictures, rates)
-    return grid_of(fm, p), water, path
+    grid = grid_of(fm, p)
+    on = filled(grid)
+    stand_in.write_faces(path, made_faces_, pictures, rates, foot=stand_in.foot_of(lambda x, z: terrain.sample(RES, on, x, z)))
+    return grid, water, path
 
 
 def own_floor(p_of, res, grid, holes, offset):
