@@ -6900,7 +6900,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         entries_out[floor_at] = cave_floor_scene(out, mid, fm, floor_plan, md_list, models.work, made_walls)
         log(mid, 'bare wall cells that take a made wall in place of a fill (BUG-0b7aa320):', len(made_walls))
     floor_y = lambda x, z: max(floor_plan['top'][(x, z)]) if floor_plan and (x, z) in floor_plan['top'] else terrain.sample(res, grid, x, z)
-    stones, stone_scene = cave_stones_scene(out, mid, fm, floor_y, models.work) if floor_plan else (set(), None)
+    lone = {tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'rock' and floor_plan['kind'].get(tuple(f['cell'])) == 'rock'} - made_walls if floor_plan else set()
+    stones, stone_scene = cave_stones_scene(out, mid, fm, floor_y, models.work, lone) if floor_plan else (set(), None)
     if stone_scene:
         entries_out.append(stone_scene)
         for x, z in stones:
@@ -7911,13 +7912,14 @@ def cave_stone_piece(work, size, cell, fm):
     return dst
 
 
-def cave_stones_scene(out, mid, fm, height, work):
+def cave_stones_scene(out, mid, fm, height, work, lone=()):
     """A model cave keeps every boulder and rubble FireRed draws (R15; the plan lays floor under each and cuts the model's rock there): a rock of its size on its cell, as
-    a made cave has. Returns (the cells, the scene or None)."""
+    a made cave has. `lone` (cave-stones-grass-tops): the rock cells that stand alone in open floor, no made wall: each takes the cave's own boulder, never a fill from
+    outdoors (a tan cap with a grass top). Returns (the cells, the scene or None)."""
     placed, cells = {}, set()
     for z, row in enumerate(fm['tiles']):
         for x in range(len(row)):
-            size = stand_in.rock_thing(fm, x, z)
+            size = stand_in.rock_thing(fm, x, z) or ('boulder' if (x, z) in lone else None)
             if size:
                 cells.add((x, z))
                 placed.setdefault(cave_stone_piece(work, size, (x, z), fm), []).append((float(x), round(height(x, z), 3), float(z)))
