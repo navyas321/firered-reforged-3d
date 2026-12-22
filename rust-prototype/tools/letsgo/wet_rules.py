@@ -273,12 +273,15 @@ def sink_pool_water(fm, files, grid, res, log=print):
     changed = set()
     for old, new in sorted(moves.items()):
         near = {(x + a, z + b) for g, _, _ in pools for x, z in g for a in range(-4, 5) for b in range(-4, 5)}
-        away = sorted(c for c, y in sheet.items() if abs(y - old) <= 0.3 and c not in near)
+        level_ = {c for c, y in sheet.items() if abs(y - old) <= 0.3}
+        bodies = joined(level_)      # each water at this height that is one sheet; one that no pool lies in stays where it is
+        own = set().union(*[b for b in bodies if any(b & g for g, _, _ in pools)] or [set()])
+        away = sorted(own - near)      # a pool's sheet that runs on out of the pens is one water: left whole
         if away:
             log('%s: pit-walls: a walled pool stands at %.2f above its land, but water at that level also lies at %s: left as it is' % (fm.get('id', '?'), old, away[:6]))
             continue
         for f in files:
-            if shift_water(f, old, new - old):
+            if shift_water(f, old, new - old, only=own if level_ - own else None):
                 changed.add(f)
         log('%s: pit-walls: the water of the walled pools brought from %.2f to %.2f, under the land round them' % (fm.get('id', '?'), old, new))
     return sorted(changed)
@@ -904,10 +907,11 @@ def drop_duplicate_sheets(files, level=None, lakes=()):
     return dropped
 
 
-def shift_water(path, old, dy, reach=0.3):
+def shift_water(path, old, dy, reach=0.3, only=None):
     """water-body (one level per body): moves the water of the file `path` that stands at `old` (the world height of a primitive's middle within `reach` of it: the
     sheet, its waves' foam, a rock named for the sea) up by `dy`, in place; every other primitive stays. A primitive whose positions another primitive of the file
-    that stays shares is not moved: it is named in the error (loud, never half moved). Returns the number of primitives moved."""
+    that stays shares is not moved: it is named in the error (loud, never half moved). `only`: cells; then no more than the vertices standing on or at the edge of
+    those cells move (another body at the same height stays). Returns the number of primitives moved."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -929,7 +933,7 @@ def shift_water(path, old, dy, reach=0.3):
                 water = scenery_kinds.is_water(own) or lg in (gf2glb.KIND_WATER, gf2glb.KIND_WAVE) or own.startswith('wave')
                 ys = [m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3] for x, y, z in harbour_rules._accessor(j, bytes(b), start, acc)]
                 if water and ys and abs(sum(ys) / len(ys) - old) <= reach:
-                    moves[acc] = dy / m[1][1]
+                    moves[acc] = (dy / m[1][1], m)
                 else:
                     stays.add(acc)
         for c in nd.get('children', []):
@@ -938,17 +942,22 @@ def shift_water(path, old, dy, reach=0.3):
         raise ValueError('%s: a water mesh several nodes draw cannot be moved by one number' % path)
     if moves.keys() & stays:
         raise ValueError('%s: positions shared by water that moves and a primitive that stays: accessors %s' % (path, sorted(moves.keys() & stays)))
-    for acc, d in moves.items():
+    for acc, (d, m) in moves.items():
         a = j['accessors'][acc]
         v = j['bufferViews'][a['bufferView']]
         off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
         stride = v.get('byteStride', 12)
         for k in range(a['count']):
             o = off + k * stride + 4
+            if only is not None:
+                x, y, z = struct.unpack_from('<3f', b, o - 4)
+                wx, wz = (m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in (0, 2))
+                if not any((round(wx + a_), round(wz + b_)) in only for a_ in (-0.01, 0.0, 0.01) for b_ in (-0.01, 0.0, 0.01)):
+                    continue
             b[o:o + 4] = struct.pack('<f', struct.unpack_from('<f', b, o)[0] + d)
         if 'min' in a:
-            a['min'][1] += d
-            a['max'][1] += d
+            ys = [struct.unpack_from('<f', b, off + k * stride + 4)[0] for k in range(a['count'])]      # as written: with `only`, some stayed
+            a['min'][1], a['max'][1] = min(ys), max(ys)
     if moves:
         js = json.dumps(j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)

@@ -254,6 +254,31 @@ class Wet(unittest.TestCase):
         self.assertEqual({round(v[1], 3) for _, t in hr.triangles(water) for v in t} if hasattr(hr, 'triangles') else {round(v[1], 3) for _, t, _uv in hr.triangles_uv(water) for v in t}, {-0.1})
         self.assertEqual(wet_rules.sink_pool_water(fm, [path, water], grid, 1, lambda *a: None), [], 'once under the land, it stays')
 
+    def test_a_pens_pool_is_brought_down_though_another_water_stands_at_the_same_height_away_from_it(self):
+        """BUG-f9d22097, Fuchsia's west pond: the sheet stood 0.83 over the ground round the pen, one looked under its edge into the pit, and the rule
+        left it because water at that height also lay at (15, 8): a body of its own, which stays where it is."""
+        folder = tempfile.mkdtemp()
+        tiles = ['............', '.XXX........', '.XWX........', '.XXX........', '............']
+        grid = [[0.0] * 12 for _ in range(5)]
+        for z in (1, 2, 3):
+            for x in (1, 2, 3):
+                grid[z][x] = -1.0
+        path = os.path.join(folder, 'ground.glb')
+        hr.write_walk(path, [((x, z), 'grass01_com') for z in range(5) for x in range(12)], {}, [], grid, 1)
+        g = gf2glb.GLB()
+        mi = g.material('sea_com', None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=SHADER)
+        pos = [(x, 0.5, z) for x0 in (1.5, 8.5) for x, z in ((x0, 1.5), (x0 + 1, 1.5), (x0 + 1, 2.5), (x0, 2.5))]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 8, 'VEC3'), TEXCOORD_0=g.acc([(q[0], q[2]) for q in pos], 'VEC2')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='water', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        water = os.path.join(folder, 'water.glb')
+        g.save(water)
+        self.assertEqual(wet_rules.sink_pool_water(fm_of(tiles), [path, water], grid, 1, lambda *a: None), [water])
+        got = {(round(v[0]) > 5, round(v[1], 3)) for _, t, _uv in hr.triangles_uv(water) for v in t}
+        self.assertEqual(got, {(False, -0.1), (True, 0.5)})
+
     def test_a_walled_pocket_that_is_not_under_the_land_beyond_is_left_alone(self):
         self.assertEqual(self.pen(self.WALLED, 0.05)['raised'], [])
         self.assertEqual(self.pen(self.WALLED, -0.05)['raised'], [], "a hair under the land: not a pit")
