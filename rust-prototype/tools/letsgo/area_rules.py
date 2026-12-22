@@ -3287,12 +3287,15 @@ _LINES = {
     ('secondary/fuchsia_city', 'hedge'): (0x293, 0x294, 0x295, 0x29B, 0x29C),             # the pens' hedge walls
     ('secondary/fuchsia_city', 'kerb'): (0x338,),                                         # a low grey stone wall
     ('primary/general', 'hedge'): (0x005, 0x13D, 0x13E, 0x13F),                           # round clipped bushes and the flat hedge rows
+    # Vermilion's gangway to the S.S. ANNE (x 23, z 35..39): its striped awning, the paving under it and plain pier paving. No post, no rail: nothing stands there.
+    ('secondary/vermilion_city', 'bare'): (0x2D5, 0x2DD),
+    ('primary/general', 'bare'): (0x1C1,),
 }
 LINE_METATILES = {(tileset, m): kind for (tileset, kind), ids in _LINES.items() for m in ids}
 
 
 def line_kind(fm, x, z):
-    """'fence', 'hedge' or 'kerb' for a blocked cell of `_LINES`, else None."""
+    """'fence', 'hedge', 'kerb' or 'bare' (nothing stands there) for a blocked cell of `_LINES`, else None."""
     metatile = fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff
     tilesets = fm.get('tilesets') or []
     index = 0 if metatile < 640 else 1
@@ -3771,6 +3774,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 continue
             kind = fill_kind(fm, x, z)
             made = line_kind(fm, x, z)
+            if made == 'bare':
+                cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
+                continue
             if made in ('hedge', 'kerb'):
                 out.append(dict(cell=[x, z], kind=kind, scale=1.0, shrunk=False, intrudes=0, low=True, source=dict(
                     # one file a colour: a kerb is the stone of its own metatile, so the metatile is in the model's name
