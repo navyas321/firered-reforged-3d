@@ -15820,12 +15820,23 @@
             3
           ],
           [
-            26,
-            3
-          ],
-          [
             25,
             4
+          ]
+        ],
+        "group": null,
+        "kind": "papers",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            26,
+            3
           ],
           [
             26,
@@ -15834,10 +15845,10 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "east",
         "size": [
           1.9199999570846558,
-          1.9199999570846558
+          0.9200000166893005
         ]
       },
       {
@@ -16159,7 +16170,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "south",
         "size": [
           0.9200000166893005,
@@ -43422,7 +43433,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "east",
         "size": [
           1.9199999570846558,
@@ -43830,7 +43841,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "south",
         "size": [
           0.9200000166893005,
@@ -45134,7 +45145,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "east",
         "size": [
           1.9199999570846558,
@@ -45425,7 +45436,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "east",
         "size": [
           1.9199999570846558,
@@ -68269,7 +68280,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "west",
         "size": [
           1.9199999570846558,
@@ -69380,7 +69391,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "west",
         "size": [
           1.9199999570846558,
@@ -69569,7 +69580,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "west",
         "size": [
           1.9199999570846558,
@@ -70305,7 +70316,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "west",
         "size": [
           1.9199999570846558,
@@ -71227,7 +71238,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "east",
         "size": [
           1.9199999570846558,
@@ -72349,7 +72360,7 @@
           ]
         ],
         "group": null,
-        "kind": "computer",
+        "kind": "papers",
         "side": "east",
         "size": [
           3.9200000762939453,
