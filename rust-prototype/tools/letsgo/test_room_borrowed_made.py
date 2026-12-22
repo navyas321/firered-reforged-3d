@@ -63,7 +63,7 @@ def test_the_table_makes_the_pieces_the_models_have_no_part_for_and_only_those()
     t = table()
     for room in ("VermilionCity_Mart", "SixIsland_Mart"):
         assert rooms.made_how(t, room, "drinks fridge") == "fridge" and rooms.made_how(t, room, "poster") == "panel"
-    assert rooms.made_how(t, "TrainerTower_5F", "pillar") == "pillar"
+    assert rooms.made_how(t, "TrainerTower_5F", "pillar") == "drum"
     assert rooms.made_how(t, "PokemonMansion_2F", "vent") == "vent"
     assert rooms.made_how(t, "FuchsiaCity_Gym", "picture") == "panel"
     assert rooms.made_how(t, "OneIsland_PokemonCenter_1F", "cable") == "cable", "FireRed draws the cable there: it is made, not left out"
