@@ -35,7 +35,7 @@ def test_each_thing_takes_its_kind_and_no_mound():
     assert cover[1][0] == 1.0      # the head's cell: the statue below is all there is
 
 
-@pytest.mark.parametrize("cell,colour", [((0, 2), [0.5, 0.25, 0.125]), ((2, 2), [0.75, 0.5, 0.25])])
+@pytest.mark.parametrize("cell,colour", [((0, 2), [0.5, 0.25, 0.125]), ((2, 2), [0.74, 0.76, 0.80])])      # the thin pillar keeps its own white (BUG-023393bd)
 def test_the_step_to_its_end_writes_the_thing_in_its_colour_and_seats_it(cell, colour, tmp_path, monkeypatch):
     fm = road()
     f = next(f for f in area_rules.fill(fm, [[0.0] * 3 for _ in range(4)], [], [], mound=area_rules.mound_cells(fm)) if tuple(f["cell"]) == cell)

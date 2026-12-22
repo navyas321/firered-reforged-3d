@@ -1231,6 +1231,66 @@ pub fn fitted_index(runs: &[([f32; 2], Option<[i32; 2]>)], want_w: f32, want_d: 
     runs.iter().position(|(r, at)| sized(r) && *at == Some(first)).or_else(|| runs.iter().position(|(r, at)| sized(r) && at.is_none()))
 }
 
+/// Design own rooms (O6, O7): the room's own shell and the things FireRed has no cell for, as rooms.json holds them (`shell`, `extras`). The
+/// import's boxes and places are in cells edge to edge (cell x spans x..x+1); the game's cell x is centred on x.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shell {
+    /// The box of the floor: (west, north, east, south), edge to edge.
+    pub bounds: Option<[f32; 4]>,
+    /// The file of the floor.
+    pub floor: Option<String>,
+    /// The files of the north, west and east sides.
+    pub sides: [Option<String>; 3],
+    /// (file, where its middle stands, in the game's cells, quarter turns, scale).
+    pub extras: Vec<(String, [f32; 2], i32, f32)>,
+}
+
+pub const SHELL_SIDES: [&str; 3] = ["N", "W", "E"];
+
+impl Shell {
+    /// The shell of a room's entry in rooms.json; empty for an entry without one. `bounds` comes with the floor or, with sides alone, `shell.box`.
+    pub fn of(room: &serde_json::Value) -> Shell {
+        let shell = &room["shell"];
+        let num = |v: &serde_json::Value| v.as_f64().map(|x| x as f32);
+        let corner = |v: &serde_json::Value| Some([num(&v.get(0)?.clone())?, num(&v.get(1)?.clone())?]);
+        let at_box = |v: &serde_json::Value| {
+            let (a, b) = (corner(v.get(0)?)?, corner(v.get(1)?)?);
+            Some([a[0], a[1], b[0], b[1]])
+        };
+        let path = |v: &serde_json::Value| v["path"].as_str().map(str::to_owned);
+        Shell {
+            bounds: at_box(&shell["box"]).or_else(|| at_box(&shell["floor"]["box"])),
+            floor: path(&shell["floor"]),
+            sides: SHELL_SIDES.map(|side| path(&shell["sides"][side])),
+            extras: room["extras"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| {
+                    let at = corner(&e["at"])?;
+                    Some((path(e)?, [at[0] - 0.5, at[1] - 0.5], e["turn"].as_i64().unwrap_or(0) as i32, num(&e["scale"]).unwrap_or(1.)))
+                })
+                .collect(),
+        }
+    }
+    /// Where the shell's files stand: the middle of its box, in the game's cells.
+    pub fn middle(&self) -> [f32; 2] {
+        self.bounds.map_or([0., 0.], |b| [(b[0] + b[2]) / 2. - 0.5, (b[1] + b[3]) / 2. - 0.5])
+    }
+    /// Whether the shell's floor lies on `cell`: the game's own tile is not drawn there.
+    pub fn covers_floor(&self, cell: Cell) -> bool {
+        let (x, y) = (cell.0 as f32, cell.1 as f32);
+        self.floor.is_some() && self.bounds.is_some_and(|b| x >= b[0] && x < b[2] && y >= b[1] && y < b[3])
+    }
+    /// Whether a side of the shell stands where `wall` (a drawn wall's box) is: beyond that side's edge of the floor box, along it.
+    pub fn covers_wall(&self, wall: Rect) -> bool {
+        let Some(b) = self.bounds else { return false };
+        let (x, z) = (wall.centre()[0] + 0.5, wall.centre()[1] + 0.5);
+        let (inside_x, inside_z) = (x > b[0] && x < b[2], z > b[1] && z < b[3]);
+        (self.sides[0].is_some() && inside_x && z < b[1]) || (self.sides[1].is_some() && inside_z && x < b[0]) || (self.sides[2].is_some() && inside_z && x > b[2])
+    }
+}
+
 /// room-low-blocks (a): the cap of a ledge box in a built room, in the wall's own picture (never the plain WOOD colour): the box's rectangle a
 /// hair deeper, `LEDGE_CAP` higher, as a sill of the wall.
 pub const LEDGE_CAP: f32 = 0.04;
@@ -3381,7 +3441,33 @@ mod tests {
             let low: Vec<i32> = plan(m).walls.iter().filter(|b| b.height == LEDGE && (b.rect.centre()[1] - 1.).abs() < 0.01).map(|b| b.rect.centre()[0] as i32).collect();
             assert!(low.is_empty(), "{}: low blocks on row 1 at columns {low:?}", m.source);
         }
-        }
+    }
+
+    fn made_shell() -> Shell {
+        Shell::of(&serde_json::json!({"shell": {"floor": {"path": "f.glb", "box": [[0, 1], [13, 13]]}, "sides": {"N": {"path": "n.glb"}}},
+            "extras": [{"path": "e.glb", "at": [2.0, 3.5], "turn": 1, "scale": 0.5}]}))
+    }
+
+    #[test]
+    fn a_shell_floor_is_drawn_in_place_of_the_tiles_inside_its_box() {
+        let s = made_shell();
+        assert_eq!((s.floor.as_deref(), s.middle()), (Some("f.glb"), [6., 6.5]));
+        assert!(s.covers_floor(Cell(0, 1)) && s.covers_floor(Cell(12, 12)));
+        assert!(!s.covers_floor(Cell(13, 5)) && !s.covers_floor(Cell(5, 0)));
+        assert!(!Shell::default().covers_floor(Cell(5, 5)));
+    }
+
+    #[test]
+    fn a_shell_side_is_drawn_in_place_of_that_sides_strip() {
+        let s = made_shell();
+        assert!(s.covers_wall(Rect::of_cell(Cell(5, 0))), "the north wall's cell");
+        assert!(!s.covers_wall(Rect::of_cell(Cell(-1, 5))) && !s.covers_wall(Rect::of_cell(Cell(13, 5))), "no west or east file: those strips stay");
+        assert!(!s.covers_wall(Rect::of_cell(Cell(5, 6))), "a wall inside the room stays");
+    }
+
+    #[test]
+    fn an_extra_is_laid_at_its_place() {
+        assert_eq!(made_shell().extras, vec![("e.glb".to_string(), [1.5, 3.0], 1, 0.5)]);
     }
 
     #[test]
