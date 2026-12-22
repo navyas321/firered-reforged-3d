@@ -1435,6 +1435,39 @@ class Model:
         tris = self.objects[o][1]
         return shelf_cut([item((bone, m)) for m in members], [item(k) for k in keys], lambda a, end, at: end_panel(tris, a, end, at)) is not None
 
+    def held_by(self, i):
+        """What HOLDS a thing beside what rides on it: the lumps of the other parts of its set that hang together with it (set_components) and lie
+        within its own outline, a quarter cell more at most (a bookcase's case round its books; a rail along the whole wall is no case of one). A new
+        object holding them, or None."""
+        if ("held", i) in self.splits:
+            return self.splits[("held", i)]
+        raw, mine = i, None
+        same = lambda t: (id(t[2]), t[1])      # (a triangle read twice is two tuples of the same mesh and corners)
+        while raw in self.objects:
+            mine = mine if mine is not None else {same(t) for t in self.objects[raw][1]}
+            raw = self.objects[raw][0]
+        lumps = self.lumps(raw)
+        members = [n for n, (_, tris) in enumerate(lumps) if mine is None or any(same(t) in mine for t in tris)]
+        extra = []
+        if members and self.m["bones"][raw]["parent"] >= 0:
+            of, groups = self.set_components(raw)
+            pad = 0.25 * UNIT
+            boxes = [lumps[n][0] for n in members]
+            x0, x1 = min(b[0] for b in boxes) - pad, max(b[1] for b in boxes) + pad
+            z0, z1 = min(b[2] for b in boxes) - pad, max(b[3] for b in boxes) + pad
+            for c, n in sorted({k for g in {of[(raw, m)] for m in members if (raw, m) in of} for k in groups[g]}):
+                if c == raw:
+                    continue
+                box, tris = self.lumps(c)[n]
+                if box[0] >= x0 and box[1] <= x1 and box[2] >= z0 and box[3] <= z1:
+                    extra += tris
+        n = None
+        if extra:
+            n = len(self.m["bones"]) + len(self.objects)
+            self.objects[n] = (raw, extra, "case")
+        self.splits[("held", i)] = n
+        return n
+
     def lump_tops(self, bone):
         """The highest point of each of the part's lumps."""
         key = ("tops", bone)
@@ -5983,6 +6016,9 @@ def own_picks(mdl, plan, kinds, fr_box, name):
             continue
         q, window, _ = how
         bones = [t["bone"]] + carried.get(t["bone"], [])
+        case = mdl.held_by(t["bone"]) if t["bone"] in mdl.objects else None      # (a cluster's thing has its case in another part)
+        if case is not None and case not in bones:
+            bones.append(case)
         at = min(r["cells"], key=lambda c: (c[1], c[0]))
         picks.setdefault(r["kind"], {})[(r["size"][0], r["size"][1], at[0], at[1])] = dict(
             item=(0, mdl, t["bone"], t["e"], None, None, 1.0), e=t["e"], q=q, place="own room, the run's own thing", order=0, bones=bones, window=window)
