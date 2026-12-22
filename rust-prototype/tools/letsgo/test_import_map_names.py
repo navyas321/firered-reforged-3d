@@ -23,7 +23,7 @@ def loop_helpers_used_outside(source, function='import_map', helper='tree_clip')
 
 
 def test_the_sea_of_a_map_without_a_model_asks_for_nothing_the_model_loop_defines():
-    assert loop_helpers_used_outside(open(SOURCE, encoding='utf-8').read()) == []
+    assert loop_helpers_used_outside(open(SOURCE, encoding='utf-8').read(), helper='drop') == []
 
 
 def test_the_reader_sees_a_helper_of_the_loop_used_after_it():
