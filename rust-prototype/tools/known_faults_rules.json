@@ -14,7 +14,7 @@
     {"match": "^look\\|outdoor-statues-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|flower-beds-without-flowers$", "not_a_fault": "mended in 1.3.2 (BUG-e99fce33)"},
     {"match": "^look\\|sea-rocks-not-drawn$", "entry": "sea-rocks-missing"},
-    {"match": "^look\\|low-nontree-pieces\\|1\\.1\\.0$", "entry": "low-pieces-over-paths"},
+    {"match": "^look\\|low-nontree-pieces\\|1\\.1\\.0$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^look\\|lawn-sheets-hanging-over-path$", "not_a_fault": "fixed by the hung-lawn mend (BUG-d6780992)"},
     {"match": "^build\\|sevii-made-by-rule$", "entry": "sevii-made-by-rule"},
     {"match": "^build\\|help-quest-log-teachy-tv$", "entry": "quest-log"},
