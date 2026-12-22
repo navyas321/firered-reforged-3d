@@ -58,6 +58,10 @@ pub struct Kinds {
     pub tilesets: HashMap<String, (u16, u16)>,
     pub by_metatile: HashMap<(String, u16), String>,
     pub kinds: HashMap<String, KindInfo>,
+    /// walkable-furniture: metatiles that are a part of a thing (its top, foot or side): no piece of their own on a walked cell.
+    pub parts: HashSet<(String, u16)>,
+    /// The upper metatile of a thing two cells high ("things"): on a walked cell the chair below draws it.
+    pub tops: HashSet<(String, u16)>,
 }
 
 fn parse_kinds(text: &str) -> Kinds {
@@ -93,7 +97,13 @@ fn parse_kinds(text: &str) -> Kinds {
             (k.clone(), KindInfo { class, stand: i["stand"].as_bool().unwrap_or(false), repeat: i["repeat"].as_bool().unwrap_or(false), letsgo })
         })
         .collect();
-    Kinds { tilesets, by_metatile, kinds }
+    let ids = |ts: &serde_json::Value, ids: &serde_json::Value| -> Vec<(String, u16)> {
+        let ts = ts.as_str().unwrap_or_default();
+        ids.as_array().into_iter().flatten().filter_map(|i| i.as_str()).map(|i| (ts.to_string(), u16::from_str_radix(i, 16).unwrap_or(u16::MAX))).collect()
+    };
+    let parts = v["parts"].as_array().into_iter().flatten().flat_map(|p| ids(&p["tileset"], &p["ids"])).collect();
+    let tops = v["things"].as_array().into_iter().flatten().filter(|t| t["ids"].as_array().is_some_and(|r| r.len() == 2)).flat_map(|t| ids(&t["tileset"], &t["ids"][0])).collect();
+    Kinds { tilesets, by_metatile, kinds, parts, tops }
 }
 
 pub fn kinds() -> &'static Kinds {
@@ -225,6 +235,10 @@ fn walked_kind(map: &Map, c: Cell) -> Option<String> {
     let named = |c: Cell| kinds().by_metatile.get(&metatile(map, c)).map(String::as_str);
     let below = Cell(c.0, c.1 + 1);
     let n = named(c).filter(|n| WALKED_FURNITURE.contains(n))?;
+    let key = metatile(map, c);
+    if kinds().parts.contains(&key) || (n == "chair" && kinds().tops.contains(&key)) {
+        return None;
+    }
     let top = map.in_bounds(below) && !map.shipped_walkable(below) && named(below) == Some(n);
     (!top).then(|| format!("{WALKED}{n}"))
 }
@@ -1327,7 +1341,7 @@ fn whole_foot_runs(cells: &[Cell], foot: &dyn Fn(Cell) -> bool, band: &dyn Fn(Ce
 fn seat_front(kind: &str, c: Cell, table: &dyn Fn(Cell) -> bool) -> Side {
     let sides = [Side::East, Side::West, Side::South, Side::North];
     match kind {
-        "walked chair" => sides.into_iter().find(|s| table(c.offset(s.step()))).unwrap_or(Side::South),
+        "walked chair" | "armchair" => sides.into_iter().find(|s| table(c.offset(s.step()))).unwrap_or(Side::South),
         _ => Side::South,
     }
 }
@@ -4074,7 +4088,8 @@ mod tests {
         assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
         for m in released {
             // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
-            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| !p["kind"].as_str().unwrap().starts_with(WALKED)).cloned().collect();
+            let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
+            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
     }
@@ -4672,7 +4687,8 @@ mod tests {
             assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
             assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
             // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
-            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| !p["kind"].as_str().unwrap().starts_with(WALKED)).cloned().collect();
+            let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
+            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
             assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
         }
     }

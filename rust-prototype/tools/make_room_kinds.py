@@ -141,7 +141,7 @@ CERULEAN_UNCLEAR = {("CeruleanGym", (0x294,)): "picture", ("BikeShop", (0x28b,))
 # on the wall is the top of its computer (day-care-pieces, 12-21: the PC kind, the same as the cell below it), the glass panels of the gates' upper floors are windows, and the Gym's two grey ribbed
 # columns beside the back panel are pillars (Let's Go's Gym has a part of that name).
 VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", (0x291,)): "wall",
-                     ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "chair", ("SSAnne", (0x377,)): "table",
+                     ("SSAnne", (0x292,)): "wall", ("SSAnne", (0x304,)): "kitchen", ("SSAnne", (0x377,)): "table",
                      ("FanClubDaycare", (0x2e0,)): "PC", ("VermilionGym", (0x2a0, 0x2a8)): "pillar"}
 
 
@@ -202,6 +202,13 @@ def read_names(path):
         ts, ids, kind, note = [x.strip() for x in line.split("|")]
         rows.append((ts, [int(i, 16) for i in ids.split()], kind, note))
     return rows
+
+
+# walkable-furniture: cells of one thing that one walks on (one piece for all), metatiles that are only a part of a thing beside them (no piece
+# of their own), and metatiles read and not settled (no row, no piece).
+THINGS = [('RestaurantHotel', 'settee', ['2b0', '2b8', '2c0']), ('SSAnne', 'lounger', ['384', '38c']), ('Condominiums', 'sofa', ['2e5 2e6 2e7', '2e0 2e1 2e2']), ('FanClubDaycare', 'chair', ['2c0', '2c8']), ('FanClubDaycare', 'chair', ['2c1', '2c9']), ('FanClubDaycare', 'sofa', ['2c2 2c3', '2ca 2cb']), ('SilphCo', 'sofa', ['328 329 32a'])]
+PARTS_ONLY = [('Building', '047 057 08c 0f5 0f6 155 156 0d2 132 102 12e'), ('Building', '240 241'), ('Building', '038 03e 03f 0bb 0bc 0bd 11b 11c 11d 182'), ('Building', '03b 03c 0be 11e 14d 14e'), ('Building', '03d 0ba 11a'), ('Building', '039 03a 0e8 0e9 148 149'), ('RestaurantHotel', '281'), ('SSAnne', '30b'), ('Condominiums', '2c8 2c9 340 341 342 343'), ('GenericBuilding1', '28b 28d'), ('GenericBuilding2', '2c8 2c9'), ('GenericBuilding2', '2e8 2e9 2ef'), ('GenericBuilding2', '32e 331'), ('PokemonCenter', '294 300 340'), ('PokemonCenter', '2cd 2ce'), ('DepartmentStore', '2be 2bf 31b'), ('DepartmentStore', '30b 30c'), ('FanClubDaycare', '2b0 2b1 2d1 2d2'), ('FanClubDaycare', '2a8 2a9 328 329'), ('School', '281 282'), ('BikeShop', '294'), ('BurgledHouse', '297'), ('SeaCottage', '29b'), ('Museum', '2dc'), ('Museum', '2ae 2ca'), ('Museum', '296'), ('Lab', '2b0 2b1 2b2'), ('Lab', '293 294 2df'), ('GameCorner', '2d5 2e9 2ea'), ('SilphCo', '300 301 34d 34e'), ('SafariZoneBuilding', '2e8 2e9'), ('SafariZoneBuilding', '2b2'), ('TrainerTower', '2d5 2d6'), ('PewterGym', '2af'), ('CeruleanGym', '2d0 2d1'), ('VermilionGym', '2b9'), ('VermilionGym', '2b0'), ('CeladonGym', '2b8'), ('FuchsiaGym', '288'), ('SaffronGym', '296'), ('CinnabarGym', '2af'), ('ViridianGym', '2a1')]
+UNSETTLED = [('PokemonCenter', '295 2f6 36b 36f', 'the foot of a grey thing on the wall row'), ('FanClubDaycare', '2f0 2cf 2e7', 'the lower edge of something on the wall row'), ('School', '290', 'floor with a shadow under the desk'), ('BikeShop', '28c', 'a wrench lying on the floor'), ('SeaCottage', '2a8', 'the foot of a machine'), ('Museum', '2b5 2c6 2f8', 'the foot of a tall yellow thing or of a stand'), ('Lab', '2b5 2b6 323 327 328 329 32a 32e 30b', "the feet of the lab's machines"), ('GameCorner', '2ca 2cb 2da 304 2a8 2a9 2d8 2d9 2de', 'the ends of the slot machine rows and the prize shelf; 2de may be a seat'), ('SilphCo', '30d 30e 30f 37e 383 384 3f7', 'the feet of office machines'), ('TrainerTower', '2cd 2cf', 'the lower edge of something on the wall row'), ('CinnabarGym', '2b4', 'an emblem on the wall'), ('CeladonGym', '2b3', 'an emblem on the wall'), ('CeladonGym', '2b6 2b7', 'flowers in the floor, walked over')]
 
 
 def make(names, root):
@@ -303,6 +310,16 @@ def make(names, root):
         kinds[name] = {"class": "cushion", "letsgo": [], "made": "stool", "stand": True}
     if "telephone" in kinds:
         kinds["walked telephone"] = {"class": "piece", "letsgo": kinds["telephone"]["letsgo"]}
+    # walkable-furniture (owner 12-21): seats on cells one walks on that Let's Go has no low part for: made by rule, RED steps onto them.
+    for name, words in (("armchair", ["chair"]), ("settee", ["sofa"]), ("lounger head", ["ship_chair", "chair", "bench"]),
+                        ("lounger foot", ["ship_chair", "chair", "bench"])):
+        # `letsgo`: the piece to take, the room's own first and then its family's; `made`: the maker where Let's Go has none.
+        kinds[name] = {"class": "cushion", "letsgo": words, "made": name, "stand": True}
+    # Things on walked cells that no FireRed chair or sofa is: cushion class, so the room builder lays a piece on the walked cell.
+    for name, words in (("stool", ["stool", "chair"]), ("floor console", ["switch"]), ("floor bicycle", ["bike"])):
+        kinds[name] = {"class": "cushion", "letsgo": words, "stand": True}
+    kinds["deck chair"]["letsgo"] = ["ship_chair", "chair", "bench"]
+    kinds["walked deck chair"]["letsgo"] = kinds["deck chair"]["letsgo"]
     for ts, ids, kind, note in WALKABLE:
         folder = sets[ts][0]
         ids = [i for i in ids if (folder, i) not in seen]
@@ -345,6 +362,9 @@ def make(names, root):
         "tilesets": tilesets,
         "kinds": kinds,
         "rows": rows,
+        "things": [{"tileset": sets[t][0], "kind": k, "ids": [r.split() for r in ids]} for t, k, ids in THINGS if t in used],
+        "parts": [{"tileset": sets[t][0], "ids": ids.split()} for t, ids in PARTS_ONLY if t in used],
+        "unsettled": [{"tileset": sets[t][0], "ids": ids.split(), "why": why} for t, ids, why in UNSETTLED if t in used],
         "unknown_kinds": missing,
     }
 

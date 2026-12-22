@@ -12,9 +12,10 @@ FR = os.path.join(PROTO, "reference", "pokefirered")
 sys.path.insert(0, HERE)
 import import_letsgo_rooms as rooms  # noqa: E402
 
-SEATS = ("chair", "stool", "sofa", "deck chair")
+SEATS = ("chair", "stool", "sofa", "deck chair", "armchair")
+WALK_ON = ("armchair", "stool", "floor console", "floor bicycle")      # walk-on kinds under their own names (work/seat-kinds)
 # FireRed's own pictures that no kind named: (tileset folder, metatile) -> the seat it is.
-PICTURES = {("secondary/restaurant_hotel", 0x29F): "chair", ("secondary/restaurant_hotel", 0x2B0): "sofa", ("secondary/restaurant_hotel", 0x2B8): "sofa",
+PICTURES = {("secondary/restaurant_hotel", 0x29F): "armchair", ("secondary/restaurant_hotel", 0x2B0): "sofa", ("secondary/restaurant_hotel", 0x2B8): "sofa",
             ("secondary/restaurant_hotel", 0x2C0): "sofa", ("secondary/ss_anne", 0x384): "deck chair", ("secondary/ss_anne", 0x38C): "deck chair"}
 
 
@@ -62,7 +63,7 @@ def test_every_walked_seat_of_every_room_has_a_piece_in_the_plan():
     kinds = load("room-kinds.json")["kinds"]
     seats = walked_seats()
     assert any(r == "CeladonCity_Hotel" for r, _ in seats) and any(r == "SSAnne_Deck" for r, _ in seats)
-    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] and kinds.get(p["kind"]) for p in plans[r])]
+    missing = [(r, c) for r, c in seats if not any(list(c) in p["cells"] and p["kind"] in ["walked " + s for s in SEATS] + list(WALK_ON) and kinds.get(p["kind"]) for p in plans[r])]
     assert not missing, (len(missing), missing[:24])
 
 
@@ -93,7 +94,7 @@ def test_the_hotel_s_till_is_a_register_not_one_more_cell_of_counter():
 def test_the_row_names_every_room_that_gained_a_walked_piece_a_till_or_a_way_up():
     """The row's list is by the rule, never by hand: FR3D_WRITE_ROW=1 writes it from the plans."""
     plans = load("room-plans.json")["rooms"]
-    want = sorted({r for r, ps in plans.items() if any(p["kind"].startswith("walked ") or p["kind"] == "register" for p in ps)}
+    want = sorted({r for r, ps in plans.items() if any(p["kind"].startswith("walked ") or p["kind"] in WALK_ON + ("register",) for p in ps)}
                   | {r for r, kinds in rooms.STAIRS_CUT.items() if "stairs up" in kinds})
     path = os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", "furniture-on-walked-cells.json")
     if os.environ.get("FR3D_WRITE_ROW"):
@@ -128,3 +129,13 @@ def test_every_maker_for_a_walked_cell_stays_in_its_cells_and_under_red_s_waist(
 def test_the_centers_stools_are_named_one_kind_a_colour():
     rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/pokemon_center" for i in r["ids"]}
     assert (rows.get("2f5"), rows.get("2fd")) == ("walked yellow stool", "walked blue stool")
+
+
+def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pinned():
+    """The property over every released room: each kind of its plan is pinned (shipped) or one the walked furniture added, so no room stops on "no piece for its kind"."""
+    released = load("room-plans-released.json")["rooms"]
+    plans = load("room-plans.json")["rooms"]
+    added = ("seat",) + WALK_ON + ("register",)
+    bad = sorted({(r, p["kind"]) for r, pin in released.items() for p in plans.get(r, []) if not rooms.shipped_with(pin, p["kind"])
+                  and not (p["kind"].startswith("walked ") or p["kind"] in added)})
+    assert not bad, bad

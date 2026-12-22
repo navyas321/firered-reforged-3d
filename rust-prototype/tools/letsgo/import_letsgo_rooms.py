@@ -3657,7 +3657,7 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     the Mansion's shutter from a hideout, a Rocket machine in a Gym, a house's plant and shelf in one) is made by rule on FireRed's cells instead, for the kinds read in the 1.3.1 rooms
     (BORROWED_MADE_KINDS); never a way between floors, never a piece of a released room (it keeps what it shipped with). The room's own piece, fitted to its runs, and the same kind of
     building's, come before this."""
-    if place.split(",")[0] == "anywhere" and kind.startswith(WALKED) and made_how_for(kind):
+    if place.split(",")[0] == "anywhere" and (kind.startswith(WALKED) or klass == "cushion") and made_how_for(kind):
         return True      # walkable-furniture: the room's own piece or its family's, else made by rule
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
@@ -3681,6 +3681,10 @@ COLOURED = ("armchair", "settee", "lounger", "register", "stool", "telephone", "
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k in ("armchair", "settee"):
+        return k
+    if k.startswith("lounger "):
+        return "lounger"
     if k.endswith("register"):
         return "register"
     if k.startswith(WALKED):
@@ -4141,7 +4145,7 @@ SEAT_TOP = 0.45         # where RED's feet are on a seat of Let's Go's (the game
 def cuts_red(kind, height, plan):
     """walkable-furniture: a walked chair whose back would stand between RED and the camera (it faces north: the camera looks from the south) and reaches over his
     waist as he sits on it: such a seat is not used; the low one made by rule is."""
-    return kind in ("walked chair", "walked stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
+    return kind in ("walked chair", "walked stool", "armchair", "stool") and height > SEAT_TOP + RED_WAIST and any(p["kind"] == kind and p.get("side") == "north" for p in plan)
 
 
 def stool_piece(out, w, d, colour=None):
@@ -4170,6 +4174,11 @@ def low_bed_piece(out, w, d, colour=None):
 
 WALKED = "walked "      # rooms.rs WALKED: furniture on a cell one walks on
 MADE_KINDS = ("beam", "door", "porthole", "firstaid", "stool")      # kinds no Let's Go part is asked for (room-kinds.json `made`)
+
+
+def shipped_with(pin, kind):
+    """Whether a released room's pinned entry holds `kind`: in the plan it shipped with, or as a pinned piece."""
+    return kind in pin.get("pieces", {}) or any(p["kind"] == kind for p in pin.get("plan", []))
 
 
 def unaccounted(plan, entry):
@@ -4439,8 +4448,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # stand-in from another room (the Trainer Tower lobby's statue was the Champion room's): the piece is made here by rule, on FireRed's cells.
                 made_here[kind] = want
                 continue
-            if kind.startswith(WALKED):
-                thawed.add((name, kind))      # walkable-furniture: a piece added to a released room; what it shipped stays pinned
+            if frozen(name) and not shipped_with(pinned.get(name, {}), kind):
+                thawed.add((name, kind))      # walkable-furniture: a kind the released room did not have when it shipped is chosen by the rules; what it shipped with stays pinned
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
             # loose-room-pieces (1.3.1): an open-backed piece stands only with its back to a wall: where the room stands a piece of this kind with none behind it, the pick
@@ -4890,7 +4899,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 made_by_how[kind] = made_how_for(kind)
                 log(f"rooms: {name}: {kind}: the search found it only in another kind of building: made by rule ({made_by_how[kind]}) on FireRed's cells (borrowed-furn-b)")
                 continue
-            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind or (kind.startswith(WALKED) and made_how_for(kind))):
+            if not found and ((info["class"] == "piece" and not stairs) or "elevator" in kind or ((kind.startswith(WALKED) or info["class"] == "cushion") and made_how_for(kind))):
                 # furn-made-by-rule (owner 12-21 16:15: no FireRed furniture is left undrawn): no part anywhere names this kind, so it is made by rule on FireRed's cells.
                 made_here[kind] = want
                 made_by_how[kind] = made_how_for(kind)
