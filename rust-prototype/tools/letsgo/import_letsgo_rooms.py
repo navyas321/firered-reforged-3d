@@ -41,6 +41,7 @@ from collections.abc import Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
+import glb_stage
 import gf2glb  # noqa: E402
 import material_anim  # noqa: E402
 import gfbmdl  # noqa: E402
@@ -5061,7 +5062,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
     rest = bytes(data[20 + jlen:])
     new = bytearray(data[:12]) + struct.pack("<I", len(body)) + bytes(data[16:20]) + body + rest
     struct.pack_into("<I", new, 8, len(new))
-    open(path, "wb").write(bytes(new))
+    glb_stage.put(path, bytes(new))
     return out
 
 
@@ -5527,8 +5528,7 @@ def two_sided(path):
     j["buffers"][0]["byteLength"] = len(blob)
     head = json.dumps(j, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+    glb_stage.put(path, struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
 
 
 def seen_from_behind(laid, kind, blocked):
@@ -5585,8 +5585,7 @@ def screen_in_frame(path, colour=(0.08, 0.08, 0.14, 1.0)):
     j["buffers"][0]["byteLength"] = len(blob)
     head = json.dumps(j, separators=(",", ":")).encode()
     head += b" " * (-len(head) % 4)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+    glb_stage.put(path, struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
     return True
 
 
