@@ -2305,7 +2305,7 @@ def plain_wall(source, target):
             else:
                 shutil.copy2(source, target)
                 return
-            out.save(target)
+            gf2glb.save_picture(out, target)
             return
     shutil.copy2(source, target)
 
@@ -4486,7 +4486,7 @@ def leaf_picture(folder, side=64, greens=LEAF_GREENS, name="made_leaves.png"):
     im.putdata([c for row in px for c in row])
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name)
-    im.save(path)
+    gf2glb.save_picture(im, path)
     return path
 
 
@@ -4631,7 +4631,7 @@ def speckle_picture(folder, name, tones, side=64):
     im.putdata([c for row in px for c in row])
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, "made_%s.png" % name)
-    im.save(path)
+    gf2glb.save_picture(im, path)
     return path
 
 

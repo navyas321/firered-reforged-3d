@@ -2355,9 +2355,14 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
     return dict(best[1], cx=cx, cz=cz, before=before, after=best[0])
 
 
+KEY_OFF = 0.000013
+
+
 def tri_key(cx, cz, top):
-    """A triangle as `drop` is told it (gf2glb.tri_info: its middle x, z and its top, model units), rounded to a hundredth of a unit."""
-    return (round(cx, 2), round(cz, 2), round(top, 2))
+    """A triangle as `drop` is told it (gf2glb.tri_info: its middle x, z and its top, model units), rounded to a hundredth of a unit, the half-way
+    point set off the hundredths' own halves (+0.000013): a cut's keys are made from the placed corners brought back to model units, `drop`'s from the file's
+    corners, and a middle on a half hundredth (12580.875) rounded one way here and the other there, so one card of a cut tree stayed drawn (Route 18)."""
+    return (round(cx + KEY_OFF, 2), round(cz + KEY_OFF, 2), round(top + KEY_OFF, 2))
 
 
 def low_crown_cut(parts, fm, ground):

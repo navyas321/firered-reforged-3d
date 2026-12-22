@@ -606,7 +606,7 @@ const TRAINER_FLAGS_START: u16 = 0x500;
 
 /// Route 25's trainers, each by its local id and its beaten flag: the trainer its own script's `trainerbattle` names (Vm::peek_trainer,
 /// as the field's sight check reads it). A person with a trainer type whose script names no trainer is an error, named.
-fn route25_trainers(actors: &firered_native_prototype::actors::Data, data: &firered_native_prototype::field::Data) -> Result<Vec<(u16, u16)>, String> {
+pub(super) fn route25_trainers(actors: &firered_native_prototype::actors::Data, data: &firered_native_prototype::field::Data) -> Result<Vec<(u16, u16)>, String> {
     let map = actors.maps.get("route25").ok_or("no route25 in the people's data")?;
     map.objects
         .iter()

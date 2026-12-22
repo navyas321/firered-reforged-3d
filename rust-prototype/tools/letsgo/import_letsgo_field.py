@@ -4514,6 +4514,13 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=(), d
     return report
 
 
+def lane_fence_drawn(heights):
+    """The cells a fence is written on for the lane census: the fence fills that are drawn, and the fence plan's own cells (fences-one-rule: the height
+    file's `fence`, fence_apply.claim), where the plan takes the model's pieces away, lays its own runs and no fill is made."""
+    return ({tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')}
+            | {tuple(c) for c in heights.get('fence', [])})
+
+
 def door_panel_entry(mid, jobs, models, out, log, fm):
     """find-building-doors-black-holes: the door panels of a map's drawn buildings, as ONE scene of the map (a closed door, laid still on its
     doorway: the kit's own doors are still too). Let's Go sets each door from its placement file (door_panels): a door belongs to the doorway
@@ -7060,9 +7067,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # the model's lies. Cover counts the area a piece fills, so a thin cliff piece along a cell left it under half and the cube stood in front of it too.
     cover_model_walls_and_bodies(mid, fm, maps, heights, mat_tris, cave, log)
     if holes is not None and lane:
-        # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
+        # R17: the census counts the fence that is WRITTEN (the drawn fills and the fence plan's runs: lane_fence_drawn), so it is read here, after place_fills.
         lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
-                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')},
+                    filled=lane_fence_drawn(heights),
                     drawn=ground_cut_holes(md_list, mark_holes, walk_holes))
     # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
     for (x, z), v in lowered.items():
@@ -8256,7 +8263,7 @@ def own_colours(mid, fm, pictures, rates, models, work, log=print):
             others[kind] = got
         return others[kind]
 
-    for part, kind in (('floor', 'floor'), ('wall', 'wall'), ('wall', 'top')):
+    for part, kind in (('floor', 'floor'), ('wall', 'wall'), ('wall', 'top'), ('wall', 'wall2'), ('wall', 'ledge'), ('wall', 'lip')):
         target = want.get(part)
         if not target or not pictures.get(kind):
             continue
@@ -8272,6 +8279,17 @@ def own_colours(mid, fm, pictures, rates, models, work, log=print):
         if tint:
             pictures[kind] = stand_in.tinted(src, target, os.path.join(work, '%s_%s_colour.png' % (mid, kind)))
         log(f"{mid}: the {kind} takes FireRed's colour: {name if i is not None else 'its own picture'}{', tinted' if tint else ''}")
+
+
+def colour_walls(mid, fm, pictures, rates, mesh_pics, models, work, log=print):
+    """cave-own-colours, the walls (BUG-227b642e): sevii_wall_pictures reads the walls' pictures from the donor's file again, after own_colours coloured the
+    plan's cliff, so what the wall file wears is coloured here: every wall, lid, terrace and lip picture, and the donor's cliff pieces' own
+    (`mesh_pics`, tinted where far: their texture places are the piece's own, so no other picture stands in). Changes all three in place."""
+    own_colours(mid, fm, pictures, rates, models, work, log)
+    target = tile_colour.cave_rgb(PROTO, mid).get('wall')
+    for n, (material, path) in enumerate(sorted(mesh_pics.items())):
+        if target and path and stand_in.colour_far(stand_in.mean_colour(path), target) > stand_in.COLOUR_FAR:
+            mesh_pics[material] = stand_in.tinted(path, target, os.path.join(work, '%s_mesh%d_colour.png' % (mid, n)))
 
 
 def make_sevii(mid, fm, models, out, log=print):
@@ -8359,6 +8377,7 @@ def make_sevii(mid, fm, models, out, log=print):
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, wall_glb, wall_faces, work, wall_tag, faces_out, pics_, rates_)
         sevii_ceiling_lids(faces_out, pics_, rates_, ceiling, donor_glb, faces, os.path.join(work, '%s_%s_ceiling.png' % (area, name)))
+        colour_walls(mid, fm, pics_, rates_, mesh_pics, models, work, log)
         stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics, foot=stand_in.foot_of(ground))
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
                      sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()),
