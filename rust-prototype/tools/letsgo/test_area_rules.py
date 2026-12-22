@@ -65,6 +65,26 @@ def test_a_cave_with_no_rock_of_its_own_is_never_filled_with_a_neighbours_grass_
     assert any(f.get('source') for f in out), 'a bare rock is still planted'
 
 
+def test_a_big_safari_tree_cell_takes_a_tree_and_not_the_nearer_hedge_and_no_cell_of_the_block_takes_a_rock():
+    """BUG-18fb0872 seen again: Safari east's fill planted a hedge piece 0.4 high (tree06) as the tree of a big tree's cells, and metatiles 757, 804 and 805 of the
+    same trees were left out of the list and took rocks."""
+    def tree(key, high, at):
+        x, z = at
+        tris = [('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x + 0.8, 0.0, z - 0.8), (x, high, z + 0.8))),
+                ('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x, high, z + 0.8), (x - 0.8, high, z)))]
+        p = dict(kind='tree', key=(0, key), path='', tris=tris, bbox=(x - 0.8, x + 0.8, z - 0.8, z + 0.8), centre=(x, z), low=0.0)
+        return dict(kind='tree', parts=[p], centre=(x, z), bbox=p['bbox'])
+    for n in (117, 164, 165, 166):
+        fm = made_map(['XX'], tilesets=['primary/general', 'secondary/fuchsia_city'])
+        fm['cells'] = [640 + n] * 2
+        assert area_rules.fill_kind(fm, 0, 0) == 'tree', n
+    hedge, big = tree(1, 0.4, (0.5, 0.0)), tree(2, 2.8, (9.0, 9.0))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('gogo_park_00', [hedge, big])], [], ground=lambda x, z: 0.0)
+    assert [f['source']['first'] for f in out] == [2, 2], out
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('gogo_park_00', [hedge])], [], ground=lambda x, z: 0.0)
+    assert [f['source']['first'] for f in out] == [1, 1], 'with no tree at all the cell is not left open'
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]
