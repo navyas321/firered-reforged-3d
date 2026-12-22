@@ -2919,6 +2919,23 @@ mod tests {
         assert!(held(&of("CeladonCity_DepartmentStore_3F"), "stool", 1, 9), "no stool before the counter");
     }
 
+    /// BUG-ed97c4ce, BUG-57c4942e: FireRed's rows of orange units are not low tables, shutters or crates, and its fish tanks are not pot plants.
+    #[test]
+    fn the_orange_units_and_the_fish_tanks_are_what_firered_draws() {
+        let w = world();
+        for (source, kind, cells) in [
+            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 3), (4, 3), (7, 1), (8, 2)][..]),
+            ("SilphCo_9F", "conveyor unit", &[(21, 15), (22, 16), (21, 17)]),
+            ("VermilionCity_PokemonFanClub", "fish tank", &[(11, 5), (11, 8), (0, 6)]),
+            ("Route5_PokemonDayCare", "fish tank", &[(0, 5)]),
+        ] {
+            let p = plan(w.maps.iter().find(|m| m.source == source).expect(source));
+            for &(x, z) in cells {
+                assert!(p.pieces.iter().any(|q| q.kind == kind && q.cells.contains(&Cell(x, z))), "{source}: no {kind} at ({x}, {z})");
+            }
+        }
+    }
+
     /// D-1397 (R15): what FireRed has on cells one walks on is drawn too: the standing things as pieces one stands behind, the floor's own pictures as marks.
     #[test]
     fn every_thing_on_a_walked_cell_is_drawn() {

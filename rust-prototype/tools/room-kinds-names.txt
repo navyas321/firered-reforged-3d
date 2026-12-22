@@ -176,9 +176,9 @@ SilphCo | 354 352 353 3b2 35a 35b | stairs down | 3x3
 SilphCo | 2fe 3e1 | exit mat | red mat
 SilphCo | 2ff 307 305 306 37b 37c 37d 385 | machine | office machines with blinking lights (printers, terminals)
 SilphCo | 302 34f 308 309 355 356 | plant | potted plant
-SilphCo | 310 311 | unclear | orange slatted panels: a shutter or crates
+SilphCo | 310 311 318 319 3f0 3f1 3f2 3f3 3f8 3f9 | conveyor unit | BUG-ed97c4ce: the orange units on their slatted frames (the Rocket Warehouse's rows; Silph Co. and the Hideout): were a shutter, crates and low tables
 SilphCo | 316 317 31e 31f 326 327 32e 32f 388 389 | blueprints | plans pinned on the wall
-SilphCo | 318 319 393 394 | crates | wooden crates
+SilphCo | 393 394 | crates | wooden crates
 SilphCo | 392 395 | boxes | cardboard boxes
 SilphCo | 320 321 322 39d 39e 39f | sofa | 3x1 orange sofa against a wall
 SilphCo | 328 329 32a | sofa | orange sofa, one walks on it (was chair)
@@ -189,8 +189,6 @@ SilphCo | 36c 370 371 372 373 374 3be | counter | reception counter (374 has a c
 SilphCo | 38a 38b 38c 38d | cupboard | 2x2 glass-front cabinet
 SilphCo | 390 | warp pad | teleport pad on the floor
 SilphCo | 3c6 3c7 3c8 3c9 3ca 3cc 3ce 3cf 3d0 3d1 3d2 3d3 3d4 3d5 3d6 3d7 3d9 3da 3db 3dc 3dd 3de 3df | fountain | indoor fountain and its pool (Silph Co lobby)
-SilphCo | 3f0 3f1 3f2 3f3 | table | orange-top table
-SilphCo | 3f8 3f9 | table | front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)
 PokemonMansion | 2a1 2a3 2a9 2ab 2b1 2b3 2e3 2e4 2a0 2a2 2a4 2a5 2ad 2a8 2aa 2ac 2b2 2b4 2bd 2bf 340 2c7 2cd 2ce 2cf 2d3 2d4 2dc 2ed 2ee 2ef 2f3 2fb 303 2f4 2fc 304 2f5 2f6 2f7 32d 32e 331 339 341 332 33a 342 335 336 350 358 360 368 370 362 36a 372 328 330 338 367 374 | wall | walls, wall foot and pillars (ruined mansion)
 PokemonMansion | 2cb 2cc 37c | rubble | broken floor and rocks
 PokemonMansion | 2c5 | pillar | the shaft of a column (red cap and foot, ribbed cream shaft; blocked)
@@ -307,7 +305,8 @@ FanClubDaycare | 2ae 2e3 | exit mat | red mat
 FanClubDaycare | 2b4 | dresser | 2x1 chest of drawers
 FanClubDaycare | 2b5 2b6 2ea 2eb | floor | pink carpet runner edges (walkable)
 FanClubDaycare | 2b7 2f9 | desk | 2x1 desk with an open book
-FanClubDaycare | 2b8 2b9 2d9 2da 2e1 30e 30f 310 2e9 | plant | potted plant (2e1 30e 30f 310 round plant in a glass case)
+FanClubDaycare | 2b8 2b9 2d9 2da | plant | potted plant
+FanClubDaycare | 2e1 30e 30f 310 2e9 | fish tank | BUG-57c4942e: the blue tanks with weed in them (the Fan Clubs, the Day Cares): were pot plants
 FanClubDaycare | 2bd 2be 2c4 2c5 2c6 2cc | cupboard | 3x2 yellow glass-front cupboard
 FanClubDaycare | 2c0 2c8 2c1 2c9 | chair | orange armchair (walkable from the side)
 FanClubDaycare | 2c2 2c3 2ca 2cb | sofa | 2x2 orange sofa (walkable from the side)

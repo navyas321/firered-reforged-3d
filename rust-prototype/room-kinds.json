@@ -891,6 +891,16 @@
    "made": "flower_vase",
    "stand": true
   },
+  "conveyor unit": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "conveyor"
+  },
+  "fish tank": {
+   "class": "piece",
+   "letsgo": [],
+   "made": "fish_tank"
+  },
   "rug": {
    "class": "cover",
    "letsgo": [
@@ -3178,10 +3188,18 @@
    "tileset": "secondary/silph_co",
    "ids": [
     "310",
-    "311"
+    "311",
+    "318",
+    "319",
+    "3f0",
+    "3f1",
+    "3f2",
+    "3f3",
+    "3f8",
+    "3f9"
    ],
-   "kind": "shutter",
-   "note": "0.18.0: orange slatted panels: a shutter or crates"
+   "kind": "conveyor unit",
+   "note": "BUG-ed97c4ce: the orange units on their slatted frames (the Rocket Warehouse's rows; Silph Co. and the Hideout): were a shutter, crates and low tables"
   },
   {
    "tileset": "secondary/silph_co",
@@ -3203,8 +3221,6 @@
   {
    "tileset": "secondary/silph_co",
    "ids": [
-    "318",
-    "319",
     "393",
     "394"
    ],
@@ -3336,26 +3352,6 @@
    ],
    "kind": "fountain",
    "note": "indoor fountain and its pool (Silph Co lobby)"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3f0",
-    "3f1",
-    "3f2",
-    "3f3"
-   ],
-   "kind": "table",
-   "note": "orange-top table"
-  },
-  {
-   "tileset": "secondary/silph_co",
-   "ids": [
-    "3f8",
-    "3f9"
-   ],
-   "kind": "table",
-   "note": "front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)"
   },
   {
    "tileset": "secondary/pokemon_mansion",
@@ -4988,15 +4984,22 @@
     "2b8",
     "2b9",
     "2d9",
-    "2da",
+    "2da"
+   ],
+   "kind": "plant",
+   "note": "potted plant"
+  },
+  {
+   "tileset": "secondary/fan_club_daycare",
+   "ids": [
     "2e1",
     "30e",
     "30f",
     "310",
     "2e9"
    ],
-   "kind": "plant",
-   "note": "potted plant (2e1 30e 30f 310 round plant in a glass case)"
+   "kind": "fish tank",
+   "note": "BUG-57c4942e: the blue tanks with weed in them (the Fan Clubs, the Day Cares): were pot plants"
   },
   {
    "tileset": "secondary/fan_club_daycare",

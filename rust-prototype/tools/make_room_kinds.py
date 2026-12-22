@@ -153,8 +153,7 @@ VERMILION_UNCLEAR = {("GenericBuilding2", (0x2a8, 0x2a9)): "window", ("SSAnne", 
 # 0.18.0 (Pokemon Tower, Rocket Hideout): the seven "unclear" Silph Co metatiles of the Hideout's floors, named by the Let's
 # Go part each is drawn as (tools/room_kind_groups.py prints them): the grey grille on the wall is Let's Go's "vent", the white
 # and the orange slatted panels are its "shutter" (the Hideout's fourth floor has one).
-HIDEOUT_UNCLEAR = {("SilphCo", (0x28a, 0x292)): "vent", ("SilphCo", (0x2b8, 0x2b9, 0x2ba)): "shutter",
-                   ("SilphCo", (0x310, 0x311)): "shutter"}
+HIDEOUT_UNCLEAR = {("SilphCo", (0x28a, 0x292)): "vent", ("SilphCo", (0x2b8, 0x2b9, 0x2ba)): "shutter"}
 
 # 0.17.2: the Hideout's barrier (B1F and B4F): the maps' own scripts set these four metatiles, with collision, while it is shut
 # (RocketHideout_B1F_EventScript_SetBarrier), so the plan holds them from the first frame. Named as Let's Go's "shutter", the part both
@@ -307,6 +306,9 @@ def make(names, root):
     for name, how in (("orb lamp", "orb_lamp"), ("glass screen", "glass_screen"), ("flower vase", "flower_vase")):
         kinds[name] = {"class": "cushion", "letsgo": [], "made": how, "stand": True}
     kinds["gym crest"]["made"] = "crest"      # a gym's badge sign is round (BUG-6804e1f8)
+    # BUG-ed97c4ce, BUG-57c4942e: no model of Let's Go's holds FireRed's orange units or its fish tanks: both are made, never another kind's part.
+    for name, how in (("conveyor unit", "conveyor"), ("fish tank", "fish_tank")):
+        kinds[name] = {"class": "piece", "letsgo": [], "made": how}
     # the galley's sinks: a kitchen unit of the room's own; where no model holds one, the worktop made by rule.
     if "sink" in kinds:
         kinds["sink"]["made"] = "counter"
