@@ -144,3 +144,7 @@ def made(run, height, wet, bottom):
             for p, q, yp, yq in ((a, b, ya, yb), (ib, ia, yb, ya)):
                 kerb.append([(p[0], yp, p[1]), (q[0], yq, q[1]), (q[0], yq + KERB_UP, q[1]), (p[0], yp + KERB_UP, p[1])])
     return dict(top=top, side=side, kerb=kerb, kerb_edges=edges)
+
+
+def lay(files, fm, height, sea_y, pictures, rates, dst, log=print):
+    return dict(made=0, model=0)

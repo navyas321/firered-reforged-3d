@@ -107,3 +107,41 @@ def test_a_made_deck_has_one_top_a_kerb_on_every_open_edge_and_a_side_down_to_th
     assert not any(q[0][2] == q[1][2] == 1.5 for q in got['side']), 'no face at the join with the land'
     assert all(sorted({p[1] for p in q}) == [0.2, 0.5] for q in got['side'])
     assert len(got['kerb']) == len(got['kerb_edges']) * 3 and max(p[1] for q in got['kerb'] for p in q) == 0.5 + deck.KERB_UP
+
+
+def test_the_deck_step_run_to_its_end_on_a_made_up_map(tmp_path):
+    """D2 and D3 together: Let's Go's deck covers half the jetty and spills over the water, so the jetty is made whole and no deck piece stays over water;
+    the container and the neck of lawn keep every triangle, the neck's ground at the walked height, and the deck's own mesh has a top on every deck cell."""
+    import stand_in
+    import world_fit
+    from PIL import Image
+    w, h = 9, 8
+    tiles, cells = [['W'] * w for _ in range(h)], [LAWN] * (w * h)
+    for z in range(1, 6):
+        for x in (1, 2):
+            tiles[z][x], cells[z * w + x] = '.', PLANK
+    neck = [(5, 2), (6, 2)]
+    for x, z in neck:
+        tiles[z][x] = '.'
+    m = dict(id='a', tiles=[''.join(r) for r in tiles], behaviors=[0] * (w * h), cells=cells, tilesets=['primary/general'])
+    pictures = {}
+    for k in ('roadbrige', 'bm_container', 'grass', 'floor_deck', 'deck_side', 'deck_kerb'):
+        pictures[k] = str(tmp_path / (k + '.png'))
+        Image.new('RGB', (8, 8), (90, 90, 90)).save(pictures[k])
+    def slab(x0, x1, z0, z1, y):
+        return [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]
+    faces = dict(roadbrige=[slab(0.5, 2.5, 0.5, 3.5, 0.5), slab(2.5, 4.0, 1.0, 2.0, 0.5)], bm_container=[slab(1.0, 2.0, 2.0, 3.0, 1.2)],
+                 grass=[slab(x - 0.5, x + 0.5, z - 0.5, z + 0.5, 0.5) for x, z in neck])
+    model = stand_in.write_faces(str(tmp_path / 'model.glb'), faces, pictures, {k: 1.0 for k in faces})
+
+    def tris(path, word):
+        return [t for _, mat, t in world_fit.glb_triangles(path, materials=True) if word in mat]
+    dst = str(tmp_path / 'a_deck.glb')
+    got = deck.lay([model], m, lambda x, z: 0.5, -0.5, pictures, {k: 1.0 for k in pictures}, dst, log=lambda s: None)
+    assert got['made'] == 1 and got['model'] == 0
+    assert tris(model, 'roadbrige') == [], 'no deck piece stays by a made deck or over water'
+    assert len(tris(model, 'bm_container')) == 2 and len(tris(model, 'grass')) == 4, 'the standing thing and the neck are whole'
+    for x, z in neck:
+        assert any(abs(v[1] - 0.5) < 0.01 for t in tris(model, 'grass') for v in t if abs(v[0] - x) <= 0.5 and abs(v[2] - z) <= 0.5), 'no hole on the neck'
+    top = tris(dst, 'floor_deck')
+    assert abs(area(top) - 10.0) < 1e-3 and tris(dst, 'deck_side') and tris(dst, 'deck_kerb')
