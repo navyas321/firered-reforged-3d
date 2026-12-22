@@ -5565,7 +5565,9 @@ pub(super) fn sway(
     screen: Res<battle_screen::Screen>,
     director: Res<battle_director::Director>,
     mut gust: ResMut<Gust>,
-    mut q: Query<(&Sway, &mut Transform, Option<&Visibility>)>,
+    mut q: Query<(Entity, &Sway, &mut Transform, Option<&Visibility>)>,
+    children: Query<&Children>,
+    drawn: Query<&ViewVisibility, With<Mesh3d>>,
 ) {
     if !p.effects {
         return;
@@ -5581,8 +5583,8 @@ pub(super) fn sway(
     let blowing = gust.strength > 0. && t - gust.born < firered_native_prototype::big_moments::GUST_SECS;
     // cerulean-pieces: a written Transform sends a tree and every part of it to the graphics card again, so a hidden tree (the views built ahead)
     // is left alone, and nothing is written that does not change.
-    for (s, mut transform, seen) in &mut q {
-        if seen == Some(&Visibility::Hidden) {
+    for (e, s, mut transform, seen) in &mut q {
+        if seen == Some(&Visibility::Hidden) || unseen(e, &children, &drawn) {
             continue;
         }
         let a = (t * 1.4 + s.phase).sin() * s.amount + (t * 2.3 + s.phase * 1.7).sin() * s.amount * 0.35;
@@ -5592,6 +5594,12 @@ pub(super) fn sway(
             transform.rotation = turned;
         }
     }
+}
+/// Whether the last frame drew no mesh of `root`, in the camera or in a shadow cascade (ViewVisibility is set by both): a tree behind the
+/// camera that casts nothing into the picture. One whose meshes are not there yet is not unseen.
+fn unseen(root: Entity, children: &Query<&Children>, drawn: &Query<&ViewVisibility, With<Mesh3d>>) -> bool {
+    let mut meshes = children.iter_descendants(root).filter_map(|e| drawn.get(e).ok()).peekable();
+    meshes.peek().is_some() && meshes.all(|v| !v.get())
 }
 /// RC-14, MC-7, SV-7: how a map is lit, by whether it is closed over (Map::closed_over: a room, or under the ground on a
 /// tileset with no sky, whatever the cave is drawn from). Gives the distance haze's colour (none when closed over) and the
