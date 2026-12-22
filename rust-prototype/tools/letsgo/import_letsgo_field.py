@@ -2880,6 +2880,17 @@ def second_copy(models, cands, entry, fm, ground, taken=(), pinned=False):
     return pl
 
 
+def row_house_copy(entry, entries, own_doors):
+    """A house entry that no door and no building of its map pairs with (Saffron's Copycat house, (22, 14): Let's Go's town has no door within eight cells of it) takes a
+    copy of the map's own row house: the (model record, door) of the nearest house entry whose building was made from a row of houses, else None."""
+    if entry['kind'] not in ('house', 'hut'):
+        return None
+    x, z = entry['at']
+    near = sorted((abs(a[0] - x) + abs(a[1] - z), a) for a in (tuple(o['at']) for o in entries if o['kind'] in ('house', 'hut'))
+                  if a != (x, z) and a in own_doors and own_doors[a][1]['node'].startswith(world_fit.MADE_FRONT + 'row:'))
+    return own_doors[near[0][1]] if near else None
+
+
 def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
     """The parts of a placed building (a porch, steps) that stand over a cell one walks on, each judged alone, taken off `keep`, and with them the
     rest of any material whose parts all stand outside the door's wall (a porch is made of one material, some of its parts cover a cell only with
@@ -5098,6 +5109,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 else:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
                         f'a second copy of its own building stands at this door (GATE-SLIDE-1221)')
+        row_copy = None      # a house no building of the map belongs to: a second copy of the map's nearest own row house, before any other place's stand-in
+        src = row_house_copy(e, all_entries, own_tiles) if own is None and jp is None and md_list and usable_door(fm, e) else None
+        if src is not None:
+            second = row_copy = second_copy_at(e, src)
+            if second is not None:
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building of the map stands at it: a copy of its own row house {src[1]["node"]} stands at this door (1.3.3)')
         cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
         pl = dict(jp['pl']) if jp else (second or (place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None))
         if pl is None and mine_door is not None:
@@ -5149,7 +5166,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             drawn_by(e, host)
             return None
         rec, d, k = pl['rec'], pl['door'], pl['scale']
-        mine = own is not None and rec is own[0] and d is own[1]
+        mine = (own is not None and rec is own[0] and d is own[1]) or (row_copy is not None and rec is row_copy['rec'] and d is row_copy['door'])
         left = set()
         if not mine:
             # BUG-dd23d64c: a stand-in is drawn without the big sign that names the Let's Go building it is (standin_signs); it is chosen with it, as before
