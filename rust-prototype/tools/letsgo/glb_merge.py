@@ -1,7 +1,7 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
 merge([(source.glb, [(x, y, z[, scale[, rotation]]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
-about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes), and
+about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes, equal materials by their content), and
 of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
 (gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
 
@@ -32,6 +32,7 @@ class Out:
                       nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[], accessors=[], bufferViews=[])
         self.images = {}
         self.samplers = {}
+        self.materials = {}
 
     def view(self, data, view):
         while len(self.bin) % 4:
@@ -127,8 +128,11 @@ def _add(out, j, b):
                 lg['tex'] = [tex(t) for t in lg.get('tex', [])]
                 if 'cloud' in lg:
                     lg['cloud'] = tex(lg['cloud'])
-            out.j['materials'].append(m)
-            mat_map[i] = len(out.j['materials']) - 1
+            mk = json.dumps(m, sort_keys=True)      # equal materials are one entry: the game makes a material, and a draw, per entry
+            if mk not in out.materials:
+                out.j['materials'].append(m)
+                out.materials[mk] = len(out.j['materials']) - 1
+            mat_map[i] = out.materials[mk]
         return mat_map[i]
     packed_map = {}
 

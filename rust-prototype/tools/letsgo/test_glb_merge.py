@@ -171,3 +171,27 @@ def test_a_part_cut_down_to_no_triangle_is_left_out_of_the_merged_file():
     assert [n['mesh'] for n in jj['nodes'] if 'mesh' in n] == [0]
     assert all(n.get('children') != [] for n in jj['nodes']), 'a node with no child has no empty list'
     assert [jj['nodes'][k]['translation'][0] for (k,) in at] == [0, 5], 'each point still has its node'
+
+
+def test_sources_that_wear_one_material_share_one_entry():
+    """BUG-20df8f14: Viridian Forest's fills held 2682 material entries, 13 different: the game makes one material per entry, so
+    nothing was drawn together. Equal materials are written once; one that differs keeps its own."""
+    with tempfile.TemporaryDirectory() as d:
+        paths = [os.path.join(d, n + '.glb') for n in 'abc']
+        for path, rough in zip(paths, (1.0, 1.0, 0.5)):
+            _source(path)
+            j, b = glb_merge.read(path)
+            o = glb_merge.Out()
+            o.j.update(j)
+            o.bin = bytearray(b)
+            o.j['materials'] = [dict(name='shadow', pbrMetallicRoughness=dict(roughnessFactor=rough))]
+            for mesh in o.j['meshes']:
+                for p in mesh['primitives']:
+                    p['material'] = 0
+            o.save(path)
+        dst = os.path.join(d, 'out.glb')
+        glb_merge.merge([(p, [(float(i), 0.0, 0.0)]) for i, p in enumerate(paths)], dst)
+        j, _ = glb_merge.read(dst)
+        used = [p['material'] for m in j['meshes'] for p in m['primitives']]
+        assert len(j['materials']) == 2 and sorted(m['pbrMetallicRoughness']['roughnessFactor'] for m in j['materials']) == [0.5, 1.0]
+        assert [j['materials'][i]['pbrMetallicRoughness']['roughnessFactor'] for i in used] == [1.0] * 6 + [0.5] * 3

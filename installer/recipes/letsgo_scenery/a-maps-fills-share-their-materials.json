@@ -1,0 +1,32 @@
+{
+  "id": "a-maps-fills-share-their-materials",
+  "areas": [
+    "berry_forest",
+    "bond_bridge",
+    "celadon",
+    "cerulean",
+    "five_isle_meadow",
+    "four_island",
+    "fuchsia",
+    "pattern_bush",
+    "pewter",
+    "route12",
+    "route13",
+    "route14",
+    "route16",
+    "route18",
+    "route2",
+    "route23",
+    "route5",
+    "route6",
+    "route7",
+    "saffron",
+    "saffron_connection",
+    "three_island",
+    "viridian",
+    "viridian_forest"
+  ],
+  "changes": "Many maps listed the same material once for every thing that wears it (Viridian Forest 2682 entries, 13 different), so the game drew each thing on its own. Equal materials are now listed once; the picture is the same",
+  "gains": "the places with many trees and plants run faster",
+  "at": "1.4.0"
+}
