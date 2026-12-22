@@ -105,6 +105,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
 - Cave floors lie level with no ragged plates or gaps, cave stairs wear the floor's picture, and cave gates are dark inside.
 - Cave walls have no black gaps at their foot.
+- No fences or walls to walk through.
 - No fence is drawn across open ground you walk through.
 - The Copycat girl's house in Saffron City looks like the other houses of its row.
 - Seen from the routes beside it, Saffron City shows its own houses, not rock mounds.
@@ -124,7 +125,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Elevator doors in Silph Co., the Celadon Department Store, the Rocket Hideout and the Trainer Tower face into the room.
 - Counters are drawn once, with flat tops and closed ends, the Indigo Plateau Center among them.
 - In Pewter Museum 1F the reception counter is one whole piece and the glass cases are no longer dark lumps.
-- Most rooms have their chairs and stools, and the Pokémon Centers their telephones and beds.
+- Furniture FireRed draws on floor you walk over stands there: armchairs and chairs, sofas, deck chairs, stools, telephones, beds, shop tills and every staircase up.
 
 ### Known problems
 
