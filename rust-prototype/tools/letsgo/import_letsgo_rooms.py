@@ -4442,11 +4442,14 @@ def cave_rock_piece(out, size, colour=None):
 
 
 def mailbox_piece(out, w, d, colour=None):
-    """every-thing-has-maker: a mailbox: a thin post and a box on it, a third of a cell wide and 0.8 high, the box in the colour of FireRed's metatile."""
-    post = [((-0.05, 0.0, -0.05), (0.05, 0.45, 0.05))]
-    box = [((-0.18, 0.45, -0.14), (0.18, 0.75, 0.14))]
-    lid = [((-0.20, 0.75, -0.16), (0.20, 0.80, 0.16))]
-    return _made_parts(out, [("mailbox_post", (0.35, 0.36, 0.40, 1.0), post), ("mailbox", tone(colour, (0.78, 0.24, 0.20, 1.0)), box), ("mailbox_lid", tone(colour, (0.86, 0.30, 0.26, 1.0), 1.2), lid)])
+    """every-thing-has-maker: FireRed's postbox (beside FireRed's drawing, 12-22): a cell wide and a cell and a half high, a pale blue body on a grey foot
+    under a grey-white round top, a dark slot."""
+    foot = [((-0.40, 0.0, -0.30), (0.40, 0.14, 0.30))]
+    body = [((-0.40, 0.14, -0.30), (0.40, 1.10, 0.30))]
+    top = ((1.10, 0.42), (1.22, 0.40), (1.34, 0.33), (1.43, 0.22), (1.50, 0.08))
+    slot = [((-0.24, 0.86, 0.30), (0.24, 0.94, 0.32))]
+    return _made_parts(out, [("mailbox_foot", (0.50, 0.54, 0.60, 1.0), foot), ("mailbox", tone(colour, (0.68, 0.80, 0.92, 1.0)), body),
+                             ("mailbox_top", (0.90, 0.92, 0.94, 1.0), [("body", top, 1.50, 16)]), ("mailbox_slot", (0.20, 0.24, 0.32, 1.0), slot)])
 
 
 def kerb_piece(out, w, d, colour=None):
@@ -4533,15 +4536,24 @@ def awning_piece(out, w, d, colour=None):
 
 
 def pole_piece(out, w, d, colour=None):
-    """outdoor-things: an awning's pole."""
-    return _made_parts(out, [("pole", tone(colour, (0.80, 0.55, 0.75, 1.0)), [((-0.06, 0.0, -0.06), (0.06, 1.6, 0.06))]),
-                             ("foot", (0.45, 0.45, 0.50, 1.0), [((-0.14, 0.0, -0.14), (0.14, 0.1, 0.14))])])
+    """outdoor-things: an awning's pole: thin, pale blue-grey, on its pink foot."""
+    return _made_parts(out, [("pole", tone(colour, (0.70, 0.76, 0.85, 1.0)), [((-0.06, 0.1, -0.06), (0.06, 1.6, 0.06))]),
+                             ("foot", (0.86, 0.50, 0.62, 1.0), [((-0.16, 0.0, -0.16), (0.16, 0.14, 0.16))])])
+
+
+def pot_piece(out, w, d, colour=None):
+    """outdoor-things: the stall's jar: round, dark red-brown, a dark mouth."""
+    jar = ((0.0, 0.22), (0.10, 0.34), (0.28, 0.42), (0.46, 0.38), (0.60, 0.26), (0.68, 0.24), (0.72, 0.28))
+    return _made_parts(out, [("pot", tone(colour, (0.46, 0.18, 0.12, 1.0)), [("body", jar, 0.72, 16)]),
+                             ("pot_mouth", (0.10, 0.05, 0.04, 1.0), [("body", ((0.72, 0.19), (0.735, 0.17)), 0.735, 16)])])
 
 
 def basket_piece(out, w, d, colour=None):
-    """outdoor-things: a basket of flowers at the stall: a low basket with a heap in it."""
-    return _made_parts(out, [("basket", (0.62, 0.45, 0.28, 1.0), [((-0.32, 0.0, -0.32), (0.32, 0.3, 0.32))]),
-                             ("flowers", tone(colour, (0.85, 0.60, 0.65, 1.0), 1.15), [((-0.26, 0.3, -0.26), (0.26, 0.48, 0.26))])])
+    """outdoor-things: a basket of the stall: round, filled white, blue and orange."""
+    wall = ((0.0, 0.30), (0.06, 0.36), (0.28, 0.42), (0.34, 0.43))
+    heap = lambda x, z: [((x - 0.14, 0.34, z - 0.14), (x + 0.14, 0.46, z + 0.14))]
+    return _made_parts(out, [("basket", (0.62, 0.45, 0.28, 1.0), [("body", wall, 0.34, 16)]), ("fill_white", (0.94, 0.94, 0.90, 1.0), heap(-0.14, -0.10)),
+                             ("fill_blue", (0.36, 0.56, 0.86, 1.0), heap(0.16, -0.06)), ("fill_orange", (0.93, 0.56, 0.20, 1.0), heap(0.0, 0.17))])
 
 
 # outdoor-things: Let's Go's own statue (a ball on its plinth, one cell wide and a cell and a half high) stands in Route 23's gate model: the one statue of the node
@@ -4595,7 +4607,7 @@ def made_fill(made, out, fm, cell, models=None):
     if made == 'statue' and letsgo_statue(out, models):
         return None
     maker = {'kerb': kerb_piece, 'statue': statue_piece, 'pillar': post_piece, 'obelisk': obelisk_piece, 'mailbox': mailbox_piece, 'memorial': memorial_piece, 'awning': awning_piece,
-             'pole': pole_piece, 'crate': crate_piece, 'pot': barrel_piece, 'basket': basket_piece,
+             'pole': pole_piece, 'crate': crate_piece, 'pot': pot_piece, 'basket': basket_piece,
              'post': posts_piece, 'post column': lambda *a, **k: posts_piece(*a, down=True, **k)}[made]
     size = 0.8 if made in ('crate', 'pot') else 1.0      # a crate or a pot stands inside its cell, the ground showing round it
     # BUG-747379c7: a stall's things wear their kind's own colours: the tile's average is mostly the grass round them (grey boxes at Two Island).

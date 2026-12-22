@@ -3306,7 +3306,7 @@ _LINES = {
     ('secondary/lavender_town', 'hedge'): (0x2E0,),                                       # Route 12
     # Vermilion's gangway to the S.S. ANNE (x 23, z 35..39): its striped awning, the paving under it and plain pier paving. No post, no rail: nothing stands there.
     ('secondary/vermilion_city', 'bare'): (0x2D5, 0x2DD),
-    ('primary/general', 'bare'): (0x1C1,),
+    ('primary/general', 'bare'): (0x1C1, 0xDB, 0xDC, 0xDD),      # (0xDB..0xDD: the plain sand of the exit paths of the Safari Zone and the forests)
     # outdoor-things (12-22), the road to the League (Route 23's gates, the Indigo Plateau's walk): a Pokemon statue on its plinth (the cell with the plaque),
     # its head in the cell above (no thing of its own), and the short white round pillars.
     ('secondary/indigo_plateau', 'statue'): (0x29F, 0x2EF, 0x324, 0x2E0, 0x31C),
