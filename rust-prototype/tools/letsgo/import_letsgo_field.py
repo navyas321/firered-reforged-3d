@@ -358,16 +358,22 @@ def neighbour_ground_squares(fm, maps, made, later=()):
     return [(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5) for x0, x1, z0, z1 in out]
 
 
-def bare_samples(fm, layers, holes, res):
+WATER_UNDER = 0.5      # a walked sample with only water this far under it is bare
+
+
+def bare_samples(fm, layers, holes, res, grid=None):
     """BUG-7fe14cbb: the samples (row, column) of the map's dry cells (FireRed's tiles: not water) that are no hole and over which nothing of
     the map's own written files is drawn (`layers`: harbour_rules.classes of them, no land, water or standing piece there). The model held
     ground there when the holes were measured, and a rule took it away after (a cliff on a cell one walks on, SF-10); the game draws its own
     ground only on holes, so nothing was drawn at all, or only the ground of a neighbour's piece running on over this map. Each becomes a hole:
     every dry cell of a map is drawn by the map, its model's ground or the game's, which is what neighbour_ground_squares rests on when a map
-    made before cuts its ground at the edge."""
+    made before cuts its ground at the edge.
+    With `grid` (the walked heights), on a walked cell: water more than WATER_UNDER below the walked height draws no ground there (Route 24 past the Nugget Bridge: a
+    quarter cell between the bridge's edge and the grass showed the sea 1.4 tiles down, a slit of sky colour along the path)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    drawn = lambda j, i: (j, i) in layers and (grid is None or fm['tiles'][j // res][i // res] == 'X' or any(cls != 'water' or y >= grid[j][i] - WATER_UNDER for y, cls, _ in layers[(j, i)]))
     return [(j, i) for j in range(h * res) for i in range(w * res)
-            if not holes[j][i] and fm['tiles'][j // res][i // res] != 'W' and (j, i) not in layers]
+            if not holes[j][i] and fm['tiles'][j // res][i // res] != 'W' and not drawn(j, i)]
 
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
@@ -6724,7 +6730,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     elif holes is not None:
         # BUG-7fe14cbb: a dry sample nothing of this map draws is the game's ground (bare_samples), so the map draws every dry cell of its own.
         layers, _ = harbour_rules.classes([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], w, h, res)
-        bare = bare_samples(fm, layers, holes, res)
+        bare = bare_samples(fm, layers, holes, res, grid)
         for j, i in bare:
             holes[j][i] = True
         # BUG-65bc14c9 (lavender-slab): the grid there still holds the height of the piece a rule took away: the ground beside it instead
