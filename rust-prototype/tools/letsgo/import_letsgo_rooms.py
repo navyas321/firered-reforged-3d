@@ -4370,6 +4370,16 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         raise scene_pieces.PiecesError(f"deck_pieces: {map_name} has a plan but room-kinds.json's kinds were not given")
     boxes = scene_pieces.node_boxes(dst)
     taken, listed = scene_pieces.take(plan or [], kinds, boxes, turn)
+    # Family R: the deck asks the one choice too (run_fit): a part that does not fit the piece's cells is not shrunk onto them, the piece is made by rule.
+    keep = []
+    for piece in taken:
+        if run_fit.fits(piece["footprint"], piece["size"]):
+            keep.append(piece)
+        else:
+            row = next(p for p in plan if p["kind"] == piece["kind"] and p["cells"] == piece["cells"])
+            listed.append({"kind": piece["kind"], "cells": piece["cells"], "size": piece["size"], "side": row.get("side", "south"),
+                           "why": f"the scene's {piece['part']} of {piece['footprint']} does not fit {piece['size']}"})
+    taken = keep
     out = []
     for i, piece in enumerate(taken):
         name = f"{map_name}_piece_{i:02d}_{piece['kind']}.glb"
@@ -4383,8 +4393,8 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         how = (kinds or {}).get(x["kind"], {}).get("made") or made_how_for(x["kind"])
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
-        maker = {"door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
-                 "crate": crate_piece, "block": block_piece, "beam": beam_piece, "elevator": elevator_door_piece, "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece, "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece}[how]
+        how = how or "block"
+        maker = MAKERS[how]
         maker(os.path.join(dest, name), w, d, **({"colour": colour_of(x["cells"])} if colour_of and how in COLOURED else {}))
         cells = x["cells"]
         at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]

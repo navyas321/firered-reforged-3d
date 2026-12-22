@@ -104,3 +104,18 @@ def test_a_way_down_has_whole_sides_and_solid_steps(tmp_path):
     for t in tris:      # no floating slab: every upright face of a step reaches the flight's bottom
         if all(abs(v[0]) < half - 0.05 for v in t) and max(v[1] for v in t) - min(v[1] for v in t) > 1e-4:
             assert min(v[1] for v in t) <= low + 1e-3, t
+
+
+def test_a_scene_rooms_part_is_taken_only_where_it_fits_and_every_other_piece_is_made(tmp_path):
+    """The open-air scene room (the S.S. Anne's deck) took its own path: a part six cells long was shrunk onto one cell, and its own list of makers had no table."""
+    from unittest import mock
+    boxes = {'ship_table01': ([0, 0, 0], [1.0, 1, 1.0]), 'long_bench01': ([0, 0, 0], [6.0, 1, 1.0])}
+    kinds = {'table': {'letsgo': ['table']}, 'bench': {'letsgo': ['bench']}, 'wardrobe': {'letsgo': []}}
+    plan = [dict(kind=k, cells=[[i, 0]], size=[1.0, 1.0]) for i, k in enumerate(('table', 'bench', 'wardrobe'))]
+    with mock.patch.object(rooms.scene_pieces, 'node_boxes', lambda p: boxes), mock.patch.object(rooms.scene_pieces, 'cut_part', lambda src, part, dst: dict(footprint=[1.0, 1.0])):
+        out = rooms.deck_pieces('scene.glb', str(tmp_path), 'deck', plan, kinds, lambda line: None)
+    got = {e['kind']: e['part'] for e in out}
+    assert got == {'table': 'ship_table01', 'bench': 'made:block', 'wardrobe': 'made:block'}, got
+    plan = [dict(kind='table', cells=[[0, 0]], size=[1.0, 1.0])]
+    with mock.patch.object(rooms.scene_pieces, 'node_boxes', lambda p: {}):
+        assert rooms.deck_pieces('scene.glb', str(tmp_path), 'deck', plan, kinds, lambda line: None)[0]['part'] == 'made:table'
