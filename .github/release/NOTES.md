@@ -198,7 +198,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Not built yet:**
 
 - Sevii Islands: Made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, topped in the cave's own ceiling picture where it has one. Outdoors, cells you cannot walk on are tall cliff walls with flat tops.
-- Game: The quest log is coming in a later version.
 
 **Left out on purpose:**
 
