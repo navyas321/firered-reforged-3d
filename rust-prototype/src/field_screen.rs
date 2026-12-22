@@ -4692,6 +4692,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
     }
+    // EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts.
+    if std::mem::take(&mut simulation.game.escalator) {
+        sound.sounds.effect("SE_ESCALATOR");
+    }
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);

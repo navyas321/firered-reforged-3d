@@ -5237,12 +5237,19 @@ def files_of(entry):
     return found
 
 
-def rooms_to_update(named, known, old):
+def room_names(world):
+    """{map id: the room name its map is made from} (world.json's `source`): a row may name a room by the map's id (ssanne_deck is SSAnne_Deck)."""
+    return {m["id"]: m["source"] for m in world["maps"]}
+
+
+def rooms_to_update(named, known, old, room_of=None):
     """D-1108: the rooms Setup's update names (FR3D_LETSGO_ROOMS) are made over the rooms the game has, every other room kept as it is.
     Returns the set of rooms to make, or None for a whole run: no room named, a room this importer does not know (a row written before
-    rows named rooms by rooms.json's names), or a manifest with nothing to keep."""
-    named = set(named)
-    if not named or named - set(known) or not isinstance(old, dict) or not isinstance(old.get("rooms"), dict):
+    rows named rooms by rooms.json's names), or a manifest with nothing to keep. A name that is no room but a map's id stands for that map's room (`room_of`,
+    room_names): a row that wrote ids must not make all the rooms for a player who comes from an older version."""
+    known = set(known)
+    named = {n if n in known else (room_of or {}).get(n, n) for n in named}
+    if not named or named - known or not isinstance(old, dict) or not isinstance(old.get("rooms"), dict):
         return None
     return named
 
@@ -5301,7 +5308,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             old = load_json(os.path.join(dest, "rooms.json"))
         except (OSError, ValueError):
             old = None
-        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old)
+        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old, room_names(load_json(game_data.data_file("world.json", proto))))
         if remade is None:
             log(f"rooms: FR3D_LETSGO_ROOMS names {sorted(set(named))}: a room this importer does not make, or no manifest to keep, so every room is made")
             old = None
