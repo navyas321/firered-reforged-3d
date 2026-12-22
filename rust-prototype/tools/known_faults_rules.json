@@ -17,6 +17,7 @@
     {"match": "^look\\|day-care-bench-broken$", "entry": "day-care-bench-broken"},
     {"match": "^look\\|ssanne-deck-sky-panel$", "entry": "ssanne-deck-sky-panel"},
     {"match": "^look\\|ssanne-deck-tables-only-feet$", "entry": "ssanne-deck-tables-only-feet"},
+    {"match": "^look\\|dept-store-giant-telephones$", "entry": "dept-store-giant-telephones"},
     {"match": "^look\\|wooden-posts-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|memorial-pillar-missing$", "entry": "outdoor-things-missing"},
     {"match": "^look\\|outdoor-stone-pillars-missing$", "entry": "outdoor-things-missing"},
