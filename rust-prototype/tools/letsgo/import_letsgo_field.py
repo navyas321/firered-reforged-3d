@@ -4902,6 +4902,18 @@ def released_bank_end(out, log=print):
         log('pallet_0.glb: the bank end piece matched to the lip and its toe squared')
 
 
+def released_shared_rock(out, fms, log=print):
+    """kanto-steps: Pallet Town and Route 1 are made by the released importer, so the one height for a shared border (`level_shared_rock`) is given to
+    Route 1's height file after it: its blocked border cells take Pallet's. Nothing else of the released files changes."""
+    paths = [os.path.join(out, mid + '_height.json') for mid in ('route1', 'pallet')]
+    if not all(os.path.exists(p) for p in paths):
+        return
+    mine, theirs = (json.load(open(p, encoding='utf-8')) for p in paths)
+    if level_shared_rock(fms['route1'], mine['grid'], mine['res'], fms, {'pallet': theirs}, log=log):
+        with open(paths[0], 'w', encoding='utf-8') as f:
+            json.dump(mine, f)
+
+
 def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
     """released_tree_cut with each released map cut by a worker process (par.run_ordered; each its own files, over a work folder of its own, taken away
     again), the lines said here in the maps' order: the same files as one after another. Not a root of the released cache's key: the key is the cut's code
@@ -9544,6 +9556,7 @@ def main(romfs, out, work, only=None, log=print):
                 released_cut_cards(out, Models(romfs, work), log=lambda *a: print(*a, flush=True))
                 released_tree_cut_in_workers(out, romfs, work, world(), log=lambda *a: print(*a, flush=True))
                 released_bank_end(out, log=lambda *a: print(*a, flush=True))      # pallet-bank-end
+                released_shared_rock(out, world(), log=lambda *a: print(*a, flush=True))      # kanto-steps
                 # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
                 # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
                 for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
