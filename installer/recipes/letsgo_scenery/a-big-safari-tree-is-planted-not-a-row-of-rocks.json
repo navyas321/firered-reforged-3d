@@ -1,0 +1,12 @@
+{
+  "id": "a-big-safari-tree-is-planted-not-a-row-of-rocks",
+  "areas": [
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west"
+  ],
+  "changes": "The cells of FireRed's big Safari trees take trees, not rock mounds",
+  "gains": "trees beside the Safari paths where lime rocks stood in rows",
+  "at": "1.3.3"
+}
