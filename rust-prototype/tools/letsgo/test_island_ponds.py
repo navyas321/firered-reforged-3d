@@ -29,3 +29,16 @@ def test_water_that_is_not_pond_water_or_reaches_the_edge_is_the_sea():
     fm["behaviors"] = [0x15 if ch == "W" else 0 for row in fm["tiles"] for ch in row]
     ponds, beds = stand_in.island_water("made_up", fm, lambda x, z: 1.5, [-0.5])
     assert ponds == [] and len(beds) == 2
+
+
+def test_an_island_ponds_foam_and_bank_stand_at_the_ponds_own_level():
+    import wet_rules
+    fm = island()
+    ponds, _ = stand_in.island_water("made_up", fm, lambda x, z: 0.0 if z == 0 else 1.5, [-0.5])
+    heights = dict(water=-0.5, ponds=[dict(level=p["level"], cells=[list(c) for c in p["set"]]) for p in ponds])
+    levels = wet_rules.island_pond_levels(heights)
+    assert set(levels.values()) == {1.38} and len(levels) == 4
+    assert wet_rules.island_pond_levels(dict(heights, water=None)) == {}
+    donor = (0, 0, -0.5, -0.47, 0.3, "wave", "sea.glb", (0.0, 0.0, 0.0, 0.0))
+    strips = wet_rules.shore_strips(fm["tiles"], [], [], frozenset(levels), donor, levels)
+    assert strips and all("-0.5" not in str(s) and "1.4" in str(s) for s in strips), strips[:2]

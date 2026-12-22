@@ -2348,7 +2348,15 @@ def same_shore_foam(tiles, cell, d, foam):
     return near if facing == d else None
 
 
-def shore_strips(tiles, before, after, ponds=(), donor=None):
+def island_pond_levels(heights):
+    """{cell: level} of the ponds of a map that also has one sea (its height file naming the sea's level `water`): an island's inland ponds
+    (stand_in.island_water). Their bank and foam stand at the pond's own level, not at the sea's sheet that lies under them."""
+    if heights.get('water') is None:
+        return {}
+    return {tuple(c): q['level'] for q in heights.get('ponds', []) if q.get('level') is not None for c in q['cells']}
+
+
+def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
@@ -2358,6 +2366,7 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
+    levels = levels or {}
     for z in range(h):
         for x in range(w):
             if tiles[z][x] != 'W':
@@ -2374,9 +2383,13 @@ def shore_strips(tiles, before, after, ponds=(), donor=None):
                     pool = [t for t in (after if donor is not None else before) if abs(t[0] - x) <= POND_FOAM_NEAR + 1 and abs(t[1] - z) <= POND_FOAM_NEAR + 1]
                     if not pool and donor is not None:
                         pool = [donor]
-                    if not pool or edge_served((x, z), (dx, dz), after):
+                    # (a pond over the sea's level: foam down at the sea lies under its water and serves nothing)
+                    if not pool or ((x, z) not in levels and edge_served((x, z), (dx, dz), after)):
                         continue
                     near = min(pool, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
+                    if (x, z) in levels:
+                        y = round(levels[(x, z)] + 0.02, 3)
+                        near = near[:2] + (y, y) + near[4:]
                     depth = min(max(near[4], 0.15), 0.5)
                     tx, tz = (0, 1) if dx else (1, 0)
                     ends = []
@@ -2984,6 +2997,7 @@ def bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present
                     levels[c] = min(levels.get(c, v[1]), v[1])
     for c, l, _ in water:
         levels.setdefault(c, l)
+    levels.update(island_pond_levels(heights))
     material = bank_material(files, max(levels.values()), island=bool(entry.get('sevii'))) if levels else None
     # BANK-RING K3: each pond (four-neighbour group of its water cells) wears Let's Go's own bank within NEAR_RING cells of its water, never a prop's picture; else the
     # map's pick (above); the sea and a map with no pond keep the pick as it was.
@@ -3153,7 +3167,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files))
         if more - bare:
             foam = [n + take_foam(f, fm['tiles'], foam_beside_things(f, files, level) if level is not None else None, beyond, bare | more, level)[0] for n, f in zip(foam, files)]
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor)
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights))
     if any(foam) or any(sliv) or strips:
         for e, f, n in zip(entry['scenes'], files, [a + b for a, b in zip(foam, sliv)]):
             if n:
