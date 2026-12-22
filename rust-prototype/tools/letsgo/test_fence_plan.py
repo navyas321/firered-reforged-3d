@@ -95,3 +95,14 @@ def test_the_fence_goes_along_the_face_of_a_thing_in_its_line_and_only_a_full_ce
     assert got['cells'][(3, 1)] == 'made' and not got['log']
     got = F.fence_plan(fm, [], flat, faces={(3, 1): None})
     assert got['cells'][(3, 1)] == 'none' and got['log'] and got['cells'][(4, 1)] == 'made'
+
+
+def test_a_made_run_is_laid_from_one_donor_posts_unscaled_and_rails_from_post_foot_to_post_foot():
+    donor = dict(post=[((-0.1, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.4, 0.0))], span=[((0.0, 0.3, -0.02), (1.2, 0.3, -0.02), (1.2, 0.3, 0.02))], length=1.2)
+    run = dict(posts=[(2.0, 0.0, 1.0), (2.0, 0.5, 2.0)], spans=[(0, 1, 1.0 / 1.2)])      # along z, up a step
+    tris = F.lay(run, donor)
+    posts, rail_tri = tris[:2], tris[2]
+    assert [round(max(v[0] for v in t) - min(v[0] for v in t), 3) for t in posts] == [0.2, 0.2], 'a post keeps its size'
+    assert sorted({round(v[2], 3) for v in rail_tri}) == [1.0, 2.0], 'stretched onto the line between the two posts'
+    assert sorted({round(v[1], 3) for v in rail_tri}) == [0.3, 0.8], 'its end on each post stands at that post\'s foot plus the rail height'
+    assert all(abs(v[0] - 2.0) <= 0.021 for v in rail_tri)

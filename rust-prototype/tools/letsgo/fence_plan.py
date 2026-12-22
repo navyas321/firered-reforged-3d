@@ -237,3 +237,23 @@ def fence_plan(fm, pieces, ground, faces=None, span_len=1.0, cells=None):
         if any(area_rules.walkable(fm, *c) and samples_on(p['box'], c) for c in _cells_under(p['box'])):
             out['taken'].add(p['id'])
     return out
+
+
+def lay(run, donor):
+    """Rules c and e: a made run's triangles from ONE donor. donor = dict(post=[triangles about the post's foot at (0, 0, 0)], span=[triangles from x = 0 to
+    x = length along +x, on y = 0, their middle line at z = 0], length). Posts are laid unscaled, one on each planned post; a span is stretched along only, turned
+    onto its line, and runs from the one post's foot height to the other's. A triangle is three (x, y, z)."""
+    out = []
+    for x, y, z in run['posts']:
+        out += [tuple((px + x, py + y, pz + z) for px, py, pz in tri) for tri in donor['post']]
+    for a, b, _ in run['spans']:
+        (x0, y0, z0), (x1, y1, z1) = run['posts'][a], run['posts'][b]
+        length = math.hypot(x1 - x0, z1 - z0)
+        ux, uz = (x1 - x0) / length, (z1 - z0) / length
+        for tri in donor['span']:
+            laid = []
+            for px, py, pz in tri:
+                t = px / donor['length']
+                laid.append((x0 + ux * t * length - uz * pz, y0 + (y1 - y0) * t + py, z0 + uz * t * length + ux * pz))
+            out.append(tuple(laid))
+    return out
