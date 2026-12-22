@@ -1,8 +1,7 @@
-"""paving-holes-laid (design GROUND-HOLES-1221 section 2, second step): where a hole stays after ground-holes-uncut and the model has ONE layer of paving or
-stone under every sample of it, within REACH of the walked height, the importer lays that paving on the walked height instead of dropping it for the game's
-sheet. Pure functions: which samples are laid (`lay_holes`), the squares the paving is cut at (`lay_squares`, one per sample so a piece is cut at every sample
-line), and where a vertex lies strictly inside the laid ground (`inside`) and so takes the walked height. A vertex on the outline of the laid ground keeps its
-own height, so no slit opens against the ground beside it or against another laid hole."""
+"""The model's ground laid on the walked height (design family G, G2: lay by default). Pure functions: which face is the ground at a point (`ModelGround`), which
+samples are laid (`lay_model`), the squares the ground is cut at (`lay_squares`, one per sample so a piece is cut at every sample line), and where a vertex lies
+strictly inside the laid ground (`inside`) and so takes the walked height. A vertex on the outline of the laid ground keeps its own height, so no slit opens
+against the ground beside it."""
 import math
 from fractions import Fraction
 
@@ -10,134 +9,7 @@ import gf2glb
 import scenery_kinds
 import terrain
 
-REACH = 0.5        # one FireRed level: the paving may stand this far off the walked height
 ONE_LAYER = 0.05   # two faces this near are one layer (a tile and its edge strip)
-ROAD_UNDER = 1.2   # a road may lie this far UNDER the walked height and still be laid on it: the walk climbs to a neighbour, the model's street does not
-
-
-def paving_kind(name, cave=False):
-    """A ground material that is paving or stone (never lawn or a path's soil)."""
-    return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) in ('paving', 'rock')
-
-
-def road_kind(name, cave=False):
-    """Paving only, never rock: the road of a street."""
-    return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) == 'paving'
-
-
-def lawn_kind(name, cave=False):
-    """lawn-holes-laid (D-1313's Cerulean rule): a ground material that is lawn or a path's soil (the blended grass-and-soil ground), never paving or rock."""
-    return scenery_kinds.is_ground(name, cave) and scenery_kinds.kind(name, cave) == 'ground'
-
-
-def either_kind(name, cave=False):
-    """Paving, stone, lawn or soil: what a laid hole may lay."""
-    return paving_kind(name, cave) or lawn_kind(name, cave)
-
-
-def merge_lays(*lays):
-    """The `lay` of gf2glb.convert for several laid kinds at once (None for none): their squares together, a face of any of their kinds, the first height that is not None."""
-    lays = [l for l in lays if l]
-    if not lays:
-        return None
-    if len(lays) == 1:
-        return lays[0]
-    return dict(squares=[q for l in lays for q in l['squares']], ground=lambda name: any(l['ground'](name) for l in lays), up=lays[0]['up'],
-                y=lambda x, z: next((v for v in (l['y'](x, z) for l in lays) if v is not None), None))
-
-
-def layers(m, root, width, height, res, offset=0.0, cave=False, kind=None):
-    """Per sample (a grid of rows) None, or (lowest, highest, `kind` only, paving by default): the heights (+ `offset`) of the up-facing ground faces of the model over the
-    sample (the faces `terrain.stood_on` reads) and whether every one of them is paving or stone."""
-    tx, tz, s = root
-    W, H = width * res, height * res
-    lo = [[None] * W for _ in range(H)]
-    hi = [[None] * W for _ in range(H)]
-    pav = [[True] * W for _ in range(H)]
-    fills = terrain.prop_fill_vertices(m, root, cave)
-    for gi, grp in enumerate(m['groups']):
-        mesh = m['meshes'][grp['mesh']]
-        n, cols = terrain.decode_vertices(mesh)
-        pts = [(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]]
-        fill = fills.get(gi, ())
-        for poly in mesh['polys']:
-            name = m['materials'][poly['material']]['name'] or ''
-            if not terrain.is_ground(name, cave) or terrain._statue(m, grp, name):
-                continue
-            # lawn-card-is-no-ground: a cut card of grass (a tuft laid on the lawn) is never the ground a hole is laid with. The pass that writes the scene takes a
-            # hung card whole (gf2glb.hung_cards): laid by it, Pewter's cell (31,26) lost the hole mark and then the card, and nothing was drawn under one.
-            kind_ok = (kind or paving_kind)(name, cave) and not gf2glb.is_cut_card(m['materials'][poly['material']])
-            f = poly['faces']
-            for t in range(0, len(f) - 2, 3):
-                if f[t] in fill:
-                    continue
-                a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
-                if terrain.signed_normal_y((a, b, c)) < terrain.STAND_NORMAL:
-                    continue
-                for j, i, y in terrain.cover(a, b, c, res, W, H):
-                    y += offset
-                    lo[j][i] = y if lo[j][i] is None or y < lo[j][i] else lo[j][i]
-                    hi[j][i] = y if hi[j][i] is None or y > hi[j][i] else hi[j][i]
-                    if not kind_ok:
-                        pav[j][i] = False
-    return [[None if lo[j][i] is None else (lo[j][i], hi[j][i], pav[j][i]) for i in range(W)] for j in range(H)]
-
-
-def _holes(mark):
-    h = len(mark)
-    w = len(mark[0]) if h else 0
-    seen = [[False] * w for _ in range(h)]
-    for j0 in range(h):
-        for i0 in range(w):
-            if not mark[j0][i0] or seen[j0][i0]:
-                continue
-            seen[j0][i0] = True
-            stack, hole = [(i0, j0)], []
-            while stack:
-                i, j = stack.pop()
-                hole.append((i, j))
-                for dj in (-1, 0, 1):
-                    for di in (-1, 0, 1):
-                        a, b = i + di, j + dj
-                        if 0 <= b < h and 0 <= a < w and mark[b][a] and not seen[b][a]:
-                            seen[b][a] = True
-                            stack.append((a, b))
-            yield hole
-
-
-def lay_holes(mark, info, grid, never, reach=REACH, one=ONE_LAYER, res=None, still=None, under=None):
-    """The samples of every hole of `mark` laid: a boolean grid. A hole (marked samples touching by an edge or a corner) is laid whole or not at all, when
-    under each sample `info` (`layers`) has paving or stone only, one layer (highest - lowest <= `one`), within `reach` of the walked height `grid`, and no
-    sample is in `never` (a set of (i, j): walk holes, water, ledge and stairs cells). `mark` is not changed.
-    route14-entrance-again: with `res` (samples to a cell) a hole is laid CELL BY CELL: a cell of the hole (its samples that are marked) is laid when each of them passes, and a
-    `under`: how far a face may lie under the walked height (`reach` when None).
-    cell with one that does not (a ledge, a walk hole, a slab with a lawn lip over it) is left to its own rules, the game's sheet; the cells beside it that pass are still laid.
-    `still`: the height map without what the seams did to it. A walk eased down to a neighbour (Route 14 to Route 15, 1.27) leaves the model's ground where it was: it is
-    within reach of that height, and is laid on the walked one."""
-    h = len(mark)
-    w = len(mark[0]) if h else 0
-    out = [[False] * w for _ in range(h)]
-    eps = 1e-9
-    def passes(i, j):
-        v = info[j][i] if j < len(info) and i < len(info[j]) else None
-        if (i, j) in never or v is None or not v[2] or v[1] - v[0] > one + eps:
-            return False
-        low = reach if under is None else under
-        return any(g[j][i] - v[0] <= low + eps and v[1] - g[j][i] <= reach + eps for g in (grid, still) if g is not None)
-
-    for hole in _holes(mark):
-        if res:
-            by_cell = {}
-            for i, j in hole:
-                by_cell.setdefault((i // res, j // res), []).append((i, j))
-            for samples in by_cell.values():
-                if all(passes(i, j) for i, j in samples):
-                    for i, j in samples:
-                        out[j][i] = True
-        elif all(passes(i, j) for i, j in hole):
-            for i, j in hole:
-                out[j][i] = True
-    return out
 
 
 RING_STEP = 0.75     # the game's (world_fill.rs): two neighbouring samples of the walk further apart than this stand as a square bank face, never a slope
