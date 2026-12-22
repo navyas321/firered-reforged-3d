@@ -3740,6 +3740,17 @@ def whole_fences(pool):
     return out
 
 
+FENCE_ROOF = 6.0     # tiles; a fence this far over the lowest fence of its model is a roof's railing (Celadon's department store: 9.1; the highest terrace read: 4.5)
+
+
+def _off_roofs(pool):
+    """A roof's railing is no fence a fill plants on the ground (Route 16 and Celadon stood its flat lattice panel, turned across the fence's line)."""
+    low = {}
+    for name, t in pool:
+        low[name] = min([low.get(name, float('inf'))] + [p.get('low', 0.0) for p in t['parts']])
+    return [(name, t) for name, t in pool if min(p.get('low', 0.0) for p in t['parts']) - low[name] <= FENCE_ROOF]
+
+
 def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whole=False):
     """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
     if kind == 'rock':
@@ -3753,6 +3764,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
     pool = [s for s in sources(things_by_model, kind) if (kind != 'tree' or is_tree_sized(s[1])) and (kind != 'sign' or is_sign_sized(s[1]))]
     if kind == 'fence':
+        pool = _off_roofs(pool)
         # vp-small-pieces G9: a fence a fill draws is a piece a cell wide, never a lone post. Where the models have none, a wider rail (scaled to
         # fit its cell), and only where they have no rail at all the posts: no fence cell is left open.
         # `posts_too`: the last resort of a cell no model of any tier has a rail for (_fill asks again with it).
