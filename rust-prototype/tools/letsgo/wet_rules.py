@@ -208,6 +208,8 @@ def drop_cells(fm, samples, level, walk):
         if c not in samples or (len(beh) == w * h and beh[c[1] * w + c[0]] not in PLAIN_BEHAVIOURS):
             continue
         q = sorted(samples[c])
+        if len(q) < 2:      # a cell with one ground sample has no drop inside it
+            continue
         gap, at = max((b - a, i) for i, (a, b) in enumerate(zip(q, q[1:])))
         if not STEP_LIMIT < gap <= STEP_LONGEST:
             continue

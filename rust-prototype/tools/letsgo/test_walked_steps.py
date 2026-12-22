@@ -56,3 +56,10 @@ def test_stairs_a_ledge_and_a_cave_are_kept():
     fm, samples, level, walk = row()
     fm['map_type'] = 'MAP_TYPE_UNDERGROUND'
     assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+
+
+def test_a_cell_with_one_ground_sample_has_no_drop_inside_it_and_is_kept():
+    fm, samples, level, walk = row()
+    samples[(3, 0)] = [HI]          # one sample: nothing to split
+    level[(3, 0)] = HI
+    assert wet_rules.drop_cells(fm, samples, level, walk) == {}
