@@ -54,6 +54,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The ponds inland on the Sevii Islands lie level with their banks, not down in square pits.
 - Vermilion City's two harbour posts stand beside the way to the S.S. ANNE.
 - The striped awnings on the way to the S.S. ANNE stand on their posts, and you walk under them.
+- Statues and short white pillars stand on Route 23 and at the Indigo Plateau, where rock mounds stood.
 
 **Rooms**
 
