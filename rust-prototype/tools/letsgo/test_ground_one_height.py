@@ -355,6 +355,21 @@ def test_a_dock_cell_over_water_takes_its_level_before_the_water_pass():
     assert [(x, z) for x, z, _ in saved] == [(1, 0)] and min(grid[1]) >= -0.01
 
 
+# The records design family G is to take. Route 14's west end (BUG-e7549a04) is the case under this note. The others:
+# Viridian's west exit (BUG-4395c9f6): the stepped lips inside the map are holes over ground the model has, which the lay cases above hold; the grass
+#   block past the map's edge and riser_skirt under the lip are not reached (nothing is laid past the edge; riser_skirt is unchanged).
+# Route 23's gate wedges (BUG-b9ad5412): no made-up case. The wedges are one gate's own cliffs against the cut; only that map's import and its camera
+#   show whether the ground under them is laid.
+# Route 21's islands (BUG-2c5fff1e): not reached. Let's Go has no ground under that walk, so there is nothing to lay.
+# Cerulean (15,18) (BUG-028f73a1): not this change's; meet_ground bounds the door's lift by the street (test_meet_ground.py).
+def test_a_road_eased_down_to_the_next_map_is_no_hole():
+    """Route 14's west end: the walk is eased 1.3 down to the neighbour while the model's road stays level: within LAY_FAR, it is laid on the walk."""
+    res = 4
+    grid = [[-0.5 - 1.3 * max(0, 12 - i) / 12 for i in range(16)] for _ in range(res)]
+    md, _ = lay_on(firered(['....']), [flat(-0.5, 3.5, -0.5, 1)], grid, set())
+    assert not any(map(any, md['cut_mark'])) and abs(md['lay']['y'](0.0, 0.0) - grid[1][2]) < 0.2
+
+
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high)
 
 
