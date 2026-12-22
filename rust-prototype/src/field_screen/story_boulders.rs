@@ -247,9 +247,9 @@ mod tests {
         let r = Room::new(&["#@.~.G#"]);
         assert_eq!(r.solve(Want::Stand(r.find('G')[0])).unwrap(), vec![Cell(1, 0); 4], "over the ice once");
         // the boulder east of the ice is to go west onto the switch: he crosses to its east side (the ice cracks) and must follow it back over the ice (it breaks)
-        let r = Room::new(&["#@.S.~.o..#"]);
+        let r = Room::new(&["#@.S.~.o..#", "#####....##"]);
         assert!(r.solve(Want::Press(r.find('S')[0])).is_none(), "the way back over the cracked ice is no way");
-        // with a second corridor beside, the way back is round the ice, and it is found
+        // with a second corridor beside, the way east is round the ice, so it can be crossed once, at the end, and the way is found
         let r = Room::new(&["#@.S.~.o..#", "#.........#"]);
         assert!(r.solve(Want::Press(r.find('S')[0])).is_some(), "round the ice");
     }

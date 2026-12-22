@@ -648,6 +648,10 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
         let (cur, pos) = here(app);
         if maps.last() != Some(&cur) {
             maps.push(cur.clone());
+            // A map entered again (the Lost Cave's rooms send him back to Room 1 again and again, landing on the same arrow-warp cell): the step aside and the held keys that were
+            // spent the first time are his again, or the second landing finds the warp's cell "does not take him on".
+            pushed.retain(|(m, _)| m != &cur);
+            stepped_off.retain(|(m, _)| m != &cur);
         }
         if detoured_from.contains(&cur) && maps.len() > 1 && maps[maps.len() - 2] != cur {
             // Back in a map left by a detour, at another landing: what was given up from here is tried again.
@@ -1221,10 +1225,20 @@ fn rock_tunnel_leads_in_the_dark_through_both_ladders_to_route_10s_south_end() {
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
-    let way = go(&mut app, "route10", Cell(8, 56), &none, false, &mut said).unwrap_or_else(|e| panic!("through the tunnel: {e}"));
+    // FireRed's tunnel (RockTunnel_1F and _B1F map.bin, collision 0 cells joined): the 1F is three separate parts and the B1F two, so the way down to the south door is four ladders in this
+    // order: 1F north part (door (17,2)) -> (45,2) -> B1F -> (33,3) -> 1F middle part -> (20,13) -> B1F -> (2,3) -> 1F south part (door (18,37)). `go` takes the first warp of the next map
+    // that can be walked to, which from the north part is the north door again, so each ladder is walked to by name.
+    for (floor, ladder) in [("rock_tunnel_1f", Cell(45, 2)), ("rock_tunnel_b1f", Cell(33, 3)), ("rock_tunnel_1f", Cell(20, 13)), ("rock_tunnel_b1f", Cell(2, 3))] {
+        assert_eq!(here(&app).0, floor, "the next ladder is on {floor}");
+        walk_to(&mut app, ladder).unwrap_or_else(|e| panic!("to the ladder at {ladder:?} on {floor}: {e}"));
+        settle_all(&mut app, &mut said);
+    }
+    assert_eq!(here(&app).0, "rock_tunnel_1f", "up the last ladder, in the 1F's south part");
+    // Route 10 has two parts too (the pond and the walls between them): the south door (18,37) leads to (8,57), the door cell of Route 10's south end, whose land is rows 56 to 61.
+    let way = go(&mut app, "route10", ANY, &none, false, &mut said).unwrap_or_else(|e| panic!("out of the south door: {e}"));
     eprintln!("rock tunnel: {:?}", way.maps);
-    assert!(way.maps.contains(&"rock_tunnel_b1f".to_string()), "down the ladder to the B1F and up again: {:?}", way.maps);
     assert_eq!(here(&app).0, "route10", "out of the south door");
+    assert!(here(&app).1.1 >= 56, "Route 10's south end, not its north door: {:?}", here(&app).1);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1266,6 +1280,9 @@ fn the_cinnabar_labs_scientist_revives_the_helix_fossil_when_he_comes_back() {
 #[test]
 fn mt_ember_leads_up_to_moltres() {
     let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &BADGES[..6]);
+    // The boulders ask FLAG_SYS_USE_STRENGTH (field_player_avatar.c TryPushBoulder) and HM04's badge (BADGE04, in BADGES[..6]): the walk has used STRENGTH, as the Seafoam walk does.
+    give(&mut app, "ITEM_HM04");
+    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     winning();
     let mut said = vec![];
     let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder");
@@ -1281,10 +1298,16 @@ fn mt_ember_leads_up_to_moltres() {
 /// is taken: FLAG_GOT_RUBY and the item.
 #[test]
 fn the_ruby_path_leads_down_to_the_ruby() {
-    let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &BADGES[..6]);
+    // The Ruby Path's mouth (42,39) is a wall until MtEmber_Exterior's OnLoad runs OpenCave, which needs VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F >= 4 (the scene after CELIO's
+    // errand); at 4 the two Rocket grunts that stand in front of it (41,40) and (42,40) battle when talked to, and both beaten they leave (DefeatedBothGrunts).
+    let mut flags: Vec<&str> = BADGES[..6].to_vec();
+    flags.push("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F=4");
+    let (mut app, dir) = story("mt_ember_exterior", spawn_of("mt_ember_exterior"), &flags);
+    give(&mut app, "ITEM_HM04");
+    set(&mut app, "FLAG_SYS_USE_STRENGTH");
     winning();
     let mut said = vec![];
-    let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder") || l.contains("Braille");
+    let opens = |l: &str| l.contains("RockSmash") || l.contains("StrengthBoulder") || l.contains("Braille") || l.contains("MtEmber_Exterior_EventScript_Grunt");
     go_beside(&mut app, "mt_ember_ruby_path_b5f", Cell(7, 8), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the RUBY: {e}"));
     talk(&mut app, Cell(7, 8), false, &mut said);
     assert!(has(&app, "FLAG_GOT_RUBY") && holds(&app, "ITEM_RUBY"), "the RUBY: {said:?}");
@@ -1526,7 +1549,10 @@ fn six_islands_water_path_leads_over_the_green_path_to_the_pattern_bush() {
 /// (7, 21), and in: the Altering Cave.
 #[test]
 fn outcast_island_leads_from_the_green_path_to_the_altering_cave() {
-    let (mut app, dir) = story("green_path", spawn_of("green_path"), &BADGES[..6]);
+    // The Green Path's east door (63,10) opens on a terrace (45 cells, all at elevation 3) that FireRed's own map shuts from the sea: its north shore is water cells with collision
+    // set (GetCollisionAtCoords says IMPASSABLE before ELEVATION_MISMATCH, so SURF cannot start there), and no other side has water. Its west door (45,10) opens on land with shore
+    // water cells of collision 0 that join the sea reaching the island's connection at the top (x 0..23). So the walk starts at the west door's landing (46,11).
+    let (mut app, dir) = story("green_path", Cell(46, 11), &BADGES[..6]);
     winning();
     let mut said = vec![];
     let none = |_: &str| false;
