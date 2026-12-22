@@ -3559,6 +3559,26 @@ def doorway_piece(out, w, d, colour=None):
     return _made_parts(out, [("frame", (0.66, 0.66, 0.66, 1.0), frame), ("dark", (0.32, 0.32, 0.42, 1.0), dark)])
 
 
+def shelf_piece(out, w, d):
+    """dept5f-shelves-loose: a shop's double shelf unit, one cell deep and `w` wide, closed on a middle wall with goods on both its long sides; the game lays
+    whole copies down a run (`made_repeats`), so a run of them is one closed unit (Let's Go's arched `bm_shelf12` stood as loose panels on grey floor slabs)."""
+    hx = max(w, 1.0) / 2 - 0.05
+    white = [((-hx, 0.0, -0.5), (hx, 0.18, 0.5)), ((-0.06, 0.18, -0.5), (0.06, 1.55, 0.5)), ((-hx, 1.55, -0.5), (hx, 1.62, 0.5))]
+    boards = [((-hx, y, -0.5), (hx, y + 0.05, 0.5)) for y in (0.62, 1.08)]
+    goods = {name: [] for name in ("red", "green", "yellow")}
+    for level, y in enumerate((0.18, 0.67, 1.13)):
+        for k, z in enumerate((-0.46, -0.14, 0.18)):
+            for side, (x0, x1) in enumerate(((0.06, hx - 0.08), (-hx + 0.08, -0.06))):
+                goods[("red", "green", "yellow")[(level + k + side) % 3]].append(((x0, y, z), (x1, y + 0.3, z + 0.28)))
+    return _made_parts(out, [("case", (0.93, 0.94, 0.95, 1.0), white), ("board", (0.45, 0.62, 0.85, 1.0), boards), ("red", (0.86, 0.34, 0.28, 1.0), goods["red"]),
+                             ("green", (0.44, 0.72, 0.40, 1.0), goods["green"]), ("yellow", (0.93, 0.80, 0.34, 1.0), goods["yellow"])])
+
+
+def made_repeats(how):
+    """Whether a piece made by this maker is laid as whole copies down its run (the maker makes one cell of its depth)."""
+    return how == "shelf"
+
+
 def porthole_piece(out, w, d):
     """S1: a ship's porthole is a small round window (0.55 of a cell across) in a brass ring, at the height of the corridor's eye line, not
     the Champion's room's tall window the kind took before: a ring, a dark blue glass and a cross of brass bars."""
@@ -5497,10 +5517,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                                                f"made by rule (furn-made-by-rule): no part of any room names a {kind}, so none is taken and none is left out" if how in ("barrel", "crate", "block", "elevator") else
                                                f"made by rule (rooms-wrong-furniture): the Day Care's own model has no {how} part, and none is cut from another house" if how in ("pc", "table") else
                                                f"made by rule (borrowed-furn-b): the room's own model has no {kind} part, so none is taken from another room's" if how in ("fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up") else
-                                               f"made by rule (borrowed-furn): the room's own building has no {kind} that fits, and none is taken from another kind of building" if how in ("counter", "monitor") else
+                                               f"made by rule (borrowed-furn): the room's own building has no {kind} that fits, and none is taken from another kind of building" if how in ("counter", "monitor", "shelf") else
                                                "made by rule (S1): the S.S. ANNE's rooms have no " + how + " part of their own"),
                                      "size": size, "y": ys, "side": sides.get(kind, "south"),
                                      "want": [round(bw, 3), round(bd, 3)], "counted": [1.0, 1.0], "worst": 1.0}
+            if made_repeats(how):
+                entry["pieces"][kind]["repeat"] = True
             stood_on(entry["pieces"][kind], table["kinds"][kind], room_cover.read_glb(os.path.join(dest, file)))
             log(f"rooms: {name}: {kind} <- made:{how} ({bw} x {bd} cells)")
         # RC-13: the kinds drawn as one piece with another.
@@ -6006,7 +6028,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 MAKERS.update({"lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
-               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece})
+               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "shelf": shelf_piece})
 
 
 def made_how(rooms_data, name, kind):

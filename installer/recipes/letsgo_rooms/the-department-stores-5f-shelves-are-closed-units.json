@@ -1,0 +1,9 @@
+{
+  "id": "the-department-stores-5f-shelves-are-closed-units",
+  "areas": [
+    "CeladonCity_DepartmentStore_5F"
+  ],
+  "changes": "The shelves of the Celadon Department Store's 5F are closed double shelf units: they stood as loose panels with grey slabs on the floor",
+  "gains": "whole shelves",
+  "at": "1.3.3"
+}
