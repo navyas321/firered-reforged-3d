@@ -57,6 +57,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Maps**
 
+- Route 14's entrance paving is whole, with no torn pieces or cracks (and the like on other maps).
+
 **Rooms**
 
 ### Known problems
