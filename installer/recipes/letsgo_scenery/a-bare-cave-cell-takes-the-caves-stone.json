@@ -1,9 +1,17 @@
 {
   "id": "a-bare-cave-cell-takes-the-caves-stone",
   "areas": [
-    "rock_tunnel_1f"
+    "cerulean_cave_1f",
+    "cerulean_cave_2f",
+    "digletts_cave_b1f",
+    "mt_moon_b2f",
+    "rock_tunnel_1f",
+    "rock_tunnel_b1f",
+    "seafoam_islands_1f",
+    "seafoam_islands_b3f",
+    "victory_road_1f"
   ],
   "changes": "A blocked cave cell nothing stood on was a plain grey box; it takes one of the cave's own stones",
-  "gains": "no plain boxes in Rock Tunnel",
+  "gains": "no plain boxes in the caves",
   "at": "1.3.3"
 }
