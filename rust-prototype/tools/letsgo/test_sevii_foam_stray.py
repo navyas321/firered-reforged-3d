@@ -66,3 +66,36 @@ def test_a_shore_that_keeps_its_own_foam_gets_no_second_strip_and_the_others_get
     assert covered(kept) == set(NORTH), 'the real strip stands: %s' % said
     assert covered(strips) >= set(edges()) - set(NORTH), 'every other edge gets one: %s' % said
     assert len(strips) == 2 * (len(edges()) - len(NORTH)), 'none laid on the kept one'
+
+
+POND = ['.......', '.WWWWW.', '.WWWWW.', '.WWWWW.', '.......']
+POND_CELLS = [(x, z) for z, row in enumerate(POND) for x, c in enumerate(row) if c == 'W']
+
+
+def run_pond(quad):
+    """The wet step over a made Kanto pond; `quad` is the model's only foam (None: it has none)."""
+    folder = tempfile.mkdtemp()
+    if quad:
+        foam_quad(folder, 'pond.glb', *quad)
+    else:
+        foam_quad(folder, 'pond.glb', 40.0, 40.3, 40.0, 40.3)      # a model with a foam material, nowhere near the pond
+    json.dump(dict(res=1, width=7, height=5, grid=[[0.0] * 8 for _ in range(6)], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+    json.dump({'t': dict(scenes=[dict(path='letsgo/pond.glb', sha256='old')])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+    said = []
+    wet_rules.apply(folder, 't', fm_of(POND), log=said.append, ponds=POND_CELLS)
+    return wet_rules.foam_triangles([os.path.join(folder, 't_foam.glb')]), said
+
+
+def test_a_pond_edge_is_judged_by_the_foam_left_after_the_cut_not_by_a_piece_across_the_pond():
+    # Route 10, 47 edges: a piece of the model's foam across the pond's middle counted for the edges it crossed, was taken off as open water, and nothing was laid there.
+    strips, said = run_pond((2.5, 3.5, 0.55, 3.45))
+    assert covered_pond(strips) == set(wet_rules.pond_edges(POND, POND_CELLS)), 'a strip on every edge of the pond: %s' % said
+
+
+def test_a_pond_that_had_no_foam_gets_none():
+    strips, said = run_pond(None)
+    assert strips == [], said
+
+
+def covered_pond(strips):
+    return {e for e in wet_rules.pond_edges(POND, POND_CELLS) if wet_rules.edge_served(e[0], e[1], strips)}
