@@ -533,11 +533,11 @@ pub const NO_AREAS: &str = "none";
 /// Setup runs the refresh for it and makes no kind again. Kept in the areas `to_make` returns, after the kinds.
 pub const REFRESH_AREAS: &str = "numbers";
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
-const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
+pub const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 
 /// The areas a group is made for, or None for the whole group: the note exists, was made from these same files, no file of it is missing,
 /// the player did not ask for it all again, the note holds no row the table lacks, and every row the note lacks names its areas (never "all",
-/// never a stage of the group).
+/// never a stage of another group; the scenery's own stages are named in its areas and made whole beside its maps).
 fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)], again: bool, key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Option<Vec<String>> {
     let Some(&(_, listing)) = AREA_GROUPS.iter().find(|(group, _)| *group == r.group) else { return None };
     if again || files_missing(dir, r) {
@@ -570,7 +570,10 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         if r.group == "bdsp_pokemon" && row.areas.iter().any(|a| a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit())) {
             return None;
         }
-        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || STAGE_AREAS.contains(&a.as_str())) {
+        // setup-remake-named: the scenery's stages a row names (kit, battle, spawns) are made whole beside the maps it names, never the whole scenery for them
+        // (1.3.1's tufts row named "battle" and remade all 156 maps): the stage names stay in the areas, `letsgo_plan` runs their scripts.
+        let stages_ok = r.group == "letsgo_scenery";
+        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || (!stages_ok && STAGE_AREAS.contains(&a.as_str()))) {
             return None;
         }
         areas.extend(row.areas.iter().cloned());
@@ -684,7 +687,7 @@ mod tests {
         assert_eq!(of("firered_music"), Vec::<String>::from(["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into(), "The songs of the fights with a Gym Leader, an Elite Four member and the Champion, and the song after beating a Gym Leader or the Champion".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
-        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into()]));
+        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into(), "A scientist placed on a map is drawn as Let's Go's own researcher (the model the Scientist trainer class already wears), no longer as the lab townsman".into()]));
         // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
         // both item groups, every row.
         for g in ["letsgo_items", "firered_items"] {
@@ -1060,7 +1063,7 @@ mod tests {
         assert_eq!(areas(table(&[row("fix-two", serde_json::json!(["351", "282"])), row("fix-three", serde_json::json!(["282"]))]), false), Some(Some(vec!["282".to_string(), "351".to_string()])));
         // A row for all, a word that is no kind, or no areas: the whole group. The player asked for it again: the whole group.
         assert_eq!(areas(table(&[row("fix-all", serde_json::json!("all"))]), false), Some(None));
-        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None));
+        assert_eq!(areas(table(&[row("fix-word", serde_json::json!(["kit"]))]), false), Some(None), "Brilliant Diamond: a stage word is no kind, the whole group");
         assert_eq!(areas(table(&[row("fix-none-named", serde_json::json!([]))]), false), Some(None));
         assert_eq!(areas(current.clone(), true), Some(None));
         // The models list gone, or a model file gone: the whole group.
@@ -1152,7 +1155,7 @@ mod tests {
         std::fs::write(&manifest, b"{}").unwrap();
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "route24"])), ("row-b", serde_json::json!(["pewter", "route24"]))]), "letsgo_scenery"), Some(Some(vec!["pewter".to_string(), "route24".to_string(), "route3".to_string()])), "the areas of every missing row, sorted, once each");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
-        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(None), "a row that names a stage of the group: the whole group");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(Some(vec!["kit".to_string(), "route3".to_string()])), "setup-remake-named: a row that names a stage of the scenery makes that stage whole and its maps by area, not the whole scenery");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), Some(None), "the people pulled in by the scenery: whole");
         // D-1108: the rooms the same way, over their own manifest (rooms/rooms.json): none, or one that cannot be read, makes them whole.
         assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "no rooms.json: the rooms whole");

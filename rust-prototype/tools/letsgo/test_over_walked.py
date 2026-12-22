@@ -237,3 +237,46 @@ def test_door_stays_on_its_warp_cell_helper():
     assert f.door_stays(pl, d, e, (0.0, -0.25)) is True      # along the door axis: still on the warp's column
     assert f.door_stays(pl, d, e, (0.25, 0.0)) is False      # 0.25 across: off the warp by more than DOOR_OFF
     assert f.door_stays(pl, d, e, (0.05, -0.5)) is True
+
+
+def test_a_large_prop_is_cut_in_whole_pieces_never_through_a_piece():
+    # the wedge (BUG-ff9383fb): rule P step 2 of a made-up large prop (a long quay-side stack of crates, one joined piece each) over walked cells:
+    # every piece that is left is whole (all of its faces), every piece cut is whole too: no face is torn out of a piece at the prop's rim
+    fm = dict(tiles=['..........', '.XXXXXXXX.', '..........'])
+    tris = []
+    for i in range(1, 9):
+        tris += box_tris(i - 0.48, i + 0.48, 0.52, 1.48, 0.0, 0.9, 'crate')
+    tris += box_tris(8.5, 10.4, 0.52, 1.48, 0.0, 0.9, 'crate')      # the last crate hangs 1 cell over the walked end
+    prop = part_of((0, 0), tris, 'prop')
+    res = area_rules.over_walked_props([prop], fm, FLAT)
+    cut = res['cut']
+    assert cut and not res['gone'], 'the crate over the walked end is cut, the rest stays'
+    groups = area_rules._vertex_groups([t for _, t in prop['tris']])
+    cut_set = set(cut)
+    for g in set(groups):
+        faces = [t for (n, t), k in zip(prop['tris'], groups) if k == g]
+        n_cut = sum(1 for t in faces if t in cut_set)
+        assert n_cut in (0, len(faces)), 'a piece is cut whole or not at all: %d of %d faces' % (n_cut, len(faces))
+    if cut:
+        left = dict(prop, tris=[(n, t) for n, t in prop['tris'] if t not in cut_set])
+        assert area_rules.over_walked([left], fm, FLAT) == {}, 'what is left names no cell'
+        assert len(left['tris']) >= 10 * 8, 'the crates on the blocked cells stay whole'
+
+
+def test_a_prop_whose_faces_are_a_hair_apart_is_still_one_piece():
+    # a weld an exporter left open (each face's corners 2 mm off its neighbour's): one piece to the eye, so one piece to the cut: a row of crates
+    # of such faces is cut crate by crate, never through a crate (a torn rim over the walked cells)
+    fm = dict(tiles=['..........', '.XXXXXXXX.', '..........'])
+    tris = []
+    for i in range(1, 9):
+        tris += box_tris(i - 0.48, i + 0.48, 0.52, 1.48, 0.0, 0.9, 'crate')
+    tris += box_tris(8.5, 10.4, 0.52, 1.48, 0.0, 0.9, 'crate')
+    tris = [(n, tuple((v[0] + 0.002 * (k % 3 - 1), v[1] + 0.002 * (k % 2), v[2] + 0.002 * (k % 5 - 2)) for v in t)) for k, (n, t) in enumerate(tris)]
+    prop = part_of((0, 0), tris, 'prop')
+    res = area_rules.over_walked_props([prop], fm, FLAT)
+    cut_set = set(res['cut'])
+    crates = [set(range(c * 10, c * 10 + 10)) for c in range(9)]
+    for c in crates:
+        n_cut = sum(1 for k in c if prop['tris'][k][1] in cut_set)
+        assert n_cut in (0, 10), 'a crate is cut whole or not at all: %d of 10 faces' % n_cut
+    assert cut_set and len(cut_set) == 10, 'the crate over the walked end goes, no other face'

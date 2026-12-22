@@ -408,6 +408,15 @@ function Move-Record($Found, [string]$To) {
     if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     $dest = Join-Path $dir (Split-Path $Found.Path -Leaf)
     Move-Item -LiteralPath $Found.Path -Destination $dest
+    # A record that leaves the open ones (closed, fixed, withdrawn) takes the known-faults entries its `known` field names off the list, and the README's
+    # list made from it, unless another open record still names them (tools/known_faults_sync.py --closed). The worktree's files change: the lead commits them.
+    if ($To -in 'closed', 'fixed', 'withdrawn' -and $Found.Rec.PSObject.Properties['known'] -and @($Found.Rec.known).Count) {
+        $sync = Join-Path $Wt 'rust-prototype\tools\known_faults_sync.py'
+        if (Test-Path -LiteralPath $sync) {
+            $said = & python -I $sync --closed $dest --queue (Join-Path $QueueDir 'open') 2>&1
+            Say "$($Found.Rec.id) -> $To : $said"
+        }
+    }
     return [pscustomobject]@{ Folder = $To; Path = $dest; Rec = $Found.Rec }
 }
 function Get-Signature($F) {

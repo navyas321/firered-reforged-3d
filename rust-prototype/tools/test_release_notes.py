@@ -37,11 +37,100 @@ print('release notes and support: ok')
 # The next release's notes (.github/release/NOTES-NEXT.md): the version is the owner's, so the file holds the placeholder <version> and is renamed to
 # NOTES-<version>.md at the cut (tools/release.sh cut does it, through tools/notes-next-to-version.sh, and publishes the whole NOTES-<version>.md over NOTES.md). It keeps
 # the form of the last notes. After the cut the file is gone and this part has nothing to read: the release's own notes are then NOTES.md, checked above.
+# The layout of a release page (design: the nine parts, always in this order): the title, then these headings. A page that puts them in another order drifts back to the
+# old layout unnoticed (the 1.3.1 page was rewritten for it); `layout_problem` names the first heading that is out of place, or None.
+LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', '### What you get', "### What's new in ",
+          '### Known problems', "### What's coming")
+
+
+def layout_problem(text):
+    at = -1
+    for heading in LAYOUT:
+        i = text.find('\n' + heading) if heading != LAYOUT[0] else (0 if text.startswith(heading) else -1)
+        if i < 0:
+            return 'the page has no %r' % heading.strip()
+        if i <= at:
+            return '%r is out of order: the layout is %s' % (heading.strip(), ', '.join(h.strip() for h in LAYOUT[1:]))
+        at = i
+    return None
+
+
+assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n') is None
+assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n'), 'Update before What you need'
+assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n'), 'a page with no Install'
+
+
+# The style of a release page (owner 12-21: future notes follow the new 1.3.1 page): every "What's new" change is ONE line (a bullet), starts with the result and
+# not a bold lead, and stays short; every "Known problems" entry is one line too. The longest line of the 1.3.1 page is 50 words, so 55 is the limit for a
+# change and 70 for a known problem (the longest there is 66). A group is a bold line on its own ("**Setup**"); nothing else in the section is bold at the start.
+NEW_WORDS = 55
+PROBLEM_WORDS = 70
+
+
+def section(text, heading):
+    a = text.index('\n' + heading) + 1
+    m = re.search(r'\n### ', text[a + 4:])
+    return text[a:a + 4 + m.start()] if m else text[a:]
+
+
+def style_problem(text):
+    for heading, limit in (("### What's new in ", NEW_WORDS), ('### Known problems', PROBLEM_WORDS), ("### What's coming", NEW_WORDS)):
+        for line in section(text, heading).split('\n')[1:]:
+            if not line.strip():
+                continue
+            if re.fullmatch(r'\*\*[^*]+\*\*:?', line.strip()):
+                continue                                    # a group's title
+            if not line.startswith('- '):
+                return '%s: a line that is not one bullet (a change or a problem is one line): %r' % (heading.strip(), line[:60])
+            if heading.startswith("### What's new in") and line.startswith('- **'):
+                return "%s: a bold lead on a change: %r" % (heading.strip(), line[:60])
+            if len(line.split()) > limit:
+                return '%s: a line of %d words, over %d: %r' % (heading.strip(), len(line.split()), limit, line[:60])
+    return None
+
+
+assert style_problem("x\n### What's new in 1\n\n**Setup**\n\n- One line.\n\n### Known problems\n\n- Maps: one line.\n\n### What's coming\n") is None
+assert 'bold lead' in style_problem("x\n### What's new in 1\n\n- **Lead.** Text.\n\n### Known problems\n\n### What's coming\n")
+assert 'over' in style_problem("x\n### What's new in 1\n\n- " + 'word ' * 60 + "\n\n### Known problems\n\n### What's coming\n")
+assert 'not one bullet' in style_problem("x\n### What's new in 1\n\n- A line\n  that wraps.\n\n### Known problems\n\n### What's coming\n")
+for name in ('NOTES.md', 'NOTES-1.3.1.md'):
+    assert style_problem(read('.github/release/' + name)) is None, name + ': ' + str(style_problem(read('.github/release/' + name)))
+
+
+# The last section is "What's coming": three bullets, the first says fix releases go on until every known problem is fixed, the other two are the README's two
+# coming lines word for word (owner 12-21: the old last section named things that are not planned).
+def readme_coming():
+    text = read('README.md')
+    a = text.index("## What's new and what's coming")
+    b = text.index('\n## ', a + 4)
+    return [l for l in text[a:b].split('\n') if l.startswith('- ')]
+
+
+def coming_problem(text):
+    bullets = [l for l in section(text, "### What's coming").split('\n') if l.startswith('- ')]
+    if len(bullets) != 3:
+        return "What's coming: three bullets, not %d" % len(bullets)
+    if 'Fix releases' not in bullets[0] or 'known problem' not in bullets[0]:
+        return "What's coming: the first bullet says fix releases go on until every known problem is fixed"
+    if bullets[1:] != readme_coming():
+        return "What's coming: the two feature lines are not the README's two coming lines word for word"
+    return None
+
+
+assert len(readme_coming()) == 2, 'the README has two coming lines'
+assert coming_problem("x\n### What's coming\n\n- **Fix releases** keep going until every known problem is fixed.\n" + '\n'.join(readme_coming()) + '\n') is None
+assert 'word for word' in coming_problem("x\n### What's coming\n\n- **Fix releases** until every known problem is fixed.\n- one\n- two\n")
+for name in ('NOTES.md', 'NOTES-1.3.1.md'):
+    assert coming_problem(read('.github/release/' + name)) is None, name + ': ' + str(coming_problem(read('.github/release/' + name)))
+
 if (root / '.github/release/NOTES-NEXT.md').exists():
     nxt = read('.github/release/NOTES-NEXT.md')
     assert nxt.startswith('## FireRed Reforged 3D <version> for Windows'), 'the next notes name <version> in their title'
     assert "### What's new in <version>" in nxt and '{MORE}' not in nxt, 'the next notes have their What\'s new section'
-    for heading in ('### What you get', '### What you need', '### Known problems', '### Report a problem', '### What comes in 1.x'):
+    for heading in ('### Install', '### What you need', '### Update', '### Report a problem', '### What you get', '### Known problems', "### What's coming"):
         assert heading in nxt, 'the next notes lack %r' % heading
+    assert layout_problem(nxt) is None, layout_problem(nxt)
+    assert style_problem(nxt) is None, style_problem(nxt)
+    assert coming_problem(nxt) is None, coming_problem(nxt)
     assert kf.notes_section().rstrip('\n') in nxt, 'the next notes\' Known problems differs from docs/known-faults.json'
     assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #|#\d{4}\b', nxt), 'the next notes name an internal id or a PR number'
