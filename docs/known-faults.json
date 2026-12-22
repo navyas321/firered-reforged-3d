@@ -1,7 +1,7 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
-    {"id": "cave-stones-grass-tops", "area": "Maps", "sees": "In Mt. Moon B2F and at Diglett's Cave's north entrance the stones wear grass tops.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "cave-stones-grass-tops", "area": "Maps", "sees": "In Mt. Moon B2F the stones wear grass tops.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "ssanne-jetty-torn", "area": "Maps", "sees": "The S.S. ANNE's jetty is torn halfway along, with a gap and green pieces, and the sea there lies in sheets with straight edges.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "vermilion-far-land-sky-strip", "area": "Maps", "sees": "Past Vermilion City's west edge the sky shows in a strip between two steps of land.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "vermilion-pier-piece-apart", "area": "Maps", "sees": "At Vermilion City's pier a piece of walk stands out in the water on its own.", "since": "1.3.2", "kind": "fault", "in_readme": false},
