@@ -323,7 +323,8 @@ PokemonTower | 281 | void | black outside the tower floor
 PokemonTower | 282 284 28e 292 294 295 2a7 2af 2b7 2a8 29c 2b0 2b8 2c0 2c5 2bd 2cd 2c9 2ca 2df 2e0 2e1 2e2 | floor | green walkable floor with a behaviour
 PokemonTower | 2b4 286 287 | exit mat | red mat
 PokemonTower | 285 288 28a 28b 28c 28d 290 298 2a0 2ce | wall | tower walls and edges
-PokemonTower | 289 2dc 2dd 291 293 2a5 2bf 2be 2a6 2b1 2b2 2b3 2d6 2d8 2d9 2da 2e3 2e4 | gravestone | headstone (gold or purple)
+PokemonTower | 291 293 2a5 2bf 2be 2a6 2b1 2b2 2b3 2d6 2d8 2d9 2da 2e3 2e4 | gravestone | purple headstone
+PokemonTower | 289 2dc 2dd | gold gravestone | gold headstone
 PokemonTower | 29d 29f 2a4 296 29e 2ac 2ad 2ae 2b5 2b6 2b9 2ba 2c1 2c2 2bb 2bc 2c3 2c4 2d5 2cc | stairs | purple stairs with white rails, 3x3 (up and down)
 PokemonTower | 2c8 2d1 2d4 2d0 2d2 2d3 | counter | yellow counter or altar
 PokemonTower | 2cf 2d7 | statue | grey shrine statue

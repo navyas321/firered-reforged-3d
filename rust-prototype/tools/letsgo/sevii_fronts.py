@@ -25,7 +25,9 @@ def warehouse_block(fm, at):
     if len(tilesets) < 2 or tilesets[1] != WAREHOUSE_TILESET:
         return None
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    x, z = at
+    if any(v != int(v) for v in at):      # the middle of a doorless front (Four and Five Island): it is no door's cell
+        return None
+    x, z = (int(v) for v in at)
     tile = lambda i, k: fm['cells'][k * w + i] & 0x3ff if 0 <= i < w and 0 <= k < h else None
     x0 = next((i for i in range(x, -1, -1) if tile(i, z) == FOOT_WEST), None)
     x1 = next((i for i in range(x, w) if tile(i, z) == FOOT_EAST), None)
