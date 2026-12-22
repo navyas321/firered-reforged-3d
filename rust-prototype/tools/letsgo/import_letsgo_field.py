@@ -48,7 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, one_sea_files, hill_mound, hung_layers, doorless_houses, low_over_walked, rock_tips  # noqa: E402
+import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, one_sea_files, hill_mound, hung_layers, doorless_houses, low_over_walked, rock_tips, lip_close  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -8947,6 +8947,8 @@ def wet_unit_made(unit):
         hill_mound.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # hill-foot-lime: a grass mound over a hill's blocked cells
         entry = json.load(open(path, encoding='utf-8'))[mid]
         one_sea_files.apply(out, entry, maps_[mid], maps_, log=lines.append, mid=mid)      # one-sea: the open sea is the game's one sheet
+        if not (MAPS.get(mid) or {}).get('released'):
+            lip_close.apply(out, mid, entry, log=lines.append)      # BUG-7c8994d1: no sky between a lip and the face under it
     finally:
         wet_rules.MANIFEST = 'scenery.json'
         if os.path.exists(path):
