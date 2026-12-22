@@ -102,6 +102,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Cinnabar's Pokémon Mansion and Saffron City's houses and gate houses are whole buildings, not plain boxes; Route 12's gate has both doors.
 - No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
 - Cave floors lie level with no ragged plates or gaps, cave stairs wear the floor's picture, and cave gates are dark inside.
+- Cave walls have no black gaps at their foot.
 
 **Maps: Sevii Islands**
 
