@@ -135,3 +135,29 @@ def test_the_wet_step_run_to_its_end_leaves_the_rock_whole(tmp_path, tiles, own)
         field.pool_world(None)
     assert len(world_fit.glb_triangles(os.path.join(out, "ground.glb"))) != ground, "the step did cut: the ground over the water"
     assert sorted(world_fit.glb_triangles(fills), key=repr) == before, "the rock, its foot under the water too, is as it was placed"
+
+
+def test_the_cut_rock_is_the_one_of_the_folder_it_lies_in(tmp_path, monkeypatch):
+    """The cut file lies in the work folder of the process that cut it: another folder, or a folder emptied since, gets its own cut."""
+    class Models:
+        def __init__(self, work):
+            self.work = str(work)
+
+        def get(self, *a):
+            return dict(wparts=[dict(group=0, first=0)], root=(0.0, 0.0), tmp="m", texdir="t")
+
+        def aparts(self, rec):
+            return []
+
+    monkeypatch.setattr(field, "plan", lambda: {"m": [dict(model="town006_00", area="a", root=(0, 0))]})
+    monkeypatch.setattr(area_rules, "sea_rock_part", lambda parts: dict(key=(0, 0), verts=[(0.0, 0.0, 0.0), (1.6, 0.8, 1.5)]))
+    monkeypatch.setattr(field.gf2glb, "convert", lambda src, tex, out, **k: open(out, "wb").write(b"rock"))
+    monkeypatch.setattr(field, "_SEA_ROCK", {})
+    one, two = tmp_path / "part0", tmp_path / "part1"
+    one.mkdir()
+    two.mkdir()
+    first = field.lets_go_sea_rock(Models(one), str(one))
+    assert field.lets_go_sea_rock(Models(two), str(two))[0].startswith(str(two)), "not the other folder's file"
+    assert field.lets_go_sea_rock(Models(one), str(one)) == first
+    os.remove(first[0])
+    assert os.path.exists(field.lets_go_sea_rock(Models(one), str(one))[0]), "cut again when its folder was emptied"

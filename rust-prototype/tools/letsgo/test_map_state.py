@@ -67,6 +67,8 @@ def test_import_map_empties_the_map_state_before_anything_else():
 # (found by reading each writer, row setup-areas-stage-chain, PR 2). A new one must be added here with its reason: a map must never depend on the
 # maps a process made before it.
 KNOWN = {
+    ('gf2glb.py', '_SOURCES'): 'the whole mesh\'s tables a kept sub-mesh reads, keyed by the mesh object and checked against it; emptied after every map (gf2glb.clear_caches)',
+    ('gf2glb.py', '_KEPT'): 'the sub-mesh of the parts kept, keyed by the same and the parts taken; emptied after every map (gf2glb.clear_caches)',
     ('import_letsgo_field.py', '_DOOR_MAPS'): 'reset when a map begins (reset_map_state)',
     ('import_letsgo_field.py', '_BUILDINGS'): 'reset when a map begins (reset_map_state) and after each model',
     ('import_letsgo_field.py', '_SLIDE_MEMO'): 'a map\'s own placements, held with the map\'s fm and ground and dropped when either is another object; reset when a map begins (reset_map_state)',
@@ -75,6 +77,7 @@ KNOWN = {
     ('import_letsgo_field.py', '_THING_TRIS'): 'keyed by the fill thing files of the map in its own work folder; emptied after every map (reset_process_state)',
     ('import_letsgo_field.py', '_AREA_GROUND'): 'cache of an area file read; emptied after every map (reset_process_state)',
     ('import_letsgo_field.py', '_AREA_THINGS'): 'cache of an area model read; emptied after every map (reset_process_state)',
+    ('import_letsgo_field.py', '_SEA_ROCK'): 'Let\'s Go\'s one sea rock, the same for every map, kept per work folder and cut again if its file is gone',
     ('import_letsgo_field.py', 'SHIPS'): 'a harbour adds its own entry from the fixed entry it is like; read only for that harbour',
     ('area_rules.py', '_STRICT_FILL'): 'set for one call of fill() and reset in its finally',
     ('world_fit.py', '_lattice'): 'cache of a pure function of its argument',
