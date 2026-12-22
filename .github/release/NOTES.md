@@ -26,22 +26,6 @@ Open the new setup and click **Update**. Your saves and settings are kept. Setup
 
 Press F8 in the game (on a controller, hold both sticks in for a second), or choose OPTION, HELP, **REPORT A PROBLEM**. The game saves a report with a picture of the screen and the details a fix needs. Then open **New issue** on the project's Issues page, choose **Report a problem**, and paste the report. [SUPPORT.md](https://github.com/navyas321/firered-reforged-3d/blob/main/SUPPORT.md) says what to attach and which versions get fixes.
 
-### What you get
-
-- **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
-- **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
-- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
-- **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
-- **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
-- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
-- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
-- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, it keeps behind RED instead of dropping inside the building he left.
-- **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
-- **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
-- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
-- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
-- **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
-
 ### What's new in 1.3.2
 
 **Setup**
@@ -121,11 +105,26 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pokémon Center counters have one flat top each, and the Indigo Plateau Center's is drawn once.
 - The glass cases in Pewter Museum 1F are no longer dark lumps.
 
+### What you get
+
+- **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
+- **FireRed's own rules.** The same people, wild Pokémon, odds, catch and damage numbers, and all 354 moves in FireRed's own battle scripts, with double battles as FireRed plays them. One setting switches the whole game between Modern rules and FireRed original.
+- **Battles right where you stand.** No cut to a battle screen: a wild Pokémon or a trainer takes you on in the world, and you walk on from the same spot. Every move has its own look, and FireRed's sound cues.
+- **Wild Pokémon live in the world.** They walk and fly in the grass where you can see them, and you walk into one to battle it.
+- **Let's Go's look.** All 151 Pokémon as animated 3D models, Let's Go's own model of every person, and Let's Go's scenery and furniture across Kanto and the Sevii Islands, made from your own copy of the game. Rooms are built from Let's Go's furniture on FireRed's floor plans.
+- **Caves with real rock.** Caves wear their own rock. The Sevii Islands' caves, Seafoam Islands B4F and Cerulean Cave B1F, which Let's Go does not draw as FireRed has them, are made from a cave's floor and rock walls two to three tiles high.
+- **A Pokémon that follows you**, riding, fishing, the BICYCLE, and CUT, FLASH and FLY with no Pokémon that knows them (Modern rules; the badge and its HM are still needed).
+- **A camera you control.** Third person, turned with the mouse or the right stick. It rises over a wall behind you and fades a tree so you still see yourself. Coming out of a door, it keeps behind RED instead of dropping inside the building he left.
+- **Doors, screens and ships.** Let's Go's doors open as RED walks in, two leaves at a Center or a Gym and a sliding panel at a Mart; every FireRed door of a drawn building has one. Monitors, signs and lights glow and animate. The Eon Ticket and the other tickets open their ships (the Hall of Fame's and Celio's), as in FireRed.
+- **A start screen, three saves and an autosave.** CONTINUE plays on from your newest save.
+- **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work with no setup; borderless fullscreen draws at your screen's resolution up to 4K.
+- **One file to install, and fast updates.** Download one file and open it; Setup builds the Let's Go pieces from your own games (none are included). An update rebuilds only the maps and rooms the new version changes, and keeps your saves and settings.
+- **An automatic play test** plays the story, photographs the maps and writes down faults; if the game ever closes by itself, the next start says so and offers to report it.
+
 ### Known problems
 
 **Faults we know of:**
 
-- Maps: At Celadon City's fountain a house's see-through roof fills much of the view.
 - Maps: At Viridian City's west exit the cliff's edge is torn into jagged steps, and green slivers stand up out of the path.
 - Maps: Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.
 - Maps: On nine islands the harbour house has a blank wall where its door should be, as on One Island and Six Island.
@@ -195,7 +194,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Flat dark sheets lie or hang on the way in places, as on Route 7 and by the side door of Pewter's museum.
 - Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
 - Maps: In Berry Forest and Pattern Bush, tall trunks stand with no crowns.
-- Maps: Some Sevii lawns float on the sea with no bank, as in the Water Labyrinth.
 - Maps: Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.

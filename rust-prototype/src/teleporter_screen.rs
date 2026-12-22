@@ -88,6 +88,11 @@ pub(super) fn lamp_shape(p: &Pod) -> (Vec3, Vec3) {
         None => (lamp_spot(p), Vec3::new(0.3, 0.08, 0.3)),
     }
 }
+/// BUG-b28c2333 (bill-green-cards): the lamp the import cut out is Let's Go's dome, so it is lit round (`dome`), never as a flat block that stood over the
+/// machine like a green card; a lamp of our own on a block top stays a block.
+pub(super) fn lamp_mesh<M>(pod: Option<&Pod>, dome: M, block: M) -> M {
+    if pod.is_some_and(|p| p.lamp.is_some()) { dome } else { block }
+}
 /// Where the lamp's bead lies on a machine with no lamp part of its own: its top, at the middle of its front.
 pub(super) fn lamp_spot(p: &Pod) -> Vec3 {
     let (front, _) = axes(p.front);
@@ -379,7 +384,7 @@ fn spawn(c: &mut Commands, meshes: &mut Assets<Mesh>, materials: &mut Assets<Sta
             None => (Vec3::new(machine.light.0 as f32, TOP + 0.05, machine.light.1 as f32), Vec3::new(0.36, 0.1, 0.36)),
         };
         c.spawn((
-            Mesh3d(cube.clone()),
+            Mesh3d(lamp_mesh(built.as_ref().map(|b| &b.pods[i]), sphere.clone(), cube.clone())),
             MeshMaterial3d(lamp_material[i].clone()),
             Transform::from_translation(at).with_scale(scale),
             Visibility::Inherited,
@@ -457,6 +462,15 @@ mod tests {
     fn pod(x: f32) -> Pod {
         // A machine 3 wide, 3 deep, 2.2 high on cells x-1..x+1, y 0..2, facing south.
         Pod { lo: Vec3::new(x - 1.4, 0., 0.2), hi: Vec3::new(x + 1.4, 2.2, 2.6), front: Side::South, door: None, lamp: None }
+    }
+
+    /// BUG-b28c2333 (bill-green-cards): the cut-out dome is lit round; a block's own lamp stays a block.
+    #[test]
+    fn a_cut_out_lamp_is_lit_as_a_dome() {
+        let cut = Pod { lamp: Some((Vec3::ZERO, Vec3::ONE)), ..pod(3.) };
+        assert_eq!(lamp_mesh(Some(&cut), "dome", "block"), "dome");
+        assert_eq!(lamp_mesh(Some(&pod(3.)), "dome", "block"), "block");
+        assert_eq!(lamp_mesh(None, "dome", "block"), "block");
     }
 
     #[test]

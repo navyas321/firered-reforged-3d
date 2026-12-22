@@ -358,16 +358,22 @@ def neighbour_ground_squares(fm, maps, made, later=()):
     return [(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5) for x0, x1, z0, z1 in out]
 
 
-def bare_samples(fm, layers, holes, res):
+WATER_UNDER = 0.5      # a walked sample with only water this far under it is bare
+
+
+def bare_samples(fm, layers, holes, res, grid=None):
     """BUG-7fe14cbb: the samples (row, column) of the map's dry cells (FireRed's tiles: not water) that are no hole and over which nothing of
     the map's own written files is drawn (`layers`: harbour_rules.classes of them, no land, water or standing piece there). The model held
     ground there when the holes were measured, and a rule took it away after (a cliff on a cell one walks on, SF-10); the game draws its own
     ground only on holes, so nothing was drawn at all, or only the ground of a neighbour's piece running on over this map. Each becomes a hole:
     every dry cell of a map is drawn by the map, its model's ground or the game's, which is what neighbour_ground_squares rests on when a map
-    made before cuts its ground at the edge."""
+    made before cuts its ground at the edge.
+    With `grid` (the walked heights), on a walked cell: water more than WATER_UNDER below the walked height draws no ground there (Route 24 past the Nugget Bridge: a
+    quarter cell between the bridge's edge and the grass showed the sea 1.4 tiles down, a slit of sky colour along the path)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    drawn = lambda j, i: (j, i) in layers and (grid is None or fm['tiles'][j // res][i // res] == 'X' or any(cls != 'water' or y >= grid[j][i] - WATER_UNDER for y, cls, _ in layers[(j, i)]))
     return [(j, i) for j in range(h * res) for i in range(w * res)
-            if not holes[j][i] and fm['tiles'][j // res][i // res] != 'W' and (j, i) not in layers]
+            if not holes[j][i] and fm['tiles'][j // res][i // res] != 'W' and not drawn(j, i)]
 
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
@@ -599,7 +605,7 @@ def bare_card_squares(fm, md_list, res):
     grass = area_rules.cells_of(fm, 'g')
     return [(i / res - 0.5, (i + 1) / res - 0.5, j / res - 0.5, (j + 1) / res - 0.5)
             for j in range(h * res) for i in range(w * res)
-            if all(m['holes'][j][i] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
+            if all(m['holes'][j * (len(m['holes']) // h) // res][i * (len(m['holes']) // h) // res] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
 
 
 def card_hang_test(md, fm, grid, tx, tz):
@@ -790,7 +796,7 @@ def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
 WALL_FOOT = 0.5      # tiles: a wall vertex this little above the walking height, inside a cell one walks on, is the wall's foot
 
 
-def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
+def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o, level=None):
     """MC-10: the height (model units) of a vertex at (x, z, y) of a floor or wall part of a terraced cave. `t` is `terrace_ground`'s, `old_at(x, z)` the height the
     model was sampled at before the levelling, the model lying at `s` tiles a unit from (tx, tz), `o` above the map's ground.
     A floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the floor makes at its foot (terrace_ground's foot: the
@@ -804,12 +810,24 @@ def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
     if floor and area_rules.cell_of(xt, zt) in t[2]:
         return target / s
     fx, fz = t[3](xt, zt)
-    y2 = y + wgt * (t[0](fx, fz) - old_at(fx, fz) - o) / s
+    y2 = y + wgt * (t[0](fx, fz) - floor_read(old_at, fx, fz, level) - o) / s
     # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it). Only its foot (rock-tunnel-torn-walls,
     # BUG-3637cf75): a tall rock that overhangs the cell keeps its corners; pulled to the floor one by one they hung there as long pointed shreds.
     if wgt >= 0.999 and y2 * s <= target + WALL_FOOT:
         return min(y2, target / s)
     return y2
+
+
+def floor_read(old_at, x, z, level=None):
+    """BUG-3637cf75: the model's floor height at a wall's foot, the sample (x, z). `old_at` is the height the model was sampled at; beside a wall a sample, and
+    a whole cell, can read what hangs over the floor (Rock Tunnel 1F's ceiling, 2 to 4 units up), and the walls and the ceiling then moved down by that whole
+    height, one corner here and one there, into long shards. `level` ({cell: y}): the model's one floor (terrain.cave_floor). A read more than CAVE_GAP over the
+    floor of its cell is not the floor: the floor is (a cell the floor does not name takes its own middle's read)."""
+    at, cell = old_at(x, z), area_rules.cell_of(x, z)
+    under = (level or {}).get(cell)
+    if under is None:
+        under = old_at(*cell)
+    return under if at - under > terrain.CAVE_GAP else at
 
 
 def terrace_tall(x, z, y, t, s, tx, tz, o):
@@ -3666,11 +3684,19 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
     moved = {}
+    houses = [p for p in aparts if p['kind'] == 'building']
     for t in area_rules.things(aparts):
         if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
             continue
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
+            continue
+        if trim is not None and area_rules.tree_under_roof(parts, houses):
+            tx0, tz0 = md['root'][0], md['root'][1]
+            tris = [tri for p in t['parts'] for _, tri in p['tris']]
+            for tri in tris:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            log(f'{mid}: a tree stands inside a building (its trunk under the roof): all {len(tris)} triangle(s) of it cut away (BUG-2601b098)')
             continue
         if trim is not None:
             # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
@@ -5704,8 +5730,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sk = SCALE * k
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
-        if cave and e.get('warp') is not None:      # a cave's way out (world_fit.cave_exits): its building keeps off the floor
-            low_over_walked.clear_floor(dst, fm, log=log)
         if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
             scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
         if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
@@ -6070,15 +6094,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             gate_openings.append((op_o, floor_o))
             glb_g = glb_of.get(tuple(at_o))
             if glb_g and os.path.exists(glb_g):
-                # a gate reads as a way in with a black mouth between its posts: one without a dark piece gets a sheet (gate_opening.dark_sheet)
-                names_g = [m_.get('name') for m_ in scene_ground._read(glb_g)[0].get('materials', [])]
-                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), names_g)
-                if sheet_g is not None:
-                    scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
-                    for r_ in entries_out:
-                        if r_['path'].endswith(os.path.basename(glb_g)):
-                            r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
-                    log(f'{mid}: entry {list(at_o)} (cave): the gate has no dark piece: a dark sheet between its posts, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
+                # a gate reads as a way in with a black mouth between its posts, just behind the arch (gate_opening.dark_sheet)
+                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), at_o)
+                scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
+                for r_ in entries_out:
+                    if r_['path'].endswith(os.path.basename(glb_g)):
+                        r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
+                log(f'{mid}: entry {list(at_o)} (cave): a black doorway behind the arch, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
     # ledge-slabs (12-21): a ledge row has ONE bank. The cells a Let's Go cliff piece is the drop of are read from the models here (as covered_ledges does for a
@@ -6300,8 +6322,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         level_keys = terrain.floor_face_keys(m, md['root'], normal=area_rules.LEVEL_TOP) if md['cave'] else set()      # with floor_keys out: the cliff tops
         bend_fn = None
         if bent and terrace is not None:
-            def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
+            def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace, under=md.get('floor')):
+                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o, level=under.level if under else None)
             bend_fn.tall = lambda x, z, y, tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace: terrace_tall(x, z, y, t, s, tx, tz, o)
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
             # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
@@ -6706,7 +6728,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     elif holes is not None:
         # BUG-7fe14cbb: a dry sample nothing of this map draws is the game's ground (bare_samples), so the map draws every dry cell of its own.
         layers, _ = harbour_rules.classes([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], w, h, res)
-        bare = bare_samples(fm, layers, holes, res)
+        bare = bare_samples(fm, layers, holes, res, grid)
         for j, i in bare:
             holes[j][i] = True
         # BUG-65bc14c9 (lavender-slab): the grid there still holds the height of the piece a rule took away: the ground beside it instead
@@ -8491,6 +8513,11 @@ def keyed_plan(out, romfs, named, maps_):
     """An update with keys in the install (SETUP-MAP-CACHE): the maps to make again, from the maps the rows name (`named`; FR3D_LETSGO_KEYED_MAPS: those
     named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
     (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
+    carried = map_keys.unpassed(out)      # import-stop-keeps: the maps a run that stopped had finished
+    if carried['passing']:      # it stopped inside the passes over them: their files are part passed, so they are made again
+        map_keys.forget(out, carried['maps'], fragments=False)
+        map_keys.set_unpassed(out, [])
+        carried['maps'] = []
     old = map_keys.load(out)
     if not old and map_keys.format_changed(out):      # a keys file of another version, cut off or damaged: every covered map is made again (S3)
         print('field key: the keys file is not readable as this version\'s: every map is made again', flush=True)
@@ -8506,7 +8533,7 @@ def keyed_plan(out, romfs, named, maps_):
     except map_keys.Uncomputable as e:      # the global inputs cannot be told: every map the keys cover is made again
         print(f'field key: every map is made again: {e}', flush=True)
         return named + [m for m in held if m not in named]
-    keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m]
+    keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m] + carried['maps']      # a finished map is taken as it is while its key stands
     sources = {}
     for m in held:
         try:
@@ -8520,6 +8547,26 @@ def keyed_plan(out, romfs, named, maps_):
         print(f'field key: {m} made again: {why}', flush=True)
     print(f'field key: {len(result["kept"])} maps kept by their keys', flush=True)
     return [m for m in named if m not in held] + result['remake']
+
+
+def keep_made(out, romfs):
+    """The maps a part just finished keep their keys at once (map_keys.keep_made), so a run that stops later does not lose them."""
+    try:
+        for m in map_keys.keep_made(out, *key_globals(romfs, out)):
+            print(f'field key: {m} is kept from here', flush=True)
+    except Exception as e:  # noqa: BLE001
+        if stopped.not_the_maps(e):
+            raise
+        print(f'field: no key kept yet: {type(e).__name__}: {e}', flush=True)
+
+
+def passes_over(out, made):
+    """`made` (the maps this run made, or None for all) with the maps a stopped run finished and left unpassed; their state says the passes have begun."""
+    carried = map_keys.unpassed(out)['maps']
+    if not carried:
+        return made
+    map_keys.set_unpassed(out, carried, passing=True)
+    return None if made is None else sorted(set(made) | (set(carried) & set(held_entries(out))))
 
 
 def finish_keys(out, romfs, maps_, remade=()):
@@ -8546,9 +8593,14 @@ def write_keys(out, romfs, maps_, remade=()):
         map_keys.forget(out, map_keys.load(out))
         return
     # remade None: the run made EVERY map, so no old key stands: a map whose part raised or wrote no fragment is keyed by its reach below, never by its old files' key
-    entries = {} if remade is None else map_keys.load(out)
+    done = set(map_keys.unpassed(out)['maps'])      # keyed as each was finished (keep_made); keyed once more with the folders as they end
+    entries = map_keys.load(out)
+    if remade is None:
+        entries = {m: e for m, e in entries.items() if m in done}
     for m in remade or ():      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
-        entries.pop(m, None)
+        if m not in done:
+            entries.pop(m, None)
+    entries.update({m: map_keys.rekey(e, g, r) for m, e in entries.items() if m in done})
     entries.update({m: map_keys.rekey(e, g, r) for m, e in map_keys.take_fragments(out).items()})
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'scenery.json')) else {}
     rows = plan()
@@ -8560,6 +8612,7 @@ def write_keys(out, romfs, maps_, remade=()):
             except map_keys.Uncomputable as e:
                 print(f'field: no key for {m}: {e}', flush=True)
     map_keys.save(out, {m: e for m, e in entries.items() if m in covered})
+    map_keys.set_unpassed(out, [])
 
 
 def update_plan(out, named, whole, maps):
@@ -9239,6 +9292,10 @@ def main(romfs, out, work, only=None, log=print):
             named = keyed_plan(out, romfs, named, maps_)
             if not named:
                 say('field: no map to make again: every key stands')
+                left = passes_over(out, [])
+                if left:
+                    water_then_walls(out, left, log=log, step=timeline.to)
+                    in_whole_order(out, whole)
                 finish_keys(out, romfs, maps_)
                 timeline.end()
                 return
@@ -9300,6 +9357,8 @@ def main(romfs, out, work, only=None, log=print):
                     released_cache_store(cache, cache_key, out, before, bool(named))
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         timeline.to('clear the maps to be made')
+        if not named:
+            map_keys.set_unpassed(out, [])      # a whole run makes every map
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
@@ -9329,13 +9388,14 @@ def main(romfs, out, work, only=None, log=print):
                 field_parts.run_part([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part,
                                      dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                           FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                keep_made(out, romfs)
                 made_now.update(part)
                 done += len(part)
             if cascade:
                 cascade.finish()
             field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
             made = made_maps(named, cascade, released_ran)
-            water_then_walls(out, made, log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
+            water_then_walls(out, passes_over(out, made), log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
             if cascade:
                 cascade.record()
             timeline.to('whole order')
@@ -9364,12 +9424,12 @@ def main(romfs, out, work, only=None, log=print):
         # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
-                              keep=cascade.keep if cascade else None, first=FIRST_UNIT)
+                              keep=cascade.keep if cascade else None, first=FIRST_UNIT, finished=lambda: keep_made(out, romfs))
         if cascade:
             cascade.finish()
         field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
         # each part wrote the walls of its own maps before this water pass: written again over the maps made, now that the wet rules have edited their scenes
-        water_then_walls(out, made_maps(named, cascade, released_ran), log=log, step=timeline.to)
+        water_then_walls(out, passes_over(out, made_maps(named, cascade, released_ran)), log=log, step=timeline.to)
         if cascade:
             cascade.record()
         timeline.to('whole order')
