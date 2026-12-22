@@ -4391,6 +4391,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
+        // bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face, not on its cell's edge.
+        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, rect) } else { rect };
         let [w, d] = rect.size();
         // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
         // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
@@ -5540,7 +5542,7 @@ pub(super) fn effects(
 ) {
     let m = s.world.map(&s.game.map);
     // Whether there is haze is the map's; its colour is the hour's (daynight_scene::haze keeps it).
-    let haze = map_light(m.closed_over()).0.map(|_| look.haze());
+    let haze = map_light(m.closed_over() && !firered_native_prototype::rooms::under_sky(m)).0.map(|_| look.haze());
     let want = (p.effects, haze.is_some());
     if *state == Some(want) {
         return;
