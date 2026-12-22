@@ -37,11 +37,34 @@ print('release notes and support: ok')
 # The next release's notes (.github/release/NOTES-NEXT.md): the version is the owner's, so the file holds the placeholder <version> and is renamed to
 # NOTES-<version>.md at the cut (tools/release.sh cut does it, through tools/notes-next-to-version.sh, and publishes the whole NOTES-<version>.md over NOTES.md). It keeps
 # the form of the last notes. After the cut the file is gone and this part has nothing to read: the release's own notes are then NOTES.md, checked above.
+# The layout of a release page (design: the nine parts, always in this order): the title, then these headings. A page that puts them in another order drifts back to the
+# old layout unnoticed (the 1.3.1 page was rewritten for it); `layout_problem` names the first heading that is out of place, or None.
+LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', '### What you get', "### What's new in ",
+          '### Known problems', '### What comes in 1.x')
+
+
+def layout_problem(text):
+    at = -1
+    for heading in LAYOUT:
+        i = text.find('\n' + heading) if heading != LAYOUT[0] else (0 if text.startswith(heading) else -1)
+        if i < 0:
+            return 'the page has no %r' % heading.strip()
+        if i <= at:
+            return '%r is out of order: the layout is %s' % (heading.strip(), ', '.join(h.strip() for h in LAYOUT[1:]))
+        at = i
+    return None
+
+
+assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What comes in 1.x\n') is None
+assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What comes in 1.x\n'), 'Update before What you need'
+assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What comes in 1.x\n'), 'a page with no Install'
+
 if (root / '.github/release/NOTES-NEXT.md').exists():
     nxt = read('.github/release/NOTES-NEXT.md')
     assert nxt.startswith('## FireRed Reforged 3D <version> for Windows'), 'the next notes name <version> in their title'
     assert "### What's new in <version>" in nxt and '{MORE}' not in nxt, 'the next notes have their What\'s new section'
-    for heading in ('### What you get', '### What you need', '### Known problems', '### Report a problem', '### What comes in 1.x'):
+    for heading in ('### Install', '### What you need', '### Update', '### Report a problem', '### What you get', '### Known problems', '### What comes in 1.x'):
         assert heading in nxt, 'the next notes lack %r' % heading
+    assert layout_problem(nxt) is None, layout_problem(nxt)
     assert kf.notes_section().rstrip('\n') in nxt, 'the next notes\' Known problems differs from docs/known-faults.json'
     assert not re.search(r'\b(BL|BUG|LG|D|MO)-\d|PR #|#\d{4}\b', nxt), 'the next notes name an internal id or a PR number'
