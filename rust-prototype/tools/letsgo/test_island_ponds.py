@@ -70,3 +70,52 @@ def test_the_wet_step_to_its_end_on_an_island_with_a_pond(tmp_path):
     strips = wet_rules.foam_triangles([str(tmp_path / "t_foam.glb")])
     at_pond = [t for t in strips if 2.4 <= t[0] <= 4.6 and 1.4 <= t[1] <= 3.6]
     assert at_pond and all(abs(t[2] - 1.4) < 0.01 for t in at_pond), (at_pond[:3], said)
+
+
+def test_the_four_islands_own_maps_keep_their_ponds_under_their_shores():
+    """As the importer calls it: each map as the importer reads it, on FireRed's own levelled ground, under a sea at -0.5."""
+    import terrain
+    found = {}
+    for mid in ("berry_forest", "cape_brink", "four_island", "ruin_valley"):
+        fm = field.world()[mid]
+        res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+        sample = lambda x, z: terrain.sample(res, grid, x, z)
+        ponds, beds = stand_in.island_water(mid, fm, sample, [-0.5])
+        found[mid] = sorted(len(p["set"]) for p in ponds)
+        for p in ponds:
+            w, h = len(fm["tiles"][0]), len(fm["tiles"])
+            shore = [sample(x + a, z + b) for x, z in p["set"] for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                     if (x + a, z + b) not in p["set"] and fm["tiles"][z + b][x + a] != "W"]
+            assert abs(p["level"] - (min(shore) - 0.12)) < 0.002 and p["level"] > -0.5, (mid, p["level"], min(shore))
+        assert all(p in beds for p in ponds) and all(b["level"] <= -0.62 for b in beds if b not in ponds), mid
+    assert found == {"berry_forest": [27, 30, 36], "cape_brink": [18, 62], "four_island": [20, 56], "ruin_valley": [43]}
+
+
+def test_the_wet_step_to_its_end_on_berry_forest_s_own_map(tmp_path):
+    """The map as the wet pass reads it (wet_map), its own ground and ponds written as the importer writes them; only the donor's sea is a made sheet."""
+    import json
+    import terrain
+    import wet_rules
+    import test_sevii_foam_stray as made
+    fm = field.wet_map("berry_forest", field.world()["berry_forest"])
+    w, h = len(fm["tiles"][0]), len(fm["tiles"])
+    res, grid = field.sevii_cave_ground(fm, log=lambda *_: None)
+    ponds, beds = stand_in.island_water("berry_forest", fm, lambda x, z: terrain.sample(res, grid, x, z), [-0.5])
+    field.lower_pond_beds(grid, res, beds)
+    folder = str(tmp_path)
+    made.wave_file(folder, "pallet_1.glb")
+    assert wet_rules.freeze_sevii_donor(folder, log=lambda s: None)
+    made.foam_quad(folder, "sea.glb", -0.5, 0.2, -0.5, 0.2)
+    written = [dict(level=p["level"], cells=[list(c) for c in sorted(p["set"])]) for p in ponds]
+    json.dump(dict(res=res, width=w, height=h, grid=grid, water=-0.5, ponds=written, buildings=[]), open(tmp_path / "t_height.json", "w"))
+    json.dump({"t": dict(sevii=dict(donor="forest/forest001_00", sea="area02/sea_00"), scenes=[dict(path="letsgo/sea.glb", sha256="old")])}, open(tmp_path / "scenery.json", "w"))
+    said = []
+    wet_rules.apply(folder, "t", fm, log=said.append)
+    after = json.load(open(tmp_path / "t_height.json"))
+    assert [(p["level"], p["cells"]) for p in after["ponds"]] == [(p["level"], p["cells"]) for p in written], said
+    strips = wet_rules.foam_triangles([str(tmp_path / "t_foam.glb")])
+    for p in written:
+        cells = {tuple(c) for c in p["cells"]}
+        mine = [t for t in strips if any(abs(t[0] - x) <= 0.5 and abs(t[1] - z) <= 0.5 for x, z in cells)]
+        assert mine and all(abs(t[2] - (p["level"] + 0.02)) < 0.01 for t in mine), (p["level"], mine[:3])
+
