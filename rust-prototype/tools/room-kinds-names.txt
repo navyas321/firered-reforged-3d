@@ -183,13 +183,13 @@ SilphCo | 36c 370 371 372 373 374 3be | counter | reception counter (374 has a c
 SilphCo | 38a 38b 38c 38d | cupboard | 2x2 glass-front cabinet
 SilphCo | 390 | warp pad | teleport pad on the floor
 SilphCo | 3c6 3c7 3c8 3c9 3ca 3cc 3ce 3cf 3d0 3d1 3d2 3d3 3d4 3d5 3d6 3d7 3d9 3da 3db 3dc 3dd 3de 3df | fountain | indoor fountain and its pool (Silph Co lobby)
-PokemonMansion | 2a1 2a3 2a9 2ab 2b1 2b3 2e3 2e4 2a0 2a2 2a4 2a5 2ad 2a8 2aa 2ac 2b2 2b4 2bd 2bf 340 2c7 2cd 2ce 2cf 2d3 2d4 2dc 2ed 2ee 2ef 2f3 2fb 303 2f4 2fc 304 2f5 2f6 2f7 32d 32e 331 339 341 332 33a 342 335 336 350 358 360 368 370 362 36a 372 328 330 338 367 374 | wall | walls, wall foot and pillars (ruined mansion)
+PokemonMansion | 2a1 2a3 2a9 2ab 2b1 2b3 2e3 2e4 2a0 2a2 2a4 2a5 2ad 2a8 2aa 2ac 2b2 2b4 2bd 2bf 340 2c7 2ce 2cf 2d3 2d4 2dc 2ed 2ee 2ef 2f3 2fb 303 2f4 2fc 304 2f5 2f6 2f7 32d 32e 331 339 341 332 33a 342 335 336 350 358 328 330 338 367 374 | wall | walls, wall foot and pillars (ruined mansion)
 PokemonMansion | 2cb 2cc 37c | rubble | broken floor and rocks
-PokemonMansion | 2c5 | pillar | the shaft of a column (red cap and foot, ribbed cream shaft; blocked)
+PokemonMansion | 2c5 2cd | pillar | a column's shaft and foot (its top, 2bd, only over one of these: rooms.rs column_top)
 PokemonMansion | 2d0 2d1 2d2 2d8 2d9 2da 2e0 2e1 2e2 | stairs down | 3x3 with pink rail
 PokemonMansion | 2d5 2d6 2d7 2de 2df 2e6 2e7 32f 337 | stairs up | 3x3 with pink rail (32f 337: a 1x2 stair end)
 PokemonMansion | 2f0 2f1 35a | chair | blue chair (walkable)
-PokemonMansion | 300 301 302 354 355 356 | shelf | 3x1 grey shelf, empty
+PokemonMansion | 360 362 368 36a 370 372 | rail | the posts across a way that a switch opens (the two cells of the wall face they run into stay wall)
 PokemonMansion | 308 309 30a 329 32a 32b 35c 35d 35e 320 321 322 364 365 366 | floor | walkable floor panels with a yellow or grey rim
 PokemonMansion | 30b 313 323 324 359 369 361 | plant | row of potted plants (30b 324 359 369 are leaves over walkable floor)
 PokemonMansion | 314 31c 316 32c | statue | green Pokemon statue on a plinth (the switch statues)
@@ -517,7 +517,7 @@ SilphCo | 345 34a | chair | walkable-furniture: seen as seat (walked)
 SafariZoneBuilding | 291 2a0 2c2 | stool | walkable-furniture: seen as stool (walked)
 SafariZoneBuilding | 2df 2e3 | chair | walkable-furniture: seen as chair (walked)
 PokemonMansion | 35b | chair | walkable-furniture: seen as chair (walked)
-PokemonMansion | 2f8 2f9 2fa | shutter | the grey barred shutter across a way through (seen beside FireRed's drawing)
+PokemonMansion | 2f8 2f9 2fa 300 301 302 354 355 356 | shutter | the grey barred shutter across a way through, both its rows (seen beside FireRed's drawing)
 Building | 047 057 08c 0f5 0f6 155 156 0d2 132 102 12e | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
 Building | 240 241 | statue | walkable-furniture: the top, foot or side of a statue beside it, never a piece of its own
 Building | 03e 03f 0bc 0bd 11c 11d 182 | cupboard | walkable-furniture: the top, foot or side of a cupboard beside it, never a piece of its own

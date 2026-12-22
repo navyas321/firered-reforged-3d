@@ -253,6 +253,17 @@ pub fn is_fixture(map: &Map, c: Cell) -> bool {
 /// The lower cell of FireRed's blue cabinet (the Fan Club's and the Day Cares' tileset); the tile over it is the cabinet's top, never wall.
 const CABINET_FOOT_TILE: u16 = 0x2e9;
 
+/// The Pokemon Mansion's columns are two or three cells high: the top tile (2bd) is also where any wall ends, so it is a column's only over a column's
+/// shaft (2c5) or foot (2cd).
+fn column_top(map: &Map, c: Cell) -> bool {
+    let below = Cell(c.0, c.1 + 1);
+    let of = |c: Cell, ids: &[u16]| {
+        let (ts, id) = metatile(map, c);
+        ts == "secondary/pokemon_mansion" && ids.contains(&id)
+    };
+    of(c, &[0x2bd]) && map.in_bounds(below) && of(below, &[0x2c5, 0x2cd])
+}
+
 /// The metatile of a cell and its tileset's folder.
 pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
     let mid = map.shipped_cell(c) & 0x3ff;
@@ -324,6 +335,9 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
         return CellKind::Kind("counter".to_string());
     }
     let key = metatile(map, c);
+    if column_top(map, c) {
+        return CellKind::Kind("pillar".to_string());
+    }
     // A walked cell FireRed gives a behaviour of its own (a sofa one walks on from the front) is walked furniture too. A kind one stands on already
     // takes its walked cells (FA-8), so it keeps its own name and no shipped plan changes.
     if map.shipped_walkable(c) && !kinds().by_metatile.get(&key).and_then(|k| kinds().kinds.get(k)).is_some_and(|i| i.stand) {
@@ -2876,6 +2890,32 @@ mod tests {
         eprintln!("setmetatile on room maps checked: {changed_maps:?}");
     }
 
+    /// The Pokemon Mansion's columns are two or three of FireRed's cells high and whole pillars, not a pillar with wall blocks round it; the posts across a
+    /// way are a rail, not wall blocks; the grey barred shutter keeps its lower row (it was named a shelf).
+    #[test]
+    fn the_mansions_columns_posts_and_shutters_are_what_firered_draws() {
+        let w = world();
+        let of = |source: &str| w.maps.iter().find(|m| m.source == source).unwrap();
+        let first = of("PokemonMansion_1F");
+        let p = plan(first);
+        let pillars: Vec<_> = p.pieces.iter().filter(|q| q.kind == "pillar").collect();
+        assert_eq!(pillars.len(), 10, "{pillars:?}");
+        assert_eq!(pillars.iter().map(|q| q.cells.len()).sum::<usize>(), 4 * 2 + 6 * 3, "every cell of every column");
+        let walled: HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+        assert!(pillars.iter().flat_map(|q| &q.cells).all(|c| !walled.contains(c)), "no wall block on a column");
+        for (source, x) in [("PokemonMansion_2F", 10), ("PokemonMansion_B1F", 12)] {
+            let rows = if x == 10 { 30..33 } else { 10..13 };
+            let p = plan(of(source));
+            let rails: Vec<_> = p.pieces.iter().filter(|q| q.kind == "rail").map(|q| q.cells.clone()).collect();
+            assert_eq!(rails, vec![rows.map(|z| Cell(x, z)).collect::<Vec<_>>()], "{source}: the posts one can have opened are one rail");
+        }
+        for source in ["PokemonMansion_1F", "PokemonMansion_2F", "PokemonMansion_3F", "PokemonMansion_B1F"] {
+            let m = of(source);
+            let shelves = plan(m).pieces.into_iter().filter(|q| q.kind == "shelf").flat_map(|q| q.cells);
+            assert!(shelves.into_iter().all(|c| !matches!(metatile(m, c).1, 0x300..=0x302 | 0x354..=0x356)), "{source}: a shutter's foot is no shelf");
+        }
+    }
+
     fn world() -> World {
         World::load(&crate::game_data("world.json")).unwrap()
     }
@@ -3107,9 +3147,9 @@ mod tests {
         let of = |source: &str| plan(w.maps.iter().find(|m| m.source == source).expect(source));
         let held = |p: &Plan, kind: &str, x: i32, z: i32| p.pieces.iter().any(|q| q.kind == kind && q.cells.contains(&Cell(x, z)));
         assert!(held(&of("PokemonMansion_1F"), "table", 7, 5), "the table beside the statue");
-        // (the grey barred shutter across a way is FireRed's own, 2f8 to 2fa; a table's metatiles never make one)
+        // (the grey barred shutter across a way is FireRed's own, 2f8 to 2fa over 300 to 302 or 354 to 356; a table's metatiles never make one)
         let barred = w.maps.iter().find(|m| m.source == "PokemonMansion_B1F").unwrap();
-        assert!(of("PokemonMansion_B1F").pieces.iter().filter(|q| q.kind == "shutter").flat_map(|q| &q.cells).all(|c| matches!(metatile(barred, *c).1, 0x2f8..=0x2fa)), "a table drawn as a shutter");
+        assert!(of("PokemonMansion_B1F").pieces.iter().filter(|q| q.kind == "shutter").flat_map(|q| &q.cells).all(|c| matches!(metatile(barred, *c).1, 0x2f8..=0x2fa | 0x300..=0x302 | 0x354..=0x356)), "a table drawn as a shutter");
         for (source, x, z) in [("CeladonCity_DepartmentStore_1F", 0, 9), ("CeladonCity_DepartmentStore_1F", 12, 9), ("CeladonCity_DepartmentStore_4F", 12, 12)] {
             assert!(held(&of(source), "walked sofa", x, z), "{source}: no bench at ({x}, {z})");
         }
