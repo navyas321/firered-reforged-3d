@@ -1,0 +1,7 @@
+{
+  "id": "scientists-are-lets-gos-researcher",
+  "areas": "all",
+  "changes": "A scientist placed on a map is drawn as Let's Go's own researcher (the model the Scientist trainer class already wears), no longer as the lab townsman",
+  "gains": "Scientists in the lab-townsman's clothes",
+  "at": "1.3.2"
+}

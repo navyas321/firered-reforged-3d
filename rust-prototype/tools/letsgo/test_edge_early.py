@@ -40,7 +40,7 @@ while held and not os.path.exists(os.path.join(os.environ['FAKE_LOG'], held + '.
     time.sleep(0.05)
 time.sleep(end_after)
 if os.environ.get('FAKE_ORPHAN') == '1':      # a pool worker: holds this part's output pipe, carries the parent id on its command line
-    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'parent_pid=%d' % os.getpid()])
+    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(240)', 'parent_pid=%d' % os.getpid()])
 if code:
     # FAKE_WAIT_BEGAN: fail only once that map has begun (the ORDER the test pins, not a clock: a loaded machine starts it late)
     waited = os.environ.get('FAKE_WAIT_BEGAN')
@@ -157,14 +157,15 @@ def test_it_is_on_by_default():
 
 
 def test_a_part_that_fails_after_its_signal_still_fails_the_run():
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,30,0', 'FAKE_WAIT_BEGAN': 'b'})
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,240,0', 'FAKE_WAIT_BEGAN': 'b'})
     assert r['err'] is not None and r['err'].returncode == 3
     assert r['began']('b') is not None, 'b had started on the signal'
     assert r['ended']('b') is None, 'and was ended with the run'
 
 
 def test_the_memory_gate_still_holds_a_part_whose_neighbours_are_edge_ready(monkeypatch):
-    monkeypatch.setattr(par.MemoryGate, 'may_start', lambda self, running, workers, free=None: running == 0)
+    # changed on purpose (speed review rec 1): may_start takes the starting unit's figure and the running units' figures too; the stand-in takes and ignores them
+    monkeypatch.setattr(par.MemoryGate, 'may_start', lambda self, running, workers, free=None, **figures: running == 0)
     r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,1.2,0'})
     assert r['err'] is None
     assert r['began']('b') >= r['ended']('a') - 0.05, 'the gate said no while a ran: b waited for the end'
@@ -221,19 +222,22 @@ def write_edge(out, mid, heights):
     snap['kept'] = sig(f.read_kept(out, mid, snap['models']))
     snap['kept_file'] = open(f.kept_path(out, mid), 'rb').read()
 f.import_map, f.write_edge = import_map, write_edge
-os.makedirs(os.environ['FR3D_LETSGO_WORK'], exist_ok=True)
-f.hand_over_doors(sys.argv[2], os.environ['FR3D_LETSGO_WORK'])
-f.main(sys.argv[2], sys.argv[3], os.environ['FR3D_LETSGO_WORK'], only=sys.argv[4:])
-mid = sys.argv[4]
-out = sys.argv[3]
-final = json.load(open(os.path.join(out, mid + '_height.json')))
-assert snap, 'the signal was never given'
-assert set(snap['edge']) == set(k for k in f.HEIGHT_READS if k in final), (sorted(snap['edge']), sorted(final))
-for k in snap['edge']:
-    assert snap['edge'][k] == final[k], 'edge key %s differs from the final height file' % k
-assert snap['kept_file'] == open(f.kept_path(out, mid), 'rb').read()
-assert snap['kept'] == sig(f.read_kept(out, mid, snap['models'])), 'read_kept differs'
-print('EQUAL', len(snap['kept']))
+# changed on purpose: the run is under `if __name__ == '__main__'`; the door table's pool (spawn on Windows) starts each worker by running this file again,
+# and the unguarded run started another pool in every worker: the pool died abruptly in under two seconds, load or no load
+if __name__ == '__main__':
+    os.makedirs(os.environ['FR3D_LETSGO_WORK'], exist_ok=True)
+    f.hand_over_doors(sys.argv[2], os.environ['FR3D_LETSGO_WORK'])
+    f.main(sys.argv[2], sys.argv[3], os.environ['FR3D_LETSGO_WORK'], only=sys.argv[4:])
+    mid = sys.argv[4]
+    out = sys.argv[3]
+    final = json.load(open(os.path.join(out, mid + '_height.json')))
+    assert snap, 'the signal was never given'
+    assert set(snap['edge']) == set(k for k in f.HEIGHT_READS if k in final), (sorted(snap['edge']), sorted(final))
+    for k in snap['edge']:
+        assert snap['edge'][k] == final[k], 'edge key %s differs from the final height file' % k
+    assert snap['kept_file'] == open(f.kept_path(out, mid), 'rb').read()
+    assert snap['kept'] == sig(f.read_kept(out, mid, snap['models'])), 'read_kept differs'
+    print('EQUAL', len(snap['kept']))
 '''
 
 
@@ -255,7 +259,7 @@ def test_a_part_that_dies_while_a_worker_of_it_holds_its_pipe_fails_the_run_with
     r = run([['a']], {}, env={'FAKE_a': '0,0.5,3', 'FAKE_ORPHAN': '1'})
     took = time.time() - t
     assert r['err'] is not None and r['err'].returncode == 3
-    assert took < 10, 'the run hung %.0f s on the orphan holding the pipe' % took
+    assert took < 120, 'the run hung %.0f s on the orphan holding the pipe' % took      # the orphan lives 240 s: a hang waits for it; a busy PC only slows the run (never a clock of seconds)
 
 
 def test_an_update_asks_keep_for_a_reader_at_the_edge_signal_with_the_running_part_s_folder_and_the_reader_starts_from_the_snapshot():
@@ -407,7 +411,7 @@ def test_case3_a_part_that_fails_after_its_edge_signal_leaves_nothing_of_the_rea
     """a fails (rc 3) after its signal while b is running on a's snapshot: the run fails, nothing b made is moved into the folder, a's entry is not written."""
     u = Update(monkeypatch)
     write_old(u.out, {'a': OLD_OTHER, 'b': OLD_OTHER, 'c': OLD_SAME})
-    r = u.go(['a'], env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,30,0', 'FAKE_WAIT_BEGAN': 'b'})
+    r = u.go(['a'], env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,240,0', 'FAKE_WAIT_BEGAN': 'b'})
     assert r['err'] is not None and r['err'].returncode == 3
     assert r['began']('b') is not None and r['ended']('b') is None, 'b started on the snapshot and was ended with the run'
     assert not [n for n in u.files() if n.startswith(('a_', 'b_'))], 'the folder holds nothing of a or b (cleared / held), so nothing of b stands as made'

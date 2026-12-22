@@ -125,7 +125,7 @@ def test_two_laid_holes_sharing_a_vertex_leave_no_slit():
 def test_the_importer_lays_after_the_uncut_rule_and_before_the_ledge_runs_and_gives_the_convert_its_lay():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     a = src.index('cut_mark = uncut_near_holes(md, fm')
-    b = src.index("cut_mark, md['lay'] = lay_paving_holes(md, fm")
+    b = src.index("cut_mark, lay_p = lay_paving_holes(md, fm")
     c = src.index('ground_cut.close_ledge_runs(cut_mark')
     assert a < b < c
     assert "lay=md.get('lay')" in src
@@ -141,3 +141,47 @@ def test_the_setup_row_names_seven_table_maps_with_no_cave_row():
     rows = ilf.plan()
     for m in j['areas']:
         assert m in ilf.MAPS and m in rows and not any(r['cave'] for r in rows[m]), m
+
+
+LAWN = 'grass01_com_soil01_com|grass01_com'
+
+
+def test_lawn_and_soil_are_a_lawn_kind_paving_is_not_and_the_lay_of_either_reads_its_own_kind():
+    # lawn-holes-laid: Cerulean's terrace hole wore a stair of one dirt weight a sample; its lawn is laid on the walked height like paving
+    assert hole_lay.lawn_kind(LAWN) and hole_lay.lawn_kind('grass01_com_soil01_com|soil01_com_soil') and not hole_lay.lawn_kind(PAVING)
+    assert hole_lay.paving_kind(PAVING) and not hole_lay.paving_kind(LAWN)
+    assert hole_lay.either_kind(LAWN) and hole_lay.either_kind(PAVING)
+    from test_stood_on_ground import model
+    m = model([(LAWN, -0.5, 0.5, 0.3, 0.3, True)])
+    paved = hole_lay.layers(m, ROOT, 1, 1, RES)
+    lawn = hole_lay.layers(m, ROOT, 1, 1, RES, kind=hole_lay.lawn_kind)
+    assert all(v is not None and v[2] is False for row in paved for v in row if v), 'under the default kind a lawn sample is not paving: nothing lays it'
+    assert all(v is not None and v[2] is True for row in lawn for v in row if v), 'under the lawn kind the same samples are laid'
+
+
+def test_a_lawn_hole_in_one_layer_within_half_a_level_is_laid_whole_by_the_lawn_info():
+    cells = {(2, 1), (3, 1), (2, 2), (3, 2)}
+    assert laid_cells(mark_of(cells), info_of(0.3, pav=True)) == cells
+
+
+def test_the_two_lays_merge_into_one_that_takes_a_face_of_either_kind_at_the_walked_height():
+    laid_a = [[(2 <= i <= 3 and 1 <= j <= 2) for i in range(W)] for j in range(H)]
+    laid_b = [[(5 <= i <= 6 and 1 <= j <= 2) for i in range(W)] for j in range(H)]
+    a = dict(squares=hole_lay.lay_squares(laid_a, RES, ROOT), ground=hole_lay.paving_kind, up=0.5, y=lambda x, z: 0.05 if hole_lay.inside(laid_a, RES, x, z) else None)
+    b = dict(squares=hole_lay.lay_squares(laid_b, RES, ROOT), ground=hole_lay.lawn_kind, up=0.5, y=lambda x, z: 0.07 if hole_lay.inside(laid_b, RES, x, z) else None)
+    assert hole_lay.merge_lays(None, None) is None and hole_lay.merge_lays(a, None) is a
+    both = hole_lay.merge_lays(a, b)
+    assert both['ground'](PAVING) and both['ground'](LAWN) and not both['ground']('wall01_com')
+    assert len(both['squares']) == len(a['squares']) + len(b['squares'])
+    pos, opened = lay_one([LAWN], laid_b, walked=0.07)
+    assert opened == {}, 'the paving lay alone leaves a lawn face as it is'
+    assert both['ground'](LAWN)
+
+
+def test_the_importer_lays_lawn_after_paving_and_merges_both_into_the_convert_lay():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    a = src.index("cut_mark, lay_p = lay_paving_holes(md, fm")
+    b = src.index("cut_mark, lay_l = lay_paving_holes(md, fm")
+    c = src.index("md['lay'] = hole_lay.merge_lays(lay_p, lay_l)")
+    d = src.index('ground_cut.close_ledge_runs(cut_mark')
+    assert a < b < c < d
