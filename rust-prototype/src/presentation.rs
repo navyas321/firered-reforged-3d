@@ -3993,6 +3993,18 @@ impl Quads {
         }
         self.floor(r, h, per);
     }
+    /// The part of a wall block from `y0` up to `y1`: its four sides and its top, the picture running on from the block under it.
+    fn upper(&mut self, r: firered_native_prototype::rooms::Rect, y0: f32, y1: f32, per: f32) {
+        let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
+        let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, y0, a.y), Vec3::new(b.x, y0, b.y), Vec3::new(b.x, y1, b.y), Vec3::new(a.x, y1, a.y)];
+        let up = if self.rows > 0. { self.rows } else { per };
+        let uv = |along0: f32, along1: f32| [[along0 / per, -y0 / up], [along1 / per, -y0 / up], [along1 / per, -y1 / up], [along0 / per, -y1 / up]];
+        self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
+        self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
+        self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
+        self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
+        self.floor(r, y1, per);
+    }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
     /// proud of the wall so it is drawn over the paint. The picture runs along the side, once per `per` cells.
@@ -4388,6 +4400,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
     }
+    // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
+    for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
+        let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
+        upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
+        if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
+            c.entity(e).insert(CutWall { rect: in_world(run) });
+        }
+    }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
     let mut loose_sides = side_quads();
     for (_, b) in drawn.iter().enumerate().filter(|(i, b)| b.height != WALL_HIGH && !with_wall.contains(i)) {
@@ -4578,14 +4598,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
         if p.stairs.is_some_and(|(up, _)| !up) {
-            // A stairwell: its shaft's sides and bottom dark, the floor below.
+            // A stairwell: the floor below it, its sides in the room's wall picture, as deep as the flight goes (stairwell-box).
             let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
-            // stairwell-box: the shaft is its inside only: faces that look into it, so from outside (a stairs at the room's near edge) nothing is drawn.
-            let mut shaft = Quads::default();
-            for (corners, normal) in shaft_faces([x0, z0], [x1, z1]) {
-                shaft.quad(corners, normal, [[0., 0.]; 4]);
-            }
-            shaft.spawn(c, meshes, a.colors[DARK].clone());
+            shaft_quads([x0, z0], [x1, z1], art.bottom, look.wall.1, look.wall_rows).spawn(c, meshes, look.wall.0.clone());
         }
         if let Some(run) = repeat.filter(|r| r.exact) {
             // K5: N whole pieces at true size, centred on the run; what is left of the run is the fill's (the bare cells the import lists).
@@ -4720,18 +4735,30 @@ fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_nati
 }
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
-/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, 1.3 deep: its four sides and its bottom, each one face that looks inward.
-fn shaft_faces(lo: [f32; 2], hi: [f32; 2]) -> [([Vec3; 4], Vec3); 5] {
-    const DEEP: f32 = -1.3;
+/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, `deep` below the floor: its four sides and its bottom, each one face that
+/// looks inward (from outside, a stairs at the room's near edge, nothing is drawn).
+fn shaft_faces(lo: [f32; 2], hi: [f32; 2], deep: f32) -> [([Vec3; 4], Vec3); 5] {
     let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], DEEP, b[1]), at(a[0], DEEP, a[1])], n);
+    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], deep, b[1]), at(a[0], deep, a[1])], n);
     [
         side(lo, [hi[0], lo[1]], Vec3::Z),
         side([lo[0], hi[1]], hi, Vec3::NEG_Z),
         side(lo, [lo[0], hi[1]], Vec3::X),
         side([hi[0], lo[1]], hi, Vec3::NEG_X),
-        ([at(lo[0], DEEP, lo[1]), at(hi[0], DEEP, lo[1]), at(hi[0], DEEP, hi[1]), at(lo[0], DEEP, hi[1])], Vec3::Y),
+        ([at(lo[0], deep, lo[1]), at(hi[0], deep, lo[1]), at(hi[0], deep, hi[1]), at(lo[0], deep, hi[1])], Vec3::Y),
     ]
+}
+/// A stairwell under a flight that reaches down to `flight` (the piece's lowest point, under 0): deep enough for every step (at least 1.3), its faces
+/// in the wall's picture, once to `per` cells along and `rows` down, as the walls have it.
+fn shaft_quads(lo: [f32; 2], hi: [f32; 2], flight: f32, per: f32, rows: f32) -> Quads {
+    let deep = flight.min(-1.3) - 0.05;
+    let down = if rows > 0. { rows } else { per };
+    let mut out = Quads { rows, ..Default::default() };
+    for (corners, normal) in shaft_faces(lo, hi, deep) {
+        let uv = corners.map(|v| if normal.y != 0. { [v.x / per, v.z / per] } else { [(if normal.x != 0. { v.z } else { v.x }) / per, -v.y / down] });
+        out.quad(corners, normal, uv);
+    }
+    out
 }
 /// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
 /// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
@@ -7668,12 +7695,24 @@ mod tests {
     #[test]
     fn a_stairwell_is_drawn_from_inside_only() {
         use bevy::prelude::*;
-        let faces = super::shaft_faces([1., 2.], [3., 4.]);
+        let faces = super::shaft_faces([1., 2.], [3., 4.], -1.3);
         let middle = Vec3::new(2., -0.65, 3.);
         for (corners, normal) in faces {
             let centre = corners.iter().sum::<Vec3>() / 4.;
             assert!((middle - centre).dot(normal) > 0., "a face at {centre} looks out of the shaft");
             assert!(corners.iter().all(|c| c.y <= 0.), "nothing of it stands over the floor");
+        }
+    }
+
+    /// Route 11's gate 2F: the flight goes 2.4 down; a shaft 1.3 deep and dark hid it and was a plain navy pit (batch 3-5).
+    #[test]
+    fn a_stairwell_holds_its_whole_flight_between_walls_in_the_rooms_picture() {
+        let q = super::shaft_quads([1., 2.], [3., 4.], -2.4, 1., 2.);
+        assert!(q.pos.iter().map(|p| p[1]).fold(0., f32::min) <= -2.4, "no step is under the shaft's bottom");
+        for face in q.uv.chunks(4) {
+            for axis in 0..2 {
+                assert!(face.iter().any(|u| (u[axis] - face[0][axis]).abs() > 0.5), "a face of one plain colour: {face:?}");
+            }
         }
     }
 
@@ -8886,6 +8925,7 @@ mod tests {
         rooms::cut_runs(&drawn)
             .into_iter()
             .map(|(r, _)| (r, rooms::WALL_HIGH))
+            .chain(rooms::near_wall_runs(m, plan, &drawn).into_iter().map(|r| (r, rooms::WALL_HIGH)))
             .chain(exit_panes(plan).into_iter().filter(|(o, _, _)| rooms::in_full_height_wall(plan, *o)).map(|(_, at, size)| (footprint(at, size), at.y + size.y / 2.)))
             .collect()
     }
