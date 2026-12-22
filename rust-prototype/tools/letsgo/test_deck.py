@@ -206,3 +206,24 @@ def test_a_walked_neck_of_land_has_a_ground_of_its_own_where_the_sea_was(tmp_pat
     up = [t for f in files for _, mat, t in world_fit.glb_triangles(f, materials=True) if 'water' not in mat and 'sea' not in mat]
     at_neck = [t for t in up if min(v[0] for v in t) <= 1 <= max(v[0] for v in t) and min(v[2] for v in t) <= 1 <= max(v[2] for v in t) and all(abs(v[1] - heights['grid'][1][1]) < 0.2 for v in t)]
     assert at_neck, 'the neck cell (1, 1) has a ground at its walked height'
+
+
+def test_a_model_pier_that_fits_is_kept_whole_and_no_net_trims_it_first(tmp_path):
+    """The deck step reads Let's Go's pieces whole: the old nets that trimmed them beforehand are gone."""
+    import stand_in
+    from PIL import Image
+    w, h = 5, 6
+    tiles, cells = [['W'] * w for _ in range(h)], [LAWN] * (w * h)
+    for z in range(1, 4):
+        tiles[z][2], cells[z * w + 2] = '.', PLANK
+    m = dict(id='a', tiles=[''.join(r) for r in tiles], behaviors=[0] * (w * h), cells=cells, tilesets=['primary/general'])
+    pic = str(tmp_path / 'p.png')
+    Image.new('RGB', (8, 8), (90, 60, 30)).save(pic)
+    model = stand_in.write_faces(str(tmp_path / 'pier.glb'), dict(roadbrige=[[(1.4, 0.0, 0.4), (2.6, 0.0, 0.4), (2.6, 0.0, 3.6), (1.4, 0.0, 3.6)]]), dict(roadbrige=pic), dict(roadbrige=0.25))
+    before = open(model, 'rb').read()
+    got = deck.lay([model], m, lambda x, z: 0.0, -0.5, {}, {}, str(tmp_path / 'a_deck.glb'), log=lambda s: None)
+    assert got == dict(made=0, model=1) and open(model, 'rb').read() == before
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
+        source = f.read()
+    for net in ('drop_far_land', 'skirt_over_water', 'bridge_stays_whole', 'bridge_pieces_off', 'cut_pier_past_walk', 'planks_onto_deck', 'partly_cut'):
+        assert net not in source, net
