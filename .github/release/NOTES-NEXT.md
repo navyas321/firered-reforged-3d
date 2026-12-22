@@ -68,6 +68,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Rooms**
 
 - Counters are drawn once, with flat tops and closed ends, the Indigo Plateau Center among them.
+- Furniture keeps its own size, and the cabin door in the S.S. ANNE's 3F corridor is there.
 
 ### Known problems
 
