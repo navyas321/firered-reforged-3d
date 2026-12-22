@@ -163,3 +163,22 @@ def test_every_flower_cell_of_every_map_is_one_the_game_plants():
                 if m['tiles'][i // w][i % w] != 'f':
                     bare.append((m['id'], (i % w, i // w)))
     assert seen >= 400 and not bare, bare[:8]
+
+
+def test_the_two_rules_for_lets_gos_benches_and_lamps_agree():
+    """A bench or a lamp on a walked cell is moved onto a blocked one (area_rules.reseat) or left out; one on open ground is not drawn (loose_things). No cell the
+    first moves to is one the second takes it from, on any map."""
+    path = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+    if not os.path.exists(path):
+        pytest.skip('no world.json made here')
+    seen = 0
+    for m in json.load(open(path, encoding='utf-8'))['maps']:
+        if m.get('indoor') or not m.get('cells'):
+            continue
+        w, trees = len(m['tiles'][0]), set(m.get('tree_metatiles') or [])
+        seats = {(x, z) for z, row in enumerate(m['tiles']) for x, c in enumerate(row)
+                 if c == 'X' and area_rules.fill_kind(m, x, z) not in ('sign', 'fence') and m['cells'][z * w + x] & 0x3ff not in trees}
+        both = seats & loose_things.free_cells(m)
+        assert not both, (m['id'], sorted(both)[:5])
+        seen += len(seats)
+    assert seen > 1000, seen
