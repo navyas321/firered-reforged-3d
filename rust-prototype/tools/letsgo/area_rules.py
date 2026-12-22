@@ -774,7 +774,7 @@ def open_sea_sides(fm):
     that ends inside the picture; on these sides wet_rules.write_sea_apron carries it on to the horizon, as it does for the harbours."""
     tiles = fm['tiles']
     h, w = len(tiles), len(tiles[0])
-    joined = {c['direction'] for c in fm['connections']}
+    joined = {c['direction'] for c in fm.get('connections') or ()}
     edges = {'up': tiles[0], 'down': tiles[h - 1], 'left': [tiles[z][0] for z in range(h)], 'right': [tiles[z][w - 1] for z in range(h)]}
     return [d for d in ('up', 'down', 'left', 'right') if d not in joined and 2 * sum(1 for c in edges[d] if c == 'W') >= len(edges[d])]
 
