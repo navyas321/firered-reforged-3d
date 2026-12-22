@@ -4332,15 +4332,52 @@ def machine_piece(out, w, d, colour=None):
                              ("lamp_red", (0.90, 0.25, 0.20, 1.0), lamps[0]), ("lamp_amber", (0.95, 0.75, 0.20, 1.0), lamps[1]), ("lamp_blue", (0.30, 0.60, 0.95, 1.0), lamps[2])])
 
 
-def lab_machine_piece(out, w, d):
-    """BUG-c0f42b3f: Oak's Lab's machine made by rule on its cells, the glass and what holds it as ONE thing: Let's Go's `anm_machine` is panes and a moving picture
-    alone, and its body is a stretch of a part 4.4 cells long. A metal plinth, a pale green tank on it under a metal cap, two collars round the tank. Floor at y = 0."""
+LAB_DRUM, LAB_RED = (0.92, 0.93, 0.94, 1.0), (0.86, 0.13, 0.16, 1.0)
+
+
+def machine_shades(picture):
+    """(white, red) of Let's Go's own machine picture: the mean of its near-white pixels and of its red ones; a default for what it holds none of (or no file)."""
+    if not picture or not os.path.isfile(picture):
+        return LAB_DRUM, LAB_RED
+    from PIL import Image
+    with Image.open(picture) as im:
+        px = list(im.convert("RGBA").resize((64, 64)).getdata())
+    def mean(of, default):
+        got = [p for p in px if p[3] > 200 and of(p)]
+        return tuple(sum(p[i] for p in got) / len(got) / 255 for i in range(3)) + (1.0,) if got else default
+    return mean(lambda p: min(p[:3]) > 200, LAB_DRUM), mean(lambda p: p[0] > 120 and p[0] - max(p[1], p[2]) > 70, LAB_RED)
+
+
+def lab_machine_picture(mdl, texdir):
+    """The colour picture of the machine material (`machine01...`) of the room's own model, or None."""
+    for mat in mdl.m["materials"]:
+        if mat["name"].startswith("machine01"):
+            sh, _ = gf2glb.choose(mat["shader"] or "", mat, mdl.m, 1.0, 0.0)
+            tx = gf2glb.tex_name(mdl.m, mat, sh) if sh else None
+            if tx:
+                return os.path.join(texdir, tx + ".png")
+    return None
+
+
+def lab_machine_piece(out, w, d, shades=None):
+    """BUG-c0f42b3f: Oak's Lab's ball machine made by rule on its cells (Let's Go's `anm_machine` is panes and a moving picture alone, with no body), in Let's Go's look: a white
+    drum under a red lid on a low plinth, a red band round it, and a lit teal tray of red-and-white balls in front with its two hoses. Its white and red are those of Let's Go's
+    own machine picture (`shades`). Floor at y = 0."""
+    drum, red = shades or (LAB_DRUM, LAB_RED)
     hx, hz = max(w - 0.3, 0.4) / 2, max(d - 0.3, 0.4) / 2
-    plinth = [((-hx, 0.0, -hz), (hx, 0.35, hz)), ((-hx * 0.82, 0.35, -hz * 0.82), (hx * 0.82, 0.45, hz * 0.82))]
-    tank = [((-hx * 0.6, 0.45, -hz * 0.6), (hx * 0.6, 1.05, hz * 0.6))]
-    metal = [((-hx * 0.66, 1.05, -hz * 0.66), (hx * 0.66, 1.17, hz * 0.66)), ((-hx * 0.64, 0.62, -hz * 0.64), (hx * 0.64, 0.68, hz * 0.64)),
-             ((-hx * 0.64, 0.86, -hz * 0.64), (hx * 0.64, 0.92, hz * 0.64))]
-    return _made_parts(out, [("plinth", (0.55, 0.57, 0.61, 1.0), plinth), ("tank", (0.55, 0.80, 0.76, 1.0), tank), ("metal", (0.38, 0.40, 0.45, 1.0), metal)])
+    r = min(hx, hz) * 0.66
+    plinth = [((-hx, 0.0, -hz), (hx, 0.12, hz))]
+    body = [("body", [(0.12, r * 0.94), (0.20, r), (0.78, r), (0.86, r * 0.96)], 0.87, 16)]
+    lid = [("body", [(0.86, r * 1.05), (1.0, r * 1.02), (1.1, r * 0.7), (1.15, r * 0.35)], 1.17, 16)]
+    band = [("body", [(0.60, r * 1.02), (0.68, r * 1.02)], 0.68, 16)]
+    tray = [((-hx * 0.8, 0.30, hz * 0.62), (hx * 0.8, 0.40, hz))]
+    legs = [((sx * hx * 0.7 - 0.04, 0.12, hz * 0.8 - 0.04), (sx * hx * 0.7 + 0.04, 0.30, hz * 0.8 + 0.04)) for sx in (-1, 1)]
+    hoses = [((sx * hx * 0.5 - 0.04, 0.40, r * 0.6), (sx * hx * 0.5 + 0.04, 0.48, hz * 0.7)) for sx in (-1, 1)]
+    at = [(x * hx * 0.5, hz * 0.83) for x in (-1, 0, 1)]
+    whites = [((x - 0.07, 0.40, z - 0.07), (x + 0.07, 0.46, z + 0.07)) for x, z in at]
+    reds = [((x - 0.07, 0.46, z - 0.07), (x + 0.07, 0.52, z + 0.07)) for x, z in at]
+    return _made_parts(out, [("plinth", (0.55, 0.57, 0.61, 1.0), plinth), ("drum", drum, body), ("lid", red, lid), ("band", red, band), ("tray", (0.25, 0.80, 0.76, 1.0), tray),
+                             ("metal", (0.38, 0.40, 0.45, 1.0), legs + hoses), ("ball_white", drum, whites), ("ball_red", red, reds)])
 
 
 def rug_piece(out, w, d, colour=None, centre=None):
@@ -7680,7 +7717,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if how == "rug":      # the border's colour is the first cell's (a corner), the field's the middle one's
                 laid = next((p["cells"] for p in plans[name] if p["kind"] == kind), None)
                 field = cell_tone(proto, world.get(name), [middle_cell(laid)]) if laid else None
-            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}), **({"centre": field} if field else {}), **({"badge": name} if how == "crest" else {}))
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}), **({"centre": field} if field else {}), **({"badge": name} if how == "crest" else {}), **({"shades": machine_shades(lab_machine_picture(own, texdir))} if how == "lab_machine" else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else

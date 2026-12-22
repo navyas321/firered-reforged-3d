@@ -153,6 +153,8 @@ pub struct Correction {
 pub struct Rooms {
     pub rooms: Vec<Room>,
     pub corrections: Vec<Correction>,
+    /// (map, kind) of the table's `made_by_rule` rows: the piece is made by rule, so no shipped piece holds its cells.
+    pub made: Vec<(String, String)>,
 }
 
 fn parse_rooms(text: &str) -> Rooms {
@@ -176,7 +178,8 @@ fn parse_rooms(text: &str) -> Rooms {
             why: s(&r["why"]),
         })
         .collect();
-    Rooms { rooms, corrections }
+    let made = v["made_by_rule"].as_array().into_iter().flatten().map(|r| (s(&r["map"]), s(&r["kind"]))).collect();
+    Rooms { rooms, corrections, made }
 }
 
 pub fn rooms() -> &'static Rooms {
@@ -1963,8 +1966,8 @@ pub fn plan(map: &Map) -> Plan {
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
         // cells of stairs are their landing: floor. An escalator is all the cells of its metatiles: the cell one steps on to be
         // carried (its warp, MB_UP_ESCALATOR 0x6A / MB_DOWN_ESCALATOR 0x6B, a walkable cell) is part of it, not a landing.
-        // (a released room keeps its plan as shipped, RC-24: no rule changes it)
-        let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+        // (a released room keeps its plan as shipped, RC-24: no rule changes it, unless the table has the escalator made by rule, its shipped piece let go)
+        let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released) && !rooms().made.iter().any(|(m, k)| *m == map.source && *k == n);
         let escalator = n.starts_with("escalator") && !kept;
         let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator || n.starts_with(WALKED) || info.class == Class::Cushion).collect();
         if all_feet.is_empty() {
@@ -6539,12 +6542,13 @@ mod tests {
 
     /// Every Pokemon Center's 1F escalator (metatiles 2d8 and 2d9, room-kinds.json): the piece is both cells, the one a player steps on to be
     /// carried (its warp, MB_UP_ESCALATOR 0x6A, a walkable cell) as well as the blocked one beside it, one rule for every Center floor; the warp
-    /// cell is then no step beside the piece (no slab or mat of its own) and the piece still goes up. A released Center (RC-24) keeps its plan as shipped and is left out here.
+    /// cell is then no step beside the piece (no slab or mat of its own) and the piece still goes up. A released Center (RC-24) whose shipped
+    /// escalator is kept keeps its plan as shipped and is left out here.
     #[test]
     fn a_centers_escalator_covers_both_its_cells_the_warp_cell_included() {
         let w = world();
         let mut centers = 0;
-        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && !rooms().rooms.iter().any(|r| r.map == m.source && r.released)) {
+        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && (!rooms().rooms.iter().any(|r| r.map == m.source && r.released) || rooms().made.iter().any(|(x, k)| *x == m.source && k == "escalator up"))) {
             let p = plan(m);
             // FireRed's own cells say whether a Center has an escalator up: a 0x6A warp. It has a piece exactly then.
             let warps: Vec<Cell> = m.warps.iter().filter(|w| m.behavior(w.at) == 0x6A).map(|w| w.at).collect();
