@@ -647,7 +647,7 @@ fn thin_ice_cells(app: &App, map: &str) -> Vec<Cell> {
 }
 
 fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<Cell>) -> Result<bool, String> {
-    use super::story_boulders::{replay, solve, Floor, Want};
+    use super::story_boulders::{replay, solve, solve_one_first, Floor, Want};
     const BOUND: usize = 300_000;
     let (map, pos) = here(app);
     let world = app.world().resource::<Simulation>().world.clone();
@@ -678,18 +678,18 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
         let open = open_to(target);
         let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &step };
         if let Some(sw) = switch {
-            if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(sw), BOUND) {
+            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Press(sw), BOUND) {
                 plans.push((keys, sw));
             }
         } else if let Some(t) = target {
-            if let Some(keys) = solve(&floor, pos, &boulders, Want::Stand(t), BOUND) {
+            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Stand(t), BOUND) {
                 plans.push((keys, t));
             } else {
                 'switches: for y in 0..m.height() as i32 {
                     for x in 0..m.width() as i32 {
                         let c = Cell(x, y);
                         if m.behavior(c) == firered_native_prototype::MB_STRENGTH_BUTTON {
-                            if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(c), BOUND) {
+                            if let Some(keys) = solve_one_first(&floor, pos, &boulders, Want::Press(c), BOUND) {
                                 plans.push((keys, c));
                                 break 'switches;
                             }
@@ -1007,6 +1007,10 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                         }
                         continue;
                     }
+                }
+                // Two parts of Icefall Cave's 1F are joined by its thin ice and the floor below (the HM07's pocket): the drop is a way there too.
+                if !did && cur == map && cur == "icefall_cave_1f" && detours.insert((cur.clone(), Cell(-1, -1))) && try_ice_drop(app, said) {
+                    continue;
                 }
                 // Two parts of one map that only another map joins (Route 12 through its gate, the Mansion's floors, Silph's teleports): out through a door of
                 // this part that has a way back, and the way is planned again from where he comes back.

@@ -33,6 +33,20 @@ pub(super) struct Floor<'a> {
 
 const DIRS: [Cell; 4] = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)];
 
+/// `solve`, one boulder at a time first, the others standing where they are: three boulders that may all move (Victory Road 1F) are more states than the bound, though one of
+/// them alone presses the switch.
+pub(super) fn solve_one_first(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, bound: usize) -> Option<Vec<Cell>> {
+    for (i, boulder) in boulders.iter().enumerate() {
+        let rest: Vec<Cell> = boulders.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+        let open = |c: Cell| (floor.open)(c) && !rest.contains(&c);
+        let one = Floor { open: &open, hole: floor.hole, door: floor.door, thin: floor.thin, step: floor.step };
+        if let Some(keys) = solve(&one, start, &[*boulder], want, bound) {
+            return Some(keys);
+        }
+    }
+    solve(floor, start, boulders, want, bound)
+}
+
 /// The keys (as the way each is held) that bring `want` about from `start` with `boulders` standing, or `None` when no way is found within `bound` states. The shortest in keys.
 pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, bound: usize) -> Option<Vec<Cell>> {
     let mut bs: Vec<Cell> = boulders.to_vec();
@@ -169,6 +183,19 @@ mod tests {
             let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &|_: Cell, _: Cell| true };
             solve(&floor, self.find('@')[0], &self.find('o'), want, 100_000)
         }
+    }
+
+    /// Victory Road 1F: with three boulders that may all move the states pass the bound, though one of them alone reaches the switch.
+    #[test]
+    fn one_boulder_at_a_time_is_tried_before_all_of_them_together() {
+        let r = Room::new(&["@.........", "..........", "..o.......", "..........", ".....o....", "..........", "..o.......", "..........", ".......S..", ".........."]);
+        let open = |c: Cell| r.at(c) != '#';
+        let no = |_: Cell| false;
+        let floor = Floor { open: &open, hole: &no, door: &no, thin: &no, step: &|_: Cell, _: Cell| true };
+        let (start, boulders, want) = (r.find('@')[0], r.find('o'), Want::Press(r.find('S')[0]));
+        assert!(solve(&floor, start, &boulders, want, 20_000).is_none(), "all three together: more states than the bound");
+        let keys = solve_one_first(&floor, start, &boulders, want, 20_000).expect("one of them alone reaches it");
+        assert!(replay(&floor, start, &boulders, &keys).last().unwrap().1.contains(&r.find('S')[0]));
     }
 
     /// With no boulder in the way the shortest walk is found, a key for each step.
