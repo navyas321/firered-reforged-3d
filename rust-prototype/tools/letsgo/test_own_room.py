@@ -475,7 +475,8 @@ def test_firereds_seat_takes_lets_gos_seat_on_or_beside_its_cell():
     things = [{"words": {"chair"}, "box": (((11.2, 12.0), (5.1, 5.9)))}, {"words": {"chair"}, "box": ((12.1, 12.9), (5.1, 5.9))},
               {"words": {"sofa"}, "box": ((0.0, 1.0), (5.0, 7.0))}]
     assert R.own_room.takes([[(11, 5)], [(12, 5)]], things, {"chair", "stool"}) == [0, 1]
-    assert R.own_room.takes([[(11, 5)], [(20, 5)]], things, {"chair"}) is None, "a run with none keeps what it had"
+    assert R.own_room.takes([[(11, 5)], [(20, 5)]], things, {"chair"}) == [0, 0], "a run with none gets a copy of one taken"
+    assert R.own_room.takes([[(20, 5)]], things, {"chair"}) is None, "no seat anywhere near: the kind keeps what it had"
 
 
 class Named(Made):

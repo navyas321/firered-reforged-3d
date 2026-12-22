@@ -340,15 +340,15 @@ def slide_to_blocked(box, blocked, held):
 
 
 def takes(runs, things, words):
-    """(a): for each run of FireRed's cells, Let's Go's thing of one of `words` on or beside it (`at_place`), the nearest, each thing once; None where
-    a run finds none."""
+    """(a): for each run of FireRed's cells, Let's Go's thing of one of `words`: the nearest on or beside it (`at_place`) that no run has yet; a run
+    with none gets a copy of the nearest another run of the kind took (Let's Go seats two where FireRed seats four). None where no run finds one."""
+    mid = lambda cells: (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5)
+    away = lambda t, c: ((t["box"][0][0] + t["box"][0][1]) / 2 - c[0]) ** 2 + ((t["box"][1][0] + t["box"][1][1]) / 2 - c[1]) ** 2
     out = []
     for cells in runs:
-        cx = sum(c for c, _ in cells) / len(cells) + 0.5
-        cz = sum(r for _, r in cells) / len(cells) + 0.5
-        near = [(((t["box"][0][0] + t["box"][0][1]) / 2 - cx) ** 2 + ((t["box"][1][0] + t["box"][1][1]) / 2 - cz) ** 2, i) for i, t in enumerate(things)
-                if i not in out and t["words"] & words and at_place(t["box"], cells)]
-        if not near:
-            return None
-        out.append(min(near)[1])
-    return out
+        near = [(away(t, mid(cells)), i) for i, t in enumerate(things) if i not in out and t["words"] & words and at_place(t["box"], cells)]
+        out.append(min(near)[1] if near else None)
+    got = [i for i in out if i is not None]
+    if not got:
+        return None
+    return [i if i is not None else min(got, key=lambda j: (away(things[j], mid(cells)), j)) for i, cells in zip(out, runs)]
