@@ -1134,3 +1134,7 @@ def write_faces(path, faces, pictures, rates, meshes=None, mesh_pictures=None):
             del g.j[k]
     g.save(path)
     return path
+
+
+def step_faces(fm, ground, rock, rate, work):
+    return {}, {}, {}

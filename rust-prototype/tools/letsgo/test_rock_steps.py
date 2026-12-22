@@ -33,3 +33,18 @@ def test_no_stairs_no_steps_and_the_islands_ground_lays_them():
     assert stand_in.rock_steps(dict(FM, behaviors=[0] * 9), lambda x, z: 0.0) == ([], [])
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
         assert 'stand_in.rock_steps(fm, ground)' in f.read()
+
+
+def test_firereds_white_edged_step_tiles_get_grey_treads_with_a_white_edge(tmp_path):
+    """kindle-road-steps (BUG-26a22704): metatiles 0x89 and 0x91 are white-edged grey steps in FireRed; the other stairs tiles stay rock."""
+    fm = dict(FM, cells=[0] * 4 + [0x91] + [0] * 4)
+    faces, pictures, rates = stand_in.step_faces(fm, lambda x, z: 1.0, str(tmp_path / 'rock.png'), 0.5, str(tmp_path))
+    assert set(faces) == {'floor_greystep', 'greyfront', 'floor_nose'}
+    assert len(faces['floor_nose']) == 2 and ys(faces['floor_nose']) == [{1.054}, {1.054}]
+    assert sorted(max(p[2] for p in q) for q in faces['floor_nose']) == [1.0, 1.5], 'on the edge that looks down the stairs'
+    assert sorted(min(p[2] for p in q) for q in faces['floor_nose']) == [0.88, 1.38]
+    from PIL import Image
+    assert Image.open(pictures['floor_nose']).getpixel((0, 0))[0] > 220 > Image.open(pictures['floor_greystep']).getpixel((0, 0))[0]
+    faces, pictures, _ = stand_in.step_faces(dict(FM, cells=[0] * 9), lambda x, z: 1.0, 'rock.png', 0.5, str(tmp_path))
+    assert set(faces) == {'floor_step', 'stepfront'} and pictures['floor_step'] == 'rock.png'
+    assert stand_in.step_faces(dict(FM, behaviors=[0] * 9), lambda x, z: 0.0, 'rock.png', 0.5, str(tmp_path)) == ({}, {}, {})
