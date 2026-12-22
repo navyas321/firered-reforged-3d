@@ -46,6 +46,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Setup**
 
+- An update or a change of files no longer stands still on a file that does not answer: Setup names it, and Stop goes on without it.
+
 **Game**
 
 **Maps**
