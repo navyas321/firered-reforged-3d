@@ -614,3 +614,43 @@ def test_a_heap_no_cell_takes_is_placed_part_by_part(monkeypatch):
     R.walked_things(mdl, [(0, None), (1, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), walkable, set(), {},
                     lambda tris, suffix, centre: suffix, extras, dropped)
     assert sorted(e["source"].split(":")[1] for e in extras) == ["rail01", "rail02"] and not dropped, (extras, dropped)
+
+
+def test_a_thing_that_would_shrink_below_half_is_no_seat_or_table_to_take(monkeypatch):
+    """The Pokemon Centers (12-22): a lump of the room's own walls and seats was taken as FireRed's table and drawn at 3 to 24 hundredths, a speck, and the
+    table was gone."""
+    U = 100.0
+    def top(x0, x1, z0, z1, high):
+        a, b, c, d = x0 * U, x1 * U, z0 * U, z1 * U
+        return [(0, (0, 1, 2), {0: [(a, high, c), (b, high, c), (b, high, d)]}, None), (0, (0, 1, 2), {0: [(a, high, c), (b, high, d), (a, high, d)]}, None)]
+    class Room(Named):
+        def triangles(self, bones):
+            return top(0.0, 14.0, 2.0, 8.0, 0.4 * U)
+    mdl = Room([("table01", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"table"})
+    extras = []
+    got = R.walked_things(mdl, [(0, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 16), (2, 8)), set(), set(),
+                          {"table": [[(11, 6), (12, 6), (11, 7), (12, 7)]]}, lambda tris, suffix, centre: suffix, extras, [])
+    assert got == [], got
+    assert not [e for e in extras if e["scale"] < 0.5], extras
+
+
+def test_a_wall_thing_the_rooms_own_side_shows_is_accounted_for():
+    plan = [dict(kind='window', cells=[[3, 0]]), dict(kind='table', cells=[[1, 1]]), dict(kind='poster', cells=[[2, 0]])]
+    entry = dict(pieces={'table': {}}, shell_shows=['window'])
+    assert R.unaccounted(plan, entry) == [('poster', [[2, 0]])]
+
+
+def test_the_row_of_the_lump_names_every_room_it_stood_in():
+    """41 rooms drew a lump of their own walls as a speck (read in the made rooms, 12-22): every Pokemon Center FireRed's plans have, and three more.
+    A player's update makes each again."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "..", "..", "room-plans.json"), encoding="utf-8") as f:
+        plans = json.load(f)["rooms"]
+    with open(os.path.join(here, "..", "..", "..", "installer", "recipes", "letsgo_rooms", "a-lump-of-the-room-is-no-table.json"), encoding="utf-8") as f:
+        areas = set(json.load(f)["areas"])
+    centers = {r for r in plans if "PokemonCenter" in r}
+    assert len(centers) == 38 and areas == centers | {"CeladonCity_Hotel", "FuchsiaCity_WardensHouse", "PokemonMansion_2F"}
+    takes = lambda k: k.startswith("walked ") or k in ("table", "plant")
+    assert all(any(takes(p["kind"]) for p in plans[r]) for r in areas), "only a room with a seat, table or plant could have had one taken"
