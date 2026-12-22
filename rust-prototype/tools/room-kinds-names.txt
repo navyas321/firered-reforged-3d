@@ -295,7 +295,7 @@ FanClubDaycare | 29d 29f 2a5 2a7 | table | 2x2 low table with its four cushions 
 FanClubDaycare | 298 299 2a0 2a1 323 324 325 326 | bookshelf | 2x2 green
 FanClubDaycare | 2ae 2e3 | exit mat | red mat
 FanClubDaycare | 2b4 | dresser | 2x1 chest of drawers
-FanClubDaycare | 2b5 2b6 2ea 2eb | floor | pink carpet runner edges (walkable)
+FanClubDaycare | 2b5 2b6 2ea 2eb | rug | ROOMS-WHOLE rule 3: the pink rug's edges (walkable)
 FanClubDaycare | 2b7 2f9 | desk | 2x1 desk with an open book
 FanClubDaycare | 2b8 2b9 2d9 2da | plant | potted plant
 FanClubDaycare | 2e1 30e 30f 310 2e9 | fish tank | BUG-57c4942e: the blue tanks with weed in them (the Fan Clubs, the Day Cares): were pot plants
@@ -607,3 +607,10 @@ DepartmentStore | 290 291 292 293 295 | floor mark | the floor numbers
 DepartmentStore | 339 341 349 34a 352 35a 350 35d 358 351 | rail | the green fence round the roof (seen beside FireRed's drawing)
 PewterGym | 2e4 | flower vase | the Dojo flower
 PewterGym | 2e3 | flower vase | a white flower in its vase (seen beside FireRed's drawing)
+Building | 123 124 125 12b 12c 12d 133 134 135 | rug | ROOMS-WHOLE rule 3: the houses' blue rug with its border (walkable)
+GenericBuilding2 | 31b 2c2 29b 31e 2cb 2c4 323 2ca 2a3 2c3 317 31c 31d 326 327 328 329 32a 32b 32c 32d | rug | ROOMS-WHOLE rule 3: the gatehouses' blue runners, along and across (walkable)
+Lab | 2ec 2ed 2ee 2ef 2f3 2f4 2f5 2f6 2f7 | rug | ROOMS-WHOLE rule 3: the blue rug round the lounge table (walkable)
+SafariZoneBuilding | 286 | rug | ROOMS-WHOLE rule 3: the orange carpet (the Secret House, Lorelei's house; walkable)
+SafariZoneBuilding | 288 292 293 299 29a 29b 2a1 2bc 2bd 2be | rug | ROOMS-WHOLE rule 3: the Safari entrance's green runner with its ball (walkable)
+FanClubDaycare | 29a 29b 29c 2a2 2a3 2a4 2aa 2ab 2ac 309 | rug | ROOMS-WHOLE rule 3: the pink rug under the table (walkable)
+PewterGym | 2c2 2c3 2c4 2ca 2cb 2cc 2d2 2d3 2d4 | rug | ROOMS-WHOLE rule 3: the Dojo's green mat (walkable)

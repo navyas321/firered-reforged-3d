@@ -2858,6 +2858,40 @@ mod tests {
         assert!(bad.is_empty(), "{bad:?}");
     }
 
+    /// ROOMS-WHOLE rule 3 (D-1411): the rugs FireRed draws in the houses and the gatehouses are pieces of their rooms' plans, laid on the floor one walks on.
+    #[test]
+    fn the_houses_and_gatehouses_lay_their_rugs() {
+        let w = world();
+        let without: Vec<&str> = ["VermilionCity_House1", "VermilionCity_House2", "VermilionCity_House3", "Route5_SouthEntrance", "Route6_NorthEntrance",
+            "Route7_EastEntrance", "Route8_WestEntrance", "VermilionCity_PokemonFanClub", "Route5_PokemonDayCare", "SaffronCity_Dojo", "CinnabarIsland_PokemonLab_Lounge"]
+            .into_iter()
+            .filter(|source| !plan(w.maps.iter().find(|m| m.source == *source).expect("a room")).pieces.iter().any(|q| q.kind == "rug" && q.class == Class::Cover))
+            .collect();
+        assert!(without.is_empty(), "no rug: {without:?}");
+    }
+
+    /// ROOMS-WHOLE rule 5 (D-1411): a doorway's frame whose way through one walks into is a door of the plan, and no low ledge stands on a cell of the frame.
+    #[test]
+    fn every_doorway_with_a_way_through_is_a_door_with_no_ledge_on_its_frame() {
+        let w = world();
+        let (mut seen, mut bad) = (0, Vec::new());
+        for m in built_maps(&w) {
+            let p = plan(m);
+            let (walls, _) = standing_walls(m, drawn_walls(m, &p));
+            let framed = |c: Cell| m.in_bounds(c) && matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "doorway" || k == "back doorway");
+            for warp in m.warps.iter().filter(|x| framed(x.at) && (m.shipped_cell(x.at) >> 10) & 3 == 0) {
+                seen += 1;
+                let door = p.doors.iter().any(|d| d.row.contains(&warp.at));
+                let ledge = (-1..=1).map(|dx| Cell(warp.at.0 + dx, warp.at.1)).any(|c| framed(c) && walls.iter().any(|b| b.height == LEDGE && b.rect.covers(c) > 0.5));
+                if !door || ledge {
+                    bad.push((m.source.clone(), warp.at, door, ledge));
+                }
+            }
+        }
+        assert!(seen >= 13, "{seen} ways through a doorway");
+        assert!(bad.is_empty(), "(room, way, has a door, has a ledge): {bad:?}");
+    }
+
     /// kitchen-stove-tops (BUG-76f6efa9): the galley's three islands are one table each with their dishes on it, the first and the third with a sink at their lower
     /// end; no cell of an island is a wall block and none a stove.
     #[test]
