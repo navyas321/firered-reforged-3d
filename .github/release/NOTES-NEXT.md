@@ -52,6 +52,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - The quest log is in: CONTINUE first shows what you did last, as FireRed does.
 - Teachy TV fades between its screens, plays the bag's sounds and its closing card, and B ends a lesson at any moment.
+- Teachy TV plays its own music.
 
 **Maps**
 
