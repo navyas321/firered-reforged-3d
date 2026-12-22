@@ -6490,8 +6490,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file), "wall"))      # vermilion-gym-machines: copied by plain_wall
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
-            if tint_of(own, t):
-                entry["wall"]["tint"] = tint_of(own, t)
+            if wall_tinted(rooms_data, name, tint_of(own, t)):
+                entry["wall"]["tint"] = wall_tinted(rooms_data, name, tint_of(own, t))
             entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
             for side, (picture, along, up) in side_walls(own, texdir, t).items():
                 other = f"{own.folder}_{picture}.png"
@@ -7809,6 +7809,14 @@ MAKERS.update({"round_window": round_window_piece, "quay_rail": quay_rail_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
                "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece, "lift_house": lift_house_piece})
+
+
+def wall_tinted(rooms_data, name, tint):
+    """The room's wall tint: the model's own `tint` (or None) times the colour a `wall_tints` row gives the room (the Pokemon Tower's purple)."""
+    row = rooms_data.get("wall_tints", {}).get(name)
+    if not row:
+        return tint
+    return [round(a * b, 3) for a, b in zip(tint or (1.0, 1.0, 1.0), row)]
 
 
 def made_how(rooms_data, name, kind):
