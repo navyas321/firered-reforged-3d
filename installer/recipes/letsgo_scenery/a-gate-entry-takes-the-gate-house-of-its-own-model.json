@@ -4,6 +4,6 @@
     "saffron"
   ],
   "changes": "A gate's entry on a map whose own Let's Go model holds a gate house at it (Saffron's four) is drawn with that gate house, placed on the entry like any own building and kept off every cell one walks on and off the way through; where it cannot stand clear the gate stays the stand-in of another route's gate. Another route's gate is never taken by the building rule.",
-  "gains": "Saffron's gate houses are its own",
+  "gains": "more of Let's Go's own houses and gates",
   "at": "1.3.2"
 }

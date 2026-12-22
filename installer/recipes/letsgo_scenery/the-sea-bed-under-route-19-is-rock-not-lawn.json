@@ -2,6 +2,6 @@
   "id": "the-sea-bed-under-route-19-is-rock-not-lawn",
   "areas": ["route19"],
   "changes": "The floor under Route 19's sea is the islets' own rock picture, not their lawn picture, so no flat lime squares show through the water.",
-  "gains": "Route 19: no flat lime squares on the sea floor",
+  "gains": "better shores and seas",
   "at": "1.3.2"
 }

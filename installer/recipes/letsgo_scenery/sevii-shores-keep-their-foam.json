@@ -33,6 +33,6 @@
     "water_path"
   ],
   "changes": "On the made Sevii islands a few of Let's Go's foam pieces out on the open sea left every shore of that map with a bare edge: the foam was taken off and none was laid. Each shore edge is now looked at on its own: an edge that keeps Let's Go's foam keeps it, every other one gets the foam strip in Kanto's picture and heights.",
-  "gains": "Foam along every shore of the Sevii islands",
+  "gains": "better shores and seas",
   "at": "1.3.2"
 }

@@ -662,7 +662,13 @@ pub fn stale_line(states: &[(Recipe, State, u32)], from: &str) -> Option<String>
             _ => None,
         })
         .flatten()
-        .collect();
+        // Many rows name the same gain; a player reads it once, where it first comes.
+        .fold(Vec::new(), |mut said, gain| {
+            if !said.contains(&gain) {
+                said.push(gain);
+            }
+            said
+        });
     let joined = match gains.as_slice() {
         [] => return None,
         [one] => one.clone(),
@@ -716,6 +722,17 @@ mod tests {
                 assert!(row.changes.is_none() || row.gains.is_some(), "{} row {} has no gain", r.group, row.id);
             }
         }
+    }
+
+    #[test]
+    fn a_gain_many_rows_name_is_said_once() {
+        let row = |id: &str, gain: &str| Row { id: id.into(), was: None, areas: vec!["all".into()], changes: Some(id.into()), gains: Some(gain.into()), keyed: false };
+        let rows = vec![row("a", "smoother ground"), row("b", "cleaner caves"), row("c", "smoother ground")];
+        let scenery = Recipe { rows: rows.clone(), ..recipes().iter().find(|r| r.group == "letsgo_scenery").unwrap().clone() };
+        assert_eq!(
+            stale_line(&[(scenery, State::CanBeImproved(rows), 1)], "Let's Go").as_deref(),
+            Some("Added by an older version. Choose your files again to get smoother ground and cleaner caves.")
+        );
     }
 
     #[test]

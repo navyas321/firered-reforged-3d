@@ -1,0 +1,9 @@
+{
+  "id": "flower-beds-have-their-flowers",
+  "areas": [
+    "kit"
+  ],
+  "at": "1.3.2",
+  "changes": "The flower beds in towns and on routes have their red flowers",
+  "gains": "red flowers in the flower beds"
+}

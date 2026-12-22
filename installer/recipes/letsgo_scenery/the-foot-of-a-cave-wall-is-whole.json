@@ -90,6 +90,6 @@
     "victory_road_3f"
   ],
   "changes": "In caves, every other piece of a wall's foot that stood on the edge of a floor cell was taken away, and black teeth showed between the wall and the floor. The foot is whole.",
-  "gains": "no black gaps at the foot of cave walls",
+  "gains": "cleaner caves",
   "at": "1.3.2"
 }

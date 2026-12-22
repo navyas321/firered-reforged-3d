@@ -42,6 +42,6 @@
     "viridian"
   ],
   "changes": "A hole in Let's Go's ground whose samples the model's own ground covered only in part: the samples with no ground of the model's own wore the game's lawn or path by FireRed's cell, a square of lawn inside the dirt the model shows round it. Each now wears the weight of the nearest sample of its own hole that has one. A hole with no weight at any sample is drawn by its cell as before",
-  "gains": "no flat square of lawn inside the dirt of a hole",
+  "gains": "smoother ground",
   "at": "1.3.2"
 }
