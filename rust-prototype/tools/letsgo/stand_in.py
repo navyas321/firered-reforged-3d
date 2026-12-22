@@ -356,7 +356,7 @@ def spring_rim_picture(dst):
         for x in range(64):
             if y % 32 < 2 or (x + 16 * (y // 32)) % 32 < 2:
                 out.putpixel((x, y), joint)
-    out.save(dst)
+    save_picture(out, dst)
     return dst
 
 
@@ -1327,7 +1327,7 @@ def step_faces(fm, ground, rock, rate, work):
         faces.update(floor_greystep=treads, greyfront=fronts, floor_nose=noses)
         for kind, rgb in (('floor_greystep', STEP_GREY), ('greyfront', STEP_GREY), ('floor_nose', STEP_WHITE)):
             png = os.path.join(work, 'step_%s.png' % kind)
-            Image.new('RGB', (16, 16), rgb).save(png)
+            save_picture(Image.new('RGB', (16, 16), rgb), png)
             pictures[kind], rates[kind] = png, 1.0
     return faces, pictures, rates
 

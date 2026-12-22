@@ -95,11 +95,32 @@ if __name__ == "__main__":
     unittest.main()
 
 
+def flat(x0, x1, z0, z1, y=0.0):
+    return [(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)]
+
+
+def write(path, things):
+    """A made scene: [(material, quads)]."""
+    import gf2glb
+    g = gf2glb.GLB()
+    for mat, quads in things:
+        mi = g.material(mat, None, False, False, color=(0.5, 0.5, 0.5, 1.0), extras=dict(kind=1, shader='x', tex=[], cloud=-1))
+        pos, idx = [], []
+        for quad in quads:
+            base = len(pos)
+            pos += quad
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True)), indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='n%d' % len(g.j['nodes']), mesh=len(g.j['meshes']) - 1))
+        g.j['scenes'][0]['nodes'].append(len(g.j['nodes']) - 1)
+    g.save(path)
+
+
 class DeckGroundHalfCells(unittest.TestCase):
     """The sailor beside the S.S. Anne's deck walked on air: a cell the hull's edge merely touches counted as having ground, so no planks were laid under it."""
 
     def test_a_cell_the_planks_only_touch_has_no_ground_and_gets_its_quad(self):
-        from test_jetty_past_walk import flat, write
         path = os.path.join(tempfile.mkdtemp(), "deck.glb")
         write(path, [("floor", [[(x, y, z) for x, y, z in flat(-50.0, 55.0, -50.0, 50.0)][::-1]])])
         self.assertIn((1, 0), S.ground_cells(path)[0], "touched: the old measure counts it")

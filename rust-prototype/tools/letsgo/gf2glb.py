@@ -1618,6 +1618,12 @@ def split_by_squares(xz, squares):
     return inside, outside
 
 
+def lay_skips(gi, own, gone, flagged, cuts, opened):
+    """The faces of group `gi` the laid ground leaves alone (`lay_ground_faces`' `skip`): every face of a building's group (`own`, `building_groups`: a
+    flight of steps is never ground, to the cut or to the laying, which drops what lies over it), and a face that is gone or already re-cut."""
+    return lambda pi, t, tri: gi in own or tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened
+
+
 def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay, skip):
     """paving-holes-laid: a paving or stone face (material `lay['ground'](name)`, normal y of at least `lay['up']`, not `skip(poly index, first index, corners)`)
     that lies over laid ground (`lay['squares']`, model units) is cut at every laid sample's lines, all its pieces kept; a vertex strictly inside the laid ground
@@ -1894,7 +1900,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
-    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over) else set()
+    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over or lay) else set()
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -2312,7 +2318,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if lay is not None and lay['squares']:
             # paving-holes-laid (lay_ground_faces): the paving over laid ground is cut at every laid sample's lines and laid on the walked height
             opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, lay,
-                                           lambda pi, t, tri: tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened))
+                                           lay_skips(gi, own, gone, flagged, cuts, opened)))
         if stones is not None:
             # maps-one-by-one-ground (hole_lay.stone_lay): the road's stepping stones stay over the ground the game redraws
             opened.update(lay_ground_faces(mesh['polys'], [mt['name'] or '' for mt in m['materials']], pos, nrm, colr, uv_ext, col_ext, src_cols, n_old, stones,

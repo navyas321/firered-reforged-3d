@@ -1588,16 +1588,6 @@ def PIER(own):
     return scenery_kinds.kind(own) not in ('water', 'rock') and 'searock' not in own.lower()
 
 
-def cut_pier_past_walk(path, fm, margin=16):
-    """ssanne-jetty (BUG-2bb4ca64, BUG-85f4b3db): the dock's pier model is cut at the cells' edges to where FireRed has no water: the walk and the blocked cells
-    beside it. Nothing of it stands over FireRed's water or past the map. Trimmed by each triangle's middle, and only its walk surfaces near the walk, its big deck
-    pieces left a gap across the jetty, their edge strips lay over the sea and a slot stood along one side."""
-    w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    off = {(x, z): float('-inf') for x in range(-margin, w + margin) for z in range(-margin, h + margin)
-           if not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] == 'W'}
-    return cut_ground(path, off, PIER)
-
-
 def GROUND(own):
     """W2's cut: the ground (`scenery_kinds.is_ground`), never a tree, hedge or boulder standing on it. A sand face counts (route21-sand-wedges): Let's Go's
     flat sand beside a slab of the sea stood half over FireRed's water, a wedge over the slab's top and out over the sea; it is cut at the cells' edges like any ground."""
@@ -2505,17 +2495,29 @@ def island_pond_levels(heights):
     return {tuple(c): q['level'] for q in heights.get('ponds', []) if q.get('level') is not None for c in q['cells']}
 
 
-def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_cut=False):
+SUNK = 0.1     # cells: foam this far under the water of its cell lies under the sheet and does not show
+
+
+def on_its_water(near, level):
+    """The foam row `near` at the height of the water at `level` where it lies under it; else as it is."""
+    if level is None or near[3] > level - SUNK:
+        return near
+    return near[:2] + (round(level + 0.02, 3),) * 2 + near[4:]
+
+
+def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_cut=False, surface=None):
     """W6 (D-1150): the FireRed shore edges (a water cell and a cell of the map that is not water side by side) that had foam within FOAM_HAD of
     their middle before W5 and have none reaching into their shore half after it each get a strip along the edge on the water side, laid in the material and
     at the height of the nearest foam there was: [(x0, z0, x1, z1, depth, low y, high y, material name, file)] with (x0, z0)-(x1, z1) the edge's
     line (the strip is on the water side of it, `depth` out from it).
+    `surface` ({water cell: level}, the step's own reading): no strip lies under the water of its cell, whatever foam it takes its height from (BUG-0493bfb0).
     `donor` (lawn-water-notches): a foam row (foam_triangles') to take the picture, depth and heights from where a pond edge has no foam of its own near it: a made
     Sevii map's water edges take Kanto's (`sevii_foam_donor`). A pond's edge is served by the foam `after` W5 only (sevii-foam-nine)."""
     w, h = len(tiles[0]), len(tiles)
     out = []
     ponds = frozenset(ponds)
     levels = levels or {}
+    surface = surface or {}
     for z in range(h):
         for x in range(w):
             if tiles[z][x] != 'W':
@@ -2542,6 +2544,7 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                     else:
                         # BUG-0493bfb0 (design-banks rule g): a face at the shore is upright: foam rising to it stood white against it, so the strip lies flat
                         near = near[:3] + (near[2],) + near[4:]
+                    near = on_its_water(near, surface.get((x, z)))
                     depth = min(max(near[4], 0.15), 0.5)
                     tx, tz = (0, 1) if dx else (1, 0)
                     ends = []
@@ -2581,6 +2584,7 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                 depth = min(max(near[4], 0.15), 0.5)
                 if donor is not None and (x, z) in levels:
                     near = near[:2] + (round(levels[(x, z)] + 0.02, 3),) * 2 + near[4:]
+                near = on_its_water(near, surface.get((x, z)))
                 if dx:
                     out.append((mx, mz - 0.5, mx, mz + 0.5, depth, near[2], near[2], near[5], near[6], (-dx, 0)))
                 else:
@@ -3202,7 +3206,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
-    if any(os.path.basename(e['path']) in names + (FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
+    if any(os.path.basename(e['path']) in names + ('%s_deck.glb' % mid, FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
         return False
     hpath = os.path.join(out, mid + '_height.json')
     heights = json.load(open(hpath, encoding='utf-8'))
@@ -3215,6 +3219,18 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     for e, f in zip(entry['scenes'], files):
         if f in sunk_sheets:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    import deck      # rules c and d of the decks: one source a deck, before the water rules read the files
+    sea_y = next((heights[k] for k in ('water', 'sea_level') if heights.get(k) is not None), -0.5)
+    was = [hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in files]
+    laid = deck.map_step(out, mid, fm, files, heights['grid'], res, sea_y, log=log)
+    if laid:
+        for e, f, h in zip(entry['scenes'], files, was):
+            if hashlib.sha256(open(f, 'rb').read()).hexdigest() != h:
+                e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+        entry['scenes'].append(laid)
+        with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(mpath + '.part', mpath)
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
     # A height file with no `wet_raised` keeps the old order (cut first, level after): a made Sevii map (no cut, the game draws from the grid), and
@@ -3264,7 +3280,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         more = bare_quarters(fm['tiles'], strip_ponds, foam_triangles(files), land_cut)
         if more - bare:
             foam = [n + take_foam(f, fm['tiles'], beside(f), beyond, bare | more, level)[0] for n, f in zip(foam, files)]
-    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut)
+    strips = [] if sea else shore_strips(fm['tiles'], foam_before, foam_triangles(files), strip_ponds, donor, island_pond_levels(heights), land_cut, got['deep'])
     if eased_of(entry, fm['tiles'], ()) is not None:
         import shore
         strips = shore.eased_foam(strips, fm['tiles'])
@@ -3286,7 +3302,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        return any(foam) or any(sliv) or bool(strips) or changed_tail
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -3381,7 +3397,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     deck_sea = []
     if heights.get('water') is None and got['sea']:
         have = {c for c, _, _ in water}
-        for c in pier_sea_cells(fm['tiles']):
+        import deck      # (deck reads this module's pier_sea_cells)
+        under, unnamed = deck.sea_cells(fm)
+        for c in under:
             if c in have:
                 continue
             near = min(sorted(got['sea']), key=lambda k: (math.hypot(k[0] - c[0], k[1] - c[1]), k))
@@ -3391,7 +3409,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 continue
             deck_sea.append((c, y, name))
         if deck_sea:
-            log('%s: wet rules pier-sea: %d walkable cell(s) between water on two sides (a pier and its arm) get sea and bed under them' % (mid, len(deck_sea)))
+            log('%s: wet rules pier-sea: %d deck cell(s) of %d deck(s) get sea and bed under them' % (mid, len(deck_sea), len(deck.runs(deck.cells(fm)))))
+        if unnamed:
+            log('%s: wet rules pier-sea: walked cell(s) between water the deck table does not name: %s' % (mid, unnamed[:12]))
     if water:
         whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
         past_counts = [a + b for a, b in zip(past_counts, whole_counts)]
@@ -3413,7 +3433,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
         changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
-        return any(foam) or any(sliv) or bool(strips) or changed_tail
+        return bool(laid) or any(foam) or any(sliv) or bool(strips) or changed_tail
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
