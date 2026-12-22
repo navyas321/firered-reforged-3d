@@ -4889,7 +4889,7 @@ pub(super) fn build_ahead(
             }
             spawn_outer_ground(&mut c, &a, &mut meshes, map, g, &beyond, sea, wet, &sea_past(world, &scenery, &maps, o, base));
         } else {
-            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, None, &|_, _| 0., &|_, _| None);
+            spawn_floor(&mut c, &a, &mut meshes, map, g, false, &beyond, sea, false, &|_, _| None);
         }
         done = true;
         break;
