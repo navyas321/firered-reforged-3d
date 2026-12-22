@@ -597,3 +597,38 @@ def test_a_ladder_stands_against_the_holes_far_edge_in_an_open_shaft():
     sides = [q for q in faces['wall'] if all(p[1] <= 1e-9 for p in q) or (min(p[1] for p in q) < 0)]
     assert len(sides) == 4, sides
     assert all(min(p[1] for p in q) == -stand_in.SHAFT_DEPTH and max(p[1] for p in q) == 0.0 for q in sides)
+
+
+def test_a_class_never_wears_a_picture_the_donor_shows_on_more_steep_area_than_flat():
+    up = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    big = ((0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (0.0, 0.0, 3.0))
+    side = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    names = ['grass01_com', 'cliff02_area02', 'rock01_com', 'soil01_com', 'sand01_com', 'cliff02_area02_grass01_com']
+    shown = {'cliff02_area02_grass01_com': 'grass01_com', 'cliff02_area02': 'cliff02_area02', 'rock01_com': 'rock01_com', 'grass01_com': 'grass01_com', 'soil01_com': 'soil01_com', 'sand01_com': 'sand01_com'}
+    of = stand_in.shown_picture_of(shown, names)
+    # a cliff's top that wears grass counts for grass (not for the cliff picture its name begins with); the cliff's side is steep
+    small = ((0.0, 0.0, 0.0), (0.5, 0.0, 0.0), (0.0, 0.0, 0.5))
+    faces = [('cliff02_area02_grass01_com', big), ('cliff02_area02', up), ('cliff02_area02', side), ('cliff02_area02', side), ('cliff02_area02', side), ('rock01_com', small), ('grass01_com', up), ('soil01_com', up), ('sand01_com', up)]
+    got = stand_in.class_pictures(faces, of, 'm')
+    assert got['rock'][0] == 'rock01_com'
+    # without a flat rock picture the import stops and names the class: no side picture is laid flat
+    try:
+        stand_in.class_pictures([f for f in faces if f[0] != 'rock01_com'], of, 'm')
+    except stand_in.SeviiError as e:
+        assert 'rock' in str(e)
+    else:
+        raise AssertionError('a class whose only picture is a cliff side must stop the import')
+    assert stand_in.CLASS_DONORS['rock'] == ('area02', 'town001_00') and stand_in.CLASS_DONORS['sand'] == ('area02', 'road020_00')
+    assert stand_in.CLASS_DONORS['path'] == ('area02', 'road022_00'), 'the islands\' paths wear a Kanto route\'s light soil'
+
+
+def test_a_ground_picture_a_donors_cliffs_wear_on_their_sides_is_still_the_islands_ground():
+    # Cinnabar's grass01_com is shown on more steep area (its cliffs' grassy sides) than flat on the made files: the flat-only rule judges cliff and rock pictures only, so grass
+    # is not refused (and no island stops on its grass).
+    up = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    side = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 3.0, 0.0))
+    names = ['grass01_com', 'soil01_com', 'sand01_com', 'rock01_com']
+    of = stand_in.shown_picture_of({}, names)
+    faces = [('grass01_com', up), ('grass01_com', side), ('grass01_com', side), ('soil01_com', up), ('sand01_com', up), ('rock01_com', up)]
+    got = stand_in.class_pictures(faces, of, 'm')
+    assert got['grass'][0] == 'grass01_com' and got['rock'][0] == 'rock01_com'
