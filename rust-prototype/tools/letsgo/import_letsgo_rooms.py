@@ -5392,6 +5392,22 @@ def bush_piece(out, w, d, colour=None):
     return _made_parts(out, [leaves(out, "bush", colour, [("body", rings, 0.64, 16)])])
 
 
+# How far beyond FireRed's grid a thing may wholly lie and still be of the room (its walls' own thickness).
+WALL_REACH = 1.0
+
+
+def beyond_the_walls(extras, size, box_of):
+    """(kept, gone): an extra that lies wholly more than WALL_REACH outside the grid of `size` (width, depth) is Let's Go's surroundings. FireRed's room ends at
+    its walls with black round it, so it is not made. (A roof has no walls, and keeps them: the caller's.) `box_of(path)`: the glb's (min, max) corners."""
+    kept, gone = [], []
+    for e in extras:
+        lo, hi = box_of(e["path"])
+        x0, x1, z0, z1 = (e["at"][k // 2] + v * e.get("scale", 1.0) for k, v in enumerate((lo[0], hi[0], lo[2], hi[2])))
+        away = max(-x1, x0 - size[0], -z1, z0 - size[1])
+        (gone if away > WALL_REACH else kept).append(e)
+    return kept, gone
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
@@ -8199,6 +8215,36 @@ def make_rooms(run, rooms, log=print, announce=None):
                     extras = extras + center_lamps(model(CENTER_LAMP_MODEL), bare_ends, romfs, work, dest, stem, len(extras))
                     log(f"rooms: {name}: the counter's ends take Let's Go's ball lamp: {bare_ends}")
             extras = extras + added_things(rooms_data.get("added", []), name, dest, stem, len(extras))
+            # (after every extra has its file's number: a number given again would write over a kept one)
+            if not room.get("roof"):
+                file_of = lambda path: os.path.join(dest, os.path.basename(path))
+                extras, far = beyond_the_walls(extras, (len(fr["tiles"][0]), len(fr["tiles"])), lambda path: glb_box(file_of(path)))
+                if far:
+                    for e in far:
+                        os.remove(file_of(e["path"]))
+                    log(f"rooms: {name}: {len(far)} thing(s) wholly outside the walls, not made: {sorted({e['source'] for e in far})}")
+            sat = {tuple(c) for p in plans[name] if p["kind"].startswith("walked ") for c in p["cells"]}
+            stood, under, drawn = [], [], []
+            for e in extras:
+                if e["source"].startswith("made:"):
+                    continue
+                path = os.path.join(dest, os.path.basename(e["path"]))
+                (ax, az), s = e["at"], e.get("scale", 1.0)
+                laid = [(m, [(ax + p[0] * s, p[1] * s, az + p[2] * s) for p in t]) for _, m, t in world_fit.glb_triangles(path, materials=True)]
+                if own_room.in_the_way(laid, set(room_kinds.walkable), sat):
+                    stood.append(e)
+                    xs, zs = ([p[i] for _, t in laid for p in t] for i in (0, 2))
+                    under.append(((min(xs), max(xs)), (min(zs), max(zs))))
+                    os.remove(path)
+                else:
+                    drawn.append((e, path, laid))
+            for e, path, laid in drawn:      # its top does not stay in the air without it
+                if own_room.lay_on(laid, under):
+                    stood.append(e)
+                    os.remove(path)
+            if stood:
+                extras = [e for e in extras if e not in stood]
+                log(f"rooms: {name}: not drawn, standing on floor RED walks on (D-1403): {sorted({e['source'] for e in stood})}")
             if extras:
                 entry["extras"] = extras
                 log(f"rooms: {name}: {len(extras)} thing(s) FireRed has no cell for: {[e['source'] for e in extras]}")

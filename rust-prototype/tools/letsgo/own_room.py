@@ -491,3 +491,38 @@ def takes(runs, things, words):
     if not got:
         return None
     return [i if i is not None else min(got, key=lambda j: (away(things[j], mid(cells)), j)) for i, cells in zip(out, runs)]
+
+
+def in_the_way(triangles, walkable, sat):
+    """D-1403: whether a standing thing of `triangles` [(material, (three points in cells, height in cells up))] stands on floor RED walks on: something of it
+    between shin and head over the middle of a walked cell that no seat of the plan is on (`sat`). A thin thing (a rail, a screen) and steps keep their place."""
+    import math
+    pts = [p for _, t in triangles for p in t]
+    if not pts or min(max(p[i] for p in pts) - min(p[i] for p in pts) for i in (0, 2)) <= 0.25 or min(p[1] for p in pts) >= 0.4:
+        return False
+    if any(w in m.lower() for m, _ in triangles for w in ("stair", "step", "floor")):
+        return False
+    hits = {}
+    for _, (a, b, c) in triangles:
+        longest = max(math.dist(a, b), math.dist(b, c), math.dist(a, c))
+        n = max(1, min(40, int(longest / 0.12)))
+        for i in range(n + 1):
+            for j in range(n + 1 - i):
+                x, y, z = (a[k] + (b[k] - a[k]) * i / n + (c[k] - a[k]) * j / n for k in range(3))
+                if 0.35 < y < 1.4 and 0.25 < x % 1 < 0.75 and 0.25 < z % 1 < 0.75:
+                    cell = (math.floor(x), math.floor(z))
+                    if cell in walkable and cell not in sat:
+                        hits[cell] = hits.get(cell, 0) + 1
+    return any(n >= 3 for n in hits.values())
+
+
+def lay_on(triangles, outlines):
+    """Whether `triangles` (as in_the_way's) are a flat sheet in the air whose middle is over one of `outlines` [((x0, x1), (z0, z1))]: it lay on that thing."""
+    pts = [p for _, t in triangles for p in t]
+    if not pts:
+        return False
+    low, high = min(p[1] for p in pts), max(p[1] for p in pts)
+    if high - low > FLAT_HIGH or low <= FLAT_HIGH:
+        return False
+    x, z = ((min(p[i] for p in pts) + max(p[i] for p in pts)) / 2 for i in (0, 2))
+    return any(x0 <= x <= x1 and z0 <= z <= z1 for (x0, x1), (z0, z1) in outlines)
