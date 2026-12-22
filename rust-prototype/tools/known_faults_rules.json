@@ -40,7 +40,6 @@
     {"match": "^look\\|day-care-bench-broken$", "entry": "day-care-bench-broken"},
     {"match": "^look\\|ssanne-deck-sky-panel$", "entry": "ssanne-deck-sky-panel"},
     {"match": "^look\\|two-deep-counter-drawn-as-separate-bars$", "entry": "two-deep-counter-drawn-as-separate-bars"},
-    {"match": "^look\\|silph-7f-arrival-hidden$", "entry": "silph-7f-arrival-hidden"},
     {"match": "^look\\|people-height-on-furniture$", "entry": "people-height-on-furniture"},
     {"match": "^look\\|room-back-wall-slot$", "entry": "room-back-wall-slot"},
     {"match": "^look\\|room-stairs-as-grey-blocks$", "entry": "room-stairs-as-grey-blocks"},
