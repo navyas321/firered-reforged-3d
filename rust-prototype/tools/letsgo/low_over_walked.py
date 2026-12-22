@@ -183,11 +183,11 @@ def _posts(pos, idx, cells):
     return out
 
 
-def _local(m, d):
-    """The move `d` (world x and z) in the node's own frame."""
+def _local(m, d, up=0.0):
+    """The move `d` (world x and z; `up`: in height) in the node's own frame."""
     a = [[m[r][c] for c in range(3)] for r in range(3)]
     det = (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
-    want = (d[0], 0.0, d[1])
+    want = (d[0], up, d[1])
     out = []
     for c in range(3):
         swapped = [[want[r] if k == c else a[r][k] for k in range(3)] for r in range(3)]
@@ -225,8 +225,9 @@ def rock_cells(fm):
 
 
 def _rocks(pos, idx, cells, rocks=frozenset()):
-    """{triangle: (0, 0) it stays whole, None it goes} for a sea rock: each rock is one piece, and a rock over a cell he walks or surfs goes whole (BUG-d7776c1a:
-    one sliced at a cell's edge left slabs and blades)."""
+    """{triangle: (0, 0) it stays whole, None it goes, or a drop for each corner} for a sea rock: each rock is one piece, and a rock over a cell he walks or surfs
+    goes whole (BUG-d7776c1a: one sliced at a cell's edge left slabs and blades). One that also holds a cell where FireRed has a rock stays, and its corners over
+    the walked and surfed cells go down to its own foot (nothing is cut, so nothing is left as a slab)."""
     out = {}
     for g in _pieces(pos, idx):
         ps = [pos[idx[t + q]] for t in g for q in range(3)]
@@ -235,9 +236,16 @@ def _rocks(pos, idx, cells, rocks=frozenset()):
                    and min(x1, x + 0.5) > max(x0, x - 0.5) and min(z1, z + 0.5) > max(z0, z - 0.5)
                    for x in range(int(x0 - 0.5), int(x1 + 1.5)) for z in range(int(z0 - 0.5), int(z1 + 1.5)) if (x, z) in cells)
         # a piece that holds a cell where FireRed has a rock (its middle) stays: nothing of FireRed's goes bare
-        over = over and not any(x0 <= x <= x1 and z0 <= z <= z1 for x, z in rocks)
+        held = over and any(x0 <= x <= x1 and z0 <= z <= z1 for x, z in rocks)
+        foot = min(p[1] for p in ps)
+
+        def drop(p):
+            if any(abs(p[0] - x) <= 0.5 and abs(p[2] - z) <= 0.5 for x, z in rocks) or (math.floor(p[0] + 0.5), math.floor(p[2] + 0.5)) not in cells:
+                return 0.0
+            return foot - p[1]
         for t in g:
-            out[t] = None if over else (0.0, 0.0)
+            fall = [drop(pos[idx[t + q]]) for q in range(3)] if held else []
+            out[t] = fall if any(fall) else (0.0, 0.0) if held or not over else None
     return out
 
 
@@ -279,7 +287,9 @@ def cut_file(path, cells, ground, whole=False, boxes=None, pick=_standing, surfe
                         keep += ks
                         continue
                     cut += 1
-                    if d is not None:
+                    if isinstance(d, list):
+                        keep += [vertex(ks, ONES[q], _local(m, (0.0, 0.0), d[q])) if d[q] else ks[q] for q in range(3)]
+                    elif d is not None:
                         local = _local(m, d)
                         keep += [vertex(ks, ONES[q], local) for q in range(3)]
                     continue
