@@ -485,7 +485,7 @@ pub(super) const TAKES: [Shot; 16] = [
     // held part (the pictures agent crossfades the last Sevii frames into the lifted card).
     Shot {
         name: "closing-card",
-        start: ("pallet", Cell(12, 18)),
+        start: ("cinnabar_island", Cell(8, 12)),
         waypoints: &[],
         hour: 12.,
         follower: None,
@@ -609,7 +609,7 @@ pub(super) const TAKES: [Shot; 16] = [
     // Route 1 at dusk: CHARIZARD's FLAMETHROWER on a wild RATTATA in the grass, the foe faints (REEL-2-PLAN B5).
     Shot {
         name: "route1-flame",
-        start: ("route1", Cell(15, 14)),
+        start: ("pallet", Cell(8, 3)),
         waypoints: &[],
         hour: 18.5,
         follower: None,
@@ -618,12 +618,12 @@ pub(super) const TAKES: [Shot; 16] = [
         tail: 60,
         cut_seconds: 8,
         sound: Sound::Effects,
-        event: Event::Chase { species: "Rattata", level: 12, at: Cell(15, 10) },
+        event: Event::Chase { species: "Rattata", level: 12, at: Cell(12, 3) },
         party_extra: None,
         moves: &["MOVE_FLAMETHROWER"],
         lead: Some(("CHARIZARD", 40)),
         end: End::Faint,
-        camera: None,
+        camera: Some((-std::f32::consts::FRAC_PI_2, 0.42)),
         event_frames: 1800,
         battle: true,
         hold: 0,
@@ -632,7 +632,7 @@ pub(super) const TAKES: [Shot; 16] = [
     // The same cells at night: DRAGONITE's HYPER BEAM (B6).
     Shot {
         name: "route1-beam",
-        start: ("route1", Cell(15, 14)),
+        start: ("pallet", Cell(8, 3)),
         waypoints: &[],
         hour: 21.,
         follower: None,
@@ -641,12 +641,12 @@ pub(super) const TAKES: [Shot; 16] = [
         tail: 60,
         cut_seconds: 8,
         sound: Sound::Effects,
-        event: Event::Chase { species: "Rattata", level: 12, at: Cell(15, 10) },
+        event: Event::Chase { species: "Rattata", level: 12, at: Cell(12, 3) },
         party_extra: None,
         moves: &["MOVE_HYPER_BEAM"],
         lead: Some(("DRAGONITE", 55)),
         end: End::Faint,
-        camera: None,
+        camera: Some((-std::f32::consts::FRAC_PI_2, 0.42)),
         event_frames: 1800,
         battle: true,
         hold: 0,
@@ -678,8 +678,8 @@ pub(super) const TAKES: [Shot; 16] = [
     // Cerulean's street at night (W8): the cerulean-walk way, PIKACHU following.
     Shot {
         name: "cerulean-night",
-        start: ("cerulean", Cell(13, 22)),
-        waypoints: &[("cerulean", Cell(37, 22))],
+        start: ("cinnabar_island", Cell(8, 12)),
+        waypoints: &[("cinnabar_island", Cell(20, 12))],
         hour: 21.,
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
@@ -701,8 +701,8 @@ pub(super) const TAKES: [Shot; 16] = [
     // Four Island at dusk (W9): the sevii way and the camera's turn.
     Shot {
         name: "sevii-dusk",
-        start: ("four_island", Cell(10, 12)),
-        waypoints: &[("four_island", Cell(17, 10))],
+        start: ("cape_brink", Cell(8, 17)),
+        waypoints: &[("cape_brink", Cell(16, 17))],
         hour: 18.5,
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
@@ -715,7 +715,7 @@ pub(super) const TAKES: [Shot; 16] = [
         moves: &[],
         lead: None,
         end: End::Hit,
-        camera: None,
+        camera: Some((-std::f32::consts::FRAC_PI_2, 0.42)),
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -793,13 +793,12 @@ pub(super) const TAKES: [Shot; 16] = [
         hold: 0,
         max_frames: 4000,
     },
-    // reel 2 W1 (pictures agent's spec, reel2-film-order.md): RED walks south down the path column x = 8 to (8,16), the pond's bank, and stands facing south; the camera
-    // behind him is turned half a turn (it looks south) and low (pitch POND_PITCH), so the pond and the open water past the map's edge fill the lower picture. The
-    // game's own camera distance is kept (the game has no setting for it).
+    // reel 2 W1: the water take. The Pallet pond's banks are torn on 1.3.2 (the pictures agent's tour): it stands on the river at the foot of
+    // Nugget Bridge instead, which was seen right (pierdeck-route24-nugget-10-38). The six takes moved 12-22 keep their names.
     Shot {
         name: "pallet-pond-water",
-        start: ("pallet", Cell(8, 13)),
-        waypoints: &[("pallet", Cell(8, 16))],
+        start: ("route24", Cell(10, 39)),
+        waypoints: &[("route24", Cell(10, 38))],
         hour: 12.,
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
@@ -812,7 +811,7 @@ pub(super) const TAKES: [Shot; 16] = [
         moves: &[],
         lead: None,
         end: End::Hit,
-        camera: Some((std::f32::consts::PI, POND_PITCH)),
+        camera: Some((0., 0.35)),
         event_frames: 0,
         battle: false,
         hold: 0,
@@ -2566,27 +2565,27 @@ mod tests {
         assert!(!take_lands_its_moves(shot_named("pallet-pond-water").unwrap()));
     }
 
-    /// reel 2 W1 (pictures agent): the pond take stands RED at the pond's bank (8,16) facing south on the path column he walks down, with the camera behind him
-    /// (half a turn) and low, and the take is longer than the 154 frames the cut keeps.
+    /// The six takes moved onto places the 1.3.2 tour saw right (card `marketing`): where each stands, which way it looks, and that its way is walkable.
     #[test]
-    fn the_pond_water_take_walks_south_down_x_8_and_looks_south_over_the_pond() {
+    fn the_moved_takes_stand_on_the_places_seen_right() {
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let take = shot_named("pallet-pond-water").unwrap();
-        assert_eq!((take.start, take.waypoints), (("pallet", Cell(8, 13)), &[("pallet", Cell(8, 16))][..]));
-        assert_eq!(take.camera, Some((std::f32::consts::PI, POND_PITCH)));
-        assert_eq!(take.hour, 12.);
-        let pallet = world.map("pallet");
-        for z in 13..=16 {
-            assert!(pallet.walkable(Cell(8, z)), "(8,{z}) is walked on");
+        let west = -std::f32::consts::FRAC_PI_2;      // the camera looking east
+        for (name, map, camera) in [
+            ("pallet-pond-water", "route24", Some((0., 0.35))),
+            ("closing-card", "cinnabar_island", None),
+            ("cerulean-night", "cinnabar_island", None),
+            ("sevii-dusk", "cape_brink", Some((west, 0.42))),
+            ("route1-flame", "pallet", Some((west, 0.42))),
+            ("route1-beam", "pallet", Some((west, 0.42))),
+        ] {
+            let take = shot_named(name).unwrap();
+            assert_eq!((take.start.0, take.camera), (map, camera), "{name}");
+            assert!(walk_steps(&world, take).0.is_some(), "{name}: no way through");
+            let m = world.map(map);
+            assert!(m.walkable(take.start.1) && take.waypoints.iter().all(|w| m.walkable(w.1)), "{name}");
         }
-        for x in 7..=10 {
-            for z in 17..=19 {
-                assert!(firered_native_prototype::surfable_behavior(pallet.behavior(Cell(x, z))), "({x},{z}) is the pond");
-            }
-        }
-        let steps = walk_steps(&world, take).0.unwrap() as u32;
-        assert_eq!(steps, 3);
-        assert!(steps * REEL_FPS / 3 + take.tail >= 154 + 30, "the cut's 154 frames lie inside the take");
+        let water = shot_named("pallet-pond-water").unwrap();
+        assert!(walk_steps(&world, water).0.unwrap() as u32 * REEL_FPS / 3 + water.tail >= 154 + 30, "the cut's 154 frames lie inside the take");
     }
 
     /// The Nugget Bridge take: RED is set down and walks to his stand without any trainer but ETHAN being able to see him (a trainer sees
