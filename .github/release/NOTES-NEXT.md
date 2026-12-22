@@ -67,6 +67,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Rooms**
 
+- Counters are drawn once, with flat tops and closed ends, the Indigo Plateau Center among them.
+
 ### Known problems
 
 **Faults we know of:**
