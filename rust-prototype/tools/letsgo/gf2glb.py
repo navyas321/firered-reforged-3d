@@ -1793,8 +1793,9 @@ def two_sided(mat, mask):
 
 @step_clock.tally('convert')
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, card_bare=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None, kept_only=False):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None, kept_only=False,
+            card_over=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1866,7 +1867,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
-    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_bare) else set()
+    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_over) else set()
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -2179,10 +2180,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # corners of the pieces new vertices (position, normal, soil weight, pictures and colour taken between the three corners by the weights).
         opened = {}
         flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
-        # safari-exits-red-sunk: a card also hangs where no model has ground under it (`card_bare`, the game draws its own there).
-        if (open_cut or card_bare) and cut_ground is not None and gi not in own:      # BUG-16feee5f: never a building's own mesh
-            open_cut = list(open_cut or [])
-            open_bounds = square_bounds(open_cut) if open_cut else None
+        if open_cut and cut_ground is not None and gi not in own:      # BUG-16feee5f: never a building's own mesh
+            open_bounds = square_bounds(open_cut)
             def _mix(tri, ws):
                 return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
             for pi, poly in enumerate(mesh['polys']):
@@ -2190,7 +2189,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 f = poly['faces']
                 card = is_cut_card(m['materials'][poly['material']])
                 middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
-                hung = hung_cards([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], middles, lambda v: pos[v], open_cut + list(card_bare or []), card_hangs) if card and card_hangs else set()
+                hung = hung_cards([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], middles, lambda v: pos[v], open_cut, card_hangs) if card and card_hangs else set()
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -2198,7 +2197,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
                         continue
                     xz = [(pos[v][0], pos[v][2]) for v in tri]
-                    near = squares_near(open_cut, open_bounds, xz) if open_cut else []
+                    near = squares_near(open_cut, open_bounds, xz)
                     goes = card and middles[t // 3] in hung      # (a hung card goes whole, its triangles outside the squares too)
                     if not near and not goes:
                         continue
@@ -2219,6 +2218,29 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         ids = [_mix(tri, ws) for ws in piece]
                         out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
                     opened[(pi, t)] = out_tris
+        # safari-exits-sunk: a card flat enough to be stood on, any part of it between RED's feet and waist over a walked cell (`card_over`), goes whole,
+        # whatever its material is called and whatever lies under it.
+        if card_over is not None and gi not in own:
+            import terrain      # (terrain imports this module)
+            for pi, poly in enumerate(mesh['polys']):
+                if not is_cut_card(m['materials'][poly['material']]):
+                    continue
+                f = poly['faces']
+                tris = [(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)]
+                middles = card_middles(tris, lambda v: (pos[v][0], pos[v][2]))
+                over = set()
+                for k, tri in enumerate(tris):
+                    if abs(sum(nrm[v][1] for v in tri) / 3) < terrain.STAND_NORMAL:
+                        continue
+                    mid = [sum(pos[v][a] for v in tri) / 3 for a in range(3)]
+                    # the corners drawn in toward the middle: one that only touches a cell's edge is not over it
+                    if card_over(*mid) or any(card_over(*(0.8 * pos[v][a] + 0.2 * mid[a] for a in range(3))) for v in tri):
+                        over.add(middles[k])
+                for k, middle in enumerate(middles):
+                    if middle in over:
+                        opened[(pi, 3 * k)] = []
+                        cuts.pop((pi, 3 * k), None)
+                        flag_cut.pop((pi, 3 * k), None)
         # A face the importer cuts (`cut`): its pieces' vertices are made between the corners', as the ground cuts above are.
         face_cuts = {}
         if cut is not None:
