@@ -1204,6 +1204,77 @@ def log_ledges(fm, before, after, log=print):
             log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c][0] - before[c][1]:.3f} after {after[c][0] - after[c][1]:.3f}")
 
 
+BANK_LOW, BANK_HIGH = 0.15, 1.0      # tiles over the walked ground: a town's bank between these, with no ledge, may be laid flat
+
+
+BANK_TOWNS = ('celadon', 'fuchsia')      # D-1365: the towns decided. Viridian's faces stay as they are.
+
+
+def level_town_banks(fm, grid, res, tris, log=print):
+    """Celadon (35,6), D-1365: in a town of BANK_TOWNS, a run of blocked ground that would show a riser face to a walked cell where FireRed has no ledge lies at
+    the walked height, and what stands on it comes down with it (one height where FireRed has no step). Whether a face would show is the riser skirt's
+    own reader's word (`tris` [(material, triangle)], the area's placed model triangles): a run the model closes with a wall of its own stays, as do a
+    run somebody walks on at its own height, one by a ledge or by water and one whose walked sides differ in level. Returns the cells laid."""
+    if fm.get('id') not in BANK_TOWNS:
+        return 0
+    tiles = fm['tiles']
+    w, h = len(tiles[0]), len(tiles)
+    mid = lambda x, z: terrain.sample(res, grid, x, z)
+    beside = lambda x, z: [(a, b) for a, b in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)) if 0 <= a < w and 0 <= b < h]
+    seen, runs = set(), []
+    for z in range(h):
+        for x in range(w):
+            if tiles[z][x] != 'X' or (x, z) in seen:
+                continue
+            low = [mid(a, b) for a, b in beside(x, z) if area_rules.walkable(fm, a, b) and BANK_LOW < mid(x, z) - mid(a, b) <= BANK_HIGH]
+            if not low:
+                continue
+            level = min(low)
+            raised = lambda a, b: tiles[b][a] == 'X' and BANK_LOW < mid(a, b) - level <= BANK_HIGH
+            run, todo, stays = set(), [(x, z)], False
+            while todo:
+                c = todo.pop()
+                if c in run:
+                    continue
+                run.add(c)
+                for a, b in beside(*c):
+                    if raised(a, b):
+                        todo.append((a, b))
+                    elif tiles[b][a] in 'LW' or (area_rules.walkable(fm, a, b) and abs(mid(a, b) - level) > BANK_LOW):
+                        stays = True
+            seen |= run
+            if not stays:
+                runs.append((level, run))
+    if not runs:
+        return 0
+    plate, solid = [], []
+    for name, t in tris:
+        own = name.split('|')[0]
+        if scenery_kinds.kind(own) in ('water', 'tree') or scenery_kinds.standing_piece(own) is not None:
+            continue
+        solid.append(t)
+        if scenery_kinds.is_ground(own) and riser_skirt._normal_y(t) >= 0.9:
+            plate.append(t)
+    faces = riser_skirt.plan(riser_skirt.Map(fm, plate, solid, grid, res))
+    shown = set()      # the cells inside a face that stands against a walked cell: a face over a blocked neighbour is in nobody's way
+    for f in faces:
+        x, z, n = (f[0][0] + f[1][0]) / 2, (f[0][1] + f[1][1]) / 2, f[5]
+        if area_rules.walkable(fm, *area_rules.cell_of(x + n[0] * 0.5, z + n[1] * 0.5)):
+            shown.add(area_rules.cell_of(x - n[0] * 0.25, z - n[1] * 0.25))
+    laid = 0
+    for level, run in runs:
+        if not shown & run:
+            continue
+        for cx, cz in run:
+            for j in range(cz * res, (cz + 1) * res):
+                for i in range(cx * res, (cx + 1) * res):
+                    grid[j][i] = min(grid[j][i], round(level, 3))
+        laid += len(run)
+    if laid:
+        log(f"{fm['id']}: {laid} cell(s) of a town bank FireRed has no ledge at laid at the walked height")
+    return laid
+
+
 def firered_levels(fm, grid, res, log=print):
     """S-31 and S-2 on FireRed's ground, one rule for every map that stands on it (the field importer's FireRed maps, and the Sevii caves:
     make_sevii, BUG-f351f9b6): no riser between two cells one walks on at one level (level_walkable), each ledge with FireRed's drop
@@ -1987,9 +2058,21 @@ def give_low_things(fills, lows, wanted):
     for c in sorted(left, key=lambda c: (c[1], c[0])):
         f = todo[c]
         pick = lows.pick(c[0], c[1], f['kind'])
+        if pick is None and f['kind'] == 'fence' and area_rules.quay_edge(lows.fm, *c):
+            pick = fence_beside(fills, c)
         if pick is not None:
             take(f, pick, ())
     return took
+
+
+def fence_beside(fills, cell):
+    """Rock on the jetty (R6): the fill of a quay's fence cell that no low fence fits: the fence drawn on the fence cell beside it, stood here too."""
+    x, z = cell
+    by = {tuple(g['cell']): g for g in fills if g['kind'] == 'fence' and g.get('source') and not g.get('low') and not g.get('dropped')}
+    for n in ((x, z + 1), (x, z - 1), (x - 1, z), (x + 1, z)):
+        if n in by:
+            return dict({k: v for k, v in by[n].items() if k not in ('was', 'drawn')}, cell=[x, z], source=dict(by[n]['source']), low=True)
+    return None
 
 
 def fills_in_gate_openings(fill_tris, gate_openings):
@@ -5122,6 +5205,8 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
             deck_drawn = {(j, i): round(y + map_offset + (seam_walk((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) if seam_walk else 0.0), 3) for (j, i), y in deck_y.items()}
         if not cave:
             sign_beds(fm, grid, res, log=lambda line: log(f'{mid}: {line}'))      # before `diff`: the model's own bed goes with the step (S-1)
+        if not cave and not firered and fm.get('id') in BANK_TOWNS:      # D-1365: before `diff`, so the model's raised ground is bent down with it
+            level_town_banks(fm, grid, res, [t for md in md_list for t in terrain.placed_triangles(md['rec']['m'], md['root'])], log=log)
         diff = [[abs(a - b) > 0.004 or (i, j) in walk_changed for i, (a, b) in enumerate(zip(ra, rb))] for j, (ra, rb) in enumerate(zip(grid, level))]      # rule W's change is a reshaping too
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
@@ -5890,10 +5975,19 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
         pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)      # rule B (OVER-WALKED-CELLS-1221)
         sk = SCALE * k
+        turn = None      # safari-center-tan-sheet: a house round walked cells before a way out stands past it
+        if jp is None and d['opening'] in OUTWARD:
+            turn = area_rules.past_the_warp([p_ for p_ in building_parts(models, rec, d) if p_['key'] in pl['keep']], pl['src'], pl['dst'], k, ground_final, fm,
+                                            e['cells'], e['at'], d['opening'], *(pl.get('axis') or (1.0, 1.0)))
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
         if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
             scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
+        if turn:
+            scene_ground.mirror_glb(dst, turn['axis'], turn['plane'])
+            pl = dict(pl, dst=turn['dst'], axis=turn['kxz'])
+            d = dict(d, opening=BACK[d['opening']])
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): {rec["name"]} stands past the way out, its door facing the walker (BUG-bab8a30e)')
         if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
             scene_ground.shear_y(dst, jp['axis'], jp['plane'], jp['slope'])
             scene_ground.clip_at_plane(dst, jp['axis'], jp['plane'], jp['keep'])
@@ -7463,6 +7557,10 @@ def sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, tag, faces
                 faces_out[kind] = made_[kind]
                 pictures[kind] = stand_in.material_picture(measured, mat_, os.path.join(work, '%s_%s.png' % (tag, kind)))
                 rates[kind] = stand_in.picture_rate(faces, mat_)
+    if made_.get('rim'):      # ember-spa-rim: the pool's rim in FireRed's own colour, not the wall's
+        faces_out['rim'] = made_['rim']
+        pictures['rim'] = stand_in.spring_rim_picture(os.path.join(work, '%s_rim.png' % tag))
+        rates['rim'] = 1.0
     return {m_: stand_in.named_picture(measured, m_, os.path.join(work, '%s_mesh%d.png' % (tag, n_))) for n_, m_ in enumerate(sorted(meshes_))}
 
 
@@ -7523,11 +7621,15 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print, maps=No
         got = stand_in.class_pictures([(m_, t) for m_, t, _ in faces_], picture_of_, mid, [c for c in wanted if stand_in.CLASS_DONORS.get(c) == source])
         pics.update(got)
         pictures.update({'floor_' + c: os.path.join(rec_['texdir'], pic + '.png') for c, (pic, _) in got.items()})
-        rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) for c, (_, m_) in got.items()})
+        rates.update({'floor_' + c: stand_in.picture_rate(faces_, m_) if m_ else 1.0 for c, (_, m_) in got.items()})      # a named picture on no flat face: one a tile
     if 'plank' in wanted:      # BUG-fa7eb05c: the picture is part of a sheet of woodwork
         pictures['floor_plank'] = stand_in.plank_picture(pictures['floor_plank'], os.path.join(work, 'pier_planks.png'))
         rates['floor_plank'] = stand_in.PLANK_RATE
     mesh_pictures = sevii_wall_pictures(made_, meshes_, looks, measured, faces, work, '%s_%s' % (rec['area'], rec['name']), faces_out, pictures, rates)
+    stand_in.rock_tops(fm, faces_out, pictures, rates)      # BUG-48d7ae15: bare rock wears no lawn
+    if any(b == stand_in.MB_ROCK_STAIRS for b in fm.get('behaviors') or ()):      # BUG-9f535b9a, BUG-26a22704: FireRed's rock stairs are steps, not a flat floor
+        for kind_faces, got in zip((faces_out, pictures, rates), stand_in.step_faces(fm, ground, pictures['floor_rock'], rates['floor_rock'], work)):
+            kind_faces.update(got)
     dst = os.path.join(out, '%s_ground.glb' % mid)
     stand_in.write_faces(dst, faces_out, pictures, rates, meshes_, mesh_pictures)
     if plan:      # the made rock's faces under a building's own plan (the fine grid, world_fit.SUB to a cell) lie inside the building: cut away, so a roof's corner over a rock cell shows no rock through it (Cape Brink (11, 14)); an L's open corner keeps its rock

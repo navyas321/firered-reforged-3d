@@ -45,5 +45,5 @@
   ],
   "changes": "Every outdoor map's ground: the walked height is finished before anything is cut, and Let's Go's own ground is laid on it wherever the model has ground",
   "gains": "no torn slabs, pits or square blocks in the ground, and paving where the street is paved",
-  "at": "1.3.4"
+  "at": "1.4.0"
 }

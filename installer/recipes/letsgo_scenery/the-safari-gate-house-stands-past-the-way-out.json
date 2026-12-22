@@ -1,0 +1,7 @@
+{
+  "id": "the-safari-gate-house-stands-past-the-way-out",
+  "areas": ["safari_zone_center", "celadon"],
+  "changes": "The house at the Safari Zone's way out, and the one at Celadon Mansion's back door, stand past the door, where FireRed draws their roofs, and no longer over the path",
+  "gains": "the player is seen on the path to the door",
+  "at": "1.4.0"
+}

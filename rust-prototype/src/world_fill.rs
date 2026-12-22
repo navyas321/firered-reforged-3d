@@ -757,12 +757,6 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
-/// sevii-pad-planks: whether the game's own face quads (the ground it draws on a blocked or steep cell) wear the made rock rather than the cliff picture. True on a map the
-/// Sevii rule made (the importer lists the cells its made cliff stands on, `made_rock`): the brown striped plank strips beside the banks of Sevii pads were those faces.
-pub fn game_face_is_made_rock(made_rock: &std::collections::HashSet<(i32, i32)>) -> bool {
-    !made_rock.is_empty()
-}
-
 /// gate-arch-planks: how deep behind a cave door (MB_CAVE_DOOR) on a map that is no cave the rock cells that show through the arch are dark, tiles.
 pub const DOOR_INSIDE_DEPTH: i32 = 3;
 /// gate-arch-planks (Route 23's and Route 10's cave gates): the rock cells inside the arch of a cave door on a map that is no cave. FireRed shows the inside of a
@@ -1181,15 +1175,6 @@ mod tests {
     /// The border fill of one map alone: its fill cells, all owned by it.
     fn fill_of(world: &firered_native_prototype::World, id: &str) -> Vec<FillCell> {
         border_cells(world, &[id.to_string()], &[(id.to_string(), bevy::math::Vec3::ZERO)], &|_| false, 3)
-    }
-
-    /// sevii-pad-planks: a map with a made Sevii cliff draws the game's face quads in the made rock; a map with none keeps the cliff picture.
-    #[test]
-    fn the_games_face_quads_wear_the_made_rock_on_a_sevii_made_map_only() {
-        let mut rock = std::collections::HashSet::new();
-        assert!(!game_face_is_made_rock(&rock), "no made rock: the cliff picture stays");
-        rock.insert((3, 4));
-        assert!(game_face_is_made_rock(&rock), "a made cliff stands on the map");
     }
 
     /// gate-arch-planks: Route 23's and Route 10's cave gates showed brown planks in the arch (the cliff picture on the blocked cells behind the door).

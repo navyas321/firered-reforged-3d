@@ -221,7 +221,9 @@ def entries(fm, maps, ports=False):
         port = ports and is_gangway(to) and (behaviours[w['at'][1] * width + w['at'][0]] if behaviours else None) in ARROW_WARPS
         if is_gangway(to) and not port:
             continue
-        if not (port or to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
+        # V10 (BUG-ba8e76dc): FireRed's cave door (MB_CAVE_DOOR) under the sky is a mouth, also on an island's map no other map joins
+        door = _under_sky(fm) and behaviours and behaviours[w['at'][1] * width + w['at'][0]] == MB_CAVE_DOOR and to.get('map_type') == 'MAP_TYPE_UNDERGROUND'
+        if not (port or door or to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
             continue
         x, z = w['at']
         e = next((e for e in out if e['map'] == w['map'] and any(abs(x - a) + abs(z - b) == 1 for a, b in e['cells'])), None)
@@ -235,8 +237,16 @@ def entries(fm, maps, ports=False):
         # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
         arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
         e['arrow'] = arrows.pop() if len(arrows) == 1 else None
-    return out
+    # WAY-KIND (BUG-26a22704, BUG-1664c46c): an arrow warp into another map under the sky is open ground (stone steps, or a gap between trees or rocks, which
+    # FireRed's own cells draw): no mouth and no building. A way into a cave or a room keeps its own.
+    return [e for e in out if not (e['arrow'] and _under_sky(maps.get(e['map'], {})))]
 
+
+def _under_sky(fm):
+    return fm.get('map_type') in ('MAP_TYPE_TOWN', 'MAP_TYPE_CITY', 'MAP_TYPE_ROUTE', 'MAP_TYPE_OCEAN_ROUTE')
+
+
+MB_CAVE_DOOR = 0x60
 
 # pokefirered include/constants/metatile_behaviors.h:74-77: the arrow warps, each with the step that takes one through it.
 ARROW_WARP_STEP = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
