@@ -4153,10 +4153,15 @@ def office_desk_piece(out, w, d, colour=None):
     top = [((-hx, 0.66, -hz), (hx, 0.72, hz))]
     edge = [((-hx, 0.62, -hz), (hx, 0.66, hz))]
     ends = [((x, 0.0, -hz + 0.05), (x + 0.06, 0.62, hz - 0.05)) for x in (-hx + 0.04, hx - 0.1)]
-    base = [((-0.14, 0.72, -hz + 0.08), (0.14, 0.76, -hz + 0.22))]
-    screen = [((-0.2, 0.76, -hz + 0.11), (0.2, 1.02, -hz + 0.16))]
+    # a computer for every two cells of the top, papers beside it
+    n = max(int(round(w / 2.0)), 1)
+    xs = [(i - (n - 1) / 2) * (w / n) for i in range(n)]
+    base = [((x - 0.14, 0.72, -hz + 0.08), (x + 0.14, 0.76, -hz + 0.22)) for x in xs]
+    screen = [((x - 0.2, 0.76, -hz + 0.11), (x + 0.2, 1.02, -hz + 0.16)) for x in xs]
+    paper = [((x - 0.14, 0.72, hz - 0.32), (x + 0.1, 0.735, hz - 0.08)) for x in xs]
     return _made_parts(out, [("top", tone(colour, (0.80, 0.80, 0.84, 1.0)), top), ("edge", (0.86, 0.72, 0.28, 1.0), edge),
-                             ("ends", tone(colour, (0.62, 0.63, 0.68, 1.0), 0.75), ends + base), ("screen", (0.25, 0.42, 0.55, 1.0), screen)])
+                             ("ends", tone(colour, (0.62, 0.63, 0.68, 1.0), 0.75), ends + base), ("screen", (0.25, 0.42, 0.55, 1.0), screen),
+                             ("paper", (0.96, 0.96, 0.93, 1.0), paper)])
 
 
 def pool_piece(out, w, d, colour=None):
@@ -4167,14 +4172,14 @@ def pool_piece(out, w, d, colour=None):
                              ("water", (0.38, 0.62, 0.82, 1.0), [((-hx, 0.24, -hz), (hx, 0.27, hz))])])
 
 
-def made_runs_of(entry, plan, kind, maker, dest, stem):
+def made_runs_of(entry, plan, kind, maker, dest, stem, **colour):
     """A made kind laid as runs of several sizes takes a file for each (`fitted`, the game lays the one of the run), in place of its one file."""
     runs = sorted({(round(p["size"][0], 3), round(p["size"][1], 3)) for p in plan if p["kind"] == kind}, key=lambda r: (-r[0] * r[1], r))
     os.remove(os.path.join(dest, os.path.basename(entry["path"])))
     fitted = []
     for r in runs:
         file = f"{stem}_run_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
-        size, _ = maker(os.path.join(dest, file), r[0], r[1])
+        size, _ = maker(os.path.join(dest, file), r[0], r[1], **colour)
         fitted.append({"want": [r[0], r[1]], "path": "letsgo/rooms/" + file, "size": size})
     entry.update(path=fitted[0]["path"], size=fitted[0]["size"], want=fitted[0]["want"], fitted=fitted)
 
@@ -6881,8 +6886,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                 runs = [p["size"] for p in plans[name] if p["kind"] == kind]
                 if runs:
                     entry["pieces"][kind]["fitted"] = counter_runs(dest, file[:-4], runs, tint)
-            if how == "pool":
-                made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4])
+            if how in ("pool", "office_desk") and any(p["kind"] == kind for p in plans[name]):
+                # (a work table is made for each run it stands on, as a counter is: one file laid on every run was a slab or a stub)
+                made_runs_of(entry["pieces"][kind], plans[name], kind, maker, dest, file[:-4], **({"colour": tint} if how in COLOURED else {}))
             if kind == "counter" and recounts(room, frozen(name)):
                 counters = counter_bodies(plans[name], os.path.join(dest, os.path.basename(entry["pieces"][kind]["path"])), dest, file[:-4])
             # (a kind made run by run has no plain file: what is read is the file the entry names)
