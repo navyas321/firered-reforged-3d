@@ -1,19 +1,59 @@
-"""safari-exits-red-sunk: a model's grass card over a walked cell no model has ground under goes; tall grass keeps its cards."""
+"""safari-exits-sunk (BUG-b04c2799): over a walked cell no card lies between RED's feet and his waist, whatever is under it. The whole convert step on a
+made-up model: a flat card of Let's Go's flower-and-grass decoration (no ground material by its name) half a tile over the walked height."""
+import json
+import struct
+
+import pytest
+
 import gf2glb
 import import_letsgo_field as ilf
 
+CARD = 'grassdecoration01_com2'      # the Safari Zone's: not ground by its name, so no cut of the ground ever asked it
+LAWN = 'grass01_com'
 
-def test_a_grass_card_over_a_walked_hole_goes_and_one_over_tall_grass_stays():
-    """The Safari Zone's exits have no model ground, and a grass card stayed 0.5 up over the game's ground there."""
-    fm = dict(id='made_up', tiles=['..g'], connections=[], warps=[], signs=[], props=[], npcs=[], map_type='MAP_TYPE_ROUTE', cells=[0] * 3,
+
+def mat(name, card):
+    return dict(name=name, shader='FieldGrassShader02' if card else 'FieldGroundShader01', switches=dict(DiscardEnable=card),
+                values=dict(BlendMode=0, UVSet01=1) if card else {}, textures=[], samplers=[], colors={}, maps=[])
+
+
+def made(x0, height, ground):
+    """A card 0.8 tile square from tile x0 - 0.4 at `height` tiles, and, with `ground`, a lawn under the whole map. Model units: 100 a tile."""
+    quads = [(0, x0 - 0.4, x0 + 0.4, -0.4, 0.4, height)] + ([(1, -0.5, 2.5, -0.5, 0.5, 0.0)] if ground else [])
+    pts, polys = [], []
+    for k, a, b, c, d, y in quads:
+        base = len(pts)
+        pts += [(a * 100, y * 100, c * 100), (a * 100, y * 100, d * 100), (b * 100, y * 100, c * 100), (b * 100, y * 100, d * 100)]
+        polys.append(dict(material=k, faces=[base + i for i in (0, 1, 2, 2, 1, 3)]))
+    data = b''.join(struct.pack('<3f', *p) for p in pts)
+    mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=data, polys=polys)
+    return dict(groups=[dict(mesh=0, bone=0)], meshes=[mesh], materials=[mat(CARD, True), mat(LAWN, False)],
+                bones=[dict(name='x', parent=-1, trans=(0.0, 0.0, 0.0), rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))], textures=[], shaders=[])
+
+
+def card_triangles(tmp_path, monkeypatch, tile, x, height, ground):
+    """The card's triangles in the written file; the card lies over cell `x` of a row whose cell 1 is `tile`."""
+    monkeypatch.setattr(gf2glb.gfbmdl, 'load', lambda *_: made(x, height, ground))
+    src = tmp_path / 'm.gfbmdl'
+    src.write_bytes(b'x')
+    out = str(tmp_path / 'out.glb')
+    row = 'X' + tile + 'X'
+    fm = dict(id='made_up', tiles=[row], connections=[], warps=[], signs=[], props=[], npcs=[], map_type='MAP_TYPE_ROUTE', cells=[0] * 3,
               behaviors=[0] * 3, tilesets=['primary/general', 'primary/general'])
-    res = 4
-    holes = [[True] * (3 * res) for _ in range(res)]
-    for row in holes:
-        row[:res] = [False] * res      # the first cell has its model's ground
-    squares = ilf.bare_card_squares(fm, [dict(holes=holes)], res)
-    covers = lambda x: any(x0 < x < x1 and z0 < 0.1 < z1 for x0, x1, z0, z1 in squares)
-    assert not covers(0.1) and covers(1.1) and not covers(2.1)
-    place = {0: (0.9, 0.5, 0.0), 1: (1.3, 0.5, 0.0), 2: (1.1, 0.5, 0.2)}
-    hung = gf2glb.hung_cards([(0, 1, 2)], ['card'], lambda v: place[v], squares, lambda x, y, z: y > gf2glb.CARD_HANG)
-    assert hung == {'card'}
+    grid = [[0.0] * 3]
+    gf2glb.convert(str(src), str(tmp_path), out, cut_ground=lambda n, ny: ilf.seam_cut_material(n), card_over=ilf.card_over_test(dict(res=1), fm, grid, 0.0, 0.0))
+    head = open(out, 'rb').read()
+    j = json.loads(head[20:20 + struct.unpack('<I', head[12:16])[0]])
+    names = [mt['name'].split('|')[0] for mt in j['materials']]
+    return sum(j['accessors'][p['indices']]['count'] // 3 for mm in j.get('meshes', []) for p in mm['primitives'] if names[p['material']] == CARD)
+
+
+@pytest.mark.parametrize('ground', (True, False), ids=('ground-under-it', 'none-under-it'))
+def test_a_card_at_reds_knees_over_a_walked_cell_goes(tmp_path, monkeypatch, ground):
+    assert card_triangles(tmp_path, monkeypatch, '.', 1.0, 0.45, ground) == 0
+
+
+@pytest.mark.parametrize('tile, x, height', (('g', 1.0, 0.45), ('X', 1.0, 0.45), ('.', 1.0, 0.05), ('.', 1.0, 1.5)),
+                         ids=('tall-grass', 'blocked-cell', 'lying-on-the-ground', 'over-his-head'))
+def test_every_other_card_stays(tmp_path, monkeypatch, tile, x, height):
+    assert card_triangles(tmp_path, monkeypatch, tile, x, height, True) == 2
