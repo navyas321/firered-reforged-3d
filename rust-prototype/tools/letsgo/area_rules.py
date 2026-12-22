@@ -4168,6 +4168,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
     ways = ways_in(fm)
     out = []
     pools = {}
+    spans = {}      # _thing_high's answers for this map
     late = {}      # the last tier, once asked for: 'models' = (things_by_model, rocks_by_model), then {kind: pool}
     taken = {}
 
@@ -4354,7 +4355,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 near = ranked(pools[kind], x, z)
                 chosen, far, tall_shrunk = None, [], False
                 if kind == 'tree' and fill_kind(fm, x, z) == 'tree':      # (every tree of FireRed's, Route 16's row as the Safari's big ones: never a hedge where a tree fits)
-                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
+                    tall = lambda pool: [s for s in pool if _high_kept(s[1], 1.0, spans) >= BIG_TREE_HIGH]
                     safari = (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ())
                     tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if safari and more is not None else [])      # (the further models are read for the big trees only)
                     for scales in (FILL_SCALES, FILL_SHRINK):
@@ -4430,6 +4431,15 @@ def _thing_high(t, k):
     return (max(ys) - min(ys)) * k if ys else 0.0
 
 
+def _high_kept(t, k, kept):
+    """_thing_high, the thing walked once: `kept` ({id(t): (t, its height at scale 1)}) is one map's. A thing's height is its own, and a fill
+    asks every thing of a pool for every cell (Saffron: every triangle of every thing, cell after cell)."""
+    got = kept.get(id(t))
+    if got is None:
+        got = kept[id(t)] = (t, _thing_high(t, 1.0))      # (the thing held with its height, so its id stays its)
+    return got[1] * k
+
+
 def _inside_cell(t):
     """The scale that keeps a thing inside its own cell (1.0 when it already is): the widest side of its parts' boxes at most one cell."""
     side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
@@ -4449,6 +4459,7 @@ class LowFills:
         self.late = None
         self.ways = ways_in(fm)
         self.keyed = {}      # cell -> the first part's key of the thing stood on it
+        self.spans = {}      # _thing_high's answers for this map
 
     def _tiers(self):
         yield self.tiers[0]
@@ -4472,7 +4483,7 @@ class LowFills:
             fits = []
             for n, t in ranked:
                 k = _inside_cell(t)
-                high = _thing_high(t, k)
+                high = _high_kept(t, k, self.spans)
                 if high <= 0 or high > LOW_HIGH + 1e-9:
                     continue
                 if blocks_walk(fm, t, x, z, k, self.ground, {}, self.ways, 1.0, 1):
@@ -4526,7 +4537,7 @@ class LowFills:
                         zs = [v for q in t['parts'] for v in (q['bbox'][2], q['bbox'][3])]
                         wx, wz = max(xs) - min(xs), max(zs) - min(zs)
                         long_side, short_side = (wx, wz) if along == 0 else (wz, wx)
-                        high = _thing_high(t, 1.0)
+                        high = _high_kept(t, 1.0, self.spans)
                         if long_side <= 1.0 + 1e-9 or long_side > length + RUN_SLACK or short_side > 1.0 + RUN_SLACK or high <= 0 or high > RUN_HIGH + 1e-9:
                             continue
                         if blocks_walk(fm, t, x, z, 1.0, self.ground, {}, self.ways, 1.0, 1):
