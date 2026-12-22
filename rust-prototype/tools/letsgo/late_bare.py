@@ -130,10 +130,11 @@ def run(out, mids, maps_, log=print):
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
     import stopped
-    for got in par.run_ordered(stopped.Guard('late bare', unit, others=tuple(maps_)), [(out, m) for m in todo], memory=True, initializer=imp.pool_world, initargs=(maps_,),
-                               longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]])):
-        if stopped.note(got):
-            continue      # stop-named-not-fatal: the map keeps the files the wet rules left
-        mid, lines = got
-        for line in lines:
-            log(line)
+    with stopped.keeping(out):
+        for got in par.run_ordered(stopped.Guard('late bare', unit, others=tuple(maps_)), [(out, m) for m in todo], memory=True, initializer=imp.pool_world, initargs=(maps_,),
+                                   longest_first=lambda u: imp.water_pass_size(out, manifest[u[1]])):
+            if stopped.note(got):
+                continue      # stop-named-not-fatal: the map keeps the files the wet rules left
+            mid, lines = got
+            for line in lines:
+                log(line)
