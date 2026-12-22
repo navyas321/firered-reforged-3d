@@ -4160,6 +4160,8 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
     pool = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    if kind == 'sign':
+        pool = [s for s in pool if not is_speck(s[1])]      # fuchsia-pen-placard: the map's own too
     if kind == 'sign' and not own:
         # OWN-SIGN (c, d): another model's sign is as tall as a post, or is the road sign (which goes first); a League board is lent to no map
         road = lambda t: any('bm_signboard01_01' in (m or '') for p in t['parts'] for m, _ in p['tris'])
@@ -4579,6 +4581,16 @@ TREE_MIN = 1.5     # S-29: a tree fill is at least this wide (cells), as a tree 
 
 
 SIGN_MIN = 1.0     # vp-sign-block: a sign fill is at least this high (cells); the kit's own signpost, which the game stands on every sign cell a file leaves bare, is 1.51
+
+
+SPECK = 0.25       # a thing smaller than this (cells) every way is nothing one sees: a nail, a label split off its board
+
+
+def is_speck(t):
+    """fuchsia-pen-placard (BUG-165d6e27): Fuchsia's model holds a sign-named sliver (six triangles, a twentieth of a cell). Taken as the fill of the
+    placard's cell in the pen's fence, nothing stood there to be seen."""
+    points = [v for p in t['parts'] for _, tri in p['tris'] for v in tri]
+    return bool(points) and all(max(v[i] for v in points) - min(v[i] for v in points) < SPECK for i in range(3))
 
 
 def is_sign_sized(t):

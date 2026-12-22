@@ -59,3 +59,17 @@ def test_a_bush_cell_takes_the_made_bush_and_no_rock():
     cover = [[0.0] * 5 for _ in range(3)]
     got = a.fill(fm, cover, [], [])
     assert [(f['cell'], f['source']['model'], f['source']['made']) for f in got] == [([2, 1], 'made:hedge:bush', 'hedge')], got
+
+
+def test_a_speck_of_the_maps_own_model_is_no_sign():
+    """fuchsia-pen-placard (BUG-165d6e27): the map's own model held a sign-named sliver (six triangles, a twentieth of a cell: a nail), taken as
+    the fill of the placard's cell in the pen's fence, so nothing was seen there. The cell takes a board, from another model where the map's own has none."""
+    speck = thing('bm_signboard04_01', 0.04, 0.05)
+    speck['parts'][0]['tris'] = [(m, tuple((x, y, z / 100) for x, y, z in tri)) for m, tri in speck['parts'][0]['tris']]      # no depth either
+    board = thing('bm_signboard01_01', 1.0, 0.86)
+    fm = dict(tiles=['.....', '..X..', '.....'], cells=[1] * 15, behaviors=[0] * 15, signs=[dict(at=[2, 1])], warps=[], connections=[])
+    cover = [[0.0] * 5 for _ in range(3)]
+    for t in (speck, board):
+        t['parts'][0].update(bbox=t['bbox'], centre=t['centre'], group=0, first=0, key=(0, 0), path='obj/' + t['parts'][0]['tris'][0][0])
+    got = a.fill(fm, cover, [('town008_00', [speck])], [], more=lambda: ([('town009_00', [board])], []))
+    assert [f['source']['model'] for f in got if f['cell'] == [2, 1]] == ['town009_00'], got
