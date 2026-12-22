@@ -1721,6 +1721,44 @@ def without_tray_sheets(tris, name_of):
     return [t for t in tris if t[0] not in gone]
 
 
+FLAT_TOP_BAND = 0.05    # BUG-00b2c402 (counter sheets): up-facing layers this many cells under a counter's top are the top (Indigo's counter: 0.646 under flaps at 0.688)
+
+
+def flat_counter_top(tris, unit=None):
+    """BUG-00b2c402, the counters drawn as thin layered sheets: a counter's top is one level. Every vertex of an up-facing triangle that lies under the counter's highest
+    surface by less than FLAT_TOP_BAND (a cell's share) is lifted to it, so a flap laid 0.04 over the top (Let's Go's Indigo Pokemon Center counter: 88 triangles at 0.646, 40 at
+    0.688) no longer shows as a second sheet with a toothed edge. Triangles are (material, (a, b, c), columns, normals), the positions columns[0] (y up); `columns.moved(positions)`
+    is the same columns with other positions. The underside is not closed here (a counter stands on the floor, which hides it; the vertex columns cannot grow)."""
+    unit = UNIT if unit is None else unit
+    ups = []
+    for t in tris:
+        q = [t[2][0][v] for v in t[1]]
+        a = [q[1][k] - q[0][k] for k in range(3)]
+        b = [q[2][k] - q[0][k] for k in range(3)]
+        n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        ln = (n[0] ** 2 + n[1] ** 2 + n[2] ** 2) ** 0.5
+        if ln > 1e-9 and n[1] / ln > 0.9:
+            ups.append((t, q))
+    if not ups:
+        return tris
+    ymax = max(p[1] for _, q in ups for p in q)
+    lift = {}
+    for t, q in ups:
+        for v, p in zip(t[1], q):
+            if ymax - FLAT_TOP_BAND * unit <= p[1] < ymax:
+                lift.setdefault(id(t[2]), (t[2], set()))[1].add(v)
+    if not lift:
+        return tris
+    moved = {}
+    for key, (cols, vs) in lift.items():
+        pos = list(cols[0])
+        for v in vs:
+            p = pos[v]
+            pos[v] = (p[0], ymax) + tuple(p[2:])
+        moved[key] = cols.moved(pos)
+    return [(t[0], t[1], moved.get(id(t[2]), t[2]), t[3]) + tuple(t[4:]) for t in tris]
+
+
 FLOAT_OVER = 1.0     # room-part-picks: a lump that starts higher than this many cells over the piece's floor ...
 FLOAT_THIN = 0.3     # ... and every lump of what hangs there is thinner than this (a sheet, a wedge: a crate in the air is a crate)
 FLOAT_NEAR = 0.4     # ... with nothing of its piece within this many cells below it or beside it, and its materials no other lump's, hangs in the air
@@ -2008,6 +2046,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             tris = without_floating(tris)
             if TRIM[0]:
                 tris = without_open_bay(tris)
+                tris = flat_counter_top(tris)
         if TIDY[0]:
             tris = tidy(tris)
         pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -2035,6 +2074,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         tris = without_floating(tris)
         if TRIM[0]:
             tris = without_open_bay(tris)
+            tris = flat_counter_top(tris)
     return (tidy(tris) if TIDY[0] else tris), e, q, drop
 
 

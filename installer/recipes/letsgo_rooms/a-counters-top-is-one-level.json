@@ -1,0 +1,9 @@
+{
+  "id": "a-counters-top-is-one-level",
+  "areas": [
+    "IndigoPlateau_PokemonCenter_1F"
+  ],
+  "changes": "A counter whose top has a second sheet laid a hair over it (a flap 0.04 of a cell high, as Indigo Plateau's Pokemon Center counter has) is drawn with one flat top, not two sheets with a toothed edge",
+  "gains": "no layered sheets on a counter's top",
+  "at": "1.3.2"
+}
