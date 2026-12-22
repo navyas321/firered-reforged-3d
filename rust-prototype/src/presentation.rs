@@ -2960,10 +2960,19 @@ fn view_sea(world: &firered_native_prototype::World, around: &[(String, Vec3)], 
             let m = world.map(id);
             let heights = scenery.heights.get(id);
             let base = scenery.scene_level(id);
-            Box::new(move |x: i32, z: i32| {
-                m.tiles[z as usize].as_bytes()[x as usize] == b'W'
+            let sea = move |x: i32, z: i32| {
+                x >= 0 && z >= 0 && x < m.width() as i32 && z < m.height() as i32
+                    && m.tiles[z as usize].as_bytes()[x as usize] == b'W'
                     && !heights.is_some_and(|h| h.ponds.iter().any(|(_, cells)| cells.contains(&(x, z))))
                     && heights.and_then(|h| h.water_top.get(&(x, z))).is_none_or(|top| (top + base - level).abs() < 0.05)
+            };
+            // The sheet goes on under the land beside it, so the shore's own ground and bank hide its squares; never under ground that lies lower than the
+            // sea (Route 14's west way), which it would flood.
+            Box::new(move |x: i32, z: i32| {
+                sea(x, z)
+                    || (m.tiles[z as usize].as_bytes()[x as usize] != b'W'
+                        && [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)].iter().any(|&(i, k)| sea(i, k))
+                        && scenery.ground(on, id, x as f32, z as f32) > level)
             }) as Box<dyn Fn(i32, i32) -> bool + '_>
         })
         .collect();
