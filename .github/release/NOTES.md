@@ -181,39 +181,43 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
-- Maps: Most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are missing or stand as plain houses.
-- Maps: Route 1: a ledge's end is a torn brown wedge. Short grooves and trenches cross a few paths beside ledges (Route 4, Route 22).
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
-- Maps: Past some maps' edges the sea ends in a hard straight line or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
+- Maps: Past Vermilion City's harbour the sea ends in a hard straight line.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
-- Route 4: Torn brown and lime sheets patch the ground beside the Mt. Moon gate.
-- Fuchsia City: A sunken trench with a dark striped face crosses the paving before the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
-- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets, and some stairs are plain white.
-- Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
-- Caves: Seafoam Islands B3F: parts of the floor are steep, ragged plates.
-- Celadon City: At the fountain a large tan slab lies over the way and hides RED, and flat slabs fill the basin.
-- Maps: Saffron City's connection road: a flat sheet of grass slants up beside the road, and see-through sheets hang over it near the camera.
-- Maps: Route 21: torn wedges of sand lie at the edges of the ground slabs.
-- Maps: Pewter City: rocks stand in front of the museum's door.
-- Maps: Saffron City: the houses south of the road are plain stand-ins.
-- Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
-- Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
-- Maps: Far land beside the sea (Bond Bridge, Water Path, Tanoby, Kindle Road) can show a flat edge with no wall down to the water.
-- Maps: Some gate arches (Route 10, Route 23) are filled with plank slabs.
-- Maps: Route 12's pier shows floating lime strips and small holes under the deck.
-- Maps: Route 16's east gate shows a dark standing slab and a loose fence rail near the Celadon border.
-- Maps: Some fences are drawn twice, with lone posts or loose rails.
-- Maps: Viridian Forest shows some tall bare trunks with no crowns.
-- Maps: Safari Zone East's hill foot is drawn as rows of lime rock lumps.
-- Sevii Islands: Some island pads show brown striped slabs in their banks, and some lawns have square notches beside water.
-- Rooms: Some furniture is a plain block or left out: the first-aid box beside the nurse, some machines, counters and plants, elevator doors, and a few things on the S.S. ANNE's deck.
+- Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
+- Maps: The ponds of Berry Forest, Cape Brink, Four Island and Ruin Valley sit in square pits; Ruin Valley's is the deepest.
+- Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
-- Maps: Vermilion City's quay: a torn orange wedge at the far end of the gangway, loose green cubes at its foot, and tile slabs lying over the quay.
+- Maps: Vermilion City's two harbour posts are not drawn.
+- Maps: Fuchsia City's POKé MART looks like a Day Care house and Seven Island's Trainer Tower like a cottage.
+- Maps: Rock mounds stand beside walls in Pewter City, Viridian City and at Indigo Plateau.
+- Rooms: A few plants, shutters, binoculars and other small things in rooms are plain blocks.
+- Maps: Some people and items stand hidden behind a building or a tree until you are beside them, as the Rocket grunt in Cerulean City.
+- Maps: In some places a ledge of grass or rock hides RED's feet.
+- Maps: The fallen rubble in the Pokémon Mansion stands in rows of the same grey rock.
+- Maps: In the Pewter Museum the blue counter has a torn patch in its top and open sides.
+- Maps: In the Route 5 Day Care the wooden counter by the left wall ends in loose wedges.
+- Maps: On the S.S. ANNE's deck a dark panel stands in the sky, the sea ends in flat plates and the walls round the door stand as loose panels.
+- Maps: On the S.S. ANNE's deck only the feet of the two tables are drawn, and a sailor walks in the air beside the deck.
+- Maps: On the first floor of the Celadon Department Store telephones as wide as a counter stand by the right wall.
+- Maps: On the first floor of the Celadon Department Store there is no elevator door behind the red mat.
+- Maps: Many counters are drawn as separate pieces with gaps, as in the Celadon Department Store, the Game Corner, Silph Co. 1F and the gate houses of Routes 11 and 12.
+- Maps: The stairs in the Celadon Hotel stand as a steep grey ladder, taller than the wall.
+- Maps: There is a black hole in the floor of the Celadon Hotel.
+- Maps: On arriving on Silph Co. 7F, machines hide RED's legs.
+- Maps: People on furniture stand at the wrong height: one sinks into a stool in the Pokémon Centers, one stands on the counter in Pewter's museum.
+- Maps: On the S.S. ANNE's third floor the portholes are missing from the corridor wall.
+- Maps: Some rooms have a black slot in the back wall, as in the Celadon Hotel and the volunteer house in Lavender Town.
+- Maps: Some stairs in rooms are bare grey blocks with saw-tooth edges, as in Vermilion City's Pokémon Center and the Rocket Hideout.
+- Maps: In the S.S. ANNE's kitchen some stove tops hang off the tables as loose sheets.
+- Maps: Some large machines are drawn as loose panels, as in OAK's lab, on Silph Co. 2F and 9F and in the Rocket Warehouse.
+- Maps: On Silph Co. 1F the lobby's fountains are drawn as rows of white seats.
+- Maps: On Silph Co. 4F a row of potted plants is drawn as a strip of grass.
+- Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts, Saffron's handrails, some signs near it, a mailbox.
 
 **Not built yet:**
 
-- Sevii Islands: Made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, topped in the cave's own ceiling picture where it has one. Berry Forest and Pattern Bush are simple ground with trees. Outdoors, cells you cannot walk on are low, flat-topped cliff blocks.
-- Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
+- Sevii Islands: Made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember, the Ember Spa, Icefall Cave and more) have a Let's Go cave's floor and rock walls two to three tiles high, topped in the cave's own ceiling picture where it has one. Outdoors, cells you cannot walk on are tall cliff walls with flat tops.
 
 **Left out on purpose:**
 

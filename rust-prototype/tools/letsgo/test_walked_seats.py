@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.abspath(os.path.join(HERE, "..", ".."))
 FR = os.path.join(PROTO, "reference", "pokefirered")
 sys.path.insert(0, HERE)
+import game_data  # noqa: E402
 import import_letsgo_rooms as rooms  # noqa: E402
 
 SEATS = ("chair", "stool", "sofa", "deck chair", "armchair")
@@ -167,10 +168,9 @@ def test_a_released_room_chooses_what_it_did_not_ship_with_and_keeps_the_rest_pi
 
 def test_the_importer_makes_every_kind_the_plan_lays():
     """The plan and the importer read FireRed's cells each for itself: a piece in the plan the importer did not make stood nowhere (the Hotel's sofa, a cabin door of the S.S. Anne)."""
-    base = os.environ.get("FR3D_GAME_DATA", "")
-    path = next((p for p in (os.path.join(base, "data", "world.json"), os.path.join(base, "world.json")) if os.path.isfile(p)), None)
-    if path is None:
-        pytest.skip("FR3D_GAME_DATA is not set")
+    path = game_data.data_file("world.json", PROTO)
+    if not os.path.isfile(path):
+        pytest.skip("no world.json: set FR3D_GAME_DATA to the made game data")
     with open(path, encoding="utf-8") as f:
         world = {m["source"]: m for m in json.load(f)["maps"]}
     plans, table = load("room-plans.json")["rooms"], load("room-kinds.json")
@@ -189,10 +189,9 @@ def test_the_importer_makes_every_kind_the_plan_lays():
 
 def test_a_walked_kind_leaves_no_plain_twin_with_no_piece_to_make():
     """The plan and the importer read FireRed's cells each for itself: a piece in the plan the importer did not make stood nowhere (the Hotel's sofa, a cabin door of the S.S. Anne)."""
-    base = os.environ.get("FR3D_GAME_DATA", "")
-    path = next((p for p in (os.path.join(base, "data", "world.json"), os.path.join(base, "world.json")) if os.path.isfile(p)), None)
-    if path is None:
-        pytest.skip("FR3D_GAME_DATA is not set")
+    path = game_data.data_file("world.json", PROTO)
+    if not os.path.isfile(path):
+        pytest.skip("no world.json: set FR3D_GAME_DATA to the made game data")
     with open(path, encoding="utf-8") as f:
         world = {m["source"]: m for m in json.load(f)["maps"]}
     plans, table = load("room-plans.json")["rooms"], load("room-kinds.json")
