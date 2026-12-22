@@ -4087,7 +4087,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                     if cover[z][x] >= 0.5:
                         continue
                     made = None      # the map's own fence stands for them, as it did
-            elif cover[z][x] >= 0.5 and made != 'statue':      # BUG-301412b0: a statue stands wherever FireRed draws one, also before a gate that reaches into its cell
+            elif cover[z][x] >= 0.5 and made not in ('statue', 'mailbox'):      # BUG-301412b0: a statue stands wherever FireRed draws one, also before a gate that reaches into its cell
                 continue
             kind = fill_kind(fm, x, z)
             if made is None and kind == 'rock' and (x, z) in (fm.get('wall_cells') or ()):
