@@ -23,8 +23,12 @@ VERSION = 1      # bump when you cannot tell whether a change reaches the keys (
 GLOBAL_DATA = ('cave_ladders_left.json', 'field-footprints.json', 'ground_pictures.json', 'letsgo_kinds.json', 'letsgo_roots.json', 'room_rules.json')
 # The data files a map reads only its own part of (its `sources` hold that part).
 PER_MAP_DATA = ('world.json',)
-# What earlier stages made that a map is drawn with, in the made folder: a change in one moves every map.
-OUT_INPUTS = ('door-table.bin', 'kit.json')
+# The work done outside the trace (BUG map-cache review F2): the passes over the made files, the walls, the door pictures and the helper process of
+# the crown search. They run over the maps made, so a skipped map never gets a new rule of them: their functions are in every key.
+OUTSIDE_ROOTS = (('import_letsgo_field', 'water_then_walls'), ('import_letsgo_field', 'write_walls'), ('import_letsgo_field', 'in_whole_order'),
+                 ('import_letsgo_field', 'over_neighbour_pass'), ('import_letsgo_field', 'export_door_pictures'), ('import_letsgo_field', 'hand_over_doors'),
+                 ('gf2glb', '_search_and_keep'))
+MAP_ROOT = ('import_letsgo_field', 'import_map')
 RECORDED = {}      # map -> the refs of the functions that ran for it, in this process (`traced` with no sink)
 
 
@@ -156,19 +160,26 @@ def function_digest(refs, folder=HERE):
 
 
 def global_digest(folder=HERE, romfs=None, out=None):
-    """sha256 of the inputs no rule is named for: GLOBAL_DATA, the made kit and door table, the game's model files and the version."""
+    """sha256 of the inputs no rule is named for: GLOBAL_DATA (a named file that is not there is Uncomputable), the constants and top-level statements of
+    every module the make reaches (F1), the functions of the passes outside the trace and the door table's code (F2), the game's model files and the
+    version. `out` is no longer read: the kit and door table are made from code and files this digest already holds."""
     h = hashlib.sha256(('v%d\n' % VERSION).encode())
     for n in GLOBAL_DATA:
         p = os.path.join(folder, n)
+        if not os.path.exists(p):
+            raise Uncomputable('the data file %s the key names is not in %s' % (n, folder))
         h.update(n.encode() + b'\n')
-        if os.path.exists(p):
-            h.update(open(p, 'rb').read())
-    if out:
-        for n in OUT_INPUTS:
-            p = os.path.join(out, n)
-            h.update(n.encode() + b'\n')
-            if os.path.exists(p):
-                h.update(open(p, 'rb').read())
+        h.update(open(p, 'rb').read())
+    try:
+        roots = [MAP_ROOT] + list(OUTSIDE_ROOTS)
+        h.update(step_reach.constants_digest(roots, folder).encode())
+        h.update(step_reach.named_digest(step_reach.call_path(list(OUTSIDE_ROOTS), folder), folder).encode())
+        import import_cache
+        h.update(import_cache.door_table_digest(folder).encode())
+    except Uncomputable:
+        raise
+    except Exception as e:
+        raise Uncomputable('%s: %s' % (type(e).__name__, e))
     if romfs:
         import import_cache
         h.update(import_cache.romfs_identity(romfs).encode())
@@ -218,6 +229,18 @@ def load(out):
     except (OSError, ValueError):
         return {}
     return d.get('maps', {}) if d.get('version') == VERSION else {}
+
+
+def forget(out, mids, fragments=True):
+    """The entries of `mids` taken out of maps.keys.json, and every <map>_key.json a stopped run left: called before a map is made again, so a map made
+    again (or stopped) never keeps the key of its old files (F4). Nothing is written when there is no keys file."""
+    mids = set(mids)
+    if os.path.exists(os.path.join(out, FILE)):
+        old = load(out)
+        if mids & set(old):
+            save(out, {m: e for m, e in old.items() if m not in mids})
+    if fragments:
+        take_fragments(out)
 
 
 def save(out, entries):

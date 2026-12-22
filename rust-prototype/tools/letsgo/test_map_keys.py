@@ -270,3 +270,121 @@ def test_keyed_plan_follows_the_rows_with_no_keys_and_the_keys_with_them(importe
     monkeypatch.setitem(ilf._KEY_GLOBALS, 'r', 'reach2')
     assert ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], maps) == ['m1', 'm3'], 'a function added to the reach: the keyed rows stand'
     assert ilf.keyed_plan(out, 'romfs', ['m4'], maps) == ['m4'], 'a map the keys do not cover keeps the rows word'
+
+
+# ---- map-cache review F1 to F5: what the traced functions cannot name, in the key of every map ------------------------------------------
+
+def _copy(tmp_path):
+    import shutil
+    copy = str(tmp_path / 'letsgo')
+    shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc'))
+    return copy
+
+
+def _edit(copy, module, old, new):
+    path = os.path.join(copy, module + '.py')
+    text = open(path, encoding='utf-8', newline='').read()
+    assert text.count(old) == 1, '%s: %r is not in the file once' % (module, old)
+    open(path, 'w', encoding='utf-8', newline='').write(text.replace(old, new))
+
+
+def test_a_constant_of_another_module_moves_the_global_digest(tmp_path):
+    """F1: ledge_rule.LEDGE_DROPS is read by functions of other modules; no traced function hashes it."""
+    copy = _copy(tmp_path)
+    base = map_keys.global_digest(copy)
+    _edit(copy, 'ledge_rule', 'LEDGE_DROPS = {0x38: (1, 0)', 'LEDGE_DROPS = {0x38: (2, 0)')
+    assert map_keys.global_digest(copy) != base, 'a constant of another module changed and no key moved: a stale map'
+
+
+def test_a_top_level_statement_moves_the_global_digest(tmp_path):
+    copy = _copy(tmp_path)
+    base = map_keys.global_digest(copy)
+    _edit(copy, 'world_fit', 'CLEARANCE_MARGIN = 0.5', 'CLEARANCE_MARGIN = 0.75')
+    assert map_keys.global_digest(copy) != base
+
+
+def test_a_pass_after_import_map_moves_the_global_digest(tmp_path):
+    """F2: water_then_walls runs over the made files after import_map: a map it is not run for would keep the old files."""
+    copy = _copy(tmp_path)
+    base = map_keys.global_digest(copy)
+    _edit(copy, 'import_letsgo_field', "    step('water pass')\n", "    step('water pass')\n    _changed_for_the_test = 1\n")
+    assert map_keys.global_digest(copy) != base, 'water_then_walls changed and no key moved: a stale map'
+
+
+def test_the_crown_search_moves_the_global_digest(tmp_path):
+    """F2: tree_crowns.owners runs in helper processes or is read from a kept file, so no map's refs hold it."""
+    copy = _copy(tmp_path)
+    assert ('tree_crowns', 'owners') in step_reach.call_path([('gf2glb', '_search_and_keep')], copy)
+    base = map_keys.global_digest(copy)
+    path = os.path.join(copy, 'tree_crowns.py')
+    src = open(path, encoding='utf-8').read()
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'owners')
+    lines = src.split('\n')
+    lines.insert(node.body[-1].lineno - 1, ' ' * node.body[-1].col_offset + '_changed = 1')
+    open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+    assert map_keys.global_digest(copy) != base, 'tree_crowns.owners changed and no key moved: a stale map'
+
+
+def test_the_door_table_code_moves_the_global_digest(tmp_path):
+    copy = _copy(tmp_path)
+    base = map_keys.global_digest(copy)
+    import import_cache
+    name = import_cache.DOOR_TABLE_FUNCTIONS[0]
+    module, qual = name if isinstance(name, tuple) else (name.split(':')[0], name.split(':')[-1])
+    path = os.path.join(copy, module + '.py')
+    src = open(path, encoding='utf-8').read()
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == qual)
+    lines = src.split('\n')
+    lines.insert(node.body[-1].lineno - 1, ' ' * node.body[-1].col_offset + '_changed = 1')
+    open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+    assert map_keys.global_digest(copy) != base
+
+
+def test_a_named_data_file_that_is_missing_is_uncomputable(tmp_path):
+    """F3: a named file that is not there was skipped in silence: the key then ignored it."""
+    copy = _copy(tmp_path)
+    os.remove(os.path.join(copy, map_keys.GLOBAL_DATA[0]))
+    with pytest.raises(map_keys.Uncomputable):
+        map_keys.global_digest(copy)
+
+
+def test_forget_takes_the_old_keys_and_the_left_over_fragments(tmp_path):
+    """F4: a map made again keeps no key of its old files, and a stopped run's key files are not taken by the next run."""
+    out = str(tmp_path)
+    map_keys.save(out, {'a': {'key': '1'}, 'b': {'key': '2'}})
+    map_keys.write_fragment(out, 'a', {'key': 'left over'})
+    map_keys.forget(out, ['a'])
+    assert map_keys.load(out) == {'b': {'key': '2'}}
+    assert not os.path.exists(os.path.join(out, 'a_key.json'))
+    map_keys.write_fragment(out, 'b', {'key': 'a part just made'})
+    map_keys.forget(out, ['b'], fragments=False)
+    assert map_keys.load(out) == {} and os.path.exists(os.path.join(out, 'b_key.json')), 'a running part\'s key file stays'
+    map_keys.forget(str(tmp_path / 'none'), ['a']) if os.path.isdir(str(tmp_path / 'none')) else None
+
+
+def test_a_map_made_again_with_no_key_of_its_own_is_keyed_afresh(importer):
+    """F4 (c): a part that wrote no key (Python before 3.12) leaves the map's old entry: finish_keys drops it and keys the map on the whole reach."""
+    ilf, out, maps = importer
+    ilf.finish_keys(out, 'romfs', maps)
+    old = map_keys.load(out)['m2']
+    ilf.finish_keys(out, 'romfs', dict(maps, m2={'a': 99}), remade=['m2'])
+    got = map_keys.load(out)['m2']
+    assert got['sources'] != old['sources'], 'the old key stood for a map made again'
+    assert got['refs'] == [map_keys.REACH_REF]
+
+
+def test_global_inputs_that_cannot_be_told_make_every_map(importer, monkeypatch):
+    ilf, out, maps = importer
+    ilf.finish_keys(out, 'romfs', maps)
+
+    def raises(*a, **k):
+        raise map_keys.Uncomputable('a file is gone')
+    monkeypatch.setattr(map_keys, 'global_digest', raises)
+    monkeypatch.setenv('FR3D_LETSGO_KEYED_MAPS', 'm1,m3')
+    assert sorted(ilf.keyed_plan(out, 'romfs', ['m1', 'm3'], maps)) == ['m1', 'm2', 'm3']
+
+
+def test_the_one_part_run_keys_its_maps():
+    main = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
+    one = main[main.index('if count <= 1:'):main.index('# Several parts at once')]
+    assert 'finish_keys(' in one, 'a run of one part returned without writing the keys (F4a)'

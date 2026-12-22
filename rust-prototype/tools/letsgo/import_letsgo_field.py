@@ -7193,6 +7193,7 @@ class Cascade:
         changed = [n for n in reads if n in made and self.differs(r, n, (snapshots or {}).get(n))]
         if changed:
             self.made_again.append(r)
+            map_keys.forget(self.out, [r], fragments=False)      # its old key goes with its old files
             self.log(f'field: {r} is made again: what it reads of {", ".join(changed)} changed')
             for f in sorted(os.listdir(os.path.join(self.held, r))):
                 self.log(f'field: {f} is made again')
@@ -7253,7 +7254,11 @@ def keyed_plan(out, romfs, named, maps_):
     rows = plan()
     covered = [m for m in field_order(None)[0] if m in rows and m in maps_]
     held = [m for m in covered if m in old]
-    g, r = key_globals(romfs, out)
+    try:
+        g, r = key_globals(romfs, out)
+    except map_keys.Uncomputable as e:      # the global inputs cannot be told: every map the keys cover is made again
+        print(f'field key: every map is made again: {e}', flush=True)
+        return named + [m for m in held if m not in named]
     keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m]
     result = map_keys.plan({m: old[m] for m in held}, {m: {'sources': map_sources(m, rows[m], maps_)} for m in held}, global_digest=g,
                            forced=[m for m in named if m in held], keyed=keyed, reach=r)
@@ -7263,11 +7268,18 @@ def keyed_plan(out, romfs, named, maps_):
     return [m for m in named if m not in held] + result['remake']
 
 
-def finish_keys(out, romfs, maps_):
+def finish_keys(out, romfs, maps_, remade=()):
     """After the parts: the keys of the maps just made gathered into maps.keys.json, and a key for every other map the install holds that has none: its
     refs are the whole reach of the make (`*reach`), so any change to what the make can run moves it (the first update after the keys begin)."""
-    g, r = key_globals(romfs, out)
+    try:
+        g, r = key_globals(romfs, out)
+    except map_keys.Uncomputable as e:      # no keys at all: the next update goes by the rows
+        print(f'field: no keys written: {e}', flush=True)
+        map_keys.forget(out, map_keys.load(out))
+        return
     entries = map_keys.load(out)
+    for m in remade:      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
+        entries.pop(m, None)
     entries.update({m: map_keys.rekey(e, g, r) for m, e in map_keys.take_fragments(out).items()})
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'scenery.json')) else {}
     rows = plan()
@@ -7944,6 +7956,7 @@ def main(romfs, out, work, only=None, log=print):
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
             for f in clear_maps(out, [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]):
                 print(f'field: {f} is made again', flush=True)
+            map_keys.forget(out, cascade.named if cascade else named)      # a map made again never keeps the key of its old files, whatever stops the run
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
         # the maps are put into parts, and how many parts run at once, changes no file.
@@ -7979,6 +7992,7 @@ def main(romfs, out, work, only=None, log=print):
             timeline.to('whole order')
             if whole:
                 in_whole_order(out, whole)
+            finish_keys(out, romfs, maps_, made)      # the one-part run keys its maps as the several-part run does
             timeline.end()
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
@@ -8010,7 +8024,7 @@ def main(romfs, out, work, only=None, log=print):
         timeline.to('whole order')
         if whole:
             in_whole_order(out, whole)
-        finish_keys(out, romfs, maps_)
+        finish_keys(out, romfs, maps_, made_maps(named, cascade, released_ran))
         timeline.end()
         return
     maps = world()
