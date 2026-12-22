@@ -279,8 +279,11 @@ def level_from_models(fm, md_list, offset, grid, res, firered):
     laid on them)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates, kinds = model_layers(md_list, offset, w, h, res, firered)
+    roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water, as `apply` reads them
+    if roofed:
+        fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
     got = plan_from(fm, layers, rates, kinds.get, grid, res)
-    for (x, z), lv, _ in got['raised']:
+    for (x, z), lv, _ in got['raised'] + [r for r in got.get('water', ()) if r[0] in roofed]:      # a roofed cell stands at the water's level
         for j, i in _cell_samples(x, z, res):
             grid[j][i] = lv
     sunk = [[x, z, lv] for (x, z), lv, _ in got['raised'] if (x, z) in got['sunk']]

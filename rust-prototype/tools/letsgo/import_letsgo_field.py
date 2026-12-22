@@ -563,6 +563,11 @@ def bridge_offset(md):
     return (md.get('bridge_lead') or md)['offset']
 
 
+def roofed_samples(fm, res):
+    """The samples (i, j) of the cells that are water under a roof: no ground is laid on them."""
+    return {(i, j) for x, z in area_rules.roofed_water(fm) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)}
+
+
 def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log, mid):
     """G2 (design family G): lay by default. Every marked sample or walk hole with ground of the model's under it is no hole: that ground, its own
     picture and weights, is laid on the walked height (`md['lay']`). The game's sheet stays where the model has none. Returns the mark less the laid samples."""
@@ -580,7 +585,7 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
         top = max((y for y, _ in ground.under((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)), default=None) if (i, j) in near else None
         return None if top is None else top - grid[j][i]
     md['stand_over'] = [[over(i, j) for i in range(W_)] for j in range(H_)]
-    laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, ()), res, lambda cx, cz: area_rules.walkable(fm, cx, cz), walk_holes)
+    laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, ()) | roofed_samples(fm, res), res, lambda cx, cz: area_rules.walkable(fm, cx, cz), walk_holes)
     md['lay'] = None
     n = sum(map(sum, laid))
     if not n:
@@ -5097,7 +5102,7 @@ def finish_ground(fm, md_list, w, h, res, grid, map_offset, held, reshaped, own_
             reshaped = [row[:] for row in reshaped] if reshaped is not None else blank()
             for i, j in wrote:
                 reshaped[j][i] = True
-    reshaped = finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log)
+    reshaped = finish_walk(fm, grid, res, held | area_rules.roofed_water(fm), reshaped, wet_raised, cave, log)
     if wet_raised is not None:
         wet_raised = [[x, z, round(terrain.sample(res, grid, x, z), 3)] for x, z, _ in wet_raised]      # as the walk was left
     return reshaped, forced, wet_raised
