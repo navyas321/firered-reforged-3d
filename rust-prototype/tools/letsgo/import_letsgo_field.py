@@ -790,7 +790,7 @@ def snap_wall_foot(fm, grid, res, cap=CENTRE_STEP, log=print):
 WALL_FOOT = 0.5      # tiles: a wall vertex this little above the walking height, inside a cell one walks on, is the wall's foot
 
 
-def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
+def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o, level=None):
     """MC-10: the height (model units) of a vertex at (x, z, y) of a floor or wall part of a terraced cave. `t` is `terrace_ground`'s, `old_at(x, z)` the height the
     model was sampled at before the levelling, the model lying at `s` tiles a unit from (tx, tz), `o` above the map's ground.
     A floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the floor makes at its foot (terrace_ground's foot: the
@@ -804,12 +804,24 @@ def terrace_bend(x, z, y, floor, t, old_at, s, tx, tz, o):
     if floor and area_rules.cell_of(xt, zt) in t[2]:
         return target / s
     fx, fz = t[3](xt, zt)
-    y2 = y + wgt * (t[0](fx, fz) - old_at(fx, fz) - o) / s
+    y2 = y + wgt * (t[0](fx, fz) - floor_read(old_at, fx, fz, level) - o) / s
     # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it). Only its foot (rock-tunnel-torn-walls,
     # BUG-3637cf75): a tall rock that overhangs the cell keeps its corners; pulled to the floor one by one they hung there as long pointed shreds.
     if wgt >= 0.999 and y2 * s <= target + WALL_FOOT:
         return min(y2, target / s)
     return y2
+
+
+def floor_read(old_at, x, z, level=None):
+    """BUG-3637cf75: the model's floor height at a wall's foot, the sample (x, z). `old_at` is the height the model was sampled at; beside a wall a sample, and
+    a whole cell, can read what hangs over the floor (Rock Tunnel 1F's ceiling, 2 to 4 units up), and the walls and the ceiling then moved down by that whole
+    height, one corner here and one there, into long shards. `level` ({cell: y}): the model's one floor (terrain.cave_floor). A read more than CAVE_GAP over the
+    floor of its cell is not the floor: the floor is (a cell the floor does not name takes its own middle's read)."""
+    at, cell = old_at(x, z), area_rules.cell_of(x, z)
+    under = (level or {}).get(cell)
+    if under is None:
+        under = old_at(*cell)
+    return under if at - under > terrain.CAVE_GAP else at
 
 
 def terrace_tall(x, z, y, t, s, tx, tz, o):
@@ -6300,8 +6312,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         level_keys = terrain.floor_face_keys(m, md['root'], normal=area_rules.LEVEL_TOP) if md['cave'] else set()      # with floor_keys out: the cliff tops
         bend_fn = None
         if bent and terrace is not None:
-            def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o)
+            def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace, under=md.get('floor')):
+                return terrace_bend(x, z, y, floor, t, lambda qx, qz: terrain.sample(mres, old, qx, qz), s, tx, tz, o, level=under.level if under else None)
             bend_fn.tall = lambda x, z, y, tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace: terrace_tall(x, z, y, t, s, tx, tz, o)
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
             # a wall triangle the bend laid on the floor of a cell one walks on: not drawn (it lay in the floor's plane and flickered with it)
