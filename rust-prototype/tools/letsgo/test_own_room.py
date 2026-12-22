@@ -203,3 +203,9 @@ def test_a_flame_or_a_light_is_no_wall_even_where_no_side_has_one(tmp_path, monk
     for thing in (7, 8):
         wall, _ = measured(tmp_path, monkeypatch, [("d1", [stand(6, 0.0, 4.0)]), ("d2", [stand(thing, 0.0, 9.0)])])
         assert wall == "paint"
+
+
+def test_a_tall_body_rides_on_its_low_platform():
+    base = ((96, 305), (1, 51), (99, 508))
+    others = {"body": ((110, 287), (49, 271), (155, 508)), "beside": ((299, 383), (0, 34), (343, 467)), "hung": ((110, 150), (120, 150), (155, 200))}
+    assert R.own_room.riders(base, others, U) == ["body"]

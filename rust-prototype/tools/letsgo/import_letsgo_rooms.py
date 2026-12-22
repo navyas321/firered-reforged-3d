@@ -5280,21 +5280,62 @@ def dominant_material(mdl, bone):
     return mdl.m["materials"][max(count, key=count.get)].get("name", "") if count else ""
 
 
+def material_words(mdl, bone, name_words):
+    """O4a: a part's words: its name's, and the first word of its main material and of that material's picture."""
+    count = {}
+    for mi, f, cols, nr in mdl.triangles([bone]):
+        count[mi] = count.get(mi, 0) + 1
+    if not count:
+        return set(name_words)
+    mat = mdl.m["materials"][max(count, key=count.get)]
+    out = own_room.words(name_words, mat.get("name", ""))
+    for _, at in mat.get("maps", [])[:]:
+        out |= own_room.words((), mdl.m["textures"][at])
+    return out
+
+
+def surface_area(tris):
+    """The area of these triangles, in model units squared."""
+    total = 0.0
+    for mi, f, cols, nr in tris:
+        a, b, c = (cols[0][v] for v in f)
+        u, w = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        total += math.sqrt((u[1] * w[2] - u[2] * w[1]) ** 2 + (u[2] * w[0] - u[0] * w[2]) ** 2 + (u[0] * w[1] - u[1] * w[0]) ** 2) / 2
+    return total
+
+
+def thing_parts(mdl):
+    """The parts that are things: those with faces of their own and no part with faces over them (a model keeps its things under empty group parts)."""
+    bones = mdl.m["bones"]
+    if not mdl.meshes:
+        return [i for i in range(len(bones))]
+    out = []
+    for i in sorted(mdl.meshes):
+        p = bones[i].get("parent", -1)
+        while p >= 0 and p not in mdl.meshes:
+            p = bones[p].get("parent", -1)
+        if p < 0:
+            out.append(i)
+    return out
+
+
 def own_things(mdl, wanted, sizes):
     """O4a: the standing things of the room's own model that carry one of the `wanted` words: the parts `candidates` yields, those no word names by their
     material, and their lump groups at the runs' `sizes`. [(part, extent, words)]."""
     found = [bone for _, bone, _ in mdl.candidates(sorted(wanted), False, ())]
     for i, b in enumerate(mdl.m["bones"]):
-        if HASH.match(b.get("name", "")) and i not in found and own_room.words((), dominant_material(mdl, i)) & wanted and mdl.extent([i]):
+        if (HASH.match(b.get("name", "")) or i in mdl.meshes) and i not in found and material_words(mdl, i, ()) & wanted and mdl.extent([i]):
             found.append(i)
     out = []
     for bone in found:
         e = mdl.extent([bone])
         if not e or e[1][0] > 150:
             continue          # on the wall, not standing
-        words = own_room.words(tokens(mdl.name(bone)), dominant_material(mdl, bone))
+        words = material_words(mdl, bone, tokens(mdl.name(bone)))
+        if "floorlight" in words:
+            continue          # a light's glow on the floor is no thing
         out.append((bone, e, words))
-        for size in sizes:
+        for size in sizes if bone not in mdl.objects else ():
             out += [(g, mdl.extent([g]), words) for g in mdl.lump_groups(bone, size)]
     return out
 
@@ -5317,8 +5358,20 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     if not runs:
         return {}
     wanted = set().union(*(r["words"] for r in runs))
-    things = []
-    for bone, e, words in own_things(mdl, wanted, sorted({r["size"] for r in runs})):
+    things, carried = [], {}
+    found = own_things(mdl, wanted, sorted({r["size"] for r in runs}))
+    extents = {k: mdl.extent([k]) for k in thing_parts(mdl) if mdl.extent([k])}
+    area = lambda e: (e[0][1] - e[0][0]) * (e[2][1] - e[2][0])
+    # O4b: what stands on or in a thing rides with it, and is no thing of its own (the machine's glass).
+    for bone, e, words in sorted(found, key=lambda t: -area(t[1])):
+        if not any(bone in r for r in carried.values()):
+            within = set(mdl.under(bone))      # its own parts are in it already
+            carried[bone] = own_room.riders(e, {k: o for k, o in extents.items() if k not in within and area(o) < 0.8 * area(e)}, UNIT)
+    ridden = {k for r in carried.values() for k in r}
+    for bone, e, words in found:
+        mine = [k for k in mdl.under(bone) if k in extents]
+        if bone in ridden or mine and all(k in ridden for k in mine) or bone in mdl.objects and carried.get(mdl.objects[bone][0]):
+            continue      # (no lumps of a thing that carries others: cut into its lumps they were lost)
         (x0, z0), (x1, z1) = lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])
         things.append({"bone": bone, "e": e, "words": words, "class": "piece", "box": ((x0, x1), (z0, z1))})
 
@@ -5328,12 +5381,13 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         e = t["e"]
         size = ((e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT)
         cells = (r["size"][1], r["size"][0]) if q % 2 else r["size"]
-        lumps = [(x0 / UNIT, x1 / UNIT, z0 / UNIT, z1 / UNIT, max((x1 - x0) * (z1 - z0), 1.0)) for (x0, x1, z0, z1), _ in mdl.lumps(t["bone"])]
+        lumps = [(x0 / UNIT, x1 / UNIT, z0 / UNIT, z1 / UNIT, surface_area(tris) / UNIT ** 2) for bone in [t["bone"]] + carried.get(t["bone"], []) for (x0, x1, z0, z1), tris in mdl.lumps(bone)]
         how, what = own_room.fit_to_cells(size, cells, lumps)
         if how == "made":
             return None
         window = tuple((a * UNIT, b * UNIT) for a, b in what) if how == "window" else None
-        return q, window, size_cost(e, q, r["size"])
+        # (what is drawn of a windowed thing is its cells; the cut is a small loss beside a thing that stands whole)
+        return q, window, (0.25 if window else size_cost(e, q, r["size"])) - 0.001 * len(carried.get(t["bone"], []))      # on a tie, the thing that carries the more
     stood = {}
 
     def cost(t, r):
@@ -5349,12 +5403,148 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         if not how:
             continue
         q, window, _ = how
-        others = {k: mdl.extent([k]) for k, b in enumerate(mdl.m["bones"]) if b["parent"] < 0 and k != t["bone"] and mdl.extent([k])}
-        bones = [t["bone"]] + own_room.riders(t["e"], others, UNIT)
+        bones = [t["bone"]] + carried.get(t["bone"], [])
         at = min(r["cells"], key=lambda c: (c[1], c[0]))
         picks.setdefault(r["kind"], {})[(r["size"][0], r["size"][1], at[0], at[1])] = dict(
             item=(0, mdl, t["bone"], t["e"], None, None, 1.0), e=t["e"], q=q, place="own room, the run's own thing", order=0, bones=bones, window=window)
     return picks
+
+
+def own_room_named(name):
+    """The rooms that take their own things and shell first: Oak's Lab and the Pokemon Centers (design own rooms; the other fitting rooms follow)."""
+    return name == "PalletTown_ProfessorOaksLab" or name.endswith("PokemonCenter_1F")
+
+
+def laid_tris(tris, move):
+    """Triangles with each position taken through `move((x, y, z)) -> (x, y, z)`; normals and pictures kept."""
+    memo, out = {}, []
+    for mi, f, cols, nr in tris:
+        if id(cols) not in memo:
+            pos = [move(p) + tuple(p[3:]) for p in cols[0]]
+            memo[id(cols)] = cols.moved(pos) if hasattr(cols, "moved") else {**cols, 0: pos}
+        out.append((mi, f, memo[id(cols)], nr))
+    return out
+
+
+def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, taken, cell_kinds, dest, stem):
+    """O6, O7: ({"floor": {path, box}, "sides": {side: {path}}}, [{path, at, turn, scale}]) of a room that fits its model, written beside its pieces;
+    (None, []) for a room that does not. Boxes and places are in FireRed's cells, edge to edge (cell x spans x..x+1). `taken`: parts the pieces are cut
+    from. `walkable`: FireRed's open cells; `cell_kinds`: the kinds of its cells."""
+    if not mdl.m.get("bones"):
+        return None, []
+    box = room_box(mdl)
+    fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
+    if fitted is None:
+        return None, []
+    _, lay = fitted
+    (mx0, mx1), (mz0, mz1) = box
+    (fx0, fx1), (fz0, fz1) = fr_box
+    middle = ((fx0 + fx1) / 2 * UNIT, FLOOR_Y, (fz0 + fz1) / 2 * UNIT)
+    shell, extras = {"sides": {}}, []
+
+    def written(tris, suffix, centre=middle):
+        file = f"{stem}_{suffix}.glb"
+        write_piece(mdl, texdir, tris, os.path.join(dest, file), centre)
+        return "letsgo/rooms/" + file
+
+    def to_cells(p):
+        x, z = lay(p[0], p[2])
+        return (x * UNIT, p[1], z * UNIT)
+    bones = mdl.m["bones"]
+    tops = thing_parts(mdl)
+    extents = {i: mdl.extent([i]) for i in range(len(bones)) if mdl.extent([i])}
+    floors = [i for i, _ in floor_parts_of(mdl)]
+    flat = [i for i, e in ((k, extents.get(k)) for k in tops) if e and i not in floors and i not in taken and e[1][1] - e[1][0] <= 0.1 * UNIT and abs(e[1][0] - FLOOR_Y) <= FLOOR_REACH
+            and mx0 - FLOOR_REACH <= (e[0][0] + e[0][1]) / 2 <= mx1 + FLOOR_REACH and mz0 - FLOOR_REACH <= (e[2][0] + e[2][1]) / 2 <= mz1 + FLOOR_REACH]
+    for i in list(flat):      # a carpet over a way of FireRed's is left out: the game lays its own mat there
+        (x0, z0), (x1, z1) = lay(extents[i][0][0], extents[i][2][0]), lay(extents[i][0][1], extents[i][2][1])
+        if "carpet" in tokens(mdl.name(i)) and any(x0 < x + 1 and x1 > x and z0 < z + 1 and z1 > z for x, z in warps):
+            flat.remove(i)
+    if floors and room_shell.shell_floor_allowed(name, cell_kinds):
+        under = sorted(set(floors + flat))
+        shell["floor"] = {"path": written(laid_tris(mdl.triangles(under), to_cells), "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
+    faces = wall_faces(mdl, texdir)
+    _, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
+    walls = {f.part for f in room_shell.along_the_side([f for f in faces if f.side and not f.thing], side_lengths(mdl))} if faces else set()
+    on_wall, used = 0.5 * UNIT, set(floors + flat)
+    edges = {"N": (2, mz0, fz0), "W": (0, mx0, fx0), "E": (0, mx1, fx1)}
+    for side, (axis, edge, cell_edge) in edges.items():
+        if not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
+            continue
+        tris, mine = [], set()
+        for i in sorted(set(tops) | walls):
+            e = extents.get(i)
+            if not e or i in taken or i in used and i not in walls:
+                continue
+            fixed = e[axis][0] >= edge - on_wall and e[axis][1] <= edge + on_wall and e[1][0] < top
+            if not (fixed or i in walls):
+                continue
+            kids = [c for c, b in enumerate(bones) if b.get("parent", -1) == i]
+            for t in (mdl.triangles([i], drop=kids) if kids and i in walls else mdl.triangles([i])):
+                p = [t[2][0][v] for v in t[1]]
+                if abs(sum(q[axis] for q in p) / 3 - edge) <= on_wall and min(q[1] for q in p) < top:
+                    tris.append(t)
+                    mine.add(i)
+        if not tris:
+            continue
+        rise = 2.8 * UNIT / (top - FLOOR_Y)      # the storey onto the game's wall height (rooms.rs WALL_HIGH)
+
+        def move(p, axis=axis, edge=edge, cell_edge=cell_edge):
+            x, z = lay(p[0], p[2])
+            out = [x * UNIT, FLOOR_Y + (p[1] - FLOOR_Y) * rise, z * UNIT]
+            out[axis] = cell_edge * UNIT + (p[axis] - edge)
+            return tuple(out)
+        tris = laid_tris(tris, move)
+        if side == "N":
+            length, ways = fx1 - fx0, [(x - fx0, x + 1 - fx0) for x, z in warps if z == fz0]
+        else:
+            length, ways = fz1 - fz0, [(z - fz0, z + 1 - fz0) for x, z in warps if x == (fx0 if side == "W" else fx1 - 1)]
+        if ways:
+            whole, tris = tris, []
+            for a, b in room_shell.beside_ways(length, ways):
+                run = (((fx0 if side == "N" else fz0) + a) * UNIT, ((fx0 if side == "N" else fz0) + b) * UNIT)
+                window = (run, (-1e9, 1e9)) if side == "N" else ((-1e9, 1e9), run)
+                tris += clip_to_window(whole, window)[0]
+        if tris:
+            shell["sides"][side] = {"path": written(tris, f"shell_{side.lower()}")}
+            used |= mine
+    # O7: what FireRed has no cell for.
+    pieces = {tuple(c) for p in plan for c in p["cells"]}
+    held = {"N": [], "W": [], "E": []}
+    for p in plan:
+        if scoped(kinds.get(p["kind"], {}), name).get("class") == "wall":
+            for x, z in p["cells"]:
+                if z <= fz0:
+                    held["N"].append((x - fx0, x + 1 - fx0))
+                elif x <= fx0:
+                    held["W"].append((z - fz0, z + 1 - fz0))
+                elif x >= fx1 - 1:
+                    held["E"].append((z - fz0, z + 1 - fz0))
+    taken_under = set()
+    for i in taken:
+        taken_under |= set(mdl.under(i))
+    for i in tops:
+        e = extents.get(i)
+        if not e or i in used or i in taken_under or i in walls or e[1][0] >= FLOOR_Y + 2.8 * UNIT or e[1][1] <= FLOOR_Y:
+            continue
+        (x0, z0), (x1, z1) = lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])
+        if x1 <= fx0 or x0 >= fx1 or z1 <= fz0 - 0.5 or z0 >= fz1:
+            continue          # outside the room
+        side = next((k for k, (axis, edge, _) in edges.items() if abs((e[axis][0] + e[axis][1]) / 2 - edge) <= on_wall and e[axis][1] - e[axis][0] <= 0.25 * UNIT), None)
+        at = [(x0 + x1) / 2, (z0 + z1) / 2]
+        if side and e[1][0] >= FLOOR_Y + 0.5 * UNIT:      # hung: slid onto wall no FireRed wall thing holds
+            k, origin, length, width = (0, fx0, fx1 - fx0, x1 - x0) if side == "N" else (1, fz0, fz1 - fz0, z1 - z0)
+            to = own_room.slide_onto(length, width, at[k] - origin, held[side])
+            if to is None:
+                continue
+            at[k] = origin + to
+            held[side].append((to - width / 2, to + width / 2))
+        elif not own_room.stands_on_blocked(((x0, x1), (z0, z1)), lambda x, z: (x, z) not in walkable, pieces):
+            continue          # over a walked cell: never drawn
+        centre = ((e[0][0] + e[0][1]) / 2, FLOOR_Y, (e[2][0] + e[2][1]) / 2)
+        extras.append({"path": written(mdl.triangles([i]), f"extra_{len(extras)}", centre), "at": [round(at[0], 3), round(at[1], 3)], "turn": 0, "scale": 1.0,
+                       "source": mdl.key + ":" + mdl.name(i)})
+    return (shell if shell.get("floor") or shell["sides"] else None), extras
 
 
 def make_rooms(run, rooms, log=print, announce=None):
@@ -5532,9 +5722,10 @@ def make_rooms(run, rooms, log=print, announce=None):
         flights = set()   # furn-made-by-rule: the stairs kinds made as a flight (borrowed-furn-b's stairs_up_piece)
         left_why = None
         # O3, O4: in a room that fits its model, each run of a kind takes its own thing from that model.
-        walked = set(room_kinds.walkable) | {tuple(c) for p in plans[name] for c in p["cells"]}
+        # (the walked cells and the standing furniture's; a thing hung in the wall row is no part of the floor)
+        walked = set(room_kinds.walkable) | {tuple(c) for p in plans[name] for c in p["cells"] if table["kinds"].get(p["kind"], {}).get("class") in ("piece", "cushion")}
         fr_box = ((min(x for x, _ in walked), max(x for x, _ in walked) + 1), (min(z for _, z in walked), max(z for _, z in walked) + 1)) if walked else None
-        twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box else {}
+        twins_of = own_picks(own, plans[name], table["kinds"], fr_box, name) if fr_box and own_room_named(name) else {}
         for kind, want in sorted(kinds.items()):
             TAKEN_BASES[0] = frozenset() if frozen(name) else taken_bases(chosen)      # (a released room keeps what it shipped)
             TIDY[0] = table["kinds"][kind]["class"] == "piece" and not (kind.endswith(" up") or kind.endswith(" down") or kind == "stairs")
@@ -6400,6 +6591,27 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         for kind, cells in unaccounted(plans[name], entry):
             log(f"rooms: {name}: ACCOUNT: FireRed's {kind} at {cells} has no piece")
+        if own_room_named(name) and fr_box:
+            # O6, O7: the room's own floor and sides, and what FireRed has no cell for.
+            taken = set()
+            for ch in chosen.values():
+                if ch["mdl"].key == own.key:
+                    taken |= {b for b in (ch["bone"], ch["under"]) if b is not None}
+            for (room_name, _), picks in alts_of.items():
+                if room_name == name:
+                    for t in picks.values():
+                        if t["item"][1].key == own.key:
+                            taken |= set(t.get("bones", [t["item"][2]]))
+            taken = {own.objects[b][0] if b in own.objects else b for b in taken}
+            cell_kinds = {fr_kind_at(fr, table, [x, z], rooms_data["corrections"], name) for x, z in walked}
+            shell, extras = shell_and_extras(own, texdir, name, plans[name], table["kinds"], fr_box, set(room_kinds.walkable), {tuple(w["at"]) for w in fr.get("warps", [])},
+                                             taken, cell_kinds, dest, stem)
+            if shell:
+                entry["shell"] = shell
+                log(f"rooms: {name}: its own {'floor, ' if 'floor' in shell else ''}sides {sorted(shell['sides'])}")
+            if extras:
+                entry["extras"] = extras
+                log(f"rooms: {name}: {len(extras)} thing(s) FireRed has no cell for: {[e['source'] for e in extras]}")
         manifest["rooms"][name] = entry
 
     while WAY_NOTES:

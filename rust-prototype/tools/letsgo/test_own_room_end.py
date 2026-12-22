@@ -11,7 +11,8 @@ U = R.UNIT
 
 # name, material, (x0, x1, y0, y1, z0, z1) in cells
 PARTS = [("floor01", "floor01", (0, 8, -0.01, 0, 0, 8)), ("desk_01", "desk01_a", (1.05, 2.95, 0, 0.8, 1.05, 1.95)),
-         ("fb2558c0fb2558c0", "table01_a", (4.05, 5.95, 0, 0.7, 4.05, 4.95))]
+         ("fb2558c0fb2558c0", "table01_a", (4.05, 5.95, 0, 0.7, 4.05, 4.95)), ("wall1", "paint01_a", (0, 8, 0, 3, -0.1, 0)),
+         ("coats", "cloth01_a", (6.1, 6.9, 0, 1.5, 0.05, 0.6)), ("board_on_wheels", "metal01_a", (2.1, 2.9, 0, 1.5, 6.1, 6.6))]
 
 
 def box(x0, x1, y0, y1, z0, z1):
@@ -51,6 +52,7 @@ def write_box(mdl, texdir, tris, out, centre):
 
 def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "Model", Study)
+    monkeypatch.setattr(R, "own_room_named", lambda name: name == NAME)
     monkeypatch.setattr(R, "textures_for", lambda romfs, folder, work: str(tmp_path))
     for none in ("ground_texture", "base_texture", "floor_texture", "water_texture"):
         monkeypatch.setattr(R, none, lambda *a, **k: (None, None))
@@ -59,6 +61,10 @@ def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "write_piece", write_box)
     monkeypatch.setattr(R.material_anim, "write_piece_sidecar", lambda *a, **k: None)
     monkeypatch.setattr(R, "model_anim_file", lambda *a, **k: None)
+    monkeypatch.setattr(R, "see_through", lambda *a, **k: False)
+    monkeypatch.setattr(R.gf2glb, "choose", lambda shader, mat, m, a, b: (shader, None))
+    monkeypatch.setattr(R.gf2glb, "tex_name", lambda m, mat, shader: "paint")
+    (tmp_path / "paint.png").write_bytes(b"")
     os.makedirs(tmp_path / "romfs" / "bin" / "field" / "model" / "r000")
     os.makedirs(tmp_path / "out" / "rooms")
     with open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8") as f:
@@ -71,7 +77,11 @@ def test_a_made_up_room_goes_to_its_end(tmp_path, monkeypatch):
              "tilesets": ["gTileset_Building", "gTileset_GenericBuilding1"], "warps": []}
     run = types.SimpleNamespace(romfs=str(tmp_path / "romfs"), proto=PROTO, rooms_data=rooms_data, plans={NAME: plan}, pinned={}, table=table, world={NAME: world},
                                 work=str(tmp_path / "work"), dest=str(tmp_path / "out" / "rooms"), folders=["r000"], cache={})
-    pieces = R.make_rooms(run, [{"map": NAME, "building": "house", "letsgo": "r000/room"}], log=lambda *_: None)["rooms"][NAME]["pieces"]
+    made = R.make_rooms(run, [{"map": NAME, "building": "house", "letsgo": "r000/room"}], log=lambda *_: None)["rooms"][NAME]
+    # T8: the floor and the north side are the model's own; a standing thing is drawn only on blocked cells, so here (all walked) none is.
+    assert made["shell"]["floor"]["box"] == [[0, 0], [8, 8]] and "N" in made["shell"]["sides"]
+    assert not made.get("extras"), made.get("extras")
+    pieces = made["pieces"]
     for kind, source, at in (("desk", "desk_01", [1, 1]), ("table", "fb2558c0fb2558c0", [4, 4])):
         entry = pieces[kind]
         assert entry["found"].startswith("own room, the run's own thing"), entry["found"]
