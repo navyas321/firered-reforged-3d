@@ -9794,6 +9794,7 @@ def main(romfs, out, work, only=None, log=print):
                 print(f'field: the released maps are copied from the cache (key {cache_key[:12]}), not made again', flush=True)
             else:
                 before = released_cache_snapshot(out) if cache else None
+                stamps = mips.file_stamps(out) if os.path.isdir(out) else {}      # what this stage writes is what it hashes again
                 if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
                     path_ = os.path.join(out, 'scenery.json')
                     held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
@@ -9820,7 +9821,8 @@ def main(romfs, out, work, only=None, log=print):
                 released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
                 # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
                 # entries kept the released bytes' hashes).
-                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out)), import_cache.HashMemory(cache) if cache else None):
+                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out)), import_cache.HashMemory(cache) if cache else None,
+                                              since=stamps, of=[m for m, v in MAPS.items() if v.get('released')]):
                     print(f'scenery.json: {p} hashed again', flush=True)
                 if cache:
                     released_cache_store(cache, cache_key, out, before, bool(named))

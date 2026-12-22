@@ -183,6 +183,28 @@ def test_a_file_written_again_gets_its_new_hash_in_scenery_json(monkeypatch):
         mips.rehash_manifest(manifest, assets)
 
 
+def test_a_stage_hashes_what_it_wrote_and_the_released_maps_and_leaves_the_rest():
+    """The released maps' stage read every file of 158 maps while its workers waited. With the folder's stamps from the stage's start,
+    a file written since (or new) is hashed again and caught, a released map's is hashed whatever its stamp, the others keep their entry."""
+    import hashlib
+    import json
+    assets = tempfile.mkdtemp()
+    out = os.path.join(assets, 'letsgo')
+    os.makedirs(out)
+    files = ('pallet_0.glb', 'route10_0.glb', 'route2_0.glb', 'route2_1.glb')
+    for n in files:
+        open(os.path.join(out, n), 'wb').write(b'as made')
+    sha = lambda n: hashlib.sha256(open(os.path.join(out, n), 'rb').read()).hexdigest()
+    manifest = os.path.join(out, 'scenery.json')
+    stale = '0' * 64      # an entry that would change if its file were read
+    json.dump({'m': {'scenes': [{'path': 'letsgo/' + n, 'sha256': stale} for n in files]}}, open(manifest, 'w'), indent=1)
+    began = mips.file_stamps(out)
+    open(os.path.join(out, 'route2_1.glb'), 'wb').write(b'written in the stage')
+    assert mips.rehash_manifest(manifest, assets, since=began, of=['pallet', 'route1']) == ['letsgo/pallet_0.glb', 'letsgo/route2_1.glb']
+    got = {e['path']: e['sha256'] for e in json.load(open(manifest))['m']['scenes']}
+    assert got['letsgo/route2_1.glb'] == sha('route2_1.glb') and got['letsgo/route10_0.glb'] == stale == got['letsgo/route2_0.glb']
+
+
 def test_a_picture_written_again_keeps_its_bytes_and_a_grey_one_stops_the_import():
     k = mips.picture(_png(leaf()))
     assert mips.picture(k) == k
