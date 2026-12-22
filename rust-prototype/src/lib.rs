@@ -690,6 +690,10 @@ pub struct Respawn {
 }
 impl World {
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
+        Self::load_keeping(path, &|_, n| n.always_there())
+    }
+    /// `load`, keeping on each map (its id first) the people `keep` says are there.
+    pub fn load_keeping(path: &std::path::Path, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<Self, String> {
         let mut w: Self =
             serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
@@ -697,7 +701,7 @@ impl World {
         // flag is not placed, as before the import kept them. A Story game's people are the actors (actors.rs), the
         // same objects by local id, present when their flag is clear.
         for m in &mut w.maps {
-            m.npcs.retain(Npc::always_there);
+            m.npcs.retain(|n| keep(&m.id, n));
         }
         // BUG-4ad0d9d7: each map gets its two tilesets' attribute tables, shared, for `set_metatile` (FireRed reads a cell's behaviour from the
         // metatile on it). An import that kept the tables keeps one for every tileset a map names: a map without is a broken import.
