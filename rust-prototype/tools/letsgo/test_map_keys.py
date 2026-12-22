@@ -481,3 +481,40 @@ def test_a_file_inside_an_area_folder_and_the_python_are_in_the_keys(tmp_path):
     assert import_cache.romfs_identity(str(romfs)) != base, 'a file inside an area folder changed and the identity stood'
     src = open(os.path.join(HERE, 'map_keys.py'), encoding='utf-8').read()
     assert 'sys.version_info' in src and 'requirements.txt' in src
+
+
+def _has_pair_key(v):
+    if isinstance(v, dict):
+        return any(isinstance(k, tuple) or _has_pair_key(x) for k, x in v.items())
+    return isinstance(v, (list, tuple)) and any(_has_pair_key(x) for x in v)
+
+
+def test_every_row_of_the_real_table_has_sources_and_only_pair_keyed_text_is_new():
+    """key-pair-stop (BUG: 1.3.2's install test stopped at Route 16): Route 17's row keys dicts by cell pairs, which json refuses; every map beside it stopped too."""
+    import import_letsgo_field as ilf
+    with open(os.path.join(HERE, '..', '..', 'data', 'world.json'), encoding='utf-8') as f:
+        maps = {m['id']: m for m in json.load(f)['maps']}
+    paired = 0
+    for mid in ilf.MAPS:
+        text = ilf.map_sources(mid, ['row'], maps)
+        assert text == ilf.map_sources(mid, ['row'], maps), mid
+        near = [[n, maps.get(n), ilf.MAPS.get(n)] for n in sorted(ilf.neighbours_of(mid, maps))] if mid in maps else []
+        whole = [['row'], maps.get(mid), ilf.MAPS.get(mid), near]
+        if _has_pair_key(whole):
+            paired += 1
+        elif mid in maps:
+            assert text == json.dumps(whole, sort_keys=True, default=str), f'{mid}: its key would move'
+    assert paired, 'the table has a row keyed by cell pairs (route17): this test reads it'
+
+
+def test_a_neighbour_with_pair_keys_stops_nothing_and_an_unwritable_key_is_no_key(importer, monkeypatch, capsys):
+    ilf, out, maps = importer
+    monkeypatch.setattr(ilf, 'neighbours_of', lambda mid, maps: {'m2'} if mid == 'm1' else set())
+    monkeypatch.setattr(ilf, 'MAPS', {'m1': {}, 'm2': {'lane_no_ground': {(2, 0): 'why', (6, 137): 'why'}}, 'm3': {}})
+    map_keys.RECORDED['m1'] = ['mod:f']
+    ilf.record_key('m1', ['r1'], maps, out, 'romfs')
+    assert os.path.exists(os.path.join(out, 'm1_key.json'))
+    monkeypatch.setattr(ilf, 'MAPS', {'m1': {}, 'm2': {object(): 1}, 'm3': {}})
+    map_keys.RECORDED['m2'] = ['mod:f']
+    ilf.record_key('m2', ['r2'], maps, out, 'romfs')
+    assert 'no key for m2' in capsys.readouterr().out and not os.path.exists(os.path.join(out, 'm2_key.json'))
