@@ -187,7 +187,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
-- Rooms: The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
 - Maps: Vermilion City's two harbour posts are not drawn.
