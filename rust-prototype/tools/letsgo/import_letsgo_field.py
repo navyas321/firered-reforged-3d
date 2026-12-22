@@ -47,7 +47,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, doorless_houses  # noqa: E402
+import gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
@@ -2921,6 +2921,39 @@ def second_copy(models, cands, entry, fm, ground, taken=(), pinned=False):
     return pl
 
 
+def harbour_entry(fm, entry):
+    """Whether a way in is into a Sevii ferry harbour's room (the warp at its cell leads to `*_harbor`)."""
+    return any(tuple(w['at']) == tuple(entry['at']) and w['map'].endswith('_harbor') for w in fm.get('warps', ()))
+
+
+def harbour_copy(models, cands, entry, fm, ground):
+    """harbour-buildings (1.3.2): a harbour no house of the map fits at a building's own scales takes the first house of the candidates whose door faces the way
+    one comes out, smallest first, made the size of FireRed's harbour cells (each axis on its own, never larger than it is), its door at the entry; smaller by
+    tenths while it still stands on a cell one walks on. None when no candidate's door faces that way."""
+    side = way_out_side(fm, entry)
+    xs, zs = [c[0] for c in entry['cells']], [c[1] for c in entry['cells']]
+    want = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
+    for cand in sorted(cands, key=lambda c: building_area(models, c[0], c[1])):
+        rec, d = cand[0], cand[1]
+        if side and d.get('opening') != side:
+            continue
+        parts = building_parts(models, rec, d)
+        keep = building_of(models, rec, d)
+        if not parts:
+            continue
+        src, dst = world_fit.door_face(d), world_fit.entry_face(entry, d['opening'])
+        cover = area_rules.covered_cells(parts, src, dst, 1.0, ground, tall=True)
+        if not cover:
+            continue
+        have = (max(c[0] for c in cover) - min(c[0] for c in cover) + 1, max(c[1] for c in cover) - min(c[1] for c in cover) + 1)
+        kx, kz = (min(1.0, w / h) for w, h in zip(want, have))
+        for shrink in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5):
+            cells, dy = area_rules.placed_cells(parts, src, dst, 1.0, ground, fm, entry['cells'], kx=kx * shrink, kz=kz * shrink, walked_only=True)
+            if not cells:
+                return dict(rec=rec, door=d, keep=keep, scale=1.0, dy=dy, src=src, dst=dst, cells=[], shrunk=True, axis=(kx * shrink, kz * shrink))
+    return None
+
+
 def row_house_copy(entry, entries, own_doors):
     """A house entry that no door and no building of its map pairs with (Saffron's Copycat house, (22, 14): Let's Go's town has no door within eight cells of it) takes a
     copy of the map's own row house: the (model record, door) of the nearest house entry whose building was made from a row of houses, else None."""
@@ -5233,6 +5266,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     pl, bound = None, False
                 else:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building fits by SF-4e: {pl["rec"]["name"]} {pl["door"]["node"]} as on next/0.17.0 (bound)')
+        if pl is None and cands and harbour_entry(fm, e):
+            pl = harbour_copy(models, cands, e, fm, ground_final)
+            if pl is not None:
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): the harbour takes {pl["rec"]["name"]} {pl["door"]["node"]} in the box of its own cells (harbour-buildings)')
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
             report['no_building'] = report.get('no_building', []) + [list(e['at'])]
@@ -8214,6 +8251,11 @@ def wet_unit_made(unit):
         ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g) if sea_ is not None else frozenset()      # BANK-RING: the waters inside the map (rule P's own gate)
         wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
+        with open(path, encoding='utf-8') as fh:
+            left = json.load(fh)
+        if not (MAPS.get(mid) or {}).get('released') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
+            with open(path, 'w', encoding='utf-8') as fh:
+                json.dump(left, fh, indent=1)
         riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
