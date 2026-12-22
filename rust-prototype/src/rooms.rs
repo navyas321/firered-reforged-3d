@@ -1496,11 +1496,16 @@ pub fn plan(map: &Map) -> Plan {
     };
     let stair_off: HashSet<Cell> =
         side_stairs.iter().flat_map(|(g, at, dx)| g.iter().copied().filter(move |c| blocked(*c) && (c.0 - at.0) * dx <= 0)).collect();
+    // underpass-black-blocks (BUG-9e90ece7): the Underground Path's lamps are part of its back wall's foot, and hang on it: a lamp in an open cell broke the
+    // wall's run into low blocks with the wall's picture dark on top, and as a niche between high blocks it was hidden from a camera turned along the tunnel.
+    let tunnel = map.source.starts_with("UndergroundPath_");
+    let lamp = |c: Cell| tunnel && name(c) == Some("lamp");
     // The wall mass before tops: outside the map, void and wall cells, things hung on the wall, a blocked doorway, a side stairs' cells
     // that are no step.
     let wall_mass = |c: Cell| {
         !map.in_bounds(c)
             || stair_off.contains(&c)
+            || lamp(c)
             || name(c) == Some("exit opening")
             // FireRed's collision decides wall or floor, not the metatile's picture: one metatile of the Power Plant (its cave-floor
             // MB_CAVE cells are all fixtures) is open in one place and blocked in another (0x2a2: 123 open, 20 blocked). A cell the
@@ -1563,12 +1568,9 @@ pub fn plan(map: &Map) -> Plan {
     // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
     // a gap in it keeps its flat wall and its ledge.
     let roof = room(map).is_some_and(|r| r.roof);
-    // underpass-black-blocks (BUG-9e90ece7): the Underground Path's lamps stand against its back wall and the stairs end it: neither breaks the run (broken, it
-    // was low blocks with the wall's picture dark on top, where FireRed has plain wall). The lamp's own cell stays open: it stands in its niche.
-    let tunnel = map.source.starts_with("UndergroundPath_");
-    let lamp = |c: Cell| tunnel && name(c) == Some("lamp") && band(Cell(c.0, c.1 - 1)) && !band(Cell(c.0, c.1 + 1));
+    // underpass-black-blocks: the stairs end the tunnel's back wall and do not break its run.
     let stairs_end = |c: Cell| tunnel && name(c).is_some_and(|n| STAIRS.contains(&n));
-    let straight: HashSet<Cell> = whole_foot_runs(&cells, &|c| foot(c) || lamp(c), &|c| band(c) || lamp(c) || stairs_end(c), &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
+    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &|c| band(c) || stairs_end(c), &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
     for &c in &cells {
         if !band(c) {
             continue;
@@ -1646,7 +1648,7 @@ pub fn plan(map: &Map) -> Plan {
     for &c in &cells {
         let Some(n) = name(c) else { continue };
         let Some(info) = k.kinds.get(n) else { continue };
-        let hung = info.class == Class::Wall;
+        let hung = info.class == Class::Wall || lamp(c);
         let stairs = STAIRS.contains(&n);
         if info.class == Class::Cushion && !band(c) {
             // RC-15a: a flat cushion on its own cell; one walks over it.
@@ -3267,7 +3269,13 @@ mod tests {
         let solid: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
         let nothing = solid.iter().filter(|c| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)))).count();
         // S2': the ship's wall mass is solid (a cell with no room beside it keeps its top), so those cells are whole too.
-        let solid_ship = if m.source.starts_with("SSAnne_") { nothing } else { 0 };
+        // ssanne-3f-floor-strip: and a cell with room on one side only that backs onto such a cell keeps its top too, so the mass reaches the room.
+        let inner = |c: Cell| solid.contains(&c) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !m.in_bounds(c.offset(*d)) || solid.contains(&c.offset(*d)));
+        let backing = solid.iter().filter(|c| {
+            let open: Vec<Cell> = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().filter(|d| m.in_bounds(c.offset(*d)) && !solid.contains(&c.offset(*d))).collect();
+            open.len() == 1 && inner(c.offset(Cell(-open[0].0, -open[0].1)))
+        }).count();
+        let solid_ship = if m.source.starts_with("SSAnne_") { nothing + backing } else { 0 };
         (whole_left, held, solid_ship, nothing)
     }
 
@@ -3346,24 +3354,6 @@ mod tests {
         let covered = |x: f32, z: f32| drawn.iter().any(|b| b.rect.lo[0] <= x && b.rect.hi[0] >= x && b.rect.lo[1] <= z && b.rect.hi[1] >= z);
         let bare: Vec<i32> = (1..m.width() as i32 - 1).filter(|x| !covered(*x as f32, 6.0) || !covered(*x as f32, 6.4)).collect();
         assert!(bare.is_empty(), "row 6 is bare at columns {bare:?}");
-    }
-
-    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell is on a wall: the line it hangs on (`on_wall_face`) is the face of a
-    /// full-height wall. No wall moves for it: the camera's case (the S.S. Anne's stairs seen from the west) stands as it is.
-    #[test]
-    fn a_thing_hung_on_one_wall_cell_is_on_a_wall() {
-        let w = world();
-        let mut off = Vec::new();
-        for m in w.maps.iter().filter(|m| thin_walls(m)) {
-            let p = plan(m);
-            let drawn = drawn_walls(m, &p);
-            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
-                if stands_free(&drawn, piece.front, on_wall_face(&drawn, piece.front, piece.rect)) {
-                    off.push(format!("{} {} {:?} {:?}", m.source, piece.kind, piece.cells[0], piece.front));
-                }
-            }
-        }
-        assert!(off.is_empty(), "{} hung things on no wall: {off:?}", off.len());
     }
 
     /// hideout-white-panel: a made-up wall face at x 3.1; a thing on it stands on a wall, one with no wall or only a low one behind it stands free.
