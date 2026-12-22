@@ -188,7 +188,7 @@ def test_building_never_cut_or_hidden():
 def test_the_importer_runs_rule_f_in_the_footprint_fit_and_rule_b_before_a_building_is_made():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     assert "area_rules.block_fit(cluster, fm, ground_final, free, lift)" in src
-    assert "pl = over_walked_building(pl, rec, d, e, fm, ground_final, jp, models, mid, log)" in src
+    assert "pl = over_walked_building(pl, rec, d, e, fm, ground_final, models, mid, log)" in src
     assert "area_rules.building_over_walked(placed, fm, ground_final, free, OUTWARD[d['opening']]" in src
     assert "aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, entry_cells, ground_final, lift)" in src
 
