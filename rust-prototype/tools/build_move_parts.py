@@ -286,6 +286,16 @@ OWN_FORMS = {
     'MOVE_HARDEN': ['wall', 'glow_user'],
     'MOVE_HAZE': ['mist_mid', 'smoke_mid'],      # the fog scrolls over the whole screen and all battlers blend to black
     'MOVE_PSYCHIC': ['ring_in', 'eye'],
+    # BUG-08145ec0 (generic-move-looks): the four that were left on the plain splat. FireRed's scripts for POUND, DOUBLE SLAP and MIRROR MOVE (it runs POUND's) draw only
+    # the hit splat, and POWER TRIP (an added Gen 9 move, paired with PURSUIT's splat-only script) has none: each takes the form of the kit that says what the move does,
+    # chosen by its type and category (Let's Go's and Brilliant Diamond's own hit effects for the moves are a fist, a palm, a copy and a dark surge).
+    #   POUND (NORMAL, physical): the fist that lands, then the hit;  DOUBLE SLAP (NORMAL, physical, 2 to 5 hits): the open paw, then the hit;
+    #   MIRROR MOVE (FLYING, status): the copy of the user (`afterimage`) and the ring it casts;  POWER TRIP (DARK, physical, stronger with the user's boosts): the glow of
+    #   the boosts on the user, the dark shade the target stands in (PURSUIT's), then the hit.
+    'MOVE_POUND': ['fist', 'splat'],
+    'MOVE_DOUBLE_SLAP': ['paw', 'splat'],
+    'MOVE_MIRROR_MOVE': ['afterimage', 'ring_user'],
+    'MOVE_POWER_TRIP': ['glow_user', 'shade', 'splat'],
 }
 
 

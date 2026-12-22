@@ -468,6 +468,14 @@ mod tests {
         assert_eq!(pic_key("TRAINER_PIC_SCIENTIST"), Some("tr0044_00_researcher"), "Let's Go's own researcher, not the lab townsman");
         assert!(!table().is_own_class("TRAINER_PIC_RANGER_M") && !table().is_own_class("TRAINER_PIC_BUG_CATCHER"));
     }
+    /// scientist-own-model (receipts 12-21): #1394 gave the Scientist trainer picture Let's Go's own researcher, but the object picture a scientist is placed with
+    /// (OBJ_EVENT_GFX_SCIENTIST) still drew the lab townsman (tr0086_00_nresearcher). Every scientist on a map is the researcher; CELIO, whom Let's Go does not model, keeps
+    /// the lab townsman.
+    #[test]
+    fn a_scientist_placed_on_a_map_is_lets_gos_own_researcher() {
+        assert_eq!(model_key("OBJ_EVENT_GFX_SCIENTIST"), Some("tr0044_00_researcher"), "not the lab townsman");
+        assert_eq!(pic_key("TRAINER_PIC_SCIENTIST"), model_key("OBJ_EVENT_GFX_SCIENTIST"), "the class picture and the placed picture are one model");
+    }
     /// A person's picture marked with its class is drawn by the class's row; an unmarked class keeps the picture.
     #[test]
     fn a_picture_marked_with_an_own_class_is_that_class_s_model() {
@@ -840,7 +848,7 @@ mod tests {
         let mut pairs = 0;
         for (pic, row) in &t.pics {
             // A row marked `own` is the CLASS's own model, which differs from the shared walking picture of the object kind by design
-            // (TRAINER_PIC_SCIENTIST is Let's Go's researcher, the object kind SCIENTIST the lab townsman): every other pair is still checked.
+            // (a class row's pack may differ from the walking picture's): every other pair is still checked.
             if row.own {
                 continue;
             }

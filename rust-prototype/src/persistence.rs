@@ -34,6 +34,10 @@ use std::path::{Path, PathBuf};
 /// How long the line of a save's success stays after it has been printed: SetSaveDialogDelayTo60Frames (start_menu.c 668, called at 813 by SaveDialogCB_PrintSaveResult)
 /// and SaveDialog_Wait60FramesOrAButtonHeld (671-687) count 60 game frames. Not counted here: the jingle (SE_SAVE, 829) and the A button that ends it early.
 pub const SAVE_LINE_FRAMES: f32 = 60.;
+/// The hook of a save's result line: `SE_SAVE` when it is saved, `SE_BOO` when it could not be.
+pub fn save_hook(saved: bool) -> &'static str {
+    if saved { "save" } else { "save.fail" }
+}
 /// A note that is no save's success (a save's error, which FireRed holds for 60 frames and then for A: SaveDialog_Wait60FramesThenCheckAButtonHeld, 849; a
 /// rules change; a notice): 240 game frames, as long as the 4 seconds it was.
 pub const NOTE_FRAMES: f32 = 240.;
@@ -116,6 +120,8 @@ pub(super) struct Session {
     /// One line for the text box and the game frames it still shows ("RED saved the game."): counted by `count_notice_down` in the game's own frames
     /// (59.7 a second at game speed 1), not in the seconds of the clock on the wall.
     pub notice: Option<(String, f32)>,
+    /// The sounds a save asked for since the sound system last took them (`say_saved`): hooks of sound_hooks.rs.
+    pub sounds: Vec<&'static str>,
     /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
     pub autosave: bool,
     /// What the last good save held (a mark of the game's content, see `content_mark`) and when it was written: quitting
@@ -569,6 +575,7 @@ impl Session {
             loaded_from: None,
             error: String::new(),
             notice: None,
+            sounds: Vec::new(),
             autosave: false,
             saved: None,
             save_failed: false,
@@ -899,6 +906,14 @@ impl Session {
     /// Save now (SAVE or F5). Returns FireRed's line for the text box (save.inc gText_PlayerSavedTheGame).
     /// Over another game's save (asked first, V3-3 / V3-10) nothing of that game is left: once this save is
     /// whole, the previous file holding it is deleted too.
+    /// The line a save the player asked for leaves in the text box, and its sound: "saved the game" plays `SE_SAVE` and a failure `SE_BOO` as the line is
+    /// printed (start_menu.c 821 and 841). An autosave is the game's own and is silent: it does not come through here.
+    pub fn say_saved(&mut self, saved: &Result<String, String>) {
+        let ok = saved.is_ok();
+        let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
+        self.notice = Some((line, if ok { SAVE_LINE_FRAMES } else { NOTE_FRAMES }));
+        self.sounds.push(save_hook(ok));
+    }
     pub fn save_now(&mut self, game: &Game) -> Result<String, String> {
         if !self.active {
             return Err("Saving is off for this run".into());
@@ -1181,6 +1196,27 @@ pub(crate) mod tests {
         }
         count_notice_down(&mut replayed, &mut carry, game_time_of(true, 0.5, 2.), false);
         assert!(replayed.is_none(), "after the 60th replay update");
+    }
+
+    /// AUDIO-CENSUS must-fix 10: a save the player asked for plays SE_SAVE with its line, a failed one SE_BOO and its reason; the line is the same.
+    #[test]
+    fn a_save_the_player_asked_for_has_its_sound_and_a_failed_one_its_own() {
+        use firered_native_prototype::sound_hooks::{Sound, lookup};
+        let world = world();
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-savesound-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(base.join("s.json"), true, &mut game, &world, 5);
+        let saved = session.save_now(&game);
+        session.say_saved(&saved);
+        assert_eq!(session.sounds, ["save"]);
+        assert_eq!(session.notice.as_ref().map(|n| n.1), Some(SAVE_LINE_FRAMES));
+        session.sounds.clear();
+        session.say_saved(&Err("disk full".into()));
+        assert_eq!(session.sounds, ["save.fail"]);
+        assert_eq!(session.notice, Some(("Could not save: disk full".to_string(), NOTE_FRAMES)));
+        assert_eq!(lookup("save"), Some(Sound::Effect("SE_SAVE")));
+        assert_eq!(lookup("save.fail"), Some(Sound::Effect("SE_BOO")));
     }
 
     /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last

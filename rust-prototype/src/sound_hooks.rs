@@ -5,8 +5,8 @@
 //! that names an effect or a fanfare always has its file.
 //!
 //! FireRed's own choices, read from its code and not guessed: every menu sound is `SE_SELECT` (the cursor, A and B alike:
-//! `PlaySE(SE_SELECT)` in 32 places of the menu code, 67 in the battle's), a refusal is `SE_FAILURE`, and a text box makes
-//! no sound of its own when it advances.
+//! `PlaySE(SE_SELECT)` in 32 places of the menu code, 67 in the battle's), a refusal is `SE_FAILURE`, and a text box
+//! advancing on A or B plays `SE_SELECT` too (text.c 560-563, 578-581; the earlier ruling that it plays none was a wrong reading).
 use crate::sound::{Sounds, song_number};
 
 /// What a hook plays.
@@ -26,7 +26,9 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("menu.back", Sound::Effect("SE_SELECT")),
     ("menu.refuse", Sound::Effect("SE_FAILURE")),
     ("menu.open", Sound::Effect("SE_WIN_OPEN")),
-    ("bag.open", Sound::Effect("SE_WIN_OPEN")),
+    // The BAG's own cursor and pocket (item_menu.c 681, 1134, 1141): not the common SE_SELECT.
+    ("bag.cursor", Sound::Effect("SE_BAG_CURSOR")),
+    ("bag.pocket", Sound::Effect("SE_BAG_POCKET")),
     ("item.use", Sound::Effect("SE_USE_ITEM")),
     // The battle's turn (Cmd_effectivenesssound: battle_script_commands.c 1894 to 1921).
     ("hit.normal", Sound::Effect("SE_EFFECTIVE")),
@@ -88,8 +90,13 @@ pub const HOOKS: &[(&str, Sound)] = &[
     ("pc.login", Sound::Effect("SE_PC_LOGIN")),
     ("pc.on", Sound::Effect("SE_PC_ON")),
     ("pc.off", Sound::Effect("SE_PC_OFF")),
+    // start_menu.c 821 and 841: the line "saved the game" and a save that failed.
+    ("save", Sound::Effect("SE_SAVE")),
+    ("save.fail", Sound::Effect("SE_BOO")),
     ("shop", Sound::Effect("SE_SHOP")),
     ("door", Sound::Effect("SE_DOOR")),
+    // DoWarp (field_fadetransition.c 541) and Task_StairWarp (818): a mat, a cave's mouth, a ladder and a stairs.
+    ("exit", Sound::Effect("SE_EXIT")),
     ("bump", Sound::Effect("SE_WALL_HIT")),
     ("ledge", Sound::Effect("SE_LEDGE")),
     // fldeff_poison.c FldEffPoison_Start: PlaySE(SE_FIELD_POISON) each time a step's poison acts.
@@ -178,6 +185,61 @@ mod tests {
             }
         }
         assert!(lookup("menu.cursor").is_some() && lookup("hit.super").is_some() && lookup("no.such").is_none());
+    }
+
+    /// The hooks that are reached by FireRed's own name and not by the hook's: a script's or a battle line's `playse`/`fanfare`
+    /// (`fanfare_hook` finds the fanfare's hook from its name; a line's `{PLAY_SE SE_FLEE}` names the effect). Each says how.
+    const REACHED_BY_NAME: &[(&str, &str)] = &[
+        ("flee", "a battle line's {PLAY_SE SE_FLEE} (battle_director.rs)"),
+        ("item.received", "`fanfare_hook` from a script's fanfare MUS_OBTAIN_ITEM"),
+        ("item.key", "`fanfare_hook` from a script's fanfare MUS_OBTAIN_KEY_ITEM"),
+        ("item.tm", "`fanfare_hook` from a script's fanfare MUS_OBTAIN_TMHM"),
+        ("move.forgotten", "`fanfare_hook` from a script's fanfare MUS_MOVE_DELETED"),
+        ("pc.login", "the PC scripts' own playse SE_PC_LOGIN"),
+        ("pc.on", "the PC scripts' own playse SE_PC_ON"),
+        ("pc.off", "the PC scripts' own playse SE_PC_OFF"),
+    ];
+
+    /// Hooks whose caller is another card's work, still to come (each named, and each must go off this list when its caller lands: the test fails
+    /// on one that is asked for by name).
+    const WAITING_FOR_ITS_CALLER: &[(&str, &str)] = &[
+        ("ball.bounce.2", "AUDIO-CENSUS 17: the ball's 2nd bounce (pokeball.c 548-554)"),
+        ("ball.bounce.3", "AUDIO-CENSUS 17: the ball's 3rd bounce"),
+        ("ball.bounce.4", "AUDIO-CENSUS 17: the ball's 4th bounce"),
+    ];
+
+    /// Every .rs file of the crate but this one, as text.
+    fn other_sources() -> Vec<(String, String)> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "sound_hooks.rs") {
+                    out.push((p.display().to_string(), std::fs::read_to_string(&p).unwrap_or_default()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut out);
+        out
+    }
+
+    /// AUDIO-CENSUS rule 3: a hook that nothing asks for is a sound FireRed plays at a moment the game never makes it (`ledge` and
+    /// `bump` sat in this table with no caller, so jumping a ledge and walking into a wall were silent). Every hook is asked for by
+    /// its name somewhere in the game, or is on the list of those reached by FireRed's own name, and that list holds no hook that is
+    /// also asked for by name (it would go stale).
+    #[test]
+    fn a_hook_nothing_asks_for_fails() {
+        let sources = other_sources();
+        assert!(sources.len() > 50, "the test read the game's sources");
+        let asked = |hook: &str| sources.iter().any(|(_, t)| t.contains(&format!("\"{hook}\"")));
+        let unasked: Vec<&str> = HOOKS.iter().map(|(h, _)| *h).filter(|h| !asked(h) && !REACHED_BY_NAME.iter().chain(WAITING_FOR_ITS_CALLER).any(|(r, _)| r == h)).collect();
+        assert!(unasked.is_empty(), "hooks nothing asks for: {unasked:?}");
+        for (hook, how) in REACHED_BY_NAME.iter().chain(WAITING_FOR_ITS_CALLER) {
+            assert!(lookup(hook).is_some(), "{hook} ({how}) is not in the table");
+            assert!(!asked(hook), "{hook} is asked for by name now: take it off the list ({how})");
+        }
     }
 
     #[test]
