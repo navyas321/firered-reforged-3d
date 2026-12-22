@@ -4752,7 +4752,8 @@ def cave_fall_plan(fm, pools, tops, ground):
         level_at = lambda cells: next((p['level'] for p in pools if any(c in p['set'] for c in cells)), None)
         foot = level_at([(x, z1 + 1) for x in xs])
         if foot is None:
-            foot = round(min(ground(x, z1 + 1.0) for x in xs), 3)
+            # no pool under it: its bottom, the lower of the ground beyond and its own last ground (the rock a fall runs into stands higher than the fall)
+            foot = round(min(min(ground(x, z1 + 1.0), ground(x, z1 + 0.375)) for x in xs), 3)
         upper = next((p for p in pools if any((x, z0 - 1) in p['set'] for x in xs)), None)
         if upper and not upper['drawn'] and upper['level'] < foot:
             upper['level'] = round(foot + FALL_RISE, 3)
