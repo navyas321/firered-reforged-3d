@@ -403,8 +403,12 @@ mod tests {
     fn the_tms_lesson_plays_to_its_end() {
         lesson_plays_to_the_end(4, Lesson::Tms, false);
         let p = play(4);
-        let types = teachy_tv::pages(&format!("{}\\p{}", teachy_tv::TEXT_T_M_TYPES, teachy_tv::TEXT_READ_T_M_DESCRIPTION));
-        assert!(p.said.contains(&types), "the TMs lesson's own text was said between the first and the last");
+        // (the TM CASE speaks its two texts one after the other over its own screen, tm_case.c Task_Pokedude_Run states 8 and 18: two boxes, not the one joined box
+        // this test used to look for)
+        let types = teachy_tv::pages(teachy_tv::TEXT_T_M_TYPES);
+        let read = teachy_tv::pages(teachy_tv::TEXT_READ_T_M_DESCRIPTION);
+        let at = |t: &Vec<String>| p.said.iter().position(|s| s == t);
+        assert!(at(&types).is_some() && at(&read) > at(&types), "the TMs lesson's two texts were said, in order, between the first and the last");
     }
 
     /// REGISTER has no battle and no text of its own between: its first text goes straight to its last.

@@ -57,6 +57,7 @@ mod closing_card;
 mod ui_cries;
 mod scripted_battle;
 mod teachy_tv;
+mod teachy_tv_bag;
 mod teachy_tv_battle;
 mod heal_screen;
 mod pc_screen;
@@ -87,6 +88,8 @@ mod report_smoke;
 mod party_balls;
 mod title_gate;
 mod battle_blur;
+mod battle_wipes;
+mod teachy_tv_screen;
 mod story_smoke;
 mod story_order;
 mod state_maker;
@@ -1473,6 +1476,12 @@ fn main() {
         .add_systems(Update, fade::update_after_every_warp())
         .add_systems(Update, (field_screen::sweet_tint, field_screen::sweet_tint_plain, field_screen::sweet_keep_player))
         .add_systems(Update, battle_blur::update)
+        // The white bars and the slice a TEACHY TV lesson's battle begins with (battle_wipes.rs).
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<battle_wipes::SliceMaterial>::default())
+        .add_systems(Startup, battle_wipes::setup)
+        .add_systems(Update, battle_wipes::update)
+        // The TEACHY TV's frame behind its list (teachy_tv_screen.rs).
+        .add_systems(Update, teachy_tv_screen::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))
         .insert_resource(TextBoxShown(true))
         .add_systems(PreUpdate, gamepad::translate.after(bevy::input::InputSystems))
@@ -1646,6 +1655,7 @@ fn main() {
         .init_resource::<dex_model::DexModel>()
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
+        .init_resource::<battle_wipes::Wipe>()
 
         .init_resource::<easy_chat_draw::EasyChatDraw>()
         .add_systems(Update, easy_chat_draw::draw)
@@ -1740,7 +1750,7 @@ fn main() {
                 (story_bot::run, smoke::replay).chain(),
                 battle_screen::replay,
                 field_screen::replay,
-                ((help_screen::input, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, bag_screen::controls, (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
+                ((help_screen::input, menu_sounds::update).chain(), hand_back::new_frame, menu_repeat::repeat, boxes_screen::pc, boxes_screen::controls, team_screen::controls, (bag_screen::controls, bag_screen::demo_sync).chain(), (escape_scene::drive, itemfinder_scene::drive, vs_seeker_scene::drive, ride_field::handle).chain(), fishing_scene::drive, shop_screen::controls, (trainer_card::controls, fame_screen::demo, fame_screen::controls, town_map_screen::controls, hall_of_fame_screen::controls).chain(), pokedex_screen::controls, option_screen::controls, evolution_screen::update, launcher::mouse, (launcher::controls, launcher::title_cry).chain(), welcome_screen::controls, start_menu::save_menu_mouse, start_menu::controls, input).chain(),
                 (slice_start::update, slice_start::auto).chain(),
                 (battle_screen::controls, field_screen::send_in, scripted_battle::drive, teachy_tv_battle::drive, after_catch::drive, after_catch::effects, battle_director::run).chain(),
                 (field_screen::note_device, choice_screen::controls.after(menu_repeat::repeat), slot_screen::controls.after(menu_repeat::repeat), advance, sound_device::advance).chain(),

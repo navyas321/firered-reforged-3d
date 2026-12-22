@@ -54,8 +54,11 @@
    ],
    "place": "R23",
    "map": "route23",
-   "pending": true,
-   "at": null,
+   "pending": false,
+   "at": [
+    12,
+    77
+   ],
    "facing": "south"
   },
   {
@@ -111,9 +114,12 @@
    ],
    "place": "R23",
    "map": "route23",
-   "pending": true,
-   "at": null,
-   "facing": "south"
+   "pending": false,
+   "at": [
+    16,
+    78
+   ],
+   "facing": "north"
   },
   {
    "kind": 7,
@@ -231,9 +237,9 @@
    "pending": false,
    "at": [
     16,
-    48
+    40
    ],
-   "facing": "south"
+   "facing": "north"
   },
   {
    "kind": 13,
@@ -310,10 +316,10 @@
    "map": "route2",
    "pending": false,
    "at": [
-    12,
-    53
+    16,
+    36
    ],
-   "facing": "south"
+   "facing": "north"
   },
   {
    "kind": 17,
@@ -610,8 +616,11 @@
    ],
    "place": "R23",
    "map": "route23",
-   "pending": true,
-   "at": null,
+   "pending": false,
+   "at": [
+    8,
+    77
+   ],
    "facing": "south"
   },
   {
@@ -665,8 +674,11 @@
    ],
    "place": "R23",
    "map": "route23",
-   "pending": true,
-   "at": null,
+   "pending": false,
+   "at": [
+    10,
+    75
+   ],
    "facing": "south"
   },
   {
@@ -821,9 +833,12 @@
    ],
    "place": "VRoad",
    "map": "victory_road_1f",
-   "pending": true,
-   "at": null,
-   "facing": "south"
+   "pending": false,
+   "at": [
+    21,
+    11
+   ],
+   "facing": "north"
   },
   {
    "kind": 43,
@@ -914,8 +929,8 @@
    "map": "route2",
    "pending": false,
    "at": [
-    16,
-    52
+    18,
+    38
    ],
    "facing": "south"
   },
@@ -1475,8 +1490,11 @@
    ],
    "place": "VRoad",
    "map": "victory_road_1f",
-   "pending": true,
-   "at": null,
+   "pending": false,
+   "at": [
+    22,
+    9
+   ],
    "facing": "south"
   },
   {
@@ -2826,8 +2844,11 @@
    ],
    "place": "R23",
    "map": "route23",
-   "pending": true,
-   "at": null,
+   "pending": false,
+   "at": [
+    13,
+    74
+   ],
    "facing": "south"
   },
   {
@@ -2915,8 +2936,11 @@
    "species": "SPECIES_MOLTRES",
    "place": "VRoad",
    "map": "victory_road_1f",
-   "pending": true,
-   "at": null,
+   "pending": false,
+   "at": [
+    19,
+    10
+   ],
    "facing": "south"
   },
   {

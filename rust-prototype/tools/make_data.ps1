@@ -13,7 +13,7 @@
 param([switch]$InPlace, [string]$Store = '', [switch]$Preflight)
 $ErrorActionPreference = 'Stop'
 $proto = Split-Path $PSScriptRoot -Parent
-$steps = 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille'
+$steps = 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille', 'teachy_tv'
 
 if ($Preflight) {
     # Windows PowerShell 5.1 turns a native command's stderr into a thrown error under 'Stop': here a failed command is a miss to name, not a throw.
