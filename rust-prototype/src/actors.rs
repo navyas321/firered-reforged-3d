@@ -1104,6 +1104,10 @@ impl Actors {
                 _ => (display(a.at, a.task.as_ref()), a.facing),
             })
     }
+    /// Whether the person stands: present, no step under way and no movement left to play (a waiting wanderer stands).
+    pub fn standing(&self, id: u16) -> bool {
+        self.actors.iter().any(|a| a.object.local_id == id && a.present && a.task.as_ref().map_or(true, |t| t.remaining == 0) && a.walk.step.is_none())
+    }
     /// Where a person is DRAWN (C35): `displayed`, eased a little away from a standing person it would overlap (people_spacing.rs).
     /// Only the models and the marks above them ask for this; collision, talk and scripts use the cells as FireRed has them.
     pub fn displayed_apart(&self, id: u16) -> Option<([f32; 2], Cell)> {

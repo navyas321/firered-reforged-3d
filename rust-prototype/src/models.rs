@@ -2701,6 +2701,10 @@ const SIT: usize = 14;
 fn seat_under(stand: f32) -> Option<f32> {
     (0.2..=0.6).contains(&stand).then_some(stand)
 }
+/// The seat a person is lowered onto: the chair or stool under him while he stands; none while he walks.
+fn seat_for(stand: f32, standing: bool) -> Option<f32> {
+    seat_under(stand).filter(|_| standing)
+}
 const FAINT: usize = 5;
 /// The motions of a trainer's own clips (MOTIONS' places).
 const THROW: usize = 7;
@@ -3381,7 +3385,9 @@ pub(super) fn update(
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // BUG-e08b971d: a person on a chair or a stool sits, where his model has the chair loop (an older import's has none: he stands on it as before).
                         let sits = thing.is_none() && p.character_animation && gltfs.get(&catalog.gltf(&root.key)).is_some_and(|g| g.named_animations.contains_key("Sit"));
-                        let seat = (sits && p.letsgo_scenery).then(|| seat_under(scenery.stood_at(&s.game.map, at[0], at[1]))).flatten();
+                        // (Only while he stands: one who walks over a chair walks over its seat, never through it; review of #1702.)
+                        let standing = field.actors.standing(id);
+                        let seat = (sits && p.letsgo_scenery).then(|| seat_for(scenery.stood_at(&s.game.map, at[0], at[1]), standing)).flatten();
                         root.seated = seat.is_some();
                         transform.translation.y -= seat.unwrap_or(0.);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
@@ -4631,6 +4637,12 @@ mod seated_tests {
         assert_eq!(seat_under(0.1), None, "a floor cushion");
         assert_eq!(seat_under(0.8), None, "a tall piece");
         assert_eq!(MOTIONS[SIT], "Sit");
+    }
+
+    #[test]
+    fn one_who_walks_over_a_chair_is_neither_lowered_nor_seated() {
+        assert_eq!(seat_for(0.4, true), Some(0.4));
+        assert_eq!(seat_for(0.4, false), None);
     }
 }
 

@@ -1220,7 +1220,7 @@ def ledge_ground(fm, grid, res, log=print, covered=()):
     for (x, z), d in built.items():
         a = (abs(d[1]), abs(d[0]))      # along the run
         c = (x + a[0], z + a[1])
-        if c not in built and built.get((c[0] + a[0], c[1] + a[1])) == d and area_rules.walkable(fm, *c) and not fm.get('steps_kept'):
+        if c not in built and built.get((c[0] + a[0], c[1] + a[1])) == d and area_rules.walkable(fm, *c) and fm['tiles'][c[1]][c[0]] != 'L' and not fm.get('steps_kept'):
             gaps.add((c, d))
     for (x, z), d in sorted(gaps):
         high = terrain.sample(res, old, x - d[0], z - d[1])
