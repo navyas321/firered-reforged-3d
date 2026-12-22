@@ -17,22 +17,26 @@
     "CeladonCity_Hotel": "t007r04/t007r0401_00",
     "CeladonCity_GameCorner_PrizeRoom": "t007r06/t007r0601_00",
     "FuchsiaCity_SafariZone_Entrance": "s001r01/s001r0101_00",
-    "TrainerTower_Roof": "t007r05/t007r0506_00"}, "roof": ["TrainerTower_Roof"], "building": "other", "turned": true}
+    "TrainerTower_Roof": "t007r05/t007r0506_00"}, "roof": ["TrainerTower_Roof"], "wall_tint": {"TrainerTower_Roof": [0.58, 0.8, 1.0]}, "building": "other", "turned": true},
+  {"id": "drawn-as-house", "match": "^(ThreeIsland_House1|FiveIsland_ResortGorgeous_House|FourIsland_LoreleisHouse)$", "by_name": {
+    "ThreeIsland_House1": "t004r06/t004r0601_00",
+    "FiveIsland_ResortGorgeous_House": "t004r06/t004r0601_00",
+    "FourIsland_LoreleisHouse": "t004r06/t004r0601_00"}, "building": "house", "turned": true}
  ],
  "tilesets": {
   "secondary/pokemon_center": {"letsgo": "t009pc01/t009pc01_00", "building": "center"},
   "secondary/mart": {"letsgo": "t009fs01/t009fs01_00", "building": "mart"},
   "secondary/generic_building_1": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
-  "secondary/generic_building_2": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
+  "secondary/generic_building_2": {"letsgo": "t004r06/t004r0601_00", "building": "house"},
   "secondary/safari_zone_building": {"letsgo": "s001r01/s001r0101_00", "building": "house"},
   "secondary/lab": {"letsgo": "t009r01/t009r0101_00", "building": "other"},
   "secondary/fan_club_daycare": {"letsgo": "r005r01/r005r0101_00", "building": "other"},
   "secondary/game_corner": {"letsgo": "t007r06/t007r0601_00", "building": "other"},
   "secondary/museum": {"letsgo": "t003r01/t003r0101_00", "building": "other"},
   "secondary/silph_co": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
-  "secondary/seafoam_islands": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
-  "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
-  "secondary/island_harbor": {"letsgo": "t011g01/t011g0101_00", "building": "gate"}
+  "secondary/seafoam_islands": {"letsgo": "t004r06/t004r0601_00", "building": "house", "why": "one house with Room2, which FireRed draws as any house"},
+  "secondary/trainer_tower": {"letsgo": "t011g01/t011g0101_00", "building": "other", "why": "no room of Let's Go is drawn with it; FireRed draws a yellow floor under a blue wall, as the gate has and Silph Co's marble entrance has not"},
+  "secondary/island_harbor": {"letsgo": "t011g01/t011g0101_00", "building": "gate", "why": "no room of Let's Go is drawn with it (a pier and a brick front); Let's Go's hall with a counter"}
  },
  "waits": {
   "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
