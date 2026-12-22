@@ -789,17 +789,18 @@ def ladder_stand(width=LADDER_SIZE[0], depth=LADDER_SIZE[1]):
 STEP_FACE_MIN = 0.01     # tiles: a difference of two walls' tops below this is no step
 
 
-def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True):
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True, floors=True):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
     names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it. A cell of
-    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed."""
+    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed. `floors` False: a cave, whose floors,
+    shafts and pits the plan lays (cave_plan.py): of the floors only the pond beds' are made here."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall, tops = [], [], []
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts:
+            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds):
                 continue
             floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):
@@ -818,7 +819,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     # SHAFT_DEPTH, facing in (each is the side of the neighbouring cell that looks at the shaft), and a bottom.
     # made-cave-walls-133: a fall warp's cell (`holes`) is a pit too: without sides and a bottom one looked under the floor at what lies there. Its bottom is no
     # floor (a wall's picture, dark at that depth); between two pit cells no side stands.
-    pits = set(shafts) | set(holes)
+    pits = set(shafts) | set(holes) if floors else set()
     for x, z in sorted(pits):
         g = ground(x, z)
         (floor if (x, z) in shafts else wall).append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
@@ -849,7 +850,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
-def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
+def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), floors=True):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
     by TERRACE_STEP (the same on every side: two faces that meet at a corner meet edge to edge, no slot between them), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
@@ -857,7 +858,7 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
     # made-cave-walls-133: the terraces stand in the place of the walls' sides only: the faces of a shaft, a pit and of a step between two walls stay (all were
     # thrown away with the sides, which left a ladder's shaft, and under a higher wall's top, open).
-    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks)
+    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks, floors=floors)
     if 'band_height' not in looks:
         return made
     made.setdefault('top', [])

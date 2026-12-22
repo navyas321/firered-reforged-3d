@@ -2,6 +2,7 @@
 level's height and each cell's top; `lay` (next) is the one writer of the floor. Let's Go's model gives a level its height and the cave its
 pictures, and keeps its own floor where it draws a level whole."""
 import os
+import re
 import statistics
 
 import stand_in
@@ -152,6 +153,36 @@ def heights(fm, level, count, asked, hint=None):
 def ladder_place(cell, depth):
     """(x, z) of the middle of a ladder `depth` deep on `cell`: on the north edge of the cell (of its opening), and north of the body that stands there (D-1353)."""
     return float(cell[0]), round(min(cell[1] - 0.5, cell[1] - BODY_HALF - 0.01 - depth / 2), 3)
+
+
+def floor_of(mid):
+    """The floor a map's name says (`_2f` is 2, `_b1f` is -1), or None."""
+    m = re.search(r'_(b?)(\d+)f(?=_|$)', mid or '')
+    return None if not m else (-int(m[2]) if m[1] else int(m[2]))
+
+
+def up_ladders(fm):
+    """The ladder cells whose warp leads to a higher floor: a ladder that only goes up (D-1353). A warp whose floor cannot be told from the names is not one."""
+    own, w = floor_of(fm.get('id')), len(fm['tiles'][0])
+    out = []
+    for wp in fm.get('warps', ()):
+        x, z = wp['at']
+        there = floor_of(wp.get('map'))
+        if own is not None and there is not None and there > own and fm['behaviors'][z * w + x] == stand_in.MB_LADDER:
+            out.append((x, z))
+    return out
+
+
+def filled(grid):
+    """`grid` with each sample nobody walks at the height of the nearest walked one (0 where the map has none): what walls and pond beds stand on."""
+    out = [row[:] for row in grid]
+    todo = [(j, i) for j, row in enumerate(out) for i, v in enumerate(row) if v is not None]
+    for j, i in todo:
+        for dj, di in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            if 0 <= j + dj < len(out) and 0 <= i + di < len(out[0]) and out[j + dj][i + di] is None:
+                out[j + dj][i + di] = out[j][i]
+                todo.append((j + dj, i + di))
+    return [[0.0 if v is None else v for v in row] for row in out]
 
 
 def plan(fm, hint=None, own=None, up=()):

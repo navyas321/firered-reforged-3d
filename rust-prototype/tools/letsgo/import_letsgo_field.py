@@ -34,6 +34,7 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
 - The height file carries, per cell, how much the area's models cover it (WR-2, WR-3).
 """
 import gc
+import functools
 import glob
 import hashlib
 import struct
@@ -50,6 +51,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
+import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
 import walk_ground  # noqa: E402
 import ground_cut  # noqa: E402
@@ -7314,7 +7316,7 @@ def made_rock_cells(fm, built=()):
     return [[x, z] for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if sevii_wall_cell(fm, x, z, built, spared)]
 
 
-def sevii_wall_faces(mid, fm, ground, looks, rock, measured, log=print, maps=None, holes=(), beds=(), shafts=()):
+def sevii_wall_faces(mid, fm, ground, looks, rock, measured, log=print, maps=None, holes=(), beds=(), shafts=(), floors=True):
     """BUG-2cf6cddb (C4): the one maker of a Sevii map's walls, for an island and for a cave: (made, meshes). With the donor's own cliff pieces (`measured`: its
     ground-and-cliffs glb; cliff_mesh.band_templates) every side is those pieces tiled on one band grid with relief; a donor with none takes the hillside in
     terraces (stand_in.terraced_faces, whose one face is made_faces' when the donor has one cliff picture). `rock(x, z)`: whether the cell is a wall."""
@@ -7324,12 +7326,12 @@ def sevii_wall_faces(mid, fm, ground, looks, rock, measured, log=print, maps=Non
     if templates:
         ways_ = area_rules.ways_in(fm)      # a door or a warp in a wall keeps its flat face: the sides facing a way in stand plain (no lean, no bend, no lip's overhang)
         plain_ = {(x, z, (dx, dz)) for z in range(h) for x in range(w) if rock(x, z) for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)) if (x + dx, z + dz) in ways_}
-        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, holes, beds, shafts=shafts, made_faces=stand_in.made_faces, wall_runs=stand_in.wall_runs,
+        made_, meshes_, grid_ = cliff_mesh.mesh_faces(fm, ground, looks, rock, templates, holes, beds, shafts=shafts, made_faces=functools.partial(stand_in.made_faces, floors=floors), wall_runs=stand_in.wall_runs,
                                                       grass=grass_beside(fm, maps), plain=plain_,
                                                       water=lambda x_, z_: fm['tiles'][z_][x_] == 'W', bed=SEA_LEVEL - SEA_BED_UNDER, outside=sea_beyond_edge(fm, maps))      # BUG-6660a320: a side beside water stands down to the bed      # BUG-a30905d0: only a lowest band on grass wears the green piece
         log(f"{mid}: the walls are the donor's cliff pieces on one band grid: {grid_['n']} bands of {grid_['bh']:.3f} to the wall height, {grid_['steps']} sides between walls of two heights, {sum(len(v) for v in meshes_.values())} triangles")
     else:
-        made_ = stand_in.terraced_faces(fm, ground, looks, rock, holes, beds, shafts)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
+        made_ = stand_in.terraced_faces(fm, ground, looks, rock, holes, beds, shafts, floors=floors)      # the donor has no cliff pieces: the hillside in terraces (made_faces' one face when it has one cliff picture)
     return made_, meshes_
 
 
@@ -8010,13 +8012,10 @@ def sevii_islands(maps):
                   key=lambda mid: (stand_in.ISLAND_TILESETS.index(stand_in.secondary(maps[mid])), mid))
 
 
-def sevii_cave_ground(fm, log=print):
-    """SV-3: a Sevii cave's ground, FireRed's own (terrain.firered_ground: every row with a ledge is a step of half a tile), levelled by the rules
-    of every map on FireRed's ground (firered_levels, BUG-f351f9b6: Dotted Hole 1F's, Icefall Cave 1F's and Mt. Ember Ruby Path 1F's side
-    ledges made their whole rows steps, half-tile risers between cells one walks on at one level). Returns (res, grid)."""
-    res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
-    firered_levels(fm, grid, res, log)
-    return res, grid
+def sevii_cave_ground(fm):
+    """D-1352: a made cave's ground, the plan's (cave_plan.py): one height a level from FireRed's cells, a flight's climb, a ledge's step; a sample nobody walks
+    takes the nearest walked one's, for the walls and pond beds. Returns (res, grid)."""
+    return cave_plan.RES, cave_plan.filled(cave_plan.grid_of(fm, cave_plan.plan(fm, up=cave_plan.up_ladders(fm))))
 
 
 def make_sevii(mid, fm, models, out, log=print):
@@ -8038,7 +8037,7 @@ def make_sevii(mid, fm, models, out, log=print):
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
         rates[kind] = stand_in.picture_rate(faces, looks[kind])
     h, w = len(fm['tiles']), len(fm['tiles'][0])
-    res, grid = sevii_cave_ground(fm, log)
+    res, grid = sevii_cave_ground(fm)
     ground = lambda x, z: terrain.sample(res, grid, x, z)
     # SV-10: the map in each layout FireRed's own scripts show it in (the Dunsparce Tunnel's dug-out tunnel); one layout for every other map.
     shown = stand_in.layouts(fm)
@@ -8087,22 +8086,28 @@ def make_sevii(mid, fm, models, out, log=print):
         is_wall = lambda x, z, lfm=lfm, open_=open_: lfm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water
         dst = os.path.join(out, '%s_%d.glb' % (mid, 2 * k - 1 if k else 0))
         ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
-        # sevii-cave-slabs: a ladder's cell is an open shaft; BUG-2cf6cddb (C4): the walls come from the island's wall maker
-        made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, donor_glb, log, None, holes, water, set(ladders))
-        faces_out, pics_, rates_ = {'floor': made_['floor']}, dict(pictures), dict(rates)
+        going_up = set(cave_plan.up_ladders(lfm))
+        # D-1352: the floor, a ladder's opening and a pit are the plan's; here are the walls (the island's wall maker, BUG-2cf6cddb) and the pond beds
+        made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, donor_glb, log, None, holes, water, set(ladders), floors=False)
+        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.plan(lfm, up=going_up),
+                                         dict(floor=(pictures['floor'], rates['floor']), cliff=(pictures['wall'], rates['wall'])), made=True)
+        faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, donor_glb, faces, work, '%s_%s' % (area, name), faces_out, pics_, rates_)
         sevii_ceiling_lids(faces_out, pics_, rates_, ceiling, donor_glb, faces, os.path.join(work, '%s_%s_ceiling.png' % (area, name)))
         stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics)
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
-                     sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
+                     sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest()),
+                dict(path='letsgo/%s' % os.path.basename(floor_path), source='made by rule (D-1352) from FireRed\'s cells and bin/archive/field/%s/%s.gfpak' % (area, name),
+                     sha256=hashlib.sha256(open(floor_path, 'rb').read()).hexdigest())]
         if ladders and ladder is None:
             raise stand_in.SeviiError(f'{mid}: ladder warps {[list(c) for c in ladders]} and no ladder in the donor {area}/{name}')
         if open_ and card is None:
             raise stand_in.SeviiError(f'{mid}: ways out {[list(c) for c in sorted(open_)]} and no light card in the donor {area}/{name}')
         placed = {}
         for x, z in ladders:
-            dx, dz = stand_in.ladder_stand()       # sevii-cave-slabs: where Let's Go stands it against its hole, its foot in the shaft (stand_in.LADDER_AT)
-            placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((x + dx, round(ground(x, z) - stand_in.LADDER_FOOT, 3), z + dz))
+            lx, lz = cave_plan.ladder_place((x, z), stand_in.LADDER_SIZE[1])       # D-1353: north of where one stands; its foot in the opening, or on the floor
+            foot = 0.0 if (x, z) in going_up else stand_in.LADDER_FOOT
+            placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((lx, round(ground(x, z) - foot, 3), lz))
         for (x, z), (sx, sz) in sorted(open_.items()):
             placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((float(x), round(ground(x, z), 3), float(z)))
         if placed:

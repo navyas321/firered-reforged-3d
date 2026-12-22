@@ -145,3 +145,12 @@ def test_no_order_of_flights_and_ledges_contradicts_itself_in_fireReds_caves():
         except Exception as error:      # every cave that cannot be planned is named at once
             said.append(f'{mid}: {type(error).__name__}: {error}')
     assert not said, said
+
+
+def test_a_ladder_to_a_higher_floor_only_goes_up():
+    fm = dict(made_up(), id='made_up_b1f')
+    x, z = next(c for c, k in cave_plan.kinds(fm).items() if k == 'shaft')
+    assert cave_plan.up_ladders(dict(fm, warps=[dict(at=[x, z], map='made_up_1f')])) == [(x, z)]
+    assert cave_plan.up_ladders(dict(fm, warps=[dict(at=[x, z], map='made_up_b2f')])) == []
+    assert cave_plan.up_ladders(dict(fm, warps=[dict(at=[x, z], map='a_house')])) == [], 'no floor in the name: it keeps its opening'
+    assert cave_plan.filled([[None, 1.0, None], [None, None, None]]) == [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]
