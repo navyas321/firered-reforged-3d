@@ -238,6 +238,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
 - Maps: In the east of the Safari Zone rows of lime rock lumps stand beside the paths.
+- Maps: On Route 19 the shore is flat dark-green plates with black slits.
+- Maps: In Seafoam Islands B3F the floor is torn into plates with black holes, and grass-topped rocks stand in the ice.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
 - Maps: At the gate house's door into Viridian Forest, a black slab stands between the camera and RED.
