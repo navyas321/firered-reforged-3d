@@ -108,6 +108,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - No fence is drawn across open ground you walk through.
 - The Copycat girl's house in Saffron City looks like the other houses of its row.
 - Seen from the routes beside it, Saffron City shows its own houses, not rock mounds.
+- The towns' rails, hedges and low stone walls are drawn as such, not as rock mounds.
 
 **Maps: Sevii Islands**
 
