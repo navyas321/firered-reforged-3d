@@ -104,3 +104,17 @@ def test_place_entry_binds_second_for_every_entry_not_only_where_a_door_stops_sh
     read_at = [n.lineno for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == 'second' and isinstance(n.ctx, ast.Load)]
     assert read_at, 'place_entry no longer reads second'
     assert bound_at and min(bound_at) < min(read_at), f'second is read at {min(read_at)} but bound at the top level at {bound_at}'
+
+
+def test_a_candidates_fences_are_judged_once_per_scale(monkeypatch):
+    # setup-speed: the plain scales, the pinned fits and the slide each asked the same fences of the same building again (one measure per fence part and scale)
+    calls = []
+    real = imp.fence_off
+
+    def counted(parts, keep, src, dst, k, *a, **kw):
+        calls.append(k)
+        return real(parts, keep, src, dst, k, *a, **kw)
+    monkeypatch.setattr(imp, 'fence_off', counted)
+    chosen, lines = place()      # no scale clears: every scale is tried plain, pinned and by the slide
+    assert chosen is not None and any('GATE-SLIDE' in line for line in lines), lines
+    assert len(calls) == len(set(calls)), sorted(calls)
