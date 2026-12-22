@@ -484,6 +484,15 @@ def test_a_taken_table_keeps_the_top_that_is_another_parts():
     assert R.own_room.with_flats([legs, top], 0, U, {1})[1] == [], "what is drawn already is not drawn twice"
 
 
+def test_a_statues_creature_rides_its_pillar_though_it_sticks_out_past_it():
+    U = 100.0
+    pillar = ((1122, 1228), (0, 153), (116, 216))
+    creature = ((1125, 1224), (149, 273), (94, 236))
+    shelf_above = ((1122, 1228), (220, 240), (116, 216))
+    wide_top = ((1000, 1360), (153, 160), (116, 216))
+    assert R.own_room.riders(pillar, {"creature": creature, "shelf": shelf_above, "top": wide_top}, U) == ["creature"]
+
+
 def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
     blocked = lambda x, z: x <= 0
     assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)

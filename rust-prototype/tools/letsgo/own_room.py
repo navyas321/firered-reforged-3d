@@ -272,6 +272,9 @@ def stands_on_blocked(box, blocked, held):
 RIDE = 0.15      # cells: how near a level face of the thing a rider's foot must be
 
 
+CROWN = 1.5      # how much wider than its stand a thing crowning it may be (by area)
+
+
 def riders(e, others, unit):
     """O4b: of `others` ({part: extent}), the parts that ride with the thing of extent `e`: their outline inside the thing's and their foot no lower
     than its own foot and no more than RIDE above its top (a dome on a machine, lamps on a counter), and what stands on the top of one that rides
@@ -280,7 +283,13 @@ def riders(e, others, unit):
 
     def inside(o, b):
         return o[0][0] >= b[0][0] - slack and o[0][1] <= b[0][1] + slack and o[2][0] >= b[2][0] - slack and o[2][1] <= b[2][1] + slack
-    got = [i for i, o in others.items() if inside(o, e) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+    area = lambda o: (o[0][1] - o[0][0]) * (o[2][1] - o[2][0])
+
+    def crowns(o, b):
+        """Stands on `b`'s top and sticks out a little past it: a statue's creature on its pillar (the Indigo Center's)."""
+        x, z = (o[0][0] + o[0][1]) / 2, (o[2][0] + o[2][1]) / 2
+        return abs(o[1][0] - b[1][1]) <= slack and b[0][0] <= x <= b[0][1] and b[2][0] <= z <= b[2][1] and area(o) <= CROWN * area(b)
+    got = [i for i, o in others.items() if (inside(o, e) or crowns(o, e)) and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
     for r in got:      # (grows as it goes: a thing on a thing on the thing)
         got += [i for i, o in others.items() if i not in got and inside(o, others[r]) and abs(o[1][0] - others[r][1][1]) <= slack]
     return got
