@@ -15,5 +15,11 @@ MAPS = dict(up=dict(indoor=False, connections=[], tilesets=[]))
 
 
 def test_a_way_up_by_steps_takes_no_building():
-    assert [e['kind'] for e in world_fit.entries(fm(False), MAPS)] == ['cave'], 'without the steps it is a cave mouth'
     assert world_fit.entries(fm(True), MAPS) == []
+
+
+def test_a_way_between_two_maps_under_the_sky_is_open_ground_and_one_into_a_cave_keeps_its_mouth():
+    """WAY-KIND (forest-way-in, BUG-1664c46c): FireRed draws a gap between trees or rocks there, not a building."""
+    cave = dict(up=dict(indoor=False, map_type='MAP_TYPE_UNDERGROUND', connections=[], tilesets=[]))
+    assert world_fit.entries(fm(False), MAPS) == []
+    assert [e['kind'] for e in world_fit.entries(fm(False), cave)] == ['cave']
