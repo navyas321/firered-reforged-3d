@@ -82,7 +82,8 @@ def hung_cells(files, fm, grid, res, holes=None):
 
 def bare_lips(files, fm, grid, res):
     """BUG-5b47c98b: {walked cell: (the height above which its ground goes, the side it leans from)}: ground hanging over only the half of a walked cell beside
-    a cell nobody walks on, with nothing under it anywhere it hangs: that cell's lip. A raised ground that reaches past the middle is no lip and stays."""
+    a cell nobody walks on, or beside a higher step, with nothing under it at the walked height anywhere it hangs: that cell's lip. A raised ground that
+    reaches past the middle is no lip and stays."""
     faces = [tri for path in files for _, mat, tri in world_fit.glb_triangles(path, materials=True)
              if wet_rules.GROUND((mat or '').split('|')[0]) and terrain.tri_normal_y(tri) > SLOPED]
     at = collections.defaultdict(list)
@@ -104,7 +105,9 @@ def bare_lips(files, fm, grid, res):
         if not hung or held:
             continue
         for sx, sz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            if not area_rules.walkable(fm, cx + sx, cz + sz) and all(dx * sx + dz * sz > 0 for dx, dz in hung):
+            # from a cell nobody walks on, or from the higher step beside it (a rim at a level step)
+            higher = not area_rules.walkable(fm, cx + sx, cz + sz) or terrain.sample(res, grid, cx + sx, cz + sz) - terrain.sample(res, grid, cx, cz) > HANG
+            if higher and all(dx * sx + dz * sz > 0 for dx, dz in hung):
                 out[(cx, cz)] = (terrain.sample(res, grid, cx, cz) + HANG, (sx, sz))
                 break
     return out
