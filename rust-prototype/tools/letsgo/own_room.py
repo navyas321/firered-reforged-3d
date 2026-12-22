@@ -263,3 +263,16 @@ def riders(e, others, unit):
     slack = RIDE * unit
     return [i for i, o in others.items() if o[0][0] >= e[0][0] - slack and o[0][1] <= e[0][1] + slack and o[2][0] >= e[2][0] - slack and o[2][1] <= e[2][1] + slack
             and e[1][0] + slack < o[1][0] <= e[1][1] + slack]
+
+
+def nearest_model(size, kinds, models):
+    """Rule N4: the stand-in for a room of `size` (w, d) whose plan holds `kinds`, among `models` ({name: ((w, d), the kinds the model holds by word)}) of
+    its kind of building: of those holding the most of the plan's kinds, the nearest in floor size (first by name among equals). None with no model."""
+    if not models:
+        return None
+    return min(sorted(models), key=lambda n: (-len(set(kinds) & set(models[n][1])), abs(models[n][0][0] - size[0]) + abs(models[n][0][1] - size[1])))
+
+
+def stand_in(row, size, kinds, models):
+    """The model a room's rooms.json `row` is built from as a stand-in: the one it names when it says `why`, else the nearest (`nearest_model`)."""
+    return row['letsgo'] if row.get('why') else nearest_model(size, kinds, models)
