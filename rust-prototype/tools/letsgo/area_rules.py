@@ -1627,7 +1627,8 @@ _FIRST_ONLY = False
 @contextlib.contextmanager
 def first_only(on=True):
     """setup-speed: inside, `placed_cells` answers a caller that only asks WHETHER a placement covers a cell (it throws a covering one away whole): it stops
-    sampling at the first covered cell. A context, not an argument: the tests that stand a made-up measure in for `placed_cells` keep its arguments."""
+    sampling at the first covered cell. A context, not an argument: the tests that stand a made-up measure in for `placed_cells` keep its arguments.
+    A number `on`: the caller only asks whether fewer cells than that are covered (a best fit it must beat): sampling stops once that many are."""
     global _FIRST_ONLY
     was, _FIRST_ONLY = _FIRST_ONLY, on
     try:
@@ -1655,14 +1656,14 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
                 and len((samples if c in apron else over).get(c, ())) >= half}
     # setup-speed (inside `first_only`): for a caller that throws a covering placement away whole. Samples only add up, so a cell covered by the triangles so far is covered by
     # all of them: the cells then returned are some of the cells, never none where there are some, and none only after every triangle was sampled.
-    stop = (lambda samples, over: bool(covered(samples, over))) if _FIRST_ONLY else None
+    stop = (lambda samples, over: len(covered(samples, over)) >= _FIRST_ONLY) if _FIRST_ONLY else None
     if tall:
         samples, over, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, both=True, walk=walk, stop=stop)
     else:
         samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, walk=walk, stop=(lambda s_, o_: stop(s_, s_)) if stop else None)
         over = samples
     cells = covered(samples, over)
-    if closed and not (_FIRST_ONLY and cells):
+    if closed and not (_FIRST_ONLY and len(cells) >= _FIRST_ONLY):
         cells |= {c for c in walled_in(samples, closed) if c not in free and walkable(fm, *c)}
     return sorted(cells), dy
 

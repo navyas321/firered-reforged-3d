@@ -64,6 +64,9 @@ SEAS = {
     # cover it are area05's and area08's sea_00; area05 picked. Its donor stays area02's town009_00: area05's models have no sand
     # picture, and Kindle Road has 343 sand cells.
     'kindle_road': ('area05', 'sea_00'),
+    # The forest donor's area (bin/archive/field/forest) holds no sea. Berry Forest lies on Three Island as Bond Bridge does, and the islands' own
+    # donor area's sea, area02's sea_00, covers its 93 water cells. Pattern Bush has no water.
+    'berry_forest': ('area02', 'sea_00'),
 }
 
 # SV-7: the secondary tilesets drawn under the open sky (the map type does not decide: Mt. Ember's summit is UNDERGROUND on one).
@@ -250,15 +253,6 @@ MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02
 CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
                   ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'))
 GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
-# card sevii-berry-pattern: the forest donor (area 'forest', Viridian Forest's model) wears grass06_com only on steep faces (0 flat, 226 steep on the 1.3.1 files);
-# the floor one walks on there is greenblend01_com (4934 flat). Its grass class takes the blend; every other class, and every other donor, the table above.
-CLASS_PICTURE_OVERRIDES = {'forest': {'grass': r'^greenblend\d+_com$'}}
-
-
-def class_patterns(area=None):
-    """CLASS_PICTURES for a donor of `area`: the islands' table, with the area's own pattern for a class it names (CLASS_PICTURE_OVERRIDES)."""
-    over = CLASS_PICTURE_OVERRIDES.get(area, {})
-    return tuple((cls, over.get(cls, pat)) for cls, pat in CLASS_PICTURES)
 # SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
@@ -372,7 +366,7 @@ def shown_picture_of(shown, names):
     return of
 
 
-def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES, donor_area=None):
+def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
     """SV-3: {class: (picture name, material)} for each class of `wanted`: of the donor's pictures the class's CLASS_PICTURES
     pattern takes, the one on the most up-facing area (`faces` [(material, tri)], `picture_of(material)` the material's pictures),
     with the material it lies on most (its rate is that material's). A class the donor has no picture for stops the import
@@ -395,7 +389,7 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES, donor_are
     rock_pat = next(pat for cls, pat in CLASS_PICTURES if cls == 'rock')
     area = {p: a for p, a in area.items() if not re.match(rock_pat, p) or a > steep.get(p, 0.0)}
     out = {}
-    for cls, pat in class_patterns(donor_area):
+    for cls, pat in CLASS_PICTURES:
         if cls not in wanted:
             continue
         got = [(a, p) for p, a in area.items() if re.match(pat, p)]

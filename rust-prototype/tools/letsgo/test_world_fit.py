@@ -173,3 +173,21 @@ def test_a_sevii_islands_port_is_an_entry_of_a_building_only_when_asked():
     assert [(e['cells'], e['kind'], e['arrow']) for e in got] == [([(2, 1)], 'house', 'down')]
     behaviours[1 * 5 + 2] = 0x60      # not an arrow warp: still no entry
     assert world_fit.entries(fm, maps, ports=True) == []
+
+
+def test_each_buildings_box_is_measured_once_however_many_buildings_stay(monkeypatch):
+    """setup-speed: a group can be every house of a town; its box was measured four times for each building that stays (Celadon's pairing: 290 of 384 s)."""
+    asked = []
+    real = world_fit._bbox
+    monkeypatch.setattr(world_fit, '_bbox', lambda vs: asked.append(len(vs)) or real(vs))
+    def measured(shops):
+        del asked[:]
+        xs = [(10 + n, 6.0 * n) for n in range(shops)]
+        kept = [part(n, 'town009_00_obj/shop%d/wall' % n, (x, x + 2.0, 20.0, 22.0)) for n, x in xs]
+        doors = [part(n, 'town009_00_obj/shop%d/town009_00_doorway' % n, (x + 0.5, x + 1.5, 21.5, 21.9)) for n, x in xs]
+        town = part(40, 'town009_00_obj/area07_minka/x', (80.0, 82.0, 40.0, 42.0))
+        town['verts'] = town['verts'] * 50      # the big group: 300 vertices, no door's
+        _, rep = fit(kept + doors + [town], [entry((int(x) + 1, 22)) for _, x in xs])
+        assert [b['group'] for b in rep['buildings_without_door']] == [40], rep['buildings_without_door']
+        return asked.count(300)
+    assert measured(2) == measured(6)

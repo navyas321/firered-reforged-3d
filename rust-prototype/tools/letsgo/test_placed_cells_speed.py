@@ -81,5 +81,29 @@ class PlacedCellsSpeed(unittest.TestCase):
             area_rules.STOP_EVERY = old
 
 
-if __name__ == '__main__':
-    unittest.main()
+
+
+
+
+class StopAtEnough(unittest.TestCase):
+    def test_a_stop_at_n_covered_cells_says_fewer_than_n_only_with_the_whole_count(self):
+        old, area_rules.STOP_EVERY = area_rules.STOP_EVERY, 16
+        try:
+            fm, ground = made_map(), terrain.FrozenGridGround(RES, made_grid())
+            stopped = whole = 0
+            for seed in range(8):
+                parts = made_parts(seed, 40 if seed % 2 else 800)
+                for kw in ({}, dict(tall=True, closed={(12, 14)})):
+                    full, _ = area_rules.placed_cells(parts, (0, 0), (12.0, 14.0), 1.0, ground, fm, [(12, 14)], **kw)
+                    for n in (2, 5, 30):
+                        with area_rules.first_only(n):
+                            some, _ = area_rules.placed_cells(parts, (0, 0), (12.0, 14.0), 1.0, ground, fm, [(12, 14)], **kw)
+                        self.assertLessEqual(set(some), set(full), (seed, n))
+                        if len(some) < n:
+                            self.assertEqual(some, full, (seed, n, kw))
+                            whole += 1
+                        else:
+                            stopped += 1
+            self.assertTrue(stopped and whole, (stopped, whole))
+        finally:
+            area_rules.STOP_EVERY = old
