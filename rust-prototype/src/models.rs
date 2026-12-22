@@ -1450,7 +1450,7 @@ pub(super) struct RoomLook {
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
     pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
     /// room-low-blocks (a): by stairs kind, the treads' material of the room's own stairs piece: what the first step before the flight wears.
-    pub step_skins: HashMap<String, Handle<StandardMaterial>>,
+    pub step_skins: HashMap<String, (Handle<StandardMaterial>, Option<[[f32; 2]; 2]>)>,
     /// The straight bar of each counter the game leaves out (RC-19, `left_out_bar`): the cells of such a counter are in `fill`, and are drawn
     /// with its own bar laid along them, as a counter's run is lengthened, not with blocks (presentation.rs spawn_fill).
     pub left_out_bars: HashMap<String, (Handle<Scene>, Vec3)>,
@@ -1685,8 +1685,56 @@ fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Resu
     }
 }
 
+/// The level faces of a glb primitive: (height, area, the UVs of the three corners), read from the file's binary chunk.
+fn level_faces(json: &serde_json::Value, bin: &[u8], p: &serde_json::Value) -> Option<Vec<(f32, f32, [[f32; 2]; 3])>> {
+    let span = |i: u64| {
+        let a = &json["accessors"][i as usize];
+        let v = &json["bufferViews"][a["bufferView"].as_u64()? as usize];
+        let at = (v["byteOffset"].as_u64().unwrap_or(0) + a["byteOffset"].as_u64().unwrap_or(0)) as usize;
+        Some((at, v["byteStride"].as_u64().unwrap_or(0) as usize, a["count"].as_u64()? as usize, a["componentType"].as_u64()?))
+    };
+    let floats = |i: u64, n: usize, k: usize| -> Option<Vec<f32>> {
+        let (at, stride, _, _) = span(i)?;
+        let from = at + k * if stride > 0 { stride } else { 4 * n };
+        (0..n).map(|c| Some(f32::from_le_bytes(bin.get(from + 4 * c..from + 4 * c + 4)?.try_into().ok()?))).collect()
+    };
+    let (place, uv) = (p["attributes"]["POSITION"].as_u64()?, p["attributes"]["TEXCOORD_0"].as_u64()?);
+    let index: Vec<usize> = match p["indices"].as_u64() {
+        None => (0..span(place)?.2).collect(),
+        Some(i) => {
+            let (at, _, count, kind) = span(i)?;
+            let size = match kind { 5121 => 1, 5123 => 2, _ => 4 };
+            (0..count).map(|k| bin.get(at + size * k..at + size * (k + 1)).map(|b| b.iter().rev().fold(0usize, |n, x| n << 8 | *x as usize))).collect::<Option<_>>()?
+        }
+    };
+    let mut out = Vec::new();
+    for t in index.chunks_exact(3) {
+        let [a, b, c] = [floats(place, 3, t[0])?, floats(place, 3, t[1])?, floats(place, 3, t[2])?];
+        if (a[1] - b[1]).abs() > 1e-3 || (a[1] - c[1]).abs() > 1e-3 {
+            continue;
+        }
+        let area = ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])).abs() / 2.;
+        let uvs = [floats(uv, 2, t[0])?, floats(uv, 2, t[1])?, floats(uv, 2, t[2])?];
+        out.push((a[1], area, uvs.map(|u| [u[0], u[1]])));
+    }
+    Some(out)
+}
+
+/// The strip of the picture a flight's first step wears: the box of the UVs of the lowest level faces that are a tread (at least half as large as
+/// the flight's largest level height).
+fn first_tread(faces: &[(f32, f32, [[f32; 2]; 3])]) -> Option<[[f32; 2]; 2]> {
+    let mut by: std::collections::BTreeMap<i32, f32> = Default::default();
+    for f in faces {
+        *by.entry((f.0 * 1000.).round() as i32).or_default() += f.1;
+    }
+    let most = by.values().copied().fold(0., f32::max);
+    let at = *by.iter().find(|(_, area)| **area >= most / 2.)?.0;
+    let uv = faces.iter().filter(|f| (f.0 * 1000.).round() as i32 == at).flat_map(|f| f.2);
+    Some(uv.fold([[f32::MAX; 2], [f32::MIN; 2]], |[lo, hi], u| [[lo[0].min(u[0]), lo[1].min(u[1])], [hi[0].max(u[0]), hi[1].max(u[1])]]))
+}
+
 /// The material of a piece file's widest level face (its treads, of a stairs): what the step before a flight wears. None for a file with none.
-fn tread_material(glb: &[u8]) -> Option<usize> {
+fn tread_material(glb: &[u8]) -> Option<(usize, Option<[[f32; 2]; 2]>)> {
     let json: serde_json::Value = (glb.get(..4)? == b"glTF").then_some(())
         .and_then(|_| glb.get(12..16))
         .and_then(|n| glb.get(20..20 + u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize))
@@ -1697,7 +1745,12 @@ fn tread_material(glb: &[u8]) -> Option<usize> {
         Some((span(0)? * span(2)?, p["material"].as_u64()? as usize))
     };
     let parts = json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten()).filter_map(level);
-    parts.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, material)| material)
+    let material = parts.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, material)| material)?;
+    // (the chunk after the JSON one: its length, "BIN\0", the bytes)
+    let bin = glb.get(20 + u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize + 8..).unwrap_or(&[]);
+    let faces: Vec<_> = json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten())
+        .filter(|p| p["material"].as_u64() == Some(material as u64)).filter_map(|p| level_faces(&json, bin, p)).flatten().collect();
+    Some((material, first_tread(&faces)))
 }
 
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
@@ -1890,8 +1943,12 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter(|(kind, _)| kind.starts_with("stairs"))
             .filter_map(|(kind, p)| {
                 let f = p["path"].as_str()?;
-                let index = tread_material(&std::fs::read(assets.join(f)).ok()?)?;
-                Some((kind.clone(), server.load(GltfAssetLabel::Material { index, is_scale_inverted: false }.from_asset(f.to_owned()))))
+                let glb = std::fs::read(assets.join(f)).ok()?;
+                let (index, strip) = tread_material(&glb)?;
+                // The block is drawn with the file's own material, not the turned copy the flight's mesh gets: the strip is turned here as
+                // the flight's picture is (`picture_turn`), so the block shows the pixels the first step shows.
+                let strip = strip.map(|s| if super::letsgo_material::turns_material(&glb, index, f) { [[s[0][0], 1. - s[1][1]], [s[1][0], 1. - s[0][1]]] } else { s });
+                Some((kind.clone(), (server.load(GltfAssetLabel::Material { index, is_scale_inverted: false }.from_asset(f.to_owned())), strip)))
             })
             .collect();
         let shell = firered_native_prototype::rooms::Shell::of(r);
@@ -4776,6 +4833,42 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// ssanne-stair-block: the step before a flight wears the pixels its first tread shows, not the flight's whole picture (planks and a white
+    /// rail in one).
+    #[test]
+    fn a_stairs_step_wears_the_strip_its_first_tread_shows() {
+        // two treads (the lowest at 0.2 reads v 0.89 to 0.99 of the file), and the small foot of a post under them
+        let quads: [([f32; 2], f32, [[f32; 2]; 2]); 3] = [([1.0, 0.25], 0.2, [[0.0, 0.89], [0.7, 0.99]]), ([1.0, 0.25], 0.4, [[0.0, 0.43], [0.7, 0.51]]), ([0.05, 0.05], 0.0, [[0.9, 0.2], [0.95, 0.3]])];
+        let (mut pos, mut uv) = (Vec::new(), Vec::new());
+        for ([w, d], y, [lo, hi]) in quads {
+            for (x, z, u, v) in [(0., 0., lo[0], lo[1]), (w, 0., hi[0], lo[1]), (w, d, hi[0], hi[1]), (0., 0., lo[0], lo[1]), (w, d, hi[0], hi[1]), (0., d, lo[0], hi[1])] {
+                pos.extend([x, y, z].into_iter().flat_map(f32::to_le_bytes));
+                uv.extend([u, v].into_iter().flat_map(f32::to_le_bytes));
+            }
+        }
+        let json = serde_json::json!({"asset": {"version": "2.0"},
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 18, "type": "VEC3", "min": [0, 0, 0], "max": [1, 0.4, 0.25]},
+                          {"bufferView": 1, "componentType": 5126, "count": 18, "type": "VEC2"}],
+            "bufferViews": [{"byteOffset": 0, "byteLength": pos.len()}, {"byteOffset": pos.len(), "byteLength": uv.len()}],
+            "materials": [{"name": "stairs01", "extras": {"lg": {"shader": "FieldObjectShader_room", "kind": 0}}}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "material": 0}]}]});
+        let mut j = serde_json::to_vec(&json).unwrap();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut b = b"glTF".to_vec();
+        for n in [2u32, (28 + j.len() + pos.len() + uv.len()) as u32, j.len() as u32] {
+            b.extend_from_slice(&n.to_le_bytes());
+        }
+        b.extend_from_slice(b"JSON");
+        b.extend_from_slice(&j);
+        b.extend_from_slice(&((pos.len() + uv.len()) as u32).to_le_bytes());
+        b.extend_from_slice(b"BIN\0");
+        b.extend(pos.into_iter().chain(uv));
+        assert_eq!(super::tread_material(&b), Some((0, Some([[0.0, 0.89], [0.7, 0.99]]))));
+        assert!(super::super::letsgo_material::turns_material(&b, 0, "letsgo/rooms/ssanne_b1f_corridor_stairs_up.glb"), "a room's own picture is read from the bottom");
+    }
+
     #[test]
     fn a_stairs_step_takes_the_treads_material() {
         // a piece of two parts: its side wall (tall and narrow) and its treads (the widest level face)
@@ -4790,7 +4883,7 @@ mod tests {
         }
         b.extend_from_slice(b"JSON");
         b.extend_from_slice(&j);
-        assert_eq!(super::tread_material(&b), Some(2));
+        assert_eq!(super::tread_material(&b).map(|x| x.0), Some(2));
         assert_eq!(super::tread_material(b"glTF"), None);
     }
 
