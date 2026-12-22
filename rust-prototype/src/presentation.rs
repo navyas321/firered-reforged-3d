@@ -4650,8 +4650,11 @@ fn shaft_faces(lo: [f32; 2], hi: [f32; 2]) -> [([Vec3; 4], Vec3); 5] {
 /// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
 /// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
 fn step_blocks<M: Clone>(up: &[(Cell, &str)], skins: &std::collections::HashMap<String, M>) -> Vec<(M, Vec<firered_native_prototype::rooms::Rect>)> {
-    let _ = (up, skins);
-    Vec::new()
+    let mut by: std::collections::BTreeMap<&str, Vec<Cell>> = Default::default();
+    for &(c, kind) in up.iter().filter(|(_, kind)| skins.contains_key(*kind)) {
+        by.entry(kind).or_default().push(c);
+    }
+    by.into_iter().map(|(kind, cells)| (skins[kind].clone(), firered_native_prototype::rooms::step_runs(&cells))).collect()
 }
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     let (_, sway, transform) = piece_parts(scene, at + origin(), seed, size, sway);
@@ -6745,22 +6748,33 @@ pub(super) fn rebuild(
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat; a cell an
             // escalator piece stands on (an escalator's warp cell) is the piece's: no mat there.
             let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).chain(plan.pieces.iter().filter(|p| p.kind.starts_with("escalator")).flat_map(|p| p.cells.iter().copied())).collect();
+            // RC-23: going up, the warp cell's first step is the stairs' own, of the kind of the piece it belongs to. A step the room has no stairs material
+            // for gets no block, so it keeps its mat.
+            let up: Vec<(Cell, &str)> = steps
+                .iter()
+                .filter(|(c, up)| *up && m.warps.iter().any(|w| w.at == *c && s.world.maps.iter().any(|n| n.id == w.map)))
+                .map(|(c, _)| {
+                    let beside = plan.pieces.iter().find(|p| p.stairs.is_some() && (p.cells.contains(c) || [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| p.cells.contains(&c.offset(*d)))));
+                    let piece = beside.or_else(|| plan.pieces.iter().find(|p| p.stairs.is_some_and(|(way, _)| way)));
+                    (*c, piece.map_or("", |p| if p.kind == "stairs" { "stairs up" } else { p.kind.as_str() }))
+                })
+                .collect();
+            let skins = rooms.look(m).map(|(look, _)| look.step_skins.clone()).unwrap_or_default();
+            let bare_step: Vec<Cell> = up.iter().filter(|(_, kind)| !skins.contains_key(*kind)).map(|(c, _)| *c).collect();
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c).filter(|c| !bare_step.contains(c))).chain(plan.pieces.iter().filter(|p| p.kind.starts_with("escalator")).flat_map(|p| p.cells.iter().copied())).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
             let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();
             spawn_mats(&mut c, &a, &mut meshes, &rest);
-            // RC-23: going up, the warp cell's first step is a riser of the stairs' own wood, as wide as the stairs and as high as
+            // RC-23 / room-low-blocks (a): one block to a run of step cells, in the stairs piece's own material (its treads'), as high as
             // their first step, joined to them. Going down the first step is the stairwell's rim: nothing is drawn.
-            let up: Vec<Cell> = steps.iter().filter(|(c, up)| *up && m.warps.iter().any(|w| w.at == *c && s.world.maps.iter().any(|n| n.id == w.map))).map(|(c, _)| *c).collect();
-            // room-low-blocks (a): one block to a run of step cells, in the room's wall picture (the stairs' piece is a scene of its own, with no
-            // material of its own to take), never the plain WOOD colour.
-            if let (Some((look, _)), false) = (rooms.look(m), up.is_empty()) {
-                let mut q = Quads { rows: look.wall_rows, ..Default::default() };
-                for r in firered_native_prototype::rooms::step_runs(&up) {
-                    q.block(r, STEP_RISE, look.wall.1);
+            let (rows, cells) = rooms.look(m).map_or((1., 1.), |(look, _)| (look.wall_rows, look.wall.1));
+            for (skin, runs) in step_blocks(&up, &skins) {
+                let mut q = Quads { rows, ..Default::default() };
+                for r in runs {
+                    q.block(r, STEP_RISE, cells);
                 }
-                q.spawn(&mut c, &mut meshes, look.wall.0.clone());
+                q.spawn(&mut c, &mut meshes, skin);
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
@@ -7498,6 +7512,7 @@ mod tests {
             panels: HashMap::new(),
             water: None,
             fill: Vec::new(),
+            step_skins: HashMap::new(),
             left_out_bars: HashMap::from([("counter".to_string(), bar.clone())]),
         };
         let (whole, run) = super::fill_art(&look, "counter").expect("the left-out counter is drawn with its bar");

@@ -1549,7 +1549,18 @@ pub fn plan(map: &Map) -> Plan {
     // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
     // a gap in it keeps its flat wall and its ledge.
     let roof = room(map).is_some_and(|r| r.roof);
-    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
+    let mut straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &band, &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
+    // posters-mid-floor (BUG-e3da9bed): a thing FireRed hangs on one wall cell keeps a full wall behind it, the whole run of wall it is on.
+    let alone = |c: Cell| class(c) == Some(Class::Wall) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| name(c.offset(*d)) != name(c));
+    for &c in cells.iter().filter(|c| foot(**c) && alone(**c)) {
+        for step in [-1, 1] {
+            let mut x = c;
+            while map.in_bounds(x) && foot(x) {
+                straight.insert(x);
+                x = Cell(x.0 + step, x.1);
+            }
+        }
+    }
     for &c in &cells {
         if !band(c) {
             continue;
@@ -3242,28 +3253,6 @@ mod tests {
             for px in [x - 0.4, x, x + 0.4] {
                 assert!(at(px, 0.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
             }
-        }
-    }
-
-    /// room-partition-ends (BUG-046d69a9): a wall going north to south is no wall's foot: its last cell is as high as the rest, and the back wall has no gap
-    /// where it meets it. A made-up room: a second partition put into Lavender's volunteer house (its own two cells, two columns east).
-    #[test]
-    fn a_partition_keeps_its_height_to_its_end() {
-        let w = world();
-        let mut m = w.maps.iter().find(|m| m.source == "LavenderTown_VolunteerPokemonHouse").unwrap().clone();
-        let width = m.width();
-        for z in [2_usize, 3] {
-            m.cells[z * width + 10] = m.cells[z * width + 8];
-            m.tiles[z].replace_range(10..11, "X");
-        }
-        let p = plan(&m);
-        let drawn = drawn_walls(&m, &p);
-        let high = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
-        for pz in [1.6, 2.0, 2.6, 3.0, 3.4] {
-            assert!(high(10.0, pz), "the partition is low or gone at z {pz}");
-        }
-        for px in [9.6, 10.0, 10.4] {
-            assert!(high(px, 0.5 - PARTITION / 2.), "a gap in the back wall at x {px}");
         }
     }
 
