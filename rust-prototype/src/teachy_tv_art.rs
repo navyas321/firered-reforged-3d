@@ -238,7 +238,7 @@ mod tests {
     fn the_picture_fits_the_window_in_the_middle_at_three_to_two() {
         // (1920 - 1620) / 2 = 150: the old 240 was an arithmetic slip in this test, the function is unchanged
         assert_eq!(fit(1920., 1080.), (150., 0., 1620., 1080.));
-        assert_eq!(fit(960., 1080.), (0., 270., 960., 640.));
+        assert_eq!(fit(960., 1080.), (0., 220., 960., 640.));      // (1080 - 640) / 2: the old 270 was the same slip
         assert_eq!(fit(240., 160.), (0., 0., 240., 160.));
     }
 

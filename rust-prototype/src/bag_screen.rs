@@ -418,12 +418,48 @@ pub(super) fn use_line(data: &Data, id: u16, player: &str) -> String {
     }
 }
 
+fn demo_qty(name: &str) -> u16 {
+    super::teachy_tv::DEMO_BAG.iter().find(|(n, _)| *n == name).map_or(1, |(_, q)| *q)
+}
+
+/// The demonstration's rows: pockets 0 to 2 as item_menu.c InitPokedudeBag fills them, and (index 3, the TM CASE's pocket) the four TMs tm_case.c Pokedude_InitTMCase adds.
+fn demo_rows(data: &Data, qty: fn(&str) -> u16) -> Vec<Vec<(u16, u16)>> {
+    use super::teachy_tv_bag::{POCKET_ROWS, TM_ROWS};
+    let ids = |names: &[&str]| names.iter().filter_map(|n| data.ids.get(*n).map(|id| (*id, qty(n)))).collect::<Vec<_>>();
+    let mut rows: Vec<Vec<(u16, u16)>> = POCKET_ROWS.iter().map(|p| ids(p)).collect();
+    rows.push(ids(&TM_ROWS));
+    rows
+}
+
+/// The TM CASE of the TMs lesson on the screen (the BAG's TM CASE list, drawn from the demonstration's four TMs): the cursor where the script has put it.
+pub(super) fn show_tm_case(bag: &mut BagScreen, cursor: usize, data: &Data) {
+    bag.open = true;
+    bag.hidden = false;
+    bag.pocket = firered_native_prototype::tm_case::TM_POCKET;
+    bag.cursors = [0; 5];
+    bag.cursors[bag.pocket] = cursor;
+    bag.mode = Mode::List;
+    bag.registered_here = false;
+    bag.give = None;
+    bag.pc_give = None;
+    bag.moving = None;
+    bag.demo = Some(demo_rows(data, demo_qty));
+}
+
+/// Whichever of the two screens the demonstration is on.
+pub(super) fn show_shown(bag: &mut BagScreen, shown: &super::teachy_tv_bag::Shown, data: &Data) {
+    match shown {
+        super::teachy_tv_bag::Shown::Bag(view) => show_demo(bag, view, data),
+        super::teachy_tv_bag::Shown::TmCase { cursor } => show_tm_case(bag, *cursor, data),
+    }
+}
+
 /// The TEACHY TV's demonstration (`view`) on the BAG screen: the screen is opened on the demo's pocket, cursor and item menu, with the seven demo items as the rows
 /// (item_menu.c InitPokedudeBag). Reads only the game's data: the player's bag is not an argument.
 pub(super) fn show_demo(bag: &mut BagScreen, view: &super::teachy_tv_bag::View, data: &Data) {
     use super::teachy_tv_bag::POCKET_ROWS;
-    let qty = |name: &str| super::teachy_tv::DEMO_BAG.iter().find(|(n, _)| *n == name).map_or(1, |(_, q)| *q);
-    let rows: Vec<Vec<(u16, u16)>> = POCKET_ROWS.iter().map(|p| p.iter().filter_map(|n| data.ids.get(*n).map(|id| (*id, qty(n)))).collect()).collect();
+    let qty = demo_qty;
+    let rows = demo_rows(data, qty);
     bag.open = true;
     bag.hidden = false;
     bag.pocket = view.pocket;
@@ -440,7 +476,7 @@ pub(super) fn show_demo(bag: &mut BagScreen, view: &super::teachy_tv_bag::View, 
 /// Each frame: the BAG shows the TEACHY TV's demonstration while the TV runs one, and is closed when it stops.
 pub(super) fn demo_sync(field: Res<super::field_screen::Field>, session: Res<persistence::Session>, mut bag: ResMut<BagScreen>) {
     match field.tv_bag_view() {
-        Some(view) => show_demo(&mut bag, &view, &session.data),
+        Some(shown) => show_shown(&mut bag, &shown, &session.data),
         None => end_demo(&mut bag),
     }
 }
@@ -1242,6 +1278,49 @@ mod order_and_sort_tests {
             assert_eq!(super::items(&session, 1), super::items(&session, 1));
             assert_eq!(saved(&session), before, "{lesson:?}: an exit in the middle too");
         }
+    }
+
+    /// The TM CASE of the TMs lesson: the game's own TM CASE list (pocket 3) with the demo's four TMs, the cursor where the script puts it, and the player's TMs left alone.
+    #[test]
+    fn the_tm_case_shows_the_demos_four_tms_and_follows_the_script() {
+        use super::{show_tm_case, BagScreen};
+        use super::super::teachy_tv_bag::{TmCase, TmEvent, TM_ROWS};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route8");
+        let mut session = super::super::persistence::Session::open(Default::default(), false, &mut game, &world);
+        let own = session.data.ids["ITEM_TM39"];
+        {
+            let super::super::persistence::Session { data, state, .. } = &mut session;
+            state.bag.add(data, &mut state.events, own, 1);
+        }
+        let saved = |s: &super::super::persistence::Session| serde_json::to_string(&s.state.bag).unwrap();
+        let before = saved(&session);
+        let mut bag = BagScreen::default();
+        let mut tm = TmCase::new();
+        show_tm_case(&mut bag, tm.cursor, &session.data);
+        let rows = bag.demo.clone().unwrap();
+        assert_eq!(bag.pocket, firered_native_prototype::tm_case::TM_POCKET);
+        assert_eq!(rows[3].iter().map(|r| r.0).collect::<Vec<_>>(), TM_ROWS.iter().map(|n| session.data.ids[*n]).collect::<Vec<_>>(), "TM01, TM03, TM09, TM35");
+        assert!(rows[3].iter().all(|r| r.0 != own), "not the player's TM39");
+        assert_eq!(bag.cursors[3], 0, "on the first");
+        let mut seen = Vec::new();
+        for _ in 0..1500 {
+            let e = tm.tick();
+            if e == TmEvent::Moved {
+                show_tm_case(&mut bag, tm.cursor, &session.data);
+                seen.push(bag.cursors[3]);
+            }
+            if matches!(e, TmEvent::Say(_)) {
+                tm.ack();
+            }
+            assert_eq!(saved(&session), before, "the player's bag stands");
+            if tm.done() {
+                break;
+            }
+        }
+        assert_eq!(seen, [1, 2, 3, 2, 1, 0, 1, 2, 3, 2, 1, 0], "the cursor goes down the four and back up, twice");
+        super::end_demo(&mut bag);
+        assert!(!bag.open && bag.demo.is_none());
     }
 
     /// What the screen is set to at each act of the TMs lesson: the pocket, the cursor, the item menu and its cursor.

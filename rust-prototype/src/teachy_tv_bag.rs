@@ -102,6 +102,117 @@ impl Demo {
     }
 }
 
+/// The TM CASE the TMs lesson opens (tm_case.c Pokedude_InitTMCase: the player's TMs put aside, TM01, TM03, TM09 and TM35 added, the cursor on the first).
+pub const TM_ROWS: [&str; 4] = ["ITEM_TM01", "ITEM_TM03", "ITEM_TM09", "ITEM_TM35"];
+/// POKEDUDE_INPUT_DELAY: a state waits until its timer passes 101.
+pub const TM_DELAY: u32 = 101;
+
+/// What the TM CASE's script (Task_Pokedude_Run) asks of the screen in a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TmEvent {
+    None,
+    /// The list's cursor moved a row (DPAD_DOWN, DPAD_UP in ListMenu_ProcessInput, SE_SELECT).
+    Moved,
+    /// The POKe DUDE speaks: 1 gPokedudeText_TMTypes, 2 gPokedudeText_ReadTMDescription (the description window shaded meanwhile); `ack` goes on after A or B.
+    Say(u8),
+    /// State 21: the player's TMs are back and the screen is left.
+    Done,
+}
+
+/// The TM CASE's own script, state by state as Task_Pokedude_Run runs it: a wait of 102 frames, three presses down and three up (each 102 frames), the first text,
+/// a wait, three down and three up, the second text, the end. B ends it at once (state 21) at any state before.
+pub struct TmCase {
+    state: u32,
+    timer: u32,
+    pub cursor: usize,
+}
+
+impl TmCase {
+    pub fn new() -> TmCase {
+        TmCase { state: 0, timer: 0, cursor: 0 }
+    }
+
+    /// Waiting on A or B after a text.
+    pub fn waiting_for_key(&self) -> bool {
+        matches!(self.state, 10 | 20)
+    }
+
+    /// A or B after a text (states 10 and 20).
+    pub fn ack(&mut self) {
+        if self.waiting_for_key() {
+            self.state += 1;
+            self.timer = 0;
+        }
+    }
+
+    /// B before the end (`tPokedudeState < 21`): the script jumps to its last state.
+    pub fn interrupt(&mut self) {
+        if self.state < 21 {
+            self.state = 21;
+        }
+    }
+
+    pub fn tick(&mut self) -> TmEvent {
+        let wait = |t: &mut u32| {
+            *t += 1;
+            if *t > TM_DELAY {
+                *t = 0;
+                true
+            } else {
+                false
+            }
+        };
+        match self.state {
+            0 => {
+                self.state = 1;
+                TmEvent::None
+            }
+            1 | 11 => {
+                if wait(&mut self.timer) {
+                    self.state += 1;
+                }
+                TmEvent::None
+            }
+            2..=4 | 12..=14 | 5..=7 | 15..=17 => {
+                let mut event = TmEvent::None;
+                if self.timer == 0 {
+                    let down = matches!(self.state, 2..=4 | 12..=14);
+                    self.cursor = if down { (self.cursor + 1).min(TM_ROWS.len() - 1) } else { self.cursor.saturating_sub(1) };
+                    event = TmEvent::Moved;
+                }
+                if wait(&mut self.timer) {
+                    self.state += 1;
+                }
+                event
+            }
+            8 => {
+                self.state = 10;
+                TmEvent::Say(1)
+            }
+            18 => {
+                self.state = 20;
+                TmEvent::Say(2)
+            }
+            21 => {
+                self.state = 22;
+                TmEvent::Done
+            }
+            _ => TmEvent::None,
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.state >= 22
+    }
+}
+
+/// What the demonstration shows now: the BAG, then (TMs) the TM CASE.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    Bag(View),
+    TmCase { cursor: usize },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +291,56 @@ mod tests {
         for _ in from..=to {
             d.tick();
         }
+    }
+
+    /// The TM CASE's script: 102 frames of waiting, then a press every 102 frames (down x3, up x3), the first text, 102 frames, three down and three up, the second text.
+    #[test]
+    fn the_tm_case_script_moves_a_row_every_102_frames_and_speaks_twice() {
+        let mut c = TmCase::new();
+        let mut log: Vec<(u32, TmEvent, usize)> = Vec::new();
+        let mut f = 0;
+        while !c.done() && f < 5000 {
+            let e = c.tick();
+            if e != TmEvent::None {
+                log.push((f, e, c.cursor));
+                if matches!(e, TmEvent::Say(_)) {
+                    assert!(c.waiting_for_key());
+                    c.ack();
+                }
+            }
+            f += 1;
+        }
+        let kinds: Vec<_> = log.iter().map(|l| (l.1, l.2)).collect();
+        use TmEvent::*;
+        assert_eq!(kinds, vec![(Moved, 1), (Moved, 2), (Moved, 3), (Moved, 2), (Moved, 1), (Moved, 0), (Say(1), 0), (Moved, 1), (Moved, 2), (Moved, 3), (Moved, 2), (Moved, 1), (Moved, 0), (Say(2), 0), (Done, 0)]);
+        // state 0 takes the first frame, state 1 waits 102 frames, then a press at the first frame of each of the states that follow, 102 frames apart
+        assert_eq!(log[0].0, 1 + 102, "the first press after the first frame and 102 of waiting");
+        assert_eq!(log[1].0 - log[0].0, 102);
+        assert_eq!(log[5].0 - log[4].0, 102);
+    }
+
+    #[test]
+    fn a_text_waits_for_a_key_and_b_ends_the_script_from_any_state_before_the_last() {
+        let mut c = TmCase::new();
+        let mut f = 0;
+        while !matches!(c.tick(), TmEvent::Say(1)) {
+            f += 1;
+            assert!(f < 3000);
+        }
+        for _ in 0..500 {
+            assert_eq!(c.tick(), TmEvent::None, "nothing moves while the first text waits on A or B");
+        }
+        c.interrupt();
+        assert_eq!(c.tick(), TmEvent::Done, "B: the player's TMs are put back at once");
+        assert!(c.done());
+        let mut d = TmCase::new();
+        d.tick();
+        d.interrupt();
+        assert_eq!(d.tick(), TmEvent::Done, "and from the very start");
+    }
+
+    #[test]
+    fn the_tm_case_holds_the_four_tms_the_c_adds() {
+        assert_eq!(TM_ROWS, ["ITEM_TM01", "ITEM_TM03", "ITEM_TM09", "ITEM_TM35"]);
     }
 }
