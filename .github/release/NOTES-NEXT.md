@@ -89,6 +89,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Berry Forest's pond and the Ember Spa's hot springs are water, not flat sheets, and Pallet Town's pond bank loses its lime strip.
 - Berry Forest's pond lies sunk in its ground, with a bank, a bed and foam at its shore.
 - Vermilion City's pier and quay, Route 12's pier and the S.S. ANNE's dock have no torn orange wedges, gaps or double paving.
+- Past a map's edge, a step in the land wears the cliff's picture, not green stripes (seen on Route 24).
 
 **Maps: trees, fences, buildings and caves**
 
