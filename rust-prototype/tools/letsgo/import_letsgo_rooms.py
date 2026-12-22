@@ -170,7 +170,7 @@ def kinds_from_plan(kinds, groups, with_tops, laid):
         w, d = max((p["size"] for p in mine), key=lambda z: z[0] * z[1])
         kinds[k] = (w, d, False)
         plain = k[len(WALKED):] if k.startswith(WALKED) else None
-        if plain in kinds and not any(p["kind"] == plain for p in laid) and set().union(*groups.get(plain, [set()])) <= cells:
+        if plain in kinds and not any(p["kind"] == plain for p in laid):      # (FireRed's two-cell chair is laid on its foot cell alone: no piece of it is left to make)
             del kinds[plain]
             groups.pop(plain, None)
 

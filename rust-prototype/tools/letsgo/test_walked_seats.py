@@ -171,3 +171,26 @@ def test_the_importer_makes_every_kind_the_plan_lays():
         rooms.kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
         bad += [(name, k) for k in sorted({p["kind"] for p in plans[name]}) if k not in kinds]
     assert not bad, (len(bad), bad[:30])
+
+
+def test_a_walked_kind_leaves_no_plain_twin_with_no_piece_to_make():
+    """The plan and the importer read FireRed's cells each for itself: a piece in the plan the importer did not make stood nowhere (the Hotel's sofa, a cabin door of the S.S. Anne)."""
+    base = os.environ.get("FR3D_GAME_DATA", "")
+    path = next((p for p in (os.path.join(base, "data", "world.json"), os.path.join(base, "world.json")) if os.path.isfile(p)), None)
+    if path is None:
+        pytest.skip("FR3D_GAME_DATA is not set")
+    with open(path, encoding="utf-8") as f:
+        world = {m["source"]: m for m in json.load(f)["maps"]}
+    plans, table = load("room-plans.json")["rooms"], load("room-kinds.json")
+    fixes = load("rooms.json")["corrections"]
+    bad = []
+    for room in load("rooms.json")["rooms"]:
+        name = room["map"]
+        if room.get("scene") or room.get("status") or name not in plans or name not in world:
+            continue
+        kinds, _ = rooms.room_kinds(world[name], table, fixes)
+        rooms.stairs_kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
+        rooms.kinds_from_plan(kinds, rooms.room_kinds.groups, rooms.room_kinds.with_tops, plans[name])
+        laid = {p["kind"] for p in plans[name]}
+        bad += [(name, k) for k in kinds if k not in laid and rooms.WALKED + k in laid]
+    assert not bad, (len(bad), bad[:30])
