@@ -11,6 +11,7 @@ WORLD-reads-as-it-plays WR-7, WR-10). Pure Python (no numpy), shared by the fiel
 Positions are FireRed tiles unless named model units (100 per tile). An area model's root is (tx, tz, scale).
 """
 import step_clock
+import contextlib
 import json
 import math
 import os
@@ -959,19 +960,26 @@ def node_matrix(n):
 
 PARSES = 0                # how many files were really read (a test counts them)
 CACHE_AGE = 3.0           # a file written this recently is never kept: two writes can share one file time (the clock ticks in milliseconds), a file older than this cannot
-CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); what was kept first stays
+CACHE_MAX = 1200000       # triangles kept at most (about 375 MB; Saffron's scenes are 992,000, 13 maps have over 400,000: test_import_speed measures a kept triangle); what was kept first stays
 _kept = threading.local()
 
 
-class kept_parses:
+class kept_parses(contextlib.ContextDecorator):
     """`with kept_parses():` the files this thread reads inside the block are parsed once each when they have not changed (import-hot-spots: the water pass of
     one map read every file about nine times). Nothing is kept outside a block, and the block's entries are dropped when it ends, so no state passes from one
     map to the next, in a worker that does many maps or in two threads (the state is the thread's own). Only the water pass of a map uses it: a map part reads
-    no file twice."""
+    no file twice.
+
+    A block inside a block keeps to the outer one's entries (12-22: every step of a map's wet rules, and its border cuts, is one block). As a decorator each
+    call is a block of its own."""
+
+    def _recreate_cm(self):
+        return type(self)()
 
     def __enter__(self):
         self.before = getattr(_kept, 'cache', None)
-        _kept.cache = {}
+        if self.before is None:
+            _kept.cache = {}
         return self
 
     def __exit__(self, *exc):
@@ -999,11 +1007,11 @@ def glb_triangles(path, materials=False, pictures=False):
     key = (os.path.abspath(path), st.st_size, st.st_mtime_ns, bool(materials), bool(pictures))
     got = cache.get(key)
     if got is None:
+        for k in [k for k in cache if k[0] == key[0] and k[1:3] != key[1:3]]:
+            del cache[k]                      # the file was written since: its older entry is let go
         got = _read_triangles(path, materials, pictures)
         if time.time_ns() - st.st_mtime_ns <= CACHE_AGE * 1e9:
             return got
-        for k in [k for k in cache if k[0] == key[0]]:
-            del cache[k]                      # an older state of the same file
         # What does not fit beside what is kept is not kept (a map's fills: 758,000 triangles): the steps read the files in the same order round after round, so
         # dropping the oldest for the newest read every file again each round. Nobody else holds this list: it is handed out as it is, not copied.
         if sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:

@@ -257,14 +257,7 @@ def material_names(path):
 
 
 def _accessor(j, b, start, i):
-    a = j['accessors'][i]
-    v = j['bufferViews'][a['bufferView']]
-    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[a['type']]
-    fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
-    size = struct.calcsize(fmt)
-    stride = v.get('byteStride', size * comp)
-    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
-    return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+    return list(map(tuple, _accessor_np(j, b, start, i).tolist()))      # (one read of the whole run of bytes, not one unpack a vertex; the same values)
 
 
 _NP_FORMAT = {5126: '<f4', 5125: '<u4', 5123: '<u2', 5121: 'u1'}
