@@ -42,4 +42,36 @@ def test_a_mesh_with_no_roof_tile_keeps_its_windows():
 def test_convert_closes_the_panes_of_every_mesh_it_draws():
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gf2glb.py'), encoding='utf-8').read()
     convert = src[src.index('def convert('):]
-    assert 'close_roof_panes(m, mesh, pos)' in convert
+    assert 'close_roof_panes(m, mesh, pos, cols)' in convert
+
+
+def _area(tri):
+    a, b, c = tri
+    u, w = [b[j] - a[j] for j in range(len(a))], [c[j] - a[j] for j in range(len(a))]
+    if len(a) == 2:
+        return abs(u[0] * w[1] - u[1] * w[0]) / 2
+    n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+    return sum(x * x for x in n) ** 0.5 / 2
+
+
+def test_the_closed_pane_has_the_roofs_texel_size_not_the_windows_whole_picture():
+    """The pane's own coordinates run over the whole window picture (0 to 1 across 0.4 tile); on the roof tile that is a stretched tile. It takes the roof's mapping:
+    the roof's coordinates are 2 per tile unit here, the window's 1 per pane."""
+    pos = [(0, 0, 0), (1, 0, 0), (0, 1, 0),                   # 0-2: a wall window
+           (2, 0.15, 0), (3, 0.85, 0), (2, 0.15, 1),          # 3-5: the roof window on the slope
+           (1.5, -0.2, 0), (3.5, 1.2, 0), (1.5, -0.2, 2)]      # 6-8: a roof triangle on the same slope
+    roof_uv = lambda p: (p[0] * 2.0, p[2] * 2.0)               # the roof tile: 2 picture units per unit along x and z
+    uv = [(0.0, 0.0)] * 9
+    for v in (6, 7, 8):
+        uv[v] = roof_uv(pos[v])
+    for v, c in zip((3, 4, 5), ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0))):
+        uv[v] = c                                              # the window's whole picture over the pane
+    m, mesh = scene([0, 1, 2, 3, 4, 5])
+    mesh['polys'][1]['faces'] = [6, 7, 8]
+    cols = {gf2glb.tree_crowns.UV0: list(uv)}
+    gf2glb.close_roof_panes(m, mesh, pos, cols)
+    got = [cols[gf2glb.tree_crowns.UV0][v] for v in (3, 4, 5)]
+    for v, g in zip((3, 4, 5), got):
+        assert all(abs(a - b) < 1e-6 for a, b in zip(g, roof_uv(pos[v]))), (v, g, roof_uv(pos[v]))
+    texel = lambda tri_pos, tri_uv: _area(tri_uv) / _area(tri_pos)       # picture area per unit of surface
+    assert abs(texel([pos[v] for v in (3, 4, 5)], got) - texel([pos[v] for v in (6, 7, 8)], [uv[v] for v in (6, 7, 8)])) < 1e-6

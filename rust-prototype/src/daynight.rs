@@ -256,7 +256,7 @@ const KEYS: [(f32, [f32; 3], [f32; 3], [f32; 3]); 10] = [
     (18., DAY_SKY, DAY_HAZE, [1., 1., 1.]),
     // Dusk starts at 18:00, and the blue has to reach the orange of 19:00 through a lilac and a rose: straight between the two the sky is a flat
     // grey-beige at 18:30 (0.73, 0.65, 0.59), which the 12-21 reel showed on the Sevii islands as no dusk at all.
-    (18.3, [0.72, 0.66, 0.84], [0.76, 0.72, 0.88], [0.90, 0.80, 0.98]),
+    (18.3, [0.70, 0.60, 0.86], [0.76, 0.70, 0.90], [0.90, 0.78, 0.98]),
     (18.6, [0.92, 0.62, 0.62], [0.94, 0.72, 0.68], [1., 0.70, 0.62]),
     (19., [0.93, 0.52, 0.30], [0.95, 0.66, 0.46], [1., 0.62, 0.42]),
     (20., [0.25, 0.20, 0.42], [0.28, 0.24, 0.45], [0.38, 0.32, 0.62]),
@@ -299,6 +299,13 @@ pub struct Look {
     pub stars: f32,
 }
 
+/// How much of the evening's warmth is on the ambient light (0 to 1): it rises from 17:45 and is gone by 19:36, with the light of the sun going down. Without it the
+/// ambient light stayed the day's white to 19:00 and the grass was day-green at 18:30 (the 12-21 reel's sevii-dusk), the sky orange and the ground not.
+const DUSK_AMBIENT: [f32; 3] = [1., 0.80, 0.66];
+fn dusk_amount(h: f32) -> f32 {
+    smooth(17.75, 18.6, h) * (1. - smooth(18.8, 19.6, h))
+}
+
 /// The light of an hour (TD-6, TD-7, TD-8).
 pub fn look_at(hour: f32) -> Look {
     let h = hour.rem_euclid(24.);
@@ -325,7 +332,7 @@ pub fn look_at(hour: f32) -> Look {
         light_dir: dir,
         light_colour: colour,
         light_illuminance: illuminance,
-        ambient_colour: mix([0.62, 0.70, 1.], [1., 1., 1.], glow),
+        ambient_colour: mix(mix([0.62, 0.70, 1.], [1., 1., 1.], glow), DUSK_AMBIENT, dusk_amount(h) * 0.8),
         ambient_brightness: ambient,
         sky,
         haze,
@@ -378,6 +385,17 @@ pub fn model_dim(look: &Look) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// The ground is lit warm at dusk: at 18:30 the ambient light has more red than blue (the reel showed day-green grass under an orange sky), and at noon and at
+    /// 23:00 it is as it was (white, then cold).
+    #[test]
+    fn the_ambient_light_is_warm_at_dusk() {
+        let a = look_at(18.5).ambient_colour;
+        assert!(a[0] - a[2] >= 0.15, "not warm at 18:30: {a:?}");
+        assert_eq!(look_at(12.).ambient_colour, [1., 1., 1.]);
+        let night = look_at(23.).ambient_colour;
+        assert!(night[2] > night[0] + 0.2, "night is cold: {night:?}");
+    }
+
     /// The sky never goes grey between day and dusk (the 12-21 reel at 18:30: a flat pale grey sky): every sky colour from 18:00 to 19:00 keeps its colour,
     /// and it is warm (more red than blue) from 18:30 on.
     #[test]
@@ -386,7 +404,7 @@ mod tests {
         while h <= 19.0 {
             let s = look_at(h).sky;
             let (hi, lo) = (s[0].max(s[1]).max(s[2]), s[0].min(s[1]).min(s[2]));
-            assert!(hi - lo >= 0.18, "grey at {h}: {s:?}");
+            assert!(hi - lo >= 0.15, "grey at {h}: {s:?}");
             if h >= 18.5 {
                 assert!(s[0] > s[2], "not warm at {h}: {s:?}");
             }

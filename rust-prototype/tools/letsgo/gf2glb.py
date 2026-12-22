@@ -99,11 +99,12 @@ def narrowed_standing(m, mesh, gone0, leave_out=None):
     return tris, [x[:3] for x in tris]
 
 
-def close_roof_panes(m, mesh, pos):
+def close_roof_panes(m, mesh, pos, cols=None):
     """A house's roof window is Let's Go's own (FireRed's houses have none): its pane is the wall window's picture laid on the roof slope, and nothing is
     lit behind it, so the glass drew black (a hole in the roof: Four Island, Two Island, Viridian, Route 25). In a mesh that holds a `window` material and a
     `rooftile` one, every window triangle that lies on a slope (its normal more up or down than level, 0.5) is given to the roof's own tile. The mesh is changed in place; a second call
-    finds no up-facing window triangle left."""
+    finds no window triangle on a slope left. With `cols` (the mesh's decoded columns) the pane's vertices also take the roof's own mapping: their first picture's
+    coordinates come from the plane of the nearest roof triangle, so a tile on the pane is the size of a tile on the roof (not the window's whole picture)."""
     names = [m['materials'][p['material']]['name'] or '' for p in mesh['polys']]
     win = [i for i, n in enumerate(names) if n.startswith('window')]
     roof = [i for i, n in enumerate(names) if n.startswith('rooftile')]
@@ -124,8 +125,40 @@ def close_roof_panes(m, mesh, pos):
         if len(keep) != len(faces):
             mesh['polys'][i]['faces'] = keep
     if moved:
-        mesh['polys'][roof[0]]['faces'] = list(mesh['polys'][roof[0]]['faces']) + moved
+        roof_faces = list(mesh['polys'][roof[0]]['faces'])
+        if cols is not None and tree_crowns.UV0 in cols and roof_faces:
+            _roof_mapping(cols[tree_crowns.UV0], pos, roof_faces, moved)
+        mesh['polys'][roof[0]]['faces'] = roof_faces + moved
     return len(moved) // 3
+
+
+def _roof_mapping(uv, pos, roof_faces, pane):
+    """The pane's vertices get the first-picture coordinates the plane of the nearest roof triangle gives them (the affine map of that triangle, its corners'
+    places to its corners' coordinates), so the roof's tile is as large on the pane as it is on the roof."""
+    pane_v = sorted(set(pane))
+    cx = [sum(pos[v][j] for v in pane_v) / len(pane_v) for j in range(3)]
+    best, best_d = None, None
+    for k in range(0, len(roof_faces) - 2, 3):
+        tri = roof_faces[k:k + 3]
+        c = [sum(pos[v][j] for v in tri) / 3 for j in range(3)]
+        d = sum((c[j] - cx[j]) ** 2 for j in range(3))
+        a, b, cc = (pos[v] for v in tri)
+        e1, e2 = [b[j] - a[j] for j in range(3)], [cc[j] - a[j] for j in range(3)]
+        area2 = sum(x * x for x in (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]))
+        if area2 > 1e-12 and (best_d is None or d < best_d):
+            best, best_d = tri, d
+    if best is None:
+        return
+    a, b, cc = (pos[v] for v in best)
+    e1, e2 = [b[j] - a[j] for j in range(3)], [cc[j] - a[j] for j in range(3)]
+    g11, g12, g22 = sum(x * x for x in e1), sum(x * y for x, y in zip(e1, e2)), sum(x * x for x in e2)
+    det = g11 * g22 - g12 * g12
+    ua, ub, uc = (uv[v] for v in best)
+    for v in pane_v:
+        r = [pos[v][j] - a[j] for j in range(3)]
+        r1, r2 = sum(x * y for x, y in zip(r, e1)), sum(x * y for x, y in zip(r, e2))
+        s_, t_ = (r1 * g22 - r2 * g12) / det, (r2 * g11 - r1 * g12) / det
+        uv[v] = tuple(ua[i] + s_ * (ub[i] - ua[i]) + t_ * (uc[i] - ua[i]) for i in range(len(ua)))
 
 
 def clear_caches():
@@ -1613,7 +1646,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]
             if max(xs) < clip[0] or min(xs) > clip[1] or max(zs) < clip[2] or min(zs) > clip[3]:
                 continue
-        close_roof_panes(m, mesh, pos)
+        close_roof_panes(m, mesh, pos, cols)
         mat_names = {m['materials'][p['material']]['name'] for p in mesh['polys']}
         if moves and mat_names and all(any(k in n for k in BUILDING_MATS) for n in mat_names):
             moved = []
