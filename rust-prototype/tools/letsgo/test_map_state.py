@@ -67,6 +67,9 @@ def test_import_map_empties_the_map_state_before_anything_else():
 # (found by reading each writer, row setup-areas-stage-chain, PR 2). A new one must be added here with its reason: a map must never depend on the
 # maps a process made before it.
 KNOWN = {
+    ('gf2glb.py', '_SOURCES'): 'the whole mesh\'s tables a kept sub-mesh reads, keyed by the mesh object and checked against it; emptied after every map (gf2glb.clear_caches)',
+    ('gf2glb.py', '_KEPT'): 'the sub-mesh of the parts kept, keyed by the same and the parts taken; emptied after every map (gf2glb.clear_caches)',
+    ('import_letsgo_field.py', '_SEA_ROCK'): 'Let\'s Go\'s sea rock cut from its own model once a process: the same file for every map, never changed by one',
     ('import_letsgo_field.py', '_DOOR_MAPS'): 'reset when a map begins (reset_map_state)',
     ('import_letsgo_field.py', '_BUILDINGS'): 'reset when a map begins (reset_map_state) and after each model',
     ('import_letsgo_field.py', '_SLIDE_MEMO'): 'a map\'s own placements, held with the map\'s fm and ground and dropped when either is another object; reset when a map begins (reset_map_state)',
