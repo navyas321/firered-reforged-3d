@@ -1934,6 +1934,21 @@
         "FR3D_RIDE_SMOKE": "bicycle"
       },
       "covers": "the bicycle smoke, with its stills, on the assets of a full install copy (-Assets: a fresh install of the published Setup made from this PC's own game files, the same files as a player's install; a player's own install is never read)"
+    },
+    {
+      "id": "C19",
+      "title": "Cycling Road: the BICYCLE is asked for, nobody walks, the BICYCLE and a ridden Pokemon both work",
+      "item": "The owner's ask of 12-22 (D-1329)",
+      "written": true,
+      "mode": "ride-smoke",
+      "arguments": [
+        "--ride-smoke",
+        "--field-scripts"
+      ],
+      "env": {
+        "FR3D_RIDE_SMOKE": "cyclingroad"
+      },
+      "covers": "both gates turn him back without the BICYCLE; on the road he is on it, cannot get off, the slope takes it down, X changes to the ARCANINE and back, past the far gate he walks and the road's flag is clear; a still at each step"
     }
   ]
 }

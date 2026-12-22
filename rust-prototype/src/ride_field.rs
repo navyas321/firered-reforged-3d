@@ -92,11 +92,25 @@ pub(super) fn entry(game: &Game, world: &World, data: &Data, land_speed: &dyn Fn
 }
 
 /// `answer` with the Cycling Road's rule first (FieldUseFunc_Bike, item_use.c 254-266): while FLAG_SYS_ON_CYCLING_ROAD is set (`on_road`) a rider
-/// cannot get off, whatever asked (the BICYCLE, a card's GET OFF, the ride button): gText_CantDismountBike.
+/// cannot get off. As in Let's Go he may ride his Pokemon there (owner 12-22): the ride button, a card's RIDE and the BICYCLE change one mount
+/// for the other with no moment on foot; an ask that would only get him off says gText_CantDismountBike.
 pub(super) fn answer_on_road(game: &mut Game, world: &World, party: &[Pokemon], data: &Data, land_speed: &dyn Fn(u16) -> Option<f32>, asked: Ask, refusal: String, on_road: bool) {
     let busy = game.script_locked || game.dialogue.is_some() || game.pending_script.is_some();
     if riding::cant_dismount(on_road, game.mount.is_some(), busy) {
-        game.dialogue = Some((String::new(), vec![riding::CANT_DISMOUNT.to_string()], 0));
+        let Some(from) = game.mount else { return };
+        let on = |slot: usize| party.get(slot).and_then(|m| may_ride(game, world, data, land_speed, m, slot));
+        let on_bicycle = from.species == Mount::BICYCLE;
+        let to = match asked {
+            Ask::Ride if on_bicycle => (0..party.len()).find_map(on),
+            Ask::Ride => bicycle(game, world, land_speed),
+            Ask::Bicycle if !on_bicycle => bicycle(game, world, land_speed),
+            Ask::Slot(slot) if usize::from(from.slot) != slot => on(slot),
+            _ => None,
+        };
+        match to {
+            Some(mount) => game.mount = Some(mount),
+            None => game.dialogue = Some((String::new(), vec![riding::CANT_DISMOUNT.to_string()], 0)),
+        }
         return;
     }
     answer(game, world, party, data, land_speed, asked, refusal);
@@ -140,12 +154,23 @@ pub(super) fn answer(game: &mut Game, world: &World, party: &[Pokemon], data: &D
     }
 }
 
+/// The BICYCLE he is put back on when he would stand on the Cycling Road: the flag is set, nothing carries him, nothing else has him.
+pub(super) fn never_on_foot(game: &Game, world: &World, land_speed: &dyn Fn(u16) -> Option<f32>, on_road: bool) -> Option<Mount> {
+    let free = !game.busy() && game.dialogue.is_none() && game.pending_script.is_none();
+    if on_road && game.mount.is_none() && free { bicycle(game, world, land_speed) } else { None }
+}
+
 /// Every frame: he is on foot unless the Pokemon he rides is still the one in its slot and has not fainted (a reorder, a faint in the
 /// field by poison, a release, a deposit).
 pub(super) fn keep(mut sim: ResMut<Simulation>, session: Res<persistence::Session>, catalog: Option<Res<models::Catalog>>, mounts: Query<(Entity, &models::Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>) {
     // The boxes' Summary lends the party its copies (persistence::party_lent): nothing reads them as the player's team meanwhile.
     if session.party_lent {
         return;
+    }
+    let on_road = session.state.events.flag_get(riding::FLAG_SYS_ON_CYCLING_ROAD);
+    let back = catalog.as_ref().and_then(|c| never_on_foot(&sim.game, &sim.world, &|dex| c.land_mount(dex).map(|r| r.speed), on_road));
+    if let Some(bike) = back {
+        sim.game.mount = Some(bike);
     }
     let Some(mount) = sim.game.mount else { return };
     // No bicycle model to draw, no bicycle: never an invisible ride (a script that puts him on it, ForcePlayerOntoBike, included).
@@ -350,7 +375,8 @@ pub(super) fn handle(
     let sim = &mut *sim;
     let on_road = session.state.events.flag_get(riding::FLAG_SYS_ON_CYCLING_ROAD);
     // A flyer under him: X rises and lands, holding it flies back (flight_field.rs, FL-6, FL-13).
-    if super::flight_field::press(sim, &session, &field, asked) {
+    // (On the Cycling Road nobody takes off: a flyer under him changes for the BICYCLE like any mount.)
+    if (!on_road || sim.game.sky.is_some()) && super::flight_field::press(sim, &session, &field, asked) {
         return;
     }
     answer_on_road(&mut sim.game, &sim.world, &session.state.party, &session.data, &|dex| catalog.land_mount(dex).map(|r| r.speed), asked, bag_screen::cant_use_line(session.state.player_name()), on_road);
@@ -634,6 +660,66 @@ mod tests {
             answer_on_road(&mut off, &world, &party, &data, &land, ask, line.clone(), false);
             assert!(off.mount.is_none() && off.dialogue.is_none(), "{ask:?}: off the road he gets off");
         }
+    }
+
+    /// The Cycling Road, as Let's Go has it (owner 12-22: ride your Pokemon there, never walk): the ride button, a card's RIDE and the
+    /// BICYCLE change one mount for the other with no moment on foot; asks that would only get him off are still refused.
+    #[test]
+    fn on_the_cycling_road_one_mount_changes_for_the_other() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let data = Data::source();
+        let line = bag_screen::cant_use_line("RED");
+        let mut made: HashMap<String, models::Model> = HashMap::new();
+        made.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        made.insert("arcanine".into(), models::model_from_entry(&serde_json::json!({"key": "k", "file": "models/k/k.glb", "dex": 59, "rideable": true, "ride_speed": 8.0, "ride_scale": 1.0})));
+        made.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
+            {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
+        let land = |dex: u16| models::land_mount_in(&made, dex).map(|r| r.speed);
+        let party = vec![member(&data, "SPECIES_PIDGEY", 7, 20), member(&data, "SPECIES_ARCANINE", 0xBEEF, 30)];
+        let arcanine = may_ride(&Game::new(&world, "route17"), &world, &data, &land, &party[1], 1).unwrap();
+        let ask_on_road = |from: Mount, ask: Ask| {
+            let mut g = Game::new(&world, "route17");
+            g.mount = Some(from);
+            answer_on_road(&mut g, &world, &party, &data, &land, ask, line.clone(), true);
+            (g.mount, g.dialogue.map(|d| d.1[0].clone()))
+        };
+        // From the BICYCLE to the Pokemon (the ride button, the card's RIDE).
+        for ask in [Ask::Ride, Ask::Slot(1)] {
+            assert_eq!(ask_on_road(Mount::bicycle(), ask), (Some(arcanine), None), "{ask:?} from the bicycle");
+        }
+        // From the Pokemon to the BICYCLE (the ride button, the BICYCLE).
+        for ask in [Ask::Ride, Ask::Bicycle] {
+            assert_eq!(ask_on_road(arcanine, ask), (Some(Mount::bicycle()), None), "{ask:?} from the Pokemon");
+        }
+        // Getting off altogether is refused on both, with FireRed's line; so is a card that cannot carry him.
+        let refused = Some(firered_native_prototype::riding::CANT_DISMOUNT.to_string());
+        assert_eq!(ask_on_road(Mount::bicycle(), Ask::Bicycle), (Some(Mount::bicycle()), refused.clone()));
+        assert_eq!(ask_on_road(arcanine, Ask::Slot(1)), (Some(arcanine), refused.clone()));
+        assert_eq!(ask_on_road(arcanine, Ask::Slot(0)), (Some(arcanine), refused));
+    }
+
+    /// A ride that ends by itself on the Cycling Road (the Pokemon fainted or was moved in the party, a save whose Pokemon is gone, a
+    /// landing from the water) leaves him on the BICYCLE, never walking; off the road, and without a made bicycle, on foot as before.
+    #[test]
+    fn nobody_walks_on_the_cycling_road() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut made: HashMap<String, models::Model> = HashMap::new();
+        made.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        let mut none: HashMap<String, models::Model> = HashMap::new();
+        none.insert("red".into(), models::model_from_entry(&serde_json::json!({"key": "red", "file": "models/red/red.glb"})));
+        made.insert("thing_bicycle".into(), models::model_from_entry(&serde_json::json!(
+            {"key": "thing_bicycle", "file": "models/thing_bicycle/thing_bicycle.glb", "bicycle": true, "rideable": true, "ride_speed": 8.9, "ride_scale": 1.0})));
+        let land = |dex: u16| models::land_mount_in(&made, dex).map(|r| r.speed);
+        let lacking = |dex: u16| models::land_mount_in(&none, dex).map(|r| r.speed);
+        let walker = Game::new(&world, "route17");
+        assert_eq!(never_on_foot(&walker, &world, &land, true), Some(Mount::bicycle()));
+        assert_eq!(never_on_foot(&walker, &world, &land, false), None, "off the road");
+        assert_eq!(never_on_foot(&walker, &world, &lacking, true), None, "no bicycle model, no invisible ride");
+        let mut held = walker.clone();
+        held.script_locked = true;
+        assert_eq!(never_on_foot(&held, &world, &land, true), None, "a script has him");
+        let indoors = Game::new(&world, "viridian_center");
+        assert_eq!(never_on_foot(&indoors, &world, &land, true), None, "no riding indoors");
     }
 
     /// RD-7: with no Pokemon he may ride, the BICYCLE puts him on the bicycle itself where the player's import made Let's Go's
