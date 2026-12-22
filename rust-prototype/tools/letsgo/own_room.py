@@ -19,7 +19,7 @@ def floor_parts(model, is_floor, level, reach):
     """O1: the parts named a floor whose top lies within `reach` of the floor's `level`: the floor one walks, not a gallery over the room.
     [(part, extent)]."""
     out = []
-    for i, b in enumerate(model.m["bones"]):
+    for i, b in enumerate(model.m.get("bones", ())):
         if is_floor(b["name"]):
             e = model.extent([i])
             if e and abs(e[1][1] - level) <= reach:
