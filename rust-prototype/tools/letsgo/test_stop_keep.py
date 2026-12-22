@@ -97,4 +97,49 @@ def test_the_three_passes_that_copy_keep_the_folder_for_the_whole_pass():
         src = f.read()
     with open(os.path.join(here, 'late_bare.py'), encoding='utf-8') as f:
         late = f.read()
-    assert src.count('with stopped.keeping(out):') == 2 and late.count('with stopped.keeping(out):') == 1
+    assert src.count('with stopped.keeping(out):') == 3 and late.count('with stopped.keeping(out):') == 1      # the walls, the wet rules, and round all three passes
+
+
+def test_the_folder_opened_and_closed_many_times_in_a_row_stops_no_pass(monkeypatch):
+    # Windows holds a folder just taken away as going away for a moment, and answers "access denied" to whoever makes it again: the next pass of the same run
+    out = folder(['alpha'])
+    real = os.makedirs
+    refused = []
+
+    def going_away(path, *a, **k):
+        if os.path.basename(path) == stopped.KEEP and len(refused) < 3:
+            refused.append(path)
+            raise PermissionError(13, 'Access is denied', path)
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(os, 'makedirs', going_away)
+    for _ in range(50):
+        with stopped.keeping(out):
+            assert stopped.Guard('wet rules', nothing)((out, 'alpha')) == ('alpha', [])
+    assert len(refused) == 3 and not os.path.exists(os.path.join(out, stopped.KEEP))
+
+
+def test_a_pass_goes_on_when_the_shared_folder_can_never_be_made():
+    out = folder(['alpha'])
+    with open(os.path.join(out, stopped.KEEP), 'w') as f:
+        f.write('x')
+    with stopped.keeping(out):
+        assert stopped.Guard('wet rules', nothing)((out, 'alpha')) == ('alpha', [])
+
+
+def test_a_keeping_inside_a_keeping_leaves_the_folder_to_the_outer_one():
+    out = folder(['alpha'])
+    path = os.path.join(out, stopped.KEEP)
+    with stopped.keeping(out):
+        with stopped.keeping(out):
+            pass
+        assert os.path.isdir(path), 'no moment between two passes of one run in which the folder is being taken away'
+    assert not os.path.exists(path)
+
+
+def test_a_folder_that_is_not_there_gets_no_folder_of_copies():
+    out = os.path.join(tempfile.mkdtemp(), 'none')
+    with stopped.keeping(out):
+        pass
+    assert not os.path.exists(out)
+

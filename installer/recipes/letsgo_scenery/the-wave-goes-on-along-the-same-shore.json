@@ -1,0 +1,19 @@
+{
+  "id": "the-wave-goes-on-along-the-same-shore",
+  "areas": [
+    "cinnabar_island",
+    "fuchsia",
+    "route16",
+    "route17",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route23",
+    "route25",
+    "route4",
+    "vermilion"
+  ],
+  "changes": "On some sea shores the wave stopped short, or ran a cell or two inland where it could not be seen, and the bank beside it was bare. Those stretches of the same shore have the wave.",
+  "gains": "waves along the whole of a shore",
+  "at": "1.3.2"
+}

@@ -1,4 +1,5 @@
 """Tests for tools/import_teachy_tv.py: the tilemap's entry bits (tile, flips, palette) and the reference's own TV frame."""
+import json
 import os
 import sys
 
@@ -171,6 +172,17 @@ def test_the_reference_grass_pattern_is_18_lines_of_8_cells():
     assert pattern[:8] == [0, 0, 1, 1, 1, 1, 1, 1] and pattern[-8:] == [1, 1, 1, 1, 1, 1, 0, 0]
 
 
+def test_the_end_card_is_tiles_d1_to_d8_over_e1_to_e8_of_palette_0():
+    seen = []
+    def pixel(tile, x, y):
+        seen.append(tile)
+        return 1 if (tile, x, y) == (0xE8, 7, 7) else 0
+    rows = t.end_card(pixel)
+    assert len(rows) == 16 and all(len(r) == 64 for r in rows)
+    assert sorted(set(seen)) == list(range(0xD1, 0xD9)) + list(range(0xE1, 0xE9)), 'the 16 tiles of sBg1EndGraphic'
+    assert rows[15][63] == t.ALPHABET[1] and rows[0] == '.' * 64, 'the last pixel of the last tile is its own, the rest clear'
+
+
 def test_the_noise_tile_is_tile_1f_of_palette_3_and_clear_where_its_index_is_zero():
     seen = []
     def pixel(tile, x, y):
@@ -180,3 +192,13 @@ def test_the_noise_tile_is_tile_1f_of_palette_3_and_clear_where_its_index_is_zer
     assert len(rows) == 8 and all(len(r) == 8 for r in rows)
     assert set(seen) == {0x1F}, 'tile 0x1F of tiles.png (teachy_tv.c TeachyTvBg2AnimController: 0x301F)'
     assert rows[0][0] == '.' and rows[0][1] == t.ALPHABET[48 + 14], 'palette 3 is colours 48 to 63'
+
+
+def test_the_importer_runs_to_its_end_and_writes_both_files(tmp_path, monkeypatch):
+    # the whole step, on the FireRed reference tree, written into a made-up folder
+    (tmp_path / 'data').mkdir()
+    monkeypatch.setattr(t, 'ROOT', tmp_path)
+    t.main()
+    out = json.loads((tmp_path / 'data/teachy_tv.json').read_text(encoding='utf-8'))
+    assert out['screen'] and out['sprites']['grass_pattern'] and out['route1']['rows']
+    assert json.loads((tmp_path / 'data/teachy_tv-provenance.json').read_text(encoding='utf-8'))['sources']

@@ -1371,6 +1371,22 @@ def card_middles(tris, place):
     return out
 
 
+CARD_HANG = 0.2      # tiles: a card's corner this far over the walked height, where the ground under it is cut away, hangs in the air
+
+
+def hung_cards(tris, middles, place, squares, hangs):
+    """route7-flat-lawn: the middles of the cards (`card_middles`) that hang in the air over the cut: a corner inside one of `squares` for which `hangs(x, y, z)` says
+    it stands over the walked height there. Route 7's lawn cards at the top of a drop stayed whole by their middles and hung 0.3 of a cell out over the path below,
+    half a tile up. `tris` are triples of vertex keys, `place(key)` the vertex's (x, y, z)."""
+    out = set()
+    for k, tri in enumerate(tris):
+        for v in tri:
+            x, y, z = place(v)
+            if any(sq[0] < x < sq[1] and sq[2] < z < sq[3] for sq in squares) and hangs(x, y, z):
+                out.add(middles[k])
+    return out
+
+
 def card_cut(xz, squares, middle=None):
     """card-with-its-ground: a grass card (a cut card, `is_cut_card`: a tuft laid on the lawn) is never cut along the outline of the squares. It goes whole with
     the ground it stands on, judged once for the whole card by its middle (`middle`, from `card_middles`; a lone triangle's own when None), as an encounter
@@ -1625,7 +1641,7 @@ def two_sided(mat, mask):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
@@ -2003,6 +2019,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 f = poly['faces']
                 card = is_cut_card(m['materials'][poly['material']])
                 middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
+                hung = hung_cards([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], middles, lambda v: pos[v], open_cut, card_hangs) if card and card_hangs else set()
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -2011,9 +2028,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         continue
                     xz = [(pos[v][0], pos[v][2]) for v in tri]
                     near = squares_near(open_cut, open_bounds, xz)
-                    if not near:
+                    goes = card and middles[t // 3] in hung      # (a hung card goes whole, its triangles outside the squares too)
+                    if not near and not goes:
                         continue
-                    pieces, changed = card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
+                    pieces, changed = ([], True) if goes else card_cut(xz, near, middles[t // 3]) if card else cut_outside_squares(xz, near)
                     if not changed:
                         continue
                     if (pi, t) in flagged or (pi, t) in cuts:

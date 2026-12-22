@@ -204,13 +204,95 @@ impl TmCase {
     pub fn done(&self) -> bool {
         self.state >= 22
     }
+
+    /// The blue around the description window is darkened (tm_case.c SetDescriptionWindowShade): dark from the start (state 0) through the first text, lightened when
+    /// A or B closes it (state 10), dark again for the second text (state 18).
+    pub fn shaded(&self) -> bool {
+        self.state <= 10 || self.state >= 18
+    }
+}
+
+/// BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK) and back: a fade between the TV and the BAG (and the BAG and the TM CASE) is 16 steps, one a game frame.
+pub const FADE_FRAMES: u32 = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CurtainPhase {
+    /// The TV fades to black; the BAG is not shown yet.
+    Out(u32),
+    /// The BAG fades in from black; the script's clock waits (`!gPaletteFade.active` in each Task_Bag_TeachyTv*).
+    In(u32),
+    Run,
+    /// The BAG fades to black at the script's end (or on B).
+    Leave(u32),
+    Gone,
+}
+
+/// The black over the screen while the demonstration comes and goes: the TV fades out, the BAG fades in, the script runs, the BAG fades out.
+pub struct Curtain {
+    phase: CurtainPhase,
+}
+
+impl Curtain {
+    /// The BAG's own start: the TV first fades out.
+    pub fn from_tv() -> Curtain {
+        Curtain { phase: CurtainPhase::Out(0) }
+    }
+
+    /// The TM CASE after the BAG: it fades in from black (the BAG's fade out was the one before it).
+    pub fn fading_in() -> Curtain {
+        Curtain { phase: CurtainPhase::In(0) }
+    }
+
+    pub fn tick(&mut self) {
+        self.phase = match self.phase {
+            CurtainPhase::Out(n) if n + 1 >= FADE_FRAMES => CurtainPhase::In(0),
+            CurtainPhase::Out(n) => CurtainPhase::Out(n + 1),
+            CurtainPhase::In(n) if n + 1 >= FADE_FRAMES => CurtainPhase::Run,
+            CurtainPhase::In(n) => CurtainPhase::In(n + 1),
+            CurtainPhase::Leave(n) if n + 1 >= FADE_FRAMES => CurtainPhase::Gone,
+            CurtainPhase::Leave(n) => CurtainPhase::Leave(n + 1),
+            p => p,
+        };
+    }
+
+    /// The script's end (or B): the screen fades to black.
+    pub fn leave(&mut self) {
+        if !matches!(self.phase, CurtainPhase::Leave(_) | CurtainPhase::Gone) {
+            self.phase = CurtainPhase::Leave(0);
+        }
+    }
+
+    /// The script's clock may count.
+    pub fn running(&self) -> bool {
+        self.phase == CurtainPhase::Run
+    }
+
+    /// The BAG (or TM CASE) is the picture; false while the TV is still fading out.
+    pub fn shows_bag(&self) -> bool {
+        !matches!(self.phase, CurtainPhase::Out(_))
+    }
+
+    /// The fade is over and the screen is black: the next thing begins.
+    pub fn gone(&self) -> bool {
+        self.phase == CurtainPhase::Gone
+    }
+
+    /// How black the overlay is, 0 (clear) to 1 (black), in sixteenths.
+    pub fn black(&self) -> f32 {
+        match self.phase {
+            CurtainPhase::Out(n) | CurtainPhase::Leave(n) => (n + 1) as f32 / FADE_FRAMES as f32,
+            CurtainPhase::In(n) => 1. - (n + 1) as f32 / FADE_FRAMES as f32,
+            CurtainPhase::Run => 0.,
+            CurtainPhase::Gone => 1.,
+        }
+    }
 }
 
 /// What the demonstration shows now: the BAG, then (TMs) the TM CASE.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     Bag(View),
-    TmCase { cursor: usize },
+    TmCase { cursor: usize, shaded: bool },
 }
 
 #[cfg(test)]
@@ -339,8 +421,75 @@ mod tests {
         assert_eq!(d.tick(), TmEvent::Done, "and from the very start");
     }
 
+    /// SetDescriptionWindowShade: 1 at state 0 and again at state 8 (the first text), 0 when A or B closes it (state 10), 1 at state 18 (the second text).
+    #[test]
+    fn the_description_window_is_shaded_through_the_first_text_light_between_and_shaded_for_the_second() {
+        let mut c = TmCase::new();
+        let mut shade = Vec::new();
+        let mut f = 0;
+        while !c.done() && f < 5000 {
+            let e = c.tick();
+            shade.push((f, c.shaded(), e));
+            if matches!(e, TmEvent::Say(_)) {
+                assert!(c.shaded(), "shaded while he speaks");
+                c.ack();
+            }
+            f += 1;
+        }
+        let first_say = shade.iter().position(|s| s.2 == TmEvent::Say(1)).unwrap();
+        let second_say = shade.iter().position(|s| s.2 == TmEvent::Say(2)).unwrap();
+        assert!(shade[..=first_say].iter().all(|s| s.1), "dark from the start through the first text");
+        assert!(shade[first_say + 1..second_say].iter().all(|s| !s.1), "light between the texts, while the cursor moves");
+        assert!(shade[second_say..].iter().all(|s| s.1), "dark again for the second text");
+    }
+
     #[test]
     fn the_tm_case_holds_the_four_tms_the_c_adds() {
         assert_eq!(TM_ROWS, ["ITEM_TM01", "ITEM_TM03", "ITEM_TM09", "ITEM_TM35"]);
+    }
+
+    #[test]
+    fn the_curtain_fades_the_tv_out_the_bag_in_runs_the_script_and_fades_the_bag_out_in_16_frames_each() {
+        let mut c = Curtain::from_tv();
+        assert!(!c.shows_bag() && !c.running());
+        let mut blacks = vec![c.black()];
+        for _ in 0..FADE_FRAMES - 1 {
+            c.tick();
+            blacks.push(c.black());
+        }
+        assert!(!c.shows_bag(), "the TV is still on screen on the 16th step of its fade");
+        assert!((blacks[0] - 1. / 16.).abs() < 1e-6 && (blacks[15] - 1.).abs() < 1e-6 && blacks.windows(2).all(|w| w[1] > w[0]), "black comes up a sixteenth a frame: {blacks:?}");
+        c.tick();
+        assert!(c.shows_bag() && !c.running(), "the BAG is up, fading in: the script's clock waits");
+        let mut clear = vec![c.black()];
+        for _ in 0..FADE_FRAMES - 1 {
+            c.tick();
+            clear.push(c.black());
+        }
+        assert!(clear.windows(2).all(|w| w[1] < w[0]) && clear[15] == 0.);
+        c.tick();
+        assert!(c.running() && c.black() == 0., "the script runs on a clear screen");
+        for _ in 0..1000 {
+            c.tick();
+        }
+        assert!(c.running(), "it stays until the script ends");
+        c.leave();
+        assert!(!c.running() && c.shows_bag());
+        for _ in 0..FADE_FRAMES - 1 {
+            c.tick();
+            assert!(!c.gone());
+        }
+        c.tick();
+        assert!(c.gone() && c.black() == 1.);
+    }
+
+    #[test]
+    fn the_tm_case_fades_in_without_the_tv_fading_out_first() {
+        let mut c = Curtain::fading_in();
+        assert!(c.shows_bag() && !c.running());
+        for _ in 0..FADE_FRAMES {
+            c.tick();
+        }
+        assert!(c.running());
     }
 }

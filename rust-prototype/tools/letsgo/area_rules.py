@@ -207,6 +207,12 @@ def cave_holes(holes, res, standable):
     return [[bool(v) and standable(i // res, j // res) for i, v in enumerate(row)] for j, row in enumerate(holes)]
 
 
+def ladder_keep(ladders_kept, open_cells):
+    """The cells of a cave's floor no walk quad is laid on: each ladder's own cell (`ladders_kept`: its `warp`), where its shaft stays open, and the cells
+    an opening that moved with its ladder now covers. Every other walked cell has a floor of the model's own picture, the cells round a ladder too."""
+    return {tuple(l['warp']) for l in ladders_kept} | set(open_cells)
+
+
 def ladder_opening_holes(holes, res, ring, own):
     """MC-3 (diglett-black-pit): of the hole samples in the cells round the ladders (`ring`: each ladder's cell and the eight round it), only those of the
     ladders' own cells (`own`) stay Let's Go's opening, left undrawn by the game (the shaft the ladder goes down). The cells round the opening are floor like any
@@ -369,6 +375,31 @@ def ladder_moves(ladders, warps, log):
 
 def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
+
+
+WALL_SLIVER = 0.1      # cave-wall-foot: how far into a walked cell the middle of a wall's triangle may lie and the triangle still be the wall beside it
+
+
+def wall_foot_beside(fm, corners):
+    """cave-wall-foot (SF-10): whether a cave wall's triangle (`corners`: (x, z) in tiles) whose middle lies in a walked cell belongs to the wall beside it, not to
+    the cell: its middle is within WALL_SLIVER of a side whose neighbour is not walked, and it reaches over that side. Judged by the middle alone, every other
+    triangle of a wall's foot on a cell's edge went (Mt. Moon B2F: the middle 0.02 inside) and black teeth showed between the wall and the floor."""
+    mx, mz = sum(p[0] for p in corners) / len(corners), sum(p[1] for p in corners) / len(corners)
+    x, z = cell_of(mx, mz)
+    for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        if walkable(fm, x + dx, z + dz):
+            continue
+        if 0.5 - ((mx - x) * dx + (mz - z) * dz) < WALL_SLIVER and max((p[0] - x) * dx + (p[1] - z) * dz for p in corners) > 0.5:
+            return True
+    return False
+
+
+def wall_on_floor_goes(fm, cell, c, floor_keys, s, tx, tz):
+    """SF-10: whether a cave wall's triangle goes because it stands on the walked `cell`: `c` is what the drop step is given (the middle in model units and, fourth, its corners
+    (x, z)), `floor_keys` the triangles that are floors. The foot of the wall beside the cell stays (wall_foot_beside)."""
+    if not walkable(fm, *cell) or (round(c[0], 3), round(c[1], 3), round(c[2], 3)) in floor_keys:
+        return False
+    return not (len(c) >= 4 and wall_foot_beside(fm, [(p[0] * s + tx, p[1] * s + tz) for p in c[3]]))
 
 
 def part_kind(p, cave):
@@ -677,6 +708,32 @@ def stacked(props):
 
 
 TRUNK_REACH = 2.0  # a tree's crown parts lie within 200 units of its trunk (terrain.tree_filter)
+
+
+def border_is_water(fm, maps):
+    """world_fill.rs border_is_water: all four blocks of the map's border are water, so what the game lays past its edges is sea. A block is water when every cell that
+    shows it, on this map (else on the other maps of the same primary tileset), is a water cell."""
+    border = fm.get('border') or []
+    if len(border) != 4:
+        return False
+
+    def judge(m, block):
+        seen = {ch == 'W' for c, ch in zip(m.get('cells') or [], ''.join(m['tiles'])) if c & 0x3ff == block}
+        return (seen == {True}) if seen else None
+
+    for block in (b & 0x3ff for b in border):
+        own = judge(fm, block)
+        if own is None and block < 0x280:      # (the numbers below 0x280 are shared by the primary tileset's maps)
+            others = [j for m in maps.values() if not m.get('indoor') and (m.get('tilesets') or [None])[0] == fm['tilesets'][0] for j in [judge(m, block)] if j is not None]
+            own = bool(others) and all(others)
+        if not own:
+            return False
+    return True
+
+
+def sea_apron_sides(fm, maps):
+    """The sides the import carries its own sea on past (the apron): the map's open sea sides, and none where the border is water (the game lays the sea there)."""
+    return [] if border_is_water(fm, maps) else open_sea_sides(fm)
 
 
 def open_sea_sides(fm):
@@ -2270,15 +2327,23 @@ def fence_runs(parts):
     return list(groups.values())
 
 
+def leans_on_blocked(fm, c, samples):
+    """True where the `samples` of cell `c` lie, taken together, toward a side of the cell that FireRed blocks (their middle is past the cell's middle that way): a fence
+    there stands along something one cannot walk into. A rail at the other side of the cell, or down its middle, stands in open ground (Route 16's north field)."""
+    mid = (world_fit.SUB - 1) / 2
+    return any(not walkable(fm, c[0] + di, c[1] + dj) and sum((sx % world_fit.SUB - mid) * di + (sz % world_fit.SUB - mid) * dj for sx, sz in samples) > 0
+               for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+
+
 def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells=()):
     """safari-cells part 2 (decided 12-21): a fence RUN (`fence_runs`: all its posts and rails in one line) that holds a SLIVER, 1 to 7 of the 16 samples of a cell one walks on
     (not a door's, `free`) that the census does not name, moves as one piece at right angles to its line by at most a quarter tile (RUN_SLIDES, smallest first) when that leaves
     it no sample in any such cell, names no cell the census did not name before, keeps its base on the ground and stays inside the map. A run that cannot be cleared this way
     stays as it is (one line in `notes`); no sliver is cut off and no single post is moved out of its line (a run needs a box at most RUN_WIDTH across and twice as long as
     across). A run with a sample in `keep_cells` is left. `others`: the parts of every other low piece, whose samples count toward a cell's half as the census counts them.
-    A run (or a lone post) that stays and holds a sliver of a cell whose four sides are all cells one walks on stands in the open, beside nothing FireRed blocks (a rail down
+    A run (or a lone post) that stays and holds a sliver of a cell that does not lean toward a blocked side of it (`leans_on_blocked`) stands in the open (a rail down
     the middle of a way, rails across a field: BUG route16-rails, route16): its triangles with a sample in such a cell are taken away (`cut`), as the sliver triangles of a fence
-    are (the design of 12-21); a sliver beside a blocked cell stays as it was.
+    are (the design of 12-21); a sliver toward a blocked cell stays as it was.
     Returns dict(moved={part key: fit for moved_part}, cut=[triangles], notes=[one line each]))."""
     res = dict(moved={}, cut=[], notes=[])
     free, keep_cells = set(free), set(keep_cells)
@@ -2291,7 +2356,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
 
     def open_cut(cur, found, where):
         """The triangles of the run `cur` with a sample in a sliver cell of `found` that has no blocked side, noted."""
-        opened = {c for c in found if all(walkable(fm, c[0] + di, c[1] + dj) for di, dj in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+        opened = {c for c, ss in found.items() if not leans_on_blocked(fm, c, ss)}
         if not opened:
             return
         taken = []
@@ -2303,7 +2368,7 @@ def fence_run_moves(parts, fm, ground, free=(), lift=None, others=(), keep_cells
                 if any(cell(s) in opened for s in own):
                     taken.append(tri)
         res['cut'] += taken
-        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on with no blocked side cut away (open sliver)")
+        res['notes'].append(f"fence at {where}: {len(taken)} triangle(s) over {len(opened)} cell(s) one walks on, away from any blocked side, cut away (open sliver)")
 
     def own(p):
         if id(p) not in memo:

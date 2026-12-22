@@ -105,9 +105,6 @@ PC_ON_DESK = "r025r01/r025r0101_00:pc01_1+bm_desk02_1"
 LEAGUE_STATUE = "t010champ/t010champ01_00:statue_set#outline0"
 NAMED = {"PC": [PC_ON_DESK], "computer": [PC_ON_DESK], "gym statue": ["t010champ/t010champ01_00:statue_set"]}
 SCOPED = {"monitor": {"PokemonCenter": {"kit": ["buildmodel/pc_machine:com_pc_display"]}},
-          # day-care-pieces (12-21): the Day Care's counter group (Four Island: a 4-cell and a 2-cell arm) is the department store's counter section (a top and a front, one
-          # cell wide: 1.0 x 1.8), laid whole along each arm, not a whole 6.9 x 2.8 counter of another building squeezed to 0.72. Route 5's Day Care has no counter.
-          "counter": {"PokemonDayCare": {"piece": "t007r05/t007r0503_00:r0503_counter#lumps10"}},
           "first-aid box": {"PokemonCenter": {"made": "firstaid"}, "TrainerTower": {"made": "firstaid"}},
           "records machine": {"PokemonCenter": {"piece": PC_ON_DESK}},
           "wireless monitor": {"PokemonCenter": {"piece": PC_ON_DESK}},

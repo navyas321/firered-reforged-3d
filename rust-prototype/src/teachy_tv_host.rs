@@ -26,6 +26,9 @@ pub const WAIT_BEFORE_WALKING_IN: u32 = 35;
 pub const WALK_FRAMES: u32 = 48;
 /// TTVcmd_End: the static fills the screen 64 frames after a lesson's last words before the list comes back (data[2] > 63).
 pub const SETTLE_FRAMES: u32 = 64;
+/// TTVcmd_RenderAndRemoveBg1EndGraphic: the end card (8 x 2 tiles of BG1 at tile (20, 10), over the TV's frame) shows 127 frames after the host is home.
+pub const END_CARD_AT: (i32, i32) = (160, 80);
+pub const END_CARD_FRAMES: u32 = 127;
 /// BG2's static (TeachyTvBg2AnimController): its cells are columns 2 to 27 of rows 1 to 12, so it covers the screen from pixel (16, 8), 26 x 12 tiles of 8 pixels.
 pub const NOISE_AT: (i32, i32) = (16, 8);
 pub const NOISE_COLUMNS: u32 = 26;
@@ -67,6 +70,8 @@ pub enum Step {
     Battle,
     /// DudeMoveLeft: one pixel a frame to x = 8.
     Left,
+    /// TTVcmd_RenderAndRemoveBg1EndGraphic: the end card for `END_CARD_FRAMES`, then `End`.
+    EndCard,
     End,
     /// TTVcmd_End after a lesson: the static for 64 frames, then the list (the step is `Title` again: the list's own).
     Settle,
@@ -270,6 +275,13 @@ impl Choreo {
                     self.host_x += 1;
                 }
             }
+            Step::EndCard => {
+                self.frames += 1;
+                if self.frames > END_CARD_FRAMES - 1 {
+                    self.frames = 0;
+                    self.step = Step::End;
+                }
+            }
             Step::Settle => {
                 self.frames += 1;
                 if self.frames >= SETTLE_FRAMES {
@@ -313,7 +325,8 @@ impl Choreo {
                     self.make_grass(hx - 8, hy, false);
                 }
                 if self.host_x == START_X {
-                    self.step = Step::End;
+                    self.frames = 0;
+                    self.step = Step::EndCard;
                 } else {
                     self.host_x -= 1;
                 }
@@ -358,6 +371,8 @@ pub enum Piece {
     Route,
     /// BG2's static: every cell of tile 0x1F flipped as `noise_flips(seed, cell)` says.
     Noise { seed: u32 },
+    /// The end card (BG1: over the TV's frame).
+    EndCard,
     /// A frame of the host's sheet (16 x 32).
     Host { frame: u32, hflip: bool },
     /// A frame of the grass sheet (16 x 16), only its rows `rows.0` to `rows.1` (the split first frame: its top half behind the host, its bottom half in front).
@@ -390,6 +405,9 @@ impl Choreo {
         }
         if !self.grass_off {
             out.extend(self.grass.iter().map(|g| if g.split() { grass(g, (8, 16)) } else { grass(g, (0, 16)) }));
+        }
+        if self.step == Step::EndCard {
+            out.push(Draw { piece: Piece::EndCard, x: END_CARD_AT.0, y: END_CARD_AT.1 });
         }
         out
     }
@@ -533,7 +551,14 @@ mod tests {
         c.walk_back();
         assert_eq!(c.anim, ANIM_GO_WEST);
         ticks(&mut c, (TALK_X - START_X) as u32 + 1);
-        assert_eq!((c.step, c.host_x), (Step::End, START_X));
+        // (this said `Step::End` here: after his walk the end card shows 127 frames first, TTVcmd_RenderAndRemoveBg1EndGraphic)
+        assert_eq!((c.step, c.host_x), (Step::EndCard, START_X));
+        assert!(c.draws().iter().any(|d| d.piece == Piece::EndCard && (d.x, d.y) == END_CARD_AT), "the end card is drawn at tile (20, 10)");
+        ticks(&mut c, END_CARD_FRAMES - 1);
+        assert_eq!(c.step, Step::EndCard, "still on frame 126");
+        c.tick();
+        assert_eq!(c.step, Step::End, "gone on the 127th");
+        assert!(!c.draws().iter().any(|d| d.piece == Piece::EndCard));
     }
 
     #[test]

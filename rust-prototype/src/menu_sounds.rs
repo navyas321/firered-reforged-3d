@@ -79,6 +79,11 @@ pub(super) fn selection(
     )
 }
 
+/// The BAG as the menu sounds hear it: the TEACHY TV's demonstration bag is not heard (its script plays its own sounds), any other is.
+pub(super) fn heard<'a>(bag: &'a super::bag_screen::BagScreen, quiet: &'a super::bag_screen::BagScreen) -> &'a super::bag_screen::BagScreen {
+    if bag.demo.is_some() { quiet } else { bag }
+}
+
 /// The Trainer Card's own sounds (trainer_card.c) in seconds from the frame that asks: the card opens with SE_CARD_OPEN (state 8, once its fade is done), and a flip to its
 /// other side plays SE_CARD_FLIP on the press (540-642), SE_CARD_FLIPPING when the flip task has turned the card down and drawn the other side (Task_SetCardFlipped, frame 14
 /// of the task: 1 begin, 11 of the card turning down at +7 to 77, 1 drawing) and SE_CARD_OPEN when the task is over (frame 14 + 16 turning up at -5, + 1 end, + 1 for the
@@ -139,6 +144,9 @@ pub(super) fn update(
     if !super::title_gate::allows(gate.as_deref()) {
         return;
     }
+    // The TEACHY TV's BAG demonstration makes the sounds of its own script (tv_step pushes `Demo::tick`'s hooks): here its screen counts as closed.
+    let quiet = super::bag_screen::BagScreen::default();
+    let bag: &super::bag_screen::BagScreen = heard(&bag, &quiet);
     // A save the player asked for: SE_SAVE as "saved the game" is printed, SE_BOO when it failed (start_menu.c 821, 841).
     if let Some(session) = session.as_deref_mut() {
         for hook in std::mem::take(&mut session.sounds) {
@@ -332,5 +340,16 @@ mod tests {
         use firered_native_prototype::sound_hooks::{lookup, Sound};
         assert_eq!(lookup("bag.cursor"), Some(Sound::Effect("SE_BAG_CURSOR")));
         assert_eq!(lookup("bag.pocket"), Some(Sound::Effect("SE_BAG_POCKET")));
+    }
+
+    /// The TEACHY TV's demonstration bag is not heard by the menu sounds (its script plays its own: no doubled sound, no window-open sound); a player's bag is.
+    #[test]
+    fn the_demonstration_bag_is_not_heard_but_the_players_is() {
+        use super::super::bag_screen::BagScreen;
+        let quiet = BagScreen::default();
+        let own = BagScreen { open: true, pocket: 1, ..Default::default() };
+        let demo = BagScreen { open: true, pocket: 1, demo: Some(vec![]), ..Default::default() };
+        assert!(heard(&own, &quiet).open && heard(&own, &quiet).pocket == 1, "the player's bag is heard as it is");
+        assert!(!heard(&demo, &quiet).open && heard(&demo, &quiet).pocket == 0, "the demonstration's is heard as a closed bag");
     }
 }

@@ -1,0 +1,9 @@
+{
+  "id": "a-signs-brick-bed-is-no-step",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "A sign the model stands on a raised brick bed half a tile high, with level walked ground on all four sides (Celadon City's gym sign), stands on that ground: the ground takes no step there, so no cliff-pictured block shows beside the player",
+  "gains": "no brown block beside the gym sign in Celadon City",
+  "at": "1.3.2"
+}
