@@ -591,6 +591,20 @@ def raised_wall_height(runs):
     return min(CAVE_WALL_MAX, max(CAVE_WALL_MIN, p90))
 
 
+# tanoby-built-stone: the tileset FireRed builds of cut stone, and Let's Go's nearest: Route 23's (area, model, material).
+BUILT_TILESETS = ('secondary/tanoby_ruins',)
+BUILT_STONE = ('area01', 'road023_00', 'stone01_area01')
+
+
+def built_stone(fm):
+    return secondary(fm) in BUILT_TILESETS
+
+
+def built_looks(looks):
+    """A built room's walls: one straight stone face, no cliff pieces, terraces or second picture."""
+    return dict(floor=looks['floor'], wall=BUILT_STONE[2], wall_height=looks['wall_height'])
+
+
 def donor_looks(mat_tris, cliffs=False, own=None):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces

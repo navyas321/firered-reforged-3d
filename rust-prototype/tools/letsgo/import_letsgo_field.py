@@ -7902,6 +7902,17 @@ def make_sevii(mid, fm, models, out, log=print):
     for kind in [k for k in ('floor', 'wall', 'top') if k in looks]:
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
         rates[kind] = stand_in.picture_rate(faces, looks[kind])
+    wall_glb, wall_faces, wall_tag = donor_glb, faces, '%s_%s' % (area, name)
+    if stand_in.built_stone(fm):      # tanoby-built-stone: cut stone, not the cave's cliff
+        s_area, s_name, _ = stand_in.BUILT_STONE
+        wall_glb, wall_tag, ceiling = os.path.join(work, '%s_%s.glb' % (s_area, s_name)), '%s_%s' % (s_area, s_name), None
+        if not os.path.exists(wall_glb):
+            s_rec = models.get(s_area, s_name, (0.0, 0.0, SCALE))
+            gf2glb.convert(s_rec['tmp'], s_rec['texdir'], wall_glb, root=(0.0, 0.0, SCALE))
+        wall_faces = stand_in.glb_faces(wall_glb)
+        looks = stand_in.built_looks(looks)
+        pictures['wall'] = stand_in.material_picture(wall_glb, looks['wall'], os.path.join(work, '%s_stone.png' % wall_tag))
+        rates['wall'] = stand_in.picture_rate(wall_faces, looks['wall'])
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     res, grid = sevii_cave_ground(fm)
     ground = lambda x, z: terrain.sample(res, grid, x, z)
@@ -7954,11 +7965,11 @@ def make_sevii(mid, fm, models, out, log=print):
         ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
         going_up = set(cave_plan.up_ladders(lfm))
         # D-1352: the floor, a ladder's opening and a pit are the plan's; here are the walls (the island's wall maker, BUG-2cf6cddb) and the pond beds
-        made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, donor_glb, log, None, holes, water, set(ladders), floors=False)
+        made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, wall_glb, log, None, holes, water, set(ladders), floors=False)
         _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.plan(lfm, up=going_up),
                                          dict(floor=(pictures['floor'], rates['floor']), cliff=(pictures['wall'], rates['wall'])), made=True)
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
-        mesh_pics = sevii_wall_pictures(made_, meshes_, looks, donor_glb, faces, work, '%s_%s' % (area, name), faces_out, pics_, rates_)
+        mesh_pics = sevii_wall_pictures(made_, meshes_, looks, wall_glb, wall_faces, work, wall_tag, faces_out, pics_, rates_)
         sevii_ceiling_lids(faces_out, pics_, rates_, ceiling, donor_glb, faces, os.path.join(work, '%s_%s_ceiling.png' % (area, name)))
         stand_in.write_faces(dst, faces_out, pics_, rates_, meshes_, mesh_pics, foot=stand_in.foot_of(ground))
         mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),

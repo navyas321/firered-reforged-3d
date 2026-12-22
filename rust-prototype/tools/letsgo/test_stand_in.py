@@ -461,6 +461,22 @@ def test_the_floor_is_the_stand_ins_own_floor_not_a_shared_blend_sheet():
     assert stand_in.donor_looks(tris, cliffs=True, own='r023d01')['floor'] == 'greenblend01_com', 'no floor of its own: the sheet, as before'
 
 
+def test_a_built_stone_tileset_gets_straight_block_walls():
+    """tanoby-built-stone: the chambers' blocks were leaning cave cliff; FireRed cuts them of stone."""
+    import import_letsgo_field as field
+    fm = made(['XXXXXX', 'X....X', 'X.XX.X', 'X.XX.X', 'X....X', 'XXXXXX'], 'secondary/tanoby_ruins')
+    assert stand_in.built_stone(fm) and not stand_in.built_stone(made(['X.'], 'secondary/navel_rock'))
+    looks = stand_in.built_looks(dict(floor='f', wall='cliff01', top='cliff02', wall_height=2.0, band_height=1.0))
+    assert looks == dict(floor='f', wall=stand_in.BUILT_STONE[2], wall_height=2.0)
+    rock = lambda x, z: fm['tiles'][z][x] == 'X'
+    faces, meshes = field.sevii_wall_faces('made_up', fm, lambda x, z: 0.0, looks, rock, None, lambda *a: None, floors=False)
+    assert not meshes and not faces.get('wall2') and not faces.get('lip') and faces['wall']
+    for q in faces['wall']:
+        level = len({round(v[1], 3) for v in q}) == 1
+        upright = len({round(v[0], 3) for v in q}) == 1 or len({round(v[2], 3) for v in q}) == 1
+        assert level or upright, ('a face leans', q)
+
+
 def statistics_median(v):
     import statistics
     return statistics.median(v)
