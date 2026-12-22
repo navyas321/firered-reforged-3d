@@ -55,6 +55,28 @@ def fit(model_box, firered_box, unit):
     return (sx, sz), lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
 
 
+def outlines(model_box, firered_box, unit):
+    """O3 and N3: (lay((x0, x1), (z0, z1)) -> a thing's outline in FireRed's cells, whether the room fits). A room that does not fit is laid by its
+    corners: the thing keeps its own size and its distance to the nearer wall each way, and in the middle third of a side its share along it."""
+    fitted = fit(model_box, firered_box, unit)
+    if fitted:
+        lay = fitted[1]
+        return (lambda xs, zs: tuple(zip(lay(xs[0], zs[0]), lay(xs[1], zs[1])))), True
+
+    def along(q, model, cells):
+        (m0, m1), (f0, f1) = model, cells
+        size, middle = (q[1] - q[0]) / unit, (q[0] + q[1]) / 2
+        share = (middle - m0) / (m1 - m0)
+        if share < 1 / 3:
+            at = f0 + (q[0] - m0) / unit
+        elif share > 2 / 3:
+            at = f1 - (m1 - q[1]) / unit - size
+        else:
+            at = f0 + share * (f1 - f0) - size / 2
+        return at, at + size
+    return (lambda xs, zs: (along(xs, model_box[0], firered_box[0]), along(zs, model_box[1], firered_box[1]))), False
+
+
 def words(name_words, material):
     """O4a: a thing's words: its name's (K1) and the first word of the material most of its triangles wear (a hash-named counter in `counter02_x`)."""
     first = next((w for w in material.lower().replace("-", "_").split("_") if w), "")

@@ -244,7 +244,7 @@ def test_a_cooler_without_its_word_is_found_by_its_place():
 
 def test_the_marts_take_their_own_things_and_shell():
     assert all(R.own_room_named(n) for n in ("ViridianCity_Mart", "SevenIsland_Mart", "PalletTown_ProfessorOaksLab"))
-    assert not R.own_room_named("CeladonCity_DepartmentStore_2F")
+    assert R.own_room_named("CeladonCity_DepartmentStore_2F"), "every room (D-1373)"
 
 
 def test_a_poster_flat_on_the_wall_is_drawn_with_its_side_whatever_part_holds_it():
@@ -291,4 +291,17 @@ def test_a_row_names_the_parts_of_a_thing_with_no_word():
     # The Mart's fridge: nothing of it is called a fridge or a vending machine (BUG-2a2af189).
     names = {1: ["f8b4fd999", "objset03_flame"], 2: ["f2d58090", "objset03_bottle"], 3: ["a5b19893", "shelf01_com"]}
     assert R.own_room.parts_named(names, ["objset03"]) == [1, 2]
-    assert R.scoped(json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", "room-kinds.json"), encoding="utf-8"))["kinds"]["drinks fridge"], "ViridianCity_Mart")["parts"] == ["objset03"]
+    assert R.scoped(json.load(open(os.path.join(os.path.dirname(__file__), "..", "..", "room-kinds.json"), encoding="utf-8"))["kinds"]["drinks fridge"], "ViridianCity_Mart")["own_parts"] == ["objset03"]
+
+
+def test_a_thing_keeps_its_corner_in_a_room_twice_as_wide():
+    # N3: a model 6 x 6, FireRed 12 x 6: no fit; each thing keeps its distance to its two nearest walls, its own size.
+    lay, fits = R.own_room.outlines(((0, 6 * U), (0, 6 * U)), ((0, 12), (0, 6)), U)
+    assert not fits
+    assert lay((4 * U, 5 * U), (1 * U, 1.5 * U)) == ((10, 11), (1, 1.5)), "one cell from the north-east corner"
+    assert lay((2.5 * U, 3.5 * U), (2.5 * U, 3.5 * U)) == ((5.5, 6.5), (2.5, 3.5)), "the middle stays the middle"
+
+
+def test_a_room_that_fits_is_laid_by_its_fit():
+    lay, fits = R.own_room.outlines(((0, 6 * U), (0, 6 * U)), ((0, 6), (0, 6)), U)
+    assert fits and lay((1 * U, 2 * U), (3 * U, 4 * U)) == ((1, 2), (3, 4))

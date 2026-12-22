@@ -5372,15 +5372,14 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     if not mdl.m.get("bones"):
         return {}          # no part, nothing of its own
     box = getattr(mdl, "inner", None) or room_box(mdl)
-    fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
-    if fitted is None:
+    if box[0][0] <= -1e8:
         return {}
-    _, lay = fitted
+    lay, _ = own_room.outlines(box, fr_box, UNIT)
     runs = []
     for p in plan:
         info = scoped(kinds.get(p["kind"], {}), name)
         if info.get("class") == "piece" and p["kind"] != "counter" and not info.get("piece") and not info.get("kit") and info.get("letsgo") and not p.get("group"):
-            runs.append({"kind": p["kind"], "words": set(info["letsgo"]), "class": "piece", "cells": [tuple(c) for c in p["cells"]], "size": tuple(p["size"][:2]), "parts": info.get("parts")})
+            runs.append({"kind": p["kind"], "words": set(info["letsgo"]), "class": "piece", "cells": [tuple(c) for c in p["cells"]], "size": tuple(p["size"][:2]), "parts": info.get("own_parts")})
     if not runs:
         return {}
     wanted = set().union(*(r["words"] for r in runs))
@@ -5388,7 +5387,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
     found = own_things(mdl, wanted, sorted({r["size"] for r in runs}))
     extents = {k: mdl.extent([k]) for k in thing_parts(mdl) if mdl.extent([k])}
     area = lambda e: (e[0][1] - e[0][0]) * (e[2][1] - e[2][0])
-    outline = lambda e: tuple(zip(lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])))
+    outline = lambda e: lay(e[0], e[2])
     held = {b for b, _, _ in found}
     standing = {k: (outline(e), (e[1][1] - FLOOR_Y) / UNIT) for k, e in extents.items()
                 if k not in held and not material_words(mdl, k, tokens(mdl.name(k))) & (thing_words() | {"wall", "floor", "floorlight"})}
@@ -5416,8 +5415,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         mine = [k for k in mdl.under(bone) if k in extents]
         if bone in ridden or mine and all(k in ridden for k in mine) or bone in mdl.objects and carried.get(mdl.objects[bone][0]):
             continue      # (no lumps of a thing that carries others: cut into its lumps they were lost)
-        (x0, z0), (x1, z1) = lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])
-        things.append({"bone": bone, "e": e, "words": words, "class": "piece", "box": ((x0, x1), (z0, z1))})
+        things.append({"bone": bone, "e": e, "words": words, "class": "piece", "box": outline(e)})
 
     def stands(t, r):
         """(turn, window, cost) of thing `t` on run `r`, or None where it cannot stand there (O5)."""
@@ -5462,8 +5460,8 @@ def fit_box(model, texdir):
 
 
 def own_room_named(name):
-    """The rooms that take their own things and shell: Oak's Lab, the Pokemon Centers and the Marts (design own rooms; the other fitting rooms follow)."""
-    return name == "PalletTown_ProfessorOaksLab" or name.endswith(("PokemonCenter_1F", "_Mart"))
+    """The rooms that take their own things and shell: every room (D-1373); one that does not fit is laid by its corners (N3)."""
+    return True
 
 
 def laid_tris(tris, move):
@@ -5484,10 +5482,10 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     if not mdl.m.get("bones"):
         return None, []
     box = getattr(mdl, "inner", None) or room_box(mdl)
-    fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
-    if fitted is None:
+    if box[0][0] <= -1e8:
         return None, []
-    _, lay = fitted
+    outline, fits = own_room.outlines(box, fr_box, UNIT)      # (N3: no fit, no shell: the extras alone, each by its corner)
+    lay = own_room.fit(box, fr_box, UNIT)[1] if fits else None
     (mx0, mx1), (mz0, mz1) = box
     (fx0, fx1), (fz0, fz1) = fr_box
     middle = ((fx0 + fx1) / 2 * UNIT, FLOOR_Y, (fz0 + fz1) / 2 * UNIT)
@@ -5508,10 +5506,10 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     flat = [i for i, e in ((k, extents.get(k)) for k in tops) if e and i not in floors and i not in taken and e[1][1] - e[1][0] <= 0.1 * UNIT and abs(e[1][0] - FLOOR_Y) <= FLOOR_REACH
             and mx0 - FLOOR_REACH <= (e[0][0] + e[0][1]) / 2 <= mx1 + FLOOR_REACH and mz0 - FLOOR_REACH <= (e[2][0] + e[2][1]) / 2 <= mz1 + FLOOR_REACH]
     for i in list(flat):      # a carpet over a way of FireRed's is left out: the game lays its own mat there
-        (x0, z0), (x1, z1) = lay(extents[i][0][0], extents[i][2][0]), lay(extents[i][0][1], extents[i][2][1])
+        (x0, x1), (z0, z1) = outline(extents[i][0], extents[i][2])
         if "carpet" in tokens(mdl.name(i)) and any(x0 < x + 1 and x1 > x and z0 < z + 1 and z1 > z for x, z in warps):
             flat.remove(i)
-    if floors and room_shell.shell_floor_allowed(name, cell_kinds):
+    if fits and floors and room_shell.shell_floor_allowed(name, cell_kinds):
         under = sorted(set(floors + flat))
         shell["floor"] = {"path": written(laid_tris(mdl.triangles(under), to_cells), "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
     spans = {}
@@ -5521,7 +5519,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     on_wall, used = 0.5 * UNIT, set(floors + flat)
     edges = {"N": (2, mz0, fz0), "W": (0, mx0, fx0), "E": (0, mx1, fx1)}
     for side, (axis, edge, cell_edge) in edges.items():
-        if not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
+        if not fits or not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
             continue
         tris, mine = [], set()
         for i in sorted(set(tops) | walls):
@@ -5588,7 +5586,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         e = extents.get(i)
         if not e or i in used or i in taken_under or i in walls or e[1][0] >= FLOOR_Y + 2.8 * UNIT or e[1][1] <= FLOOR_Y:
             continue
-        (x0, z0), (x1, z1) = lay(e[0][0], e[2][0]), lay(e[0][1], e[2][1])
+        (x0, x1), (z0, z1) = outline(e[0], e[2])
         if x1 <= fx0 or x0 >= fx1 or z1 <= fz0 - 0.5 or z0 >= fz1:
             continue          # outside the room
         side = next((k for k, (axis, edge, _) in edges.items() if abs((e[axis][0] + e[axis][1]) / 2 - edge) <= on_wall and e[axis][1] - e[axis][0] <= 0.25 * UNIT), None)
