@@ -45,6 +45,26 @@ def test_a_cave_fill_takes_the_caves_own_rock_and_never_a_grass_one_from_the_las
     assert "area_rules.late_stones(cave, " in src and "area_rules.own_stones(cave, rocks_by_model, mine)" in src
 
 
+def test_a_cave_with_no_rock_of_its_own_is_never_filled_with_a_neighbours_grass_topped_rock():
+    """BUG-d497c68c seen again (Seafoam B3F): a model's own material is `rock01_com_grass01_com` (the `|layer` names come only in the converted file), so the
+    grass test read it as bare rock. No rock that wears a grass or leaf picture is planted in a cave, from any tier; with none left the fill draws nothing
+    and the cell takes the made cave rock (cave_rock)."""
+    def rock(mat):
+        tris = [(mat, ((0.1, 0, 0.1), (0.9, 0, 0.1), (0.5, 0.6, 0.9))), (mat, ((0.1, 0, 0.1), (0.5, 0.6, 0.9), (0.1, 0.6, 0.5)))]
+        return dict(kind='rock', key=(0, 0), path='', tris=tris, bbox=(0.1, 0.9, 0.1, 0.9), centre=(0.5, 0.5), low=0.0)
+    fm = made_map(['XX', '..'])
+    pool = [('road020_00', [rock('rock01_com_grass01_com')]), ('road003_00', [rock('rock02_leaf01')])]
+    mine = {'r020d0103_00'}
+    rocks = area_rules.own_stones(True, area_rules.bare_stones(True, pool), mine)
+    late = lambda: ([], area_rules.late_stones(True, pool, rocks, mine))
+    cover = [[0.0, 0.0], [0.0, 0.0]]
+    out = area_rules.fill(fm, cover, [], rocks, ground=lambda x, z: 0.0, more=late)
+    assert [f for f in out if f.get('drawn') or f.get('source')] == [], out
+    bare = [('road002_00', [rock('rock01_com')])]
+    out = area_rules.fill(fm, cover, [], area_rules.bare_stones(True, bare), ground=lambda x, z: 0.0)
+    assert any(f.get('source') for f in out), 'a bare rock is still planted'
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]

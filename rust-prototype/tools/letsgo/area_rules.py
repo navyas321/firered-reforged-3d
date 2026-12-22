@@ -4413,8 +4413,10 @@ def is_ceiling(p):
 
 
 def has_grass(p):
-    """A part with a grass, lawn or leaf material on any of its triangles (the kinds table: `scenery_kinds.is_grass`, `is_foliage`; a material name `a|b` names two)."""
-    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) for n, _ in p['tris'] for seg in str(n).split('|'))
+    """A part that wears a grass, lawn or leaf picture on any of its triangles: by the kinds table (`scenery_kinds.is_grass`, `is_foliage`; a material name `a|b`
+    names two) or by the material's own name, which names each picture blended on it (`rock01_com_grass01_com` is rock with a grass top)."""
+    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) or any(w in seg.lower() for w in ('grass', 'lawn', 'leaf'))
+               for n, _ in p['tris'] for seg in str(n).split('|'))
 
 
 def bare_stones(cave, rocks_by_model):
