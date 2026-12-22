@@ -5,8 +5,11 @@ source: `graphics/teachy_tv/tiles.png` (gTeachyTv_Gfx, 16 x 15 tiles of 8 x 8, 4
 bit 10 flipped across, bit 11 flipped down, bits 12-15 the palette (teachy_tv.c TeachyTvLoadGraphic). The screen shows 30 x 20 of them (240 x 160 pixels).
 
 Output: `colors` the 64 colours (palette * 16 + index); `screen` and `title` each 160 strings of 240 characters, a pixel being one character of
-`ALPHABET` (the colour's number in `colors`) or '.' where the tile's pixel is index 0 (clear: what lies behind shows). Nothing is typed in; the BG3 picture
-behind the frame (a piece of Route 1, TeachyTvLoadBg3Map) and the sprites (the POKe DUDE host, the tall grass) are not in this file."""
+`ALPHABET` (the colour's number in `colors`) or '.' where the tile's pixel is index 0 (clear: what lies behind shows). `route1` is the picture BG3 holds
+behind the frame (teachy_tv.c TeachyTvLoadBg3Map: Route1_Layout's blocks, columns 8 to 23 of rows 6 to 14, each block drawn from its metatile of the General
+and Pallet Town tilesets, bottom layer then top layer): `width` x `height` pixels (256 x 144), `colors` its colours and `rows` one string a row of two hex
+digits a pixel (the colour's number; clear pixels are the backdrop's black, colour 0), `scroll` the BG's offset as the C sets it (ChangeBgX(3, 0x1000, 2) and
+ChangeBgY(3, 0x2800, 1): x taken away, y added, in pixels). The sprites (the POKe DUDE host, the tall grass) are not in this file."""
 import hashlib
 import json
 from pathlib import Path
@@ -37,10 +40,63 @@ def compose(tilemap, tile_pixels, columns=16):
             entry = tilemap[2 * ((py // 8) * 32 + px // 8)] | (tilemap[2 * ((py // 8) * 32 + px // 8) + 1] << 8)
             tile, hflip, vflip, pal = entry & 0x3FF, entry >> 10 & 1, entry >> 11 & 1, entry >> 12
             x, y = px % 8, py % 8
-            idx = tile_pixels(tile, 7 - x if hflip else x, 7 - y if vflip else y)
+            # (tiles.png keeps palette * 16 + index in each pixel, its own 64-colour palette: the console's 4 bits are the low ones; the map's entry picks the palette)
+            idx = tile_pixels(tile, 7 - x if hflip else x, 7 - y if vflip else y) & 15
             row.append('.' if idx == 0 else ALPHABET[pal * 16 + idx])
         rows.append(''.join(row))
     return rows
+
+
+BLOCKS_WIDE, BLOCKS_HIGH = 16, 9      # the blocks TeachyTvLoadBg3Map reads: layout->map[8 + (i + 6) * width + j], i < 9, j < 16
+FIRST_COLUMN, FIRST_ROW = 8, 6
+NUM_TILES_IN_PRIMARY, NUM_PALS_IN_PRIMARY, NUM_METATILES_IN_PRIMARY = 640, 7, 640
+
+
+class Tileset:
+    """One tileset: `tile(tile_id, x, y)` its 4-bit pixel, `palette(n)` its palette n (16 RGB triples), `metatile(n)` its 8 tile words."""
+    def __init__(self, tile, palette, metatile):
+        self.tile, self.palette, self.metatile = tile, palette, metatile
+
+
+def metatile_picture(primary, secondary, mid):
+    """The 16 x 16 pixels of block `mid` (TeachyTvComputeMapTilesFromTilesetAndMetaTiles): the four tiles of the bottom layer (words 0-3), then those of the top
+    layer (words 4-7) over them where their pixel is not index 0; a tile word is tile (bits 0-9), flipped across (10), flipped down (11), palette (12-15), a tile
+    from 640 on being the secondary tileset's and a palette from 7 on. -> 16 rows of 16 (r, g, b) or None where both layers are clear."""
+    words = primary.metatile(mid) if mid < NUM_METATILES_IN_PRIMARY else secondary.metatile(mid - NUM_METATILES_IN_PRIMARY)
+    out = [[None] * 16 for _ in range(16)]
+    for layer in range(2):
+        for quad in range(4):
+            w = words[layer * 4 + quad]
+            tid, hflip, vflip, pal = w & 0x3FF, w >> 10 & 1, w >> 11 & 1, w >> 12
+            ts, local = (primary, tid) if tid < NUM_TILES_IN_PRIMARY else (secondary, tid - NUM_TILES_IN_PRIMARY)
+            colors = (primary if pal < NUM_PALS_IN_PRIMARY else secondary).palette(pal)
+            ox, oy = (quad & 1) * 8, (quad >> 1) * 8
+            for y in range(8):
+                for x in range(8):
+                    idx = ts.tile(local, 7 - x if hflip else x, 7 - y if vflip else y) & 15      # (the PNG may keep a palette number in the high bits)
+                    if idx:
+                        out[oy + y][ox + x] = tuple(colors[idx])
+    return out
+
+
+def route1_piece(blocks, width, primary, secondary):
+    """The picture of the blocks the TV shows: `blocks` the layout's 16-bit block words, `width` its width in blocks. -> (colors, rows): rows are
+    16 * BLOCKS_HIGH strings of two hex digits a pixel; colour 0 is black (the backdrop where both layers are clear)."""
+    colors, number = [(0, 0, 0)], {(0, 0, 0): 0}
+    rows = [[] for _ in range(16 * BLOCKS_HIGH)]
+    for i in range(BLOCKS_HIGH):
+        for j in range(BLOCKS_WIDE):
+            mid = blocks[FIRST_COLUMN + (i + FIRST_ROW) * width + j] & 0x3FF
+            pic = metatile_picture(primary, secondary, mid)
+            for y in range(16):
+                for x in range(16):
+                    c = pic[y][x] or (0, 0, 0)
+                    if c not in number:
+                        number[c] = len(colors)
+                        colors.append(c)
+                    rows[i * 16 + y].append('%02x' % number[c])
+    assert len(colors) <= 256, len(colors)
+    return [list(c) for c in colors], [''.join(r) for r in rows]
 
 
 def main():
@@ -57,8 +113,33 @@ def main():
     sources['graphics/teachy_tv/tiles.png'] = hashlib.sha256((REF / 'graphics/teachy_tv/tiles.png').read_bytes()).hexdigest()
     assert tiles.mode == 'P' and tiles.size == (128, 120), (tiles.mode, tiles.size)
     pixel = lambda tile, x, y: tiles.getpixel(((tile % 16) * 8 + x, (tile // 16) * 8 + y))
+    import re
+    import struct
+
+    def tileset(path):
+        png = Image.open(REF / path / 'tiles.png')
+        sources[f'{path}/tiles.png'] = hashlib.sha256((REF / path / 'tiles.png').read_bytes()).hexdigest()
+        assert png.mode == 'P', path
+        pals = [read_palettes(raw(f'{path}/palettes/{i:02}.pal').decode('ascii')) for i in range(16)]
+        mt = list(struct.iter_unpack('<8H', raw(f'{path}/metatiles.bin')))
+        cols = png.width // 8
+        return Tileset(lambda t, x, y: png.getpixel(((t % cols) * 8 + x, (t // cols) * 8 + y)) if (t // cols) * 8 + y < png.height else 0, lambda n: pals[n], lambda n: mt[n])
+
+    layouts = json.loads(raw('data/layouts/layouts.json').decode('utf-8'))['layouts']
+    layout = next(l for l in layouts if l['id'] == 'LAYOUT_ROUTE1')
+    assert layout['primary_tileset'] == 'gTileset_General' and layout['secondary_tileset'] == 'gTileset_PalletTown', layout
+    map_bin = raw(layout['blockdata_filepath'])
+    blocks = [v for (v,) in struct.iter_unpack('<H', map_bin)]
+    assert len(blocks) == layout['width'] * layout['height'], len(blocks)
+    r_colors, r_rows = route1_piece(blocks, layout['width'], tileset('data/tilesets/primary/general'), tileset('data/tilesets/secondary/pallet_town'))
+    c_src = raw('src/teachy_tv.c').decode('utf-8')
+    bx = re.search(r'ChangeBgX\(3, (0x[0-9A-Fa-f]+), (\d)\)', c_src)
+    by = re.search(r'ChangeBgY\(3, (0x[0-9A-Fa-f]+), (\d)\)', c_src)
+    assert bx and by and bx.group(2) == '2' and by.group(2) == '1', (bx, by)      # op 2 takes away, op 1 adds (bg.c ChangeBgX / ChangeBgY)
+    scroll = [-(int(bx.group(1), 16) >> 8), int(by.group(1), 16) >> 8]
     out = dict(revision=REV, alphabet=ALPHABET, colors=colors, screen=compose(raw('graphics/teachy_tv/screen.bin'), pixel),
-               title=compose(raw('graphics/teachy_tv/title.bin'), pixel))
+               title=compose(raw('graphics/teachy_tv/title.bin'), pixel),
+               route1=dict(width=16 * BLOCKS_WIDE, height=16 * BLOCKS_HIGH, scroll=scroll, colors=r_colors, rows=r_rows))
     (ROOT / 'data/teachy_tv.json').write_text(json.dumps(out, indent=1) + '\n', encoding='utf-8')
     (ROOT / 'data/teachy_tv-provenance.json').write_text(json.dumps(dict(revision=REV, sources=sources), indent=2) + '\n', encoding='utf-8')
     print('Teachy TV: frame and title composed,', sum(c != '.' for r in out['screen'] for c in r), 'frame pixels')

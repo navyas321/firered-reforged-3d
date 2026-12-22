@@ -35,6 +35,12 @@ def test_a_cell_draws_its_tile_with_its_palette_and_clear_pixels_stay_clear():
     assert sum(c != '.' for r in rows for c in r) == 2
 
 
+def test_only_the_low_four_bits_of_a_tile_pixel_are_its_index():
+    # tiles.png keeps palette * 16 + index (values to 45): a pixel 33 in a cell of palette 2 is index 1 of palette 2, not colour 33
+    rows = t.compose(tilemap({(0, 0): entry(1, pal=2)}), lambda tile, x, y: 33 if (x, y) == (0, 0) else 0)
+    assert rows[0][0] == t.ALPHABET[2 * 16 + 1]
+
+
 def test_the_flips_move_the_tiles_pixels():
     h = t.compose(tilemap({(0, 0): entry(1, h=1)}), corner_tiles)
     assert (h[0][7], h[7][0]) == (t.ALPHABET[5], t.ALPHABET[7])
@@ -66,3 +72,81 @@ def test_the_reference_frame_has_a_window_cut_out_of_it_and_uses_its_palettes():
     assert 0 < clear < 240 * 160, clear
     colors = t.read_palettes((t.REF / 'graphics/teachy_tv/palettes.pal').read_text())
     assert len(colors) == 64
+
+
+# --- the Route 1 piece BG3 holds behind the frame (TeachyTvLoadBg3Map) -------------------------------------------------------------------------
+
+def fake_tileset(tile_rows, palettes, metatiles):
+    """`tile_rows`: {tile id: a function (x, y) -> index}; `palettes`: {n: 16 colours}; `metatiles`: {n: 8 words}."""
+    return t.Tileset(lambda tid, x, y: tile_rows.get(tid, lambda x, y: 0)(x, y), lambda n: palettes.get(n, [(9, 9, 9)] * 16), lambda n: metatiles[n])
+
+
+def word(tile, pal=0, h=0, v=0):
+    return tile | h << 10 | v << 11 | pal << 12
+
+
+def test_a_metatile_is_four_tiles_bottom_layer_then_top_layer_over_it():
+    pal = [(0, 0, 0)] + [(i, i, i) for i in range(1, 16)]
+    solid = lambda n: (lambda x, y: n)
+    # bottom layer: tile 1 (index 3) everywhere; top layer: tile 2 (index 5) on the top left quarter only, clear elsewhere
+    ts = fake_tileset({1: solid(3), 2: solid(5)}, {0: pal}, {0: [word(1)] * 4 + [word(2), word(0), word(0), word(0)]})
+    pic = t.metatile_picture(ts, ts, 0)
+    assert pic[0][0] == (5, 5, 5) and pic[7][7] == (5, 5, 5), 'the top layer is over the bottom'
+    assert pic[0][8] == (3, 3, 3) and pic[15][15] == (3, 3, 3), 'where the top layer is clear the bottom shows'
+
+
+def test_the_quarters_sit_top_left_top_right_bottom_left_bottom_right_and_flips_turn_a_tile():
+    pal = [(0, 0, 0)] + [(i, i, i) for i in range(1, 16)]
+    corner = lambda x, y: 4 if (x, y) == (0, 0) else 0
+    ts = fake_tileset({1: corner}, {0: pal}, {0: [word(1), word(0), word(0), word(0), 0, 0, 0, 0], 1: [word(0), word(1, h=1), word(0), word(0), 0, 0, 0, 0],
+                                              2: [word(0), word(0), word(1, v=1), word(1, h=1, v=1), 0, 0, 0, 0]})
+    a = t.metatile_picture(ts, ts, 0)
+    assert a[0][0] == (4, 4, 4) and sum(c is not None for r in a for c in r) == 1
+    b = t.metatile_picture(ts, ts, 1)
+    assert b[0][15] == (4, 4, 4), 'a tile flipped across in the top right quarter has its corner at the right'
+    c = t.metatile_picture(ts, ts, 2)
+    assert c[15][0] == (4, 4, 4) and c[15][15] == (4, 4, 4), 'flipped down, the corner is at the bottom of the bottom left quarter; flipped both ways, at the bottom right of the bottom right'
+
+
+def test_tiles_and_palettes_from_the_secondary_tileset_start_at_640_and_7_and_a_block_from_640_is_the_secondarys():
+    pri_pal = [(0, 0, 0)] + [(1, 0, 0)] * 15
+    sec_pal = [(0, 0, 0)] + [(0, 2, 0)] * 15
+    solid = lambda n: (lambda x, y: n)
+    pri = fake_tileset({}, {0: pri_pal}, {0: [word(0)] * 8})
+    sec = fake_tileset({0: solid(1)}, {7: sec_pal}, {0: [word(640, pal=7)] * 4 + [0] * 4})
+    pic = t.metatile_picture(pri, sec, 640)
+    assert pic[3][3] == (0, 2, 0), 'block 640 is the secondary tileset\'s first, drawing its tile 0 (word 640) in its palette 7'
+
+
+def test_the_piece_reads_blocks_from_column_8_row_6_of_the_layout_and_numbers_its_colours():
+    pal = [(0, 0, 0)] + [(10, 20, 30)] + [(0, 0, 0)] * 14
+    ts = fake_tileset({1: lambda x, y: 1}, {0: pal}, {0: [word(0)] * 8, 5: [word(1)] * 4 + [0] * 4})
+    width = 24
+    blocks = [0] * (width * 40)
+    blocks[8 + 6 * width] = 5          # the first block of the piece
+    blocks[7 + 6 * width] = 5          # one column to its left: not in the piece
+    colors, rows = t.route1_piece(blocks, width, ts, ts)
+    assert len(rows) == 144 and all(len(r) == 512 for r in rows)
+    assert colors[0] == [0, 0, 0] and [10, 20, 30] in colors
+    n = colors.index([10, 20, 30])
+    assert rows[0][:2] == '%02x' % n and rows[0][32:34] == '00', 'the block at column 8 is drawn, the next one (empty) is the backdrop black'
+
+
+@pytest.mark.skipif(not (t.REF / 'data/layouts/layouts.json').exists(), reason='needs the pinned reference checkout')
+def test_the_reference_route1_piece_is_256_by_144_and_the_scroll_is_the_cs():
+    import json
+    import struct
+    from PIL import Image
+
+    def tileset(path):
+        png = Image.open(t.REF / path / 'tiles.png')
+        pals = [t.read_palettes((t.REF / path / 'palettes' / f'{i:02}.pal').read_text()) for i in range(16)]
+        mt = list(struct.iter_unpack('<8H', (t.REF / path / 'metatiles.bin').read_bytes()))
+        cols = png.width // 8
+        return t.Tileset(lambda tid, x, y: png.getpixel(((tid % cols) * 8 + x, (tid // cols) * 8 + y)) if (tid // cols) * 8 + y < png.height else 0, lambda n: pals[n], lambda n: mt[n])
+    layout = next(l for l in json.loads((t.REF / 'data/layouts/layouts.json').read_text())['layouts'] if l['id'] == 'LAYOUT_ROUTE1')
+    blocks = [v for (v,) in struct.iter_unpack('<H', (t.REF / layout['blockdata_filepath']).read_bytes())]
+    colors, rows = t.route1_piece(blocks, layout['width'], tileset('data/tilesets/primary/general'), tileset('data/tilesets/secondary/pallet_town'))
+    assert len(rows) == 144 and len(rows[0]) == 512 and 4 < len(colors) <= 256, len(colors)
+    src = (t.REF / 'src/teachy_tv.c').read_text()
+    assert 'ChangeBgX(3, 0x1000, 2)' in src and 'ChangeBgY(3, 0x2800, 1)' in src
