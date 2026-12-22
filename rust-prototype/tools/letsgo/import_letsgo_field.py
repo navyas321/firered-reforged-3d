@@ -1198,6 +1198,11 @@ def log_ledges(fm, before, after, log=print):
             log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c][0] - before[c][1]:.3f} after {after[c][0] - after[c][1]:.3f}")
 
 
+def level_town_banks(fm, grid, res, tris, log=print):
+    """Stub: see the next commit."""
+    return 0
+
+
 def firered_levels(fm, grid, res, log=print):
     """S-31 and S-2 on FireRed's ground, one rule for every map that stands on it (the field importer's FireRed maps, and the Sevii caves:
     make_sevii, BUG-f351f9b6): no riser between two cells one walks on at one level (level_walkable), each ledge with FireRed's drop
