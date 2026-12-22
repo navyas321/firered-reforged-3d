@@ -2562,7 +2562,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 112), "the shade the weather wrote stays, in the sixth vector of 112 bytes");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 176), "the shade the weather wrote stays, in the sixth vector of 176 bytes");      // (176: the lines to the people near RED, four vectors more)
         assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {

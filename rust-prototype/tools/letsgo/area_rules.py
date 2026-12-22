@@ -3517,7 +3517,8 @@ def mound_cells(fm, lowered=()):
     stone = set(fm.get('stone_metatiles') or [])
     cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
              if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
-    return {c for c in cells | kindless_beside_walk(fm) if not line_kind(fm, *c)}      # kerb-mounds: a line is never a mound
+    return {c for c in cells | kindless_beside_walk(fm)
+            if not line_kind(fm, *c) and not sign_tile(fm, fm['cells'][c[1] * w + c[0]] & 0x3ff)}      # kerb-mounds: a line is never a mound, nor is a sign board
 
 
 def turn_thing(t, quarters):

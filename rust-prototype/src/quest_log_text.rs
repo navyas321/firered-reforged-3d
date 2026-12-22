@@ -71,7 +71,8 @@ pub const TEXTS: [(&str, &str); 125] = [
     ("UsedFlash", "{STR_VAR_1} used the Hidden Move\nFLASH and illuminated a pitch-black\ncave."),
     ("UsedRockSmash", "{STR_VAR_1} used the Hidden Move\nROCK SMASH here."),
     ("UsedWaterfall", "{STR_VAR_1} used the Hidden Move\nWATERFALL to scale a raging torrent."),
-    ("UsedDive", "{STR_VAR_1}は　ふかい　ところを　めざし\nひでんわざ\nダイビングを　つかった！"),
+    // (the decompilation keeps this one in Japanese, never shown: FireRed has no Dive. Its field script's English line, data/scripts/field_moves.inc Text_MonUsedDive.)
+    ("UsedDive", "{STR_VAR_1} used DIVE."),
     ("UsedDigInLocation", "{STR_VAR_1} used DIG to escape from\n{STR_VAR_2}."),
     ("UsedSweetScent", "{STR_VAR_1} used SWEET SCENT to attract\nwild POKéMON."),
     ("UsedTeleportToLocation", "{STR_VAR_1} used TELEPORT, transporting\nthe party to {STR_VAR_2}'s\n{STR_VAR_3}."),
