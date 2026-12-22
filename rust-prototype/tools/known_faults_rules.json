@@ -1,7 +1,7 @@
 {
   "about": "Internal map for tools/known_faults_sync.py (not public wording). Every play-test queue record and every open board row is either an entry of docs/known-faults.json or not a fault a player can meet (tooling, process, pictures owed). First matching rule wins.",
   "approved": {
-    "kinds-out-of-reach-original": "owner D-1153: approved as known for 1.0.0",
+    "kinds-out-of-reach-original": "owner D-1153: approved as known for 1.0.0",
     "link-features-left-out": "owner D-1134: link play approved out of 1.0.0 (R15: left out on purpose, no record)",
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
