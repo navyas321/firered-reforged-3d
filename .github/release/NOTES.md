@@ -186,7 +186,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
-- Rooms: A few plants, shutters, binoculars and other small things in rooms are plain blocks.
 
 **Not built yet:**
 
