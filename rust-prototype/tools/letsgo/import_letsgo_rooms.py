@@ -4373,6 +4373,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
     shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
+    scene_ground.sea_to_horizon(dst)      # BUG-eb16ea34: the sea reaches the horizon
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
@@ -4399,6 +4400,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     # of the map; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
     without = len(walk)   # a scene with no ground has none under any walkable cell
     filled = []
+    floored = set()
     low = {}
     if ground and walk:
         parts = scene_fit.ground_parts(dst)
@@ -4412,6 +4414,11 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         held = laid()
         runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
         filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
+        # BUG-eb16ea34: where planks were laid past the model's deck, its edge moves out to them.
+        over = [c for c, _, _ in filled]
+        beside = {scene_ground.unturned((c[0] + dx, c[1] + dz), turn, slid): (c[0] + dx, c[1] + dz) for c in over for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        floored = {beside[c] for c in scene_fit.well_covered(dst, beside)} - set(over)
+        log(f"rooms: {room['map']}: {scene_ground.deck_edge(dst, over, walk, floored, turn, slid, floor_y)} side(s) of the filled planks got the deck's edge board")
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
         # The census is read back from the written glb: its ground now, not the fill's own list.
@@ -4441,7 +4448,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     if anim:
         entry["scene"]["anim"] = {"path": "letsgo/rooms/" + os.path.basename(anim), "sha256": hashlib.sha256(open(anim, "rb").read()).hexdigest()}
     if ground:
-        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log, table, corrections))
+        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log, table, corrections, filled, floored))
     return entry
 
 
@@ -4500,16 +4507,18 @@ RAIL_STEP = 0.25   # cells: the spacing of the samples along the model's own rai
 RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
 
 
-def rail_edges(walk, pieces, kind_at, own_rail):
+def rail_edges(walk, pieces, kind_at, own_rail, filled=frozenset(), floored=frozenset()):
     """The edges [x, z, side] the deck's rail is hung on (the deck rule, rule 2): a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a
     cell FireRed draws as sea or as railing, or toward the map's edge (`kind_at(cell)`), unless it is a piece of the plan's or the model's own rail runs along that edge (a
     sample of `own_rail`, the model's rail in map cells, within RAIL_ON of the edge's middle: D-699, the model's rail stays and ours goes only where
-    it has none). With no rail of its own, every such edge is hung."""
+    it has none). With no rail of its own, every such edge is hung. A cell whose planks were laid past the model's deck (`filled`) is railed toward
+    every cell that is neither walked nor floored by the model (`floored`), whatever FireRed draws there: the planks end at the rail (BUG-eb16ea34)."""
     edges = []
     for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
         for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
             nb = (x + dx, z + dz)
-            if nb in walk or nb in pieces or kind_at(nb) not in ("sea", "railing", "edge of the map"):
+            past = (x, z) in filled and nb not in floored
+            if nb in walk or nb in pieces or not (past or kind_at(nb) in ("sea", "railing", "edge of the map")):
                 continue
             mid = (x + dx / 2, z + dz / 2)
             if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
@@ -4518,7 +4527,7 @@ def rail_edges(walk, pieces, kind_at, own_rail):
     return edges
 
 
-def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections):
+def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections, filled=(), floored=frozenset()):
     """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
     `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
     that FireRed draws as sea or as railing (not a piece of the plan's), and where the model's own rail does not already run along the edge (D-699). Returns the manifest keys to add
@@ -4549,7 +4558,7 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, tab
         if not (0 <= c[0] < w and 0 <= c[1] < h):
             return "edge of the map"   # beyond FireRed's map there is no cell: the deck's open side, hung as before (D-699: "or no cell at all")
         return fr_kind_at(fr, table, c, corrections, fr["source"])
-    edges = rail_edges(walk, pieces, kind_at, own)
+    edges = rail_edges(walk, pieces, kind_at, own, {(c[0], c[1]) for c, _, _ in filled}, floored)
     out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},
            "rail_edges": edges}
     if post:
