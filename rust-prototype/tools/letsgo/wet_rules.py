@@ -268,7 +268,9 @@ def plan(fm, files, grid, res, lakes=()):
     ground_of = {c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res) for c in walkable}
     dug = dug_cells(fm, ground_of, walkable, wet)
     wet |= dug
-    pocket = pocket_cells(fm, ground_of, walkable - wet)
+    # the whole pen, the cells under a water sheet of Let's Go's too: FireRed gives a pen's walled cells no water (Fuchsia (13..17,8..9): five of its ten were
+    # "wet", the other five were no walled group without them, and the pit stayed black)
+    pocket = pocket_cells(fm, ground_of, walkable - dug)
     wet |= set(pocket)
     drops = drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet - stair_layer_cells(layers, res))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     pocket.update(drops)
