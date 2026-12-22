@@ -226,6 +226,25 @@ def fill(path, parts, runs, turn, slide):
 
 
 
+def lay_deck(path, walk, turn, slide, floor_y, sea, log=print):
+    """The deck rule's floor: planks under every walked cell the scene's ground does not cover, then the deck's edge moved out to them (BUG-eb16ea34). Beside
+    the sea (`sea`) a cell is covered only when all of it is: the model's deck ends on a slant, and a half covered cell kept the old rim across it with the
+    sea under the rest. Elsewhere half a cell is ground. Returns (the filled cells as `fill` lists them, a function giving the walked cells covered now)."""
+    need = 16 if sea else 8
+    mine = {unturned(c, turn, slide): c for c in walk}
+
+    def laid():
+        return {mine[c] for c in scene_fit.well_covered(path, mine, need=need)}
+    parts = scene_fit.ground_parts(path)
+    runs = scene_fit.fill_parts(parts, walk, laid() & walk, turn, slide)
+    filled = fill(path, parts, runs, turn, slide) if runs else []
+    over = [c for c, _, _ in filled]
+    beside = {unturned((c[0] + dx, c[1] + dz), turn, slide): (c[0] + dx, c[1] + dz) for c in over for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+    floored = {beside[c] for c in scene_fit.well_covered(path, beside)} - set(over)
+    log(f"{deck_edge(path, over, walk, floored, turn, slide, floor_y)} side(s) of the filled planks got the deck's edge board")
+    return filled, floored, laid
+
+
 def cut_walk_band(path, walk, blocked, turn, slide, floor_y, head, clearance):
     """BUG-53dbaa31, deck rule 4: nothing of the scene stands in the walk band over a walkable cell. FireRed's grid says where the player walks; a part of
     the scene that stands lower than the player's clearance there (the hull's bulwark along the bow, the cabin wall on the east walkway, a lamp, the wall
