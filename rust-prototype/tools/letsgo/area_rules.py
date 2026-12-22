@@ -3687,11 +3687,11 @@ def big_trees(fm):
     return out
 
 
-def crown_over_walked(fm, ground, tri, unit=100.0):
-    """Whether a crown triangle (a file's units, `unit` to a tile) hangs lower than BIG_TREE_CLEAR over a cell one walks on, measured over its corners and middle."""
+def crown_over_walked(fm, ground, tri):
+    """Whether a crown triangle (where it stands, in tiles) hangs lower than BIG_TREE_CLEAR over a cell one walks on, measured over its corners and middle."""
     points = list(tri) + [tuple(sum(v[k] for v in tri) / 3 for k in range(3))]
-    return any(walkable(fm, int(math.floor(p[0] / unit + 0.5)), int(math.floor(p[2] / unit + 0.5))) and
-               p[1] / unit - ground(p[0] / unit, p[2] / unit) < BIG_TREE_CLEAR for p in points)
+    return any(walkable(fm, int(math.floor(p[0] + 0.5)), int(math.floor(p[2] + 0.5))) and
+               p[1] - ground(p[0], p[2]) < BIG_TREE_CLEAR for p in points)
 
 
 def fill_kind(fm, x, z):
