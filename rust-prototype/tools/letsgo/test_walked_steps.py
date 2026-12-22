@@ -63,3 +63,29 @@ def test_a_cell_with_one_ground_sample_has_no_drop_inside_it_and_is_kept():
     samples[(3, 0)] = [HI]          # one sample: nothing to split
     level[(3, 0)] = HI
     assert wet_rules.drop_cells(fm, samples, level, walk) == {}
+
+
+def step_map(tmp_path, own):
+    """plan() of one walked row whose cell (3, 0) has a drop inside, on ground the game makes; with `own`, that cell alone has ground of Let's Go's. No water anywhere."""
+    from test_shore_ground import cells_file
+    folder = str(tmp_path)
+    n, res = 6, 2
+    grid = [[HI if i < 3 * res + 1 else LO for i in range(n * res)] for _ in range(res)]
+    files = [cells_file(folder, [(x, 0, HI if x < 3 else LO) for x in range(n) if x != 3], 'made.glb', material='sevii_floor_grass')]
+    if own:
+        files.append(cells_file(folder, [(3, 0, LO)], 'own.glb'))
+    fm = dict(id='t', tiles=['.' * n], cells=[0] * n, behaviors=[0] * n, map_type='MAP_TYPE_ROUTE')
+    return wet_rules.plan(fm, files, grid, res)
+
+
+def test_a_drop_with_no_ground_of_lets_gos_round_it_stops_no_map(tmp_path):
+    """Routes 7 and 8 (the first import of 1.3.2): the flat lawn that lay over the cells round it is gone, so nothing beside the cell has a ground to take, and the dry cell was
+    called a cell under water and stopped the map."""
+    got = step_map(tmp_path, own=False)
+    assert got['raised'] == [] and got['dry'] == set()
+
+
+def test_a_drop_whose_own_ground_is_lets_gos_is_spread_in_that_ground(tmp_path):
+    got = step_map(tmp_path, own=True)
+    assert [(c, round(lv, 3)) for c, lv, _ in got['raised']] == [((3, 0), round((HI + LO) / 2, 3))]
+    assert got['raised'][0][2].startswith('grass01_com')

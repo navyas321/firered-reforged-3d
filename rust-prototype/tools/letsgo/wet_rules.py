@@ -259,9 +259,9 @@ def plan(fm, files, grid, res, lakes=()):
     wet |= set(pocket)
     # W1: outward from the dry walkable cells: a wet cell takes the lowest level of the cells with ground round it and the ground material of the first of them.
     level, material = {}, {}
-    for (x, z) in sorted({(x, z) for z in range(h) for x in range(w)} - wet):
-        samples = [grid[j][i] for j, i in _cell_samples(x, z, res)]
-        level[(x, z)] = sum(samples) / len(samples)
+
+    def ground_name(x, z):
+        """The material of the ground of Let's Go's the cell wears, or None."""
         lands = [t[2] for t in (_top(layers, j, i) for j, i in _cell_samples(x, z, res)) if t is not None and t[1] == 'land']
         # GRASS-TUFTS E: a raised cell wears a ground, never a card lying on it (a tuft card is the highest 'land' sample of the bank, its material a
         # card's: it drew the cell as straight-edged greens): of each sample the highest land surface of Let's Go's ground kind, the commonest of those;
@@ -272,8 +272,13 @@ def plan(fm, files, grid, res, lakes=()):
             if own and (_top(layers, j, i) or (0, '', ''))[1] == 'land':
                 grounds.append(max(own)[2])
         lands = grounds or lands
-        if lands:
-            material[(x, z)] = max(sorted(set(lands)), key=lands.count)
+        return max(sorted(set(lands)), key=lands.count) if lands else None
+    for (x, z) in sorted({(x, z) for z in range(h) for x in range(w)} - wet):
+        samples = [grid[j][i] for j, i in _cell_samples(x, z, res)]
+        level[(x, z)] = sum(samples) / len(samples)
+        name = ground_name(x, z)
+        if name is not None:
+            material[(x, z)] = name
     body_names = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
     raised, todo = [], set(wet)
     while todo:
@@ -294,13 +299,21 @@ def plan(fm, files, grid, res, lakes=()):
                 tops = [yy for j, i in _cell_samples(x, z, res) for yy, cls, nm in layers.get((j, i), []) if cls == 'water' and nm in body_names]
                 lv = min(level[c] for c in (walked or land)) if land else (max(tops) if tops else min(level[c] for c in near))
                 ring.append(((x, z), lv, material[sorted(near, key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))[0]], bool(walked)))
-        if not ring and todo <= dug:
+        if not ring and todo <= dug | set(pocket):
+            # a dry cell with a drop inside it or under its land (`pocket`) and no ground of Let's Go's beside it (Routes 7 and 8, the flat lawn over them gone): it is spread in
+            # the ground it wears itself, else it stays as it is
+            for c in sorted(todo & set(pocket)):
+                own = ground_name(*c)
+                if own is not None:
+                    level[c], material[c] = pocket[c][0], own
+                    raised.append((c, round(pocket[c][0], 3), own))
+                    todo.discard(c)
             # dry hollows with no ground of Let's Go's round them (a Sevii map's made slopes: Ruin Valley): nothing to take a level and a ground from, and no water over
             # them: they stay as they are. Under water it is a fault, and stops.
             level.update({c: ground_of[c] for c in todo})
             wet -= todo
             dug -= todo
-            break
+            break      # (what was raised here stays in `wet`: its level is no longer the grid's)
         if not ring:
             raise ValueError("%s: the walkable cells %s are under water and no cell with a ground of its own of Let's Go's is next to them: nothing to take their level and ground from" % (fm.get('id', '?'), sorted(todo)[:4]))
         # shore-ground: a walked cell takes the land beside it, never the water's top while a walked cell beside it is still to take the land's level (Pallet's
