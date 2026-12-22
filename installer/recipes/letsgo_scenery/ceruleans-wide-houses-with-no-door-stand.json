@@ -1,0 +1,9 @@
+{
+  "id": "ceruleans-wide-houses-with-no-door-stand",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "FireRed draws two wide houses in Cerulean with no door; the rule for doorless houses read only four-wide houses with the door second, so they stood as blocks of rock mounds. The wide house's two ends are now read from the town's own wide houses with a door",
+  "gains": "two houses where Cerulean had rock mounds",
+  "at": "1.3.3"
+}
