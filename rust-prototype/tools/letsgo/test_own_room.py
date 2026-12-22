@@ -336,3 +336,11 @@ def test_a_thing_with_a_kinds_word_on_a_stand_makes_the_stand_that_kind():
     found = [(41, None, {"shelf"}), (43, None, {"tv"})]
     assert R.own_room.words_carried(41, found, {41: [44]}, lambda b: {43: [43, 44], 41: [41, 42]}[b]) == {"shelf", "tv"}
     assert R.own_room.words_carried(43, found, {41: [44]}, lambda b: [b]) == {"tv"}
+
+
+def test_a_field_of_a_floor_is_laid_at_true_size_from_the_doors_axis():
+    # N1: a room that does not fit. A field 2 x 2 cells, one cell right of the model's middle and one from the door's wall; FireRed's door at column 4.
+    model = ((0, 8 * U), (0, 6 * U))
+    got = R.own_room.from_door(((5 * U, 7 * U), (3 * U, 5 * U)), model, ((0, 14), (0, 9)), [(4, 8)], U)
+    assert got == ((5.5, 7.5), (6, 8))
+    assert R.own_room.from_door(((0, U), (0, U)), model, ((0, 14), (0, 9)), [], U) == ((3, 4), (3, 4)), "no way: the floor's middle"

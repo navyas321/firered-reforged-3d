@@ -196,6 +196,17 @@ def words_carried(bone, found, carried, under):
     return out
 
 
+def from_door(field, model_box, firered_box, ways, unit):
+    """N1: the outline, in FireRed's cells, of a floor's field ((x0, x1), (z0, z1), model units) laid at true size from the door's axis: across from the
+    middle of the ways (FireRed's, else the floor's middle) as far as it is from the model's middle, and as far from the near wall as in the model."""
+    (x0, x1), (z0, z1) = field
+    (mx0, mx1), (_, mz1) = model_box
+    (fx0, fx1), (_, fz1) = firered_box
+    door = sum(x for x, _ in ways) / len(ways) + 0.5 if ways else (fx0 + fx1) / 2
+    across = (mx0 + mx1) / 2
+    return (door + (x0 - across) / unit, door + (x1 - across) / unit), (fz1 - (mz1 - z0) / unit, fz1 - (mz1 - z1) / unit)
+
+
 def pin_or_twin(pin, twin, twin_fits):
     """O8: what a released room's run takes: its own thing where it fits, else what it shipped with, else None (today's search, then the maker)."""
     return twin if twin is not None and twin_fits else pin

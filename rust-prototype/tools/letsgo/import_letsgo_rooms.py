@@ -5528,6 +5528,16 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         (x0, x1), (z0, z1) = outline(extents[i][0], extents[i][2])
         if "carpet" in tokens(mdl.name(i)) and any(x0 < x + 1 and x1 > x and z0 < z + 1 and z1 > z for x, z in warps):
             flat.remove(i)
+    if not fits and len(floors) > 1 and room_shell.shell_floor_allowed(name, cell_kinds):
+        # N1: a floor of several fields: each but the largest (the picture FireRed's cells already wear) at true size from the door's axis.
+        spread = lambda i: (extents[i][0][1] - extents[i][0][0]) * (extents[i][2][1] - extents[i][2][0])
+        for i in sorted((i for i in floors if i in extents), key=spread)[:-1]:
+            (ax0, ax1), (az0, az1) = own_room.from_door((extents[i][0], extents[i][2]), box, fr_box, warps, UNIT)
+            if ax0 < fx0 - 0.25 or ax1 > fx1 + 0.25 or az0 < fz0 - 0.25 or az1 > fz1 + 0.25:
+                continue          # it does not lie on FireRed's floor
+            centre = ((extents[i][0][0] + extents[i][0][1]) / 2, FLOOR_Y, (extents[i][2][0] + extents[i][2][1]) / 2)
+            extras.append({"path": written(mdl.triangles([i]), f"field_{len(extras)}", centre), "at": [round((ax0 + ax1) / 2, 3), round((az0 + az1) / 2, 3)],
+                           "turn": 0, "scale": 1.0, "source": mdl.key + ":" + mdl.name(i)})
     if fits and floors and room_shell.shell_floor_allowed(name, cell_kinds):
         under = sorted(set(floors + flat))
         shell["floor"] = {"path": written(laid_tris(mdl.triangles(under), to_cells), "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
