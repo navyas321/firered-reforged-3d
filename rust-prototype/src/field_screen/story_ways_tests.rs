@@ -516,7 +516,8 @@ fn read_facing(app: &mut App, target: Cell, fight: bool, said: &mut Vec<String>)
         }
     }
     for _ in 0..8 {
-        frame(app, false);
+        // `key`, not `frame`: only it ticks the game, so the 7 ticks of a turn in place are counted down; still turning, A was swallowed.
+        key(app, None);
     }
     {
         // A on what he faces, as the field's own tests press it (`Input::interact`): the game starts the person's or the sign's script.
