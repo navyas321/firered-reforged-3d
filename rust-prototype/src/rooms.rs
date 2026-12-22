@@ -2729,8 +2729,10 @@ mod tests {
                 assert!(drawn.iter().any(|b| b.rect == r), "{}: {c:?} is a block in the floor and is drawn whole", m.source);
             }
             if m.source == "SevenIsland_Harbor" {
+                // D-1389: the harbour's blocks beside the walkway are its railings, pieces on floor: no wall box stands there
                 for c in [Cell(6, 5), Cell(10, 5), Cell(7, 6), Cell(9, 6)] {
-                    assert!(closed.contains(&c), "Seven Island's harbour: {c:?} is a block beside the walkway");
+                    assert!(!closed.contains(&c) && p.floor.contains(&c), "Seven Island's harbour: {c:?} is floor beside the walkway");
+                    assert!(p.pieces.iter().any(|q| q.kind == "quay rail" && q.cells.contains(&c)), "Seven Island's harbour: {c:?} is in a run of rail");
                 }
                 assert!(!closed.contains(&Cell(3, 12)), "the near wall's row keeps its one partition");
             }
