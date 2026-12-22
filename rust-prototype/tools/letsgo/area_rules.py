@@ -1715,6 +1715,8 @@ def lay_cave_mouths(fm, mark, grid, res, holes=None):
             reach |= rim
         said = [round(level(c), 1) for c in sorted(reach)]
         usual = max(sorted(set(said)), key=said.count)
+        if 2 * said.count(usual) <= len(said):      # up a slope no height is the usual one: the floor one leaves the door from
+            usual = round(level(front), 1)
         side = (1, 0) if front[0] == x else (0, 1)
         floor = [(x, z), front] + [c for base in ((x, z), front) for c in ((base[0] + side[0], base[1] + side[1]), (base[0] - side[0], base[1] - side[1]))
                                    if 0 <= c[0] < w and 0 <= c[1] < h and flat(c)]

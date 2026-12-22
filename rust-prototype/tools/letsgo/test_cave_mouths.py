@@ -46,3 +46,11 @@ def test_the_holed_ground_in_the_arch_beside_the_door_comes_down_with_the_mouth(
     laid = area_rules.lay_cave_mouths(fm, [[False] * 10 for _ in range(6)], grid, RES, holes=holes)
     assert grid[0][2] == 0.0 and (2, 0) in laid, grid[0]
     assert grid[0][3] == 0.5 and grid[0][6] == 1.0, 'ground the model draws, and a cliff, keep their heights: %s' % grid[0]
+
+
+def test_a_door_at_the_top_of_a_slope_keeps_the_level_of_the_cell_before_it():
+    """Route 23's way into Victory Road: up a slope no height is the commonest, and the lowest of the tie sank the door 0.68 below the gate's floor."""
+    fm = dict(id='made_up', tiles=['X.X'] * 4, behaviors=[0, 0x60, 0] + [0] * 9, warps=[dict(at=[1, 0])])
+    grid = [[1.2 - 0.2 * (j // RES)] * 6 for j in range(4 * RES)]
+    area_rules.lay_cave_mouths(fm, [[False] * 6 for _ in range(4 * RES)], grid, RES)
+    assert grid[0][2] == grid[RES][2] == 1.0, [grid[j][2] for j in range(4 * RES)]
