@@ -370,6 +370,10 @@ mod tests {
         let word = d.arrive("celadon_game_corner", 0, 0, sec).expect("told");
         assert_eq!(word >> 8, 35);
         assert_eq!(d, Departure { location: 32, departed: true, last: Some(35), ..Default::default() }, "and the corner is what is left next");
+        // ShouldRegisterEvent_DepartedGameCorner: the corner under the hideout is told only when the slots were played in it
+        let mut walked = d;
+        assert_eq!(walked.arrive("celadon", 0, 0, sec), None, "walked out, no slots");
+        d.played_slots = true;
         assert_eq!(d.arrive("celadon", 0, 0, sec).map(|w| w >> 8), Some(32));
     }
 }
