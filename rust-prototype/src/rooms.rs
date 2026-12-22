@@ -1505,6 +1505,29 @@ pub fn stairs_warps_of<'a>(map: &'a Map, cells: &[Cell]) -> Vec<&'a Warp> {
     map.warps.iter().filter(|w| w.source_index != LANE && stairs_warp_leads_onto(w.at, map.shipped_behavior(w.at)).iter().any(|c| cells.contains(c))).collect()
 }
 
+/// `plan` stops with a named error only for a stairs whose FireRed warps say both up and down (no room of FireRed's has one: the census test
+/// runs `plan` over every indoor map); a stairs with no such warp is set dressing.
+/// room-low-blocks (b): the foot-row cells that lie in a whole straight run: a maximal run of `foot` cells along a row that is bounded at both
+/// ends by a wall cell that is not itself a foot cell (the corner), with no doorway among them. `cells` are the cells considered.
+fn whole_foot_runs(cells: &[Cell], foot: &dyn Fn(Cell) -> bool, band: &dyn Fn(Cell) -> bool, opening: &dyn Fn(Cell) -> bool, in_bounds: &dyn Fn(Cell) -> bool) -> HashSet<Cell> {
+    let mut out = HashSet::new();
+    let feet: HashSet<Cell> = cells.iter().copied().filter(|c| band(*c) && foot(*c)).collect();
+    for &c in &feet {
+        if feet.contains(&Cell(c.0 - 1, c.1)) {
+            continue;
+        }
+        let mut run = vec![c];
+        while feet.contains(&Cell(run.last().unwrap().0 + 1, c.1)) {
+            run.push(Cell(run.last().unwrap().0 + 1, c.1));
+        }
+        let (before, after) = (Cell(c.0 - 1, c.1), Cell(run.last().unwrap().0 + 1, c.1));
+        let end = |e: Cell| in_bounds(e) && band(e) && !foot(e) && !opening(e);
+        if run.len() >= 2 && end(before) && end(after) && !run.iter().any(|r| opening(*r)) {
+            out.extend(run);
+        }
+    }
+    out
+}
 /// Which way a walked chair faces (walkable-furniture): toward the table or desk beside it, else south (its back at the cell's far edge).
 fn seat_front(kind: &str, c: Cell, table: &dyn Fn(Cell) -> bool) -> Side {
     let sides = [Side::East, Side::West, Side::South, Side::North];
@@ -1629,7 +1652,7 @@ pub fn plan(map: &Map) -> Plan {
             && base_band(Cell(c.0, c.1 - 1))
             // lavender-cabinets (BUG-88264516): a cabinet's upper cell is the cabinet, whatever wall stands over it (Lavender's volunteer house
             // (11, 4), under a partition's end, stood as a brown block).
-            && metatile(map, below) != ("gTileset_FanClubDaycare".to_owned(), CABINET_FOOT_TILE)
+            && metatile(map, below) != ("secondary/fan_club_daycare".to_owned(), CABINET_FOOT_TILE)
             && !base_foot(Cell(c.0, c.1 - 1))
     };
     let band = |c: Cell| base_band(c) || top(c);
@@ -1650,9 +1673,13 @@ pub fn plan(map: &Map) -> Plan {
     let height = |c: Cell| {
         if (0..c.1.min(h)).any(|z| map.in_bounds(Cell(c.0, z)) && !band(Cell(c.0, z))) { WALL_LOW } else { WALL_HIGH }
     };
-    // walls-plain-dark-blocks (BUG-7a7a3d19, BUG-5c6a737f, BUG-ea96b250): a foot-row cell is the lower row of FireRed's wall and stands as that wall,
-    // never as a low block before it (a bench along the wall, a doorway that began above it).
+    // room-low-blocks (b): a foot row's run of ledge cells that runs whole from one wall to the next with no piece, no doorway and no room cell in it
+    // (the League rooms, the Trainer Tower, the tunnel) is a straight wall: it stands forward as the wall it is, no ledge is left. A run with a piece or
+    // a gap in it keeps its flat wall and its ledge.
     let roof = room(map).is_some_and(|r| r.roof);
+    // underpass-black-blocks: the stairs end the tunnel's back wall and do not break its run.
+    let stairs_end = |c: Cell| tunnel && name(c).is_some_and(|n| STAIRS.contains(&n));
+    let straight: HashSet<Cell> = whole_foot_runs(&cells, &foot, &|c| band(c) || stairs_end(c), &|c| name(c) == Some("exit opening"), &|c| map.in_bounds(c));
     for &c in &cells {
         if !band(c) {
             continue;
@@ -1661,7 +1688,7 @@ pub fn plan(map: &Map) -> Plan {
             out.openings.push(c);
             continue;
         }
-        let h = height(c);
+        let h = if foot(c) && !straight.contains(&c) { LEDGE } else { height(c) };
         let h = if roof { WALL_LOW } else { h };
         out.walls.push(WallBox { rect: Rect::of_cell(c), height: h });
     }
@@ -1763,7 +1790,7 @@ pub fn plan(map: &Map) -> Plan {
         if hung {
             // ssanne-3f-doors: a foot run that stands forward as the wall it is (`straight`) has its face on the cells' own room side: a thing hung there
             // goes on that face, never on the plane above a ledge that is not drawn (the S.S. Anne 3F's portholes stood inside the wall).
-            out.pieces.push(hung_piece(n, group, &inside, &|c| map.in_bounds(c) && band(c)));
+            out.pieces.push(hung_piece(n, group, &inside, &|c| foot(c) && !straight.contains(&c), &|c| map.in_bounds(c) && band(c)));
             continue;
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
@@ -2000,13 +2027,20 @@ pub fn plan(map: &Map) -> Plan {
             }
         }
     }
-    out.pieces = out.pieces.into_iter().flat_map(one_to_a_pot).collect();
-    // trainer-tower-roof-block: an aerial stands on its foot, the lower of its two cells; its shaft is drawn over the sky in the upper one.
-    for p in out.pieces.iter_mut().filter(|p| p.kind == "lamp post") {
-        let low = p.cells.iter().map(|c| c.1).max().unwrap_or(0);
-        p.rect.lo[1] = p.rect.lo[1].max(low as f32 - 0.5);
+    if !rooms().rooms.iter().any(|r| r.map == map.source && r.released) {
+        out.pieces = out.pieces.into_iter().flat_map(one_to_a_pot).collect();
     }
     out
+}
+
+/// trainer-tower-roof-block: an aerial is drawn on its foot, the lower of its two cells (the plan keeps both, its shaft is drawn over the sky in the
+/// upper one).
+pub fn on_its_foot(kind: &str, cells: &[Cell], mut rect: Rect) -> Rect {
+    if kind == "lamp post" {
+        let low = cells.iter().map(|c| c.1).max().unwrap_or(0);
+        rect.lo[1] = rect.lo[1].max(low as f32 - 0.5);
+    }
+    rect
 }
 
 /// Pots side by side are a plant each (FireRed draws a pot to a column), never one plant over them all.
@@ -2025,6 +2059,30 @@ fn one_to_a_pot(p: Piece) -> Vec<Piece> {
         group: None,
         ..p.clone()
     }).collect()
+}
+
+/// The walls as the game stands them (walls-plain-dark-blocks, BUG-7a7a3d19, BUG-5c6a737f, BUG-ea96b250): the lower row of a BACK wall, the ledge
+/// with a full-height wall right behind it, stands as that wall and not as a low block before it. A side wall's and a front wall's ledges stay.
+/// With them, the raised boxes. (The broken wall of the burgled house keeps the shape FireRed draws it in.)
+pub fn standing_walls(map: &Map, mut drawn: Vec<WallBox>) -> (Vec<WallBox>, Vec<Rect>) {
+    if map.source == "CeruleanCity_House2" {
+        return (drawn, Vec::new());
+    }
+    let behind = |l: &Rect| drawn.iter().any(|b| b.height == WALL_HIGH && (b.rect.hi[1] - l.lo[1]).abs() < 0.03 && b.rect.hi[0].min(l.hi[0]) - b.rect.lo[0].max(l.lo[0]) > 0.01);
+    let raised: Vec<usize> = (0..drawn.len()).filter(|&i| drawn[i].height == LEDGE && behind(&drawn[i].rect)).collect();
+    let rects = raised.iter().map(|&i| drawn[i].rect).collect();
+    raised.into_iter().for_each(|i| drawn[i].height = WALL_HIGH);
+    (drawn, rects)
+}
+
+/// A thing hung on the wall's plane above a raised lower row goes on that row's own face, never left inside it.
+pub fn on_raised_face(raised: &[Rect], front: Side, rect: Rect) -> Rect {
+    let mut out = rect;
+    let buried = raised.iter().any(|l| (l.lo[1] - rect.lo[1]).abs() < 0.05 && l.hi[0].min(rect.hi[0]) - l.lo[0].max(rect.lo[0]) > 0.01);
+    if front == Side::South && buried {
+        (out.lo[1], out.hi[1]) = (rect.lo[1] + 1.0, rect.hi[1] + 1.0);
+    }
+    out
 }
 
 /// bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face. `rect` is the line it hangs on, at its wall cell's edge; where the
@@ -2348,12 +2406,14 @@ fn opposite(s: Side) -> Side {
 }
 
 /// A thing hung on the wall: on the face of the wall the room lies in front of. `wall`: the cells of the wall mass.
-fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, wall: &dyn Fn(Cell) -> bool) -> Piece {
+fn hung_piece(kind: &str, cells: Vec<Cell>, inside: &dyn Fn(Cell) -> bool, foot: &dyn Fn(Cell) -> bool, wall: &dyn Fn(Cell) -> bool) -> Piece {
     let (x0, x1) = (cells.iter().map(|c| c.0).min().unwrap(), cells.iter().map(|c| c.0).max().unwrap());
     let (z0, z1) = (cells.iter().map(|c| c.1).min().unwrap(), cells.iter().map(|c| c.1).max().unwrap());
     let open = |d: Cell| cells.iter().any(|&c| !cells.contains(&c.offset(d)) && inside(c.offset(d)));
     let (front, rect) = if open(Cell(0, 1)) {
-        let z = z1 as f32 + 0.5;
+        // RC-11g: a thing on a foot-row cell hangs on the wall's plane above the foot.
+        let bottom = cells.iter().filter(|c| c.1 == z1).any(|&c| foot(c));
+        let z = if bottom { z1 as f32 - 0.5 } else { z1 as f32 + 0.5 };
         (Side::South, Rect { lo: [x0 as f32 - 0.5, z], hi: [x1 as f32 + 0.5, z] })
     } else if open(Cell(1, 0)) {
         (Side::East, Rect { lo: [x1 as f32 + 0.5, z0 as f32 - 0.5], hi: [x1 as f32 + 0.5, z1 as f32 + 0.5] })
@@ -3507,9 +3567,9 @@ mod tests {
         let mut off = Vec::new();
         for m in w.maps.iter().filter(|m| thin_walls(m)) {
             let p = plan(m);
-            let drawn = drawn_walls(m, &p);
+            let (drawn, raised) = standing_walls(m, drawn_walls(m, &p));
             for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
-                if stands_free(&drawn, piece.front, on_wall_face(&drawn, piece.front, piece.rect)) {
+                if stands_free(&drawn, piece.front, on_wall_face(&drawn, piece.front, on_raised_face(&raised, piece.front, piece.rect))) {
                     off.push(format!("{} {} {:?} {:?}", m.source, piece.kind, piece.cells[0], piece.front));
                 }
             }
@@ -3526,7 +3586,8 @@ mod tests {
             let q = p.pieces.iter().find(|q| q.kind == "plant" && q.cells.contains(&Cell(x, pot))).unwrap_or_else(|| panic!("{source}: no plant at ({x}, {pot})"));
             assert!(!q.cells.contains(&Cell(x, pot - 1)), "{source}: {:?}", q.cells);
         }
-        for m in &w.maps {
+        // (a released room keeps the planters it shipped with, RC-24)
+        for m in w.maps.iter().filter(|m| room(m).is_none_or(|r| !r.released)) {
             for q in plan(m).pieces.iter().filter(|q| q.kind == "plant") {
                 assert!(q.cells.iter().all(|c| c.0 == q.cells[0].0), "{}: one plant over two pots {:?}", m.source, q.cells);
             }
@@ -3538,19 +3599,27 @@ mod tests {
     #[test]
     fn a_walls_lower_row_is_wall_and_not_a_block_before_it() {
         let w = world();
-        let warehouse = plan(w.maps.iter().find(|m| m.source == "FiveIsland_RocketWarehouse").expect("the Rocket Warehouse"));
+        let stood = |name: &str| {
+            let m = w.maps.iter().find(|m| m.source == name).expect("the room");
+            let p = plan(m);
+            let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
+            (p, walls, raised)
+        };
+        let (_, warehouse, _) = stood("FiveIsland_RocketWarehouse");
         for x in 8..=13 {
-            let wall = warehouse.walls.iter().find(|b| b.rect == Rect::of_cell(Cell(x, 1))).expect("a wall cell");
-            assert_eq!(wall.height, WALL_HIGH, "cell ({x}, 1) beside the telephone");
+            // (the last cell is a thin upright, so its box is narrower than the cell)
+            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - 1.).abs() < 0.1).map(|b| b.height).collect();
+            assert!(!here.is_empty() && here.iter().all(|h| *h == WALL_HIGH), "cell ({x}, 1) beside the telephone is a low block: {here:?}");
         }
         for source in ["FourIsland_PokemonDayCare", "TwoIsland_JoyfulGameCorner"] {
-            let p = plan(w.maps.iter().find(|m| m.source == source).expect(source));
+            let (p, walls, raised) = stood(source);
             let door = p.pieces.iter().find(|q| q.kind == "back doorway").unwrap_or_else(|| panic!("{source}: no back doorway"));
             let (left, right) = (door.cells.iter().map(|c| c.0).min().unwrap(), door.cells.iter().map(|c| c.0).max().unwrap());
             let foot = door.cells.iter().map(|c| c.1).max().unwrap();
-            assert_eq!((door.front, door.rect.lo[1]), (Side::South, foot as f32 + 0.5), "{source}");
+            let hung = on_raised_face(&raised, door.front, door.rect);
+            assert_eq!((door.front, hung.lo[1]), (Side::South, foot as f32 + 0.5), "{source}: the doorway on the wall's own face");
             for x in left - 1..=right + 1 {
-                assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(Cell(x, foot)) && b.height == WALL_HIGH), "{source}: ({x}, {foot}) is a low block");
+                assert!(!walls.iter().any(|b| b.height == LEDGE && b.rect.covers(Cell(x, foot)) > 0.5), "{source}: ({x}, {foot}) is a low block");
             }
         }
     }
@@ -3564,7 +3633,7 @@ mod tests {
         for r in &rooms().rooms {
             let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
             let p = plan(m);
-            let drawn = drawn_walls(m, &p);
+            let drawn = standing_walls(m, drawn_walls(m, &p)).0;
             for q in p.pieces.iter().filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none()) {
                 // (on the lower row: the wall stands right behind it)
                 on_the_row += q.cells.iter().any(|c| c.1 >= 1 && p.walls.iter().any(|b| b.rect == Rect::of_cell(Cell(c.0, c.1 - 1)) && b.height == WALL_HIGH)) as usize;
@@ -3607,7 +3676,7 @@ mod tests {
     fn the_towers_roof_has_its_two_aerials_on_their_feet_and_the_lift_beside() {
         let w = world();
         let p = plan(w.maps.iter().find(|m| m.source == "TrainerTower_Roof").unwrap());
-        let mut posts: Vec<(i32, f32)> = p.pieces.iter().filter(|q| q.kind == "lamp post").map(|q| (q.cells[0].0, q.rect.centre()[1].round())).collect();
+        let mut posts: Vec<(i32, f32)> = p.pieces.iter().filter(|q| q.kind == "lamp post").map(|q| (q.cells[0].0, on_its_foot(&q.kind, &q.cells, q.rect).centre()[1].round())).collect();
         posts.sort_by_key(|q| q.0);
         assert_eq!(posts, vec![(6, 4.0), (11, 4.0)]);
         let door = p.pieces.iter().find(|q| q.kind == "elevator door").expect("the lift");
@@ -4571,9 +4640,10 @@ mod tests {
         for r in &rooms().rooms {
             let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
             let p = plan(m);
+            let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
             for q in p.pieces.iter().filter(|q| q.class == Class::Wall && q.front == Side::South) {
                 let foot = q.cells.iter().copied().max_by_key(|c| c.1).unwrap();
-                if p.walls.iter().any(|b| b.rect == Rect::of_cell(foot) && b.height > LEDGE + 0.01) && q.rect.lo[1] < foot.1 as f32 + 0.49 {
+                if walls.iter().any(|b| b.rect == Rect::of_cell(foot) && b.height > LEDGE + 0.01) && on_raised_face(&raised, q.front, q.rect).lo[1] < foot.1 as f32 + 0.49 {
                     bad.push((r.map.clone(), q.kind.clone(), foot));
                 }
             }
@@ -5559,6 +5629,7 @@ mod tests {
         }
         assert_eq!(with_cupboard, 10, "the released rooms that have a cupboard");
     }
+
     /// room-low-blocks (c): a roof is no room of walls: every wall cell of the Trainer Tower's and the Celadon roofs is a parapet, none is full height or a ledge.
     #[test]
     fn a_roof_has_parapets_only() {
@@ -5572,6 +5643,23 @@ mod tests {
         }
         let other = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
         assert!(!room(other).unwrap().roof && plan(other).walls.iter().any(|b| b.height == WALL_HIGH), "an ordinary room keeps its full walls");
+    }
+    /// room-low-blocks (b): a foot row's run of ledge cells that goes whole from one wall to the next, with no piece, no doorway and no gap, stands
+    /// forward as a wall (no ledge); a run with a gap (a piece's cell) or a doorway in it, or one that ends on the room, keeps its ledge.
+    #[test]
+    fn a_whole_straight_run_of_the_foot_row_has_no_ledge_and_a_run_with_a_piece_in_it_keeps_it() {
+        // row 1: x 0 and 9 are the corners (walls under walls: not foot); 1..=8 are foot cells; the cell at `gap` is a piece's (not band).
+        let foot_cells = |gap: Option<i32>, door: Option<i32>| {
+            let cells: Vec<Cell> = (0..10).map(|x| Cell(x, 1)).collect();
+            let foot = move |c: Cell| c.1 == 1 && (1..=8).contains(&c.0);
+            let band = move |c: Cell| c.1 == 1 && Some(c.0) != gap;
+            let opening = move |c: Cell| Some(c.0) == door && c.1 == 1;
+            let in_bounds = |c: Cell| (0..10).contains(&c.0) && (0..4).contains(&c.1);
+            whole_foot_runs(&cells, &foot, &band, &opening, &in_bounds)
+        };
+        assert_eq!(foot_cells(None, None).len(), 8, "corner to corner with nothing in it: all eight cells stand forward");
+        assert!(foot_cells(Some(4), None).is_empty(), "a piece in the run: its two halves keep the ledge (a piece ends each of them)");
+        assert!(foot_cells(None, Some(4)).is_empty(), "a doorway in the run");
     }
     /// room-low-blocks (a): the cap of a ledge is a block in the wall's own picture, never the plain WOOD colour: one per ledge box, a hair deeper.
     #[test]

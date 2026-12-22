@@ -672,6 +672,9 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     if box:
         axis = 0
     mid = (lo[axis] + hi[axis]) / 2
+    # (BUG-0644938d: a bank of two halves with a gap mid-way, the Game Corner's slot machines: the bar is the middle of one half)
+    if not box and not any(min(v[axis] for v in t) < mid + half and max(v[axis] for v in t) > mid - half for *_, tris in tris_by_prim for t in tris):
+        mid = lo[axis] + (hi[axis] - lo[axis]) / 4
     cut = []
     xs, zs, ys = [], [], []
     for pr, names, comps, tris in tris_by_prim:

@@ -4072,9 +4072,10 @@ pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Ve
     let next: Vec<[f32; 2]> = [[1., 0.], [-1., 0.], [0., 1.], [0., -1.], [1., 1.], [1., -1.], [-1., 1.], [-1., -1.]]
         .into_iter()
         .map(|d| [to[0] + d[0], to[1] + d[1]])
-        .filter(|p| !walls.iter().any(|r| segment_crosses(r, to, *p)))
+        // (a line that only touches a wall's corner closes nothing off)
+        .filter(|p| !walls.iter().any(|r| segment_crosses(&firered_native_prototype::rooms::Rect { lo: [r.lo[0] + 0.001, r.lo[1] + 0.001], hi: [r.hi[0] - 0.001, r.hi[1] - 0.001] }, to, *p)))
         .collect();
-    walls
+    let cut: Vec<bool> = walls
         .iter()
         .map(|r| {
             // Wholly between them along axis k, and near the line where it meets the footprint's middle on that axis.
@@ -4091,6 +4092,12 @@ pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Ve
             };
             segment_crosses(r, from, to) || between() || next.iter().any(|p| segment_crosses(r, from, *p))
         })
+        .collect();
+    // The lower row of a back wall (standing_walls) goes with the rest of it: a row no deeper than a cell that stands right in front of a cut wall.
+    walls
+        .iter()
+        .zip(&cut)
+        .map(|(r, &mine)| mine || r.hi[1] - r.lo[1] <= 1.01 && walls.iter().zip(&cut).any(|(w, &c)| c && (w.hi[1] - r.lo[1]).abs() < 0.03 && w.hi[0].min(r.hi[0]) - w.lo[0].max(r.lo[0]) > 0.01))
         .collect()
 }
 /// Whether the segment from `from` to `to` on the floor plan meets the rectangle `r` (by slabs).
@@ -4368,7 +4375,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
     let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
-    let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    let (drawn, raised) = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, &plan));
     // O6: a side of the room's own shell stands in place of that side's strip.
     let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
@@ -4497,8 +4504,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             lo: [p.rect.lo[0].min(q.rect.lo[0]), p.rect.lo[1].min(q.rect.lo[1])],
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
+        let rect = firered_native_prototype::rooms::on_its_foot(&p.kind, &p.cells, rect);
         // bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face, not on its cell's edge.
-        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, rect) } else { rect };
+        let rect = if p.class == Class::Wall { firered_native_prototype::rooms::on_wall_face(&drawn, p.front, firered_native_prototype::rooms::on_raised_face(&raised, p.front, rect)) } else { rect };
         let [w, d] = rect.size();
         // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
         // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
@@ -8921,7 +8929,7 @@ mod tests {
     /// (rooms::cut_runs) and the pane of each way out in a full-height wall, with how high each stands.
     fn cut_footprints(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan) -> Vec<(firered_native_prototype::rooms::Rect, f32)> {
         use firered_native_prototype::rooms;
-        let drawn = rooms::drawn_walls(m, plan);
+        let drawn = rooms::standing_walls(m, rooms::drawn_walls(m, plan)).0;
         rooms::cut_runs(&drawn)
             .into_iter()
             .map(|(r, _)| (r, rooms::WALL_HIGH))
@@ -8976,7 +8984,7 @@ mod tests {
     fn hidden_round_red(m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, footprints: &[(firered_native_prototype::rooms::Rect, f32)], eye: Vec3, head: Vec3, reach: i32, cut: Cut) -> Vec<Vec3> {
         let rects: Vec<_> = footprints.iter().map(|f| f.0).collect();
         let standing: Vec<_> = footprints.iter().zip(cut(&rects, eye, head)).filter(|(_, cut)| !cut).map(|(f, _)| *f).collect();
-        let walls: Vec<_> = firered_native_prototype::rooms::drawn_walls(m, plan).iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
+        let walls: Vec<_> = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, plan)).0.iter().filter(|b| b.height == firered_native_prototype::rooms::WALL_HIGH).map(|b| (b.rect, b.height)).collect();
         let middle = Vec3::new(head.x, 0.6, head.z);
         let camera = Transform::from_translation(eye).looking_at(head, Vec3::Y);
         let at = Cell(head.x.round() as i32, head.z.round() as i32);
