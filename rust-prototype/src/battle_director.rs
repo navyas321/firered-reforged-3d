@@ -2785,6 +2785,19 @@ impl Player {
         cue
     }
     /// The player chose: leave `Choose` and play what it caused.
+    /// A voice-over (the TEACHY TV's POKe DUDE) put up now: the buttons go, the pages play, the buttons come back.
+    pub fn voice(&mut self, pages: Vec<Beat>) {
+        let was = self.choosing();
+        if was {
+            self.current = None;
+        }
+        if was {
+            self.queue.push_front(Beat::Choose);
+        }
+        for b in pages.into_iter().rev() {
+            self.queue.push_front(b);
+        }
+    }
     pub fn chosen(&mut self, beats: Vec<Beat>) {
         if self.choosing() {
             self.current = None;
@@ -2913,10 +2926,15 @@ pub(super) fn run(
         if let Some(scene) = screen.demo.as_mut() {
             scene.man = super::scripted_battle::stands(scene.row, &catalog);
         }
-        let lesson = screen.demo.as_ref();
-        let man = lesson.and_then(|l| l.man);
-        let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.map(|_| man));
-        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), &early, &foe) });
+        let lesson = screen.demo.clone();
+        let man = lesson.as_ref().and_then(|l| l.man);
+        let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.as_ref().map(|_| man));
+        let opening_beats = if let Some(l) = &lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), &early, &foe) };
+        let opening_beats = match screen.lesson.as_mut() {
+            Some(l) => super::teachy_tv_battle::with_voice(&mut l.run, opening_beats),
+            None => opening_beats,
+        };
+        d.player.begin(opening_beats);
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
         d.player.release = release_times(&catalog, &screen, on, man);
@@ -2952,7 +2970,7 @@ pub(super) fn run(
             let to_team = session.state.party.len() < 6;
             let foe = screen.battle.mons[1].name.clone();
             // A scripted battle's Pokemon is not kept (no givecaughtmon): the line saying where it went is never made.
-            let kept = screen.demo.is_none();
+            let kept = screen.demo.is_none() && screen.lesson.is_none();
             let mut beats = beats_of(&new, over, &foe, kept.then_some(to_team));
             // CT-4: where a caught Pokemon went, in FireRed's own words (Someone's PC or BILL'S, the box it was placed in, and the
             // box that was full), predicted on a copy of the save by the one rule the field then applies for real.
@@ -2964,6 +2982,9 @@ pub(super) fn run(
                 let first = cry_species(&session.data, &screen.battle.mons[1].species).is_ok_and(|id| !session.state.pokedex.caught(id));
                 let ask = session.state.rules().nickname_after_catch();
                 beats = gotcha_beats(beats, &foe, first, ask);
+            }
+            if let Some(l) = screen.lesson.as_mut() {
+                beats = super::teachy_tv_battle::with_voice(&mut l.run, beats);
             }
             d.player.chosen(beats);
         } else if screen.active && d.player.choosing() {

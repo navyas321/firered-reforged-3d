@@ -308,6 +308,14 @@ class CoverSame(unittest.TestCase):
             seen += len(old)
         self.assertTrue(seen > 1000)
 
+def test_the_wet_step_of_a_map_keeps_its_reads():
+    """`apply` itself is the call that reads each file once. Two branches put a function between `@_reads_kept` and `apply` (12-21): the marker then sat on the
+    new function and every map's wet step parsed its files about nine times again, with nothing failing."""
+    import wet_rules
+    assert wet_rules.apply.__name__ == 'apply' and hasattr(wet_rules.apply, '__wrapped__')
+    for name in ('shore_tail', 'land_beside_pond'):
+        assert not hasattr(getattr(wet_rules, name), '__wrapped__'), name
+
 
 if __name__ == '__main__':
     unittest.main()

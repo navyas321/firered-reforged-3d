@@ -1,0 +1,9 @@
+{
+  "id": "land-beside-a-pond-is-drawn-level",
+  "areas": [
+    "pallet"
+  ],
+  "changes": "Beside Pallet Town's pond a lime strip of grass sloped down into the bank. The land next to the pond is now drawn level, as FireRed has it.",
+  "gains": "The pond's bank no longer shows a sloping lime strip",
+  "at": "1.3.2"
+}

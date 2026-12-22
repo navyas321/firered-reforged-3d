@@ -179,7 +179,7 @@ pub(super) fn select_name(pad: &super::gamepad::Pad) -> &'static str {
 /// uses it; one no longer in the bag is taken off SELECT; with nothing on SELECT FireRed's line says what SELECT is for. The
 /// BICYCLE is the rider's ask (FieldUseFunc_Bike), a rod casts or is refused (FieldUseFunc_Rod), the rest answer as USE does.
 /// Returns the ask the BICYCLE makes.
-fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, picker: &mut SelectPicker, select: &str) -> Option<Ask> {
+fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, tv: &mut bool, picker: &mut SelectPicker, select: &str) -> Option<Ask> {
     // An item no longer in the bag comes off SELECT.
     for id in session.state.registered() {
         if !session.state.bag.has(&session.data, id, 1) {
@@ -193,7 +193,7 @@ fn use_registered(session: &mut persistence::Session, sim: &mut Simulation, fish
             None
         }
         // One item: FireRed's own SELECT, at once.
-        [item] => use_item(session, sim, fishing, roamers, itemfinder, seeker, fame, *item),
+        [item] => use_item(session, sim, fishing, roamers, itemfinder, seeker, fame, tv, *item),
         // Two to four: the small 4-way picker; the D-pad chooses (`picker_press`).
         _ => {
             picker.items = list;
@@ -234,7 +234,7 @@ pub(super) fn picker_press(picker: &mut SelectPicker, pressed: impl Fn(KeyCode) 
 }
 
 /// The registered item `item` used as the BAG's USE uses it (the code below the choice of which item).
-fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, item: u16) -> Option<Ask> {
+fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &mut fishing_scene::FishingScene, roamers: &roaming::Roamers, itemfinder: &mut itemfinder_scene::ItemfinderScene, seeker: &mut vs_seeker_scene::VsSeekerScene, fame: &mut super::fame_screen::FameScreen, tv: &mut bool, item: u16) -> Option<Ask> {
     let player = session.state.player_name().to_string();
     if session.data.ids.get("ITEM_BICYCLE") == Some(&item) {
         return Some(Ask::Bicycle);
@@ -250,6 +250,11 @@ fn use_item(session: &mut persistence::Session, sim: &mut Simulation, fishing: &
         if !vs_seeker_scene::use_it(session, sim, seeker) {
             sim.game.dialogue = Some((String::new(), vec![bag_screen::cant_use_line(&player)], 0));
         }
+        return None;
+    }
+    // The TEACHY TV on SELECT opens its list on the field (FieldUseFunc_TeachyTv from the field; the caller raises `Field::tv_open`).
+    if session.data.ids.get("ITEM_TEACHY_TV") == Some(&item) {
+        *tv = true;
         return None;
     }
     // The FAME CHECKER on SELECT opens its screens and gives back to the field (item_use.c Task_UseFameCheckerFromField).
@@ -290,12 +295,13 @@ pub(super) fn handle(
     mut session: ResMut<persistence::Session>,
     catalog: Res<models::Catalog>,
     mut menu: ResMut<start_menu::StartMenu>,
-    (keys, prefs, battle, field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, Res<field_screen::Field>, Res<battle_director::Director>),
+    (keys, prefs, battle, mut field, director): (Res<ButtonInput<KeyCode>>, Res<Preferences>, Res<battle_screen::Screen>, ResMut<field_screen::Field>, Res<battle_director::Director>),
     (team, bag, boxes, mut fishing, roamers, mut itemfinder, mut seeker, mut fame): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<boxes_screen::BoxesScreen>, ResMut<fishing_scene::FishingScene>, Res<roaming::Roamers>, ResMut<itemfinder_scene::ItemfinderScene>, ResMut<vs_seeker_scene::VsSeekerScene>, ResMut<super::fame_screen::FameScreen>),
     (mut picker, mut state): (ResMut<SelectPicker>, Local<(riding::Button, Option<riding::Press>)>),
     pad: Res<super::gamepad::Pad>,
 ) {
     picker.just_closed = false;
+    let mut tv = false;
     // The keys of the field (SELECT, the ride button) act only where the field takes keys, with no screen up, as FireRed's field controls.
     let quiet = !prefs.menu
         && !prefs.title
@@ -315,14 +321,17 @@ pub(super) fn handle(
     // The picker's own keys come first (it is up only where the field took SELECT).
     if picker.open {
         if let Some(item) = picker_press(&mut picker, |k| keys.just_pressed(k)) {
-            ask.0 = use_item(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, item);
+            ask.0 = use_item(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut tv, item);
+            field.tv_open |= tv;
         }
         if ask.0.is_none() {
             return;
         }
     } else if keys.just_pressed(KeyCode::KeyN) && free {
         // SELECT (the registered items): the key is N, View (a tap) on a controller.
-        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut picker, select_name(&pad));
+        let mut tv = false;
+        ask.0 = use_registered(&mut session, &mut sim, &mut fishing, &roamers, &mut itemfinder, &mut seeker, &mut fame, &mut tv, &mut picker, select_name(&pad));
+        field.tv_open |= tv;
     }
     // The ride button (D-565, RIDE only): X, Y on a controller. A press rides your Pokemon (the card's RIDE, from the field) or gets off.
     // A press is let go or held out between two steps as well as standing still: its answer waits for the step to end.

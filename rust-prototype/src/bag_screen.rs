@@ -678,6 +678,16 @@ pub(super) fn controls(
             hand.by_key();
             break;
         }
+        // The TEACHY TV (FieldUseFunc_TeachyTv, item_use.c 518-546): USE opens its list; the BAG and the menu close, the lesson ends on the field.
+        if uses_town_map(press, &bag.mode, bag.pocket, bag.registered_here, current.map(|(id, _)| id), session.data.ids.get("ITEM_TEACHY_TV").copied()) {
+            field.tv_open = true;
+            menu.leave_for_field();
+            bag.open = false;
+            bag.just_closed = true;
+            bag.mode = Mode::List;
+            hand.by_key();
+            break;
+        }
         // An item with a field use of its own: the use-function table (FIELD_USES).
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             let row = current.and_then(|(id, _)| {
@@ -874,6 +884,23 @@ pub(super) fn controls(
 
 #[cfg(test)]
 mod tests {
+    /// The TEACHY TV opens its lessons from the BAG (USE on it in the KEY ITEMS pocket, the branch after `use_rest`) and from SELECT (ride_field.rs matches the
+    /// same item by name): `use_rest` has no line for it, so neither path is answered with a refusal, and its field use is FireRed's.
+    #[test]
+    fn the_teachy_tv_opens_its_lessons_from_the_bag_and_select_never_a_refusal() {
+        let data = firered_native_prototype::core::Data::source();
+        let tv = *data.ids.get("ITEM_TEACHY_TV").expect("the item exists");
+        assert_eq!(data.items.get(&tv).and_then(|i| i.fields.get("fieldUseFunc")).and_then(|v| v.as_str()), Some("FieldUseFunc_TeachyTv"));
+        let mut state = firered_native_prototype::core::State::new(&data, 1, 2);
+        assert!(firered_native_prototype::item_use::use_rest(&data, &mut state, tv).is_none(), "no line: the lessons open");
+        let mut b = BagScreen::default();
+        b.open_bag();
+        b.pocket = 1;
+        b.press(Press::Confirm, 1, Some(("TEACHY TV", tv)), "RED");
+        assert!(uses_town_map(Press::Confirm, &b.mode, b.pocket, b.registered_here, Some(tv), Some(tv)), "USE on it is the branch that raises the field's tv_open");
+        assert_eq!(use_line(&data, tv, "RED"), "", "and the BAG has no line of its own for it");
+    }
+
     /// K02 (BUG-c2b79893): through the BAG's own states, USE on the TOWN MAP in the KEY ITEMS pocket is the town map's use, and the same press on any other
     /// item or a different button is not.
     #[test]
