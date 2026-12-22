@@ -3102,6 +3102,26 @@ def mound_cells(fm, lowered=()):
     return cells | kindless_beside_walk(fm)
 
 
+def turn_thing(t, quarters):
+    """D-1282 (stone-rows-turn): the thing turned `quarters` quarter-turns about the vertical through its middle (`centre`), as gf2glb.convert's `place` turns the
+    file (x' = x cos + z sin, z' = -x sin + z cos): its triangles and every part's box. Its middle, foot and height stay; a quarter-turn swaps the sides of a box."""
+    quarters %= 4
+    if quarters == 0:
+        return t
+    c, s = (1, 0, -1, 0)[quarters], (0, 1, 0, -1)[quarters]
+    cx, cz = t['centre']
+
+    def at(v):
+        dx, dz = v[0] - cx, v[2] - cz
+        return (cx + dx * c + dz * s, v[1], cz - dx * s + dz * c)
+    parts = []
+    for p in t['parts']:
+        x0, x1, z0, z1 = p['bbox']
+        xs, zs = zip(*[at((x, 0.0, z))[::2] for x in (x0, x1) for z in (z0, z1)])
+        parts.append(dict(p, tris=[(n, tuple(at(v) for v in tri)) for n, tri in p['tris']], bbox=(min(xs), max(xs), min(zs), max(zs))))
+    return dict(t, parts=parts, _foot={})
+
+
 def cell_fit(t):
     """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes."""
     side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
@@ -3393,6 +3413,7 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
         return any(walkable(fm, x + a, z + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b)
 
     mound_key = {}      # cell -> the source rock (its first part's key) of the mound stood on it
+    mound_turn = {}      # cell -> the quarter-turns of the mound stood on it (D-1282)
 
     def round_(x, z, edge_only=False):
         """The source rocks of the mounds already stood on the cells round (x, z): the 8 cells, or the 4 that share an edge."""
@@ -3450,7 +3471,18 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                         ky = kyv
                         break
                 mound_key[(x, z)] = key
-                return n, t, k, ky
+                # D-1282 (stone-rows-turn): and the turn: a quarter-turn about its middle, by the cell's hash, that no cell sharing an edge has (two of the four are placed before
+                # a cell: one is always free), the next of the four where the turned rock would stand on a cell one walks on
+                lent = [mound_turn[c_] for c_ in ((x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)) if c_ in mound_turn]
+                first = (cell_hash(x, z) * 2654435761 >> 15) % 4
+                quarter, turned = 0, t
+                for q_ in sorted((q_ for q_ in range(4) if q_ not in lent), key=lambda q_: (q_ - first) % 4):
+                    cand = turn_thing(t, q_)
+                    if q_ == 0 or not blocks_walk(fm, cand, x, z, k, ground, taken, ways, ky):
+                        quarter, turned = q_, cand
+                        break
+                mound_turn[(x, z)] = quarter
+                return n, turned, k, ky, quarter
         return None
 
     for z, row in enumerate(fm['tiles']):
@@ -3467,11 +3499,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if (x, z) in mound and kind == 'rock':
                 mounded = place_mound(x, z)
                 if mounded is not None:
-                    name, t, k, ky = mounded
+                    name, t, k, ky, quarter = mounded
                     add_taken(fm, t, x, z, k, ground, taken, ways, ky)
                     p = t['parts'][0]
                     out.append(dict(cell=[x, z], kind=kind, scale=k, stretch=round(ky, 3), mound=True, shrunk=False, intrudes=0, source=dict(
-                        model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
+                        model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)], turn=quarter * 90,
                         parts=[list(q['key']) for q in t['parts']],
                         low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3))))
                     continue
