@@ -76,6 +76,21 @@ def fit(model_box, firered_box, unit):
     return (sx, sz), lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
 
 
+# Cause 3: how far a room's own walls are stretched along FireRed's where the floors do not fit.
+STRETCH = (0.5, 2.0)
+
+
+def along_walls(model_box, firered_box, unit):
+    """(x, z) of the model -> its place in FireRed's cells with the model's floor box stretched onto FireRed's, for the walls of a room that does not
+    fit; None where one way is stretched past STRETCH."""
+    (mx0, mx1), (mz0, mz1) = model_box
+    (fx0, fx1), (fz0, fz1) = firered_box
+    sx, sz = (fx1 - fx0) / ((mx1 - mx0) / unit), (fz1 - fz0) / ((mz1 - mz0) / unit)
+    if not all(STRETCH[0] - 1e-9 <= s <= STRETCH[1] + 1e-9 for s in (sx, sz)):
+        return None
+    return lambda x, z: (fx0 + (x - mx0) / unit * sx, fz0 + (z - mz0) / unit * sz)
+
+
 def outlines(model_box, firered_box, unit):
     """O3 and N3: (lay((x0, x1), (z0, z1)) -> a thing's outline in FireRed's cells, whether the room fits). A room that does not fit is laid by its
     corners: the thing keeps its own size and its distance to the nearer wall each way, and in the middle third of a side its share along it."""

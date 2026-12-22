@@ -5982,7 +5982,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     if box[0][0] <= -1e8:
         return None, []
     outline, fits = own_room.outlines(box, fr_box, UNIT)      # (N3: no fit, no shell: the extras alone, each by its corner)
-    lay = own_room.fit(box, fr_box, UNIT)[1] if fits else None
+    lay = own_room.fit(box, fr_box, UNIT)[1] if fits else own_room.along_walls(box, fr_box, UNIT)      # (cause 3: the walls, not the floor)
     (mx0, mx1), (mz0, mz1) = box
     (fx0, fx1), (fz0, fz1) = fr_box
     middle = ((fx0 + fx1) / 2 * UNIT, FLOOR_Y, (fz0 + fz1) / 2 * UNIT)
@@ -6029,9 +6029,9 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
     on_wall, used = 0.5 * UNIT, set(floors + flat)
     edges = {"N": (2, mz0, fz0), "W": (0, mx0, fx0), "E": (0, mx1, fx1)}
     for side, (axis, edge, cell_edge) in edges.items():
-        if not fits or not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
+        if not lay or not faces or top - FLOOR_Y <= 0 or not room_shell.straight_side(fr_box, side, lambda x, z: (x, z) in walkable):
             continue
-        tris, mine, hung_here = [], set(), []
+        tris, mine, hung_here, of_part = [], set(), [], {}
         # the side stands at its own wall faces' plane, which may lie inside the floor part's edge
         edge = room_shell.plane([f for f in faces if f.part in walls], side, axis, edge)
         for i in sorted(set(tops) | walls):
@@ -6047,6 +6047,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 p = [t[2][0][v] for v in t[1]]
                 if abs(sum(q[axis] for q in p) / 3 - edge) <= on_wall and min(q[1] for q in p) < top:
                     tris.append(t)
+                    of_part.setdefault(i, []).append(t)
                     mine.add(i)
                     words = material_words(mdl, i, tokens(mdl.name(i)))
                     if i not in walls and (room_shell.hangs(words) or words & set().union(*room_shell.STANDS_FOR.values())):
@@ -6057,6 +6058,8 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
                 continue
             found = room_shell.flat_on_wall(mdl.triangles([i]), axis, edge + (0.5 * UNIT if side != "E" else -0.5 * UNIT), FLOOR_Y, top, UNIT)
             tris += found
+            if found:
+                of_part.setdefault(i, []).extend(found)
             for t in found:
                 along = [t[2][0][v][2 - axis] for v in t[1]]
                 hung_here.append((min(along), max(along), material_words(mdl, i, tokens(mdl.name(i)))))
@@ -6069,7 +6072,24 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
             out = [x * UNIT, FLOOR_Y + (p[1] - FLOOR_Y) * rise, z * UNIT]
             out[axis] = cell_edge * UNIT + (p[axis] - edge)
             return tuple(out)
-        tris = laid_tris(tris, move)
+
+        def placed(i, got, axis=axis, move=move):
+            """The part's triangles on FireRed's wall. Where the room does not fit, the walls and long bands run its length; what is shorter than half
+            of it keeps its own size and takes its share along the wall."""
+            along = 2 - axis
+            model = ((mx0, mx1), None, (mz0, mz1))[along]
+            e = extents.get(i)
+            if fits or i in walls or not e or e[along][1] - e[along][0] > (model[1] - model[0]) / 2:
+                return laid_tris(got, move)
+            mid = (e[along][0] + e[along][1]) / 2
+            shift = lay(mid, mid)[0 if along == 0 else 1] * UNIT - mid
+
+            def carry(p):
+                out = list(move(p))
+                out[along] = p[along] + shift
+                return tuple(out)
+            return laid_tris(got, carry)
+        tris = [t for i, got in of_part.items() for t in placed(i, got)]
         if side == "N":
             length, ways = fx1 - fx0, [(x - fx0, x + 1 - fx0) for x, z in warps if z == fz0]
         else:
