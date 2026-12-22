@@ -2220,6 +2220,34 @@ class StairsCutToCells(unittest.TestCase):
                              "the condominiums' model has no stairs part and no other room's flight up fits 2 x 2 cells whole: the line's is kept")
 
 
+class FloorAndRuns(unittest.TestCase):
+    """furn-never-left-out (B): the lump floor asked for a part far larger than its cell, and whole pieces laid along a run longer than the piece."""
+
+    @classmethod
+    def setUpClass(cls):
+        import import_letsgo_rooms
+        cls.R = import_letsgo_rooms
+
+    def test_a_part_under_a_quarter_of_its_cell_whole_asks_the_lower_floor(self):
+        R = self.R
+        big = ([0, 1500], [0, 40], [0, 1500])      # 15 x 15 cells on a 1 x 1 cell: 0.067
+        near = ([0, 150], [0, 40], [0, 150])       # 1.5 x 1.5: 0.67
+        self.assertEqual(R.lump_floor(big, (1, 1)), R.LOW_LUMPS)
+        self.assertIsNone(R.lump_floor(near, (1, 1)), "a part that nearly fits keeps the heap rule's floor")
+
+    def test_a_one_cell_piece_is_laid_whole_along_a_four_cell_run_of_a_kind_that_does_not_repeat(self):
+        R = self.R
+        piece = ([0, 100], [0, 70], [0, 100])      # 1 x 1 cell
+        self.assertFalse(R.squeeze_every(piece, 0, (4, 1), [(1, 1)])[2], "one piece for every run does not fit the 4 x 1 run")
+        sx, sz, fits, along = R.lay_along(piece, 0, (4, 1), [(1, 1)])
+        self.assertEqual((fits, along, sx, sz), (True, True, 1.0, 1.0), "four whole pieces at true size")
+        # a piece that fits every run as it is stays one piece
+        self.assertEqual(R.lay_along(piece, 0, (1, 1), [(1, 1)])[2:], (True, False))
+        # a piece that fits neither way is neither
+        huge = ([0, 900], [0, 70], [0, 900])
+        self.assertEqual(R.lay_along(huge, 0, (4, 1), [(1, 1)])[2:], (False, False))
+
+
 class FewLumpsAreGroupsToo(unittest.TestCase):
     """furn-never-left-out (B): a part of fewer than MANY_LUMPS lumps offers no lump group, so a kind whose nearest whole piece is under a quarter of its cell (the S.S. Anne
     Kitchen's food at 0.078) was left with that piece scaled; asked with a lower floor (`many`), the same part offers a lump or two of its own."""

@@ -306,6 +306,29 @@ def squeeze(e, quarter, want):
     return sx, sz, fits
 
 
+LOW_LUMPS = 2       # furn-never-left-out (B): the lump floor asked for a part that does not come near a cell whole (under a quarter)
+QUARTER_FIT = 0.25
+
+
+def lump_floor(e, size):
+    """furn-never-left-out (B): the floor `lump_groups` is asked with for a part of extent `e` on a cell of `size` (width, depth): None (the heap rule's MANY_LUMPS) unless the part,
+    whole, comes under a quarter of the cell on both of its turns (a quarter turn swaps its sides): then LOW_LUMPS, so a part of a few lumps (the S.S. Anne Kitchen's food, 0.078) offers
+    a lump or two of its own in place of the one piece scaled to a speck."""
+    return LOW_LUMPS if all(min(squeeze(e, q, size)[:2]) < QUARTER_FIT for q in (0, 1)) else None
+
+
+def lay_along(e, quarter, want, wants, shelf=False):
+    """furn-never-left-out (B step 2): a standing kind is laid as whole pieces along a run longer than its piece, as a `repeat` kind is, where one piece for every run does not fit
+    (`squeeze_every`: a 1 x 1 piece on a 4 x 1 run covers a quarter of it). (sx, sz, fits, along): the squeeze_every answer when it fits (along False), else the repeat layout's worst
+    on every run when that fits (along True), else squeeze_every's (no fit, along False)."""
+    one = squeeze_every(e, quarter, want, wants)
+    if one[2]:
+        return one + (False,)
+    sqs = [repeat_squeeze(e, quarter, w, shelf) for w in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants])]
+    rep_ = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+    return rep_ + (True,) if rep_[2] else one + (False,)
+
+
 def squeeze_every(e, quarter, want, wants):
     """RC-19: `squeeze` of a part on the largest piece's size `want` (a cut group's whole box is one) and on every other piece's size in
     `wants`: the worst of each side, and it fits only where it fits each (the bound holds for every piece of the kind, as `worst` reads it)."""
@@ -4124,6 +4147,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         fitted = {}   # BUG-cf3f1557: kind -> the runs (width, depth) its own building's part on a base is fitted to (fitted_piece), one file each
         kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
+        along = set()     # furn-never-left-out (B step 2): (room, kind, part) laid as whole pieces along its longer runs, though its kind does not `repeat`
         flights = set()   # furn-made-by-rule: the stairs kinds made as a flight
         left_why = None
         for kind, want in sorted(kinds.items()):
@@ -4399,7 +4423,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
                                 for size in sizes:
-                                    groups = bodied_groups(mdl, mdl.lump_groups(part, size, contain=not fixed), kind, fixed)
+                                    groups = bodied_groups(mdl, mdl.lump_groups(part, size, contain=not fixed, many=None if fixed else lump_floor(mdl.extent([o]), size)), kind, fixed)
                                     cands += [(rank0, g, mdl.extent([g])) for g in groups]
                                 # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
                                 # two long counters stands for each of FireRed's two counter runs; the whole part, both
@@ -4491,6 +4515,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 # RC-19: the largest piece's size (`want`: a cut group's whole box is one) and every other piece's, each within the bound
                                 # (a kind with one plain piece and a group piece was checked on the one plain size only: worst below the bound, not unbound).
                                 sq = squeeze_every(ext_m, q, want, wants_of[kind])
+                                if not sq[2] and info["class"] == "piece" and not stairs and not info.get("group") and (name, kind) not in whole and not (frozen(name) and (name, kind) not in thawed):
+                                    # furn-never-left-out (B step 2): whole pieces along the longer runs, for every standing kind, where one piece for all the runs does not fit
+                                    la = lay_along(ext_m, q, want, wants_of[kind])
+                                    if la[3]:
+                                        sq = la[:3]
+                                        along.add((name, kind, bone))
                             elif joins:
                                 sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
@@ -4745,7 +4775,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["want"] = [round(v, 3) for v in want_of.get(kind, (0.0, 0.0))]
                 item["counted"] = [round(v, 3) for v in ch["counted"]]
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
-                if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
+                if (info.get("repeat") or (name, kind, ch["bone"]) in along) and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
                     item["repeat"] = True
                 item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + ([] if kind in joins else [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])])), 3)
             if (name, kind) in whole:
