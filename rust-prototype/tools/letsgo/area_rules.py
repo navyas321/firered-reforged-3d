@@ -1689,6 +1689,63 @@ def lay_trenches(fm, mark, grid, res):
 PIT_CELLS = 24      # a closed pit of blocked cells no larger than this is a fault of the model's, not land
 
 
+PATCH_REACH = 4      # cells: how far the low blocked ground beside a lifted patch goes with it
+
+
+def lay_low_patches(fm, mark, grid, res):
+    """BUG-290053d1 (Route 7 round the Underground Path's hut): walked cells FireRed draws on one level (joined, one elevation, no ledge or stairs between) get one
+    height, the commonest of them: a small patch of them lying more than TRENCH under it (no more than PIT_CELLS) is lifted to it, and with it the blocked ground
+    beside the patch that lies as low, up to PATCH_REACH cells out (Route 7: to the map's edge). A larger low stretch is Let's Go's own slope and stays. Lifted samples join `mark`. Returns them."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not fm.get('cells') or not fm.get('behaviors'):
+        return set()
+    at = lambda c: [(i, j) for j in range(c[1] * res, (c[1] + 1) * res) for i in range(c[0] * res, (c[0] + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in at((x, z))) / (res * res) for z in range(h) for x in range(w)}
+    walked = {c for c in level if fm['tiles'][c[1]][c[0]] not in 'XWL' and walkable(fm, *c) and fm['behaviors'][c[1] * w + c[0]] != 0x2A
+              and fm['cells'][c[1] * w + c[0]] >> 12 not in (0, 15)}
+    near = lambda c: ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+    elevation = lambda c: fm['cells'][c[1] * w + c[0]] >> 12
+
+    def patch(start, take):
+        got, todo = {start}, [start]
+        while todo:
+            c = todo.pop()
+            for n in near(c):
+                if n in level and n not in got and take(c, n):
+                    got.add(n)
+                    todo.append(n)
+        return got
+
+    laid, seen = set(), set()
+    for start in sorted(walked):
+        if start in seen:
+            continue
+        ground = patch(start, lambda a, b: b in walked and elevation(a) == elevation(b))
+        seen |= ground
+        counted = [round(level[c], 1) for c in ground]
+        usual = max(sorted(set(counted)), key=counted.count)
+        low = {c for c in ground if level[c] < usual - TRENCH}
+        done = set()
+        for c in sorted(low):
+            if c in done:
+                continue
+            here = patch(c, lambda a, b: b in low)
+            done |= here
+            if len(here) > PIT_CELLS:
+                continue
+            beside, rim = set(), set(here)
+            for _ in range(PATCH_REACH):
+                rim = {n for p in rim for n in near(p) if n in level and n not in beside and fm['tiles'][n[1]][n[0]] == 'X' and level[n] < usual - TRENCH}
+                beside |= rim
+            for p in here | beside:
+                for i, j in at(p):
+                    if grid[j][i] < usual:
+                        grid[j][i] = usual
+                        mark[j][i] = True
+                        laid.add((i, j))
+    return laid
+
+
 def lay_closed_pits(fm, mark, grid, res):
     """Route 7's moat round the Underground Path's hut: blocked cells that lie together more than TRENCH under EVERY cell round them, with walked ground on that rim,
     are no land of FireRed's: they take the walked rim's level and their samples join `mark`. A drop with lower land beyond it, water, and a pit that reaches the
