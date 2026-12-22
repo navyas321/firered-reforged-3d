@@ -3,7 +3,15 @@
   1 one surface is drawn there (the model's, laid model ground, or the game's sheet);   2 it lies within 0.03 of the walked height;
   3 two neighbouring walked samples differ by at most 0.25 (ledge and stairs cells apart);   4 nothing writes the walked height after the cut;
   5 a sample is the game's only where the model has no ground under it.
-No file of a Let's Go room or map is read: every model here is made of a few flat quads."""
+No file of a Let's Go room or map is read: every model here is made of a few flat quads.
+
+What each piece should break on step 1's code (the chain split into functions, no rule changed), read from the code, a run to confirm or correct:
+  bank: 5 (rule W spreads the step over the cells, the lawn no longer stands on the walk, it is cut and the game gets the samples).
+  stairs: 5 (FireRed has no stairs there, so the walk is levelled off the model's steps; a stair material is not laid as paving is).
+  pond: none (the walked lawn is the model's own; the sheet lies under it).
+  ledge the model lacks: 5 (the drop is made on the walk; the flat lawn under it is cut).
+  seam to a higher neighbour: 5 (the blend lifts the walk off the model's lawn).
+  house with an apron: none or 5 (the apron's paving is laid back where it can be; what is past the lay's reach is the game's)."""
 import os
 import struct
 import sys
@@ -59,9 +67,11 @@ def run(fm, quads, maps=None, made=None, house=None, monkeypatch=None):
         monkeypatch.setattr(ilf, 'building_parts', lambda models, rec, door: parts)
         job = (dict(cells=cells, keep={1}, src=(0.0, 0.0), dst=(0.0, 0.0), scale=1.0, dy=0.0), None, dict(kind='house', cells=cells), dict(opening='down'))
         reshaped, own, _ = ilf.set_ground_down(fm, fm['id'], None, [job], grid, res, w, h, reshaped, lines.append)
+    reshaped = ilf.finish_walk(fm, grid, res, walked['lost'], reshaped, walked['wet_raised'], lines.append)
     decided = [row[:] for row in grid]
     ilf.cut_of_model(fm, fm['id'], md, w, h, res, grid, walked['map_offset'], reshaped, walked['seam_grid'], walk_holes, False, [], set(), own, lines.append)
     md['walk_holes'] = walk_holes
+    md['wet'] = {(x, z) for x, z, _ in walked['wet_raised'] or ()}
     return dict(fm=fm, md=md, res=res, grid=grid, decided=decided, offset=walked['map_offset'])
 
 
@@ -92,6 +102,8 @@ def broken(got):
         cut = bool(mark and mark[j][i])
         hole = bool(md['holes'][j][i]) or cut or (i, j) in md['walk_holes']
         laid = lay is not None and lay['y'](x, z) is not None
+        if (i // res, j // res) in md['wet'] and (not ys or max(ys) < grid[j][i] - 0.03):
+            ys, laid = [], True      # the water pass's own ground over a raised cell; what the model has lies under it
         drawn = ([grid[j][i]] if laid else []) + ([grid[j][i]] if hole and not laid else []) + ([max(ys)] if ys and not cut else [])
         if hole and not laid and ys and not cut:
             drawn = [max(ys), grid[j][i]]
@@ -139,6 +151,14 @@ def seam_to_a_higher_neighbour():
     res = 4
     made = {'neighbour': dict(res=res, grid=[[1.2] * (6 * res) for _ in range(4 * res)])}
     return run(fm, [flat(-0.5, 5.5, 0.0, 4)], maps={'made_up': fm, 'neighbour': nb}, made=made)
+
+
+def test_a_walked_cell_under_water_is_raised_before_the_cut():
+    """G1: a lawn that dips under the model's water where FireRed walks takes its level in the import's chain, not in the water pass after the cut."""
+    got = run(firered(['......'] * 3), [flat(-0.5, 1.5, 0.0, 3), flat(1.5, 3.5, -0.2, 3), flat(3.5, 5.5, 0.0, 3), flat(1.5, 3.5, 0.0, 3, WATER)])
+    res = got['res']
+    assert got['md']['wet'] == {(x, z) for x in (2, 3) for z in range(3)}
+    assert min(got['grid'][j][i] for j in range(3 * res) for i in range(2 * res, 4 * res)) >= -0.01
 
 
 PIECES = dict(bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour)

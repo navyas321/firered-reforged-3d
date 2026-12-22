@@ -4887,6 +4887,7 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
     map_offset = 0.0
     deck_y, deck_drawn, deck_rows, deck_skip = {}, {}, {}, set()      # PIER-DECK-1221: the deck's samples, as the model has them and as drawn; the blend's depth at a deck border; the cells never eased
     walk_changed, walk_holes = set(), set()      # rule W: the samples (i, j) whose height it changed, and the walk holes
+    lost = ()      # the walked cells no walk reaches (rule F); the model branch finds them
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset, never the ground's per-sample change (CE-3c: but what the seams did to the walk, on a model-ground map)
     if firered:
         res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
@@ -5017,7 +5018,26 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
-    return dict(band_residuals=band_residuals, bent=bent, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
+    # G1: the levels of the water rules are part of the walked height, so the cut is decided on them. Not in `reshaped`: the water pass draws them.
+    wet_raised = wet_rules.level_from_models(dict(fm, id=mid), md_list, bridge_o if firered else map_offset, grid, res, firered) if md_list else None
+    return dict(lost=lost, wet_raised=wet_raised, band_residuals=band_residuals, bent=bent, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
+
+
+def finish_walk(fm, grid, res, lost, reshaped, wet_raised, log):
+    """G1: the last writer of a walked sample before the cut. `level_walkable` once more over the levels the chain, the water rules and the
+    buildings left; a sample it moves (and its neighbours) joins `reshaped`, bar the cells the water pass draws itself. Returns `reshaped`."""
+    was = [row[:] for row in grid]
+    level_walkable(fm, grid, res, log=log, skip=lost)
+    drawn = {(x, z) for x, z, _ in wet_raised or ()}
+    moved = [(i, j) for j, row in enumerate(grid) for i, y in enumerate(row) if abs(y - was[j][i]) > 0.004 and (i // res, j // res) not in drawn]
+    if moved:
+        H_, W_ = len(grid), len(grid[0])
+        reshaped = [row[:] for row in reshaped] if reshaped is not None else [[False] * W_ for _ in range(H_)]
+        for i, j in moved:
+            for jj in range(max(0, j - 1), min(H_, j + 2)):
+                for ii in range(max(0, i - 1), min(W_, i + 2)):
+                    reshaped[jj][ii] = True
+    return reshaped
 
 
 def set_ground_down(fm, mid, models, jobs, grid, res, w, h, reshaped, log):
@@ -5827,6 +5847,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
     report['sunk_parts'] = []
     reshaped, own_grounds, r2_met = set_ground_down(fm, mid, models, meet_jobs + mirror_jobs, grid, res, w, h, reshaped, log)
+    if md_list:
+        reshaped = finish_walk(fm, grid, res, walked['lost'], reshaped, walked['wet_raised'], log)
     for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in meet_jobs + mirror_jobs]:
         if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
@@ -6694,6 +6716,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if harbour_rules.weld_cliff_lips(path):
                 e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
+    if walked['wet_raised'] is not None:
+        heights['wet_raised'] = walked['wet_raised']
     if rock_cells:
         heights['made_rock'] = rock_cells
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
