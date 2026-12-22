@@ -383,7 +383,6 @@ def cell_of(x, z):
     return int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
 
 
-LEVEL_TOP = 0.85       # a face whose normal points up this much is level: a cliff's top, never the foot of a wall
 WALL_SLIVER = 0.1      # cave-wall-foot: how far into a walked cell the middle of a wall's triangle may lie and the triangle still be the wall beside it
 
 

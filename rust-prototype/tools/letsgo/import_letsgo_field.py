@@ -4882,7 +4882,7 @@ def walk_of_map(fm, mid, maps, made, models, md_list, w, h, res, own_grid, cave,
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
-    return dict(lost=lost, band_residuals=band_residuals, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, terrace=terrace, things_grid=things_grid, walk_holes=walk_holes)
+    return dict(lost=lost, band_residuals=band_residuals, bridge_o=bridge_o, deck_drawn=deck_drawn, grid=grid, map_offset=map_offset, own_grid=own_grid, res=res, reshaped=reshaped, seam_grid=seam_grid, seam_walk=seam_walk, walk_holes=walk_holes)
 
 
 def finish_walk(fm, grid, res, held, reshaped, wet_raised, cave, log):
@@ -6205,7 +6205,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         kept_trees += [[round(t['centre'][0], 2), round(t['centre'][1], 2)] for t in kept if t['kind'] == 'tree']
         skip = gone | culled | placed
         floor_keys = terrain.floor_face_keys(m, md['root'], md['floor']) if md['cave'] else set()
-        level_keys = terrain.floor_face_keys(m, md['root'], normal=area_rules.LEVEL_TOP) if md['cave'] else set()      # with floor_keys out: the cliff tops
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         trim = md.get('trim') or set()
         fence_trim = set(md.get('fence_trim') or ())
@@ -6238,7 +6237,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         def tree_clip(name, c, clip_line=clip_line):
             # viridian-canopy: a trunk triangle over the crown's line that starts under it is cut there (gf2glb.clip_below), not dropped
             return clip_line.get(area_rules.tri_key(c[0], c[1], c[2])) if clip_line and scenery_kinds.kind(name, md['cave']) == 'tree' else None
-        def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim, level_keys=level_keys):
+        def drop(name, c, seam=md['seam'], seam_orphans=seam_orphans, tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim, fence_trim=fence_trim, prop_trim=prop_trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.

@@ -185,7 +185,7 @@ def test_a_paired_ladder_stands_north_of_the_one_who_arrives():
 
 def test_the_setup_row_names_every_map_the_plan_takes():
     here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, '..', '..', 'data', 'world.json'), encoding='utf-8') as f:
+    with open(game_data.data_file('world.json', PROTO), encoding='utf-8') as f:
         d = json.load(f)
     with open(os.path.join(here, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery', 'cave-floors-one-plan.json'), encoding='utf-8') as f:
         assert json.load(f)['areas'] == cave_plan.row_maps(d.get('maps', d))

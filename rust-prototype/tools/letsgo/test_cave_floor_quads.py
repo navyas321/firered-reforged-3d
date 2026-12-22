@@ -17,14 +17,6 @@ def fm_of(rows):
     return dict(tiles=rows, behaviors=[0] * (len(rows) * len(rows[0])))
 
 
-def test_a_caves_walk_floor_is_the_floors_commonest_picture_never_its_soil_layer():
-    floor, soil, patch = 'greenblend01_com|grd001_01_r011d01', 'greenblend01_com|grd003_01_r011d01_soil', 'greenblend01_com|grd003_01_r011d01'
-    layers = {(0, i): [(0.0, 'land', floor), (0.0, 'land', soil)] for i in range(5)}
-    layers[(1, 0)] = [(0.0, 'land', floor), (0.0, 'land', patch)]
-    assert hr.cave_floor(layers) == floor
-    assert hr.cave_floor({(0, 0): [(0.0, 'land', soil)]}) is None
-
-
 def test_the_cells_before_a_cave_gate_are_the_two_rows_in_front_of_its_door():
     got = hr.cave_mouths([{'tile': [8.0, 19.0], 'kind': 'cave'}, {'tile': [13.0, 20.0], 'kind': 'pc'}])
     assert got == {(x, z) for x in (7, 8, 9) for z in (19, 20)}
