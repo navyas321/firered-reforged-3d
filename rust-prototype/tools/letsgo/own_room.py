@@ -372,6 +372,20 @@ def hanging_together(lumps, unit, pad=3.0):
              (min(l[1][0] for l in g), max(l[1][1] for l in g)), [t for l in g for t in l[2]]) for g in groups.values()]
 
 
+def with_flats(things, n, unit, used):
+    """Rule 2 on the walked route: thing `n` of `things` with the flat things off the floor that lie within its outline (a table's top on another part's
+    legs): (the thing, the indexes taken with it). `used`: things already drawn."""
+    t, flat, gap = things[n], FLAT_HIGH * unit, APART * unit
+    mine, a = [], t["model"]
+    for m, o in enumerate(things):
+        b = o["model"]
+        if m != n and m not in used and o["y"][1] - o["y"][0] <= flat and o["y"][0] > flat and b[0] >= a[0] - gap and b[1] <= a[1] + gap and b[2] >= a[2] - gap and b[3] <= a[3] + gap:
+            mine.append(m)
+    if not mine:
+        return t, []
+    return dict(t, tris=t["tris"] + [x for m in mine for x in things[m]["tris"]], parts=sorted(set(t["parts"]).union(*(things[m]["parts"] for m in mine)))), mine
+
+
 def slide_to_blocked(box, blocked, held):
     """(b): the least shift (dx, dz), at most a cell each way, that sets a thing of outline `box` ((x0, x1), (z0, z1), cells) wholly on cells that are
     blocked and hold nothing; None where there is none. (0, 0) where it stands so already."""

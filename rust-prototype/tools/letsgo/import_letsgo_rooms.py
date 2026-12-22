@@ -6338,7 +6338,9 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
             (a, b), (c, d) = things[n]["box"]
             wide, long = (max(v) - min(v) + 1 for v in zip(*cells))
             scale = min(1.0, wide / max(b - a, 1e-6), long / max(d - c, 1e-6))
-            put(things[n], (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5), scale)
+            whole, also = own_room.with_flats(things, n, UNIT, used)
+            used.update(also)
+            put(whole, (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5), scale)
             if heights is not None and kind not in heights:
                 high = piece_tops.stand([tuple((p[0] / UNIT, (p[1] - FLOOR_Y) / UNIT, p[2] / UNIT) for p in (t[2][0][v] for v in t[1])) for _, _, t in things[n]["tris"]])
                 if high is not None:

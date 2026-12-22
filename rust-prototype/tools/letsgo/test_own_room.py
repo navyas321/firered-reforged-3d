@@ -473,6 +473,17 @@ def test_one_parts_lumps_that_touch_are_one_thing_a_lamp_and_not_tins_or_stools(
     assert R.own_room.hanging_together([((0, 10, 0, 10), (0.0, 30.0), ["a"]), ((0, 10, 0, 10), (40.0, 41.0), ["b"])], 100.0)[0][2] == ["a"], "one above another, not touching"
 
 
+def test_a_taken_table_keeps_the_top_that_is_another_parts():
+    U = 100.0
+    legs = {"model": (0, 100, 0, 100), "y": (0.0, 40.0), "tris": ["legs"], "parts": [1]}
+    top = {"model": (0, 100, 0, 100), "y": (40.0, 45.0), "tris": ["top"], "parts": [2]}
+    rug = {"model": (0, 100, 0, 100), "y": (0.0, 1.0), "tris": ["rug"], "parts": [3]}
+    tin = {"model": (300, 310, 0, 10), "y": (40.0, 45.0), "tris": ["tin"], "parts": [4]}
+    got, also = R.own_room.with_flats([legs, top, rug, tin], 0, U, set())
+    assert got["tris"] == ["legs", "top"] and got["parts"] == [1, 2] and also == [1]
+    assert R.own_room.with_flats([legs, top], 0, U, {1})[1] == [], "what is drawn already is not drawn twice"
+
+
 def test_a_standing_thing_on_walked_cells_slides_to_blocked_empty_cells_within_one():
     blocked = lambda x, z: x <= 0
     assert R.own_room.slide_to_blocked(((1.0, 2.0), (3.0, 4.0)), blocked, set()) == (-1.0, 0.0)
