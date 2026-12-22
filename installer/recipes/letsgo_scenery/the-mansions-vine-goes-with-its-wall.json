@@ -1,0 +1,9 @@
+{
+  "id": "the-mansions-vine-goes-with-its-wall",
+  "areas": [
+    "cinnabar_island"
+  ],
+  "changes": "The garden wall of the Mansion is moved in with the house, but the vine that grows on it stayed where the wall had been and its upper leaves hung in the air; the vine now goes with the wall it grows on",
+  "gains": "no loose leaves in the air by the Mansion on Cinnabar Island",
+  "at": "1.3.3"
+}

@@ -22,7 +22,7 @@
 //! is on disk; a frame that could not be saved fails it.
 use super::{field_screen, persistence, Simulation};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::Screenshot;
 use firered_native_prototype::core::{OtId, Pokemon};
 use firered_native_prototype::route::{route, step, At};
 use firered_native_prototype::teleporter_scene::{DoorGlow, Lamp, LOCALID_CAMERA};
@@ -99,9 +99,15 @@ pub(super) struct BillSmoke {
 /// and a fixed step of game time a frame (`--fps` and a number above 0 after it): `--promo` without one of them, or without a folder after
 /// it, or a folder that cannot be made, is an error, named. None without `--promo`.
 pub(super) fn promo_dir(args: &[String]) -> Result<Option<PathBuf>, String> {
+    film_dir(args, &[("--bill-smoke", "the take is the bill smoke's"), ("--actor-scenes", "the cottage's scripts run only with it")])
+}
+
+/// The folder of a take (`--promo <folder>`, made here), the bill smoke's or the reel's (reel.rs): `needs` are the flags the take cannot run
+/// without, each with the reason; `--fps` is always needed. None without `--promo`.
+pub(super) fn film_dir(args: &[String], needs: &[(&str, &str)]) -> Result<Option<PathBuf>, String> {
     let Some(i) = args.iter().position(|a| a == "--promo") else { return Ok(None) };
     let dir = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("no folder after it")?;
-    for (flag, why) in [("--bill-smoke", "the take is the bill smoke's"), ("--actor-scenes", "the cottage's scripts run only with it"), ("--fps", "each frame must be a fixed step of the game")] {
+    for (flag, why) in needs.iter().copied().chain([("--fps", "each frame must be a fixed step of the game")]) {
         if !args.iter().any(|a| a == flag) {
             return Err(format!("no {flag}: {why}"));
         }
@@ -121,11 +127,11 @@ pub(super) const PROMO_SIZE: (u32, u32) = (1920, 1080);
 /// The take starts this many steps of the game's own way-finding from the cell below the door (about four seconds of walking).
 const PROMO_STEPS: usize = 12;
 /// The arrow keys, released every frame of the take before the one the walk wants is held.
-const ARROWS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight];
+pub(super) const ARROWS: [KeyCode; 4] = [KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight];
 
 /// The take holds `k` this frame. Held last frame too, it stays held with no new press: the release at the top of the frame and this
 /// press leave no edge (a new press is a tap, which only turns the player: the first PC run of the take turned him on his start cell).
-fn hold(keys: &mut ButtonInput<KeyCode>, was: Option<KeyCode>, held: &mut Option<KeyCode>, k: KeyCode) {
+pub(super) fn hold(keys: &mut ButtonInput<KeyCode>, was: Option<KeyCode>, held: &mut Option<KeyCode>, k: KeyCode) {
     keys.press(k);
     if was == Some(k) {
         keys.clear_just_pressed(k);
@@ -176,6 +182,7 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     (loaded, fade): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>),
     loading: super::smoke_clock::Loading,
+    mut sound: Option<ResMut<super::reel::SoundCapture>>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -242,7 +249,10 @@ pub(super) fn drive(
         sm.filmed = sm.rolling && fade.alpha() < 1.;
         if sm.filmed {
             sm.asked += 1;
-            c.spawn(Screenshot::primary_window()).observe(save_frame(dir.join(format!("frame-{:05}.png", sm.asked))));
+            if let Some(sound) = sound.as_mut() {
+                sound.film(sm.asked);
+            }
+            c.spawn(Screenshot::primary_window()).observe(super::reel::save_frame::<BillSmoke>(dir.join(format!("frame-{:05}.png", sm.asked))));
         }
         if let Some((spot, face)) = sm.approach {
             if s.game.position != spot {
@@ -572,7 +582,7 @@ fn bills_in_place(sm: &mut BillSmoke, field: &field_screen::Field, session: &per
 
 /// The arrow of the first step the game's own way-finding (route.rs) takes from where the player stands to `map` (to `cell`, or anywhere on
 /// it). It is asked only while he is not there yet: no way, or a way with no step, is an error, named.
-fn walk(s: &Simulation, prefs: &super::Preferences, map: &str, cell: Option<Cell>) -> Result<KeyCode, String> {
+pub(super) fn walk(s: &Simulation, prefs: &super::Preferences, map: &str, cell: Option<Cell>) -> Result<KeyCode, String> {
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     let way = route(&s.world, &at, map, cell).ok_or_else(|| format!("no way from {} {:?} to {map} {cell:?}", at.map, at.cell))?;
     let first = way.first().ok_or_else(|| format!("the way from {} {:?} to {map} {cell:?} has no step", at.map, at.cell))?;
@@ -581,7 +591,7 @@ fn walk(s: &Simulation, prefs: &super::Preferences, map: &str, cell: Option<Cell
 
 /// The arrow key that walks the player one cell `d` under the camera he plays with (story_smoke::arrow's table, camera_direction): none
 /// is an error, named (story_smoke::arrow gives the up arrow then).
-fn arrow(d: Cell, prefs: &super::Preferences) -> Result<KeyCode, String> {
+pub(super) fn arrow(d: Cell, prefs: &super::Preferences) -> Result<KeyCode, String> {
     let angle = if prefs.third_person { prefs.angle } else { 0. };
     [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
         .into_iter()
@@ -634,20 +644,12 @@ fn promo_start(world: &World) -> Result<(Cell, Cell), String> {
         .ok_or_else(|| format!("no cell of Route 25 is {PROMO_STEPS} steps from the cottage's door"))
 }
 
-/// Saves one frame of the take; a frame that cannot be saved, or is not PROMO_SIZE, is named and fails the run (bevy's own save_to_disk
-/// only logs it).
-fn save_frame(file: PathBuf) -> impl FnMut(On<ScreenshotCaptured>, ResMut<BillSmoke>) {
-    move |captured, mut sm| {
-        let size = (captured.image.width(), captured.image.height());
-        let saved = if size == PROMO_SIZE {
-            captured.image.clone().try_into_dynamic().map_err(|e| e.to_string()).and_then(|img| img.to_rgb8().save(&file).map_err(|e| e.to_string()))
-        } else {
-            Err(format!("{} x {}, not {} x {}", size.0, size.1, PROMO_SIZE.0, PROMO_SIZE.1))
-        };
-        match saved {
-            Ok(()) => sm.saved += 1,
-            Err(e) => sm.unsaved.push(format!("{}: {e}", file.display())),
-        }
+impl super::reel::FrameCount for BillSmoke {
+    fn saved(&mut self) {
+        self.saved += 1;
+    }
+    fn lost(&mut self, why: String) {
+        self.unsaved.push(why);
     }
 }
 

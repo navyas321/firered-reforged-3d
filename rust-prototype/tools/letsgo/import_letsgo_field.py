@@ -614,6 +614,16 @@ def bare_card_squares(fm, md_list, res):
             if all(m['holes'][j][i] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
 
 
+def bare_card_squares(fm, md_list, res):
+    """safari-exits-red-sunk: the samples of walked cells, no tall grass, that no model has ground under, as world squares (x0, x1, z0, z1). The game draws the ground
+    there at the walked height, so a model's grass card left over one hangs over it, at RED's knees (the Safari Zone's exits, 0.5 up)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    grass = area_rules.cells_of(fm, 'g')
+    return [(i / res - 0.5, (i + 1) / res - 0.5, j / res - 0.5, (j + 1) / res - 0.5)
+            for j in range(h * res) for i in range(w * res)
+            if all(m['holes'][j][i] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
+
+
 def card_hang_test(md, fm, grid, tx, tz):
     """route7-flat-lawn: `hangs(x, y, z)` for gf2glb.hung_cards: whether a vertex (model units, as the scene is written) stands more than gf2glb.CARD_HANG over the walked
     height under it, inside the map."""
@@ -1281,13 +1291,16 @@ def ledge_ground(fm, grid, res, log=print, covered=()):
         high = terrain.sample(res, old, x - d[0], z - d[1])
         i0, i1 = max(0, int((x - 1.0) * res)), min(w * res - 1, int((x + 2.0) * res))
         j0, j1 = max(0, int((z - 1.0) * res)), min(hh * res - 1, int((z + 2.0) * res))
+        # route17-18-kerb-133: a jump that lands in the last cell before a connected map has no far edge to blend back to: the low side runs to the border
+        out = {(0, 1): 'down', (0, -1): 'up', (1, 0): 'right', (-1, 0): 'left'}[d]
+        at_border = not (0 <= x + 2 * d[0] < w and 0 <= z + 2 * d[1] < hh) and any(c['direction'] == out for c in fm.get('connections') or ())
         for j in range(j0, j1 + 1):
             pz = (j + 0.5) / res - 0.5
             for i in range(i0, i1 + 1):
                 px = (i + 0.5) / res - 0.5
                 along = (px - x) * d[0] + (pz - z) * d[1]
                 side = abs((px - x) * d[1]) + abs((pz - z) * d[0])
-                wt = max(0.0, min(1.0, 3.0 - 2 * abs(along))) * max(0.0, min(1.0, 3.0 - 2 * side))
+                wt = (1.0 if at_border and along > 0 else max(0.0, min(1.0, 3.0 - 2 * abs(along)))) * max(0.0, min(1.0, 3.0 - 2 * side))
                 if wt > best.get((j, i), (0.0, 0.0))[0]:
                     best[(j, i)] = (wt, high if along <= 0.5 else high - LEDGE_STEP)
     for (j, i), (wt, target) in best.items():
@@ -2331,6 +2344,12 @@ def building_node(part):
     return '/'.join(names[:2]) if len(names) >= 3 else None
 
 
+def mesh_of(part):
+    """The mesh a part is one material of: its path without the last name. None for a part with no path."""
+    path = part.get('path') or ''
+    return path.rsplit('/', 1)[0] if '/' in path else None
+
+
 def object_node(part):
     """The building a part belongs to by the model's names (building_of): its building node under the model's object node
     (town011_00_obj/<building>/...), None for a part of a model whose top node is the building itself (Bill's house, masaki_house_group/...;
@@ -2412,7 +2431,10 @@ def building_of(models, rec, door):
         # (only those that touch it, directly or through each other: Saffron's `area07_minka` is one node for every house of the town, and the 20 pieces of
         # the row at (19, 21) were in the keep of every house of it, so the second house placed was refused as `on a building already placed`)
         nodes = {node_of(p) for p in parts if p['key'] in keep} - {None}
-        near = [p for p in models.boxes(rec) if p['kind'] in OWN_KINDS and node_of(p) in nodes]
+        # BUG-c14b1eaf: leaves that are another material of the very mesh a kept part is (the vine on the Mansion's brick garden wall) hang on it: they go
+        # where it goes, or they stay in the air where the wall was. A tree's own mesh is no wall's, so no tree is taken.
+        meshes = {mesh_of(p) for p in parts if p['key'] in keep} - {None}
+        near = [p for p in models.boxes(rec) if (p['kind'] in OWN_KINDS and node_of(p) in nodes) or (p['kind'] == 'tree' and mesh_of(p) in meshes)]
         boxes = [p['bbox'] for p in parts if p['key'] in keep]
         grown = True
         while grown and near:
@@ -2911,6 +2933,13 @@ def one_building(fm, a, b):
                 seen.add(n)
                 todo.append(n)
     return False
+
+
+def turned_away(fm, entry, door):
+    """harbour-houses-no-door: whether the house placed for a way in shows it no door. Let's Go's houses open south and a ferry house's way out is north, so
+    harbour_copy stands it with its back to the way in: that back takes the opening a back way in takes (doorway frame, the wall cut, a dark inside)."""
+    side = way_out_side(fm, entry)
+    return harbour_entry(fm, entry) and side is not None and door.get('opening') != side
 
 
 def back_opening_door(cands, side):
@@ -5994,10 +6023,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     back_cells = []
     for e_o in all_entries:
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
-        if o_ is None or tuple(e_o['at']) in glb_of:
+        if o_ is None:
             continue
-        host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
-                       and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
+        drawn_ = tuple(e_o['at']) in glb_of
+        if drawn_ and not turned_away(fm, e_o, pl_of[tuple(e_o['at'])][2]):
+            continue
+        host_o = e_o if drawn_ else next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
+                                          and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
         donor_glb = None
         if host_o is None:
             donor_glb = make_donor_of(e_o, o_)      # BUILDING-BACKS-1221 B4: the building of the room's other way in, from the other map
@@ -6020,16 +6052,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         x0_, x1_, z0_, z1_ = d_o['bbox']
         cx_, cz_ = d_o['centre']
         src_o = world_fit.door_face(d_o) if d_o['opening'] == opp or turns_o else {'down': (cx_, z0_), 'up': (cx_, z1_), 'left': (x1_, cz_), 'right': (x0_, cz_)}[d_o['opening']]
-        dst_o = o_['face']
         low_o = min(v_[1] for p_ in parts_o for _, tri_ in p_['tris'] for v_ in tri_)
-        dy_o = area_rules.sill_dy(parts_o, src_o, dst_o, 1.0, ground_final, low_o, area_rules.walked(fm))
-        pl_o = dict(rec=rec_o, door=d_o, keep=keys_o, scale=1.0, dy=dy_o, src=src_o, dst=dst_o, axis=None)
-        dst_f = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        info_o = convert_pl(pl_o, rec_o, dst_f)
-        if turns_o:      # a frame the kit has no sideways one of: turned about the vertical through its door face on the wall's face, to face the wall
-            scene_ground.turn_glb(dst_f, turns_o, dst_o)
-        entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_f), source='bin/archive/field/%s/%s.gfpak' % (rec_o['area'], rec_o['name']),
-                                sha256=hashlib.sha256(open(dst_f, 'rb').read()).hexdigest(), building=True, **info_o))
+        # celadon-condo-safari-entrance: a way in two arrow cells wide takes a frame on each cell (the kit's frame is one cell wide)
         sx_, sz_ = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}[o_['side']]
         wall_c = (o_['cell'][0] + sx_, o_['cell'][1] + sz_)
         wall_cs = [(c_[0] + sx_, c_[1] + sz_) for c_ in o_['cells']]
@@ -6043,16 +6067,30 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         gap_o = building_backs.host_extent(host_glb, o_['face'], o_['side'])[0] if host_o is not None else 0.0
         if not building_backs.opening_wanted(gap_o, back_o is not None):
             # standing-slabs: the host stops short of the face and got no back: the frame just drawn and a dark pocket would stand alone in front of nothing
-            entries_out.pop()
-            try:
-                os.remove(dst_f)
-            except OSError:
-                pass
             log(f'{mid}: entry {e_o["at"]}: the host stops {gap_o:.2f} short of the face and no back was made: no frame and no dark pocket drawn (standing-slabs)')
             continue
+        # door-slab-loose (BUG-9580f001): the frame and the dark inside start at the house's own wall (it may stand behind the face the arrow walks into,
+        # under an eave) and go inward; at the face they stood out in front of it as a black box.
+        floor_o = ground_final(*o_['face'])
+        back_in = building_backs.wall_at(host_glb, o_['face'], (sx_, sz_), floor_o) if host_o is not None else 0.0
+        back_in = max(0.0, min(back_in, 1.0))
+        moved_ = lambda f_: (f_[0] + sx_ * back_in, f_[1] + sz_ * back_in)
+        frame_w_ = (x1_ - x0_) if o_['side'] in ('down', 'up') else (z1_ - z0_)
+        faces_o = building_backs.frame_faces(o_['cells'], o_['face'], frame_w_, lambda c_: world_fit.tile_face(c_, o_['side']))
+        frames_o = []
+        for dst_o in map(moved_, faces_o):
+            dy_o = area_rules.sill_dy(parts_o, src_o, dst_o, 1.0, ground_final, low_o, area_rules.walked(fm))
+            pl_o = dict(rec=rec_o, door=d_o, keep=keys_o, scale=1.0, dy=dy_o, src=src_o, dst=dst_o, axis=None)
+            dst_f = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
+            info_o = convert_pl(pl_o, rec_o, dst_f)
+            if turns_o:      # a frame the kit has no sideways one of: turned about the vertical through its door face on the wall's face, to face the wall
+                scene_ground.turn_glb(dst_f, turns_o, dst_o)
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst_f), source='bin/archive/field/%s/%s.gfpak' % (rec_o['area'], rec_o['name']),
+                                    sha256=hashlib.sha256(open(dst_f, 'rb').read()).hexdigest(), building=True, **info_o))
+            frames_o.append(dst_f)
         blocked_o = {(x_, z_) for z_ in range(h) for x_ in range(w) if not area_rules.walkable(fm, x_, z_)}
         gone_o, closed_o = scene_ground.cut_over_cells(host_glb, wall_cs, blocked_o, lambda x, z: terrain.sample(res, grid, x, z), world_fit.HIGH, world_fit.CLEARANCE)
-        scene_ground.dark_pocket(host_glb, o_['face'], (sx_, sz_), 0.9, ground_final(*o_['face']), world_fit.CLEARANCE, half=len(wall_cs) / 2.0)
+        scene_ground.dark_pocket(host_glb, moved_(o_['face']), (sx_, sz_), 0.9, floor_o, world_fit.CLEARANCE, half=len(wall_cs) / 2.0)
         for r_ in entries_out:
             if r_['path'].endswith(os.path.basename(host_glb)):
                 r_['sha256'] = hashlib.sha256(open(host_glb, 'rb').read()).hexdigest()
@@ -6936,7 +6974,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rocks_by_model[:] = area_rules.own_stones(cave, rocks_by_model, mine)      # and is the cave's own where its model holds one
     # outdoor-things: the cells a fence or a building is drawn on, where no made posts stand (area_rules.post_stands)
     line_cells = set(world_fit.line_pieces(fm, node_tris, cave)) | set(world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)))
-    heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
+    heights['fill'] = area_rules.fill(dict(fm, line_cells=line_cells, wall_cells=door_rule.building_wall_cells(fm, maps) | world_fit.mouth_door_cells(fm, mats_by_scene), **({'forced_tree_cells': forced_tree_cells} if forced_tree_cells else {})), heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area, mound=mound_cells)
     # hill-foot-lime: a group of blocked cells with a top corner is one grass mound made by rule (hill_mound), in place of the rock lumps over it
@@ -7883,6 +7921,8 @@ def make_exterior(mid, models, out):
     gf2glb.convert(town['tmp'], town['texdir'], whole_dst, root=root)
     cut = harbour_rules.partly_cut(harbour_rules.node_triangles(whole_dst), harbour_rules.node_triangles(town_dst))
     os.remove(whole_dst)
+    planks = harbour_rules.planks_onto_deck(town_dst, dry)
+    print(f"{mid}: {planks} vertex(es) of the town's jetty hung past the deck and stand on its edge", flush=True)
     print(f"{mid}: town pieces cut by more than a third but not all (must be 0): {len(cut)} {cut[:12]}", flush=True)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))

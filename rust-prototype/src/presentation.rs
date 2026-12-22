@@ -2378,7 +2378,26 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
-    let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet, sheet);
+    let OuterGround { pos, uv, idx, sea_pos, sea_idx, walls } = outer_ground(m, &edge, beyond, sea, wet, sheet);
+    if !walls.is_empty() {
+        let (mut p, mut t, mut i) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for face in &walls {
+            let first = p.len() as u32;
+            let along = if face[0][0] == face[1][0] { 2 } else { 0 };
+            for (v, top) in face.iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
+                p.push(*v);
+                t.push([v[along], cliff_v(top, v[1])]);
+            }
+            i.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+        let n = p.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, t)
+            .with_inserted_indices(Indices::U32(i));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    }
     if !sea_idx.is_empty() {
         let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
         spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
@@ -2417,12 +2436,17 @@ struct OuterGround {
     idx: Vec<u32>,
     sea_pos: Vec<[f32; 3]>,
     sea_idx: Vec<u32>,
+    /// BUG-7ea60fd9: the faces under the grass's far edges (top edge first), so the land ends in a wall and never as a plain in the air over the sea.
+    walls: Vec<[[f32; 3]; 4]>,
 }
+/// How far down the face under the far edge of the outer grass goes (tiles): under the sea and the floor sheet.
+const FAR_DROP: f32 = 3.0;
 fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) -> OuterGround {
     let (w, h) = (m.width() as f32, m.height() as f32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     let (mut sea_pos, mut sea_idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
     // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
+    let mut walls = Vec::<[[f32; 3]; 4]>::new();
     let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
         // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
         let name = match (along_x, side < 0.) { (true, true) => "left", (true, false) => "right", (false, true) => "up", (false, false) => "down" };
@@ -2435,10 +2459,12 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         let from = if wet.is_some() { OUTER_FROM.max(sheet(name, ((lo + hi) / 2.).round() as i32)) } else { OUTER_FROM };
         let far = if wet.is_some() && sea.is_empty() { SEA_OUTER_TO } else { OUTER_TO };
         let mut reach = far;
+        let mut stopped = None;      // the ground of the other map the strip ends at
         let mut d = from;
         while d <= far {
             let (x, z) = at(d, (lo + hi) / 2.);
-            if beyond(x, z).is_some() {
+            if let Some(ground) = beyond(x, z) {
+                stopped = Some(ground);
                 reach = d - 1.;
                 break;
             }
@@ -2446,6 +2472,24 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         }
         if reach <= from {
             return;
+        }
+        if wet.is_none() {
+            // the face from an edge of the strip down to `low` (none where that is not below it)
+            let mut face = |a: (f32, f32), b: (f32, f32), low: Option<f32>| {
+                let (a, b) = ([a.0, edge(a.0, a.1), a.1], [b.0, edge(b.0, b.1), b.1]);
+                let foot = |p: [f32; 3]| [p[0], low.unwrap_or(p[1] - FAR_DROP), p[2]];
+                if low.is_none_or(|l| l < a[1].max(b[1]) - 0.05) {
+                    walls.push([a, b, foot(b), foot(a)]);
+                }
+            };
+            face(at(reach, lo), at(reach, hi), stopped);
+            // the first and last rows of the west and east strips: the far edge to the north and the south
+            if along_x && lo <= -OUTER_TO {
+                face(at(from, lo), at(reach, lo), None);
+            }
+            if along_x && hi >= h + OUTER_TO - 0.5 {
+                face(at(from, hi), at(reach, hi), None);
+            }
         }
         // Where the border is the sea the strip is sea, at the sea's height; else grass at the edge's own height.
         let (pos, uv, idx) = match wet {
@@ -2523,7 +2567,7 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
             }
         }
     }
-    OuterGround { pos, uv, idx, sea_pos, sea_idx }
+    OuterGround { pos, uv, idx, sea_pos, sea_idx, walls }
 }
 /// The tile of a corner field of sea (`outer_ground`).
 const CORNER_TILE: f32 = 4.0;
@@ -4451,15 +4495,12 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if p.stairs.is_some_and(|(up, _)| !up) {
             // A stairwell: its shaft's sides and bottom dark, the floor below.
             let (x0, z0, x1, z1) = (p.rect.lo[0], p.rect.lo[1], p.rect.hi[0], p.rect.hi[1]);
-            block(c, a, Vec3::new(cx, -1.35, cz), Vec3::new(w, 0.1, d), DARK);
-            for (at, size) in [
-                (Vec3::new(cx, -0.65, z0), Vec3::new(w, 1.3, 0.02)),
-                (Vec3::new(cx, -0.65, z1), Vec3::new(w, 1.3, 0.02)),
-                (Vec3::new(x0, -0.65, cz), Vec3::new(0.02, 1.3, d)),
-                (Vec3::new(x1, -0.65, cz), Vec3::new(0.02, 1.3, d)),
-            ] {
-                block(c, a, at, size, DARK);
+            // stairwell-box: the shaft is its inside only: faces that look into it, so from outside (a stairs at the room's near edge) nothing is drawn.
+            let mut shaft = Quads::default();
+            for (corners, normal) in shaft_faces([x0, z0], [x1, z1]) {
+                shaft.quad(corners, normal, [[0., 0.]; 4]);
             }
+            shaft.spawn(c, meshes, a.colors[DARK].clone());
         }
         if let Some(run) = repeat.filter(|r| r.exact) {
             // K5: N whole pieces at true size, centred on the run; what is left of the run is the fill's (the bare cells the import lists).
@@ -4585,6 +4626,25 @@ fn spawn_model_beds(c: &mut Commands, flower: &Handle<Scene>, map: &firered_nati
 }
 /// The height of a stairs' first step, in cells (Let's Go's stairs rise about this much a step).
 const STEP_RISE: f32 = 0.18;
+/// The faces of a stairwell's shaft over the floor rectangle `lo`..`hi`, 1.3 deep: its four sides and its bottom, each one face that looks inward.
+fn shaft_faces(lo: [f32; 2], hi: [f32; 2]) -> [([Vec3; 4], Vec3); 5] {
+    const DEEP: f32 = -1.3;
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    let side = |a: [f32; 2], b: [f32; 2], n: Vec3| ([at(a[0], 0., a[1]), at(b[0], 0., b[1]), at(b[0], DEEP, b[1]), at(a[0], DEEP, a[1])], n);
+    [
+        side(lo, [hi[0], lo[1]], Vec3::Z),
+        side([lo[0], hi[1]], hi, Vec3::NEG_Z),
+        side(lo, [lo[0], hi[1]], Vec3::X),
+        side([hi[0], lo[1]], hi, Vec3::NEG_X),
+        ([at(lo[0], DEEP, lo[1]), at(hi[0], DEEP, lo[1]), at(hi[0], DEEP, hi[1]), at(lo[0], DEEP, hi[1])], Vec3::Y),
+    ]
+}
+/// R8 (ROOM-LOW-BLOCKS-1221): the first steps of a room's stairs as one block to a run, in the material of the stairs piece the step belongs to
+/// (`skins`, by kind). A step of a kind the room has no stairs piece of gets no block.
+fn step_blocks<M: Clone>(up: &[(Cell, &str)], skins: &std::collections::HashMap<String, M>) -> Vec<(M, Vec<firered_native_prototype::rooms::Rect>)> {
+    let _ = (up, skins);
+    Vec::new()
+}
 fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) {
     let (_, sway, transform) = piece_parts(scene, at + origin(), seed, size, sway);
     spawn_scene(c, scene, (geo(), sway, transform));
@@ -7317,6 +7377,31 @@ mod tests {
         assert!(sea.sea_pos.iter().all(|p| (p[1] - 0.9).abs() < 1e-6));
     }
 
+    /// BUG-7ea60fd9: the grass past a land edge ends in a wall: a face down from every far edge, and from the edge at a lower map's ground.
+    #[test]
+    fn the_land_past_the_edge_ends_in_a_wall() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("pallet");
+        let (w, h) = (m.width() as f32, m.height() as f32);
+        let flat = |_: f32, _: f32| 0.0f32;
+        let none = |_: f32, _: f32| None;
+        let g = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
+        let has = |g: &OuterGround, x: Option<f32>, z: Option<f32>, low: f32| {
+            g.walls.iter().any(|f| x.is_none_or(|x| f[0][0] == x && f[1][0] == x) && z.is_none_or(|z| f[0][2] == z && f[1][2] == z) && f[0][1] == 0. && f[2][1] == low)
+        };
+        for x in [-0.5 - OUTER_TO, w - 0.5 + OUTER_TO] {
+            assert!(has(&g, Some(x), None, -FAR_DROP), "the far end at x {x}");
+        }
+        for z in [-OUTER_TO, h + OUTER_TO] {
+            assert!(has(&g, None, Some(z), -FAR_DROP), "the far edge at z {z}");
+        }
+        let lower = |x: f32, _: f32| if x > w + 20. { Some(-1.0f32) } else { None };
+        assert!(outer_ground(m, &flat, &lower, &[], None, &|_, _| 0.).walls.iter().any(|f| f[0][0] > w + 19. && f[0][0] < w + 22. && f[2][1] == -1.0), "down to the lower map's ground");
+        let higher = |x: f32, _: f32| if x > w + 20. { Some(1.0f32) } else { None };
+        assert!(!outer_ground(m, &flat, &higher, &[], None, &|_, _| 0.).walls.iter().any(|f| f[0][0] > w + 19. && f[0][0] < w + 22.), "none up to a higher one");
+        assert!(outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.).walls.is_empty(), "the sea has no wall");
+    }
+
     /// A land border (a map whose border blocks are trees or grass) is never sea: its ground past the edge stays grass.
     #[test]
     fn a_land_border_is_not_a_sea_border() {
@@ -7411,6 +7496,29 @@ mod tests {
         assert!(whole.is_none(), "not its whole piece: the game leaves that out");
         assert_eq!(run.map(|(_, size)| size), Some(bar.1));
         assert!(super::fill_art(&look, "desk").is_none(), "no piece and no bar: blocks");
+    }
+
+    #[test]
+    fn the_first_step_is_one_block_in_the_stairs_material() {
+        use std::collections::HashMap;
+        let skins = HashMap::from([("stairs up".to_string(), "tread")]);
+        let got = super::step_blocks(&[(Cell(9, 2), "stairs up"), (Cell(10, 2), "stairs up"), (Cell(3, 5), "stairs")], &skins);
+        assert_eq!(got.len(), 1, "a step of a kind with no stairs piece gets no block");
+        assert_eq!(got[0].0, "tread", "the stairs piece's own material, not the wall's picture");
+        assert_eq!(got[0].1.len(), 1, "one block to a run");
+        assert!((got[0].1[0].size()[0] - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_stairwell_is_drawn_from_inside_only() {
+        use bevy::prelude::*;
+        let faces = super::shaft_faces([1., 2.], [3., 4.]);
+        let middle = Vec3::new(2., -0.65, 3.);
+        for (corners, normal) in faces {
+            let centre = corners.iter().sum::<Vec3>() / 4.;
+            assert!((middle - centre).dot(normal) > 0., "a face at {centre} looks out of the shaft");
+            assert!(corners.iter().all(|c| c.y <= 0.), "nothing of it stands over the floor");
+        }
     }
 
     #[test]

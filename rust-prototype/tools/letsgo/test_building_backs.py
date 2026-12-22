@@ -210,3 +210,15 @@ def test_a_host_beside_the_way_ins_row_is_no_host():
     path = made_building([((21.0, 0.0, 3.0), (25.5, 3.0, 3.0), (25.5, 0.0, 9.0))])
     assert B.spans(path, (26.5, 6.0), 'left')
     assert not B.spans(path, (26.5, 13.0), 'left')
+
+
+def test_a_way_in_two_arrow_cells_wide_takes_one_doorway_frame_on_each_cell():
+    """celadon-condo-safari-entrance (the Safari Zone centre's way out: south arrows on (25,30) and (26,30)): the kit's frame is one cell wide (0.98), the cut wall and the dark
+    pocket are two cells wide, so one frame at the middle (x 25.5) left 0.5 of raw cut wall and pocket beside it. Each arrow cell takes a frame on its own face; one cell, or a
+    frame as wide as the way, keeps the one at the middle."""
+    face_of = lambda c: (c[0], c[1] + 0.5)
+    middle = (25.5, 30.5)
+    assert B.frame_faces([(25, 30), (26, 30)], middle, 0.98, face_of) == [(25, 30.5), (26, 30.5)]
+    assert B.frame_faces([(26, 30)], (26, 30.5), 0.98, face_of) == [(26, 30.5)]
+    assert B.frame_faces([(25, 30), (26, 30)], middle, 2.0, face_of) == [middle]
+    assert B.frame_faces([(25, 30), (26, 30), (27, 30)], (26, 30.5), 0.98, face_of) == [(25, 30.5), (26, 30.5), (27, 30.5)]

@@ -1,0 +1,7 @@
+{
+  "id": "no-stone-under-the-gate-at-a-way-in",
+  "areas": ["cerulean", "kindle_road", "outcast_island", "resort_gorgeous", "route10", "route11", "route2", "route20", "route23", "route4", "ruin_valley", "sevault_canyon", "tanoby_ruins", "three_isle_port"],
+  "changes": "A stone was planted on each blocked cell beside a cave or gate way in, under the gate drawn there, and stood out of it in front of the door; no stone is planted where that gate stands",
+  "gains": "clear gate and cave mouths",
+  "at": "1.3.3"
+}

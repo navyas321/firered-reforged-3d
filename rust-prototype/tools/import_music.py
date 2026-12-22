@@ -104,6 +104,10 @@ MAP_SONGS+=[295,345,290]
 # Recipe 13: MUS_VS_MEWTWO (340), the song StartLegendaryBattle plays for MEWTWO in Cerulean Cave (music.rs MEWTWO_SONG); the cave's own song,
 # MUS_ROCKET_HIDEOUT (274), is rendered already.
 MAP_SONGS+=[340]
+# The promo reel's tune (D-1266): MUS_TITLE (278), the Title Screen theme; the film mode's
+# music take (reel.rs, `--reel music --song MUS_TITLE`) asks the game's sound engine for it. No map plays it; a game install made before this
+# line renders them by running this stage again (no recipe number was added: the installer's fixtures are the coordinator's).
+MAP_SONGS+=[278]
 # Recipe 15 (1.2.0, row "boss-battle-songs"): the songs FireRed picks by the trainer's class (music.rs trainer_battle_song, trainer_victory_song):
 # MUS_VS_GYM_LEADER (296: a Gym Leader and the Elite Four), MUS_VS_CHAMPION (299) and MUS_VICTORY_GYM_LEADER (312: after a Gym Leader or the Champion).
 MAP_SONGS+=[296,299,312]

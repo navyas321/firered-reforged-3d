@@ -129,7 +129,7 @@ fn run_until(app: &mut App, said: &mut Vec<String>, answers: &mut Vec<(usize, &s
 /// controller's. It stops, `Ok(true)`, the moment the map's own trigger takes over (a script is started or runs, a trainer sights him, a
 /// battle begins), `Ok(false)` when he stands on the target or a warp has taken him to another map, and `Err` by name when the key held
 /// does not move him (the grid's collision says why; in free movement his body did not move).
-fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
+pub(super) fn walk_to(app: &mut App, target: Cell, free: bool) -> Result<bool, String> {
     let start_map = app.world().resource::<Simulation>().game.map.clone();
     let taken = |app: &App| {
         let field = app.world().resource::<Field>();

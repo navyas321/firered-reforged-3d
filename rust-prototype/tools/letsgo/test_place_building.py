@@ -115,6 +115,23 @@ def test_a_part_of_another_kind_under_a_buildings_node_goes_with_the_building(mo
     assert imp.building_of(Models(), rec2, door) == {(1, 0), (2, 0)}, 'CHANGED (OB-7 on every map): the ivy goes with its building on every map, not on the first change\'s maps only'
 
 
+def test_leaves_on_a_walls_own_mesh_go_with_the_building(monkeypatch):
+    """BUG-c14b1eaf: the Mansion's garden wall carries a vine whose material is a tree's, on the wall's own mesh. The wall goes with the building and the vine with
+    it. A tree beside the wall under the same building node is a plant of its own mesh and stays."""
+    mesh = 'town009_00_obj/p_yashiki/town009_00_brick_wall'
+    wall = dict(key=(1, 0), kind='building', bbox=(4.0, 12.0, 0.0, 6.0), path=mesh + '/brick01')
+    vine = dict(key=(2, 0), kind='tree', bbox=(5.0, 6.0, 5.9, 6.2), path=mesh + '/leaves')
+    tree = dict(key=(3, 0), kind='tree', bbox=(7.0, 7.5, 5.9, 6.4), path='town009_00_obj/p_yashiki/tree01/leaves')
+    far = dict(key=(4, 0), kind='tree', bbox=(20.0, 21.0, 5.9, 6.2), path=mesh + '/leaves')
+    door = dict(bbox=(7.5, 8.5, 5.9, 6.0), centre=(8.0, 5.95), opening='down', node='door', parts=[(1, 0)], kind='house')
+
+    class Models:
+        def boxes(self, rec):
+            return [wall, vine, tree, far]
+    monkeypatch.setattr(imp, '_OWN_MAP', ['cinnabar_island'])
+    assert imp.building_of(Models(), dict(name='m4', doors=[door]), door) == {(1, 0), (2, 0)}
+
+
 def test_a_part_of_another_kind_under_a_shared_node_goes_only_with_the_building_it_touches(monkeypatch):
     """Saffron: every house of the town hangs under one node (`area07_minka`); a prop beside house A is not house B's, or B is refused as 'on a building already placed'."""
     a = dict(key=(1, 0), kind='building', bbox=(4.0, 8.0, 0.0, 4.0), path='town011_00_obj/area07_minka/a')
