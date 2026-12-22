@@ -3523,7 +3523,8 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
+                    // (12-22, changed: furniture FireRed draws on a walked cell stands on it, walking stays FireRed's; the floor check below holds that.)
+                    let on: f32 = p.pieces.iter().filter(|q| !q.stand && q.class == Class::Piece && !q.kind.starts_with(WALKED)).map(|q| q.cells.iter().map(|f| Rect::of_cell(*f).covers(c)).sum::<f32>()).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>();
                     let free = (p.floor.contains(&c) || p.water.contains(&c)) && on <= 0.5;
                     // S7: a ship's open cell that no way through reaches is wall mass, not room.
@@ -4072,7 +4073,9 @@ mod tests {
         let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
         assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
         for m in released {
-            assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
+            // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only "walked ..." pieces are added.)
+            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| !p["kind"].as_str().unwrap().starts_with(WALKED)).cloned().collect();
+            assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
     }
 
@@ -4729,7 +4732,8 @@ mod tests {
         assert_eq!((ways, others, free), (0, 0, 0), "only a piece of class Piece, no way between floors, that stands at a wall");
         assert_eq!(in_released, 0, "a released room keeps its plan as shipped (RC-24): no piece of it gets the key");
         assert_eq!(missed, 0, "every other piece of class Piece, no way between floors, that stands at a wall gets the key");
-        assert_eq!(dressing, 7, "the stairs pieces of no way: the Pokemon Mansion 1F's six and the Celadon Hotel's");
+        // (12-22: the Mansion 1F's six were columns, not steps)
+        assert_eq!(dressing, 1, "the stairs piece of no way: the Celadon Hotel's");
         assert_eq!(behind, Vec::<(String, String)>::new(), "a piece at a wall with a stairs of no way behind it");
     }
 
@@ -5260,16 +5264,9 @@ mod tests {
         eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
         // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
         // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
-        // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: no stairs warp of the mansion leads onto them; they are scenery, not ways between floors.
         // (Silph Co.'s one cell of metatile 0x271 between its stair warps on every floor is no stairs: it is the wall under the floor sign, D-1107.)
         let expected: Vec<&str> = vec![
             "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(5, 21)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(11, 21)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(5, 26)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(11, 26)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(5, 31)]: no FireRed stairs warp leads onto it",
-            "PokemonMansion_1F stairs at [Cell(11, 31)]: no FireRed stairs warp leads onto it",
         ];
         assert_eq!(undecided, expected, "the stairs the census cannot judge ({decided} have a FireRed stairs warp)");
         assert!(bad.is_empty(), "{bad:#?}");

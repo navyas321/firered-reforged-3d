@@ -658,6 +658,34 @@
         "against_wall": true,
         "cells": [
           [
+            1,
+            6
+          ],
+          [
+            2,
+            6
+          ],
+          [
+            3,
+            6
+          ],
+          [
+            4,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "sofa",
+        "side": "south",
+        "size": [
+          3.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
             9,
             6
           ]
@@ -699,6 +727,33 @@
         "side": "south",
         "size": [
           0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            7
+          ],
+          [
+            2,
+            7
+          ],
+          [
+            3,
+            7
+          ],
+          [
+            4,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "north",
+        "size": [
+          3.9200000762939453,
           0.9200000166893005
         ]
       },
@@ -856,6 +911,30 @@
         "against_wall": true,
         "cells": [
           [
+            4,
+            16
+          ],
+          [
+            5,
+            16
+          ],
+          [
+            6,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "sofa",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
             0,
             17
           ]
@@ -865,6 +944,29 @@
         "side": "south",
         "size": [
           0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            4,
+            17
+          ],
+          [
+            5,
+            17
+          ],
+          [
+            6,
+            17
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
           0.9200000166893005
         ]
       },
@@ -1422,6 +1524,30 @@
         "against_wall": true,
         "cells": [
           [
+            4,
+            16
+          ],
+          [
+            5,
+            16
+          ],
+          [
+            6,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "sofa",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
             0,
             17
           ]
@@ -1431,6 +1557,29 @@
         "side": "south",
         "size": [
           0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            4,
+            17
+          ],
+          [
+            5,
+            17
+          ],
+          [
+            6,
+            17
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
           0.9200000166893005
         ]
       },
@@ -5669,6 +5818,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -5710,6 +5889,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -5912,6 +6121,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -7765,6 +8064,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ]
@@ -7802,6 +8131,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -8004,6 +8363,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -8845,6 +9294,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -8886,6 +9365,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -9088,6 +9597,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -10852,6 +11451,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -10893,6 +11522,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -11095,6 +11754,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -11852,6 +12601,36 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            24,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            25,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -13555,6 +14334,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -13596,6 +14405,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -13798,6 +14637,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -14948,6 +15877,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -14989,6 +15948,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -15191,6 +16180,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -16250,6 +17329,21 @@
       {
         "cells": [
           [
+            0,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             10
           ],
@@ -16277,6 +17371,36 @@
       {
         "cells": [
           [
+            0,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             18,
             13
           ],
@@ -16326,6 +17450,21 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            23,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -16345,6 +17484,81 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            23,
+            14
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            18,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            19,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            21,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            22,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -16547,6 +17761,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -17374,6 +18678,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -17415,6 +18749,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -17617,6 +18981,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -18573,6 +20027,36 @@
         "cells": [
           [
             2,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            2,
             8
           ],
           [
@@ -18594,6 +20078,81 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            8
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            15,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            17,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -18796,6 +20355,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -21948,6 +23597,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ]
@@ -21985,6 +23664,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -22187,6 +23896,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -23139,6 +24938,21 @@
         ]
       },
       {
+        "cells": [
+          [
+            10,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -23156,6 +24970,21 @@
         "size": [
           1.9199999570846558,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -23230,6 +25059,21 @@
       {
         "cells": [
           [
+            31,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             32,
             10
           ],
@@ -23284,6 +25128,21 @@
         "size": [
           2.9200000762939453,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            35,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -24057,6 +25916,29 @@
         ]
       },
       {
+        "cells": [
+          [
+            31,
+            3
+          ],
+          [
+            32,
+            3
+          ],
+          [
+            33,
+            3
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -24106,6 +25988,21 @@
       {
         "cells": [
           [
+            28,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             2,
             5
           ]
@@ -24116,6 +26013,21 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            24,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -24444,6 +26356,29 @@
         ]
       },
       {
+        "cells": [
+          [
+            20,
+            16
+          ],
+          [
+            21,
+            16
+          ],
+          [
+            22,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -24612,6 +26547,25 @@
         ]
       },
       {
+        "cells": [
+          [
+            2,
+            22
+          ],
+          [
+            3,
+            22
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -24735,6 +26689,36 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            31
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            32
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -24970,6 +26954,37 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            23,
+            3
+          ],
+          [
+            24,
+            3
+          ],
+          [
+            25,
+            3
+          ],
+          [
+            26,
+            3
+          ],
+          [
+            27,
+            3
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          4.920000076293945,
+          0.9200000166893005
         ]
       },
       {
@@ -25266,6 +27281,21 @@
       {
         "cells": [
           [
+            23,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             24,
             5
           ],
@@ -25296,6 +27326,21 @@
         "size": [
           3.0,
           0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            27,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -25507,6 +27552,21 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -25754,6 +27814,107 @@
       {
         "cells": [
           [
+            3,
+            3
+          ],
+          [
+            4,
+            3
+          ],
+          [
+            5,
+            3
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            3
+          ],
+          [
+            9,
+            3
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            3
+          ],
+          [
+            15,
+            3
+          ],
+          [
+            16,
+            3
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            19,
+            3
+          ],
+          [
+            20,
+            3
+          ],
+          [
+            21,
+            3
+          ],
+          [
+            22,
+            3
+          ],
+          [
+            23,
+            3
+          ],
+          [
+            24,
+            3
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          5.920000076293945,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
             27,
             5
           ]
@@ -25799,6 +27960,21 @@
         "size": [
           3.0,
           0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            8
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -25981,6 +28157,46 @@
         ]
       },
       {
+        "against_wall": true,
+        "cells": [
+          [
+            17,
+            24
+          ],
+          [
+            18,
+            24
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            24,
+            24
+          ],
+          [
+            25,
+            24
+          ]
+        ],
+        "group": null,
+        "kind": "walked machine",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
         "cells": [
           [
             20,
@@ -26025,6 +28241,21 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            19,
+            28
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -35797,6 +38028,51 @@
       {
         "cells": [
           [
+            18,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            19,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            20,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             21,
             4
           ]
@@ -36606,6 +38882,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -36647,6 +38953,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -36849,6 +39185,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -41263,6 +43689,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ]
@@ -41300,6 +43756,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -41502,6 +43988,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -48401,6 +50977,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -48442,6 +51048,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -48649,6 +51285,96 @@
       {
         "cells": [
           [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             3,
             8
           ]
@@ -48794,6 +51520,21 @@
         ]
       },
       {
+        "cells": [
+          [
+            3,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "east",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -48834,6 +51575,21 @@
         ]
       },
       {
+        "cells": [
+          [
+            7,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "west",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -48859,6 +51615,36 @@
         "size": [
           3.9200000762939453,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "east",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "west",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -48946,6 +51732,21 @@
         ]
       },
       {
+        "cells": [
+          [
+            3,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "east",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -48986,6 +51787,21 @@
         ]
       },
       {
+        "cells": [
+          [
+            7,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "west",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -49011,6 +51827,36 @@
         "size": [
           3.9200000762939453,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "east",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "west",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -49780,6 +52626,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -49821,6 +52697,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -50023,6 +52929,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -50894,6 +53890,51 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            9
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -58107,6 +61148,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -58148,6 +61219,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -58350,6 +61451,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -60001,6 +63192,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -60042,6 +63263,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -60244,6 +63495,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -63998,6 +67339,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -64039,6 +67410,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -64241,6 +67642,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -66865,6 +70356,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ],
@@ -66906,6 +70427,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -67113,6 +70664,96 @@
       {
         "cells": [
           [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             3,
             8
           ]
@@ -67209,6 +70850,33 @@
         ]
       },
       {
+        "cells": [
+          [
+            5,
+            3
+          ],
+          [
+            6,
+            3
+          ],
+          [
+            5,
+            4
+          ],
+          [
+            6,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "walked sofa",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -67275,6 +70943,21 @@
       {
         "cells": [
           [
+            4,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "east",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             5,
             5
           ],
@@ -67297,6 +70980,51 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "west",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            4,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "east",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked chair",
+        "side": "west",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
@@ -68082,6 +71810,36 @@
       {
         "cells": [
           [
+            11,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
             0,
             6
           ]
@@ -68119,6 +71877,36 @@
         "size": [
           1.9199999570846558,
           1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       }
     ],
@@ -68321,6 +72109,96 @@
         "size": [
           1.0,
           2.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked blue stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "walked yellow stool",
+        "side": "south",
+        "size": [
+          0.8399999737739563,
+          0.8399999737739563
         ]
       },
       {
