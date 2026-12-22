@@ -91,6 +91,12 @@ def plane(faces, side, axis, default):
     return default
 
 
+# The League's rooms (the Elite Four's and the Champion's): their models' floors are the battle courts, many pictures and levels of paint on one floor, which the
+# floor's one tiled picture cannot show. Such a room walks on its model's own floor whether or not the model fits FireRed's room.
+COURT_MODELS = "t010champ/"
+COURT_WAY_IN = 2      # FireRed's way on stands two cells in front of a court's gate (the Elite Four's rooms)
+
+
 def shell_floor_allowed(room_name, kinds):
     """O6 (D-1364): a room with floor signs, and every gym, keeps its tiled floor. `kinds`: the kind names of its cells."""
     return "Gym" not in room_name and not any(k in SIGNS for k in kinds)
