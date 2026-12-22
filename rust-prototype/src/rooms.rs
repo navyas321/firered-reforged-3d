@@ -1476,10 +1476,17 @@ pub fn plan(map: &Map) -> Plan {
     // wall and the piece stands on its own cell (FA-6).
     // (A cell under the wall's foot row is in the room, not a top: its north is that foot.)
     let base_foot = |c: Cell| base_band(c) && map.in_bounds(Cell(c.0, c.1 - 1)) && base_band(Cell(c.0, c.1 - 1)) && !base_band(Cell(c.0, c.1 + 1));
+    // BUG-dc1a0a5f (day-care-bench-broken): pieces two cells tall stacked down a column (the Day Cares' and the Fan Club's plants, top, pot, top, pot) are each
+    // whole: the upper tile of the first is no piece's top drawn in the wall above, however a wall cell stands over it (it drew as a low block, a "counter").
+    let stacked = |c: Cell| (0..2).all(|k| {
+        let (a, b) = (Cell(c.0, c.1 + k), Cell(c.0, c.1 + k + 2));
+        map.in_bounds(b) && blocked(b) && metatile(map, a) == metatile(map, b)
+    }) && metatile(map, c) != metatile(map, Cell(c.0, c.1 + 1));
     let top = |c: Cell| {
         let below = Cell(c.0, c.1 + 1);
         // (0.18.0: a top is a blocked cell: the Hideout's spin arrows are open cells of one kind in two rows under a wall.)
         blocked(c)
+            && !stacked(c)
             && name(c).is_some_and(|n| name(below) == Some(n) && matches!(class(c), Some(Class::Piece | Class::Structure)))
             // S5: a stairs cell beside a warp is a step of the flight, never a top.
             && !(map.source.starts_with("SSAnne_") && name(c).is_some_and(|n| STAIRS.contains(&n)) && map.warps.iter().any(|w| w.source_index != LANE && (w.at.0 - c.0).abs() + (w.at.1 - c.1).abs() <= 1))
@@ -4060,6 +4067,19 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} hung things stand inside their wall: {:?}", bad.len(), &bad[..bad.len().min(16)]);
+    }
+
+    /// day-care-bench-broken (BUG-dc1a0a5f): the two plants down the Day Cares' and the Fan Club's side walls are plants from their upper tiles on; no wall block
+    /// stands on the first one's upper cell.
+    #[test]
+    fn the_first_of_two_stacked_plants_is_no_wall_block() {
+        let w = world();
+        for (source, x, z) in [("Route5_PokemonDayCare", 0, 4), ("FourIsland_PokemonDayCare", 0, 4), ("VermilionCity_PokemonFanClub", 0, 5)] {
+            let p = plan(w.maps.iter().find(|m| m.source == source).unwrap());
+            let c = Cell(x, z);
+            assert!(!p.walls.iter().any(|b| b.rect == Rect::of_cell(c)), "{source}: a wall block on the plant's upper cell ({x}, {z})");
+            assert!(p.pieces.iter().any(|q| q.kind == "plant" && q.cells.contains(&c)), "{source}: ({x}, {z}) is no plant's");
+        }
     }
 
     /// elevator-door-not-drawn (BUG-34d12de0): the elevator's door of a room whose back wall stands flush is on that wall's face, in front of the red mat, not a cell
