@@ -1,7 +1,7 @@
 //! The BAG a text lesson of the TEACHY TV demonstrates, as the POKe DUDE's hand drives it (item_menu.c InitPokedudeBag, Task_Bag_TeachyTvRegister and
 //! Task_Bag_TeachyTvTMs): which pocket is up, where the list's cursor is, which item's menu is open and where its cursor is, what is on SELECT. Pure: the screen
 //! that draws the BAG shows `Demo::view` (and plays `Demo::tick`'s sound); teachy_tv.rs `demo` is the script (frame of the task's clock, act).
-use crate::teachy_tv::{demo, DemoAct, Lesson, DEMO_BAG};
+use super::teachy_tv::{demo, DemoAct, Lesson, DEMO_BAG};
 
 /// The pockets the demonstration bag fills, in the BAG's order (ITEMS, KEY ITEMS, POKe BALLS), each with its rows in the order AddBagItem put them in.
 pub const POCKET_NAMES: [&str; 3] = ["ITEMS", "KEY ITEMS", "POKé BALLS"];

@@ -137,7 +137,11 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let data = &session.data;
-    let list = bag_screen::items(&session, bag.pocket);
+    let list = match &bag.demo {
+        // the TEACHY TV's demonstration bag, not the player's
+        Some(rows) => rows.get(bag.pocket).cloned().unwrap_or_default(),
+        None => bag_screen::items(&session, bag.pocket),
+    };
     let cursor = bag.cursors[bag.pocket].min(list.len().saturating_sub(1));
     let current = list.get(cursor).copied();
     let actions = bag_screen::actions_for(bag.pocket, bag.registered_here);

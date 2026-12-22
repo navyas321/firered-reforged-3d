@@ -64,7 +64,6 @@ pub mod easy_chat;
 pub mod easy_chat_flow;
 pub mod braille;
 pub mod teachy_tv_art;
-pub mod teachy_tv_bag;
 pub mod teachy_tv_host;
 pub mod easy_chat_gfx;
 pub mod joypad;

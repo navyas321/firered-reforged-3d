@@ -3218,6 +3218,9 @@ pub(super) struct TvPlay {
     settling: bool,
     /// Opened from the BAG: SELECT does not quit the list.
     from_bag: bool,
+    /// A text lesson's BAG demonstration while it runs (teachy_tv_bag.rs), and whether it has been shown (its words come after it).
+    bag: Option<super::teachy_tv_bag::Demo>,
+    bag_done: bool,
 }
 
 impl Field {
@@ -3227,6 +3230,10 @@ impl Field {
     }
 
     /// What the TV's screen draws now behind its frame (`Choreo::draws`), and whether the title's picture is over it (the 134 frames after the first 64 of a lesson's start).
+    /// The BAG the TEACHY TV's demonstration shows now, if it runs (bag_screen.rs `demo_sync` sets the screen from it).
+    pub(super) fn tv_bag_view(&self) -> Option<super::teachy_tv_bag::View> {
+        self.tv.as_ref().and_then(|tv| tv.bag.as_ref()).map(|d| d.view().clone())
+    }
     pub(super) fn tv_scene(&self) -> Option<(Vec<firered_native_prototype::teachy_tv_host::Draw>, bool)> {
         self.tv.as_ref().map(|tv| (tv.choreo.draws(), tv.choreo.step == firered_native_prototype::teachy_tv_host::Step::TitleShown))
     }
@@ -3257,6 +3264,10 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
         Out::Demo(lesson) => {
             field.choice = None;
             field.waiting = None;
+            if !tv.bag_done {
+                simulation.game.dialogue = None;      // the BAG runs first (tv_step); its words come after it
+                return;
+            }
             let pages = super::teachy_tv::demo_pages(lesson);
             simulation.game.dialogue = (!pages.is_empty()).then(|| ("POK\u{e9} DUDE".into(), pages, 0));      // (REGISTER says nothing over its bag)
         }
@@ -3268,7 +3279,7 @@ fn tv_show(field: &mut Field, simulation: &mut Simulation) {
 fn tv_open(field: &mut Field, simulation: &mut Simulation, session: &Session) {
     let has_case = session.data.ids.get("ITEM_TM_CASE").is_some_and(|id| session.state.bag.has(&session.data, *id, 1));
     let choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
-    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false, settling: false, from_bag: std::mem::take(&mut field.tv_from_bag) });
+    field.tv = Some(TvPlay { flow: super::teachy_tv::Flow::new(has_case), saved: None, battling: false, quit: false, choreo, arriving: false, walking: false, leaving: false, settling: false, from_bag: std::mem::take(&mut field.tv_from_bag), bag: None, bag_done: false });
     simulation.game.script_locked = true;
     // PlayNewMapMusic(MUS_TEACHY_TV_MENU) as the list comes up (teachy_tv.c TeachyTvMainCallback, mode 0)
     field.tv_song = Some(super::teachy_tv::MUS_TEACHY_TV_MENU);
@@ -3363,6 +3374,39 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
         tv_show(field, simulation);
         return true;
     }
+    if let Out::Demo(lesson) = tv.flow.out() {
+        // item_menu.c Task_Bag_TeachyTv*: the BAG runs its script (the player's own bag is never touched: bag_screen.rs show_demo); B in it leaves to the list
+        // (Task_BButtonInterruptTeachyTv); at the script's end the lesson's words go on
+        if tv.bag.is_none() && !tv.bag_done {
+            tv.bag = super::teachy_tv_bag::Demo::new(lesson);
+            tv.bag_done = tv.bag.is_none();
+            simulation.game.dialogue = None;
+        }
+        if let Some(demo) = tv.bag.as_mut() {
+            if keys.any_just_pressed([KeyCode::Escape, KeyCode::Backspace, KeyCode::KeyX]) {
+                tv.bag = None;
+                tv.bag_done = false;
+                tv.flow.interrupted();
+                tv.choreo = firered_native_prototype::teachy_tv_host::Choreo::new(firered_native_prototype::teachy_tv_art::Art::source().grass_pattern());
+                field.tv_hooks.push("menu.back");
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+            demo.tick();
+            if demo.done() {
+                tv.bag = None;
+                tv.bag_done = true;
+                field.tv = Some(tv);
+                tv_show(field, simulation);
+                return true;
+            }
+            field.tv = Some(tv);
+            return true;
+        }
+    } else {
+        tv.bag_done = false;
+    }
     if tv.choreo.noisy() {
         tv.choreo.noise_tick();      // TeachyTvOptionListController: the list's static is drawn again every frame
     }
@@ -3401,8 +3445,8 @@ fn tv_step(field: &mut Field, simulation: &mut Simulation, session: &mut Session
             }
         },
         Out::List { .. } => {
-            // SELECT leaves the list when the TV was not opened from the BAG (the same as B: SE_SELECT, TeachyTvQuitBeginFade)
-            if super::teachy_tv::select_quits(tv.from_bag) && keys.just_pressed(KeyCode::KeyN) && field.choice_answer.is_none() {
+            // SELECT (the key N; the pad's View tap presses it, gamepad.rs view_gesture) leaves the list when the TV was not opened from the BAG (the same as B: SE_SELECT, TeachyTvQuitBeginFade)
+            if super::teachy_tv::select_quits(tv.from_bag) && keys.just_pressed(super::team_screen::SELECT_KEY) && field.choice_answer.is_none() {
                 field.choice_answer = Some((firered_native_prototype::choice_list::SCR_MENU_CANCEL, true));
                 field.tv_hooks.push("menu.confirm");
             }
