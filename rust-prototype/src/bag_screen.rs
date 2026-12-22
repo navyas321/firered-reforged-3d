@@ -737,7 +737,8 @@ pub(super) fn controls(
         // The COIN CASE (FieldUseFunc_CoinCase): the coins the player holds, said in the BAG, which stays open.
         if press == Press::Confirm && matches!(&bag.mode, Mode::Actions(i) if actions_for(bag.pocket, bag.registered_here)[*i] == Action::Use) {
             if current.is_some_and(|(id, _)| session.data.ids.get("ITEM_COIN_CASE") == Some(&id)) {
-                firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, session.data.ids["ITEM_COIN_CASE"], 0xFF);
+                let case = session.data.ids["ITEM_COIN_CASE"];
+                firered_native_prototype::quest_log_uses::queue_bag_use(&mut session.state.quest_events, case, 0xFF);
                 bag.mode = Mode::Message(coin_case_line(session.state.coins));
                 break;
             }

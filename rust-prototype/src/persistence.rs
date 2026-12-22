@@ -1996,6 +1996,11 @@ pub(crate) mod tests {
         session.save_now(&game).unwrap();
         assert!(session.state.quest_log.is_unused(), "no tick played: nothing recorded");
         let o = |x: i32, moving: bool| Observed { map: "pallet".into(), x, y: 12, facing: Some(firered_native_prototype::quest_log_tap::Dir::East), moving, ..Default::default() };
+        {
+            // FireRed begins a scene at an event told, never by itself (Hook::by_events).
+            let Session { quest, state, .. } = &mut session;
+            quest.tell(&mut state.quest_log, firered_native_prototype::quest_log::ev::DEPARTED, &[0], &o(10, false));
+        }
         for (x, moving) in [(10, false), (10, true), (11, false)] {
             let Session { quest, state, .. } = &mut session;
             quest.observe(&mut state.quest_log, &o(x, moving));

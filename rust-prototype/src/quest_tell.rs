@@ -210,6 +210,13 @@ mod tests {
         assert!(!s.departure.swallow);
     }
 
+    /// A map's section byte, as the game's frame reads it (main.rs).
+    fn sec(map: &str) -> u8 {
+        static WORLD: std::sync::OnceLock<firered_native_prototype::World> = std::sync::OnceLock::new();
+        let world = WORLD.get_or_init(|| firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap());
+        quest_log_mapsec::id_of(&world.map(map).region_section).unwrap_or(0xFF)
+    }
+
     fn walk(s: &mut Session, maps: &[&str]) -> Vec<Option<u16>> {
         maps.iter().map(|m| map_moved_word(s, sec, &Observed { map: m.to_string(), x: 15, y: 26, ..Default::default() })).collect()
     }
