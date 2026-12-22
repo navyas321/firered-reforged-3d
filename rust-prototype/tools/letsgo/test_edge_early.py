@@ -40,7 +40,7 @@ while held and not os.path.exists(os.path.join(os.environ['FAKE_LOG'], held + '.
     time.sleep(0.05)
 time.sleep(end_after)
 if os.environ.get('FAKE_ORPHAN') == '1':      # a pool worker: holds this part's output pipe, carries the parent id on its command line
-    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'parent_pid=%d' % os.getpid()])
+    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(240)', 'parent_pid=%d' % os.getpid()])
 if code:
     # FAKE_WAIT_BEGAN: fail only once that map has begun (the ORDER the test pins, not a clock: a loaded machine starts it late)
     waited = os.environ.get('FAKE_WAIT_BEGAN')
@@ -157,7 +157,7 @@ def test_it_is_on_by_default():
 
 
 def test_a_part_that_fails_after_its_signal_still_fails_the_run():
-    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,30,0', 'FAKE_WAIT_BEGAN': 'b'})
+    r = run([['a'], ['b']], {'b': {'a'}}, env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,240,0', 'FAKE_WAIT_BEGAN': 'b'})
     assert r['err'] is not None and r['err'].returncode == 3
     assert r['began']('b') is not None, 'b had started on the signal'
     assert r['ended']('b') is None, 'and was ended with the run'
@@ -259,7 +259,7 @@ def test_a_part_that_dies_while_a_worker_of_it_holds_its_pipe_fails_the_run_with
     r = run([['a']], {}, env={'FAKE_a': '0,0.5,3', 'FAKE_ORPHAN': '1'})
     took = time.time() - t
     assert r['err'] is not None and r['err'].returncode == 3
-    assert took < 10, 'the run hung %.0f s on the orphan holding the pipe' % took
+    assert took < 120, 'the run hung %.0f s on the orphan holding the pipe' % took      # the orphan lives 240 s: a hang waits for it; a busy PC only slows the run (never a clock of seconds)
 
 
 def test_an_update_asks_keep_for_a_reader_at_the_edge_signal_with_the_running_part_s_folder_and_the_reader_starts_from_the_snapshot():
@@ -411,7 +411,7 @@ def test_case3_a_part_that_fails_after_its_edge_signal_leaves_nothing_of_the_rea
     """a fails (rc 3) after its signal while b is running on a's snapshot: the run fails, nothing b made is moved into the folder, a's entry is not written."""
     u = Update(monkeypatch)
     write_old(u.out, {'a': OLD_OTHER, 'b': OLD_OTHER, 'c': OLD_SAME})
-    r = u.go(['a'], env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,30,0', 'FAKE_WAIT_BEGAN': 'b'})
+    r = u.go(['a'], env={'FAKE_a': '0.3,0.3,3', 'FAKE_b': '0,240,0', 'FAKE_WAIT_BEGAN': 'b'})
     assert r['err'] is not None and r['err'].returncode == 3
     assert r['began']('b') is not None and r['ended']('b') is None, 'b started on the snapshot and was ended with the run'
     assert not [n for n in u.files() if n.startswith(('a_', 'b_'))], 'the folder holds nothing of a or b (cleared / held), so nothing of b stands as made'

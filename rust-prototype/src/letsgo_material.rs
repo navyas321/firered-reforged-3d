@@ -416,7 +416,7 @@ pub(super) fn flame_masked(kind: u32, flags: u32) -> bool {
 /// `fire()` (`discard` under FLAME_CUT 0.5) is this rule.
 #[allow(dead_code)]
 pub(super) fn flame_cut(m0: f32, m1: f32) -> bool {
-    m0 * m1 >= 0.5
+    m0.max(m1) >= 0.5
 }
 
 /// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
@@ -684,6 +684,12 @@ fn register(file: &mut HeldFile, lg: &mut LgImages) {
     }
 }
 
+/// Whether a held file's texture slots are looked up this frame: not while the server is still reading the file (nothing of it has landed; the lookups only take the
+/// asset server's lock, which a crossing's loads hold, and find nothing).
+pub(super) fn slots_are_looked_up(file_is_being_read: bool) -> bool {
+    !file_is_being_read
+}
+
 /// How many more reads of a file may be made to take a texture that was let go before it was taken.
 const GLB_TRIES: u8 = 1;
 
@@ -790,6 +796,13 @@ pub(super) fn hold_textures(
             continue;
         }
         files += 1;
+        // PAUSE-LEFT-1221 section 6.1: a file the server is still reading has none of its textures to take (they land with it), so its slots are not looked up
+        // (three takings of the server's one lock each) frame after frame while the read runs: the read is asked about once, and the slots when it has landed.
+        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
+        let busy = reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone()));
+        if !slots_are_looked_up(busy) {
+            continue;
+        }
         let lost_now = file.lost.clone();
         let mut failed_now = Vec::new();
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
@@ -807,10 +820,6 @@ pub(super) fn hold_textures(
         if file.settled() {
             file.again = None;
             register(file, &mut lg_images);
-            continue;
-        }
-        let reading = |p: bevy::asset::AssetPath<'static>| server.get_path_ids(p).into_iter().any(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loading)));
-        if reading(f.clone().into()) || reading(GltfAssetLabel::Scene(0).from_asset(f.clone())) {
             continue;
         }
         // Nothing reads the file now and a texture a material waits for was let go before it was taken: read the file once
@@ -964,6 +973,12 @@ fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
     Vec4::new(*a.first().unwrap_or(&0.), *a.get(1).unwrap_or(&0.), *a.get(2).unwrap_or(&0.), *a.get(3).unwrap_or(&w))
 }
 
+/// The field material and the mark that it was made, put on a mesh. The mesh may be gone by the time the command is applied (a crossing lets a scene go in the same frame its
+/// meshes are swapped): then nothing is done, where `insert` would panic with "the entity does not exist" (BUG-86ccc40c).
+pub(super) fn put_field_material(c: &mut Commands, entity: Entity, handle: Handle<FieldMaterial>) {
+    c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(handle), LgSeen));
+}
+
 pub(super) fn swap(
     mut c: Commands,
     meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
@@ -989,26 +1004,26 @@ pub(super) fn swap(
     }
     for (entity, material, extras, material_name) in &meshes {
         if let Some((handle, kind, flags)) = cache.get(&material.0.id()) {
-            c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle.clone()), LgSeen));
+            put_field_material(&mut c, entity, handle.clone());
             card_shadow(&mut c, entity, *flags);
             if *kind == KIND_SKY {
-                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
+                c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
             }
             if *kind == KIND_GAS {
                 gas_entity(&mut c, entity, shading.effects);
             }
             if flame_masked(*kind, *flags) {
-                c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
             continue;
         }
         let Ok(json) = serde_json::from_str::<serde_json::Value>(&extras.value) else {
-            c.entity(entity).insert(LgSeen);
+            c.entity(entity).try_insert(LgSeen);
             continue;
         };
         let lg = &json["lg"];
         if !lg.is_object() {
-            c.entity(entity).insert(LgSeen);
+            c.entity(entity).try_insert(LgSeen);
             continue;
         }
         // The glTF file this mesh came from: walk up to the SceneRoot.
@@ -1026,7 +1041,7 @@ pub(super) fn swap(
         }
         let Some(path) = path else {
             error!("Let's Go mesh {entity}: no scene file above it, so its material can never be swapped");
-            c.entity(entity).insert(LgUnswappable);
+            c.entity(entity).try_insert(LgUnswappable);
             continue;
         };
         let Some(base) = standard.get(&material.0) else { continue };
@@ -1104,7 +1119,7 @@ pub(super) fn swap(
             }
             Err(e) => {
                 error!("{path}: {e}: the mesh is not drawn");
-                c.entity(entity).insert((LgSeen, Visibility::Hidden));
+                c.entity(entity).try_insert((LgSeen, Visibility::Hidden));
                 continue;
             }
         }
@@ -1155,19 +1170,19 @@ pub(super) fn swap(
             owners.0.insert(handle.id(), path.to_string());
         }
         cache.insert(material.0.id(), (handle.clone(), kind, flags));
-        c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+        put_field_material(&mut c, entity, handle);
         card_shadow(&mut c, entity, flags);
         if kind == KIND_SKY {
-            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
+            c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver, SkyPart));
         }
         if !receives_shadows(kind) {
-            c.entity(entity).insert(bevy::light::NotShadowReceiver);
+            c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         if kind == KIND_GAS {
             gas_entity(&mut c, entity, shading.effects);
         }
         if flame_masked(kind, flags) {
-            c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+            c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
         }
     }
 }
@@ -1227,7 +1242,7 @@ pub(super) fn fade_made_rock(
                 handle
             }
         };
-        c.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert((MeshMaterial3d(handle), LgSeen));
+        put_field_material(&mut c, entity, handle);
     }
 }
 
@@ -1373,9 +1388,9 @@ pub(super) fn receives_shadows(kind: u32) -> bool {
 }
 /// A gas mesh casts and takes no shadow (D-82 X-3) and is hidden only with `--no-model-effects`.
 fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
-    c.entity(entity).insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+    c.entity(entity).try_insert((bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
     if !effects {
-        c.entity(entity).insert(Visibility::Hidden);
+        c.entity(entity).try_insert(Visibility::Hidden);
     }
 }
 
@@ -3686,9 +3701,20 @@ mod flame_mask_tests {
     #[test]
     fn a_flame_is_kept_where_the_two_masks_together_reach_a_half() {
         assert!(flame_cut(1., 1.));
-        assert!(!flame_cut(1., 0.));
-        assert!(!flame_cut(0., 1.));
-        assert!(!flame_cut(0.4, 1.));
+        assert!(flame_cut(1., 0.));
+        assert!(flame_cut(0., 1.));
+        assert!(!flame_cut(0.4, 0.4));
+    }
+
+    /// BUG-3e9810ab: Charmander's flame was a shard. Of Let's Go's two mask pictures the first (FireCoreA1) is the flame's body (48 of 100 pixels reach a half)
+    /// and the second (FireCoreA2) is sparse (5 of 100); the cut asked for both, so what stayed was 1 to 4 pixels in 100 of the tail. Either one keeps the pixel.
+    #[test]
+    fn a_flame_keeps_the_pixels_of_either_mask_so_its_body_is_not_cut_to_a_shard() {
+        assert!(flame_cut(0.9, 0.1), "the body mask reaches a half, the sparse one does not: kept");
+        assert!(flame_cut(0.1, 0.9), "the sparse mask alone keeps its spots");
+        assert!(flame_cut(0.5, 0.0), "exactly a half is kept");
+        assert!(!flame_cut(0.49, 0.49), "neither reaches a half: thrown away");
+        assert!(!flame_cut(0., 0.));
     }
 
     /// Only a flame that carries a mask picture (slot 4) is the masked one; a flame made before has none, and the gas keeps its own way.
@@ -3958,5 +3984,34 @@ mod soil_edge_tests {
         let ha = app.world().entity(a).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         let hc = app.world().entity(c).get::<MeshMaterial3d<FieldMaterial>>().unwrap().0.id();
         assert_eq!(ha, hc, "one edged material for both lawn layers");
+    }
+}
+
+#[cfg(test)]
+mod crossing_lookup_tests {
+    use super::*;
+
+    /// A file still being read has its slots left alone (the crossing frame, with the next map's files in flight, takes no lookup of its own for them); a file whose read has landed is looked up.
+    #[test]
+    fn a_file_being_read_is_not_looked_up_and_a_landed_one_is() {
+        assert!(!slots_are_looked_up(true));
+        assert!(slots_are_looked_up(false));
+    }
+}
+
+#[cfg(test)]
+mod despawned_mesh_tests {
+    use super::*;
+
+    /// A mesh let go before its material command is applied is passed over, as a crossing does when it lets a scene go in the frame its meshes are swapped.
+    #[test]
+    fn a_material_for_a_mesh_that_is_gone_is_passed_over_not_a_panic() {
+        let mut app = App::new();
+        let e = app.world_mut().spawn_empty().id();
+        app.world_mut().despawn(e);
+        let mut commands = app.world_mut().commands();
+        put_field_material(&mut commands, e, Handle::default());
+        app.world_mut().flush();
+        assert!(app.world().get_entity(e).is_err(), "still gone, and nothing was made of it");
     }
 }

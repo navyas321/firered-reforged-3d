@@ -484,6 +484,14 @@ impl Drop for ProcessTree {
 }
 
 /// True while the installed game (or anything else) holds `exe` open.
+/// Why `exe` cannot be opened for writing (the system's own answer), None when it can or is not there.
+pub fn exe_held(exe: &Path) -> Option<String> {
+    if !exe.exists() {
+        return None;
+    }
+    std::fs::OpenOptions::new().write(true).open(exe).err().map(|e| e.to_string())
+}
+
 pub fn in_use(exe: &Path) -> bool {
     exe.exists() && std::fs::OpenOptions::new().write(true).open(exe).is_err()
 }
