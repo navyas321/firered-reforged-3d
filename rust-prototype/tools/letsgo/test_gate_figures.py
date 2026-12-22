@@ -2,6 +2,7 @@
 under 1 GB) no longer start from the wet rules' 19.4 GB and run one at a time, and a map gate no longer takes a walls worker's small peak as a map's figure.
 Run: python -m pytest tools/letsgo/test_gate_figures.py"""
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,8 +49,10 @@ def test_a_gate_with_no_name_keeps_the_stage_file_as_before(monkeypatch, tmp_pat
 
 def test_the_field_importers_passes_name_their_gates():
     src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
-    for name, call in (('walls', 'par.run_ordered(walls_unit'), ('borders', 'par.run_ordered(border_unit'), ('wet', 'par.run_ordered(wet_unit')):
-        at = src.index(call)
-        assert f"gate='{name}'" in src[at:at + 400], name
+    # (a pass may run its unit inside the stop guard: `par.run_ordered(stopped.Guard('walls', walls_unit, ...), ...)`)
+    for name, unit in (('walls', 'walls_unit'), ('borders', 'border_unit'), ('wet', 'wet_unit')):
+        m = re.search(r"par\.run_ordered\((?:stopped\.Guard\('[^']*', )?" + unit, src)
+        assert m, name
+        assert f"gate='{name}'" in src[m.start():m.start() + 500], name
     parts = open(os.path.join(HERE, 'field_parts.py'), encoding='utf-8').read()
     assert "par.MemoryGate('field-parts')" in parts
