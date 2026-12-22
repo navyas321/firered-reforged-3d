@@ -4056,15 +4056,25 @@ def cell_tone(proto, fr, cells):
 
 
 def machine_piece(out, w, d, colour=None):
-    """kp-room-furniture: a machine made by rule where the room's own model has none (the Vermilion Gym): a grey cabinet on FireRed's cells (`w` x `d`
-    cells less a hand's width each side), a dark panel with a lit strip on its south face, a vent on top. Floor at y = 0, one cell to a metre."""
-    hx, hz, h = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2, 1.1
-    body = [((-hx, 0.0, -hz), (hx, h, hz))]
-    panel = [((-hx * 0.8, h * 0.45, hz), (hx * 0.8, h * 0.85, hz + 0.02))]
-    strip = [((-hx * 0.6, h * 0.55, hz + 0.02), (hx * 0.6, h * 0.62, hz + 0.03))]
-    top = [((-hx * 0.5, h, -hz * 0.5), (hx * 0.5, h + 0.06, hz * 0.5))]
-    return _made_parts(out, [("body", tone(colour, (0.62, 0.64, 0.68, 1.0)), body), ("panel", (0.12, 0.14, 0.18, 1.0), panel),
-                             ("strip", (0.45, 0.95, 0.60, 1.0), strip), ("vent", (0.30, 0.32, 0.36, 1.0), top)])
+    """kp-room-furniture: a machine made by rule where the room's own model has none (the Vermilion Gym, the Rocket Hideout): on FireRed's cells (`w` x `d` cells less
+    a hand's width each side), a dark plinth, a cabinet under a sloped hood with a grille on it, a screen with a lit strip and three lamps on the south face and louvres
+    on the other three, so that no side reads as a plain grey box (BUG-c0f42b3f). Floor at y = 0, one cell to a metre."""
+    hx, hz = max(w - 0.2, 0.3) / 2, max(d - 0.2, 0.3) / 2
+    bx, bz = hx - 0.06, hz - 0.06      # the cabinet, set in from the plinth so the face things stay inside the cells
+    plinth = [((-hx, 0.0, -hz), (hx, 0.12, hz))]
+    body = [((-bx, 0.12, -bz), (bx, 0.98, bz))]
+    hood = [("taper", 0.0, 0.98, bx, bz, 1.14, bx * 0.72, bz * 0.72)]
+    top = [((-bx * 0.5, 1.14, -bz * 0.5 + i * bz * 0.3), (bx * 0.5, 1.17, -bz * 0.5 + i * bz * 0.3 + bz * 0.14)) for i in range(4)]
+    panel = [((-bx * 0.8, 0.52, bz), (bx * 0.8, 0.90, bz + 0.02))]
+    strip = [((-bx * 0.64, 0.66 + 0.11 * i, bz + 0.02), (bx * (0.64 - 0.3 * i), 0.71 + 0.11 * i, bz + 0.03)) for i in range(2)]
+    lamps = [[("disc", bx * x, 0.32, bz + 0.015, min(0.06, bx * 0.14), 0.03, 10)] for x in (-0.5, 0.0, 0.5)]
+    louvres = []
+    for y in (0.34, 0.50, 0.66):
+        louvres += [((-bx - 0.02, y, -bz * 0.7), (-bx, y + 0.07, bz * 0.7)), ((bx, y, -bz * 0.7), (bx + 0.02, y + 0.07, bz * 0.7)), ((-bx * 0.7, y, -bz - 0.02), (bx * 0.7, y + 0.07, -bz))]
+    dark = tone(colour, (0.30, 0.32, 0.36, 1.0), 0.45)
+    return _made_parts(out, [("plinth", dark, plinth), ("body", tone(colour, (0.62, 0.64, 0.68, 1.0)), body), ("hood", tone(colour, (0.50, 0.52, 0.57, 1.0), 0.8), hood),
+                             ("vent", dark, top), ("louvres", dark, louvres), ("panel", (0.12, 0.14, 0.18, 1.0), panel), ("strip", (0.45, 0.95, 0.60, 1.0), strip),
+                             ("lamp_red", (0.90, 0.25, 0.20, 1.0), lamps[0]), ("lamp_amber", (0.95, 0.75, 0.20, 1.0), lamps[1]), ("lamp_blue", (0.30, 0.60, 0.95, 1.0), lamps[2])])
 
 
 def lab_machine_piece(out, w, d):
