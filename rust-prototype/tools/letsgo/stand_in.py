@@ -423,7 +423,8 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
         got = [(a, p) for p, a in area.items() if re.match(pat, p)]
         if not got:
             raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        pic = max(got)[1]
+        # h04 316/325: a cliff picture, however flat its donor shows it, is a strip made for a side (cliff01_com: 512 by 128): the rock floor takes a rock picture when there is one
+        pic = max(got, key=lambda ap: (not ap[1].startswith('cliff'), ap))[1]
         out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
     return out
 
