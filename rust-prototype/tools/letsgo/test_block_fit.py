@@ -228,3 +228,38 @@ def test_a_doorway_that_is_not_drawn_is_none():
         houses = F.block_houses([back], {(3, 0): 'x.glb'}, {(3, 0): (pl, {}, door)}, {(3, 0): set()}, lambda rec, d: [],
                                 turned=lambda e, d: bool(d.get('turned')))
         assert houses[0]['doors'] == [], door
+
+
+def test_a_way_in_with_no_building_of_its_own_is_opened_on_its_blocks_house(tmp_path):
+    # a row of two FireRed houses drawn as one block 8 wide; Let's Go has one house, over the left half
+    fm = _map(['..........', '.XXXXXXXX.', '.XXXXXXXX.', '.XXXXXXXX.', '..........'])
+    path = _glb(tmp_path / 'left.glb', _house(0.6, 6.4, 0.6, 3.4))
+    own = dict(cells=[(2, 3)], at=(2, 3), kind='house', map='a')
+    other = dict(cells=[(7, 3)], at=(7, 3), kind='house', map='b')
+    houses = [dict(path=path, entries=[own], doors=[(2.0, 3.5)])]
+    block_fit.run('made_up', fm, houses, log=lambda *a: None, unhoused=[other])
+    assert houses[0]['entries'] == [own, other]
+    assert abs(_walls(path)[1] - 8.5) < 0.05, 'the house stands on the whole block'
+    face, side, width = block_fit.faces(fm, other)
+    assert any(_is_pocket(t, face, side) for t in block_fit.read_tris(path))
+
+
+def test_a_block_mate_places_no_building_of_its_own():
+    import import_letsgo_field as F
+    fm = _map(['..........', '.XXXX..XX.', '.XXXX..XX.', '..........'])
+    own = dict(cells=[(1, 2)], at=(1, 2), kind='house', map='a')
+    mate = dict(cells=[(4, 2)], at=(4, 2), kind='house', map='b')
+    apart = dict(cells=[(7, 2)], at=(7, 2), kind='house', map='c')
+    owned = {(1, 2): None}
+    assert F.block_mate(fm, mate, [own, mate, apart], owned, None) == own
+    assert F.block_mate(fm, apart, [own, mate, apart], owned, None) is None
+    assert F.block_mate(fm, own, [own, mate, apart], owned, None) is None, 'the one with the building places it'
+
+
+def test_the_blocks_leaf_is_the_towns_house_door_at_the_face():
+    import import_letsgo_field as F
+    pl = dict(src=(10.0, 20.0), dst=(3.0, 3.0), scale=0.8, axis=(1.2, 0.9), dy=0.5, keep=set())
+    moved, door = block_fit.town_leaf(pl, (4.0, 3.5), 0.2)
+    assert door['leaf'] and door['opening'] == 'down' and door['node'].startswith(F.world_fit.MADE_FRONT)
+    assert moved['dst'] == (4.0, 3.5) and moved['src'] == door['centre'] and moved['axis'] is None
+    assert abs(moved['scale'] * door['foot'] + moved['dy'] - 0.2) < 1e-9, 'its foot on the ground at the face'

@@ -425,11 +425,19 @@ def leaf_place(pl, door, stretch_, face):
     return dict(pl, axis=(ax, az), dst=(face[0] - dx * k * ax, face[1] - dz * k * az))
 
 
-def run(mid, fm, houses, log=print, ours=None):
+def town_leaf(pl, face, floor):
+    """Rule d's leaf where the building has no doorway of its own at an entry: the town's house door, its foot on the ground (`floor`) at the face. `pl` is the
+    building's placement; the answer is (the placement, the door) the panel is set by."""
+    door = dict(node=world_fit.MADE_FRONT + 'leaf', leaf=True, opening='down', centre=tuple(face), bbox=(face[0], face[0], face[1], face[1]), parts=[],
+                foot=(floor - pl['dy']) / pl['scale'])
+    return dict(pl, src=tuple(face), dst=tuple(face), axis=None), door
+
+
+def run(mid, fm, houses, log=print, ours=None, unhoused=()):
     """The step over one map, after the doors are paired with entries and before the ground meets the buildings. `houses`: [dict(path=the placed building's glb,
     entries=[FireRed entries it stands for], doors=[(x, z) of the model's own doorways as placed])]. A block's buildings are all the model's or all fitted. Returns
     (the block cells of every block: none is a fill cell, rule e; the houses fitted anew)."""
-    every = [e for h in houses for e in h['entries']]
+    every = [e for h in houses for e in h['entries']] + list(unhoused)
     blocks = []
     for i, h in enumerate(houses):
         cells = set()
@@ -442,6 +450,18 @@ def run(mid, fm, houses, log=print, ours=None):
             cells |= b[0]
             blocks.remove(b)
         blocks.append((cells, [i] + [k for b in joined for k in b[1]]))
+    for e in unhoused:      # a way in with no building of its own is one of its block's house's (the nearest, when the block has several)
+        face = faces(fm, e)[0]
+        cells = building_block(fm, e, every, ours)
+        members = [i for b, m in blocks if b & cells for i in m]
+        if not members:
+            log(f'{mid}: entry {e["cells"][0]}: no building stands on its block')
+            continue
+
+        def far(i):
+            x0, x1, z0, z1 = walls_box(read_tris(houses[i]['path']))
+            return math.hypot(max(x0 - face[0], 0.0, face[0] - x1), max(z0 - face[1], 0.0, face[1] - z1))
+        houses[min(members, key=far)]['entries'].append(e)
     filled, fitted = set(), []
     for cells, members in blocks:
         here = [houses[i] for i in sorted(members)]

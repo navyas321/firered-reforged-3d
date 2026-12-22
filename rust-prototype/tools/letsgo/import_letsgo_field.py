@@ -3213,15 +3213,14 @@ def doorless_copy(models, src_door, entry, fm, ground):
     return None
 
 
-def row_house_copy(entry, entries, own_doors):
-    """A house entry that no door and no building of its map pairs with (Saffron's Copycat house, (22, 14): Let's Go's town has no door within eight cells of it) takes a
-    copy of the map's own row house: the (model record, door) of the nearest house entry whose building was made from a row of houses, else None."""
-    if entry['kind'] not in ('house', 'hut'):
+def block_mate(fm, entry, entries, own_doors, ours):
+    """A house entry no door of the map pairs with, on the block of one that a door does (Saffron's rows): that one's building, else None. It places no building of
+    its own: the block step fits the block's house over it and opens it."""
+    at = tuple(entry['at'])
+    if entry['kind'] not in ('house', 'hut') or entry.get('arrow') or at in own_doors:
         return None
-    x, z = entry['at']
-    near = sorted((abs(a[0] - x) + abs(a[1] - z), a) for a in (tuple(o['at']) for o in entries if o['kind'] in ('house', 'hut'))
-                  if a != (x, z) and a in own_doors and own_doors[a][1]['node'].startswith(world_fit.MADE_FRONT + 'row:'))
-    return own_doors[near[0][1]] if near else None
+    block = block_fit.building_block(fm, entry, entries, ours)
+    return next((o for o in entries if o is not entry and tuple(o['at']) in own_doors and {tuple(c) for c in o['cells']} & block), None)
 
 
 def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
@@ -3368,6 +3367,21 @@ def _block_tiles(maps):
     if key not in _BLOCK_TILES:
         _BLOCK_TILES[key] = block_fit.building_metatiles(maps)
     return _BLOCK_TILES[key]
+
+
+def fitted_panels(jobs, leaves, floor):
+    """The door panel jobs after the block step (rule d): a fitted building's own doorway keeps its leaf, set at the entry's face; an entry on it with none takes
+    the town's house door there. `leaves`: {entry at: (the fit's stretch, the face, (pl, rec, door) of the building, the entry)}."""
+    out = [j for j in jobs if tuple(j[2]['at']) not in leaves]
+    own = {tuple(j[2]['at']): j for j in jobs if tuple(j[2]['at']) in leaves}
+    for at, (stretch_, face, (pl, rec, _), entry) in leaves.items():
+        j = own.get(at)
+        if j is not None and not j[3]['node'].startswith(world_fit.MADE_FRONT):
+            out.append((block_fit.leaf_place(j[0], j[3], stretch_, face), *j[1:]))
+        else:
+            moved, door = block_fit.town_leaf(pl, face, floor(*face))
+            out.append((moved, rec, entry, door))
+    return out
 
 
 def block_houses(entries, glb_of, pl_of, covers, parts_of, turned=lambda e, door: False):
@@ -4448,9 +4462,9 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         for _, d, groot, dy, fit, cells in items:
             made = None
             if d['node'].startswith(world_fit.MADE_FRONT):      # the building has no doorway of its own: no frame a panel could hang in
-                # BUG-437c91de: a house of a row of houses is a wall of windows with no way in to be seen (Saffron): it takes the town's own house
-                # door, on the front of its wall. Any other building's front stays as the model has it.
-                if d['node'].startswith(world_fit.MADE_FRONT + 'row:') and d['opening'] == 'down' and d.get('foot') is not None:
+                # BUG-437c91de: a way in the block step opened on a building with no doorway there takes the town's own house door, on the front of its
+                # wall (rule d). Any other building's front stays as the model has it.
+                if d.get('leaf') and d['opening'] == 'down':
                     house = rec['name'].split('_')[0] + '_door01'
                     made = next((k for k, i in enumerate(insts) if i['model'] == house), None)
                 if made is None:
@@ -5636,14 +5650,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 else:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
                         f'a second copy of its own building stands at this door (GATE-SLIDE-1221)')
-        row_copy = None      # a house no building of the map belongs to: a second copy of the map's nearest own row house, before any other place's stand-in
-        src = row_house_copy(e, all_entries, own_tiles) if own is None and jp is None and md_list and usable_door(fm, e) else None
-        if e.get('doorless') and md_list:
-            src = doorless_houses.source(e, all_entries, own_tiles, row_house_copy)
+        if own is None and jp is None and md_list and not fm.get('indoor') and not e.get('doorless') and block_mate(fm, e, all_entries, own_tiles, _block_tiles(maps)):
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): a way into its block: the block step opens it on the house there')
+            return None
+        row_copy = None      # a doorless house: a copy of the town's nearest house
+        src = doorless_houses.source(e, all_entries, own_tiles) if e.get('doorless') and md_list else None
         if src is not None:
             second = row_copy = second_copy_at(e, src)
-            if second is not None:
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building of the map stands at it: a copy of its own row house {src[1]["node"]} stands at this door (1.3.3)')
         if e.get('doorless') and second is None and src is not None:
             second = row_copy = doorless_copy(models, src, e, fm, ground_final)
             if second is not None:
@@ -5841,10 +5854,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     leaves = {}
     if md_list and not fm.get('indoor'):      # rule B (D-1363): every building on a FireRed block stands on the block, its doorway cut at the entry
         stepped = [dict(e_, step=block_fit.way_in(fm, e_, e_['cells'][0])) if e_.get('arrow') else e_ for e_ in all_entries]
-        blocked, refitted = block_fit.run(mid, fm, block_houses(stepped, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d), turned=lambda e_, d_: turned_away(fm, e_, d_)),
-                                          log=log, ours=_block_tiles(maps))
+        houses = block_houses(stepped, glb_of, pl_of, covers, lambda rec, d: building_parts(models, rec, d), turned=lambda e_, d_: turned_away(fm, e_, d_))
+        housed = {tuple(e_['at']) for h_ in houses for e_ in h_['entries']}
+        blocked, refitted = block_fit.run(mid, fm, houses, log=log, ours=_block_tiles(maps),
+                                          unhoused=[e_ for e_ in stepped if e_['kind'] != 'cave' and tuple(e_['at']) not in housed])
         doorless |= blocked      # rule e: no cell of a block is a fill cell
-        leaves.update({tuple(e_['at']): (h_['stretch'], block_fit.faces(fm, e_)[0]) for h_ in refitted for e_ in h_['entries']})
+        for h_ in refitted:
+            own_at = tuple(h_['entries'][0]['at'])
+            leaves.update({tuple(e_['at']): (h_.get('stretch') or (1.0, 1.0, 0.0, 0.0), block_fit.faces(fm, e_)[0], pl_of[own_at], e_) for e_ in h_['entries']})
         if refitted:
             shas = {os.path.basename(h['path']) for h in refitted}
             for e_ in entries_out:
@@ -6997,7 +7014,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         os.remove(fills_path)
     clock.mark('fill_meshes')
     # find-building-doors-black-holes: the doors' panels, one more scene of the map.
-    panels = [(block_fit.leaf_place(j[0], j[3], *leaves[tuple(j[2]['at'])]), *j[1:]) if tuple(j[2]['at']) in leaves else j for j in meet_jobs + shared_panel_jobs]
+    panels = fitted_panels(meet_jobs + shared_panel_jobs, leaves, ground_final)
     panel_scene, report['door_panels'] = map_door_panels(mid, panels, models, out, log, fm)
     if panel_scene:
         entries_out.append(panel_scene)
