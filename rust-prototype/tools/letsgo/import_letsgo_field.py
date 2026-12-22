@@ -49,8 +49,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import tree_tops
-import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
+import tree_tops, ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, hill_mound, hung_layers, doorless_houses, low_over_walked, one_sea_files, rock_tips, lip_close, glow_decals, block_fit, tower_back, flat_caps, tile_colour, pylons  # noqa: E402
 import stand_in  # noqa: E402
 import cave_plan  # noqa: E402
 import drop_ground  # noqa: E402
@@ -3980,8 +3979,11 @@ def water_fits(md, aparts, fm, log, mid):
     tx0, tz0 = md['root'][0], md['root'][1]
     for key, f in r['moved'].items():
         md['shift'][key] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx0) / SCALE, (f['cz'] - tz0) / SCALE)
+    # A tree cut by pieces loses them through `trim`, which `drop` reads for a tree (`prop_trim` is read for a prop or a sign only): its crown's triangles
+    # alone, as low_crown_cut takes them; a trunk (`miki`) stays, so no crown card is left without the trunk it hangs from (tree_crowns).
     cut = set(r['cut'])
-    md['prop_trim'] = set(md.get('prop_trim') or ()) | {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in cut}
+    crown = [tri for p in plants if p['kind'] == 'tree' for n, tri in p['tris'] if tri in cut and 'miki' not in (n or '').lower()]
+    md['trim'] = set(md.get('trim') or ()) | {area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE) for tri in crown}
     md['over_gone'] = set(md.get('over_gone') or ()) | set(r['gone'])
     out = []
     for p in aparts:
@@ -4883,7 +4885,7 @@ def released_bank_end(out, log=print):
     old = open(path, 'rb').read()
     new = bank_end.square_glb(old, **bank_end.PALLET_END)
     if new != old:
-        open(path, 'wb').write(new)
+        glb_stage.put(path, new)
         log('pallet_0.glb: the bank end piece matched to the lip and its toe squared')
 
 
@@ -4929,7 +4931,7 @@ def tree_cut_one(out, models, fms, mid):
             before = open(path, 'rb').read()
             after = released_trees.cut_by_primitive(before, decide)
             if after != before:
-                open(path, 'wb').write(after)
+                glb_stage.put(path, after)
                 lines.append(f'{f}: crown triangles below head height over a cell one walks on cut away (relfit)')
     return lines
 
@@ -5853,6 +5855,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     def place_doorless(e):
         timed_place(e, final=True)
         return tuple(e['at']) in covers
+    # FireRed's rock stairs, for which Let's Go's models have no piece: the islands' two stone treads a cell (BUG-9f535b9a)
+    steps = os.path.join(out, '%s_steps.glb' % mid)
+    if not fm.get('indoor') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+        treads = stand_in.write_steps(steps, fm, ground_final)
+        if treads:
+            entries_out.append(dict(path='letsgo/%s' % os.path.basename(steps), source="made by rule: FireRed's rock stairs", sha256=hashlib.sha256(open(steps, 'rb').read()).hexdigest()))
+            log(f'{mid}: {treads} stone tread(s) on its rock stairs')
     halls, hall_cells = harbour_halls(out, mid, fm, harbours, ground_final)
     entries_out.extend(halls)
     occupied |= hall_cells
@@ -6624,6 +6633,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if harbour_rules.drop_gate_foot(path, b['tile'], float(foot)):
                     e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
                     log(f"{mid}: the cave gate at {b['tile']} stands on the way's ground")
+    if cave:      # BUG-f9134e5a: the flat top of a cave's gate over the walked cells
+        for e in entries_out:
+            path = os.path.join(out, os.path.basename(e['path']))
+            gone = path.endswith('.glb') and harbour_rules.drop_gate_lid(path, fm)
+            if gone:
+                e['sha256'] = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+                log(f"{mid}: {gone} triangle(s) of a cave gate's flat top over walked cells closed (BUG-f9134e5a)")
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     if wet_raised is not None:
         heights['wet_raised'] = wet_raised
@@ -7686,7 +7702,7 @@ def wrap_glb(src, dst, translation, yaw, name='dock_door'):
     body = json.dumps(j, separators=(',', ':')).encode()
     body += b' ' * (-len(body) % 4)
     out = struct.pack('<4sII', b'glTF', 2, 12 + 8 + len(body) + len(rest)) + struct.pack('<I4s', len(body), b'JSON') + body + rest
-    open(dst, 'wb').write(out)
+    glb_stage.put(dst, out)
 
 
 def dock_door(out, mid, y, hull_north):
@@ -8054,8 +8070,7 @@ def big_tree_scene(out, mid, fm, trees, places, ground, work, piece):
         cut = released_trees.cut_triangles(data, doomed)
         if cut not in files:
             path = os.path.join(work, 'bigtree_%s_%d.glb' % (mid, len(files)))
-            with open(path, 'wb') as f:
-                f.write(cut)
+            glb_stage.put(path, cut)
             files[cut] = (path, [])
         files[cut][1].append(at + (scale,))
     path = os.path.join(out, '%s_bigtrees.glb' % mid)

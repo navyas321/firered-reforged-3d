@@ -5306,17 +5306,13 @@ fn spawn_scenery(
 
                 root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
             }
-            // Deck rule 3: FireRed's own pieces, cut from the scene's own parts, each over its FireRed cells.
+            // Deck rule 3: FireRed's own pieces over their cells, and the deck's own files; a piece with an outline is cut away while it stands
+            // between the camera and RED (BUG-eb16ea34: the cabin's boxes, as a built room's walls).
             for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
-                c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
-            }
-            // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
-            if let Some(rail) = rooms.rails.get(&map.source) {
-                for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
-                    let handle = if place.cap { rail.cap.as_ref() } else { Some(&rail.bar) };
-                    if let Some(handle) = handle {
-                        c.spawn((geo(), SceneRoot(handle.clone()), Transform::from_translation(Vec3::new(place.x, 0., place.z) + origin()).with_rotation(Quat::from_rotation_y(place.turn))));
-                    }
+                let mut at = c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
+                if let Some([x0, z0, x1, z1]) = piece.cut {
+                    let o = origin();
+                    at.insert(CutWall { rect: firered_native_prototype::rooms::Rect { lo: [x0 + o.x, z0 + o.z], hi: [x1 + o.x, z1 + o.z] } });
                 }
             }
         } else {
@@ -8587,6 +8583,17 @@ mod tests {
     /// The cut's test on a made-up plan: a wall the segment from the eye to the head crosses is cut, and so is one between them beside the
     /// line, within CUT_REACH of it where the line meets its row (as a run beside a doorway the line goes through); one far beside the line,
     /// one behind the head, one behind the eye and one the line only runs along (a side wall, the eye and the head on the same side) are not.
+    /// BUG-eb16ea34: the S.S. Anne's cabin (its north and south blocks and its body) is cut like a built room's walls: RED in the doorway, the
+    /// south block goes for a camera south of him, the body for one east of him.
+    #[test]
+    fn the_decks_cabin_boxes_are_cut_between_the_eye_and_red() {
+        let r = |x0: f32, z0: f32, x1: f32, z1: f32| firered_native_prototype::rooms::Rect { lo: [x0, z0], hi: [x1, z1] };
+        let boxes = [r(15.5, 4.5, 16.5, 7.5), r(15.5, 9.5, 16.5, 12.5), r(16.5, 4.5, 53.5, 12.5)];
+        let head = Vec3::new(16., 1.15, 9.);
+        assert_eq!(cut_walls(&boxes, Vec3::new(16., 3., 13.2), head), vec![false, true, false]);
+        assert!(cut_walls(&boxes, Vec3::new(18.2, 3., 9.), head)[2], "the body is cut");
+    }
+
     #[test]
     fn the_cut_takes_the_walls_between_the_eye_and_red() {
         use firered_native_prototype::rooms::Rect;

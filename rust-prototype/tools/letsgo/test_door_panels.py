@@ -698,10 +698,10 @@ def real_half_cell_entries():
     return out
 
 
-def test_the_seventeen_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_with_every_cell_kept():
+def test_the_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_with_every_cell_kept():
     """#964 stopped the import at each of these ('the entry at [8.5, 5.0] ... is not a whole cell'): the mean of a gate's two cells is a half cell.
-    The 13 entries on 8 outdoor maps (the maps the Let's Go field import draws) give each job both cells, as the world data has them; the four
-    arrow warps between maps under the sky (Mt. Ember, Berry Forest, Pattern Bush) are open ground, no entry (BUG-26a22704)."""
+    The 13 entries on 8 outdoor maps (the maps the Let's Go field import draws) give each job both cells, as the world data has them. (WAY-KIND: the four
+    arrow warps between two maps under the sky, to Mt. Ember, Berry Forest and Pattern Bush, are open ground and no entry.)"""
     want = [
         ('route22', 'route22_gate_north', [(8, 5), (9, 5)]),
         ('route2', 'route2_gate_north', [(5, 13), (6, 13)]), ('route2', 'route2_gate_south', [(5, 51), (6, 51)]),

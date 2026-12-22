@@ -89,3 +89,15 @@ def test_a_wall_thing_is_made_by_its_tables_maker_not_the_block_its_name_falls_b
     assert rooms.piece_how({}, "Room", "barrel", {"barrel": "barrel"}, kinds["gym crest"] | {"made": "block"}) == "barrel"
     with open(os.path.join(HERE, "import_letsgo_rooms.py"), encoding="utf-8") as f:
         assert 'how = piece_how(rooms_data, name, kind, made_by_how, scoped(table["kinds"][kind], name))' in f.read()
+
+
+def test_the_fighting_dojos_windows_are_round_made_on_firereds_cells(tmp_path):
+    """Let's Go has no round window; a square one of another house stood in for FireRed's (R15: nothing swapped for another shape)."""
+    table = load(os.path.join(PROTO, "rooms.json"))
+    assert rooms.made_how(table, "SaffronCity_Dojo", "window") == "round_window"
+    size, ys = rooms.MAKERS["round_window"](str(tmp_path / "w.glb"), 1.0, 2.0)
+    assert size[0] <= 1.0 and abs(size[0] - (ys[1] - ys[0])) < 0.01 and ys[0] > 0.8, (size, ys)
+    import harbour_rules, world_fit
+    face = [v for _, m, t in world_fit.glb_triangles(str(tmp_path / "w.glb"), materials=True) for v in t]
+    cy, r = (ys[0] + ys[1]) / 2, size[0] / 2
+    assert face and max((v[0] ** 2 + (v[1] - cy) ** 2) ** 0.5 for v in face) <= r + 1e-3, "no corner outside the circle"

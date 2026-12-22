@@ -130,8 +130,8 @@ def _sheet(j, b, start, p, m):
     name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
     if 'indices' not in p or not wet_rules.GROUND(name.split('|')[0]):
         return None
-    pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3)) for v in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-    return pos, [r[0] for r in harbour_rules._accessor(j, bytes(b), start, p['indices'])], name
+    pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3)) for v in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+    return pos, [r[0] for r in harbour_rules._accessor(j, b, start, p['indices'])], name
 
 
 def apply(out, mid, fm, entry, log=print):

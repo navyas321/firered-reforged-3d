@@ -338,7 +338,7 @@ def unshare(path):
         mesh = copy.deepcopy(j['meshes'][j['nodes'][i]['mesh']])
         for p in mesh['primitives']:
             if 'indices' in p:
-                rows = [tuple(r) for r in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                rows = [tuple(r) for r in harbour_rules._accessor(j, b, start, p['indices'])]
                 p['indices'] = wet_rules._append(j, b, start, rows, p['indices'], indices=True)
         j['meshes'].append(mesh)
         j['nodes'][i]['mesh'] = len(j['meshes']) - 1
@@ -370,8 +370,8 @@ def drop_behind(path, edges):
             if 'indices' not in p or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
                 continue
             pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
-                   for v in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
-            idx = [r[0] for r in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                   for v in harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])]
+            idx = [r[0] for r in harbour_rules._accessor(j, b, start, p['indices'])]
             keep = []
             for k in range(0, len(idx) - 2, 3):
                 tri = [pos[idx[k + n]] for n in range(3)]
