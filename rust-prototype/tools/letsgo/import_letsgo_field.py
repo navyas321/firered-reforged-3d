@@ -9250,6 +9250,29 @@ def map_files(out, mid):
     return sorted(found)
 
 
+def hold_maps(out, held, mids):
+    """The files of `mids` kept in `held` before they are cleared, for a map whose part stops (`put_back_stopped`)."""
+    shutil.rmtree(held, ignore_errors=True)
+    for mid in mids:
+        os.makedirs(os.path.join(held, mid))
+        for f in stopped.owned(out, mid, MAPS):      # every file of the map, its water, bank and foam too
+            shutil.copy2(os.path.join(out, f), os.path.join(held, mid, f))
+
+
+def put_back_stopped(out, held, mids, log=print):
+    """A map of `mids` (its part stopped) stays as it was: its files were cleared before the parts while its scenery.json entry went on naming them, and Setup
+    copies `out` into the game after a run that only stopped maps (exit 3). What the stopped part left of it goes, the held files come back."""
+    for mid in mids:
+        kept = os.path.join(held, mid)
+        if not os.path.isdir(kept):
+            continue
+        for f in stopped.owned(out, mid, MAPS):
+            os.remove(os.path.join(out, f))
+        for f in os.listdir(kept):
+            shutil.copy2(os.path.join(kept, f), os.path.join(out, f))
+        log(f'field: {mid} stopped: its files are as they were before this run')
+
+
 def clear_maps(out, mids):
     """A run of some maps starts with those maps empty, as a whole run (which clears the whole folder) does: a file a map's new rows no longer make
     must not stay behind. Returns the files removed."""
@@ -9584,7 +9607,9 @@ def main(romfs, out, work, only=None, log=print):
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
-            for f in clear_maps(out, [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]):
+            clearing = [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]
+            hold_maps(out, os.path.join(work, 'held-maps'), clearing)
+            for f in clear_maps(out, clearing):
                 print(f'field: {f} is made again', flush=True)
             map_keys.forget(out, cascade.named if cascade else named)      # a map made again never keeps the key of its old files, whatever stops the run
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
@@ -9616,6 +9641,7 @@ def main(romfs, out, work, only=None, log=print):
             if cascade:
                 cascade.finish()
             field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
+            put_back_stopped(out, os.path.join(work, 'held-maps'), [m for m, step, _ in stopped.STOPPED if step == 'parts'])
             made = made_maps(named, cascade, released_ran)
             water_then_walls(out, passes_over(out, made), log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
             if cascade:
@@ -9650,6 +9676,7 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.finish()
         field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
+        put_back_stopped(out, os.path.join(work, 'held-maps'), [m for m, step, _ in stopped.STOPPED if step == 'parts'])
         # each part wrote the walls of its own maps before this water pass: written again over the maps made, now that the wet rules have edited their scenes
         water_then_walls(out, passes_over(out, made_maps(named, cascade, released_ran)), log=log, step=timeline.to)
         if cascade:
