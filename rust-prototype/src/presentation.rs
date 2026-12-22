@@ -2370,7 +2370,26 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let _slow = Slow::new("outer_ground");
     let (w, h) = (m.width() as f32, m.height() as f32);
     let edge = |x: f32, z: f32| g.at(x.clamp(-0.5, w - 0.5), z.clamp(-0.5, h - 0.5));
-    let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet, sheet);
+    let OuterGround { pos, uv, idx, sea_pos, sea_idx, walls } = outer_ground(m, &edge, beyond, sea, wet, sheet);
+    if !walls.is_empty() {
+        let (mut p, mut t, mut i) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
+        for face in &walls {
+            let first = p.len() as u32;
+            let along = if face[0][0] == face[1][0] { 2 } else { 0 };
+            for (v, top) in face.iter().zip([face[0][1], face[1][1], face[1][1], face[0][1]]) {
+                p.push(*v);
+                t.push([v[along], cliff_v(top, v[1])]);
+            }
+            i.extend([first, first + 1, first + 2, first, first + 2, first + 3, first, first + 2, first + 1, first, first + 3, first + 2]);
+        }
+        let n = p.len();
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, p)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; n])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, t)
+            .with_inserted_indices(Indices::U32(i));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+    }
     if !sea_idx.is_empty() {
         let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
         spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
@@ -2409,12 +2428,17 @@ struct OuterGround {
     idx: Vec<u32>,
     sea_pos: Vec<[f32; 3]>,
     sea_idx: Vec<u32>,
+    /// BUG-7ea60fd9: the faces under the grass's far edges (top edge first), so the land ends in a wall and never as a plain in the air over the sea.
+    walls: Vec<[[f32; 3]; 4]>,
 }
+/// How far down the face under the far edge of the outer grass goes (tiles): under the sea and the floor sheet.
+const FAR_DROP: f32 = 3.0;
 fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f32, beyond: &dyn Fn(f32, f32) -> Option<f32>, sea: &[String], wet: Option<f32>, sheet: &dyn Fn(&str, i32) -> f32) -> OuterGround {
     let (w, h) = (m.width() as f32, m.height() as f32);
     let (mut pos, mut uv, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<[f32; 2]>::new(), Vec::<u32>::new());
     let (mut sea_pos, mut sea_idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
     // One strip: from the fill's end outward over the row or column `lo..hi` of the edge on one side.
+    let mut walls = Vec::<[[f32; 3]; 4]>::new();
     let mut strip = |along_x: bool, side: f32, lo: f32, hi: f32| {
         // side: -1 (west or north) or +1 (east or south): the edge line at -0.5 or the far edge at w - 0.5 / h - 0.5.
         let name = match (along_x, side < 0.) { (true, true) => "left", (true, false) => "right", (false, true) => "up", (false, false) => "down" };
@@ -2427,10 +2451,12 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         let from = if wet.is_some() { OUTER_FROM.max(sheet(name, ((lo + hi) / 2.).round() as i32)) } else { OUTER_FROM };
         let far = if wet.is_some() && sea.is_empty() { SEA_OUTER_TO } else { OUTER_TO };
         let mut reach = far;
+        let mut stopped = None;      // the ground of the other map the strip ends at
         let mut d = from;
         while d <= far {
             let (x, z) = at(d, (lo + hi) / 2.);
-            if beyond(x, z).is_some() {
+            if let Some(ground) = beyond(x, z) {
+                stopped = Some(ground);
                 reach = d - 1.;
                 break;
             }
@@ -2438,6 +2464,24 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
         }
         if reach <= from {
             return;
+        }
+        if wet.is_none() {
+            // the face from an edge of the strip down to `low` (none where that is not below it)
+            let mut face = |a: (f32, f32), b: (f32, f32), low: Option<f32>| {
+                let (a, b) = ([a.0, edge(a.0, a.1), a.1], [b.0, edge(b.0, b.1), b.1]);
+                let foot = |p: [f32; 3]| [p[0], low.unwrap_or(p[1] - FAR_DROP), p[2]];
+                if low.is_none_or(|l| l < a[1].max(b[1]) - 0.05) {
+                    walls.push([a, b, foot(b), foot(a)]);
+                }
+            };
+            face(at(reach, lo), at(reach, hi), stopped);
+            // the first and last rows of the west and east strips: the far edge to the north and the south
+            if along_x && lo <= -OUTER_TO {
+                face(at(from, lo), at(reach, lo), None);
+            }
+            if along_x && hi >= h + OUTER_TO - 0.5 {
+                face(at(from, hi), at(reach, hi), None);
+            }
         }
         // Where the border is the sea the strip is sea, at the sea's height; else grass at the edge's own height.
         let (pos, uv, idx) = match wet {
@@ -2515,7 +2559,7 @@ fn outer_ground(m: &firered_native_prototype::Map, edge: &dyn Fn(f32, f32) -> f3
             }
         }
     }
-    OuterGround { pos, uv, idx, sea_pos, sea_idx }
+    OuterGround { pos, uv, idx, sea_pos, sea_idx, walls }
 }
 /// The tile of a corner field of sea (`outer_ground`).
 const CORNER_TILE: f32 = 4.0;
@@ -7307,6 +7351,31 @@ mod tests {
         assert!(sea.idx.is_empty(), "{} grass indices past a sea border", sea.idx.len());
         assert_eq!(sea.sea_idx.len(), grass.idx.len(), "as many sea quads as there were grass quads");
         assert!(sea.sea_pos.iter().all(|p| (p[1] - 0.9).abs() < 1e-6));
+    }
+
+    /// BUG-7ea60fd9: the grass past a land edge ends in a wall: a face down from every far edge, and from the edge at a lower map's ground.
+    #[test]
+    fn the_land_past_the_edge_ends_in_a_wall() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("pallet");
+        let (w, h) = (m.width() as f32, m.height() as f32);
+        let flat = |_: f32, _: f32| 0.0f32;
+        let none = |_: f32, _: f32| None;
+        let g = outer_ground(m, &flat, &none, &[], None, &|_, _| 0.);
+        let has = |g: &OuterGround, x: Option<f32>, z: Option<f32>, low: f32| {
+            g.walls.iter().any(|f| x.is_none_or(|x| f[0][0] == x && f[1][0] == x) && z.is_none_or(|z| f[0][2] == z && f[1][2] == z) && f[0][1] == 0. && f[2][1] == low)
+        };
+        for x in [-0.5 - OUTER_TO, w - 0.5 + OUTER_TO] {
+            assert!(has(&g, Some(x), None, -FAR_DROP), "the far end at x {x}");
+        }
+        for z in [-OUTER_TO, h + OUTER_TO] {
+            assert!(has(&g, None, Some(z), -FAR_DROP), "the far edge at z {z}");
+        }
+        let lower = |x: f32, _: f32| if x > w + 20. { Some(-1.0f32) } else { None };
+        assert!(outer_ground(m, &flat, &lower, &[], None, &|_, _| 0.).walls.iter().any(|f| f[0][0] > w + 19. && f[0][0] < w + 22. && f[2][1] == -1.0), "down to the lower map's ground");
+        let higher = |x: f32, _: f32| if x > w + 20. { Some(1.0f32) } else { None };
+        assert!(!outer_ground(m, &flat, &higher, &[], None, &|_, _| 0.).walls.iter().any(|f| f[0][0] > w + 19. && f[0][0] < w + 22.), "none up to a higher one");
+        assert!(outer_ground(m, &flat, &none, &[], Some(-0.5), &|_, _| 0.).walls.is_empty(), "the sea has no wall");
     }
 
     /// A land border (a map whose border blocks are trees or grass) is never sea: its ground past the edge stays grass.

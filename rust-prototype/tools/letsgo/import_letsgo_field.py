@@ -7828,6 +7828,8 @@ def make_exterior(mid, models, out):
     gf2glb.convert(town['tmp'], town['texdir'], whole_dst, root=root)
     cut = harbour_rules.partly_cut(harbour_rules.node_triangles(whole_dst), harbour_rules.node_triangles(town_dst))
     os.remove(whole_dst)
+    planks = harbour_rules.planks_onto_deck(town_dst, dry)
+    print(f"{mid}: {planks} vertex(es) of the town's jetty hung past the deck and stand on its edge", flush=True)
     print(f"{mid}: town pieces cut by more than a third but not all (must be 0): {len(cut)} {cut[:12]}", flush=True)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
