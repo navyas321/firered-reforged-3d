@@ -3600,6 +3600,14 @@ def _made_parts(out, parts, tops_out=False):
                     nr.append((0.0, 1.0, 0.0))
                     idx += [top + i, len(pos) - 1, top + i + 1]
                 continue
+            if solid[0] == "mesh":      # a surface already worked out: positions, normals, picture places, triangles
+                _, vs, ns, uvs, tris = solid
+                base = len(pos)
+                laid.update((base + k, u) for k, u in enumerate(uvs))
+                pos += vs
+                nr += ns
+                idx += [base + i for i in tris]
+                continue
             lo, hi = solid
             for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
                 n = [0.0, 0.0, 0.0]
@@ -4179,23 +4187,26 @@ HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's he
 LEAF_GREENS = ((52, 108, 40), (84, 148, 52), (118, 182, 66), (150, 206, 84))      # the leaf picture's greens, dark gaps to lit leaf
 
 
-def leaf_picture(folder, side=64):
+HEDGE_LEAF_GREENS = ((84, 140, 56), (120, 186, 76), (156, 216, 96), (188, 236, 120))      # FireRed's clipped hedge is a light green
+
+
+def leaf_picture(folder, side=64, greens=LEAF_GREENS, name="made_leaves.png"):
     """BUG-b8ba6bc4: a picture of small leaves that tiles, the same every run, written into `folder`: the made hedge and bush were flat dark blocks."""
     import random
     from PIL import Image
     rng = random.Random(5)
-    px = [[LEAF_GREENS[0]] * side for _ in range(side)]
+    px = [[greens[0]] * side for _ in range(side)]
     for shade, count in ((1, 90), (2, 70), (3, 30)):
         for _ in range(count):
             cx, cy, turn = rng.randrange(side), rng.randrange(side), rng.choice((-1, 1))
             for dy in range(-4, 5):
                 for dx in range(-4, 5):
                     if (dx + turn * dy) ** 2 / 32.0 + (dx - turn * dy) ** 2 / 10.0 <= 1.0:      # a pointed oval, on one slant or the other
-                        px[(cy + dy) % side][(cx + dx) % side] = LEAF_GREENS[shade]
+                        px[(cy + dy) % side][(cx + dx) % side] = greens[shade]
     im = Image.new("RGB", (side, side))
     im.putdata([c for row in px for c in row])
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "made_leaves.png")
+    path = os.path.join(folder, name)
     im.save(path)
     return path
 
@@ -4206,12 +4217,53 @@ def leaves(out, key, colour, boxes):
     return (key, tint, boxes, leaf_picture(os.path.dirname(os.path.abspath(out))))
 
 
-def hedge_piece(out, w, d, colour=None):
-    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge a single blocked cell takes where the map's own bush would have to shrink to a toy: one block the
-    cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
-    lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
-    top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
-    return _made_parts(out, [leaves(out, "hedge", colour, [(lo, hi), (top_lo, top_hi)])])
+def hedge_piece(out, w, d, colour=None, joined=""):
+    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge of one blocked cell: a rounded clipped roll, 0.45 high, in light leaves. A side named in
+    `joined` (n, e, s, w: a hedge cell lies beyond it) runs on at full height into the neighbour; an open side rounds down (BUG-b8ba6bc4, seen 12-22: blocks
+    with steps read as flat dark slabs)."""
+    high, skirt, turn, steps = 0.45, 0.2, 0.3, 10
+    open_ = [s for s in "nesw" if s not in joined]
+    edge = dict(n=lambda x, z: z + 0.5, s=lambda x, z: 0.5 - z, w=lambda x, z: x + 0.5, e=lambda x, z: 0.5 - x)
+
+    def height(x, z):
+        y = high
+        for side in open_:
+            t = max(0.0, min(edge[side](x, z), turn)) / turn
+            y = min(y, skirt + (high - skirt) * math.sqrt(1.0 - (1.0 - t) ** 2))
+        return y
+
+    at = [-0.5 + k / steps for k in range(steps + 1)]
+    pos, nr, uv, idx = [], [], [], []
+    for z in at:
+        for x in at:
+            gx, gz = (height(x + 0.01, z) - height(x - 0.01, z)) / 0.02, (height(x, z + 0.01) - height(x, z - 0.01)) / 0.02
+            ln = math.sqrt(gx * gx + 1.0 + gz * gz)
+            pos.append((x, height(x, z), z))
+            nr.append((-gx / ln, 1.0 / ln, -gz / ln))
+            uv.append((x, z))
+    row = steps + 1
+    for j in range(steps):
+        for i in range(steps):
+            a = j * row + i
+            idx += [a, a + row, a + 1, a + 1, a + row, a + row + 1]
+    for side in open_:
+        out_n = dict(n=(0.0, 0.0, -1.0), s=(0.0, 0.0, 1.0), w=(-1.0, 0.0, 0.0), e=(1.0, 0.0, 0.0))[side]
+        line = [dict(n=(t, -0.5), s=(t, 0.5), w=(-0.5, t), e=(0.5, t))[side] for t in at]
+        first = len(pos)
+        for x, z in line:
+            for y in (0.0, height(x, z)):
+                pos.append((x, y, z))
+                nr.append(out_n)
+                uv.append((x + z, y))
+        for k in range(steps):
+            a = first + 2 * k
+            quad = (a, a + 2, a + 3, a + 1)
+            if side in "ne":      # (wound to face outwards)
+                quad = quad[::-1]
+            idx += [quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]]
+    tint = tuple(min(1.0, c / g) for c, g in zip(colour, HEDGE_GREEN)) if colour else (1.0, 1.0, 1.0, 1.0)
+    picture = leaf_picture(os.path.dirname(os.path.abspath(out)), greens=HEDGE_LEAF_GREENS, name="made_hedge_leaves.png")
+    return _made_parts(out, [("hedge", tint, [("mesh", pos, nr, uv, idx)], picture)])
 
 
 def sea_rock_piece(out, w, d, colour=None):
@@ -4351,6 +4403,19 @@ def letsgo_statue(out, models, unit=None):
     return True
 
 
+def hedge_sides(fm, cell):
+    """The sides (n, e, s, w) of a made hedge's cell with another cell of a flat hedge beyond them."""
+    import area_rules  # (lazily: area_rules imports this module the same way)
+    x, z = cell
+    got = ""
+    for side, (dx, dz) in (("n", (0, -1)), ("e", (1, 0)), ("s", (0, 1)), ("w", (-1, 0))):
+        a, b = x + dx, z + dz
+        if 0 <= b < len(fm["tiles"]) and 0 <= a < len(fm["tiles"][0]) and fm["tiles"][b][a] == "X" and area_rules.line_kind(fm, a, b) == "hedge" \
+                and not area_rules.round_bush(fm, a, b):
+            got += side
+    return got
+
+
 def made_fill(made, out, fm, cell, models=None):
     """One cell of a made fill (`made`, area_rules.MADE_LINES) written to `out`: a hedge in its green; a kerb or a statue in the colour of FireRed's metatile
     on `cell` (tile-colours.json). A statue is Let's Go's own where the models can be read."""
@@ -4358,7 +4423,7 @@ def made_fill(made, out, fm, cell, models=None):
         import area_rules  # (lazily: area_rules imports this module the same way)
         x, z = cell
         bush = area_rules.round_bush(fm, x, z) or (not area_rules.line_kind(fm, x, z) and fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff in (fm.get('bush_metatiles') or ()))
-        return (bush_piece if bush else hedge_piece)(out, 1.0, 1.0)
+        return bush_piece(out, 1.0, 1.0) if bush else hedge_piece(out, 1.0, 1.0, joined=hedge_sides(fm, cell))
     if made == 'memorial':
         return memorial_piece(out, 1.0, 1.0, sand=memorial_sand(fm, cell))
     if made == 'statue' and letsgo_statue(out, models):

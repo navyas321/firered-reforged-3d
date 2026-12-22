@@ -91,3 +91,38 @@ def test_a_short_pillar_is_round_and_stands_inside_its_cell(tmp_path):
             assert j["accessors"][p["attributes"]["POSITION"]]["count"] > 40, "round, not boxes"
             r, g, b = j["materials"][p["material"]]["pbrMetallicRoughness"]["baseColorFactor"][:3]
             assert min(r, g, b) > 0.8, "white"
+
+
+def test_a_made_hedge_is_a_rounded_roll_that_runs_on_into_its_neighbours(tmp_path):
+    """BUG-b8ba6bc4 (seen wrong 12-22): a row of flat dark blocks. FireRed's hedge is one rounded light roll: a side with a hedge beyond it runs on at full
+    height, an open side rounds down to the ground."""
+    def points(joined):
+        out = str(tmp_path / ("h%s.glb" % joined))
+        rooms.hedge_piece(out, 1.0, 1.0, joined=joined)
+        data = open(out, "rb").read()
+        n = struct.unpack_from("<I", data, 12)[0]
+        j, binary = json.loads(data[20:20 + n]), data[28 + n:]
+        a = j["accessors"][j["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+        at = j["bufferViews"][a["bufferView"]].get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<3f", binary, at + 12 * k) for k in range(a["count"])]
+
+    row = points("ew")
+    top = lambda pts, x, z: max(p[1] for p in pts if abs(p[0] - x) < 1e-6 and abs(p[2] - z) < 1e-6)
+    assert abs(top(row, 0.5, 0.0) - top(row, 0.0, 0.0)) < 1e-6 and abs(top(row, -0.5, 0.0) - 0.45) < 1e-6, "runs on"
+    assert top(row, 0.0, 0.5) < 0.3 and top(row, 0.0, -0.5) < 0.3, "rounded down on the open sides"
+    alone = points("")
+    assert top(alone, 0.5, 0.0) < 0.3 and abs(top(alone, 0.0, 0.0) - 0.45) < 1e-6
+    heights = sorted({round(p[1], 3) for p in alone})
+    assert len(heights) > 4, "rounded, not two steps"
+    assert min(rooms.HEDGE_LEAF_GREENS[0]) >= 0 and sum(rooms.HEDGE_LEAF_GREENS[1]) > sum(rooms.LEAF_GREENS[1]), "FireRed's hedge is light"
+
+
+def test_a_hedge_cell_is_made_joined_to_the_hedges_beside_it(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(rooms, "hedge_piece", lambda *a, joined="", **k: seen.append(joined))
+    import area_rules
+    monkeypatch.setattr(area_rules, "line_kind", lambda fm, x, z: "hedge")
+    monkeypatch.setattr(area_rules, "round_bush", lambda fm, x, z: False)
+    fm = dict(tiles=["...", "XXX", "..."], cells=[1] * 9, tilesets=["a", "b"])
+    rooms.made_fill("hedge", str(tmp_path / "a.glb"), fm, (1, 1))
+    assert seen == ["ew"] and rooms.hedge_sides(fm, (0, 1)) == "e"
