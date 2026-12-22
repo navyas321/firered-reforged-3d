@@ -203,6 +203,8 @@ pub mod quest_log_snapshot;
 pub mod quest_log_tap;
 pub mod quest_log_hook;
 pub mod quest_log_continue;
+pub mod quest_log_screen;
+pub mod quest_log_events;
 pub mod quest_log_play;
 pub mod rules_rows;
 pub mod ma0;
