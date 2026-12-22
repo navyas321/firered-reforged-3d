@@ -96,6 +96,23 @@ def shell_floor_allowed(room_name, kinds):
     return "Gym" not in room_name and not any(k in SIGNS for k in kinds)
 
 
+def covers_cells(flat, cells):
+    """Whether the triangles `flat` [((x, z), (x, z), (x, z))], in cells, lie under the middle of every cell of `cells` [(x, z)] (the walked ones). A model's floor
+    with a hole in it (the Champion room's, lent to the Indigo Center) would show black there, since the game lays no floor of its own under a shell's."""
+    todo = {(x + 0.5, z + 0.5) for x, z in cells}
+    for a, b, c in flat:
+        d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
+        if abs(d) < 1e-9:
+            continue
+        lo, hi = (min(a[0], b[0], c[0]), min(a[1], b[1], c[1])), (max(a[0], b[0], c[0]), max(a[1], b[1], c[1]))
+        for x, z in [p for p in todo if lo[0] <= p[0] <= hi[0] and lo[1] <= p[1] <= hi[1]]:
+            u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (z - c[1])) / d
+            v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / d
+            if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                todo.discard((x, z))
+    return not todo
+
+
 def side_cells(box, side):
     """The cells just beyond `side` of FireRed's floor box ((x0, x1), (z0, z1), in cells)."""
     (x0, x1), (z0, z1) = box

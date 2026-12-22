@@ -1,0 +1,9 @@
+{
+  "id": "a-floor-with-a-hole-is-not-laid",
+  "areas": [
+    "IndigoPlateau_PokemonCenter_1F"
+  ],
+  "at": "1.4.0",
+  "changes": "A black hole stood in the Indigo Center's floor",
+  "gains": "A whole floor in the Indigo Center"
+}
