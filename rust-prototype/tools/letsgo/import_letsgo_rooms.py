@@ -3143,6 +3143,46 @@ def wall_texture(model, texdir):
     return t, cells_per_repeat(span, t), round(area[t] / sum(area.values()), 2)
 
 
+WALL_DARK = 0.6         # a wall picture under this share of the brightness of FireRed's own wall tiles is not that wall
+WALL_SHARE = 0.05       # a picture with less of the upright faces than this is no wall of the room
+
+
+def wall_by_colour(area, pick, texdir, want, named=None):
+    """walls-as-plain-dark-blocks (BUG-7a7a3d19): `pick`, the wall picture by shape (most area), unless its mean colour is far darker than FireRed's wall tiles
+    (`want`, rgb): then the picture of the model's part called wall (`named`) where that is light enough, else the picture of `area` (wall-height area by
+    picture) nearest that colour."""
+    if want is None:
+        return pick
+    from PIL import Image
+
+    def mean(t):
+        path = os.path.join(texdir, t + ".png")
+        return Image.open(path).convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0)) if os.path.exists(path) else None
+    light = lambda c: 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+    now = mean(pick)
+    if now is None or light(now) >= WALL_DARK * light(want):
+        return pick
+    called = mean(named) if named else None
+    if called is not None and light(called) >= WALL_DARK * light(want):
+        return named
+    far = lambda c: sum((a - b) ** 2 for a, b in zip(c, want))
+    total = sum(area.values())
+    near = [(far(c), t) for t in area for c in [mean(t)] if c is not None and area[t] >= WALL_SHARE * total]
+    return min(near + [(far(now), pick)])[1]
+
+
+def fr_wall_tone(proto, fr, plan):
+    """FireRed's colour of a room's walls: the mean over the blocked cells no piece holds that stand with an open cell to their south (the faces one sees)."""
+    if not fr:
+        return None
+    w, h = len(fr["tiles"][0]), len(fr["tiles"])
+    held = {tuple(c) for p in plan for c in p["cells"]}
+    solid = lambda x, z: fr["cells"][z * w + x] >> 10 & 3
+    tones = [cell_tone(proto, fr, [(x, z)]) for z in range(h - 1) for x in range(w) if solid(x, z) and not solid(x, z + 1) and (x, z) not in held]
+    tones = [t for t in tones if t]
+    return tuple(255 * sum(t[i] for t in tones) / len(tones) for i in range(3)) if tones else None      # (cell_tone is 0..1, a picture 0..255)
+
+
 def textures_for(romfs, folder, work):
     texdir = os.path.join(work, "tex", "rooms_" + folder)
     pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
@@ -5126,6 +5166,13 @@ def make_rooms(run, rooms, log=print, announce=None):
         t, cells, share = wall_texture(own, texdir)
         named = own.surface("wall")
         before = base_texture(own, texdir, named)[0] if named is not None else None
+        if t:
+            area, span, _, _ = wall_measure(own, texdir)
+            lighter = wall_by_colour(area, t, texdir, fr_wall_tone(proto, world.get(name), plans.get(name, [])), named=before)
+            if lighter != t:
+                log(f"rooms: {name}: wall picture {lighter}, not {t}: far darker than FireRed's own wall (walls-as-plain-dark-blocks)")
+                t, cells = lighter, cells_per_repeat(span, lighter) if lighter in span else base_texture(own, texdir, named)[1]
+                share = round(area.get(lighter, 0.0) / sum(area.values()), 2)
         if t:
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file), "wall"))      # vermilion-gym-machines: copied by plain_wall
