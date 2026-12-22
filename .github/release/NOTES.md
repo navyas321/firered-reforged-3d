@@ -195,7 +195,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Flat dark sheets lie or hang on the way in places, as on Route 7 and by the side door of Pewter's museum.
 - Maps: On Cinnabar Island loose leaves float in the air by the Pokémon Center.
 - Maps: In Berry Forest and Pattern Bush, tall trunks stand with no crowns.
-- Maps: Some Sevii lawns float on the sea with no bank, as in the Water Labyrinth.
 - Maps: Outside Navel Rock grey wedges show beside RED, the grass edges are jagged and a dark slit stands in a wall.
 - Maps: In the Safari Zone a dark block stands in the building's doorway, and rails lie across one way out.
 - Maps: In Viridian Forest, tall trunks end flat against the sky, with no crowns.
