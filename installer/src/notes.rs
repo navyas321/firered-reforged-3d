@@ -137,9 +137,6 @@ pub struct Note {
     pub date: String,
     pub sources: Vec<Source>,
     pub counts: String,
-    /// The areas (maps, or rooms) the import could not finish: each one's own rule stopped (stop-named-not-fatal). The note does not say them up to date: the next
-    /// update makes them again, alone, and the group is `Damaged` until then.
-    pub stopped: Vec<String>,
 }
 
 /// SHA-1 of the size and the first and last MiB: tells "the same file" from "a different file"
@@ -174,7 +171,7 @@ impl Note {
     /// A note that says a recipe number alone, as the versions before the rows wrote it (and as an install without
     /// notes is read from its files).
     pub fn numbered(group: &str, recipe: u32) -> Note {
-        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new(), stopped: Vec::new() }
+        Note { group: group.into(), recipe, rows: Vec::new(), version: String::new(), date: String::new(), sources: Vec::new(), counts: String::new() }
     }
 
     /// This note as a version before the rows wrote it at `recipe`: the number alone, the rest kept.
@@ -188,7 +185,7 @@ impl Note {
 
 fn note_json(n: &Note) -> serde_json::Value {
     serde_json::json!({
-        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts, "stopped": n.stopped,
+        "group": n.group, "recipe": n.recipe, "rows": n.rows, "version": n.version, "date": n.date, "counts": n.counts,
         "sources": n.sources.iter().map(|s| serde_json::json!({"name": s.name, "size": s.size, "fingerprint": s.fingerprint})).collect::<Vec<_>>(),
     })
 }
@@ -203,7 +200,6 @@ fn note_from(v: &serde_json::Value) -> Option<Note> {
         version: v["version"].as_str().unwrap_or_default().into(),
         date: v["date"].as_str().unwrap_or_default().into(),
         counts: v["counts"].as_str().unwrap_or_default().into(),
-        stopped: v["stopped"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect(),
         sources: v["sources"]
             .as_array()
             .into_iter()
@@ -279,22 +275,7 @@ pub fn note(group: &str, sources: Vec<Source>, counts: &str) -> Note {
         date: today(),
         sources,
         counts: counts.into(),
-        stopped: Vec::new(),
     }
-}
-
-/// `n` with the areas that stopped in this import (`now`) and those an earlier note left stopped that this import did not make again (`areas`: the areas
-/// it was made for; None: the whole group, so an earlier note's are all made again). The next update makes the areas of the note's `stopped` again.
-pub fn with_stopped(mut n: Note, old: &[Note], areas: Option<&[String]>, now: Vec<String>) -> Note {
-    let mut stopped: Vec<String> = match (old.iter().find(|o| o.group == n.group), areas) {
-        (Some(o), Some(made)) => o.stopped.iter().filter(|a| !made.contains(a)).cloned().collect(),
-        _ => Vec::new(),
-    };
-    stopped.extend(now);
-    stopped.sort();
-    stopped.dedup();
-    n.stopped = stopped;
-    n
 }
 
 /// Today's date as YYYY-MM-DD (UTC), from the system clock.
@@ -480,7 +461,7 @@ fn status_of(table: Vec<Recipe>, dir: &Path) -> Vec<(Recipe, State, u32)> {
                 None => State::NotAdded,
                 Some(n) if r.lacks_a_row_of(n) => State::MadeByNewer,
                 Some(n) => match r.missing(n) {
-                    rows if rows.is_empty() && (files_missing(dir, &r) || !n.stopped.is_empty()) => State::Damaged,      // areas that stopped are not up to date
+                    rows if rows.is_empty() && files_missing(dir, &r) => State::Damaged,
                     rows if rows.is_empty() => State::UpToDate,
                     rows => State::CanBeImproved(rows),
                 },
@@ -513,7 +494,7 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     let all: Vec<Recipe> = table.into_iter().filter(|r| r.from == from).collect();
     let mut make: Vec<bool> = all
         .iter()
-        .map(|r| again || files_missing(dir, r) || notes.iter().any(|n| n.group == r.group && !n.stopped.is_empty() && !n.sources.is_empty() && key(&n.sources) == given) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
+        .map(|r| again || files_missing(dir, r) || !notes.iter().any(|n| n.group == r.group && r.missing(n).is_empty() && !n.sources.is_empty() && key(&n.sources) == given))
         .collect();
     // A group that reads what another makes is made with it (`needs`), however long the chain.
     loop {
@@ -573,11 +554,10 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
         return None;
     }
     let missing = r.missing(note);
-    if missing.is_empty() && note.stopped.is_empty() {
+    if missing.is_empty() {
         return None;
     }
-    // The areas a past run could not finish are made again with the rows' (alone, when no row is lacking).
-    let mut areas: Vec<String> = note.stopped.clone();
+    let mut areas: Vec<String> = Vec::new();
     for row in &missing {
         if row.areas.len() == 1 && row.areas[0] == NO_AREAS {
             continue;
@@ -707,8 +687,7 @@ mod tests {
         assert_eq!(of("firered_music"), Vec::<String>::from(["Battle and victory music".into(), "Every town's and route's own music".into(), "Music that repeats without a gap".into(), "FireRed's sound effects, fanfares and every Pokémon's cry".into(), "The music FireRed plays when you catch a Pokémon".into(), "The music of NEW GAME's opening and the songs trainers play when they spot you (your game's music is made again, about twenty seconds)".into(), "The songs the scenes play: the rival's themes, OAK's song and the others the story asks for".into(), "The song you hear while you ride".into(), "The songs of Silph Co. and Cinnabar Island, and of the fight with a legendary Pokémon".into(), "The songs of One, Two and Three Island, Kindle Road and Mt. Ember".into(), "The songs of Route 23, Victory Road, the Indigo Plateau and the Pokémon League, and of the credits".into(), "The song of the fight with MEWTWO".into(), "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)".into(), "The songs of the fights with a Gym Leader, an Elite Four member and the Champion, and the song after beating a Gym Leader or the Champion".into()]));
         // Its people are recipe 1's: the update offers recipe 2's eyes (MR-8) and recipe 3's Let's Go model of
         // everyone (BL-3109, PM-11).
-        // The words of the people group's rows are listed here: a new row (the seven balls in their own colours, 1.3.2) adds its words.
-        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into(), "The seven Poke Balls Let's Go has no model of (SAFARI, NET, DIVE, NEST, REPEAT, TIMER, LUXURY) are made from the nearest Let's Go ball with FireRed's own colours on the ball's picture, each different from the others".into()]));
+        assert_eq!(of("letsgo_people"), Vec::<String>::from(["The player's and everyone's eyes as they should be".into(), "Everyone FireRed places drawn by Let's Go's own model of them: Mom, the nurses, the clerks, every trainer and the townspeople".into(), "The real balls: Let's Go's own POKé BALL, GREAT BALL, ULTRA BALL, MASTER BALL and PREMIER BALL in battle".into(), "Trainers stand ready in a battle, throw their POKé BALL to send a Pokémon out and slump when they lose, as in Let's Go".into(), "People you talk to stand still, face you and talk with Let's Go's own talking move while their line is on the screen; everyone keeps their true shape wherever clothes or hands move".into(), "The people and the things FireRed places made again: Let's Go's own fossil and amber and the Pewter Museum's two fossil exhibits, and nothing that is not a person drawn as one; and RED's riding motions on every Pokémon Let's Go lets you ride".into(), "RED on a bicycle: Let's Go's own bicycle from its Bike Shop, with RED riding it when he has no Pokemon to ride, its wheels and pedals turning as he goes".into(), "People walk with their feet planted only while they are on the ground going back, so they slide less".into(), "People's models no longer hold a second, unused copy of most of their pictures".into(), "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them".into(), "The Scientist class's own model (Let's Go's researcher) is made: a trainer of a class Let's Go models itself is drawn as that class, on the map and in its battle, not as the person FireRed lends it".into(), "A scientist placed on a map is drawn as Let's Go's own researcher (the model the Scientist trainer class already wears), no longer as the lab townsman".into()]));
         // The item pictures came in 0.19.0 (ADDED_LATER): this install has Let's Go's people and FireRed's music, so an update makes
         // both item groups, every row.
         for g in ["letsgo_items", "firered_items"] {
@@ -1267,32 +1246,6 @@ mod tests {
                 assert!(row["areas"] == "all" || row["areas"] == NO_AREAS || row["areas"] == REFRESH_AREAS || row["areas"].as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|x| x.is_string())), "{id}: areas is \"all\", \"none\", \"numbers\" or a list of names");
             }
         }
-    }
-
-    /// stop-named-not-fatal: a note that names stopped areas is not up to date: its group is made again, for those areas alone, until they are made whole.
-    #[test]
-    fn areas_that_stopped_are_made_again_alone_and_the_note_is_not_up_to_date() {
-        let dir = std::env::temp_dir().join(format!("fr3d-stopped-note-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let src = vec![Source { name: "a".into(), size: 1, fingerprint: "f".into() }];
-        let whole = note("letsgo_scenery", src.clone(), "");
-        let stopped = with_stopped(whole.clone(), &[], None, vec!["route12".into(), "pewter".into(), "route12".into()]);
-        assert_eq!(stopped.stopped, vec!["pewter".to_string(), "route12".to_string()]);
-        write(&dir, &[stopped.clone()]).unwrap();
-        assert_eq!(read(&dir).into_iter().find(|n| n.group == "letsgo_scenery").unwrap().stopped, stopped.stopped, "the note keeps them");
-        let table = recipes();
-        let r = table.iter().find(|r| r.group == "letsgo_scenery").unwrap();
-        assert!(r.missing(&stopped).is_empty(), "no row is lacking: only the stopped areas make the group again");
-        let again = to_make_of(table.clone(), &dir, "Let's Go", &src, false);
-        let g = again.iter().find(|g| g.group == "letsgo_scenery").expect("a group with stopped areas is made again");
-        assert_eq!(status_of(table.clone(), &dir).into_iter().find(|(r, _, _)| r.group == "letsgo_scenery").unwrap().1, State::Damaged);
-        // whole when it cannot be made by area (its manifest is not there): the areas are only a narrowing of what is made
-        assert!(g.areas.is_none() || g.areas == Some(vec!["pewter".to_string(), "route12".to_string()]));
-        // a later run that made pewter again leaves route12 stopped; a whole run starts the list over
-        let next = with_stopped(whole.clone(), &[stopped.clone()], Some(&["pewter".to_string()]), vec![]);
-        assert_eq!(next.stopped, vec!["route12".to_string()]);
-        assert!(with_stopped(whole, &[stopped], None, vec![]).stopped.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The note an older version wrote for `group`: the number before the last, and no rows.

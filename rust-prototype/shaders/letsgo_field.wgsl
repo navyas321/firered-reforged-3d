@@ -553,7 +553,7 @@ fn fire(in: VertexOutput) -> vec4<f32> {
         if ((lg.flags & F_T5) != 0u) {
             m1 = textureSample(t5_tex, t5_smp, uv + lg.scroll_b.zw * t).r;
         }
-        if (m0 * m1 < FLAME_CUT) {
+        if (max(m0, m1) < FLAME_CUT) {
             discard;
         }
 #ifdef VERTEX_UVS_B

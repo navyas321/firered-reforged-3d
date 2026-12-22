@@ -3704,6 +3704,17 @@ def statue_piece(out, w, d, colour=None):
     return _made_parts(out, [("plinth", tone(colour, (0.58, 0.56, 0.52, 1.0), 0.8), plinth), ("figure", tone(colour, (0.72, 0.70, 0.66, 1.0), 1.1), figure)])
 
 
+HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's hedge bush when no colour is given)
+
+
+def hedge_piece(out, w, d, colour=None):
+    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge a single blocked cell takes where the map's own bush would have to shrink to a toy: one block the
+    cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
+    lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
+    top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
+    return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
+
+
 def glb_box(path):
     """The (min, max) corners of every position a glb holds, in its own units."""
     import struct
