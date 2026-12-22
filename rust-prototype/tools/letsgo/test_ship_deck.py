@@ -86,7 +86,7 @@ def test_the_lounger_lies_along_its_two_cells_with_its_back_at_the_head(tmp_path
 
 
 # Test 7: the room step to its end. M as FireRed's data holds it (metatile 001 sea, 002 the plank strip, 003 hull), with a made scene of the parts it uses.
-TABLE = {"rows": [{"tileset": "T", "ids": [i], "kind": k} for i, k in (("001", "sea"), ("002", "railing"), ("003", "ship hull"))]}
+TABLE = {"rows": [{"tileset": "T", "ids": [i], "kind": k} for i, k in (("001", "sea"), ("002", "railing"), ("003", "ship hull"), ("004", "pier"))]}
 
 
 def fr_map():
@@ -103,8 +103,7 @@ def box(name, material, x0, x1, y0, y1, z0, z1):
             f(p(x0, y0, z1), p(x0, y0, z0), p(x0, y1, z0), p(x0, y1, z1)), f(p(x1, y0, z0), p(x1, y0, z1), p(x1, y1, z1), p(x1, y1, z0))]
 
 
-def test_the_room_step_runs_to_its_end_and_builds_the_deck_on_the_cells(tmp_path):
-    import json
+def run_room(tmp_path, fr):
     import shutil
     from unittest import mock
     import import_letsgo_rooms as R
@@ -123,7 +122,13 @@ def test_the_room_step_runs_to_its_end_and_builds_the_deck_on_the_cells(tmp_path
     os.makedirs(work)
     room = {"map": "Made_Deck", "letsgo": "t/t"}
     with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
-        entry = R.scene_room("romfs", room, fr_map(), dest, work, lambda *a: None, [], TABLE, kinds=KINDS)
+        entry = R.scene_room("romfs", room, fr, dest, work, lambda *a: None, [], TABLE, kinds=KINDS)
+    return entry, dest
+
+
+def test_the_room_step_runs_to_its_end_and_builds_the_deck_on_the_cells(tmp_path):
+    import world_fit
+    entry, dest = run_room(tmp_path, fr_map())
     scene = os.path.join(dest, "Made_Deck_scene.glb")
     left = {str(n).split("/")[-1] for n, _, _ in world_fit.glb_triangles(scene, materials=True)}
     assert all(("umi_panel" in n or "bollard" in n) for n in left) and left, left
@@ -179,3 +184,27 @@ def test_each_cargo_stack_is_its_own_box():
     got = R._one_stack_a_cell(plan)
     assert [(r["kind"], r["cells"], r["size"]) for r in got] == [("crates", [[15, 12]], [0.92, 0.92]), ("crates", [[15, 13]], [0.92, 0.92]), ("table", [[8, 7]], [0.92, 0.92])]
     assert got[0]["side"] == "north"
+
+
+def test_the_pier_firered_draws_reaches_the_ships_side(tmp_path):
+    import world_fit
+    fr = fr_map()
+    for x in range(4):
+        fr["cells"][x] = 4
+    entry, dest = run_room(tmp_path, fr)
+    pier = [e for e in entry["deck_pieces"] if e["kind"] == "pier"]
+    assert len(pier) == 1
+    tris = [t for _, _, t in world_fit.glb_triangles(os.path.join(dest, os.path.basename(pier[0]["path"])), materials=True)]
+    top = [t for t in tris if all(abs(v[1] + 6.0) < 1e-6 for v in t)]
+
+    def on(p, t):
+        s = [(t[(k + 1) % 3][0] - t[k][0]) * (p[1] - t[k][2]) - (t[(k + 1) % 3][2] - t[k][2]) * (p[0] - t[k][0]) for k in range(3)]
+        return all(x >= -1e-6 for x in s) or all(x <= 1e-6 for x in s)
+    # the kept pier ends north of the ship: the made stretch carries it on at its own height to the hull's side, over every column of FireRed's pier cells
+    end = -10 + entry["scene"]["at"][2]
+    z = end + 0.1
+    while z < 0.5 - 0.2:
+        for x in range(4):
+            assert any(on((x, z), t) for t in top), (x, z)
+        z += 0.5
+    assert max(v[2] for t in tris for v in t) <= 0.5 - 0.17 + 1e-6, "not into the hull"

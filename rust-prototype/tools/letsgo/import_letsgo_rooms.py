@@ -5064,6 +5064,10 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         built.append(_deck_entry("ship", ship_file))
         rail_file = _deck_rail_file(whole, work, dest, room["map"], floor_y, ship_deck.rail_lines(poly, open_sides, cabin), log)
         built.append(_deck_entry("railing", rail_file))
+        if any(kind_at((x, z)) == "pier" for z in range(h) for x in range(w)):
+            file = room["map"] + "_pier.glb"
+            if ship_deck_glb.pier(whole, os.path.join(dest, file), at, min(p[1] for p in poly) - ship_deck_glb.LEDGE):
+                built.append(_deck_entry("pier", file))
         roof = _roof_tone(proto, fr, cabin)
         for i, run in enumerate(runs):
             file = f"{room['map']}_cabin_{i}.glb"

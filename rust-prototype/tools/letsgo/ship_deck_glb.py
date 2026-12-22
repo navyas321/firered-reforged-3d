@@ -288,6 +288,72 @@ def rail(span_glb, post_glb, lines, dst):
     _save(dst, j, binary, a + b, "deck_rail")
 
 
+def _clip_z(tri, lo, hi):
+    """The part of a triangle of vertex tuples between z `lo` and `hi`, as triangles."""
+    poly = list(tri)
+    for edge, keep_above in ((lo, True), (hi, False)):
+        out = []
+        for a, b in zip(poly, poly[1:] + poly[:1]):
+            ina, inb = (a[2] >= edge) == keep_above or a[2] == edge, (b[2] >= edge) == keep_above or b[2] == edge
+            if ina:
+                out.append(a)
+            if ina != inb:
+                k = (edge - a[2]) / (b[2] - a[2])
+                out.append(tuple(x + (y - x) * k for x, y in zip(a, b)))
+        poly = out
+        if len(poly) < 3:
+            return []
+    return [(poly[0], poly[i], poly[i + 1]) for i in range(1, len(poly) - 1)]
+
+
+def pier(whole, dst, at, target_z, step=8.0):
+    """FireRed draws its pier beside the whole north of the deck; Let's Go's ends short of the ship once the ship's side is on FireRed's. The pier's own
+    last stretch (its deck, sides, posts and rope: what lies within its bollards' span) is carried on to `target_z`, at its own height. `at` is where the
+    scene's origin stands. Writes `dst` and returns True; False when the pier already reaches it."""
+    j, binary = _read(whole)
+    nodes = j["nodes"]
+
+    def meshes(i):
+        return ([nodes[i]["mesh"]] if "mesh" in nodes[i] else []) + [m for c in nodes[i].get("children", []) for m in meshes(c)]
+    span = [_values(j, binary, p["attributes"]["POSITION"], 3) for i, n in enumerate(nodes) if "bollard" in n.get("name", "")
+            for m in meshes(i) for p in j["meshes"][m]["primitives"]]
+    if not span:
+        return False
+    x0, x1 = min(v[0] for s in span for v in s) - UNIT, max(v[0] for s in span for v in s) + UNIT
+    mine = []
+    for mesh in j["meshes"]:
+        for p in mesh["primitives"]:
+            name = j["materials"][p["material"]].get("name", "") if "material" in p else ""
+            pos = _values(j, binary, p["attributes"]["POSITION"], 3)
+            if not name.startswith(("sea", "wave")) and all(x0 <= v[0] <= x1 and v[1] <= -UNIT for v in pos):      # (a cell or more under the planks: what keep_below keeps)
+                mine.append(p)
+    end = max(v[2] for p in mine for v in _values(j, binary, p["attributes"]["POSITION"], 3)) / UNIT + at[2]
+    if end >= target_z - 1e-6:
+        return False
+    prims = []
+    for p in mine:
+        sizes = _lender(j, p)
+        names = [k for k in KEYS if k in sizes]
+        cols = [_values(j, binary, p["attributes"][k], sizes[k]) for k in names]
+        verts = []
+        for i in range(len(cols[0])):
+            v = [c for col in cols for c in col[i]]
+            v[0], v[1], v[2] = v[0] / UNIT + at[0], v[1] / UNIT + at[1], v[2] / UNIT + at[2]
+            verts.append(tuple(v))
+        idx = _indices(j, binary, p)
+        tris, cur = [], end
+        while cur < target_z - 1e-6:
+            d = min(step, target_z - cur)
+            shift = cur - (end - d)
+            for t in range(0, len(idx) - 2, 3):
+                for tri in _clip_z([verts[idx[t + k]] for k in range(3)], end - d, end):
+                    tris.append(tuple(v[:2] + (v[2] + shift,) + v[3:] for v in tri))
+            cur += d
+        prims.append((p["material"], names, [sizes[k] for k in names], tris))
+    _save(dst, j, binary, prims, "deck_pier")
+    return True
+
+
 def cabin(whole, dst, run, high, roof_rgb):
     """One closed box over `run` (x0, x1, z0, z1), `high` cells, faces looking out: white hull walls, a roof in `roof_rgb` inside a white rim."""
     j, binary = _read(whole)
