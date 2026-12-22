@@ -4061,7 +4061,8 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
             else:
                 if os.path.exists(os.path.join(dest, run_file)):
                     os.remove(os.path.join(dest, run_file))
-                if k in cornered:
+                # (only a counter's open corner stops the import: another kind's cells with no bar take whole copies of its piece, furn-fill-true-size)
+                if k in cornered and k == "counter":
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
