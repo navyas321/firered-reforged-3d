@@ -2142,6 +2142,34 @@ def footprint_fit(cluster, fm, ground, free=(), strict=False):
     return out
 
 
+ROOF_REACH = 0.3     # a trunk with a building over it and over this far round it stands inside the building, not under an eave
+
+
+def tree_under_roof(parts, houses, reach=ROOF_REACH):
+    """A town tree that stands inside a building (Celadon's store front: a Let's Go street tree whose trunk the placed store covers, its crown
+    coming out of the wall as a loose bush; Route 8's gate: the leaves hung in the doorway): a building triangle higher than the trunk lies
+    over the trunk's middle and over the four points `reach` tiles round it. A tree beside a house, or under its eaves, has at least one of
+    them open. The crown may stand above the roof (the gate's tree does): the trunk says where the tree stands."""
+    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
+    tx = sum(p['centre'][0] for p in trunks) / len(trunks)
+    tz = sum(p['centre'][1] for p in trunks) / len(trunks)
+    top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
+    roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
+
+    def over(x, z):
+        for a, b, c in roof:
+            d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+            if abs(d) < 1e-9:
+                continue
+            l1 = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / d
+            l2 = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / d
+            if min(l1, l2, 1 - l1 - l2) >= -1e-9:
+                return True
+        return False
+
+    return all(over(tx + dx, tz + dz) for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)))
+
+
 def tree_fit(parts, fm, ground, free=(), strict=False):
     """SF-15: a tree whose trunk stands on a cell FireRed blocks, with parts below head height over a cell one walks on: centred on
     its trunk's cell and scaled down on the ground (x and z, about the cell's middle) by up to 15% to the first scale that leaves
@@ -3564,7 +3592,8 @@ def signs_under_water(fm, cover, dry):
 
 
 # safari-hill-lumps-133 (BUG-18fb0872): the metatiles of the Safari Zone's big trees (secondary/fuchsia_city): crowns, trunks and the foot round them
-SAFARI_BIG_TREES = frozenset(640 + n for n in (118, 119, 125, 126, 127, 133, 134, 135, 141, 142, 143, 147, 149, 150, 151, 152, 154, 159, 160, 161, 162, 163, 166, 167))
+SAFARI_BIG_TREES = frozenset(640 + n for n in (117, 118, 119, 125, 126, 127, 133, 134, 135, 141, 142, 143, 147, 149, 150, 151, 152, 154, 159, 160, 161, 162, 163, 164, 165, 166, 167))
+BIG_TREE_HIGH = 1.2      # tiles; a tree piece lower than this is a hedge or a bush: a big tree's cell takes it only where no tree fits
 
 
 def fill_kind(fm, x, z):
@@ -4117,17 +4146,26 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 if kind not in pools:
                     pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
                 near = ranked(pools[kind], x, z)
-                chosen = first(near, FILL_SCALES, x, z)
-                far = []
+                chosen, far, tall_shrunk = None, [], False
+                if kind == 'tree' and (fm['cells'][z * len(fm['tiles'][0]) + x] & 0x3ff) in SAFARI_BIG_TREES and 'secondary/fuchsia_city' in (fm.get('tilesets') or ()):
+                    tall = lambda pool: [s for s in pool if _thing_high(s[1], 1.0) >= BIG_TREE_HIGH]
+                    tiers = [tall(near)] + ([tall(ranked(late_pool(kind), x, z))] if more is not None else [])
+                    for scales in (FILL_SCALES, FILL_SHRINK):
+                        chosen = chosen or next((c for c in (first(t, scales, x, z) for t in tiers) if c is not None), None)
+                        if chosen is not None:
+                            tall_shrunk = scales is FILL_SHRINK
+                            break
+                if chosen is None:
+                    chosen = first(near, FILL_SCALES, x, z)
                 if chosen is None and more is not None:
                     far = ranked(late_pool(kind), x, z)
                     chosen = first(far, FILL_SCALES, x, z)
                 if not near and not far:
                     out.append(dict(cell=[x, z], kind=kind, source=None))
                     continue
-                shrunk = chosen is None
+                shrunk = chosen is None or tall_shrunk
                 intrudes = 0
-                if shrunk:
+                if chosen is None:
                     chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
                     if chosen is None:
                         out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
@@ -4413,8 +4451,10 @@ def is_ceiling(p):
 
 
 def has_grass(p):
-    """A part with a grass, lawn or leaf material on any of its triangles (the kinds table: `scenery_kinds.is_grass`, `is_foliage`; a material name `a|b` names two)."""
-    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) for n, _ in p['tris'] for seg in str(n).split('|'))
+    """A part that wears a grass, lawn or leaf picture on any of its triangles: by the kinds table (`scenery_kinds.is_grass`, `is_foliage`; a material name `a|b`
+    names two) or by the material's own name, which names each picture blended on it (`rock01_com_grass01_com` is rock with a grass top)."""
+    return any(scenery_kinds.is_grass(seg) or scenery_kinds.is_foliage(seg) or any(w in seg.lower() for w in ('grass', 'lawn', 'leaf'))
+               for n, _ in p['tris'] for seg in str(n).split('|'))
 
 
 def bare_stones(cave, rocks_by_model):

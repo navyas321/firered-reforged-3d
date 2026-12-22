@@ -1,0 +1,9 @@
+{
+  "id": "a-slit-over-the-sea-takes-the-games-ground",
+  "areas": [
+    "route24"
+  ],
+  "changes": "Past the Nugget Bridge a narrow gap between the bridge's edge and the grass showed the sea below, a sky-blue slit along the path; the game now lays its ground there",
+  "gains": "no sky-blue gap in the path on Route 24",
+  "at": "1.3.3"
+}
