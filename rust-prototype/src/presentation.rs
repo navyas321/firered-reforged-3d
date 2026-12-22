@@ -1440,14 +1440,22 @@ fn fill_run_side(w: f32, d: f32, fit: Vec3, bar: bool, toward: &dyn Fn(firered_n
     });
     sides[0]
 }
-/// furn-fill-true-size: the scale a fill copy is laid at. A whole piece is never crushed or stretched: each side's scale stays inside FILL_SCALE (0.5 to 1.25) and the piece
-/// stands in the middle of its cell or run at that size; a kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) may be as long as the
-/// run, its depth inside the bound. Height kept.
-pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.25);
-pub(crate) fn fill_scale(ww: f32, dd: f32, size: Vec3, bar: bool) -> Vec3 {
-    let (sx, sz) = (ww / size.x.max(0.01), dd / size.z.max(0.01));
-    let fit = |v: f32| v.clamp(FILL_SCALE.0, FILL_SCALE.1);
-    Vec3::new(if bar { sx } else { fit(sx) }, 1., fit(sz))
+/// Family R: what a fill lays on a run of `ww` by `dd` (in the piece's own turn) with a piece of `size`: each copy's place from the run's middle and its scale.
+/// One bound, the import's (run_fit.py): every side of every copy is inside FILL_SCALE (0.5 to 1.5), so a run longer than the piece allows takes more copies
+/// side by side. A kind's straight bar (cut from the piece's middle to be laid along a run: room_cover.straight_run) runs the length of its run, its depth
+/// inside the bound. None: the piece is over twice the run and is not drawn (the cells take the made block). Height kept.
+pub(crate) const FILL_SCALE: (f32, f32) = (0.5, 1.5);
+pub(crate) fn fill_copies(ww: f32, dd: f32, size: Vec3, bar: bool) -> Option<Vec<(Vec2, Vec3)>> {
+    let along = |run: f32, own: f32| {
+        let own = own.max(0.01);
+        let n = (run / (own * FILL_SCALE.1) - 1e-4).ceil().max(1.);
+        let scale = run / n / own;
+        (scale >= FILL_SCALE.0 - 1e-4).then_some((n as usize, run / n, scale))
+    };
+    let (nx, wx, sx) = if bar { (1, ww, ww / size.x.max(0.01)) } else { along(ww, size.x)? };
+    let (nz, wz, sz) = along(dd, size.z)?;
+    let at = |i: usize, part: f32, run: f32| (i as f32 + 0.5) * part - run / 2.;
+    Some((0..nx).flat_map(|i| (0..nz).map(move |j| (Vec2::new(at(i, wx, ww), at(j, wz, dd)), Vec3::new(sx, 1., sz)))).collect())
 }
 /// silph-7f-arrival-hidden: a fill piece stands in the camera's way as its kind's own piece does, so it takes the same cut: the box it is drawn in
 /// (`size` scaled, turned to `side`, at `at`), its height the model's.
@@ -1515,12 +1523,16 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             };
             let rotation = Quat::from_rotation_y(side.yaw());
             let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-            {
-                // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
-                let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
-                let scale = fill_scale(ww, dd, size, bar.is_some());
-                let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
-                if let Some(cut) = fill_cut(Vec3::new(cx, 0., cz) + origin(), side, size, scale) {
+            // The counter's run is one stretched bar; a whole piece is laid once, or side by side along a run it cannot span inside the bound.
+            let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
+            let Some(copies) = fill_copies(ww, dd, size, bar.is_some()) else {
+                walls.block(Rect { lo: [rect.lo[0] + 0.02, rect.lo[1] + 0.02], hi: [rect.hi[0] - 0.02, rect.hi[1] - 0.02] }, 0.9, look.wall.1);
+                continue;
+            };
+            for (at, scale) in copies {
+                let place = Vec3::new(cx, 0., cz) + rotation * Vec3::new(at.x, 0., at.y) + origin();
+                let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(place).with_rotation(rotation).with_scale(scale)));
+                if let Some(cut) = fill_cut(place, side, size, scale) {
                     piece.insert(cut);
                 }
             }
@@ -4209,11 +4221,34 @@ fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
     use firered_native_prototype::rooms::{Class, Rect, Run, Side, WALL_HIGH};
     let mut floor = Quads::default();
-    for cell in &plan.floor {
+    // Design own rooms (O6, O7): the room's own floor and sides in place of the tiles and strips they cover, and its own things FireRed has no cell
+    // for. FireRed's floor signs are drawn after the floor, over everything (the import makes no shell floor for a room that has them).
+    let (mx, mz) = (look.shell.middle()[0], look.shell.middle()[1]);
+    if let Some(scene) = &look.shell_floor {
+        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+    }
+    for (side, scene) in look.shell_sides.iter().enumerate() {
+        let (Some(scene), Some(b)) = (scene, look.shell.bounds) else { continue };
+        let mut e = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(mx, 0., mz) + origin())));
+        // A side the camera comes to stand behind is cut as furniture is.
+        let (at, w, d) = match side {
+            0 => (Vec3::new(mx, 0., b[1] - 0.5), b[2] - b[0], 0.2),
+            1 => (Vec3::new(b[0] - 0.5, 0., mz), 0.2, b[3] - b[1]),
+            _ => (Vec3::new(b[2] - 0.5, 0., mz), 0.2, b[3] - b[1]),
+        };
+        if let Some(cut) = cut_piece_of(at + origin(), Side::South, w, d, WALL_HIGH) {
+            e.insert(cut);
+        }
+    }
+    for (scene, (_, at, turn, scale)) in look.extras.iter().zip(&look.shell.extras) {
+        let turned = Quat::from_rotation_y(*turn as f32 * std::f32::consts::FRAC_PI_2);
+        c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(Vec3::new(at[0], 0., at[1]) + origin()).with_rotation(turned).with_scale(Vec3::splat(*scale))));
+    }
+    for cell in plan.floor.iter().filter(|c| !look.shell.covers_floor(**c)) {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     // A wall one cell thick drawn as one centred partition leaves the rest of its cell bare: floor under it (the Cinnabar Gym's long ledge).
-    for cell in &firered_native_prototype::rooms::partition_floor(m, plan) {
+    for cell in firered_native_prototype::rooms::partition_floor(m, plan).iter().filter(|c| !look.shell.covers_floor(**c)) {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
     floor.spawn(c, meshes, look.floor.0.clone());
@@ -4305,6 +4340,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
     let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
+    // O6: a side of the room's own shell stands in place of that side's strip.
+    let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
     let in_world = |r: Rect| Rect { lo: [r.lo[0] + origin().x, r.lo[1] + origin().z], hi: [r.hi[0] + origin().x, r.hi[1] + origin().z] };
     // D-861: the full-height walls are cut away while they stand between the camera and RED (`CutWall`), a whole run at a time
     // (rooms::cut_runs): each run is one piece over its own boxes, drawn as they always were.
@@ -4338,7 +4375,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     walls.spawn(c, meshes, look.wall.0.clone());
     // The wall's second picture (a cabin's wood frame), over the sides of the wall runs that reach the band: its end strips stand at
     // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
-    if let Some(trim) = &look.trim {
+    for trim in &look.trim {
         // The runs that reach the cut-away wall height each carry their own cut (a run of trim goes with its wall); the others are one mesh (the line's batching).
         let mut frame = Quads::default();
         for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
@@ -4424,7 +4461,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
         // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
-        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| f.0).collect::<Vec<_>>(), want_w, want_d).map(|i| &art.fitted[i]);
+        let first = p.cells.iter().min_by_key(|c| (c.1, c.0)).map_or([0, 0], |c| [c.0, c.1]);
+        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| (f.0, f.3)).collect::<Vec<_>>(), want_w, want_d, first).map(|i| &art.fitted[i]);
         let (scene, art_size, art_base_back) = fit.map_or((scene, art.size, art.base_back), |f| (f.1.clone(), f.2, 0.));
         let mut s = if p.class == Class::Wall { (want_w / art_size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art_size.x, art_size.z) };
         if p.stairs.is_some_and(|(up, _)| up) {
@@ -7538,7 +7576,11 @@ mod tests {
             floor: (Handle::default(), 1.),
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
-            trim: None,
+            trim: Vec::new(),
+            shell: Default::default(),
+            shell_floor: None,
+            shell_sides: Vec::new(),
+            extras: Vec::new(),
             pieces: HashMap::new(),
             panels: HashMap::new(),
             water: None,
@@ -8688,7 +8730,7 @@ mod tests {
         use firered_native_prototype::rooms::Side;
         let (eye, head) = (Vec3::new(5., 3.36, 12.04), Vec3::new(5., 1.15, 8.));
         let size = Vec3::new(3.1, 1.94, 2.56);
-        let scale = fill_scale(0.92, 0.92, size, false);
+        let scale = fill_copies(1.55, 1.28, size, false).expect("a run the piece is laid on, at half its size")[0].1;
         let cuts: Vec<_> = [10., 11.].iter().filter_map(|&z| fill_cut(Vec3::new(5., 0., z), Side::East, size, scale)).collect();
         let boxes: Vec<_> = cuts.iter().map(|c| (c.rect, c.top)).collect();
         assert_eq!(cut_pieces(&boxes, &[false; 2], eye, head), vec![true, false], "the near one hides him; the line passes over the far one");
@@ -11192,22 +11234,26 @@ mod fill_true_size {
     use super::*;
 
     #[test]
-    fn no_fill_copy_is_laid_under_half_or_over_one_and_a_quarter() {
-        // a piece 0.92 by 0.92 on runs of every length and a piece of 5 by 1 on single cells: the telephone's 5.3 and the machine's 0.33
-        for (ww, dd, size) in [(1., 1., Vec3::new(0.3, 1., 0.19)), (1., 1., Vec3::new(3., 1., 3.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(4.93, 1., 1.92)), (0.4, 0.4, Vec3::new(1., 1., 1.))] {
-            let s = fill_scale(ww, dd, size, false);
-            assert!(s.x >= FILL_SCALE.0 && s.x <= FILL_SCALE.1 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1, "{ww} {dd} {size:?} -> {s:?}");
-            assert_eq!(s.y, 1.);
+    fn every_copy_is_inside_the_bound_and_the_copies_cover_the_run() {
+        for (ww, dd, size) in [(1., 1., Vec3::new(1.4, 1., 1.)), (2., 1., Vec3::new(1.4, 1., 1.)), (6., 1., Vec3::new(1., 1., 1.)), (1., 1., Vec3::new(0.3, 1., 0.19)), (3., 2., Vec3::new(1., 1., 1.))] {
+            let copies = fill_copies(ww, dd, size, false).unwrap_or_else(|| panic!("{ww} {dd} {size:?}: drawn"));
+            let mut area = 0.;
+            for (at, s) in &copies {
+                assert!(s.x >= FILL_SCALE.0 - 1e-4 && s.x <= FILL_SCALE.1 + 1e-4 && s.z >= FILL_SCALE.0 - 1e-4 && s.z <= FILL_SCALE.1 + 1e-4 && s.y == 1., "{ww} {dd} {size:?} -> {s:?}");
+                let (w, d) = (s.x * size.x, s.z * size.z);
+                assert!(at.x.abs() + w / 2. <= ww / 2. + 1e-4 && at.y.abs() + d / 2. <= dd / 2. + 1e-4, "inside the run");
+                area += w * d;
+            }
+            assert!((area - ww * dd).abs() < 1e-3, "{ww} {dd} {size:?}: the run is covered, {area}");
         }
     }
 
     #[test]
-    fn a_piece_that_fits_is_laid_as_it_is_and_a_bar_runs_the_length_of_its_run() {
-        assert_eq!(fill_scale(1., 1., Vec3::new(1., 1., 1.), false), Vec3::new(1., 1., 1.));
-        let s = fill_scale(7., 0.92, Vec3::new(1., 1., 1.), true);
-        assert!((s.x - 7.).abs() < 1e-5 && s.z >= FILL_SCALE.0 && s.z <= FILL_SCALE.1);
-        // a copy that is not a bar stays within the clamp on a long run (stretched to the run it would be 6)
-        assert_eq!(fill_scale(6., 1., Vec3::new(1., 1., 1.), false).x, FILL_SCALE.1);
+    fn a_piece_over_twice_its_run_is_not_drawn_and_a_bar_runs_the_length() {
+        assert_eq!(fill_copies(1., 1., Vec3::new(4.93, 1., 1.92), false), None);
+        assert_eq!(fill_copies(1., 1., Vec3::new(1., 1., 1.), false), Some(vec![(Vec2::ZERO, Vec3::ONE)]));
+        let bar = fill_copies(7., 0.92, Vec3::new(1., 1., 1.), true).unwrap();
+        assert!(bar.len() == 1 && (bar[0].1.x - 7.).abs() < 1e-5 && bar[0].1.z >= FILL_SCALE.0);
     }
 }
 
