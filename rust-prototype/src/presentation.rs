@@ -11190,6 +11190,51 @@ mod sway_tests {
 }
 
 #[cfg(test)]
+mod sway_seen_tests {
+    use super::*;
+
+    #[derive(Resource, Default)]
+    struct Marked(Vec<Entity>);
+
+    /// BUG-20df8f14: most trees of the border fill stand outside the picture. One no mesh of which was drawn (camera or shadow) is not
+    /// written again; a seen one and one still loading sway.
+    #[test]
+    fn a_tree_nothing_of_which_is_drawn_is_not_swayed() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(Preferences { effects: true, ..default() })
+            .insert_resource(battle_screen::Screen::new(true))
+            .init_resource::<super::super::battle_director::Director>()
+            .init_resource::<Gust>()
+            .init_resource::<Marked>()
+            .add_systems(Update, (sway, |q: Query<Entity, (With<Sway>, Changed<Transform>)>, mut m: ResMut<Marked>| m.0 = q.iter().collect()).chain());
+        let tree = || (Sway { base: Quat::IDENTITY, phase: 1.0, amount: 0.05 }, Transform::default());
+        let w = app.world_mut();
+        let mut with_part = |w: &mut World, seen: bool| {
+            let mut view = ViewVisibility::default();
+            if seen {
+                view.set();
+            }
+            let root = w.spawn(tree()).id();
+            let node = w.spawn(ChildOf(root)).id();
+            w.spawn((ChildOf(node), Mesh3d(Handle::default()))).insert(view);
+            root
+        };
+        let seen = with_part(w, true);
+        let _behind = with_part(w, false);
+        let loading = w.spawn(tree()).id();
+        app.update();
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+        let mut swayed = app.world().resource::<Marked>().0.clone();
+        swayed.sort();
+        let mut want = vec![seen, loading];
+        want.sort();
+        assert_eq!(swayed, want);
+    }
+}
+
+#[cfg(test)]
 mod border_shadow_tests {
     use super::*;
 
