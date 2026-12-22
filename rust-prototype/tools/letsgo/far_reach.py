@@ -3,8 +3,10 @@ height file gains `land_reach` ({side: [[tiles past the edge, height there]] for
 and `lawn` ({file, material}: the grass picture the map's own ground wears most). The game's far ground starts where the model's land ends and wears that lawn."""
 import json
 import os
+import struct
 
 import scenery_kinds
+import stand_in
 import world_fit
 
 OUTDOOR = ('MAP_TYPE_TOWN', 'MAP_TYPE_CITY', 'MAP_TYPE_ROUTE', 'MAP_TYPE_OCEAN_ROUTE')
@@ -28,9 +30,28 @@ def _inside(t, x, z):
     return all(s >= -1e-6 for s in signs) or all(s <= 1e-6 for s in signs)
 
 
+def worn(path, material):
+    """The lawn as the game asks for it: the file, the material's name, its number in the file, and how often its picture runs in a tile."""
+    with open(path, 'rb') as f:
+        head = f.read(20)
+        js = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
+    index = next(i for i, m in enumerate(js.get('materials', [])) if m.get('name') == material)
+    rates = []
+    for mat, pos, uv in stand_in.glb_faces(path):
+        if mat.split('|')[0] != material.split('|')[0]:
+            continue
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            run = ((pos[a][0] - pos[b][0]) ** 2 + (pos[a][2] - pos[b][2]) ** 2) ** 0.5
+            if run > 0.25:
+                rates.append(((uv[a][0] - uv[b][0]) ** 2 + (uv[a][1] - uv[b][1]) ** 2) ** 0.5 / run)
+    rates.sort()
+    return dict(file=os.path.basename(path), material=material, index=index, rate=round(rates[len(rates) // 2], 4) if rates else 1.0)
+
+
 def measure(files, w, h):
     """(land_reach, lawn) of the written scene files of a map w x h cells."""
     past, lawn = [], {}
+    folder = {os.path.basename(f): os.path.dirname(f) for f in files}
     for f in files:
         for _, mat, t in world_fit.glb_triangles(f, materials=True):
             name = (mat or '').split('|')[0]
@@ -61,7 +82,7 @@ def measure(files, w, h):
                  north=[along(x, -0.5, 0, -1) for x in range(w)], south=[along(x, h - 0.5, 0, 1) for x in range(w)])
     reach = {side: rows for side, rows in sides.items() if any(r for r, _ in rows)}
     best = max(lawn, key=lawn.get) if lawn else None
-    return reach, dict(file=best[0], material=best[1]) if best else None
+    return reach, worn(os.path.join(folder[best[0]], best[0]), best[1]) if best else None
 
 
 def run(out, mids, maps_, log=print):

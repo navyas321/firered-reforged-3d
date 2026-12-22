@@ -22,7 +22,7 @@ def test_the_lawn_past_the_west_edge_is_measured_row_by_row_to_its_end_across_a_
     got = json.load(open(tmp_path / 'a_height.json'))
     assert got['land_reach']['west'] == [[5.25, 0.5]] * 3
     assert 'east' not in got['land_reach'] and 'north' not in got['land_reach'], 'an edge with no land past it has no key'
-    assert got['lawn'] == dict(file='a.glb', material='sevii_floor_grass01')
+    assert got['lawn'] == dict(file='a.glb', material='sevii_floor_grass01', index=0, rate=1.0), "the game asks for the picture by the material's number and lays it at the same rate"
     before = open(tmp_path / 'a_height.json').read()
     far_reach.run(str(tmp_path), None, dict(a=fm), log=lambda s: None)
     assert open(tmp_path / 'a_height.json').read() == before
