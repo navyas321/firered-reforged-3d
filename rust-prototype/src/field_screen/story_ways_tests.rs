@@ -1501,6 +1501,22 @@ fn icefall_caves_back_room_starts_loreleis_scene_and_the_rockets_are_beaten() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Icefall Cave's thin ice and sliding floor (leg P03's HM07, which the leg was given): from the entrance, the thin ice of 1F is stepped on until it breaks, B1F's ice is slid across to
+/// the ladder, and the ball at 1F (12,16), which no floor walk on 1F reaches, is taken. No grant: the HM07 in the bag is the one picked up.
+#[test]
+fn icefall_caves_thin_ice_and_sliding_floor_lead_to_the_hm07_ball() {
+    let (mut app, dir) = story("icefall_cave_entrance", spawn_of("icefall_cave_entrance"), &BADGES[..7]);
+    winning();
+    let mut said = vec![];
+    let none = |_: &str| false;
+    assert!(!holds(&app, "ITEM_HM07"), "the bag starts without it");
+    let way = go_beside(&mut app, "icefall_cave_1f", Cell(12, 16), &none, false, &mut said).unwrap_or_else(|e| panic!("to the HM07 ball: {e}"));
+    assert!(way.maps.iter().any(|m| m == "icefall_cave_b1f"), "the way goes through the floor below: {:?}", way.maps);
+    talk(&mut app, Cell(12, 16), false, &mut said);
+    assert!(holds(&app, "ITEM_HM07"), "HM07 is picked up: {said:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The Rocket Warehouse of Five Island: from its door over the floor (the Admin's trigger cells on row 11 start his battle, won) to a cell beside GIDEON at (27,4): beaten, he
 /// lets the SAPPHIRE go: FLAG_RECOVERED_SAPPHIRE and the item.
 #[test]
