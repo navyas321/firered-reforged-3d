@@ -599,7 +599,7 @@ def bare_card_squares(fm, md_list, res):
     grass = area_rules.cells_of(fm, 'g')
     return [(i / res - 0.5, (i + 1) / res - 0.5, j / res - 0.5, (j + 1) / res - 0.5)
             for j in range(h * res) for i in range(w * res)
-            if all(m['holes'][j][i] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
+            if all(m['holes'][j * (len(m['holes']) // h) // res][i * (len(m['holes']) // h) // res] for m in md_list) and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in grass]
 
 
 def card_hang_test(md, fm, grid, tx, tz):
