@@ -1529,7 +1529,8 @@ impl ToolOutput {
         if line.starts_with("== ") {
             self.stages.push(line.clone());
         }
-        if line.starts_with(STOPPED_MAP) {
+        // The importer names a stopped map the moment it stops and again in its report at the end: one map once.
+        if line.starts_with(STOPPED_MAP) && !self.stopped.contains(&line) {
             self.stopped.push(line.clone());
         }
         // Only a line that carries a count is the importer's place: "field: wet rules x took 26 s", "field: x is made again" and the like
@@ -3165,7 +3166,7 @@ mod tests {
         let path = dir.join("setup-log.txt");
         let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
         let mut cmd = crate::system::hidden("cmd");
-        cmd.args(["/C", "echo == import_letsgo_field.py & echo STOPPED MAP route12: step wet rules: ValueError: a crown & echo STOPPED MAP Room_B: step rooms: SystemExit: rooms: Room_B & exit 3"]);
+        cmd.args(["/C", "echo == import_letsgo_field.py & echo STOPPED MAP route12: step wet rules: ValueError: a crown & echo STOPPED MAP route12: step wet rules: ValueError: a crown & echo STOPPED MAP Room_B: step rooms: SystemExit: rooms: Room_B & exit 3"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).expect("the other maps were made: Setup goes on");
         assert_eq!(cx.stopped, vec![("route12".to_string(), "wet rules".to_string()), ("Room_B".to_string(), "rooms".to_string())]);
         assert!(cx.stop.is_none());
