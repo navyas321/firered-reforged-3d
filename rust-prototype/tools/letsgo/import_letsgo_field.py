@@ -9208,12 +9208,24 @@ def map_files(out, mid):
     return sorted(found)
 
 
+def remove_when_free(path, tries=120, pause=0.25):
+    """os.remove, waiting for a program that has the file open for a moment (a virus scan, the search index, a reader): Windows refuses to remove an open
+    file (WinError 32), and one held file stopped a run of 160 maps. Still held after all the tries, the error stands."""
+    for n in range(tries):
+        try:
+            return os.remove(path)
+        except PermissionError:
+            if n == tries - 1:
+                raise
+            time.sleep(pause)
+
+
 def clear_maps(out, mids):
     """A run of some maps starts with those maps empty, as a whole run (which clears the whole folder) does: a file a map's new rows no longer make
     must not stay behind. Returns the files removed."""
     gone = [f for mid in mids for f in map_files(out, mid)]
     for f in gone:
-        os.remove(os.path.join(out, f))
+        remove_when_free(os.path.join(out, f))
     return gone
 
 

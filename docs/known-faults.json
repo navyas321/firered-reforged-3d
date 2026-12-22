@@ -71,6 +71,7 @@
     {"id": "map-crossing-pause", "area": "Game", "sees": "A short pause can still show as you cross between maps.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "quest-log", "area": "Game", "sees": "The quest log is coming in a later version.", "since": "0.17.0", "kind": "not-built", "in_readme": true},
     {"id": "people-hidden-from-camera", "area": "Game", "sees": "A house or a tree can hide a person or an item near you.", "since": "1.3.2", "kind": "fault", "in_readme": false},
+    {"id": "triggers-missed-when-slow", "area": "Game", "sees": "When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "audio-not-firered", "area": "Game", "sees": "Some music and sounds still differ from FireRed's.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "link-features-left-out", "area": "Link", "sees": "Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers and easy chat outside MAIL. The Pokémon Centers' upstairs says so.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "kinds-out-of-reach-original", "area": "Pokémon", "sees": "With the FireRed original rules, 206 of the 386 Pokémon cannot be obtained (they need Johto or Hoenn sources, a trade or the clock). The Modern rules reach all 386.", "since": "0.18.2", "kind": "left-out", "in_readme": false},
