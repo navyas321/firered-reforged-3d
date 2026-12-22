@@ -183,7 +183,7 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 | The rest of the Sevii Islands | Done | The RUBY and the SAPPHIRE | Yes | All 42 | Yes |
 
 - **Scenery:** fitted to every outdoor place and cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which are FireRed's map in simple 3D blocks. Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed.
-- **Sevii Islands:** Let's Go has none, so they are made from its pieces by rule, all but Berry Forest and Pattern Bush, which are simple ground with trees.
+- **Sevii Islands:** Let's Go has none, so they are made from its pieces by rule.
 - **Rooms:** every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture (the deck is Let's Go's own). Pokémon Centers heal your team and their PCs hold your boxes.
 - **On foot:** every place from Pallet Town to Vermilion City is reached from your bedroom through FireRed's own doors, caves and routes, and so is most of the rest of Kanto, done or not.
 - **By SURF:** the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave.
