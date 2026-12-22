@@ -485,7 +485,7 @@ def _stone_parts(group=7, at=(4.0, 4.0), side=0.6):
     ]
     parts = []
     for n, (a, b) in enumerate(((0, 1), (2, 3), (4, 5))):
-        tris = [('column01_01_r023d02', t) for t in faces[a] + faces[b]]
+        tris = [('rock01_r023d02', t) for t in faces[a] + faces[b]]      # no column picture: BUG-0b7aa320 takes those from the pool
         xs = [v[0] for _, t in tris for v in t]
         zs = [v[2] for _, t in tris for v in t]
         bbox = (min(xs), max(xs), min(zs), max(zs))
