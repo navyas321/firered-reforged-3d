@@ -4871,9 +4871,22 @@ def counter_in_one_bar(name, entry, dest, log, colour=None):
     the cells beside it) is made. Returns whether the counter's art changed."""
     art = entry["pieces"].get("counter", {})
     run = art.get("run")
-    if not run or art.get("scene") or "joined_into" in art:
-        return False
     at = lambda path: os.path.join(dest, os.path.basename(path))
+    if art.get("scene") or "joined_into" in art:
+        return False
+    if not run:
+        # A counter no bar was cut for (nothing to cover, no corner): drawn as its part, which must be one bar all the same.
+        if not art.get("path") or art.get("whole") or art.get("fitted") or room_cover.bar_joins(at(art["path"])):
+            return False
+        ys = art.get("y") or [0.0, 0.7]
+        file = art["path"][:-4] + "_run.glb"
+        size, _ = counter_piece(at(file), 1.0, 1.0, colour=colour, h=ys[1] - ys[0], long=MADE_BAR_LONG)
+        log(f"rooms: {name}: counter: {os.path.basename(art['path'])} does not join into one bar and none was cut from it: a bar made by rule, {size}")
+        os.remove(at(art["path"]))
+        art.update(path=file, size=list(size), run={"path": file, "size": size}, repeat=True, counted=[1.0, 1.0], worst=1.0)
+        for k in ("tops", "base_back", "unbound", "anim", "grouping", "squeeze"):
+            art.pop(k, None)
+        return True
     old, same = art["path"], art["path"] == run["path"]
     copied = bool(art.get("repeat")) and not same
     run_ok = room_cover.bar_joins(at(run["path"]))

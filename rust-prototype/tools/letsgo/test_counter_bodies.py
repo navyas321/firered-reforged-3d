@@ -78,3 +78,18 @@ def test_every_counter_run_takes_the_counters_own_ends_and_middle(tmp_path, monk
         at = sorted(round(sum(v[axis] for v in t) / 3, 2) for t in tris)
         assert at[0] < -max(want) / 2 + 0.35 and at[-1] > max(want) / 2 - 0.35 and not any(abs(a) < max(want) / 2 - 0.35 for a in at), (want, at)
     assert not [c for c in entry["fill"] if c["kind"] == "counter"], entry["fill"]
+
+
+def posts_counter(out, w, d, colour=None, **_):
+    """A counter no bar cuts from: a post at each end and nothing between them."""
+    return R._made_parts(out, [("end", (0.1, 0.1, 0.1, 1.0), [((-1.1, 0.0, -0.4), (-0.8, 0.7, 0.4)), ((0.8, 0.0, -0.4), (1.1, 0.7, 0.4))])])
+
+
+def test_a_counter_no_bar_cuts_from_is_still_drawn_as_one_bar(tmp_path, monkeypatch):
+    monkeypatch.setattr(R, "made_how", lambda data, name, kind: "counter" if kind == "counter" else None)
+    monkeypatch.setitem(R.MAKERS, "counter", posts_counter)
+    plan = [{"kind": "counter", "cells": [[x, 1] for x in range(1, 6)], "size": [4.92, 0.92], "side": "south"}]
+    art = made_room(tmp_path, monkeypatch, plan)["pieces"]["counter"]
+    drawn = [f["path"] for f in art.get("fitted", [])] or [art["path"]] + ([art["run"]["path"]] if "run" in art else [])
+    for path in drawn:
+        assert room_cover.bar_joins(str(tmp_path / "out" / "rooms" / os.path.basename(path))), (path, art)
