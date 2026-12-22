@@ -459,10 +459,9 @@ mod tests {
     #[test]
     fn the_games_eprintln_tees_into_the_log() {
         eprintln!("app-base tee test: first {}", 1);
-        eprintln!("app-base tee test: second
-and a third");
-        let lines = game_log().lines();
-        let at = lines.iter().position(|l| l == "app-base tee test: first 1").expect("the first line is in the log");
-        assert_eq!(&lines[at + 1..at + 3], ["app-base tee test: second", "and a third"]);
+        eprintln!("app-base tee test: second\napp-base tee test: and a third");
+        // Only this test's own lines: the log is the whole process's, and another test may print between them (a failed save of the settings does).
+        let lines: Vec<String> = game_log().lines().into_iter().filter(|l| l.starts_with("app-base tee test:")).collect();
+        assert_eq!(lines, ["app-base tee test: first 1", "app-base tee test: second", "app-base tee test: and a third"]);
     }
 }
