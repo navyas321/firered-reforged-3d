@@ -199,7 +199,6 @@ def stair_layer_cells(layers, res):
     return {(i // res, j // res) for (j, i), here in layers.items() if any('stair' in t[2].split('|')[0].lower() for t in here)}
 
 
-ALONE_OFF = 0.08     # a walked cell stands off its neighbour by this: its side shows
 
 
 def drop_cells(fm, samples, level, walk):
@@ -230,13 +229,6 @@ def drop_cells(fm, samples, level, walk):
         down = [n for n in side if abs(level[n] - lo) <= STEP_SIDE]
         if up and down:
             out[c] = ((lo + hi) / 2, up[0])
-    # BUG-2da18907 (Route 4 (8,8)): one cell raised alone, with the walked ground on both its sides off its level, stands as a square block with dark sides in an
-    # open path: it is left as it is. A run of cells spreads the drop together (Fuchsia's trench).
-    for c, (mid, up) in list(out.items()):
-        dx, dz = up[0] - c[0], up[1] - c[1]
-        sides = [(c[0] + dz, c[1] + dx), (c[0] - dz, c[1] - dx)]
-        if all(n in walk and n in level and n not in out and abs(level[n] - mid) > ALONE_OFF for n in sides):
-            del out[c]
     return out
 
 
