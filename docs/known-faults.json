@@ -1,6 +1,7 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
+    {"id": "route4-gate-sky", "area": "Maps", "sees": "On Route 4 the sky shows through the floor in a gate's doorway.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "cerulean-dirt-on-steps", "area": "Maps", "sees": "In Cerulean City a torn sheet of dirt lies over the steps by the water.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "route4-fences-cross", "area": "Maps", "sees": "On Route 4 a white rail runs slanted across a second fence of brown posts.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "route4-path-pit", "area": "Maps", "sees": "On Route 4 a square dark pit and a torn slab of dirt lie in the path by a ledge row.", "since": "1.3.2", "kind": "fault", "in_readme": false},

@@ -73,6 +73,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: On Route 4 the sky shows through the floor in a gate's doorway.
 - Maps: In Cerulean City a torn sheet of dirt lies over the steps by the water.
 - Maps: On Route 4 a white rail runs slanted across a second fence of brown posts.
 - Maps: On Route 4 a square dark pit and a torn slab of dirt lie in the path by a ledge row.
