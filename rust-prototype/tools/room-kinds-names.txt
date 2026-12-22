@@ -180,7 +180,7 @@ SilphCo | 316 317 31e 31f 326 327 32e 32f 388 389 | blueprints | plans pinned on
 SilphCo | 318 319 393 394 | crates | wooden crates
 SilphCo | 392 395 | boxes | cardboard boxes
 SilphCo | 320 321 322 39d 39e 39f | sofa | 3x1 orange sofa against a wall
-SilphCo | 328 329 32a | chair | orange armchair
+SilphCo | 328 329 32a | sofa | orange sofa, one walks on it (was chair)
 SilphCo | 343 344 34b 34c | table | 2x2 glass-top table
 SilphCo | 35d 365 | picture | 1x2
 SilphCo | 35e 35f 366 367 | picture | 2x2
@@ -505,3 +505,70 @@ RestaurantHotel | 29f | armchair | blue armchair beside a table (walkable)
 RestaurantHotel | 2b0 2b8 2c0 | settee | long blue sofa along the wall (walkable)
 SSAnne | 384 | lounger head | deck chair, head half (walkable)
 SSAnne | 38c | lounger foot | deck chair, foot half (walkable)
+# walkable-furniture (owner 12-21): the census of cells whose picture is furniture and that no row named.
+Building | 0c6 0c7 126 127 167 16f 173 | chair | walkable-furniture: seen as chair (walked)
+RestaurantHotel | 2c9 2cd 2ce 2e5 2e6 | chair | walkable-furniture: seen as chair (walked)
+SSAnne | 303 334 33c 30c | chair | walkable-furniture: seen as chair (walked)
+Condominiums | 2b4 | stool | walkable-furniture: seen as stool (walked)
+GenericBuilding1 | 282 | floor console | walkable-furniture: seen as floor console (walked)
+GenericBuilding1 | 290 297 | chair | walkable-furniture: seen as chair (walked)
+GenericBuilding2 | 2e6 2e7 | chair | walkable-furniture: seen as chair (walked)
+PokemonCenter | 2f5 2fd | seat | walkable-furniture: seen as seat (walked)
+DepartmentStore | 334 335 | chair | walkable-furniture: seen as chair (walked)
+FanClubDaycare | 307 309 322 | seat | walkable-furniture: seen as seat (walked)
+School | 288 | seat | walkable-furniture: seen as seat (walked)
+BikeShop | 283 | floor bicycle | walkable-furniture: seen as floor bicycle (walked)
+BurgledHouse | 29a 29b 2a2 2a3 | chair | walkable-furniture: seen as chair (walked)
+Museum | 295 29d | stool | walkable-furniture: seen as stool (walked)
+Museum | 2df | chair | walkable-furniture: seen as chair (walked)
+Lab | 2ca 2d2 | seat | walkable-furniture: seen as seat (walked)
+Lab | 2cb 2d8 2f8 30c 310 | stool | walkable-furniture: seen as stool (walked)
+GameCorner | 2aa 2ab 2b2 2b3 2ba 2bb | chair | walkable-furniture: seen as chair (walked)
+GameCorner | 30f 317 | sofa | walkable-furniture: seen as sofa (walked)
+SilphCo | 2e3 2e4 312 31a 386 | stool | walkable-furniture: seen as stool (walked)
+SilphCo | 345 34a | seat | walkable-furniture: seen as seat (walked)
+SafariZoneBuilding | 291 2a0 2c2 | stool | walkable-furniture: seen as stool (walked)
+SafariZoneBuilding | 2df 2e3 | chair | walkable-furniture: seen as chair (walked)
+PokemonMansion | 35b | chair | walkable-furniture: seen as chair (walked)
+Building | 047 057 08c 0f5 0f6 155 156 0d2 132 102 12e | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+Building | 240 241 | statue | walkable-furniture: the top, foot or side of a statue beside it, never a piece of its own
+Building | 038 03e 03f 0bb 0bc 0bd 11b 11c 11d 182 | cupboard | walkable-furniture: the top, foot or side of a cupboard beside it, never a piece of its own
+Building | 03b 03c 0be 11e 14d 14e | bookshelf | walkable-furniture: the top, foot or side of a bookshelf beside it, never a piece of its own
+Building | 03d 0ba 11a | TV | walkable-furniture: the top, foot or side of a TV beside it, never a piece of its own
+Building | 039 03a 0e8 0e9 148 149 | kitchen | walkable-furniture: the top, foot or side of a kitchen beside it, never a piece of its own
+RestaurantHotel | 281 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+SSAnne | 30b | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+Condominiums | 2c8 2c9 340 341 342 343 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+GenericBuilding1 | 28b 28d | bed | walkable-furniture: the top, foot or side of a bed beside it, never a piece of its own
+GenericBuilding2 | 2c8 2c9 | binoculars | walkable-furniture: the top, foot or side of a binoculars beside it, never a piece of its own
+GenericBuilding2 | 2e8 2e9 2ef | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+GenericBuilding2 | 32e 331 | statue | walkable-furniture: the top, foot or side of a statue beside it, never a piece of its own
+PokemonCenter | 294 300 340 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+PokemonCenter | 2cd 2ce | bookshelf | walkable-furniture: the top, foot or side of a bookshelf beside it, never a piece of its own
+DepartmentStore | 2be 2bf 31b | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+DepartmentStore | 30b 30c | counter | walkable-furniture: the top, foot or side of a counter beside it, never a piece of its own
+FanClubDaycare | 2b0 2b1 2d1 2d2 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+FanClubDaycare | 2a8 2a9 328 329 | bookshelf | walkable-furniture: the top, foot or side of a bookshelf beside it, never a piece of its own
+School | 281 282 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+BikeShop | 294 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+BurgledHouse | 297 | cupboard | walkable-furniture: the top, foot or side of a cupboard beside it, never a piece of its own
+SeaCottage | 29b | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+Museum | 2dc | desk | walkable-furniture: the top, foot or side of a desk beside it, never a piece of its own
+Museum | 2ae 2ca | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+Museum | 296 | display case | walkable-furniture: the top, foot or side of a display case beside it, never a piece of its own
+Lab | 2b0 2b1 2b2 | table | walkable-furniture: the top, foot or side of a table beside it, never a piece of its own
+Lab | 293 294 2df | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+GameCorner | 2d5 2e9 2ea | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+SilphCo | 300 301 34d 34e | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+SafariZoneBuilding | 2e8 2e9 | bed | walkable-furniture: the top, foot or side of a bed beside it, never a piece of its own
+SafariZoneBuilding | 2b2 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+TrainerTower | 2d5 2d6 | plant | walkable-furniture: the top, foot or side of a plant beside it, never a piece of its own
+PewterGym | 2af | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+CeruleanGym | 2d0 2d1 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+VermilionGym | 2b9 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+VermilionGym | 2b0 | bin | walkable-furniture: the top, foot or side of a bin beside it, never a piece of its own
+CeladonGym | 2b8 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+FuchsiaGym | 288 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+SaffronGym | 296 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+CinnabarGym | 2af | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
+ViridianGym | 2a1 | gym statue | walkable-furniture: the top, foot or side of a gym statue beside it, never a piece of its own
