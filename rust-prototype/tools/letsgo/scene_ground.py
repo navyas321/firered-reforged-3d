@@ -655,6 +655,62 @@ def _write_dark(path, j, blob, root_i, tx, tz, sc, quads, shade, name='dark_insi
     _write(path, j, blob)
 
 
+def mirror_glb(path, axis, plane):
+    """BUG-bab8a30e (a house that stands past its way out, area_rules.past_the_warp): a placed building's glb reflected in the plane `axis` (0 = x, 2 = z) =
+    `plane` (tile coordinates). Positions are reflected, normals flip along the axis, tangents too (and their handedness), and the triangles' winding turns so
+    the faces still face outward. Heights and picture coordinates stay."""
+    j, blob = _read(path)
+    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
+    if root is None:
+        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not mirrored")
+    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
+    sc = root.get("scale", [1.0])[0]
+    origin = tx if axis == 0 else tz
+    c = 0 if axis == 0 else 2
+    body = bytes(blob)
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    done_attr, done_idx = {}, {}
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            for k in ("POSITION", "NORMAL", "TANGENT"):
+                if k not in attrs:
+                    continue
+                acc = attrs[k]
+                if (k, acc) in done_attr:
+                    attrs[k] = done_attr[(k, acc)]
+                    continue
+                if j["accessors"][acc]["componentType"] != 5126:
+                    raise SystemExit(f"scene_ground: the part has {k} that is not floats: not mirrored")
+                vs = [list(v) for v in scene_fit._accessor(j, body, acc)]
+                for v in vs:
+                    if k == "POSITION":
+                        v[c] = 2.0 * (plane - origin) / sc - v[c]
+                    else:
+                        v[c] = -v[c]
+                        if k == "TANGENT":
+                            v[3] = -v[3]
+                raw = b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
+                mm = ([min(v[i] for v in vs) for i in range(3)], [max(v[i] for v in vs) for i in range(3)]) if k == "POSITION" else None
+                kind = {3: "VEC3", 4: "VEC4"}[len(vs[0])]
+                done_attr[(k, acc)] = attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(vs), mm)
+            if "indices" in prim:
+                acc = prim["indices"]
+                if acc not in done_idx:
+                    idx = [i[0] for i in scene_fit._accessor(j, body, acc)]
+                    for t in range(0, len(idx) - 2, 3):
+                        idx[t + 1], idx[t + 2] = idx[t + 2], idx[t + 1]
+                    done_idx[acc] = _add(j, blob, struct.pack("<%dI" % len(idx), *idx), "SCALAR", 5125, 34963, len(idx))
+                prim["indices"] = done_idx[acc]
+            else:
+                n = len(scene_fit._accessor(j, body, attrs["POSITION"]))
+                idx = [i for t in range(0, n - 2, 3) for i in (t, t + 2, t + 1)]
+                prim["indices"] = _add(j, blob, struct.pack("<%dI" % len(idx), *idx), "SCALAR", 5125, 34963, len(idx))
+    _write(path, j, blob)
+
+
 def turn_glb(path, turns, pivot):
     """BUG (Route 10's back opening: the kit's doorway frames open to the south only): a placed building's glb turned `turns` quarter turns about the vertical
     through `pivot` (tile x, z), by the right-hand rule about +y: a point (x, z) goes to (x cos + z sin, -x sin + z cos) about the pivot, so one turn takes
