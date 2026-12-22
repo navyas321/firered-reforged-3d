@@ -393,13 +393,26 @@ pub fn hollow_cells(map: &Map, plan: &Plan) -> HashSet<Cell> {
 
 /// `hollow_cells`; with `lines` a straight line of three or more one cell thick (a divider, drawn as one thin partition a cell) counts as a block too (the census of what the divider rule leaves).
 pub fn hollow_cells_with(map: &Map, plan: &Plan, lines: bool) -> HashSet<Cell> {
+    island_groups(map, plan, lines).into_iter().filter(|(_, held)| !held).flat_map(|(group, _)| group).collect()
+}
+
+/// lavender-house-cut: the cells of the islands a piece stands on (`island_groups`, held). Such an island draws no box of its own: the piece is its thing (`drawn_walls`).
+pub fn held_island_cells(map: &Map, plan: &Plan) -> HashSet<Cell> {
+    island_groups(map, plan, false).into_iter().filter(|(_, held)| *held).flat_map(|(group, _)| group).collect()
+}
+
+/// The small islands of whole wall cells in the floor (8-joined, at most `HOLLOW_MAX` cells, open ground on every side, no straight line of three unless `lines`), each with
+/// whether a piece stands on any of its cells: a piece that is no wall, no cushion or the like (`stand`), and covers more than half of the cell (`Rect::covers`, the cell's
+/// whole area is 1). One group a piece stands on in ONE cell of several (Lavender's volunteer house: the Let's Go desk, 1.6 across, covers the whole of one cell of the
+/// 2 x 2 block and a third of the others) is held as a whole: its other cells were drawn as a hollow box beside the desk.
+fn island_groups(map: &Map, plan: &Plan, lines: bool) -> Vec<(Vec<Cell>, bool)> {
     let solid: HashSet<Cell> = plan.walls.iter().filter(|b| b.height != LEDGE && (b.rect.size()[0] - 1.).abs() < 0.01 && (b.rect.size()[1] - 1.).abs() < 0.01).map(|b| {
         let [x, z] = b.rect.centre();
         Cell(x.round() as i32, z.round() as i32)
     }).collect();
     let held = |c: Cell| plan.pieces.iter().any(|p| (p.class != Class::Wall && !p.stand && p.rect.covers(c) > 0.5) || (p.class == Class::Wall && p.cells.contains(&c)));
     let mut seen: HashSet<Cell> = HashSet::new();
-    let mut out = HashSet::new();
+    let mut out = Vec::new();
     let mut starts: Vec<Cell> = solid.iter().copied().collect();
     starts.sort_by_key(|c| (c.1, c.0));
     for s in starts {
@@ -426,8 +439,9 @@ pub fn hollow_cells_with(map: &Map, plan: &Plan, lines: bool) -> HashSet<Cell> {
         // A straight line of three or more one cell thick is a divider: drawn as one thin partition a cell, which is what it is (a_wall_drawn_as_one_partition...).
         let (xs, zs): (Vec<i32>, Vec<i32>) = (group.iter().map(|c| c.0).collect(), group.iter().map(|c| c.1).collect());
         let line = group.len() >= 3 && (xs.iter().min() == xs.iter().max() || zs.iter().min() == zs.iter().max());
-        if group.len() <= HOLLOW_MAX && ring_open && (lines || !line) && !group.iter().any(|c| held(*c)) {
-            out.extend(group);
+        if group.len() <= HOLLOW_MAX && ring_open && (lines || !line) {
+            let held_by_piece = group.iter().any(|c| held(*c));
+            out.push((group, held_by_piece));
         }
     }
     out
@@ -501,6 +515,7 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
     };
     let solid: std::collections::HashSet<Cell> = walls.iter().filter(|b| whole(b)).map(cell).collect();
     let closed = closed_blocks(map, plan);
+    let held_islands = held_island_cells(map, plan);
     let mut out = Vec::new();
     for b in walls {
         if !whole(b) {
@@ -516,6 +531,10 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
         // A piece that fills the cell stands in it: the partition is not drawn over it.
         if plan.pieces.iter().any(|p| p.class != Class::Wall && !p.stand && p.rect.covers(c) > 0.5) {
             out.push(b.clone());
+            continue;
+        }
+        // lavender-house-cut: the other cells of an island a piece stands on in one cell draw no box (the piece is the island's thing).
+        if held_islands.contains(&c) && !closed.contains(&c) {
             continue;
         }
         let (x, z) = (c.0 as f32, c.1 as f32);
@@ -4152,6 +4171,37 @@ mod tests {
         p.floor.push(Cell(4, 3));
         p.walls.retain(|b| b.rect != Rect::of_cell(Cell(4, 3)));
         assert!(!partition_floor(m, &p).contains(&Cell(4, 3)), "a floor cell is not a wall cell");
+    }
+
+    /// lavender-house-cut: an island of wall cells a piece stands on in ONE cell (a Let's Go desk 1.5 across on FireRed's 2 x 2 block covers the whole of one cell and
+    /// two fifths of two) is held as a whole: the cells the piece does not fill draw no box (they were a hollow box beside the desk); an island with no piece is
+    /// still a closed block, drawn whole; a cell the piece fills is still drawn whole under it.
+    #[test]
+    fn an_island_a_piece_stands_on_in_one_cell_draws_no_box_in_the_others() {
+        let w = world();
+        let m = *built_maps(&w).iter().find(|m| m.width() >= 10 && m.height() >= 9).expect("a built room with room for the block");
+        assert!(thin_walls(m), "the premise: the room's walls are drawn as partitions");
+        let wall = |c: Cell| WallBox { rect: Rect::of_cell(c), height: WALL_HIGH };
+        let block = [Cell(4, 4), Cell(5, 4), Cell(4, 5), Cell(5, 5)];
+        let mut p = Plan::default();
+        p.walls = block.iter().copied().map(wall).collect();
+        for z in 2..=7 {
+            for x in 2..=7 {
+                if !block.contains(&Cell(x, z)) {
+                    p.floor.push(Cell(x, z));
+                }
+            }
+        }
+        assert_eq!(hollow_cells(m, &p).len(), 4, "with no piece the island is a closed block");
+        let desk = Piece { kind: "desk".into(), class: Class::Piece, cells: vec![Cell(4, 4)], rect: Rect { lo: [3.4, 3.4], hi: [4.9, 4.9] }, front: Side::South, stand: false, against_wall: false, group: None, stairs: None };
+        p.pieces.push(desk);
+        assert!(hollow_cells(m, &p).is_empty(), "a piece stands on the island: it is no hollow block");
+        let drawn = drawn_walls(m, &p);
+        let on = |c: Cell| drawn.iter().filter(|b| b.rect.covers(c) > 0.01).count();
+        assert_eq!(on(Cell(4, 4)), 1, "the cell the desk fills keeps its box under it");
+        for c in [Cell(5, 4), Cell(4, 5), Cell(5, 5)] {
+            assert_eq!(on(c), 0, "{c:?}: the island's other cells draw no box");
+        }
     }
 
     /// silph9f-black-slot: a wall two or more cells thick with floor on both sides is two partitions with nothing between them (Silph Co. 9F, x 16..17 beside the

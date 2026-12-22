@@ -68,6 +68,7 @@ impl Art {
             self.kit_grass.clone(),
             self.kit_path.clone(),
             self.kit_path_soft.clone(),
+            self.kit_grass_soft.clone(),
             self.kit_lip.clone(),
             self.kit_cliff.clone(),
             self.kit_stone.clone(),
@@ -95,6 +96,8 @@ pub(super) struct Art {
     kit_path: Handle<StandardMaterial>,
     /// Soil laid over the grass with its alpha from the mesh's colours: soft path edges (owner).
     kit_path_soft: Handle<StandardMaterial>,
+    /// ground-edges: the lawn laid over a gentle face of the game's hole ground, its alpha from the mesh's colours (as `kit_path_soft` is for the soil).
+    kit_grass_soft: Handle<StandardMaterial>,
     kit_tree: Handle<Scene>,
     /// More of Pallet's tree kinds, mixed by cell with kit_tree (LS-14), when the import has them.
     kit_trees_more: Vec<Handle<Scene>>,
@@ -564,6 +567,14 @@ pub(super) fn setup(
         kit_path,
         kit_path_soft: materials.add(StandardMaterial {
             base_color_texture: Some(server.load_with_settings("letsgo/kit/soil01_com.png".to_owned(), repeat)),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 1.,
+            reflectance: 0.,
+            depth_bias: 1.,
+            ..default()
+        }),
+        kit_grass_soft: materials.add(StandardMaterial {
+            base_color_texture: Some(server.load_with_settings("letsgo/kit/grass01_com.png".to_owned(), repeat)),
             alpha_mode: AlphaMode::Blend,
             perceptual_roughness: 1.,
             reflectance: 0.,
@@ -1596,6 +1607,26 @@ pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep
         _ => false,
     }
 }
+/// ground-edges: where a hole-ground face on a blocked cell is gentle, the lawn is laid over it (a weight per lattice CORNER, so nothing flips from quad to quad): from this
+/// slope (rise per tile) the cliff picture begins to show over the lawn, and from `LAWN_TO` (today's own steep: `FACE_SLOPE`) it is whole.
+pub(crate) const LAWN_FROM: f32 = 0.5;
+pub(crate) const LAWN_TO: f32 = FACE_SLOPE;
+/// The lawn's weight at a corner of a face: gone as the ground steepens from `LAWN_FROM` to `LAWN_TO`, and gone where Let's Go had dirt (`soil`, the corner's soil weight).
+pub(crate) fn lawn_cover(slope: f32, soil: f32) -> f32 {
+    let t = ((slope - LAWN_FROM) / (LAWN_TO - LAWN_FROM)).clamp(0., 1.);
+    (1. - t * t * (3. - 2. * t)) * (1. - soil.clamp(0., 1.))
+}
+/// The height grid's own slope (rise per tile) at the corner (`x`, `z`): the length of the gradient, central differences one `step` either side.
+pub(crate) fn corner_slope(height: &dyn Fn(f32, f32) -> f32, x: f32, z: f32, step: f32) -> f32 {
+    let dx = (height(x + step, z) - height(x - step, z)) / (2. * step);
+    let dz = (height(x, z + step) - height(x, z - step)) / (2. * step);
+    (dx * dx + dz * dz).sqrt()
+}
+/// Whether the face a quad is wears the lawn over it: only the game's own hole ground (`hole_ground`), outdoors, on a blocked cell (tile X) that is a face, and
+/// neither a ledge's quad nor one of a ledge's or a cell edge's faces.
+pub(crate) fn wears_face_lawn(tile: u8, face: bool, hole_ground: bool, cave: bool, ledge_quad: bool, edge_quad: bool) -> bool {
+    tile == b'X' && face && hole_ground && !cave && !ledge_quad && !edge_quad
+}
 /// A ground quad on an EDGE of FireRed's cells (`world_fill::edge_quad`) rises more than this share of its own width to be a face (0.2 at 4 samples a tile, 0.1 at 8: today's `STEEP`).
 pub(crate) const FACE_SLOPE: f32 = 0.8;
 /// Whether a quad of side `step` that rises `rise` across its corners is a face because it stands on an edge of FireRed's cells (a ledge run's end, a walked cell's last quad against a
@@ -1693,9 +1724,12 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     // a path's edge (its own colours: alpha by the soil's weight at each corner)
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
+    // ground-edges: the lawn over a gentle face of the hole ground (same layout as the soil's)
+    let mut lawn: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
+    let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
@@ -1726,9 +1760,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let height = |x: f32, z: f32| drawn_height(m, g, beyond, x, z);
             // BUG-247379e8: the quads of a covered ledge are set back behind Let's Go's cliff piece, which lies on the same step.
             let set_back = super::world_fill::ledge_quad_set_back(m, &g.ledge_covered, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
-            // battle-lawn-slab: on a map with no `walked_ground` a ledge row's face ends square at the run's last cell: its corners on the gap side take the height of the face's own
+            // battle-lawn-slab: a ledge row (on a `walked_ground` map too: ledge-ends-torn)'s face ends square at the run's last cell: its corners on the gap side take the height of the face's own
             // side (one quad inward), not of the ramp that eases down in the gap beside it.
-            let end_dir = if g.walked_ground { None } else { super::world_fill::ledge_end_dir(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()) };
+            let end_dir = super::world_fill::ledge_end_dir_drawn(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
             let (ex, ez) = (((x0 + x1) / 2.).round(), ((z0 + z1) / 2.).round());
             let corner_height = |x: f32, z: f32| match super::world_fill::on_end_edge(end_dir, ex, ez, x, z) {
                 Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
@@ -1748,9 +1782,9 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
             // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
             // `walked_ground` keeps the quad's own rise.
-            let face = if edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
-                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise)
-            {
+            let edge_quad = edge_face(super::world_fill::edge_quad_with(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res(), g.walked_ground), rise, 1. / g.res())
+                || ledge_end_wall(super::world_fill::ledge_end_side(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res()), rise);
+            let face = if edge_quad {
                 true
             } else if let Some(ledge_face) = ledge_quad {
                 ledge_face
@@ -1768,6 +1802,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 rise > STEEP && !walked
             };
             let k = ground_kind(face, cave);
+            // gate-arch-planks: the rock inside a cave door's arch is dark, as FireRed shows it, not the cliff picture's brown planks.
+            let door_inside = k == 2 && door_inside.contains(&Cell(mx, mz));
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1782,12 +1818,29 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
                 part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
-                let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
+                let t = if door_inside { [0.03, 0.03, 0.03] } else if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
             // Soil over the grass where a path is near, fading out over its edge (owner: softer path edges).
             let weights = hole_soil_weights(corners.map(|p| path_weight(m, p.x, p.z)), &g.hole_soil, nx, nz, i, j);
+            // ground-edges: the game's hole ground on a blocked cell that is a face only because of its cell (D-1007) wears the lawn over it where the ground itself is gentle,
+            // with a weight per corner (the slope of the height grid there, and none where Let's Go had dirt), so the lawn runs up a hill's foot and the cliff picture shows on its risers.
+            let tile = if m.in_bounds(Cell(mx, mz)) { m.tiles[mz as usize].as_bytes()[mx as usize] } else { b'.' };
+            if wears_face_lawn(tile, face, only.is_some(), cave, ledge_quad.is_some(), edge_quad) {
+                let cover: [f32; 4] = std::array::from_fn(|n| lawn_cover(corner_slope(&height, corners[n].x, corners[n].z, step), weights[n]));
+                if cover.iter().any(|w| *w > 0.) {
+                    let first = lawn.0.len() as u32;
+                    for (p, w) in corners.iter().zip(cover) {
+                        let t = tint(p.x, p.z);
+                        lawn.0.push([p.x, p.y + 0.004, p.z]);
+                        lawn.1.push(normal.to_array());
+                        lawn.2.push([p.x, p.z]);
+                        lawn.4.push([t[0], t[1], t[2], w]);
+                    }
+                    lawn.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+                }
+            }
             if k == 0 && weights.iter().any(|w| *w > 0.) {
                 let first = soil.0.len() as u32;
                 for (p, w) in corners.iter().zip(weights) {
@@ -1812,6 +1865,15 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, soil.4)
             .with_inserted_indices(Indices::U32(soil.3));
         c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_path_soft.clone()), Transform::from_translation(origin())));
+    }
+    if !lawn.3.is_empty() {
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, lawn.0)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, lawn.1)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, lawn.2)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, lawn.4)
+            .with_inserted_indices(Indices::U32(lawn.3));
+        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_grass_soft.clone()), Transform::from_translation(origin())));
     }
     for (k, (pos, nrm, uv, idx, colour)) in parts.into_iter().enumerate() {
         if idx.is_empty() {
@@ -2002,6 +2064,7 @@ fn pond_water_donor(map: &str) -> &str {
     match map {
         "cerulean_cave_b1f" => "cerulean_cave_1f",
         "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" => "seafoam_islands_b3f",
+        "route19" => "route20",      // sea-past-the-edge: Route 19 has a sea past its edge and the install makes no water sheet for it (route19_bed.glb only)
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
     }
@@ -2114,7 +2177,7 @@ fn spawn_outer_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &
     let OuterGround { pos, uv, idx, sea_pos, sea_idx } = outer_ground(m, &edge, beyond, sea, wet);
     if !sea_idx.is_empty() {
         let local: Vec<[f32; 2]> = sea_pos.iter().map(|p| [p[0], p[2]]).collect();
-        spawn_made_water(c, a, meshes, &m.id, made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
+        spawn_made_water(c, a, meshes, pond_water_donor(&m.id), made_water_meshes(sea_pos, &local, sea_idx), Transform::from_translation(origin()), None);
     }
     if idx.is_empty() {
         return;
@@ -2859,6 +2922,11 @@ fn fill_kind(cell: &super::world_fill::FillCell, sea_edges: &[String], (w, h): (
         _ => FillKind::Grass,
     }
 }
+/// sea-edge-overlap: a sea cell of the fill that lies under the owner's own sea sheet (`Scenery::sea_covers`) is left to the sheet: a second sheet over it at the same level
+/// made layers with straight seams. A grass cell, or a sea cell the sheet does not reach, is drawn as before.
+fn left_to_the_owners_sheet(kind: FillKind, covered: bool) -> bool {
+    covered && matches!(kind, FillKind::Sea(_))
+}
 impl FillMesh {
     /// The sea quads (and empties them), one sheet and bed for each owner map: the owner's own water is drawn on them (`outer_water_look`).
     fn sea_meshes(&mut self) -> Vec<(String, (Mesh, Mesh))> {
@@ -2937,6 +3005,7 @@ fn fill_rows(
         let level = *levels.entry(cell.owner).or_insert_with(|| scenery.sea_level(preferences.letsgo_scenery, id));
         match fill_kind(cell, scenery.sea_edges.get(id).map_or(&[][..], |v| v.as_slice()), (w, h), level) {
             FillKind::Skip => continue,      // V-1: the sea lies past this edge
+            kind if left_to_the_owners_sheet(kind, scenery.sea_covers(id, (lx, lz), (w, h))) => continue,      // sea-edge-overlap: the owner's own sheet is drawn here, a second one over it made layers with straight seams
             FillKind::Sea(at) => {
                 // BUG-5d7e1a40: FireRed's border here is the sea: the map's own sea, at its level, not grass.
                 let first = fill.sea_pos.len() as u32;
@@ -5404,6 +5473,7 @@ pub(super) fn settle(
     let mut alone: Vec<(Entity, AssetId<Mesh>, bevy::math::Affine3A)> = Vec::new();
     let mut things: HashMap<Entity, (Vec3, Vec3, Vec<(Entity, bevy::math::Affine3A)>)> = HashMap::new();
     let mut boxes: HashMap<AssetId<Mesh>, (Vec3, Vec3)> = HashMap::new();
+    let mut empty: std::collections::HashSet<AssetId<Mesh>> = std::collections::HashSet::new();
     for (e, id) in found {
         let (rel, own) = place_in_scene(e, root, parts)?;
         let to_map = to_root * rel;
@@ -5411,11 +5481,19 @@ pub(super) fn settle(
             alone.push((e, id, to_map));
             continue;
         }
+        if empty.contains(&id) {
+            continue;
+        }
         let (lo, hi) = match boxes.get(&id).or_else(|| settled.1.get(&id)) {
             Some(b) => *b,
             None => {
                 let b = drawn_box(meshes.get(id).ok_or_else(|| format!("mesh {id:?}, shared and with no box kept, is not in Assets<Mesh>"))?)
                     .map_err(|why| format!("mesh {id:?}, drawn by {e:?}: {why}"))?;
+                // empty-parts: a part that draws nothing (a cut took all its triangles) is left out: the rest of its node settles as if it were not there, and a node of such parts only is no thing.
+                let Some(b) = b else {
+                    empty.insert(id);
+                    continue;
+                };
                 boxes.insert(id, b);
                 b
             }
@@ -5468,8 +5546,8 @@ pub(super) fn settle(
     Ok(Some(SettleReport { meshes: uses.len(), bytes_before, bytes_after, assets_before, assets_after: meshes.len(), in_place, whole }))
 }
 /// The box (in the mesh's own frame) of what a mesh draws: of the vertices its triangles use, which may be a few of a buffer shared by a
-/// whole batch of things. An error for a mesh with no Float32x3 positions, an index past them, or nothing drawn.
-fn drawn_box(mesh: &Mesh) -> Result<(Vec3, Vec3), String> {
+/// whole batch of things. An error for a mesh with no Float32x3 positions or an index past them; Ok(None) for a part that draws nothing (no triangles).
+fn drawn_box(mesh: &Mesh) -> Result<Option<(Vec3, Vec3)>, String> {
     let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
         return Err("no Float32x3 positions".into());
     };
@@ -5484,7 +5562,7 @@ fn drawn_box(mesh: &Mesh) -> Result<(Vec3, Vec3), String> {
         Some(indices) => indices.iter().try_for_each(&mut take)?,
         None => (0..positions.len()).try_for_each(&mut take)?,
     }
-    if lo.x <= hi.x { Ok((lo, hi)) } else { Err("it draws nothing".into()) }
+    Ok(if lo.x <= hi.x { Some((lo, hi)) } else { None })
 }
 fn settle_mesh(mesh: &mut Mesh, to_map: bevy::math::Affine3A, moved: &dyn Fn(f32, f32) -> f32) -> Result<(), String> {
     match mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
@@ -6692,6 +6770,13 @@ mod fill_sea_look_tests {
     /// Where the import draws a side's sea (no strip there), the field past the corner is sea too (it was sky); a land border has none, and a corner tile
     /// leaves out where another map's ground begins.
     #[test]
+    fn a_sea_cell_under_the_owners_own_sheet_is_left_to_it_and_nothing_else_is() {
+        assert!(left_to_the_owners_sheet(FillKind::Sea(-0.5), true));
+        assert!(!left_to_the_owners_sheet(FillKind::Sea(-0.5), false), "a sea cell the sheet does not reach is drawn");
+        assert!(!left_to_the_owners_sheet(FillKind::Grass, true), "grass is never left out for the sheet");
+        assert!(!left_to_the_owners_sheet(FillKind::Skip, true));
+    }
+    #[test]
     fn the_corner_fields_between_two_sea_edges_are_sea_too() {
         let world = world();
         let m = world.map("route20");
@@ -6737,10 +6822,12 @@ mod tests {
             ("berry_forest", "route22"), ("safari_zone_center", "route22"), ("safari_zone_east", "route22"), ("safari_zone_north", "route22"), ("safari_zone_west", "route22"),
             ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
             ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"),
+            ("route19", "route20"),      // sea-past-the-edge: Route 19 has a sea past its edge and no made water sheet of its own (the 1.3.0 install: route19_bed.glb only)
         ] {
             assert_eq!(pond_water_donor(map), donor, "{map}");
         }
         assert_eq!(pond_water_donor("route17"), "route17", "a map with made water of its own wears it");
+        assert!(include_str!("presentation.rs").contains("pond_water_donor(&m.id), made_water_meshes(sea_pos"), "the sea past a map's edge wears the same donor as its ponds");
     }
 
     /// berry-pond-flat-2: a pond wears its donor's made water, and the donor's files are scenes of a map that is not in view (Berry Forest is nowhere near Route 22):
@@ -6919,6 +7006,64 @@ mod tests {
         assert!(!cell_is_face(b'X', column[..1].iter().cloned(), 0.2));
         assert_eq!(ground_kind(cell_is_face(b'L', column.iter().cloned(), 0.2), false), 2);
         assert_eq!(ground_kind(cell_is_face(b'.', column.iter().cloned(), 0.2), false), 0);
+    }
+    #[test]
+    fn lawn_cover_ends() {
+        assert_eq!(lawn_cover(0., 0.), 1.);
+        assert_eq!(lawn_cover(0.5, 0.), 1.);
+        assert_eq!(lawn_cover(0.8, 0.), 0.);
+        assert_eq!(lawn_cover(2.0, 0.), 0.);
+    }
+    #[test]
+    fn lawn_cover_never_rises() {
+        assert_eq!(lawn_cover(0., 0.), 1., "it starts whole");
+        let mut last = f32::MAX;
+        for k in 0..=30 {
+            let w = lawn_cover(k as f32 * 0.05, 0.);
+            assert!(w <= last + 1e-6, "slope {} raised the lawn", k as f32 * 0.05);
+            last = w;
+        }
+        assert!(last < 1., "the lawn must fall somewhere");
+    }
+    #[test]
+    fn lawn_gives_way_to_dirt() {
+        assert_eq!(lawn_cover(0.2, 1.0), 0.);
+        assert_eq!(lawn_cover(0.2, 0.5), 0.5);
+    }
+    #[test]
+    fn corner_slope_reads_the_grid() {
+        assert_eq!(corner_slope(&|_, _| 3.0, 1.0, 1.0, 0.25), 0.);
+        let plane = |x: f32, z: f32| 0.4 * x + 0. * z;
+        for (x, z) in [(1.0, 1.0), (1.25, 2.0), (2.5, 0.75)] {
+            assert!((corner_slope(&plane, x, z, 0.25) - 0.4).abs() < 1e-5, "at ({x}, {z})");
+        }
+        // one corner asked from the quads that share it is one number: it depends on the corner alone
+        assert_eq!(corner_slope(&plane, 1.0, 1.0, 0.25), corner_slope(&plane, 1.0, 1.0, 0.25));
+    }
+    #[test]
+    fn face_lawn_only_on_a_blocked_hole_face() {
+        assert!(wears_face_lawn(b'X', true, true, false, false, false));
+        assert!(!wears_face_lawn(b'.', true, true, false, false, false), "a walked cell");
+        assert!(!wears_face_lawn(b'L', true, true, false, false, false), "a ledge cell");
+        assert!(!wears_face_lawn(b'W', true, true, false, false, false), "a water cell");
+        assert!(!wears_face_lawn(b'X', true, true, true, false, false), "a cave");
+        assert!(!wears_face_lawn(b'X', true, false, false, false, false), "FireRed's own ground");
+        assert!(!wears_face_lawn(b'X', true, true, false, true, false), "a ledge quad");
+        assert!(!wears_face_lawn(b'X', true, true, false, false, true), "an edge quad");
+        assert!(!wears_face_lawn(b'X', false, true, false, false, false), "a cell that is no face");
+    }
+    #[test]
+    fn a_gentle_foot_is_lawn_and_a_riser_is_cliff() {
+        // a strip of three cells along x: walked (x under 0.5), blocked and gentle with a riser at its end (0.5 to 1.5), blocked and steep (over 1.5)
+        let h = |x: f32, _z: f32| {
+            if x <= 0.5 { 0. } else if x <= 1.25 { 0.3 * (x - 0.5) } else if x <= 1.5 { 0.225 + 2.0 * (x - 1.25) } else { 0.725 + 1.5 * (x - 1.5) }
+        };
+        let weight = |x: f32| lawn_cover(corner_slope(&h, x, 0., 0.25), 0.);
+        assert_eq!(weight(0.75), 1., "the gentle foot");
+        assert_eq!(weight(1.0), 1., "the gentle foot");
+        assert_eq!(weight(1.25), 0., "the riser");
+        assert_eq!(weight(1.5), 0., "the riser");
+        assert_eq!(weight(2.0), 0., "the steep cell keeps the cliff picture");
     }
     #[test]
     fn the_end_wall_of_a_ledge_run_is_a_face_from_its_first_rise_not_in_steps() {
@@ -9045,6 +9190,61 @@ mod seam_tint_tests {
         assert_eq!(ys(&world, lone), vec![0., 0., 0.], "nothing of a broken scene moves");
         assert_eq!(world.get::<Transform>(s1).unwrap().translation.y, 0.);
     }
+    /// empty-parts: a part that draws nothing (a cut took all its triangles: index list of no entries) and is drawn by two nodes was an error that left the whole scene
+    /// unsettled (Route 17's fills). It is left out: the rest of its node settles as if it were not there, and a node of such parts only is no thing.
+    #[test]
+    fn a_shared_part_that_draws_nothing_is_left_out_of_the_settle() {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::mesh::{Indices, PrimitiveTopology};
+        use bevy::prelude::*;
+        let tri = |points: Vec<[f32; 3]>, idx: Vec<u32>| {
+            Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points).with_inserted_indices(Indices::U32(idx))
+        };
+        let mut world = World::new();
+        let mut scenery = super::models::Scenery::default();
+        let mut h = super::models::Heights::new(1, 6, 6, vec![0.; 36]);
+        h.moved = vec![0.5; 36];
+        scenery.heights.insert("route1".into(), h);
+        world.insert_resource(scenery);
+        world.insert_resource(super::SettledMeshes::default());
+        let mut meshes = Assets::<Mesh>::default();
+        let full = meshes.add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]], vec![0, 1, 2]));
+        let none = meshes.add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]], vec![]));
+        world.insert_resource(meshes);
+        let root = world.spawn((super::LetsGoScene("route1".into(), 0), Transform::default())).id();
+        let (mixed_a, mixed_b, only_a, only_b) = (
+            world.spawn((Transform::default(), ChildOf(root))).id(),
+            world.spawn((Transform::from_xyz(0., 0., 1.), ChildOf(root))).id(),
+            world.spawn((Transform::default(), ChildOf(root))).id(),
+            world.spawn((Transform::from_xyz(0., 0., 1.), ChildOf(root))).id(),
+        );
+        let part = |world: &mut World, node: Entity, mesh: &Handle<Mesh>| world.spawn((Transform::default(), ChildOf(node), Mesh3d(mesh.clone()))).id();
+        let (full_a, empty_a) = (part(&mut world, mixed_a, &full), part(&mut world, mixed_a, &none));
+        let (full_b, empty_b) = (part(&mut world, mixed_b, &full), part(&mut world, mixed_b, &none));
+        let (only_empty_a, only_empty_b) = (part(&mut world, only_a, &none), part(&mut world, only_b, &none));
+        let report = world
+            .run_system_once(
+                move |mut c: Commands,
+                      roots: Query<&super::LetsGoScene>,
+                      children: Query<&Children>,
+                      mut parts: Query<(&mut Transform, Option<&ChildOf>)>,
+                      drawn: Query<&Mesh3d>,
+                      scenery: Res<super::models::Scenery>,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut settled: ResMut<super::SettledMeshes>| {
+                    let scene = roots.get(root).unwrap();
+                    super::settle(root, scene, &mut c, &children, &mut parts, &drawn, &scenery, &mut meshes, &mut settled)
+                },
+            )
+            .unwrap()
+            .expect("an empty shared part is no error")
+            .expect("route1 was moved");
+        assert_eq!(report.whole, 2, "the two nodes with a part that draws are things; the two with only empty parts are not: {report:?}");
+        let y = |e: Entity| world.get::<Transform>(e).unwrap().translation.y;
+        assert_eq!((y(full_a), y(full_b)), (0.5, 0.5), "the part that draws moves with its node");
+        assert_eq!((y(empty_a), y(empty_b), y(only_empty_a), y(only_empty_b)), (0., 0., 0., 0.), "a part that draws nothing is left where it was");
+    }
     /// settle-after-release: a scene made again after the main world let its meshes' bytes go (#732's `cpu_copies::release` calls
     /// `remove_untracked` once a mesh is on the GPU) settles with no error. The ground's correction slopes (0.1 a sample along x), so a
     /// wrong box would move the shared things by another amount: they end exactly where the first instance's did, by the box kept then
@@ -9102,7 +9302,7 @@ mod seam_tint_tests {
         let mut w = world();
         let lone = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[1., 0., 1.], [2., 0., 1.], [1., 0., 2.]]));
         let shared = w.resource_mut::<Assets<Mesh>>().add(tri(vec![[3., 0., 3.], [4., 0., 3.], [3., 0., 4.]]));
-        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap();
+        let want_box = super::drawn_box(w.resource::<Assets<Mesh>>().get(&shared).unwrap()).unwrap().expect("the shared mesh draws");
         let (root, [s1, s2]) = scene(&mut w, &lone, &shared);
         let first = run(&mut w, root).expect("the first instance settles").expect("route1 was moved");
         assert_eq!((first.in_place, first.whole), (1, 2), "{first:?}");

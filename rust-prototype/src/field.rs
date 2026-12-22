@@ -327,11 +327,29 @@ pub enum MusicCmd {
     FadeIn(u8),
 }
 
+impl WarpHow {
+    /// The way the script command `name` warps (scrcmd.c 720-806).
+    pub fn of(name: &str) -> WarpHow {
+        match name {
+            "warpteleport" => WarpHow::Teleport,
+            "warpspinenter" => WarpHow::SpinEnter,
+            "warpsilent" => WarpHow::Silent,
+            _ => WarpHow::Plain,
+        }
+    }
+    /// Whether the warp plays `SE_EXIT` as it begins: ScrCmd_warp's DoWarp does (field_fadetransition.c 541), the others make their own sounds or none.
+    pub fn plays_exit(self) -> bool {
+        self == WarpHow::Plain
+    }
+}
+
 /// How a warp takes the player out and in (scrcmd.c; field_fadetransition.c DoTeleportWarp, DoTeleport2Warp).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WarpHow {
-    /// `warp`, `warpsilent`: the screen fades, nothing else.
+    /// `warp` (DoWarp): the screen fades and `SE_EXIT` plays.
     Plain,
+    /// `warpsilent` (DoDiveWarp): the screen fades, nothing else.
+    Silent,
     /// `warpteleport`: he spins up out of sight, the screen fades, he spins down in the new map.
     Teleport,
     /// `warpspinenter`: the screen fades, he spins down in the new map facing as he did.
@@ -1758,11 +1776,7 @@ impl Vm {
             // ScrCmd_warpteleport (scrcmd.c 778-790) and ScrCmd_warpspinenter (792-806): the same operands as `warp`; the teleport spins up out
             // of sight first (Task_TeleportWarp) and both come down spinning in the new map (FieldCB_TeleportWarpIn): warp_fx.rs.
             "warp" | "warpsilent" | "warpteleport" | "warpspinenter" => {
-                let how = match name {
-                    "warpteleport" => WarpHow::Teleport,
-                    "warpspinenter" => WarpHow::SpinEnter,
-                    _ => WarpHow::Plain,
-                };
+                let how = WarpHow::of(name);
                 let group = self.byte(data)?;
                 let num = self.byte(data)?;
                 let warp_id = self.byte(data)?;
@@ -3810,6 +3824,16 @@ pub(crate) mod tests {
 /// real scripts with the operands FireRed's macro writes (asm/macros/event.inc), and its effect read from what the runner answers.
 #[cfg(test)]
 mod rest_tests {
+    /// AUDIO-CENSUS must-fix 5: a script's `warp` plays SE_EXIT as it fades the screen (DoWarp); `warpsilent` (DoDiveWarp), the teleport and the spin-in
+    /// make their own sound or none.
+    #[test]
+    fn a_scripts_warp_plays_the_exit_sound_and_the_silent_one_does_not() {
+        for (name, how, exit) in [("warp", WarpHow::Plain, true), ("warpsilent", WarpHow::Silent, false), ("warpteleport", WarpHow::Teleport, false), ("warpspinenter", WarpHow::SpinEnter, false)] {
+            assert_eq!(WarpHow::of(name), how, "{name}");
+            assert_eq!(how.plays_exit(), exit, "{name}");
+        }
+    }
+
     use super::*;
     use crate::core::State;
 

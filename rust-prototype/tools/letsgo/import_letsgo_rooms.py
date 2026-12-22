@@ -2244,7 +2244,7 @@ def has_top(tris, outline, share=0.25):
         length = math.sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
         if length > 0 and abs(n[1]) / length > 0.7:
             flat += abs(n[1]) / 2
-    return flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])
+    return flat > 0 and flat >= share * (outline[1] - outline[0]) * (outline[3] - outline[2])      # (a flat sheet of doors has an outline of no area)
 
 
 def bodied_groups(mdl, groups, kind, fixed):
@@ -2257,7 +2257,11 @@ def bodied_groups(mdl, groups, kind, fixed):
 
 
 def group_has_top(mdl, g):
-    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps."""
+    """kitchen-needs-body: whether the lump group `g` (an object made by `lump_groups`) has a top over the outline of its lumps; a whole figure (`figure_copies`: a part made of the
+    same unit twice) was made of no lumps and is asked by its own outline."""
+    if g not in mdl.group_of:
+        (x0, x1), _, (z0, z1) = mdl.extent([g])
+        return has_top(mdl.objects[g][1], (x0, x1, z0, z1))
     bone, members = mdl.group_of[g]
     boxes = [mdl.lumps(bone)[j][0] for j in members]
     outline = (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes))
@@ -3396,6 +3400,17 @@ def porthole_piece(out, w, d):
     cy, ring, glass, depth = 1.55, 0.30, 0.22, 0.10
     return _made_parts(out, [("brass", (0.80, 0.62, 0.22, 1.0), [("disc", 0.0, cy, 0.0, ring, depth, 20)]),
                              ("glass", (0.20, 0.34, 0.48, 1.0), [("disc", 0.0, cy, 0.0, glass, depth + 0.012, 20)])])
+
+
+HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's hedge bush when no colour is given)
+
+
+def hedge_piece(out, w, d, colour=None):
+    """R15 (vermilion-quay-wedge, D-1313): the made-by-rule hedge a single blocked cell takes where the map's own bush would have to shrink to a toy: one block the
+    cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
+    lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
+    top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
+    return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
 
 
 def glb_box(path):

@@ -765,6 +765,9 @@ pub(super) struct Scenery {
     pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
     pub sea_edges: HashMap<String, Vec<String>>,
+    /// sea-edge-overlap: the cells past an edge that the map's own sea sheet covers (the manifest's `sea_reach`: side, first and last cell along the edge, tiles of reach),
+    /// by map id. The border fill leaves them to the sheet (`Scenery::sea_covers`).
+    pub sea_reach: HashMap<String, Vec<(char, i32, i32, i32)>>,
     /// V-1: the asset paths of the ship made for the leaving scene (ss_anne_screen.rs), by file: the ship's middle on its own origin,
     /// its bow to the west, as long as FireRed's picture of it.
     pub leaving_ships: std::collections::HashSet<String>,
@@ -1131,6 +1134,16 @@ impl Scenery {
         map.water(firered_native_prototype::Cell(x.round() as i32, z.round() as i32)).then(|| self.afloat(enabled, &map.id, x, z)).flatten()
     }
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
+    /// sea-edge-overlap: whether the border fill's cell at map-local (`lx`, `lz`) past the edge of a `w` x `h` map lies under the map's own sea sheet (`sea_reach`).
+    pub fn sea_covers(&self, map: &str, (lx, lz): (i32, i32), (w, h): (i32, i32)) -> bool {
+        let Some(runs) = self.sea_reach.get(map) else { return false };
+        runs.iter().any(|&(side, a, b, r)| match side {
+            'r' => lx >= w && lx - w < r && (a..=b).contains(&lz),
+            'l' => lx < 0 && -lx <= r && (a..=b).contains(&lz),
+            'd' => lz >= h && lz - h < r && (a..=b).contains(&lx),
+            _ => lz < 0 && -lz <= r && (a..=b).contains(&lx),
+        })
+    }
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
         if !enabled { return 0. }
         let stand = self.stands.get(map).and_then(|v| v.iter().find(|(r, _)| x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3])).map_or(0., |s| s.1);
@@ -2499,6 +2512,17 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         let sea: Vec<String> = entry["sea_edges"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
         if !sea.is_empty() {
             out.sea_edges.insert(map.clone(), sea);
+        }
+        let mut reach: Vec<(char, i32, i32, i32)> = Vec::new();
+        for (side, c) in [("up", 'u'), ("down", 'd'), ("left", 'l'), ("right", 'r')] {
+            for run in entry["sea_reach"][side].as_array().into_iter().flatten() {
+                if let (Some(a), Some(b), Some(r)) = (run[0].as_i64(), run[1].as_i64(), run[2].as_i64()) {
+                    reach.push((c, a as i32, b as i32, r as i32));
+                }
+            }
+        }
+        if !reach.is_empty() {
+            out.sea_reach.insert(map.clone(), reach);
         }
         if entry["overlay"].as_bool() == Some(true) {
             out.overlay.insert(map.clone());
@@ -5317,6 +5341,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// sea-edge-overlap: the manifest's `sea_reach` (the cells past an edge the map's own sea sheet covers) is read, and `sea_covers` says yes only inside a run's
+    /// cells along the edge and within its reach past it; a map with no key covers none.
+    #[test]
+    fn the_seas_reach_past_an_edge_is_read_and_covers_only_its_own_cells() {
+        use super::scenery_from;
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-reach-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({
+            "route14": {"scenes": [{"path": "letsgo/a.glb"}], "sea_reach": {"right": [[22, 59, 1]], "down": [[19, 23, 2]]}},
+            "town": {"scenes": [{"path": "letsgo/a.glb"}]}
+        });
+        std::fs::write(dir.join("letsgo/a.glb"), b"glb").unwrap();
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let wh = (24, 60);
+        assert!(sc.sea_covers("route14", (24, 30), wh), "the first cell past the right edge, along the run");
+        assert!(!sc.sea_covers("route14", (25, 30), wh), "past its reach of one");
+        assert!(!sc.sea_covers("route14", (24, 10), wh), "beside the run");
+        assert!(sc.sea_covers("route14", (20, 61), wh) && sc.sea_covers("route14", (20, 60), wh), "two cells past the bottom");
+        assert!(!sc.sea_covers("route14", (20, 62), wh));
+        assert!(!sc.sea_covers("town", (24, 30), wh) && !sc.sea_covers("nowhere", (24, 30), wh), "no key, no cover");
+    }
     /// V-1: the manifest's `sea_edges` (the sides of a map that open on the sea) is read when it names sides, and a map without the
     /// key, or with an empty list, has none; the leaving scene's ship is held only when a scene names it, else the plain hull draws.
     #[test]

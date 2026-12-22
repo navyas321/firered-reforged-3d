@@ -616,6 +616,22 @@ def test_a_door_the_fit_gave_a_building_that_is_on_no_frame_stops_the_import():
             raise AssertionError('a door on no frame was taken')
 
 
+def test_a_building_with_no_doorway_of_its_own_has_no_panel_and_the_other_doors_keep_theirs():
+    """12-21: Cinnabar's Mansion has no doorway node in Let's Go's town model: the entry takes it by the middle of its front wall (world_fit.own_building_pairs). There is no frame a panel
+    could hang in: it gets none, and the map's other doors get theirs (the whole map was not made)."""
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    front = dict(importer_door(0, PALLET_FRAMES[0]), node=field.world_fit.MADE_FRONT + '82,83', centre=(1.0, 2.0))
+    cells = [(3 + 2 * i, 4) for i in range(len(rec['doors']) + 1)]
+    jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None, (cells[i],)) for i, d in enumerate(rec['doors'] + [front])]
+    import tempfile
+    log = []
+    with merging({}), tempfile.TemporaryDirectory() as out:
+        _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append, door_fm(normal=cells))
+    assert rep['paired'] == len(PALLET_FRAMES) and rep['no_doorway'] == [['town001_00', [list(cells[-1])]]]
+    src = open(os.path.join(os.path.dirname(os.path.abspath(field.__file__)), 'world_fit.py'), encoding='utf-8').read()
+    assert "d.update(node=MADE_FRONT + " in src, 'the rule that makes such a door names it so'
+
+
 def test_the_released_maps_the_pass_touches_are_the_importers_own():
     released = sorted(m for m, v in field.MAPS.items() if v.get('released'))
     assert released == sorted(field.RELEASED_MODEL) == ['pallet', 'route1']

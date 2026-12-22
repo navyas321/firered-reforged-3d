@@ -237,7 +237,7 @@ class LipSheet(unittest.TestCase):
         row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
                            'two-floor-pieces-of-a-cave-that-meet-at-a-small-step-are-closed.json')
         j = json.load(open(row, encoding='utf-8'))
-        self.assertEqual(j['at'], '1.3.2')
+        self.assertEqual(j['at'], '1.3.1')
         self.assertEqual(j['areas'], ['cerulean_cave_1f', 'cerulean_cave_2f', 'mt_moon_b2f', 'rock_tunnel_b1f', 'seafoam_islands_1f', 'seafoam_islands_b1f',
                                       'seafoam_islands_b2f', 'seafoam_islands_b3f', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'])
 
@@ -455,3 +455,18 @@ class SkirtWinding(unittest.TestCase):
                     cross = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])
                     self.assertGreater(cross[0] * n[0] + cross[1] * n[1], 0, 'normal %s, swap %s' % (n, swap))
 
+
+
+def test_the_banks_material_is_read_once_for_a_level_not_once_for_a_face():
+    """Import clock 1.3.1: the skirt's fallback pick (wet_rules.bank_material over every triangle of every file) was asked once for each face: it is asked once for each level."""
+    real, asked = wet_rules.bank_material, []
+    wet_rules.bank_material = lambda files, level, **k: asked.append(level) or ('f.glb', 'cliff_%s' % level)
+    try:
+        pick = rs.bank_pick_by_level(['a.glb', 'b.glb'])
+        faces = [((0, 0), (1, 0), 0, 1, 0.0), ((1, 0), (2, 0), 0, 1, 0.0), ((2, 0), (3, 0), 0, 1, 1.5), ((3, 0), (4, 0), 0, 1, 0.0), ((4, 0), (5, 0), 0, 1, 1.5)]
+        got = [pick(f) for f in faces]
+        assert got == [('f.glb', 'cliff_0.0')] * 2 + [('f.glb', 'cliff_1.5')] + [('f.glb', 'cliff_0.0'), ('f.glb', 'cliff_1.5')]
+        assert asked == [0.0, 1.5]      # today's code: five calls, one for each face
+    finally:
+        wet_rules.bank_material = real
+    assert 'fallback = bank_pick_by_level(files)' in open(rs.__file__, encoding='utf-8').read()
