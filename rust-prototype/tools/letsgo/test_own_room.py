@@ -178,3 +178,19 @@ def test_a_side_is_straight_only_with_nothing_open_beyond_it_and_is_cut_at_its_w
     assert not R.room_shell.straight_side(box, "W", lambda x, z: (x, z) == (-1, 4))
     assert R.room_shell.beside_ways(15.0, [(7.0, 9.0)]) == [(0.0, 7.0), (9.0, 15.0)]
     assert R.room_shell.beside_ways(4.0, [(0.0, 1.0), (3.0, 4.0)]) == [(1.0, 3.0)]
+
+
+def test_nothing_of_lets_go_stands_over_a_walked_cell():
+    walked = {(2, 2), (3, 2)}
+
+    def blocked(x, z):
+        return (x, z) not in walked
+    assert R.own_room.stands_on_blocked(((0.0, 1.9), (2.0, 3.0)), blocked, set())
+    assert not R.own_room.stands_on_blocked(((1.5, 2.5), (2.0, 3.0)), blocked, set())
+    assert not R.own_room.stands_on_blocked(((0.0, 1.0), (2.0, 3.0)), blocked, {(0, 2)})
+
+
+def test_a_hung_thing_slides_the_least_way_onto_free_wall():
+    assert R.own_room.slide_onto(13.0, 1.0, 5.5, [(5.0, 6.0)]) in (4.5, 6.5)
+    assert R.own_room.slide_onto(13.0, 2.0, 3.0, []) == 3.0
+    assert R.own_room.slide_onto(3.0, 2.0, 1.5, [(1.0, 2.0)]) is None

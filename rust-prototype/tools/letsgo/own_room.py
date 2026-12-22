@@ -118,3 +118,23 @@ def fit_to_cells(size, cells, lumps):
 def pin_or_twin(pin, twin, twin_fits):
     """O8: what a released room's run takes: its own thing where it fits, else what it shipped with, else None (today's search, then the maker)."""
     return twin if twin is not None and twin_fits else pin
+
+
+# O7: what Let's Go has and FireRed has no cell for.
+def slide_onto(length, width, at, held):
+    """O7: where a hung thing `width` wide whose middle Let's Go puts at `at` (cells along a wall `length` long) hangs: slid the least way onto a
+    stretch no FireRed wall thing holds (`held`: (from, to)); None when there is no such stretch."""
+    spots, end = [], 0.0
+    for lo, hi in sorted(held) + [(length, length)]:
+        if lo - end >= width - 1e-9:
+            spots.append(min(max(at - width / 2, end), lo - width))
+        end = max(end, hi)
+    return min(spots, key=lambda s: abs(s + width / 2 - at)) + width / 2 if spots else None
+
+
+def stands_on_blocked(box, blocked, held):
+    """O7: whether a standing thing of laid outline `box` ((x0, x1), (z0, z1), in cells) may be drawn: every cell under it is blocked
+    (`blocked(x, z)`) and holds no piece (`held`: cells)."""
+    (x0, x1), (z0, z1) = box
+    cells = [(x, z) for x in range(int(x0 + 1e-6), int(x1 - 1e-6) + 1) for z in range(int(z0 + 1e-6), int(z1 - 1e-6) + 1)]
+    return all(blocked(*c) and c not in held for c in cells)
