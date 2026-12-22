@@ -6191,6 +6191,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if laid:
                     gate_laid |= laid
                     log(f"{mid}: a building's own cells: {len(laid)} sample(s) of a pit are given its floor {floor_f:.2f}")
+            trench = area_rules.lay_trenches(fm, cut_mark, grid, res)
+            if trench:
+                log(f'{mid}: a trench in the walked path: {len(trench)} sample(s) take the level beside it')
         md['cut_mark'] = cut_mark
         mark_squares_model = ground_cut.mark_squares(cut_mark, res, (tx, tz, s)) if cut_mark is not None else []
         walls_gone = set()

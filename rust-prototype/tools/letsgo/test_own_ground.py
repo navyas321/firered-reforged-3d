@@ -23,3 +23,12 @@ def test_a_pit_in_a_buildings_own_cell_is_laid_at_its_floor_and_a_shallow_step_i
 def test_only_blocked_cells_by_the_building_are_its_own():
     fm = dict(tiles=['.XXW.'], behaviors=[0] * 5)
     assert area_rules.own_cells(fm, [1.0, 2.0], [0.0, 0.0]) == [(1, 0), (2, 0)]
+
+
+def test_a_one_row_trench_in_a_plain_path_takes_the_level_beside_it_and_a_step_is_left():
+    # Route 7 rows 8..10 at x 6: 0.02, -0.24, -0.05; a step (one side low) is no trench
+    fm = dict(tiles=['..', '..', '..'], behaviors=[0] * 6)
+    grid = [[0.02, 0.02], [-0.24, 0.02], [-0.05, -0.5]]
+    mark = [[False] * 2 for _ in range(3)]
+    assert area_rules.lay_trenches(fm, mark, grid, 1) == {(0, 1)}
+    assert grid[1][0] == -0.05 and mark[1][0] and grid[1][1] == 0.02

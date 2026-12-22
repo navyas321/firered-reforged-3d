@@ -1701,6 +1701,36 @@ def lay_own_ground(mark, grid, res, cells, floor):
     return laid
 
 
+TRENCH = 0.18      # a walked cell this far under the ground on two opposite sides of it, level with each other, is a trench in the path
+
+
+def lay_trenches(fm, mark, grid, res):
+    """BUG-290053d1's path (Route 7, rows 9 and 15: a one-row trench of Let's Go's in FireRed's plain path): a walked plain cell lower by `TRENCH` than the two cells
+    on opposite sides of it (one of them walked, neither water, level with each other) takes the lower one's level, and its samples join `mark`. Returns the samples."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    beh = fm.get('behaviors') or []
+
+    def samples(x, z):
+        return [(i, j) for j in range(z * res, (z + 1) * res) for i in range(x * res, (x + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in samples(x, z)) / (res * res) for z in range(h) for x in range(w)}
+    plain = lambda c: c in level and fm['tiles'][c[1]][c[0]] == '.' and walkable(fm, *c)
+    laid = set()
+    for (x, z) in sorted(level):
+        if not plain((x, z)) or (len(beh) == w * h and beh[z * w + x]):
+            continue
+        for a, b in (((x - 1, z), (x + 1, z)), ((x, z - 1), (x, z + 1))):
+            if not (a in level and b in level and (plain(a) or plain(b))) or 'W' in (fm['tiles'][a[1]][a[0]], fm['tiles'][b[1]][b[0]]):
+                continue
+            low = min(level[a], level[b])
+            if abs(level[a] - level[b]) < 0.1 and low - level[(x, z)] > TRENCH:
+                for i, j in samples(x, z):
+                    grid[j][i] = low
+                    mark[j][i] = True
+                    laid.add((i, j))
+                break
+    return laid
+
+
 def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
     """R3: [(node name, depth)] for the parts of a placed building that have a vertex below the final ground under it (depth: the
     deepest, cells), the worst first: below means lower than `ground` there at all (`ground` is terrain.sample_lerp: where the samples round a point
