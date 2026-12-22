@@ -403,7 +403,8 @@ def test_every_blocks_box_on_every_map_holds_its_way_in_and_no_walked_cell():
     import json
     import os
     import pytest
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json')
+    import game_data
+    path = game_data.data_file('world.json', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
     if not os.path.exists(path):
         pytest.skip('no world.json made here')
     world = json.load(open(path, encoding='utf-8'))
