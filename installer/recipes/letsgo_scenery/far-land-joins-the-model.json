@@ -1,0 +1,11 @@
+{
+  "id": "far-land-joins-the-model",
+  "areas": [
+    "saffron",
+    "route17",
+    "six_island"
+  ],
+  "changes": "Each map records how far its own land goes past its edges, so the far ground can join it without a rim or a step",
+  "gains": "no straight-edged plates past a town",
+  "at": "1.4.0"
+}

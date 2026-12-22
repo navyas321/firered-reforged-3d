@@ -58,6 +58,7 @@ import decal_late  # noqa: E402
 import ground_pictures  # noqa: E402
 import cliff_mesh  # noqa: E402
 import glb_stage  # noqa: E402 (below the path line: Setup's Python is isolated)
+import far_reach  # noqa: E402
 import late_bare  # noqa: E402
 import stopped  # noqa: E402
 import over_neighbour
@@ -8833,6 +8834,7 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
         step('water pass')
         water_pass(out, log=print, mids=mids)
         late_bare.run(out, mids, world(), log=log)      # route12-bridge-end: the LAST pass that changes a map's files (late_bare.py); the walls read the scenes, not the holes
+        far_reach.run(out, mids, world(), log=log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
         step('walls')
         write_walls(out, mids, log=log)
     finish_stopped(log)
