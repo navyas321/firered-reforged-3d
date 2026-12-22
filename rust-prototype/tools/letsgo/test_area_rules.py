@@ -29,6 +29,62 @@ def test_a_cave_fill_takes_no_stone_with_grass_on_it_and_keeps_the_bare_ones():
     assert "rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)" in src
 
 
+def test_a_cave_fill_takes_the_caves_own_rock_and_never_a_grass_one_from_the_last_tier():
+    def stone(mat):
+        return dict(kind='rock', tris=[(mat, ((0, 0, 0), (1, 0, 0), (0, 1, 0)))], bbox=(0, 1, 0, 1), centre=(0.5, 0.5))
+    own, grassy, bare = stone('rock01_r011d01'), stone('grass01_com'), stone('rock01_com')
+    pool = [('r011d0102_00', [own]), ('road002_2_00', [bare])]
+    assert area_rules.own_stones(True, pool, {'r011d0102_00'}) == [('r011d0102_00', [own])]
+    assert area_rules.own_stones(False, pool, {'r011d0102_00'}) == pool
+    assert area_rules.own_stones(True, pool, {'none'}) == pool, 'a cave whose model holds no rock keeps the bare neighbour rocks'
+    late = [('road003_00', [grassy, bare])]
+    assert area_rules.late_stones(True, late, pool, {'r011d0102_00'}) == []
+    assert area_rules.late_stones(True, late, pool, {'none'}) == [('road003_00', [bare])]
+    assert area_rules.late_stones(False, late, pool, {'r011d0102_00'}) == late
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "area_rules.late_stones(cave, " in src and "area_rules.own_stones(cave, rocks_by_model, mine)" in src
+
+
+def test_a_cave_with_no_rock_of_its_own_is_never_filled_with_a_neighbours_grass_topped_rock():
+    """BUG-d497c68c seen again (Seafoam B3F): a model's own material is `rock01_com_grass01_com` (the `|layer` names come only in the converted file), so the
+    grass test read it as bare rock. No rock that wears a grass or leaf picture is planted in a cave, from any tier; with none left the fill draws nothing
+    and the cell takes the made cave rock (cave_rock)."""
+    def rock(mat):
+        tris = [(mat, ((0.1, 0, 0.1), (0.9, 0, 0.1), (0.5, 0.6, 0.9))), (mat, ((0.1, 0, 0.1), (0.5, 0.6, 0.9), (0.1, 0.6, 0.5)))]
+        return dict(kind='rock', key=(0, 0), path='', tris=tris, bbox=(0.1, 0.9, 0.1, 0.9), centre=(0.5, 0.5), low=0.0)
+    fm = made_map(['XX', '..'])
+    pool = [('road020_00', [rock('rock01_com_grass01_com')]), ('road003_00', [rock('rock02_leaf01')])]
+    mine = {'r020d0103_00'}
+    rocks = area_rules.own_stones(True, area_rules.bare_stones(True, pool), mine)
+    late = lambda: ([], area_rules.late_stones(True, pool, rocks, mine))
+    cover = [[0.0, 0.0], [0.0, 0.0]]
+    out = area_rules.fill(fm, cover, [], rocks, ground=lambda x, z: 0.0, more=late)
+    assert [f for f in out if f.get('drawn') or f.get('source')] == [], out
+    bare = [('road002_00', [rock('rock01_com')])]
+    out = area_rules.fill(fm, cover, [], area_rules.bare_stones(True, bare), ground=lambda x, z: 0.0)
+    assert any(f.get('source') for f in out), 'a bare rock is still planted'
+
+
+def test_a_big_safari_tree_cell_takes_a_tree_and_not_the_nearer_hedge_and_no_cell_of_the_block_takes_a_rock():
+    """BUG-18fb0872 seen again: Safari east's fill planted a hedge piece 0.4 high (tree06) as the tree of a big tree's cells, and metatiles 757, 804 and 805 of the
+    same trees were left out of the list and took rocks."""
+    def tree(key, high, at):
+        x, z = at
+        tris = [('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x + 0.8, 0.0, z - 0.8), (x, high, z + 0.8))),
+                ('tree06_01', ((x - 0.8, 0.0, z - 0.8), (x, high, z + 0.8), (x - 0.8, high, z)))]
+        p = dict(kind='tree', key=(0, key), path='', tris=tris, bbox=(x - 0.8, x + 0.8, z - 0.8, z + 0.8), centre=(x, z), low=0.0)
+        return dict(kind='tree', parts=[p], centre=(x, z), bbox=p['bbox'])
+    for n in (117, 164, 165, 166):
+        fm = made_map(['XX'], tilesets=['primary/general', 'secondary/fuchsia_city'])
+        fm['cells'] = [640 + n] * 2
+        assert area_rules.fill_kind(fm, 0, 0) == 'tree', n
+    hedge, big = tree(1, 0.4, (0.5, 0.0)), tree(2, 2.8, (9.0, 9.0))
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('gogo_park_00', [hedge, big])], [], ground=lambda x, z: 0.0)
+    assert [f['source']['first'] for f in out] == [2, 2], out
+    out = area_rules.fill(fm, [[0.0, 0.0]], [('gogo_park_00', [hedge])], [], ground=lambda x, z: 0.0)
+    assert [f['source']['first'] for f in out] == [1, 1], 'with no tree at all the cell is not left open'
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]
@@ -454,9 +510,9 @@ def test_mc11_census_no_rock_of_victory_roads_floors_is_a_face_of_a_stone():
             models.cache.clear()
 
 
-def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on():
-    # BUG-85342e11 (Fuchsia's shop): R-15a lowered a building by 0.12 and its roof edge, over a cell one walks on, went from 1.56 to 1.44 over the
-    # ground: under the player's head (world_fit.HEAD). The lift stops where it would, and never goes past R-15's own.
+def test_r15a_lifts_by_the_ground_alone_an_eave_is_the_over_walked_rule_s():
+    # over-walked-clearance: the lift that raised an eave to just over 1.5 is gone (1.5 is under RED's head); what hangs under the clearance over a
+    # walked cell is cut or slid by the over-walked rules (test_walk_clearance.py), and the building stays on its ground.
     foundation = [('x', ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.0, 4.0))), ('x', ((0.0, 0.0, 0.0), (4.0, 0.0, 4.0), (0.0, 0.0, 4.0)))]
     src, dst = (2.0, 4.0), (10.0, 10.5)          # the building stands on world cells 8..12, 6..10; its roof edge (src x 5) hangs over world x 13
     back = lambda x, z: 0.12 if z < 7.5 else 0.0     # the ground rises under its back row, over cells one cannot reach
@@ -468,9 +524,7 @@ def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on(
         parts = [dict(kind='building', key=(0, 1), centre=(2, 2), bbox=(0, 5, 0, 4), tris=foundation + roof, low=0.0, path='')]
         return area_rules.sill_dy(parts, src, dst, 1.0, back, 0.0, walk), area_rules.sill_dy(parts, src, dst, 1.0, back, 0.0)
     assert lift(3.0) == (0.0, 0.12), 'a roof well over head height: R-15a lowers it as before'
-    got, r15 = lift(1.6)
-    assert 0.0 < got < r15 and abs((1.6 + got - 0.12) - (area_rules.world_fit.HEAD + 0.02)) < 1e-9, 'the eave is raised only as far as clears head height'
-    assert lift(1.45)[0] == 0.12, 'never past R-15\'s lift'
+    assert lift(1.6) == (0.0, 0.12) and lift(3.0) == (0.0, 0.12)
 
 
 def test_a_fence_cell_nothing_touches_is_not_covered():

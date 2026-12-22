@@ -1,0 +1,24 @@
+{
+  "id": "the-ground-before-a-cave-gate-is-laid",
+  "areas": [
+    "bond_bridge",
+    "cerulean",
+    "green_path",
+    "kindle_road",
+    "outcast_island",
+    "resort_gorgeous",
+    "route10",
+    "route11",
+    "route2",
+    "route20",
+    "route23",
+    "route4",
+    "ruin_valley",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "The ground before a cave's gate is laid and the gate's posts reach it: torn brown wedges and posts ending in the air showed at the Rock Tunnel's mouth",
+  "gains": "whole ground at cave mouths",
+  "at": "1.3.3"
+}

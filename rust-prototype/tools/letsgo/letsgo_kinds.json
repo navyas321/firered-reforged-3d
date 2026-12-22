@@ -28,6 +28,7 @@
  "encounter_grass": ["^grass_s"],
  "door_nodes": ["inndoor", "doorway", "door_frame", "_entrance", "cave_gate", "tower005_00_018"],
  "door_kinds": [
+  {"kind": "gate", "patterns": ["road016_2_00_gate02_entrance"]},
   {"kind": "hut", "patterns": ["underground_path", "gate02_entrance", "bldg_gate02"]},
   {"kind": "cave", "patterns": ["cave"]},
   {"kind": "gate", "patterns": ["gate"]},

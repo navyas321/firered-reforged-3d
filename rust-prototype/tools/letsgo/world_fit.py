@@ -403,7 +403,8 @@ def front_door(verts, side, near=None):
     """OB-3 (c): a door on the middle of the front of a building's walls. `verts`: the building's vertices (x, y, z); `side`: the side that faces the way out.
     Of the vertices within OWN_FRONT_HEIGHT over the lowest, those within OWN_FRONT_BAND of that side: the middle of their extent along it. A door
     dict as `doors()` makes them (found False, no parts of its own)."""
-    low = min(v[1] for v in verts) + OWN_FRONT_HEIGHT
+    foot = min(v[1] for v in verts)
+    low = foot + OWN_FRONT_HEIGHT
     walls = [v for v in verts if v[1] <= low]
     ax = 0 if side in ('up', 'down') else 2      # the axis the side runs along
     at = {'down': max(v[2] for v in walls), 'up': min(v[2] for v in walls), 'right': max(v[0] for v in walls), 'left': min(v[0] for v in walls)}[side]
@@ -422,13 +423,13 @@ def front_door(verts, side, near=None):
         box = (at - 0.1, at, mid - hw, mid + hw)
     else:
         box = (at, at + 0.1, mid - hw, mid + hw)
-    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False)
+    return dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening=side, found=False, foot=foot)
 
 
-MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); no panel hangs in it
+MADE_FRONT = 'own_building:'      # the node name of a door that is no doorway of the model: the middle of a building's front wall (own_building_pairs); a row of houses gets its town's house door on it
 
 
-def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id):
+def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id, bars=None):
     """OB-2 (OWN-BUILDINGS-1221): after the doors are paired as they are, each entry still unmatched takes the nearest building of the map's own model that
     no door holds, by the gap between the entry's cell and the building's box, nearest first, one to one, within `limit`. A building is the building
     parts that touch (a quarter tile) of the groups no paired door holds. Its door, in this order (OB-3): (a) a drawn door of the model no entry took,
@@ -499,6 +500,8 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
         if kinds[j] == 'gate' and not is_gate_house(bparts[r]):
             continue      # (a gate's entry takes the map's own gate house or none: another route's gate is a stand-in)
         x0, x1, z0, z1 = boxes[r]
+        if bars and any(x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0 and bars(d, entry_rows[j]) for d in found):
+            continue      # (landmark-own-kind: a house's entry takes no landmark's building)
         # (a) a drawn door no entry took, standing in the building's box (however far from the entry)
         own = [i for i, d in enumerate(found) if i not in pairs and x0 - 1.0 <= d['centre'][0] <= x1 + 1.0 and z0 - 1.0 <= d['centre'][1] <= z1 + 1.0
                and not refuses(kinds[j], d.get('kind'))]
@@ -531,7 +534,7 @@ def own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, li
 
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False):
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=(), own_buildings=False, bars=None):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
@@ -551,19 +554,20 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         found.append(dict(centre=(x, z), bbox=(x - 0.5, x + 0.5, z - 0.5, z + 0.5), opening=opening, found=False, tile=t))
     # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
     # hut and again, as a stand-in, on the Saffron gate: one building twice).
-    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')))
+    pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not refuses(kinds[j], found[i].get('kind')) and not (bars and bars(found[i], entry_rows[j])))
     drawn_n = len(found)      # found[drawn_n:]: the spare doors paired below
     if spare:
         free = [j for j in range(len(tiles)) if j not in pairs.values()]
         taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
-                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]]))
+                       ok=lambda i, j: not refuses(kinds[free[j]], spare[i].get('kind')) and spare_takes(spare[i], tiles[free[j]])
+                       and not (bars and bars(spare[i], entry_rows[free[j]])))
         found = list(found)
         for i, j in sorted(taken.items()):
             pairs[len(found)] = free[j]
             found.append(spare[i])
             log(f"{map_id}: entry tile {tiles[free[j]]} takes the door Let's Go sets with no doorway of its own ({spare[i]['node']} at "
                 f"{spare[i]['centre'][0]:.2f},{spare[i]['centre'][1]:.2f}): its building is the one round it")
-    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id) if own_buildings else []
+    own_taken = own_building_pairs(found, pairs, tiles, kinds, entry_rows, fm, all_parts, limit, cave, log, map_id, bars) if own_buildings else []
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
                   gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[], own_buildings=[], gone_buildings=[])
@@ -748,6 +752,9 @@ HEAD = 1.5
 CLEARANCE_MARGIN = 0.5
 CLEARANCE = HEAD + CLEARANCE_MARGIN
 OVERHEAD = CLEARANCE
+# over-walked-clearance (BUG-2601b098, BUG-f7011e49): outdoors too a thing is over a walked cell up to the one clearance (RED is 1.65, HEAD 1.5 let her
+# cap stand in a canopy that counted as nothing). Every "does it stand on a cell one walks on" reads this top: the samplers below and area_rules.
+WALK_TOP = CLEARANCE
 _lattice = {}
 
 
@@ -784,7 +791,7 @@ def _edge_steps(tri, step):
     return int(max(1, min(48, math.ceil(t))))
 
 
-def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
+def low_samples(tri, g, head=WALK_TOP, step=0.1, high=HIGH):
     """The 4 x 4-per-cell samples where a triangle (tiles) lies between HIGH and `head` above the ground height `g`:
     points spread over the triangle (about `step` apart) are kept where their own height is in that band, so a
     wall's foot, a trunk or a rock counts and the part of a crown above head height does not. (The same points and the same arithmetic per
@@ -812,7 +819,7 @@ def low_samples(tri, g, head=HEAD, step=0.1, high=HIGH):
     return set(zip(sx.tolist(), sz.tolist()))
 
 
-def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
+def low_samples_many(tris, gs, head=WALK_TOP, step=0.1, chunk=256):
     """`low_samples` of many triangles at once: (sx, sz), two int arrays, the sample points of every triangle given (`tris`: (T, 3, 3) float array of
     (x, y, z) corners, `gs`: (T,) the ground heights), each triangle's points in turn, a point that two triangles share twice. The caller has dropped the
     triangles `low_samples` would pass over (not wholly above HIGH, or wholly at `head` or above). The same points: the lattice of the same size per triangle
@@ -854,7 +861,7 @@ def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
     return np.concatenate(xs), np.concatenate(zs)
 
 
-def low_samples_split(tris, gs, head=HEAD, step=0.1, chunk=256):
+def low_samples_split(tris, gs, head=WALK_TOP, step=0.1, chunk=256):
     """`low_samples_many`'s points, kept apart by triangle: [(sx, sz)] one pair of int arrays per triangle given, in the order `low_samples` meets its points (the lattice's order), so
     `set(zip(sx.tolist(), sz.tolist()))` is the very set `low_samples` returns for it, made by the same inserts. The caller has dropped the triangles `low_samples` would pass
     over, as for `low_samples_many` (same arithmetic per point; test_low_samples_split)."""
@@ -1340,6 +1347,19 @@ def body_boxes(mats_by_scene):
     manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
     material, triangle)])]."""
     return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
+
+
+MOUTH_REACH = 0.25      # BUG-39d0632d: a way-in's drawn gate that reaches this far into a cell, both ways, stands on it
+
+
+def mouth_door_cells(fm, mats_by_scene):
+    """BUG-39d0632d: the cells of a warp's own row that the gate drawn at a way in (a scene with `mouth`) stands on. The gate draws its own walls there, so no
+    stone is planted under it: a stone there stood out of the gate, in front of the door. {(x, z)}. The rock FireRed draws round the door in other rows stays
+    (CM-1)."""
+    boxes = building_boxes([t for s, ts in mats_by_scene if s.get('mouth') for t in ts])
+    rows = {w['at'][1] for w in fm.get('warps', [])}
+    return {(x, z) for z in rows for x in range(len(fm['tiles'][0])) for x0, x1, z0, z1, _top in boxes
+            if min(x1, x + 0.5) - max(x0, x - 0.5) > MOUTH_REACH and min(z1, z + 0.5) - max(z0, z - 0.5) > MOUTH_REACH}
 
 
 def tri_sample_lows(tri):

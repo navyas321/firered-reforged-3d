@@ -1,0 +1,31 @@
+{
+  "id": "the-grass-edge-runs-straight-on-a-cliffs-top",
+  "areas": [
+    "one_island",
+    "kindle_road",
+    "treasure_beach",
+    "two_island",
+    "cape_brink",
+    "bond_bridge",
+    "three_isle_port",
+    "four_island",
+    "five_island",
+    "five_isle_meadow",
+    "memorial_pillar",
+    "resort_gorgeous",
+    "six_island",
+    "ruin_valley",
+    "green_path",
+    "outcast_island",
+    "water_path",
+    "seven_island",
+    "sevault_canyon_entrance",
+    "tanoby_ruins",
+    "seven_island_trainer_tower",
+    "navel_rock_exterior",
+    "birth_island_exterior"
+  ],
+  "changes": "At the top of the made rock walls every corner took its own inset for the grass edge, so it ended in a row of jagged points (Navel Rock). The edge now runs straight along each wall.",
+  "gains": "Straight grass edges on the cliff tops",
+  "at": "1.3.3"
+}

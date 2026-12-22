@@ -26,6 +26,42 @@ def host_extent(host_glb, face, side):
     return near - sign * face[axis // 2], sign * near, far - near
 
 
+def wall_at(host_glb, face, into, floor, half=0.4):
+    """BUG-9580f001 (door-slab-loose): how far behind `face` (x, z) the host's own wall stands at a door's height, along `into` (the unit step into the building),
+    within `half` of the face's middle along the wall: an eave over it and a step at its foot are no wall. 0 where nothing stands there."""
+    ax, az = into
+
+    def clip(poly, value, bound, below):
+        out = []
+        for i, a in enumerate(poly):
+            b = poly[(i + 1) % len(poly)]
+            va, vb = value(a), value(b)
+            ina, inb = (va <= bound, vb <= bound) if below else (va >= bound, vb >= bound)
+            if ina:
+                out.append(a)
+            if ina != inb:
+                t = (bound - va) / (vb - va)
+                out.append(tuple(p + (q - p) * t for p, q in zip(a, b)))
+        return out
+    across = lambda v: (v[0] - face[0]) * -az + (v[2] - face[1]) * ax
+    near = []
+    for tri in scene_ground.world_tris(host_glb):
+        poly = list(tri)
+        for value, bound, below in ((across, -half, False), (across, half, True), (lambda v: v[1], floor + 0.3, False), (lambda v: v[1], floor + 1.2, True)):
+            poly = clip(poly, value, bound, below) if poly else poly
+        near += [(v[0] - face[0]) * ax + (v[2] - face[1]) * az for v in poly]
+    return min(near) if near else 0.0
+
+
+def spans(host_glb, face, side):
+    """route16-black-panels: whether the host stands in the row (or column) the way in is on. A building of the same room that stands beside that
+    row has no wall there to open: a frame and a dark inside drawn for it stood alone on the grass (Route 16's south gate, the north one as host)."""
+    axis, _ = along(side)
+    cs = [v[2 - axis] for t in scene_ground.world_tris(host_glb) for v in t]
+    at = face[1 - axis // 2]
+    return min(cs) - 0.5 <= at <= max(cs) + 0.5
+
+
 def is_short(gap):
     return gap > SHORT_GAP
 
@@ -34,6 +70,18 @@ def opening_wanted(gap, back_made):
     """standing-slabs: whether the frame and the dark pocket of a back way in are drawn on its host. A host that stops short of the face (`is_short(gap)`) and got no back
     (`back_made` false: more than 2 walked cells lay under it) leaves them standing alone in front of nothing, a black slab on the way: none is drawn."""
     return back_made or not is_short(gap)
+
+
+FRAME_ONE_CELL = 1.25      # a doorway frame no wider than this (tiles) is one cell's
+
+
+def frame_faces(cells, face, frame_width, face_of):
+    """celadon-condo-safari-entrance (the Safari Zone centre's way out, two arrow cells wide): the faces a back way in sets its doorway frames on. The kit's frame is one
+    cell wide, so a way in of two or more arrow cells takes one frame on each cell's face (`face_of(cell)`) and the dark pocket and the cut wall behind them are
+    as wide as the way: one frame at the middle left 0.5 of raw cut wall and dark pocket beside it. A frame wider than a cell, or one cell, keeps the middle `face`."""
+    if len(cells) < 2 or frame_width > FRAME_ONE_CELL:
+        return [face]
+    return [face_of(c_) for c_ in cells]
 
 
 def moves(gap, depth):

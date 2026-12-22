@@ -1,0 +1,11 @@
+{
+  "id": "the-mansions-rubble-is-a-heap",
+  "areas": [
+    "PokemonMansion_1F",
+    "PokemonMansion_2F",
+    "PokemonMansion_3F"
+  ],
+  "changes": "The Pokemon Mansion's rubble was one tall rock repeated, so it stood as rows of slabs; each run of it is now a heap of stones over all its cells, in one stone picture with flat faces (they looked like crumpled paper)",
+  "gains": "the Mansion's rubble as heaps",
+  "at": "1.3.3"
+}

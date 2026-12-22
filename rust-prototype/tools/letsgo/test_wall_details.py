@@ -1,0 +1,81 @@
+"""indoor-wall-details (BUG-6804e1f8): the small things FireRed draws on a room's wall have their kind and a piece in the plan, and one no model holds is made flat on the wall.
+usage: python -m pytest test_wall_details.py"""
+import json
+import os
+import re
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROTO = os.path.abspath(os.path.join(HERE, "..", ".."))
+FR = os.path.join(PROTO, "reference", "pokefirered")
+sys.path.insert(0, HERE)
+import import_letsgo_rooms as rooms  # noqa: E402
+
+# (tileset folder, metatile) -> what FireRed draws there on the wall
+DRAWN = {
+    **{("secondary/island_harbor", i): "window" for i in (0x292, 0x29A)},
+    **{("secondary/fuchsia_gym", i): "window" for i in (0x298, 0x299, 0x2A0, 0x2A1)},
+    ("secondary/celadon_gym", 0x284): "window",
+    **{("secondary/school", i): "window end" for i in (0x28D, 0x28F)},      # a kind of its own: the released school keeps the window it shipped
+    **{("secondary/pewter_gym", i): "window" for i in (0x2C6, 0x2CE)},      # the Fighting Dojo's round windows (were "statue")
+    **{("secondary/museum", i): "framed panel" for i in (0x2BD, 0x2C5)},
+    **{("secondary/silph_co", i): "button panel" for i in (0x2F3, 0x2FB)},
+    **{("secondary/silph_co", i): "lamp rail" for i in (0x2F0, 0x2F8)},
+    ("secondary/pewter_gym", 0x295): "gym crest", ("secondary/vermilion_gym", 0x2CA): "gym crest", ("secondary/viridian_gym", 0x2D3): "gym crest",
+}
+
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def folder(name):
+    s = re.sub(r"(?<!^)(?=[A-Z])|(?<=[a-z])(?=[0-9])", "_", name.replace("gTileset_", "")).lower().replace("s_s_", "ss_")
+    return next(p + "/" + s for p in ("primary", "secondary") if os.path.isdir(os.path.join(FR, "data", "tilesets", p, s)))
+
+
+def drawn_cells():
+    """(room, cell, what) for every cell of a plan room that holds one of the pictures."""
+    layouts = {x["id"]: x for x in load(os.path.join(FR, "data", "layouts", "layouts.json"))["layouts"] if x}
+    out = []
+    for room in load(os.path.join(PROTO, "room-plans.json"))["rooms"]:
+        path = os.path.join(FR, "data", "maps", room, "map.json")
+        if not os.path.exists(path):
+            continue
+        lay = layouts[load(path)["layout"]]
+        tiles = folder(lay["secondary_tileset"])
+        with open(os.path.join(FR, lay["blockdata_filepath"]), "rb") as f:
+            raw = f.read()
+        for i, v in enumerate(struct.unpack("<%dH" % (len(raw) // 2), raw)):
+            if (tiles, v & 1023) in DRAWN:
+                out.append((room, [i % lay["width"], i // lay["width"]], DRAWN[(tiles, v & 1023)]))
+    return out
+
+
+def test_every_thing_drawn_on_a_wall_has_a_piece_of_its_kind_in_the_plan():
+    plans = load(os.path.join(PROTO, "room-plans.json"))["rooms"]
+    cells = drawn_cells()
+    assert {"OneIsland_Harbor", "SaffronCity_Dojo", "SilphCo_Elevator", "PewterCity_Museum_2F"} <= {r for r, _, _ in cells}
+    missing = [(r, c, k) for r, c, k in cells if not any(c in p["cells"] and p["kind"] == k for p in plans[r])]
+    assert not missing, (len(missing), missing[:20])
+
+
+def test_each_kind_hangs_on_the_wall_and_is_made_where_no_model_has_it():
+    kinds = load(os.path.join(PROTO, "room-kinds.json"))["kinds"]
+    for kind in sorted(set(DRAWN.values())):
+        assert kinds[kind]["class"] == "wall" and kinds[kind].get("made") in rooms.FLAT_WALL, (kind, kinds.get(kind))
+        assert rooms.made_when_unfound(kinds[kind], kind, False)
+    assert not rooms.made_when_unfound(kinds["picture"], "picture", False) and rooms.made_when_unfound(kinds["table"], "table", False)
+
+
+def test_the_made_wall_things_are_flat_on_their_cells(tmp_path):
+    for how, w, d in (("panel", 1, 2), ("lamp_rail", 3, 2)):
+        size, ys = rooms.MAKERS[how](str(tmp_path / (how + ".glb")), w, d)
+        assert size[0] <= w and size[2] <= d and 0.5 <= ys[0] and ys[1] <= 2.2, (how, size, ys)
+
+
+def test_the_row_names_the_rooms_that_draw_them():
+    row = load(os.path.join(PROTO, "..", "installer", "recipes", "letsgo_rooms", "small-things-on-the-walls.json"))
+    assert row["areas"] == sorted({r for r, _, _ in drawn_cells()})

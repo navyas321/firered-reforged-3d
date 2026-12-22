@@ -1,0 +1,9 @@
+{
+  "id": "the-fan-clubs-long-table-is-whole",
+  "areas": [
+    "SaffronCity_PokemonTrainerFanClub"
+  ],
+  "changes": "The Saffron Fan Club's long table is one table: a dark wall block stood in its middle",
+  "gains": "a whole table",
+  "at": "1.3.3"
+}

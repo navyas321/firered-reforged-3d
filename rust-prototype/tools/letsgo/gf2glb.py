@@ -546,6 +546,24 @@ def tex_name(m, mat, sampler):
             return m['textures'][i]
     return None
 
+def building_groups(bones, groups, meshes, materials):
+    """BUG-16feee5f: the groups that belong to a building: every group of an object (the node right under an `..._obj` node) any of whose meshes wears a
+    building's material. The ground cut leaves them alone, whatever their other materials are called (the Tower's treads are block01, which counts as ground)."""
+    def object_of(i):
+        seen = set()
+        while 0 <= i < len(bones) and i not in seen:
+            seen.add(i)
+            parent = bones[i]['parent']
+            if 0 <= parent < len(bones) and bones[parent]['name'].endswith('_obj'):
+                return i
+            i = parent
+        return None
+    of = [object_of(g['bone']) for g in groups]
+    built = {of[k] for k, g in enumerate(groups)
+             if of[k] is not None and any(scenery_kinds.kind(materials[p['material']]['name'] or '') == 'building' for p in meshes[g['mesh']]['polys'])}
+    return {k for k in range(len(groups)) if of[k] in built}
+
+
 class GLB:
     """A .glb being made. Its binary chunk is kept as the list of its pieces (each view's bytes and the zero bytes that pad the next
     view to 4), never joined into one buffer: a piece is held once, as it was given or packed, and save writes the pieces one after
@@ -1269,7 +1287,7 @@ def standing_tris(m, mesh, keep, leave_out=None):
     return out
 
 
-def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
+def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset(), tris=()):
     """MC-10: the vertices `pos` [(x, y, z)] moved: each by its part's `dy[owner[v]]`, and a vertex of a part in `bent` (a part made only
     of floor and wall) then set by bend_fn(x, z, y, is_floor_vertex): a floor vertex lands on the walking height where one walks, a wall
     vertex moves with the floor at its foot (never a step in the floor, never a hole)."""
@@ -1279,7 +1297,38 @@ def bent_positions(pos, owner, dy, bent, bend_fn, floor_v=frozenset()):
         if owner[v] in bent:
             y = bend_fn(x, z, y, v in floor_v)
         out.append((x, y, z))
+    tall = getattr(bend_fn, 'tall', None)
+    if tall is not None:
+        move_tall_whole(out, [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)], [t for t in tris if all(owner[v] in bent for v in t)], floor_v, tall)
     return out
+
+
+def move_tall_whole(out, before, tris, floor_v, tall):
+    """rock-tunnel-torn-walls (BUG-3637cf75): a triangle that rises above the wall's foot (`tall(x, z, y)` of a corner) moves as a whole or not at all: its corners
+    set each by its own foot drew long edges and shreds. Such triangles that share a corner are one rock; all its corners but the floor's move by one change, the
+    middle one of its foot corners' (none where it has no foot). `out` (the bent positions) is changed in place; `before` the positions the bend started from."""
+    at = [(round(x, 3), round(y, 3), round(z, 3)) for x, y, z in before]
+    parent = {}
+
+    def root(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    walls = [[v for v in t if v not in floor_v] for t in tris if any(v not in floor_v and tall(before[v][0], before[v][2], before[v][1]) for v in t)]
+    for vs in walls:
+        for v in vs[1:]:
+            parent[root(at[v])] = root(at[vs[0]])
+    keys = {at[v] for vs in walls for v in vs}
+    used = {v for t in tris for v in t if v not in floor_v and at[v] in keys}
+    feet = {}
+    for v in used:
+        if not tall(before[v][0], before[v][2], before[v][1]):
+            feet.setdefault(root(at[v]), []).append(out[v][1] - before[v][1])
+    for v in used:
+        changes = sorted(feet.get(root(at[v]), []))
+        x, y, z = before[v]
+        out[v] = (x, y + (changes[len(changes) // 2] if changes else 0.0), z)
 
 
 def fence_units(pos, idx, margin=30.0):
@@ -1744,7 +1793,7 @@ def two_sided(mat, mask):
 
 @step_clock.tally('convert')
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, card_hangs=None, card_bare=None, stand=None, authored=None, cut=None, band=None, band_ground=None, lay=None, crowns=True,
             under=None, bridge_band=None, seat_moves_only=False, rock_all=False, water_to=None, water_level=None, tree_clip=None, kept_only=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
@@ -1795,10 +1844,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     under: [(x0, x1, z0, z1)] in model units, the boxes of the things SF-5 took away that lay over the ground (SF-5b, area_rules.covered_ground):
     the ground faces' vertices under them are repainted as the ground round them where `repaint_under` says (before any cut reads a colour).
     kept_only: (a fill's thing) a group `skip_parts` takes from is cut to its kept parts before anything is walked or written (`kept_submesh`); only
-    root, skip_parts, lift, stand, authored, soft, place, rock_all and crowns go with it."""
+    root, skip_parts, lift, stand, authored, soft, place, rock_all, crowns and tree_clip (it reads one triangle) go with it."""
     if kept_only:
         other = (clip, shift, thing_lift, bridge, bridge_dy, bridge_move, bridge_band, water_lift, water_to, water_level, band, bend, under, flat, open_cut,
-                 cut, tree_clip, lay, drop, collapsed)
+                 cut, lay, drop, collapsed)
         if moves or seat_moves_only or any(x is not None for x in other):
             raise ValueError('kept_only: an argument that reads the parts taken away')
     choose_ = (lambda *a: choose(*a, rock_all=True)) if rock_all else choose
@@ -1817,6 +1866,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         else:
             g.j['nodes'][b['parent']].setdefault('children', []).append(i)
     skipped = set()
+    own = building_groups(bones, m['groups'], m['meshes'], m['materials']) if (open_cut or card_bare) else set()
     for gi, grp in enumerate(m['groups']):
         bone = bones[grp['bone']] if grp['bone'] < len(bones) else None
         if bone and not sky and bone['name'].startswith('sky'):
@@ -1984,7 +2034,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             if seat_moves_only and not bent:
                 SEATED[0] += len(seated)
                 pos = [pos[v] if owner[v] in seated else pos_in[v] for v in range(len(pos))]      # C39b: only a seated part from the 32-bit places
-            pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
+            pos = bent_positions(pos, owner, dy, bent, bend, floor_v,
+                                 [poly['faces'][t:t + 3] for poly in mesh['polys'] for t in range(0, len(poly['faces']) - 2, 3)]) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
                                                                                     for v, (x, y, z) in enumerate(pos)]
             if bridge_band is not None and bridged:
                 # CE-3c: a bridge moves further by the walk's change under each of its vertices (the seams' blend and easing): its deck stays the walk
@@ -2128,8 +2179,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # corners of the pieces new vertices (position, normal, soil weight, pictures and colour taken between the three corners by the weights).
         opened = {}
         flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
-        if open_cut and cut_ground is not None:
-            open_bounds = square_bounds(open_cut)
+        # safari-exits-red-sunk: a card also hangs where no model has ground under it (`card_bare`, the game draws its own there).
+        if (open_cut or card_bare) and cut_ground is not None and gi not in own:      # BUG-16feee5f: never a building's own mesh
+            open_cut = list(open_cut or [])
+            open_bounds = square_bounds(open_cut) if open_cut else None
             def _mix(tri, ws):
                 return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
             for pi, poly in enumerate(mesh['polys']):
@@ -2137,7 +2190,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 f = poly['faces']
                 card = is_cut_card(m['materials'][poly['material']])
                 middles = card_middles([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], lambda v: (pos[v][0], pos[v][2])) if card else None
-                hung = hung_cards([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], middles, lambda v: pos[v], open_cut, card_hangs) if card and card_hangs else set()
+                hung = hung_cards([(f[t], f[t + 1], f[t + 2]) for t in range(0, len(f) - 2, 3)], middles, lambda v: pos[v], open_cut + list(card_bare or []), card_hangs) if card and card_hangs else set()
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
                     if tri[0] in gone:
@@ -2145,7 +2198,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
                         continue
                     xz = [(pos[v][0], pos[v][2]) for v in tri]
-                    near = squares_near(open_cut, open_bounds, xz)
+                    near = squares_near(open_cut, open_bounds, xz) if open_cut else []
                     goes = card and middles[t // 3] in hung      # (a hung card goes whole, its triangles outside the squares too)
                     if not near and not goes:
                         continue

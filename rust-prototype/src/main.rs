@@ -22,6 +22,7 @@ mod slot_screen;
 mod slot_smoke;
 mod choice_smoke;
 mod bill_smoke;
+mod reel;
 mod pc_smoke;
 mod teleporter_screen;
 mod ferry_screen;
@@ -519,7 +520,12 @@ fn main() {
     smoke_report::clear(&base, &args);
     let path = firered_native_prototype::data_file(&base, "world.json");
     let data_from = std::time::Instant::now();
-    let world = match World::load(&path) {
+    // A shot run plays no story, yet its pictures show the people a new game's story shows (Data::new_game_people).
+    let people = args.iter().any(|a| a == "--shots").then(|| {
+        use firered_native_prototype::{actors, core, field};
+        actors::Data::source().new_game_people(&core::Data::source(), &field::Data::source()).expect("a new game's people")
+    });
+    let world = match World::load_keeping(&path, &|map, n| n.always_there() || people.as_ref().is_some_and(|p| p.contains(&(map.to_string(), n.local_id)))) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("World data error: {e}");
@@ -663,9 +669,18 @@ fn main() {
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
     // `--promo <folder>`, the bill smoke's take (bill_smoke::promo_dir): asked for wrongly, the run stops here, named.
-    let promo = match bill_smoke::promo_dir(&args) {
-        Ok(dir) => dir,
+    // `--reel <shot>` (reel.rs) films with the same folder, size and step; asked for wrongly, the run stops here too.
+    let reel_film = match reel::film(&args) {
+        Ok(film) => film,
         Err(e) => {
+            eprintln!("--reel: {e}");
+            firered_native_prototype::log_out::exit(1)
+        }
+    };
+    let promo = match (&reel_film, bill_smoke::promo_dir(&args)) {
+        (Some(film), _) => Some(film.dir.clone()),
+        (None, Ok(dir)) => dir,
+        (None, Err(e)) => {
             eprintln!("--promo: {e}");
             firered_native_prototype::log_out::exit(1)
         }
@@ -883,7 +898,7 @@ fn main() {
     }
     let pos = cell_position(game.position);
     // (the bot never grabs Ben's mouse)
-    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
+    prefs.captured = capture.is_none() && !smoke && !field_smoke && !scene_smoke && !bot.enabled && !pad_smoke && probe.is_none() && !grass_smoke && !roam_smoke && !battle_flow && !battle_looks && !team_smoke && !service_smoke && !shop_smoke && !choice_smoke && !slot_smoke && !own_smoke && !exhibit_smoke && !bill_smoke && reel_film.is_none() && !pc_smoke && !launcher_smoke && look_sheet.is_none() && dense_smoke.is_none() && style_sheet.is_none();
     // A picture of the wild Pokémon walking in the grass (README): a capture run with --roaming keeps
     // them on, as a player has them by default. A touch would start a battle, so the picture is taken
     // standing still.
@@ -955,9 +970,9 @@ fn main() {
         prefs.roaming = false;
         prefs.hud_hidden = false;
     }
-    if shop_smoke || choice_smoke || slot_smoke || own_smoke || bill_smoke || exhibit_smoke || pc_smoke || ride_smoke {
+    if shop_smoke || choice_smoke || slot_smoke || own_smoke || bill_smoke || reel_film.is_some() || exhibit_smoke || pc_smoke || ride_smoke {
         // Grid movement, the scripts on (--field-scripts), no starter to choose, nothing to start a battle.
-        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if slot_smoke { "slot-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
+        prefs.path = base.join(if ride_smoke { "ride-smoke-config.ini" } else if pc_smoke { "pc-smoke-config.ini" } else if bill_smoke { "bill-smoke-config.ini" } else if reel_film.is_some() { "reel-config.ini" } else if exhibit_smoke { "exhibit-smoke-config.ini" } else if own_smoke { "own-smoke-config.ini" } else if slot_smoke { "slot-smoke-config.ini" } else if choice_smoke { "choice-smoke-config.ini" } else { "shop-smoke-config.ini" });
         prefs.quick_start = false;
         prefs.third_person = false;
         prefs.free_move = false;
@@ -967,6 +982,12 @@ fn main() {
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
+        // The reel's shot: the HUD hidden, the third-person camera, the scenery, its roamers (reel::set_prefs).
+        if let Some(film) = &reel_film {
+            reel::set_prefs(&mut prefs, film.shot);
+        }
+        // BILL's take (--bill-smoke --promo) is filmed with the HUD hidden too.
+        reel::hide_hud_when_filming(&mut prefs, promo.is_some());
     }
     if args.iter().any(|a| a == "--long-run") {
         // The long run (long_run.rs): a player's settings, grid movement, battles from the grass, the START menu; its own config file.
@@ -1553,7 +1574,7 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
-        .insert_resource(daynight_scene::HourPin::from_args(&args))
+        .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
             (daynight_scene::gate, daynight_scene::where_am_i, daynight_scene::clock, daynight_scene::shine, daynight_scene::haze, daynight_scene::exit_light, letsgo_material::tint_skies, letsgo_material::dim_models)
@@ -1634,6 +1655,17 @@ fn main() {
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
         .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json"), promo.clone()))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
+        .insert_resource(match reel::SoundCapture::from_args(&args, promo.as_ref()) {
+            Ok(capture) => capture,
+            Err(e) => {
+                eprintln!("{e}");
+                firered_native_prototype::log_out::exit(1)
+            }
+        })
+        .insert_resource(reel::ReelState::new(reel_film.as_ref(), base.join("reel-result.json")))
+        .add_systems(PreUpdate, reel::drive.after(gamepad::translate))
+        .add_systems(PreUpdate, reel::act.after(reel::drive))
+        .add_systems(PreUpdate, reel::card.after(reel::drive))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
         .init_resource::<teleporter_screen::TeleporterDraw>()
@@ -2325,13 +2357,30 @@ fn input(
     s.game.allow_diagonal = p.diagonal && diagonal_steps_apply(p.third_person, free_walk_active(p.free_move, p.third_person));
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
+/// What one game tick looked like from outside, for the quest log's recording hook (quest_log_hook.rs).
+fn quest_observed(s: &Simulation) -> firered_native_prototype::quest_log_hook::Observed {
+    use firered_native_prototype::quest_log_hook::{dir_of, Observed};
+    let g = &s.game;
+    Observed {
+        map: g.map.clone(),
+        x: g.position.0,
+        y: g.position.1,
+        facing: dir_of(g.facing.0, g.facing.1),
+        moving: g.motion.is_some(),
+        held: s.controls.direction.and_then(|d| dir_of(d.0, d.1)),
+        run: s.controls.run,
+        bike: g.mount.is_some(),
+        pressed_a: s.controls.interact,
+        locked: g.script_locked,
+    }
+}
 /// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
 /// (FireRed runs the step's events on the tick it ends: field_control_avatar.c 137-142: the coord trigger, the encounter roll, the step
 /// counters, on the cell he stands on). It returns true when it started something that takes the frame (a script, a dialogue, a battle, or
 /// an error): the frame's ticks stop there, and the ticks still due wait for the next frame. A frame that ran on into the tick that begins
 /// the next step (a held key does, on the very next tick) therefore passes no cell without its events, and nothing else stops a frame: the
 /// ticks due in a frame all run, whatever the game's speed.
-fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_events: impl FnMut(&mut S) -> bool) {
+fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_events: impl FnMut(&mut S) -> bool, mut each_tick: impl FnMut(&Simulation)) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
@@ -2349,6 +2398,7 @@ fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_eve
         } else {
             game.tick(world, controls);
         }
+        each_tick(&**s);
         s.controls.interact = false;
         if s.game.map != before {
             s.dirty = true;
@@ -2424,10 +2474,18 @@ fn advance(
     // ends: the cell changes), a placement (a warp, a door, a load: the cell is new on the frame `update` sees it), and a frame whose
     // ticks stopped on a started script (its events end with the script).
     let mut started = false;
+    // The quest log (slice 5b): what each tick looked like from outside, fed to the recording hook once the frame's ticks have run.
+    let mut seen: Vec<firered_native_prototype::quest_log_hook::Observed> = Vec::new();
     run_ticks(&mut s, |s| {
         started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
-    });
+    }, |s| seen.push(quest_observed(s)));
+    {
+        let persistence::Session { quest, state, .. } = &mut *session;
+        for o in &seen {
+            quest.observe(&mut state.quest_log, o);
+        }
+    }
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -3228,7 +3286,7 @@ mod tick_frame_tests {
         run_ticks(&mut s, |s| {
             calls.push(Call { at: s.game.position, ticks: s.game.ticks, step_ended_at: s.game.step_ended_at, moving: s.game.motion.is_some() });
             stops
-        });
+        }, |_| {});
         let ran = s.game.ticks - before;
         (s, to, calls, ran)
     }

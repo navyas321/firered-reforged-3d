@@ -1389,6 +1389,8 @@ pub(super) struct RoomLook {
     /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
     pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
+    /// room-low-blocks (a): by stairs kind, the treads' material of the room's own stairs piece: what the first step before the flight wears.
+    pub step_skins: HashMap<String, Handle<StandardMaterial>>,
     /// The straight bar of each counter the game leaves out (RC-19, `left_out_bar`): the cells of such a counter are in `fill`, and are drawn
     /// with its own bar laid along them, as a counter's run is lengthened, not with blocks (presentation.rs spawn_fill).
     pub left_out_bars: HashMap<String, (Handle<Scene>, Vec3)>,
@@ -1617,6 +1619,21 @@ fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Resu
     }
 }
 
+/// The material of a piece file's widest level face (its treads, of a stairs): what the step before a flight wears. None for a file with none.
+fn tread_material(glb: &[u8]) -> Option<usize> {
+    let json: serde_json::Value = (glb.get(..4)? == b"glTF").then_some(())
+        .and_then(|_| glb.get(12..16))
+        .and_then(|n| glb.get(20..20 + u32::from_le_bytes([n[0], n[1], n[2], n[3]]) as usize))
+        .and_then(|j| serde_json::from_slice(j).ok())?;
+    let level = |p: &serde_json::Value| -> Option<(f64, usize)> {
+        let at = &json["accessors"][p["attributes"]["POSITION"].as_u64()? as usize];
+        let span = |i: usize| Some(at["max"][i].as_f64()? - at["min"][i].as_f64()?);
+        Some((span(0)? * span(2)?, p["material"].as_u64()? as usize))
+    };
+    let parts = json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten()).filter_map(level);
+    parts.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, material)| material)
+}
+
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
@@ -1791,7 +1808,18 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 Some((kind.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f)), Vec3::from(size))))
             })
             .collect();
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill, left_out_bars });
+        let step_skins = r["pieces"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(kind, _)| kind.starts_with("stairs"))
+            .filter_map(|(kind, p)| {
+                let f = p["path"].as_str()?;
+                let index = tread_material(&std::fs::read(assets.join(f)).ok()?)?;
+                Some((kind.clone(), server.load(GltfAssetLabel::Material { index, is_scale_inverted: false }.from_asset(f.to_owned()))))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill, step_skins, left_out_bars });
     }
     out
 }
@@ -3356,6 +3384,8 @@ pub(super) fn update(
                                 }
                             }
                         }
+                        // One who lies asleep never turns to the player (people_models::lies_asleep): as FireRed's map places it, facing down.
+                        let facing = if root.asleep { firered_native_prototype::Cell(0, 1) } else { facing };
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
@@ -3785,7 +3815,7 @@ pub(super) fn update(
         }
         // A pack with no talking move has its Idle in that place: it keeps standing.
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
-        let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
+        let resting = rests(root.asleep, want, root.role);
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
         if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
@@ -4191,7 +4221,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4368,6 +4398,10 @@ pub(super) fn player_ready(roots: &Query<&Character>) -> bool {
     roots.iter().any(|r| matches!(r.role, Role::Player) && r.ready)
 }
 
+/// Whether a model lies resting: asleep, asked for no other motion, and a battler or a person or thing the map places.
+fn rests(asleep: bool, want: usize, role: Role) -> bool {
+    asleep && want == 0 && matches!(role, Role::Battle(_) | Role::Npc(_))
+}
 /// The sleeping battler's resting motion: its own sleep motion where the pack has one, else 0 (its idle, played slowly). `has` says
 /// whether a motion's place holds a clip of its own (not the idle standing in).
 fn sleep_motion(has: impl Fn(usize) -> bool) -> usize {
@@ -4557,6 +4591,24 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stairs_step_takes_the_treads_material() {
+        // a piece of two parts: its side wall (tall and narrow) and its treads (the widest level face)
+        let json = br#"{"asset":{"version":"2.0"},"accessors":[{"min":[0.8,0.0,-1.5],"max":[1.0,1.9,1.3]},{"min":[-1.0,0.0,-1.5],"max":[0.8,1.3,1.2]}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0},{"attributes":{"POSITION":1},"material":2}]}]}"#;
+        let mut j = json.to_vec();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut b = b"glTF".to_vec();
+        for n in [2u32, (20 + j.len()) as u32, j.len() as u32] {
+            b.extend_from_slice(&n.to_le_bytes());
+        }
+        b.extend_from_slice(b"JSON");
+        b.extend_from_slice(&j);
+        assert_eq!(super::tread_material(&b), Some(2));
+        assert_eq!(super::tread_material(b"glTF"), None);
+    }
+
     /// D-1272: a battle stops the clips of the field's people and followers and the player, never the battle's own models, and never the wild
     /// Pokemon that roam beside it: their idle and walk clips play on.
     #[test]
@@ -4669,6 +4721,12 @@ mod tests {
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = false;
         app.update();
         assert_eq!(shown(&mut app), open, "the eyes open the moment it wakes");
+        // The SNORLAX FireRed places asleep is asleep from the moment it is made, and rests as a sleeping battler does; a follower,
+        // a wild one or another placed Pokemon is not (people_models::lies_asleep).
+        assert!(Character::new("snorlax", Role::Npc(10)).asleep, "the sleeping SNORLAX of Routes 12 and 16");
+        assert!(!Character::new("snorlax", Role::Follower).asleep && !Character::new("chansey", Role::Npc(3)).asleep);
+        assert!(super::rests(true, 0, Role::Npc(10)) && super::rests(true, 0, Role::Battle(0)));
+        assert!(!super::rests(true, 1, Role::Npc(10)) && !super::rests(false, 0, Role::Npc(10)) && !super::rests(true, 0, Role::Follower));
         // And sleeps again: the same shut copy.
         app.world_mut().get_mut::<Character>(root).unwrap().asleep = true;
         app.update();
@@ -4692,7 +4750,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), left_out_bars: HashMap::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
@@ -4728,7 +4786,7 @@ mod tests {
                 };
                 art.rooms.insert(
                     map.source.clone(),
-                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), left_out_bars: HashMap::new() },
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() },
                 );
                 art.look(map).expect("a look").1
             };
@@ -4771,7 +4829,7 @@ mod tests {
         for map in world.maps.iter().filter(|m| rooms::built(m)) {
             let Some(laid) = plans["rooms"][map.source.as_str()].as_array() else { continue };
             let pieces: HashMap<String, RoomPiece> = laid.iter().map(|p| (p["kind"].as_str().unwrap().to_string(), piece())).collect();
-            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), left_out_bars: HashMap::new() });
+            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), step_skins: HashMap::new(), left_out_bars: HashMap::new() });
             assert_eq!(art.missing(map), Vec::<String>::new(), "{}: the room misses a piece the import makes", map.source);
             stairs_rooms += usize::from(rooms::plan(map).pieces.iter().any(|p| p.stairs.is_some()));
         }

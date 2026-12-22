@@ -551,7 +551,77 @@ def _clip_poly(poly, axis, bound, keep_below):
     return out
 
 
-def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None):
+def bar_joins(path, top=0.9, near=0.15):
+    """Whether a counter's part joins into one bar with the next (the counter rule, owner 12-22): seen from above, a top covers at least `top` of its floor
+    outline within `near` of its highest point. A showcase whose top does not draw, a curved segment and a desk with its own ends do not: laid side by side
+    they are two rails, a row with gaps or separate desks."""
+    tris = read_glb(path)
+    pts = [v for t in tris for v in t]
+    if not pts:
+        return False
+    x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+    z0, z1 = min(p[2] for p in pts), max(p[2] for p in pts)
+    floor = max(p[1] for p in pts) - near
+    flat = [(a, b, c, (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])) for a, b, c in tris]
+    flat = [t for t in flat if abs(t[3]) > 1e-12]
+    n, hit = 24, 0
+    for i in range(n):
+        px = x0 + (i + .5) * (x1 - x0) / n
+        for k in range(n):
+            pz = z0 + (k + .5) * (z1 - z0) / n
+            for a, b, c, d in flat:
+                l1 = ((b[2] - c[2]) * (px - c[0]) + (c[0] - b[0]) * (pz - c[2])) / d
+                l2 = ((c[2] - a[2]) * (px - c[0]) + (a[0] - c[0]) * (pz - c[2])) / d
+                if l1 >= -1e-6 and l2 >= -1e-6 and 1 - l1 - l2 >= -1e-6 and l1 * a[1] + l2 * b[1] + (1 - l1 - l2) * c[1] >= floor:
+                    hit += 1
+                    break
+    return hit / (n * n) >= top
+
+
+def _end_caps(tris, axis, a, b):
+    """The faces that close closed solids cut at the planes `a` and `b` across `axis`: for each solid (triangles that share corners) that crosses a plane, the fan
+    of its cross-section's hull there, facing out of the slab."""
+    key = lambda v: tuple(round(c, 5) for c in v[:3])
+    head = {}
+
+    def find(k):
+        while head.setdefault(k, k) != k:
+            head[k] = head[head[k]]
+            k = head[k]
+        return k
+    for t in tris:
+        for v in t[1:]:
+            head[find(key(v))] = find(key(t[0]))
+    solids = {}
+    for t in tris:
+        solids.setdefault(find(key(t[0])), []).append(t)
+    other = 2 if axis == 0 else 0
+    out = []
+    for solid in solids.values():
+        lo, hi = min(v[axis] for t in solid for v in t), max(v[axis] for t in solid for v in t)
+        for at, side in ((a, -1.0), (b, 1.0)):
+            if not lo + 1e-6 < at < hi - 1e-6:
+                continue
+            pts = {}
+            for t in solid:
+                for v in _clip_poly(_clip_poly(list(t), axis, at, True), axis, at, False):
+                    pts.setdefault((round(v[other], 5), round(v[1], 5)), v)
+            turn = lambda o, p, q: (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+            hull = []
+            for run in (sorted(pts), sorted(pts, reverse=True)):      # the lower and the upper chain
+                chain = []
+                for p in run:
+                    while len(chain) > 1 and turn(chain[-2], chain[-1], p) <= 0:
+                        chain.pop()
+                    chain.append(p)
+                hull += chain[:-1]
+            normal = tuple(side if k == axis else 0.0 for k in range(3))
+            face = [pts[p][:3] + normal + pts[p][6:] for p in hull]
+            out += [(face[0], face[i], face[i + 1]) for i in range(1, len(face) - 1)]
+    return out
+
+
+def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale=1.0, floor_at=None, cap=False):
     """0.17.2: a straight bar cut from a counter's own mesh: the triangles of `src` within `half` metres of the middle of its longer
     horizontal axis, clipped at that slab, every attribute kept (picture, vertex colours) and the same materials and pictures, centred
     on the floor plan (x and z) and standing on the floor, made facing south as the piece was. Written to `dst`. Returns the bar's size
@@ -559,7 +629,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     cannot be run is stretched whole by the game, as before.
     D-587 (the deck's handrail): `meshes` limits the meshes read to those indices, `scale` multiplies positions (the scene's units to cells),
     `box` = (x0, x1, z0, z1) cuts exactly that part (along x), and `floor_at` keeps heights above that value instead of lifting the bar
-    to the floor (the rail stands where it did over the deck)."""
+    to the floor (the rail stands where it did over the deck).
+    `cap` (a piece made by rule, closed solids): each solid's cut ends are closed (BUG-9d78f3c7: the bar of a made machine was a tube, open at the end of a run)."""
     with open(src, "rb") as f:
         data = f.read()
     n = struct.unpack("<I", data[12:16])[0]
@@ -617,6 +688,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
                 out.append((poly[0], poly[k], poly[k + 1]))
             for v in poly:
                 xs.append(v[0]); zs.append(v[2]); ys.append(v[1])
+        if cap:
+            out += _end_caps(tris, axis, mid - half, mid + half)
         cut.append((pr, names, comps, out))
     if not xs:
         return None
@@ -643,6 +716,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     along = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
     if cross > max_cross or max(ys) < 0.2 or (not box and min(cross, along) < 0.05):     # (a bar with no size is never laid; a box cut may be a flat rail)
         return None
+    if floor_at is None and not box and min(ys) > lo[1] + 0.1:
+        return None      # BUG-9d78f3c7: a top whose legs stand at the piece's ends is no bar: lifted to the floor it lay there as a flat strip; the piece is laid whole
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
     floor = min(ys) if floor_at is None else floor_at
     if box:
@@ -1003,6 +1078,121 @@ def scaled_piece(src, dst, scale):
     pts = [v for _, _, _, tris in out for t in tris for v in t]
     _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
     return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3), round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
+
+
+# mansion-rubble: one stone of a heap: the rubble's own rock drawn this wide and deep, its height between the two; stones this far apart, in cells
+HEAP_STONE, HEAP_HIGH, HEAP_STEP = 0.72, (0.32, 0.78), 0.38
+
+
+STONE_GREYS = ((150, 144, 134), (164, 158, 148), (132, 126, 118), (176, 171, 162))      # broken stone, no grain far from the others
+
+
+def _write_stones(dst, tris, source_normals):
+    """BUG-05ef721b, first miss: the stones' faces in ONE stone picture, each face with its own normal. The rock's own normals are shared across its hard
+    edges (a face ran from white to near black, like crumpled paper) and its picture is a wall's; they only say which side of a face is outside."""
+    import gf2glb
+    import tempfile
+    import import_letsgo_rooms as rooms
+    pos, nrm, uv = [], [], []
+    for tri, was in zip(tris, source_normals):
+        (a, b, c) = tri = [tuple(v) for v in tri]
+        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+        n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        length = math.sqrt(sum(x * x for x in n))
+        if length < 1e-12:
+            continue
+        n = [x / length for x in n]
+        if was and sum(n[i] * sum(m[i] for m in was) for i in range(3)) < 0:
+            tri, n = [tri[0], tri[2], tri[1]], [-x for x in n]
+        drop = max(range(3), key=lambda i: abs(n[i]))
+        pos += tri
+        nrm += [tuple(n)] * 3
+        uv += [tuple(q[i] for i in range(3) if i != drop) for q in tri]
+    g = gf2glb.GLB()
+    name = os.path.splitext(os.path.basename(dst))[0]
+    with tempfile.TemporaryDirectory() as folder:      # (the picture goes into the file; no loose one is left in the rooms' folder)
+        mat = g.material("rubble_stone", rooms.speckle_picture(folder, "rubble_stone", STONE_GREYS), False, True, (1.0, 1.0, 1.0, 1.0))
+    g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nrm, "VEC3"), TEXCOORD_0=g.acc(uv, "VEC2")),
+                                                          indices=g.acc(list(range(len(pos))), "SCALAR", comp=5125, target=34963), material=mat)]))
+    g.j["nodes"].append(dict(name=name, mesh=0))
+    g.j["scenes"][0]["nodes"] = [0]
+    g.save(dst)
+
+
+def heap_piece(src, dst, want):
+    """mansion-rubble (BUG-05ef721b): the run `want` (width, depth) as a heap: copies of the piece `src` (the rubble's one tall slab) made into stones, each
+    turned, tipped and as high as its place says (lower at the run's edge), laid over all of the run's cells and none past them. The same run gives the same
+    heap. Returns its size [width, height, depth]."""
+    j, binary, prims = _glb_prims(src)
+    pts = [v for _, _, _, _, tris in prims for t in tris for v in t]
+    lo = [min(v[i] for v in pts) for i in range(3)]
+    size = [max(v[i] for v in pts) - lo[i] for i in range(3)]
+    w, d = want
+    nx, nz = max(2, math.ceil(w / HEAP_STEP)), max(2, math.ceil(d / HEAP_STEP))
+    out = [(pr, names, comps, []) for pr, _, names, comps, _ in prims]
+    for k in range(nx * nz):
+        ix, iz = k % nx, k // nx
+        chance = [(math.sin((k + 1) * a) * 43758.5453) % 1.0 for a in (12.9898, 78.233, 37.719, 4.581, 93.989)]
+        inner = min(1.0, min(ix, nx - 1 - ix, iz, nz - 1 - iz) / 2)
+        high = HEAP_HIGH[0] + (HEAP_HIGH[1] - HEAP_HIGH[0]) * (0.6 * inner + 0.4 * chance[0])
+        scale = [HEAP_STONE * (0.8 + 0.4 * chance[1]) / size[0], high / size[1], HEAP_STONE * (0.8 + 0.4 * chance[2]) / size[2]]
+        yaw, tip = chance[3] * 2 * math.pi, (chance[4] - 0.5) * 0.7
+        cy, sy, ct, st = math.cos(yaw), math.sin(yaw), math.cos(tip), math.sin(tip)
+
+        def turned(x, y, z):      # tipped about x, then turned about y
+            y, z = y * ct - z * st, y * st + z * ct
+            return x * cy + z * sy, y, z * cy - x * sy
+
+        def placed_at(v):
+            return turned((v[0] - lo[0] - size[0] / 2) * scale[0], (v[1] - lo[1]) * scale[1], (v[2] - lo[2] - size[2] / 2) * scale[2])
+
+        moved = [placed_at(v) for v in pts]
+        low = [min(v[i] for v in moved) for i in range(3)]
+        top = [max(v[i] for v in moved) for i in range(3)]
+        fit = min(1.0, w / (top[0] - low[0]), d / (top[2] - low[2]))
+        cell = (-w / 2 + (ix + 0.5) * w / nx, -d / 2 + (iz + 0.5) * d / nz)
+        at = []
+        for axis, c, half in ((0, cell[0], w / 2), (2, cell[1], d / 2)):
+            mid, reach = (low[axis] + top[axis]) / 2 * fit, (top[axis] - low[axis]) / 2 * fit
+            if axis == (0 if k % 2 else 2):
+                c += (chance[1] - 0.5) * 0.12
+            c = -half + reach if ix * (axis == 0) + iz * (axis == 2) == 0 else half - reach if (ix == nx - 1 and axis == 0) or (iz == nz - 1 and axis == 2) else c
+            at.append(min(max(c, -half + reach), half - reach) - mid)
+        for (_, _, names, comps, tris), (_, _, _, made) in zip(prims, out):
+            offs = {n: sum(comps[:i]) for i, n in enumerate(names)}
+            for t in tris:
+                tri = []
+                for v in t:
+                    v = list(v)
+                    x, y, z = placed_at(v)
+                    v[0:3] = [x * fit + at[0], (y - low[1]) * fit, z * fit + at[1]]
+                    if "NORMAL" in offs:
+                        o = offs["NORMAL"]
+                        n = turned(v[o] / scale[0], v[o + 1] / scale[1], v[o + 2] / scale[2])
+                        length = math.sqrt(sum(a * a for a in n)) or 1.0
+                        v[o:o + 3] = [a / length for a in n]
+                    tri.append(tuple(v))
+                made.append(tuple(tri))
+    _write_stones(dst, [[v[:3] for v in t] for _, _, _, tris in out for t in tris], [[v[3:6] for v in t] if "NORMAL" in names else None for _, names, _, tris in out for t in tris])
+    all_pts = [v for _, _, _, tris in out for t in tris for v in t]
+    return [round(max(v[0] for v in all_pts) - min(v[0] for v in all_pts), 3), round(max(v[1] for v in all_pts), 3), round(max(v[2] for v in all_pts) - min(v[2] for v in all_pts), 3)]
+
+
+def heap_runs(item, src, dest, stem, runs):
+    """The rubble's manifest entry: a heap file for each of its runs (`fitted`, the game lays the one of the run), and no `repeat`, which laid the one
+    slab as N pieces in rows. `src` (the slab) is removed."""
+    made = []
+    for r in sorted(dict.fromkeys((round(w, 3), round(d, 3)) for w, d in runs), key=lambda r: -r[0] * r[1]):
+        file = f"{stem}_heap_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+        got = heap_piece(src, os.path.join(dest, file), r)
+        made.append({"want": [r[0], r[1]], "path": "letsgo/rooms/" + file, "size": got})
+    os.remove(src)
+    item["path"], item["size"], item["fitted"] = made[0]["path"], made[0]["size"], made
+    for k in ("repeat", "tops", "base_back", "whole", "squeeze", "unbound"):
+        item.pop(k, None)
+    item["counted"], item["worst"] = [1.0, 1.0], 1.0
+    item["y"] = [0.0, max(v["size"][1] for v in made)]
+    item["rest"] = item["y"][1]
 
 
 def single_runs_of_whole(item, src, dest, stem, singles):

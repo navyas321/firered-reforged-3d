@@ -123,6 +123,17 @@ impl Data {
         crate::own_scenes::merge_people(&mut data);
         data
     }
+    /// The people a new game's story shows, as (map id, local id): every object whose hide flag is clear once FireRed's own
+    /// new game script has set its flags. A shot run shows these (world_shots.rs): it plays no story, and the free play rule of
+    /// `World::load` (no object FireRed ties to a flag) would leave the sleeping SNORLAX and the item balls out of its pictures.
+    pub fn new_game_people(&self, core: &crate::core::Data, field: &crate::field::Data) -> Result<std::collections::HashSet<(String, u16)>, String> {
+        let mut state = crate::core::State::new(core, 42, 1234);
+        let mut reset = crate::field::Vm::start(field, "EventScript_ResetAllMapFlags")?;
+        if reset.run(field, core, &mut state, 1024)? != crate::field::Step::End {
+            return Err("Map initialization did not finish".into());
+        }
+        Ok(self.maps.iter().flat_map(|(map, m)| m.objects.iter().filter(|o| o.here(&state)).map(|o| (map.clone(), o.local_id))).collect())
+    }
     pub fn map_id(&self, number: [u8; 2]) -> Result<&str, String> {
         self.maps
             .iter()
@@ -1485,6 +1496,22 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// A shot run's people are a new game's: both sleeping SNORLAX are there, the free play load has neither, and a person the
+    /// new game hides (OAK in PALLET TOWN) is in neither.
+    #[test]
+    fn a_shot_run_has_the_people_a_new_game_shows() {
+        let core = crate::core::Data::source();
+        let people = super::Data::source().new_game_people(&core, &crate::field::Data::source()).unwrap();
+        let path = crate::game_data("world.json");
+        let shots = crate::World::load_keeping(&path, &|map, n| n.always_there() || people.contains(&(map.to_string(), n.local_id))).unwrap();
+        let free = crate::World::load(&path).unwrap();
+        let has = |w: &crate::World, map: &str, graphics: &str| w.map(map).npcs.iter().any(|n| n.graphics == graphics);
+        for map in ["route12", "route16"] {
+            assert!(has(&shots, map, "OBJ_EVENT_GFX_SNORLAX"), "{map}");
+            assert!(!has(&free, map, "OBJ_EVENT_GFX_SNORLAX"), "{map}: free play places no object a flag can hide");
+        }
+        assert!(!has(&shots, "pallet", "OBJ_EVENT_GFX_PROF_OAK"), "the new game hides OAK");
+    }
     use super::*;
 
     /// Every frame of the people's own movement on `map` (MAP SCENES off, the fixture), the player standing

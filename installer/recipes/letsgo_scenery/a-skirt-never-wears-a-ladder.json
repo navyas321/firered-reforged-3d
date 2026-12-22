@@ -1,0 +1,9 @@
+{
+  "id": "a-skirt-never-wears-a-ladder",
+  "areas": [
+    "digletts_cave_north_entrance"
+  ],
+  "changes": "The foot of the ledge round the ladder in Diglett's Cave's north entrance wears rock: it wore the ladder's picture",
+  "gains": "a rock ledge instead of a ladder picture",
+  "at": "1.3.3"
+}

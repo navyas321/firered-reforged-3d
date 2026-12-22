@@ -604,7 +604,8 @@ class Looks:
             tris = []
             for full, t, uv, node in faces:
                 own = full.split('|')[0]
-                if not _steep(t) or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+                # (a ladder stands upright too and is no cliff: Diglett's Cave's skirt wore the ladder's own picture round the hole)
+                if not _steep(t) or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None or own.lower().startswith(('ladder', 'hasigo')):
                     continue
                 self.node_mats[(f, node)][full] += 1
                 tris.append((full, t))

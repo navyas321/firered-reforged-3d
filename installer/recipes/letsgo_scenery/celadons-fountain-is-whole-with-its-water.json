@@ -1,0 +1,9 @@
+{
+  "id": "celadons-fountain-is-whole-with-its-water",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "Celadon City's fountain was a small dry ring between plain stone blocks. Its basin now covers the whole of its place in the square, with its water in it.",
+  "gains": "Celadon's fountain as a fountain",
+  "at": "1.3.3"
+}

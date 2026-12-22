@@ -65,6 +65,9 @@ param(
     # Tests only: print the game count this text would give as FR3D_GAME_SLOTS (2 when it is not 1 to 8), and stop.
     [string]$SlotCountFor
 )
+# The two windows of the stop, for the tools' own tests (test-playtest.ps1's stopped game): a caller that names neither may set them here.
+if ($env:FR3D_SMOKE_STALL_SECONDS -and -not $PSBoundParameters.ContainsKey('StallSeconds')) { $StallSeconds = [int]$env:FR3D_SMOKE_STALL_SECONDS }
+if ($env:FR3D_SMOKE_CPU_SECONDS -and -not $PSBoundParameters.ContainsKey('CpuWindowSeconds')) { $CpuWindowSeconds = [int]$env:FR3D_SMOKE_CPU_SECONDS }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'run-keep.ps1')
@@ -128,7 +131,7 @@ if (!$Arguments) { $Arguments = @("--$Mode") }
 # Keep this list equal to TEST_FLAGS in src/main.rs, plus --check (no window), --make-state (piece 4's state-maker, no window; add it to TEST_FLAGS there) and every --battle... flag.
 $testFlags = @('--capture', '--pad-smoke', '--motion-probe', '--grass-smoke', '--roam-smoke', '--model-sheet',
     '--model-load-probe', '--look-sheet', '--style-sheet', '--bot', '--smoke', '--diagonal-smoke', '--free-smoke',
-    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--stutter-smoke', '--report-smoke', '--long-run', '--make-state', '--check')
+    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--reel', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--stutter-smoke', '--report-smoke', '--long-run', '--make-state', '--check')
 # (-InPlace is the runner's own test with a stand-in program, tools/test-run-smoke.ps1: no game is started.)
 # A flag must be a whole argument: `powershell -File run-smoke.ps1 -Arguments a,b` hands over ONE string 'a,b', and the
 # game, not knowing '--battle-flow-smoke,refused', opened as a plain hidden game for a whole run (2026-12-04, #432).

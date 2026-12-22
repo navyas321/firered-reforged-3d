@@ -61,7 +61,29 @@ const SCENERY_CAP_SECS: f32 = 300.;
 /// for the scene). None while within the cap, or when nothing but its own wait remains.
 fn overdue(waited: f32, waiting: &[String]) -> Option<Vec<String>> {
     let missing: Vec<String> = waiting.iter().filter(|w| !w.starts_with("the shot's own wait")).cloned().collect();
-    (waited > SCENERY_CAP_SECS && !missing.is_empty()).then_some(missing)
+    // With the place drawn and only the way through's fade holding, nothing is loading: it is given up on much sooner.
+    let cap = if missing.iter().all(|w| w == FADE_WAIT) { FADE_CAP_SECS } else { SCENERY_CAP_SECS };
+    (waited > cap && !missing.is_empty()).then_some(missing)
+}
+
+const FADE_WAIT: &str = "the fade of the way through has not lifted";
+/// How long a placed shot whose scenery is drawn waits for its fade alone (the fade's own hold is a few seconds).
+const FADE_CAP_SECS: f32 = 30.;
+
+/// vp-camera-over-roof: a shot entered through a warp is an arrival (D-1146: the building he came out of is no wall for the camera), also on the map the
+/// last shot stood on, where no change of map says so: the Forest gate's picture was taken after a Forest shot and the eye went over the gate's roof.
+pub(super) fn arrive(scenery: &super::models::Scenery, world: &firered_native_prototype::World, map: &str, cell: Cell, through: bool) {
+    if through {
+        if let Ok(mut came) = scenery.came_out.lock() {
+            *came = super::presentation::came_out_of(world, scenery, map, cell);
+        }
+    }
+}
+
+/// What placing a shot starts: (the fade, a warp). Every shot entered through a warp starts the fade it then waits for, also on the map the last shot stood on;
+/// only a new map is a warp.
+fn way_through(through: bool, new_map: bool) -> (bool, bool) {
+    (through, through && new_map)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,7 +251,7 @@ fn waiting_for(w: &ShotWait) -> Vec<String> {
         v.push(format!("the scenery of {} is not drawn: {}", w.map, if w.scenery.is_empty() { "it names nothing".to_string() } else { w.scenery.join(", ") }));
     }
     if w.fade_pending {
-        v.push("the fade of the way through has not lifted".to_string());
+        v.push(FADE_WAIT.to_string());
     }
     if w.cut {
         v.push("the camera cut is not taken".to_string());
@@ -294,12 +316,12 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
                 face: s["face"].as_f64().map(|v| v as f32),
                 card: s["card"].as_bool().unwrap_or(false),
-                pick: match s.get("pick").filter(|p| !p.is_null()) {
+                pick: match s.get("name_at").or_else(|| s.get("pick")).filter(|p| !p.is_null()) {
                     None => Vec::new(),
                     Some(p) => p
                         .as_array()
                         .and_then(|a| a.iter().map(|px| Some([px[0].as_f64()? as f32, px[1].as_f64()? as f32])).collect::<Option<Vec<_>>>())
-                        .ok_or(format!("shot pick is not a list of [x, y] pixels: {s}"))?,
+                        .ok_or(format!("shot name_at (pick) is not a list of [x, y] pixels: {s}"))?,
                 },
             })
         })
@@ -458,7 +480,8 @@ pub(super) fn drive(
     mut hour: ResMut<super::daynight_scene::HourPin>,
     mut view: ResMut<ViewOverride>,
     mut follow: ResMut<super::follow_field::Follow>,
-    mut card: ResMut<super::trainer_card::TrainerCard>,
+    // the two together: a system takes sixteen parameters at most
+    (mut card, scenery): (ResMut<super::trainer_card::TrainerCard>, Option<Res<super::models::Scenery>>),
     target: Res<display::SceneTarget>,
     time: Res<Time<Real>>,
     mut exit: MessageWriter<AppExit>,
@@ -506,8 +529,9 @@ pub(super) fn drive(
         let new_map = s.game.map != map;
         s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));
         clear_mounts(&mut s.game);
-        if new_map && shot.through {
-            s.went_through = true;
+        let (fade_starts, warped) = way_through(shot.through, new_map);
+        s.went_through |= fade_starts;
+        if warped {
             s.game.warps = s.game.warps.wrapping_add(1);
         }
         w.fades = fade.count;
@@ -519,6 +543,9 @@ pub(super) fn drive(
         // waits until it has (below). A move of three tiles or less, or a turn on the spot, would otherwise ease in under the picture.
         view.cut = true;
         s.game.position = Cell(x.round() as i32, z.round() as i32);
+        if let Some(scenery) = scenery.as_deref() {
+            arrive(scenery, &s.world, &map, s.game.position, shot.through);
+        }
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
         // The player faces the way the camera looks, as when walking away from it, or the shot's own `face`.
@@ -611,7 +638,7 @@ pub(super) fn drive(
     // A picture that cannot be taken within the cap is not taken: a missing picture, never a false one.
     if !w.taken {
         if let Some(missing) = overdue(w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32()), &waiting) {
-            eprintln!("world shots: {}: the scenery of {} is not in after {SCENERY_CAP_SECS} s, the shot is NOT taken; still missing: {}", shot.name, s.game.map, missing.join("; "));
+            eprintln!("world shots: {}: the picture of {} cannot be taken after {:.0} s, the shot is NOT taken; still missing: {}", shot.name, s.game.map, w.placed_at.map_or(0., |t| t.elapsed().as_secs_f32()), missing.join("; "));
             for e in &loaded.entries {
                 eprintln!("world shots: {}: {e}", shot.name);
             }
@@ -690,6 +717,33 @@ mod tests {
     }
 
     /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
+    #[test]
+    fn a_shot_through_on_the_same_map_starts_its_fade_and_a_fade_that_holds_alone_is_given_up_on_sooner() {
+        assert_eq!(way_through(true, false), (true, false), "the same map: the fade all the same, no warp");
+        assert_eq!(way_through(true, true), (true, true));
+        assert_eq!(way_through(false, true), (false, false));
+        let fade = vec![FADE_WAIT.to_string()];
+        assert_eq!(overdue(31., &fade), Some(fade.clone()));
+        assert_eq!(overdue(29., &fade), None);
+        let loading = vec![FADE_WAIT.to_string(), "2 people's models still loading".to_string()];
+        assert_eq!(overdue(31., &loading), None, "something still loading waits the whole cap");
+        assert_eq!(overdue(301., &loading), Some(loading.clone()));
+    }
+
+    #[test]
+    fn a_shot_through_on_the_same_map_is_still_an_arrival_out_of_the_door() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian_forest");
+        let mut heights = super::super::models::Heights::new(1, m.width() as usize, m.height() as usize, vec![0.; (m.width() * m.height()) as usize]);
+        heights.buildings = vec![[25.2, 32.8, 61.683, 68.125]];
+        let mut scenery = super::super::models::Scenery::default();
+        scenery.heights.insert("viridian_forest".into(), heights);
+        arrive(&scenery, &world, "viridian_forest", Cell(29, 62), false);
+        assert_eq!(*scenery.came_out.lock().unwrap(), None, "a shot placed, not entered: no arrival");
+        arrive(&scenery, &world, "viridian_forest", Cell(29, 62), true);
+        assert_eq!(*scenery.came_out.lock().unwrap(), Some(("viridian_forest".to_string(), 0)), "out of the gate's door");
+    }
+
     #[test]
     fn a_wait_is_logged_once_per_change() {
         let mut last = Vec::new();
@@ -1246,6 +1300,8 @@ mod tests {
         assert_eq!(one(r#", "pick": [[800, 450], [12.5, 30]]"#).unwrap()[0].pick, vec![[800., 450.], [12.5, 30.]]);
         assert!(one(r#", "pick": [[800]]"#).unwrap_err().contains("pick"));
         assert!(one(r#", "pick": 5"#).unwrap_err().contains("pick"));
+        assert_eq!(one(r#", "name_at": [[10, 20]]"#).unwrap()[0].pick, vec![[10., 20.]]);
+        assert!(one(r#", "name_at": [1]"#).unwrap_err().contains("name_at"));
     }
 
     #[test]

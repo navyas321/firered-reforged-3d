@@ -94,7 +94,7 @@ def _nodes(j):
 def _standing(j, b, start, p, m):
     """(positions in the world, indices, material name) of a primitive that stands; None of one that does not."""
     mat = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-    if 'indices' not in p or not scenery_kinds.is_standing(mat, False):
+    if 'indices' not in p or not (scenery_kinds.is_standing(mat, False) or scenery_kinds.is_sea_rock(mat)):
         return None
     pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
     return pos, [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])], mat
@@ -193,11 +193,17 @@ def _local(m, d):
 def _top(ground, cell):
     """The height a part over `cell` must stand above to stay: head height over the highest ground in or beside it (the census measures a piece against the ground
     under the piece's own middle, which on a slope is not the cell's)."""
-    return max(ground(cell[0] + dx / 4, cell[1] + dz / 4) for dx in range(-4, 5) for dz in range(-4, 5)) + world_fit.HEAD + EDGE
+    return max(ground(cell[0] + dx / 4, cell[1] + dz / 4) for dx in range(-4, 5) for dz in range(-4, 5)) + world_fit.WALK_TOP + EDGE
 
 
-def cut_file(path, cells, ground):
-    """The file with nothing standing under head height over `cells`; the number of triangles cut, moved or taken."""
+def _under(tri, cells):
+    """The cells of `cells` the triangle's box reaches into."""
+    x0, x1, z0, z1 = min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)
+    return sorted(c for c in cells if x0 < c[0] + 0.5 and x1 > c[0] - 0.5 and z0 < c[1] + 0.5 and z1 > c[1] - 0.5)
+
+
+def cut_file(path, cells, ground, whole=False):
+    """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     uses = collections.Counter(nd['mesh'] for nd in j['nodes'] if 'mesh' in nd)
@@ -235,14 +241,14 @@ def cut_file(path, cells, ground):
                         keep += [vertex(ks, ONES[q], local) for q in range(3)]
                     continue
                 tri = [pos[k] for k in ks]
-                over = sorted(c for c in _cells_of(tri, ground) if c in cells)
+                over = _under(tri, cells) if whole else sorted(c for c in _cells_of(tri, ground) if c in cells)
                 if not over:
                     keep += ks
                     continue
                 cut += 1
                 polys = [list(ONES)]
                 for c in over:
-                    polys = take_cell(polys, tri, c, _top(ground, c))
+                    polys = take_cell(polys, tri, c, math.inf if whole else _top(ground, c))
                 for poly in polys:
                     ids = [vertex(ks, w) for w in poly]
                     for k in range(1, len(ids) - 1):

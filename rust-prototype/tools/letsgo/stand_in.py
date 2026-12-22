@@ -3,6 +3,7 @@ from a Let's Go donor model chosen by FireRed's own data. This module decides, f
 Sevii rules make it (SV-1), its donor (SV-2), whether it has sky (SV-7) and how each of its warp cells is drawn (SV-6).
 Pure Python: no game file is read here.
 """
+import collections
 import math
 import re
 import statistics
@@ -251,8 +252,11 @@ def turned_root(thing, yaw):
 # Let's Go's common one (_com) or its area's own (_area02: Cinnabar's cliff tops wear cliff02_area02, none a _com cliff).
 MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x2A
 CLASS_PICTURES = (('grass', r'^grass\d+_(com|area\d+)$'), ('path', r'^soil\d+_(com|area\d+)$'), ('sand', r'^sand\d+_(com|area\d+)$'),
-                  ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'))
-GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')
+                  ('rock', r'^(cliff|rock)\d+_(com|area\d+)$'),
+                  ('plank', r'^roadbrige01_(com|area\d+)$'))
+GROUND_CLASSES = ('grass', 'path', 'sand', 'rock')      # the land's own classes; a pier's 'plank' (PIER_GROUND) is beside them
+PIER_CLASSES = ('plank',)
+PLANK_RATE = 0.5       # plank_picture lies over two tiles
 # SV-3: a class the islands' donor (area02/town009_00) wears on no face takes its picture, and the rate it is laid at, from the
 # model named here (data, with the reason; never searched). Any other class the donor lacks stops the import.
 CLASS_DONORS = {
@@ -267,7 +271,30 @@ CLASS_DONORS = {
     # Q3 (decided 12-21): FireRed's paths are yellow; Cinnabar's own soil (soil01_area02) is dark brown. Route 22 (road022_00, the same area02 pack) shows the light
     # soil01_com lying flat (2732 flat against 29 steep on the made files' faces; Pallet's own soil is not drawn flat), so the islands' paths take it at its rate.
     'path': ('area02', 'road022_00'),
+    # BUG-fa7eb05c: the harbours' piers and Bond Bridge are planks; Let's Go's plank picture is the one Vermilion's quay (town006_00) lies flat.
+    'plank': ('area09', 'town006_00'),
 }
+
+# BUG-fa7eb05c: the metatiles FireRed draws its plank piers and bridges with, by tileset (numbers as in world.json's cells), read by eye from
+# FireRed's own tiles (pokefirered data/tilesets/*/metatiles.bin): no behaviour of theirs says a plank, so they wore the lawn.
+PIER_GROUND = {
+    'primary/general': frozenset((445, 446, 447, 453, 454, 455)),
+    'secondary/sevii_islands_123': frozenset((692, 693, 694)),
+    'secondary/sevii_islands_45': frozenset((760, 761, 762)),
+    'secondary/sevii_islands_67': frozenset((739, 740, 741)),
+}
+
+
+def plank_picture(src, dst):
+    """The plank class's picture from Let's Go's `src` (roadbrige01: planks in its upper half, other woodwork below): the upper half, twice, one over the other."""
+    from PIL import Image
+    with Image.open(src) as im:
+        top = im.convert('RGBA').crop((0, 0, im.width, im.height // 2))
+    out = Image.new('RGBA', (top.width, top.height * 2))
+    out.paste(top, (0, 0))
+    out.paste(top, (0, top.height))
+    out.save(dst)
+    return dst
 
 # SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
 # tilesets whose ground (its lower layer) is at least half YELLOW, by tileset (a secondary tileset's numbers from 640, as world.json's
@@ -319,11 +346,13 @@ def cell_class(fm, x, z, yellow=None):
     if len(behaviours) != w * len(fm['tiles']):
         raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * len(fm['tiles'])} cells (world.json): its ground cannot be classed")
     b = behaviours[z * w + x]
+    cells = fm.get('cells') or []
+    if len(cells) == len(behaviours) and any(cells[z * w + x] & 0x3ff in PIER_GROUND.get(t, ()) for t in fm.get('tilesets') or []):
+        return 'plank'
     if b in (MB_SAND, MB_SHALLOW_WATER):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
         return 'rock'
-    cells = fm.get('cells') or []
     if len(cells) != len(behaviours):
         raise SeviiError(f"{fm.get('id')}: {len(cells)} metatiles for {len(behaviours)} cells (world.json): its ground cannot be classed")
     if cells[z * w + x] & 0x3ff in (yellow_ground(fm) if yellow is None else yellow):
@@ -395,7 +424,8 @@ def class_pictures(faces, picture_of, mid=None, wanted=GROUND_CLASSES):
         got = [(a, p) for p, a in area.items() if re.match(pat, p)]
         if not got:
             raise SeviiError(f'{mid}: the donor has no picture of the class {cls} ({pat}) on its ground')
-        pic = max(got)[1]
+        # h04 316/325: a cliff picture, however flat its donor shows it, is a strip made for a side (cliff01_com: 512 by 128): the rock floor takes a rock picture when there is one
+        pic = max(got, key=lambda ap: (not ap[1].startswith('cliff'), ap))[1]
         out[cls] = (pic, max((a, m) for (p, m), a in by_material.items() if p == pic)[1])
     return out
 
@@ -412,6 +442,23 @@ def sea_beds(mid, fm, ground, sea_levels):
     ponds, beds = harbour_rules.one_water(True, area_rules.ponds(fm, ground), sea_levels)
     assert not ponds, ponds        # one_water with a sea writes no pond
     return beds
+
+
+POND_WATER = 0x10      # MB_POND_WATER (metatile_behaviors.h)
+
+
+def island_water(mid, fm, ground, sea_levels):
+    """An island's water in two: (ponds, beds). A group of water cells that touches no edge of the map and is all FireRed's pond water is a pond: it
+    stands just under its own shore (area_rules.ponds), as ponds do everywhere. Laid at the sea's level it lay in a pit up to two units under
+    the ground round it (BUG-5b7982dc, Berry Forest). Every other group lies under the sea (sea_beds). `beds`: what the ground goes down under,
+    both kinds."""
+    import area_rules
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    inland = {c for g in area_rules.ponds(fm, ground) if all(0 < x < w - 1 and 0 < z < h - 1 and fm['behaviors'][z * w + x] == POND_WATER for x, z in g['set'])
+              for c in g['set']}
+    ponds = area_rules.ponds(fm, ground, inland) if inland else []
+    beds = [b for b in sea_beds(mid, fm, ground, sea_levels) if not b['set'] <= inland]
+    return ponds, beds + ponds
 
 
 def sea_offset(wet, covered):
@@ -568,6 +615,7 @@ TERRACE_BAND_MIN, TERRACE_BAND_MAX = 0.6, 1.2      # a terrace band of the donor
 TERRACE_STEP = 0.10         # tiles each band stands out from the one above it (the donor's bands lean 15 to 45 degrees: a vertical band with a ledge has the same step)
 TERRACE_LIP = 0.12          # the rim: a strip of the cliff top's picture this high, standing this much (TERRACE_LIP_OUT) over the top band's face
 TERRACE_LIP_OUT = 0.06
+SPRING_RIM_OUT, SPRING_RIM_UP = 0.2, 0.06      # tiles: ember-spa-rim (BUG-380da43a): a hot spring's stone rim, this far out past the wall's foot, its top just over the floor
 
 
 def terrace_looks(mat_tris, looks):
@@ -741,7 +789,7 @@ def ladder_stand(width=LADDER_SIZE[0], depth=LADDER_SIZE[1]):
 STEP_FACE_MIN = 0.01     # tiles: a difference of two walls' tops below this is no step
 
 
-def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_faces=True):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
@@ -759,6 +807,8 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         if side is None:
             (tops if 'top' in looks else wall).append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
             continue
+        if not side_faces:
+            continue
         sx, sz = side
         # the side's two corners, seen from the cell it meets (counter-clockwise from outside)
         a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
@@ -766,11 +816,16 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
     # sevii-cave-slabs: a ladder's cell (`shafts`) is an open shaft, as Let's Go's own caves have: no floor on it (above), its four sides from the floor down to
     # SHAFT_DEPTH, facing in (each is the side of the neighbouring cell that looks at the shaft), and a bottom.
-    for x, z in sorted(shafts):
+    # made-cave-walls-133: a fall warp's cell (`holes`) is a pit too: without sides and a bottom one looked under the floor at what lies there. Its bottom is no
+    # floor (a wall's picture, dark at that depth); between two pit cells no side stands.
+    pits = set(shafts) | set(holes)
+    for x, z in sorted(pits):
         g = ground(x, z)
-        floor.append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+        (floor if (x, z) in shafts else wall).append([(x + dx, g - SHAFT_DEPTH, z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
         for sx, sz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             nx, nz = x - sx, z - sz     # the neighbour whose side faces the shaft
+            if (nx, nz) in pits:
+                continue
             a = (nx + sx * .5 - sz * .5, nz + sz * .5 + sx * .5)
             b = (nx + sx * .5 + sz * .5, nz + sz * .5 - sx * .5)
             wall.append([(a[0], g - SHAFT_DEPTH, a[1]), (b[0], g - SHAFT_DEPTH, b[1]), (b[0], g, b[1]), (a[0], g, a[1])])
@@ -794,37 +849,44 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
-def _jitter(x, z, side):
-    """A repeatable number in [0, 1) for one wall side: neighbouring sides do not step alike."""
-    return ((x * 73856093) ^ (z * 19349663) ^ (side[0] * 83492791 + side[1] * 2654435)) % 1000 / 1000.0
-
-
 def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
     """BUG-a30905d0: `made_faces`, but each side of a wall is the donor's hillside in terraces and not one tall quad: `n` bands (about
     `looks['band_height']` each, never fewer than two) in the donor's two cliff pictures by turns (`wall`, `wall2`), each standing out of the one above it
-    by TERRACE_STEP (a little more or less by cell: `_jitter`), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
+    by TERRACE_STEP (the same on every side: two faces that meet at a corner meet edge to edge, no slot between them), a ledge of the soil band (`ledge`, facing up) between two bands, and the cliff top's
     rim (`lip`: TERRACE_LIP high, TERRACE_LIP_OUT over the top band, with a strip of the cliff top on top of the rim's edge). No face stands more than a
     band high. The floors and the lids are `made_faces`'. A donor with no `band_height` is `made_faces`' one face."""
-    made = made_faces(fm, ground, looks, is_wall, holes, beds, shafts)
+    # made-cave-walls-133: the terraces stand in the place of the walls' sides only: the faces of a shaft, a pit and of a step between two walls stay (all were
+    # thrown away with the sides, which left a ladder's shaft, and under a higher wall's top, open).
+    made = made_faces(fm, ground, dict(looks, top=looks.get('top')) if 'band_height' in looks else looks, is_wall, holes, beds, shafts, side_faces='band_height' not in looks)
     if 'band_height' not in looks:
         return made
-    made['wall'] = []
     made.setdefault('top', [])
     made.update(wall2=[], ledge=[], lip=[])
     n = max(2, round(looks['wall_height'] / looks['band_height']))
-    for x, z, side in wall_runs(fm, is_wall):
-        if side is None:
-            continue
+    def ends(x, z, side):
         sx, sz = side
-        a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
-        b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+        return (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5), (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+
+    sides = [(x, z, side) for x, z, side in wall_runs(fm, is_wall) if side is not None]
+    # icefall-fall-panels: the ways the faces at each corner of the grid stand out; a corner is pushed out along all of them (a mitre), so a face and its
+    # neighbour end on the same edge at an outer and at an inner corner.
+    turned = {}
+    for x, z, side in sides:
+        for p in ends(x, z, side):
+            turned.setdefault(p, set()).add(side)
+    out = [(n - 1 - k) * TERRACE_STEP for k in range(n)]                      # how far band k stands out of the top band's face
+    # ember-spa-rim: the faces over a hot spring; their rim is pushed out on the wall's own corners (`at`), so two pieces meet at a corner as the faces do
+    behaviours, width = fm.get('behaviors') or [], len(fm['tiles'][0])
+    spring = lambda x, z: bool(behaviours) and 0 <= x < width and 0 <= z < len(fm['tiles']) and behaviours[z * width + x] == MB_HOT_SPRINGS
+    rimmed = [(x, z, side) for x, z, side in sides if spring(x + side[0], z + side[1])]
+    met = collections.Counter(p for x, z, side in rimmed for p in ends(x, z, side))      # a point one rim face alone has is where the rim ends
+    for x, z, side in sides:
+        a, b = ends(x, z, side)
         top = ground(x, z) + looks['wall_height']
         ya, yb = ground(*a), ground(*b)
-        j = 0.6 + 0.8 * _jitter(x, z, side)
-        out = [(n - 1 - k) * TERRACE_STEP * j for k in range(n)]            # how far band k stands out of the top band's face
         ysa = [ya + (top - ya) * k / n for k in range(n + 1)]
         ysb = [yb + (top - yb) * k / n for k in range(n + 1)]
-        at = lambda p, o, y: (p[0] + sx * o, y, p[1] + sz * o)
+        at = lambda p, o, y: (p[0] + sum(s[0] for s in turned[p]) * o, y, p[1] + sum(s[1] for s in turned[p]) * o)
         for k in range(n):
             kind = 'wall2' if k % 2 else 'wall'
             made[kind].append([at(a, out[k], ysa[k]), at(b, out[k], ysb[k]), at(b, out[k], ysb[k + 1]), at(a, out[k], ysa[k + 1])])
@@ -833,6 +895,14 @@ def terraced_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=()):
         o = TERRACE_LIP_OUT
         made['lip'].append([at(a, o, top - TERRACE_LIP), at(b, o, top - TERRACE_LIP), at(b, o, top), at(a, o, top)])
         made['top'].append([at(a, 0, top), at(a, o, top), at(b, o, top), at(b, 0, top)])
+        if (x, z, side) in rimmed:
+            o, up, foot = out[0] + SPRING_RIM_OUT, ground(x, z) + SPRING_RIM_UP, ground(x + side[0], z + side[1])
+            made['lip'].append([at(a, o, foot), at(b, o, foot), at(b, o, up), at(a, o, up)])
+            made['ledge'].append([at(a, 0, up), at(a, o, up), at(b, o, up), at(b, 0, up)])
+            for p in (a, b):
+                if met[p] == 1:
+                    end = [at(p, 0, foot), at(p, o, foot), at(p, o, up), at(p, 0, up)]
+                    made['lip'] += [end, end[::-1]]
     return made
 
 

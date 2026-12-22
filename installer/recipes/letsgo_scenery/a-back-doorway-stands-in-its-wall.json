@@ -1,0 +1,15 @@
+{
+  "id": "a-back-doorway-stands-in-its-wall",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "fuchsia",
+    "route10",
+    "route11",
+    "route16",
+    "safari_zone_center"
+  ],
+  "changes": "The dark doorway of a back door stood out in front of the house wall as a black box; it starts at the wall and goes inward",
+  "gains": "Back doors sit in their walls",
+  "at": "1.3.3"
+}

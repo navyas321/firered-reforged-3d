@@ -4,6 +4,7 @@ glb as one more mesh under its root node, in the part's own material and picture
 The quads are laid at the part's own floor height. What the scene holds under such a cell (sea, hull, nothing) is returned, so a quad that hangs over
 open sea is listed and not hidden."""
 import json
+import math
 import struct
 
 import scene_fit
@@ -42,6 +43,126 @@ def _add(j, blob, raw, kind, comp, target, count, minmax=None):
     return len(j["accessors"]) - 1
 
 
+SEA_MATERIAL = "sea_com"      # the S.S. Anne deck's sea sheet (nodes umi_panel*)
+HORIZON = 600.0               # cells from the sheet's middle: past the camera's sight on every side
+HORIZON = 600.0               # cells from the sheet's middle: past the camera's sight on every side
+
+
+def sea_to_horizon(path, material=SEA_MATERIAL, reach=HORIZON):
+    """BUG-eb16ea34: the sea sheet ended in a straight edge with sky beside it. Its outer edge (the vertices on the box of all its meshes, read and written
+    through the nodes above them: the file's root scales them to cells) goes out `reach` cells from its middle; the seams between its panels stay."""
+    import numpy as np
+    j, blob = _read(path)
+    worlds = {}
+
+    def walk(i, m):
+        nd = j["nodes"][i]
+        here = np.eye(4)
+        if "matrix" in nd:
+            here = np.array(nd["matrix"], float).reshape(4, 4).T
+        else:
+            x, y, z, w = nd.get("rotation", [0, 0, 0, 1])
+            here[:3, :3] = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) @ np.diag(nd.get("scale", [1, 1, 1]))
+            here[:3, 3] = nd.get("translation", [0, 0, 0])
+        m = m @ here
+        if "mesh" in nd:
+            worlds[nd["mesh"]] = m
+        for c in nd.get("children", []):
+            walk(c, m)
+    for r in j["scenes"][j.get("scene", 0)]["nodes"]:
+        walk(r, np.eye(4))
+
+    def read(a, width):
+        acc = j["accessors"][a]
+        view = j["bufferViews"][acc["bufferView"]]
+        off = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        step = view.get("byteStride", 4 * width)
+        return np.array([struct.unpack_from("<%df" % width, blob, off + step * k) for k in range(acc["count"])], float)
+    sheets = []
+    for mi, mesh in enumerate(j["meshes"]):
+        for prim in mesh["primitives"]:
+            if mi in worlds and j["materials"][prim["material"]]["name"].split("|")[0] == material:      # (a converted material is "name|shader")
+                local = read(prim["attributes"]["POSITION"], 3)
+                sheets.append((prim, worlds[mi], (np.c_[local, np.ones(len(local))] @ worlds[mi].T)[:, :3]))
+    if not sheets:
+        return 0
+    every = np.concatenate([w for _, _, w in sheets])
+    lo, hi = every.min(axis=0), every.max(axis=0)
+    mid = (lo + hi) / 2
+    for prim, m, world in sheets:
+        out = world.copy()
+        for axis in (0, 2):
+            out[world[:, axis] <= lo[axis] + 0.01, axis] = mid[axis] - reach
+            out[world[:, axis] >= hi[axis] - 0.01, axis] = mid[axis] + reach
+        back = (np.c_[out, np.ones(len(out))] @ np.linalg.inv(m).T)[:, :3]
+        flat = back.astype("<f4")
+        prim["attributes"] = dict(prim["attributes"], POSITION=_add(j, blob, flat.tobytes(), "VEC3", 5126, 34962, len(flat),
+                                                                     ([float(v) for v in flat.min(axis=0)], [float(v) for v in flat.max(axis=0)])))
+        if "TEXCOORD_0" in prim["attributes"]:      # the picture goes on at the same size over the wider sheet
+            uv = read(prim["attributes"]["TEXCOORD_0"], 2)
+            at = np.c_[world[:, 0], world[:, 2], np.ones(len(world))]
+            fit = np.linalg.lstsq(at, uv, rcond=None)[0]
+            if np.abs(at @ fit - uv).max() < 0.01:
+                wide = (np.c_[out[:, 0], out[:, 2], np.ones(len(out))] @ fit).astype("<f4")
+                prim["attributes"]["TEXCOORD_0"] = _add(j, blob, wide.tobytes(), "VEC2", 5126, 34962, len(wide))
+    _write(path, j, blob)
+    return len(sheets)
+
+
+RIM_WIDE, RIM_HIGH, RIM_DEEP = 0.14, 0.3, 0.6      # cells: the deck's edge board round planks laid past the model's deck: as wide, over the floor, down the side
+RIM_NODE = "body_white"      # the hull's top, whose material the board wears
+
+
+def deck_edge(path, filled, walk, floored, turn, slide, floor_y):
+    """BUG-eb16ea34: planks laid under walkable cells past the model's deck (`filled`, map cells) stuck out over the sea beyond its edge, which still ran
+    across them. There the edge moves out to the planks: what of the scene stands low over those cells is cut (`cut_walk_band`), and a board is stood along
+    every side of them that borders neither a walkable cell nor a cell the model floors (`floored`). Returns how many sides got a board."""
+    if not filled:
+        return 0
+    filled = {tuple(c) for c in filled}
+    cut_walk_band(path, filled, set(), turn, slide, floor_y, 0.02, 1.2)
+    j, blob = _read(path)
+    mine = [p["material"] for n in j["nodes"] if RIM_NODE in n.get("name", "") and "mesh" in n for p in j["meshes"][n["mesh"]]["primitives"]]
+    material = mine[0] if mine else next(p["material"] for m in j["meshes"] if m.get("name") == "deck_ground_fill" for p in m["primitives"])
+    pos, nor, uvs, idx = [], [], [], []
+
+    def face(corners, normal):
+        base = len(pos)
+        for x, y, z in corners:
+            pos.append((x * UNIT, floor_y + y * UNIT, z * UNIT))
+            nor.append(normal)
+            uvs.append((x + z, y))
+        idx.extend(base + k for k in (0, 1, 2, 0, 2, 3))
+    sides = 0
+    for c in sorted(filled):
+        for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nb = (c[0] + dx, c[1] + dz)
+            if nb in walk or nb in floored:
+                continue
+            sides += 1
+            sx, sz = unturned(c, turn, slide)
+            (ox, oz), = scene_fit.turned({(dx, dz)}, -turn)
+            # u runs along the side, v outward from the cell's border
+            at = lambda u, v, y: (sx + ox * (0.5 + v) - oz * u, y, sz + oz * (0.5 + v) + ox * u)
+            for v, out in ((0.0, -1), (RIM_WIDE, 1)):
+                face([at(-.5, v, -RIM_DEEP), at(.5, v, -RIM_DEEP), at(.5, v, RIM_HIGH), at(-.5, v, RIM_HIGH)][::out], (ox * out, 0.0, oz * out))
+            face([at(-.5, 0, RIM_HIGH), at(-.5, RIM_WIDE, RIM_HIGH), at(.5, RIM_WIDE, RIM_HIGH), at(.5, 0, RIM_HIGH)][::-1], (0.0, 1.0, 0.0))
+    if not sides:
+        return 0
+    flat = lambda vs: b"".join(struct.pack("<%df" % len(v), *v) for v in vs)
+    mm = ([min(p[k] for p in pos) for k in range(3)], [max(p[k] for p in pos) for k in range(3)])
+    attrs = dict(POSITION=_add(j, blob, flat(pos), "VEC3", 5126, 34962, len(pos), mm), NORMAL=_add(j, blob, flat(nor), "VEC3", 5126, 34962, len(nor)),
+                 TEXCOORD_0=_add(j, blob, flat(uvs), "VEC2", 5126, 34962, len(uvs)))
+    ind = _add(j, blob, struct.pack("<%dH" % len(idx), *idx), "SCALAR", 5123, 34963, len(idx))
+    root = j["scenes"][j.get("scene", 0)]["nodes"][0]
+    j["meshes"].append(dict(name="deck_edge", primitives=[dict(attributes=attrs, indices=ind, material=material)]))
+    j["nodes"].append(dict(name="deck_edge", mesh=len(j["meshes"]) - 1))
+    j["nodes"][root].setdefault("children", []).append(len(j["nodes"]) - 1)
+    _write(path, j, blob)
+    return sides
+
+
 def unturned(cell, turn, slide):
     """The scene's cell (the glb's raw units over UNIT) that stands on map cell `cell` once the scene is turned `turn` degrees and slid `slide`."""
     x, z = cell[0] - slide[0], cell[1] - slide[1]
@@ -53,6 +174,9 @@ def what_is_under(every, names, scene_cell):
     """The names of the scene's parts (any height) that have a triangle over `scene_cell`: what the scene holds under a filled cell. `every` is
     `scene_fit.ground_parts(path, -1e9, 1e9, up=False)`, `names` the glb's mesh names."""
     return sorted({names[mi] for (mi, pi), v in every.items() if scene_cell in v[0]})
+
+
+FILL_UNDER = 0.4      # raw units: a filled quad lies a hair under the planks it may run into, never in their plane
 
 
 def fill(path, parts, runs, turn, slide):
@@ -77,7 +201,7 @@ def fill(path, parts, runs, turn, slide):
             base = len(pos)
             for cx, cz in corners:
                 x, z = cx * UNIT, cz * UNIT
-                pos.append((x, floor, z))
+                pos.append((x, floor - FILL_UNDER, z))
                 nor.append((0.0, 1.0, 0.0))
                 uvs.append(tuple(x * fit[0][k] + z * fit[1][k] + fit[2][k] for k in range(2)))
             idx += [base, base + 1, base + 2, base, base + 2, base + 3]
@@ -100,7 +224,6 @@ def fill(path, parts, runs, turn, slide):
     _write(path, j, blob)
     return sorted(listing)
 
-import math
 
 
 def cut_walk_band(path, walk, blocked, turn, slide, floor_y, head, clearance):

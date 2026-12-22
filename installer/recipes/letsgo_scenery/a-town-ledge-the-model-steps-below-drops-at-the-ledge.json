@@ -1,0 +1,9 @@
+{
+  "id": "a-town-ledge-the-model-steps-below-drops-at-the-ledge",
+  "areas": [
+    "pewter"
+  ],
+  "changes": "Where a town's model steps one row south of FireRed's ledge, the drop is taken at the ledge itself, so the ground below the ledge is the low ground all the way",
+  "gains": "Pewter's ledges end cleanly, with no tilted slab, dark slot or dirt patches over the paving",
+  "at": "1.3.3"
+}

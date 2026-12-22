@@ -1,0 +1,10 @@
+{
+  "id": "rock-mask-card-off-the-path",
+  "areas": [
+    "route18",
+    "cinnabar_island"
+  ],
+  "changes": "A rock's mask card that hangs over a walked cell is taken off, the ground under it stays",
+  "gains": "no pale wedges with shadows across the path, as at Route 18's middle",
+  "at": "1.3.3"
+}

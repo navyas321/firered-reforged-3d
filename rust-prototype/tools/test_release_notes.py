@@ -39,7 +39,7 @@ print('release notes and support: ok')
 # the form of the last notes. After the cut the file is gone and this part has nothing to read: the release's own notes are then NOTES.md, checked above.
 # The layout of a release page (design: the nine parts, always in this order): the title, then these headings. A page that puts them in another order drifts back to the
 # old layout unnoticed (the 1.3.1 page was rewritten for it); `layout_problem` names the first heading that is out of place, or None.
-LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', '### What you get', "### What's new in ",
+LAYOUT = ('## FireRed Reforged 3D ', '### Install', '### What you need', '### Update', '### Report a problem', "### What's new in ", '### What you get',
           '### Known problems', "### What's coming")
 
 
@@ -55,9 +55,11 @@ def layout_problem(text):
     return None
 
 
-assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n') is None
-assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n'), 'Update before What you need'
-assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n'), 'a page with no Install'
+assert layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n### What\'s coming\n') is None
+assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### Update\n### What you need\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n### What\'s coming\n'), 'Update before What you need'
+assert 'no' in layout_problem('## FireRed Reforged 3D 1\n### What you need\n### Update\n### Report a problem\n### What\'s new in 1\n### What you get\n### Known problems\n### What\'s coming\n'), 'a page with no Install'
+assert 'out of order' in layout_problem('## FireRed Reforged 3D 1\n### Install\n### What you need\n### Update\n### Report a problem\n### What you get\n### What\'s new in 1\n### Known problems\n### What\'s coming\n'), 'What you get above What\'s new (owner 12-22: it stands under it)'
+assert layout_problem(read('.github/release/NOTES.md')) is None, 'NOTES.md: ' + str(layout_problem(read('.github/release/NOTES.md')))
 
 
 # The style of a release page (owner 12-21: future notes follow the new 1.3.1 page): every "What's new" change is ONE line (a bullet), starts with the result and

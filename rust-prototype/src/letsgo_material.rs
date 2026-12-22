@@ -232,6 +232,8 @@ pub(super) struct FadeParams {
     pub(super) shade: Vec4,
     /// x how far the fade may thin a solid thing on the line (`fade_most`): the shader's cap, 0.85 under an open sky, 1 in a map with no sky.
     f: Vec4,
+    /// People and items near RED that are looked at as he is (cutaway::others): xyz the point, w 1 when used.
+    others: [Vec4; firered_native_prototype::cutaway::OTHERS_MOST],
 }
 
 /// How far S-12 may thin a solid thing on the eye-to-head line: 85 percent under an open sky (a dither that leaves 15), COMPLETELY in a map
@@ -244,7 +246,7 @@ pub(super) fn fade_most(closed_over: bool) -> f32 {
     if closed_over { 1. } else { 0.85 }
 }
 
-/// The buffer's bytes (a fixed 112: seven vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 176: eleven vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -1191,7 +1193,7 @@ pub(super) fn swap(
 /// extras.lg, so `swap` never sees them and the camera-line fade never reached them. A cave wall's flat top lay whole between the camera and RED
 /// (BUG cave-wall-top-hides-you: Altering Cave (5,3), Diglett's Cave (6,3) (6,4)). The floors (`sevii_floor*`) are never between them and stay plain.
 pub(super) fn is_made_rock(material: &str) -> bool {
-    matches!(material, "sevii_wall" | "sevii_wall2" | "sevii_top" | "sevii_ledge") || material.strip_prefix("sevii_cliff_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    matches!(material, "sevii_wall" | "sevii_wall2" | "sevii_top" | "sevii_ledge" | "sevii_lip") || material.strip_prefix("sevii_cliff_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The made rock takes a field material of kind 0 with the flag F_PLAIN and nothing else, over its own StandardMaterial unchanged (colour, roughness, normal, UV
@@ -1708,6 +1710,7 @@ pub(super) fn fade(
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     battle: Res<battle_screen::Screen>,
     scenery: Res<super::models::Scenery>,
+    field: Option<Res<field_screen::Field>>,
     mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
@@ -1746,8 +1749,20 @@ pub(super) fn fade(
     let most = fade_most(s.world.map(&s.game.map).closed_over());
     // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
     let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f) {
+    // The people and items near RED (on foot, a battle's line is its own): the point looked at is a person's head, a ball's top.
+    let heads: Vec<[f32; 3]> = field.as_ref().filter(|_| !clearing && *strength > 0.).map_or_else(Vec::new, |field| {
+        field.actors.actors.iter().filter_map(|actor| {
+            let (at, _) = field.actors.displayed(actor.object.local_id)?;
+            let up = if actor.object.graphics.ends_with("ITEM_BALL") { 0.5 } else { 1.15 };
+            Some([at[0], scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + up, at[1]])
+        }).collect()
+    });
+    let mut others = [Vec4::ZERO; firered_native_prototype::cutaway::OTHERS_MOST];
+    for (slot, head_) in others.iter_mut().zip(firered_native_prototype::cutaway::others(head.to_array(), &heads)) {
+        *slot = Vec3::from_array(head_).extend(1.);
+    }
+    let want = FadeParams { others, a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, if s.world.map(&s.game.map).behavior(s.game.position) == super::world_fill::MB_LADDER { 1. } else { 0. }, 0.) };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f && l.others == want.others) {
         return;
     }
     *last = Some(want);
@@ -2256,7 +2271,7 @@ pub(super) fn sky(
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
-    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
+    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source) && !firered_native_prototype::rooms::under_sky(map);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
@@ -2473,7 +2488,7 @@ mod tests {
             app.update();
             let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
             let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
-            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 112), "{map}: the fade is on and its cap is {cap}");
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 176), "{map}: the fade is on and its cap is {cap}");
         }
     }
 
@@ -2547,7 +2562,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 112), "the shade the weather wrote stays, in the sixth vector of 112 bytes");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 176), "the shade the weather wrote stays, in the sixth vector of 176 bytes");      // (176: the lines to the people near RED, four vectors more)
         assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
@@ -3804,7 +3819,7 @@ mod made_rock_tests {
     #[test]
     fn the_made_rock_is_taken_by_the_fade_and_the_floor_is_not() {
         use bevy::gltf::GltfMaterialName;
-        for rock in ["sevii_wall", "sevii_wall2", "sevii_top", "sevii_ledge", "sevii_cliff_0", "sevii_cliff_12"] {
+        for rock in ["sevii_wall", "sevii_wall2", "sevii_top", "sevii_ledge", "sevii_lip", "sevii_cliff_0", "sevii_cliff_12"] {
             assert!(super::is_made_rock(rock), "{rock}");
         }
         for other in ["sevii_floor", "sevii_floor_sand", "sevii_cliff_", "sevii_cliffs", "rock01_com", "sevii_cliff_x", ""] {

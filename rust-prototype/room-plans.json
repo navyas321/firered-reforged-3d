@@ -5,6 +5,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -16,6 +54,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -1873,6 +1945,21 @@
       {
         "cells": [
           [
+            0,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             1
           ],
@@ -1886,6 +1973,21 @@
         "side": "south",
         "size": [
           2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
           0.0
         ]
       },
@@ -3863,7 +3965,62 @@
         ]
       }
     ],
-    "CeladonCity_DepartmentStore_Elevator": [],
+    "CeladonCity_DepartmentStore_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "CeladonCity_DepartmentStore_Roof": [
       {
         "against_wall": true,
@@ -5116,6 +5273,14 @@
         "cells": [
           [
             4,
+            0
+          ],
+          [
+            5,
+            0
+          ],
+          [
+            4,
             1
           ],
           [
@@ -5133,6 +5298,14 @@
       },
       {
         "cells": [
+          [
+            7,
+            0
+          ],
+          [
+            8,
+            0
+          ],
           [
             7,
             1
@@ -12208,6 +12381,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -12219,6 +12430,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -13319,6 +13564,25 @@
       {
         "cells": [
           [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             0
           ],
@@ -13375,6 +13639,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            0
+          ],
+          [
+            10,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -13862,6 +14145,33 @@
       {
         "cells": [
           [
+            16,
+            3
+          ],
+          [
+            17,
+            3
+          ],
+          [
+            16,
+            4
+          ],
+          [
+            17,
+            4
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
             24,
             3
           ]
@@ -14232,7 +14542,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             26,
@@ -14241,13 +14550,14 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "west",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
         ]
       },
       {
+        "against_wall": true,
         "cells": [
           [
             27,
@@ -14259,11 +14569,11 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          1.0,
-          0.0
+          1.9199999570846558,
+          0.9200000166893005
         ]
       },
       {
@@ -14334,7 +14644,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             26,
@@ -14950,6 +15259,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -14961,6 +15308,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -16445,6 +16826,33 @@
       {
         "cells": [
           [
+            2,
+            0
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "back doorway",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             0
           ],
@@ -16671,6 +17079,60 @@
       {
         "cells": [
           [
+            1,
+            0
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            5,
+            1
+          ],
+          [
+            6,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             7,
             0
           ]
@@ -16680,6 +17142,60 @@
         "side": "north",
         "size": [
           1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            0
+          ],
+          [
+            9,
+            0
+          ],
+          [
+            8,
+            1
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            0
+          ],
+          [
+            13,
+            0
+          ],
+          [
+            12,
+            1
+          ],
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          2.0,
           0.0
         ]
       },
@@ -21397,6 +21913,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -21412,9 +21966,81 @@
           1.0,
           0.0
         ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
       }
     ],
     "OneIsland_Harbor": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "cells": [
           [
@@ -21429,6 +22055,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -23834,6 +24494,21 @@
       {
         "cells": [
           [
+            6,
+            0
+          ]
+        ],
+        "group": null,
+        "kind": "gym crest",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             5,
             3
           ]
@@ -24886,6 +25561,25 @@
       {
         "cells": [
           [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             3,
             0
           ],
@@ -24905,6 +25599,25 @@
       {
         "cells": [
           [
+            5,
+            0
+          ],
+          [
+            5,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             7,
             0
           ],
@@ -24915,6 +25628,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            0
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -25379,6 +26111,25 @@
       {
         "cells": [
           [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             3,
             0
           ],
@@ -25389,6 +26140,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            0
+          ],
+          [
+            5,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -25417,6 +26187,25 @@
       {
         "cells": [
           [
+            9,
+            0
+          ],
+          [
+            9,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             11,
             0
           ],
@@ -25436,6 +26225,25 @@
       {
         "cells": [
           [
+            13,
+            0
+          ],
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             15,
             0
           ],
@@ -25446,6 +26254,25 @@
         ],
         "group": null,
         "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            17,
+            0
+          ],
+          [
+            17,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "framed panel",
         "side": "south",
         "size": [
           1.0,
@@ -38751,7 +39578,112 @@
         ]
       },
       {
+        "cells": [
+          [
+            20,
+            14
+          ],
+          [
+            21,
+            14
+          ],
+          [
+            22,
+            14
+          ],
+          [
+            23,
+            14
+          ],
+          [
+            24,
+            14
+          ],
+          [
+            25,
+            14
+          ]
+        ],
+        "group": [
+          5.920000076293945,
+          2.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          5.920000076293945,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
+        "cells": [
+          [
+            22,
+            15
+          ],
+          [
+            23,
+            15
+          ],
+          [
+            22,
+            16
+          ],
+          [
+            23,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            20,
+            16
+          ],
+          [
+            21,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            24,
+            16
+          ],
+          [
+            25,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
         "cells": [
           [
             3,
@@ -38764,7 +39696,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "west",
+        "side": "east",
         "size": [
           1.9199999570846558,
           0.9200000166893005
@@ -38779,22 +39711,35 @@
           [
             4,
             16
-          ],
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
           [
             5,
             16
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "east",
         "size": [
-          2.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -38854,9 +39799,9 @@
         ],
         "group": null,
         "kind": "blueprints",
-        "side": "west",
+        "side": "south",
         "size": [
-          1.0,
+          2.0,
           0.0
         ]
       },
@@ -38873,9 +39818,9 @@
         ],
         "group": null,
         "kind": "blueprints",
-        "side": "east",
+        "side": "south",
         "size": [
-          1.0,
+          2.0,
           0.0
         ]
       },
@@ -39093,13 +40038,14 @@
         ],
         "group": null,
         "kind": "blueprints",
-        "side": "west",
+        "side": "south",
         "size": [
-          1.0,
+          2.0,
           0.0
         ]
       },
       {
+        "against_wall": true,
         "cells": [
           [
             7,
@@ -39110,36 +40056,61 @@
             24
           ],
           [
-            5,
-            25
-          ],
-          [
-            6,
-            25
-          ],
-          [
             7,
             25
           ],
           [
             8,
             25
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          4.920000076293945
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            5,
+            25
           ],
+          [
+            6,
+            25
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
           [
             9,
             25
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "east",
         "size": [
-          5.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -39247,13 +40218,14 @@
         ],
         "group": null,
         "kind": "blueprints",
-        "side": "west",
+        "side": "south",
         "size": [
-          1.0,
+          2.0,
           0.0
         ]
       },
       {
+        "against_wall": true,
         "cells": [
           [
             6,
@@ -39264,32 +40236,59 @@
             29
           ],
           [
-            4,
-            30
-          ],
-          [
-            5,
-            30
-          ],
-          [
             6,
             30
           ],
           [
             7,
             30
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          4.920000076293945
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            4,
+            30
           ],
+          [
+            5,
+            30
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
           [
             8,
             30
           ]
         ],
         "group": null,
-        "kind": "shutter",
+        "kind": "office desk",
         "side": "south",
         "size": [
-          5.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -40187,6 +41186,41 @@
       {
         "cells": [
           [
+            2,
+            4
+          ],
+          [
+            3,
+            4
+          ],
+          [
+            4,
+            4
+          ],
+          [
+            2,
+            5
+          ],
+          [
+            3,
+            5
+          ],
+          [
+            4,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "south",
+        "size": [
+          2.9200000762939453,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
             5,
             4
           ]
@@ -40289,15 +41323,14 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
+        "kind": "office desk",
         "side": "south",
         "size": [
-          2.0,
-          0.0
+          1.9199999570846558,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             20,
@@ -40306,7 +41339,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "east",
+        "side": "south",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -40434,7 +41467,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -40447,7 +41479,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "west",
+        "side": "east",
         "size": [
           1.9199999570846558,
           0.9200000166893005
@@ -40462,18 +41494,32 @@
           [
             5,
             13
-          ],
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
           [
             4,
             14
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "east",
         "size": [
-          2.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -40519,7 +41565,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -40528,7 +41573,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "east",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -40724,7 +41769,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -40737,7 +41781,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "west",
+        "side": "east",
         "size": [
           1.9199999570846558,
           0.9200000166893005
@@ -40776,22 +41820,35 @@
           [
             9,
             23
-          ],
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          4.920000076293945
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          3.9200000762939453
+        ]
+      },
+      {
+        "cells": [
           [
             10,
             23
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "east",
         "size": [
-          5.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -40891,7 +41948,62 @@
         ]
       }
     ],
-    "RocketHideout_Elevator": [],
+    "RocketHideout_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "Route10_PokemonCenter_1F": [
       {
         "cells": [
@@ -47060,6 +48172,34 @@
         ]
       },
       {
+        "against_wall": true,
+        "cells": [
+          [
+            0,
+            4
+          ],
+          [
+            0,
+            5
+          ],
+          [
+            0,
+            6
+          ],
+          [
+            0,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "plant",
+        "side": "east",
+        "size": [
+          3.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
         "cells": [
           [
             6,
@@ -47114,30 +48254,6 @@
         "size": [
           0.8399999737739563,
           0.8399999737739563
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            0,
-            5
-          ],
-          [
-            0,
-            6
-          ],
-          [
-            0,
-            7
-          ]
-        ],
-        "group": null,
-        "kind": "plant",
-        "side": "east",
-        "size": [
-          2.9200000762939453,
-          0.9200000166893005
         ]
       },
       {
@@ -53634,55 +54750,77 @@
       {
         "cells": [
           [
-            5,
+            2,
             1
           ],
-          [
-            5,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
-          [
-            7,
-            1
-          ],
-          [
-            7,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
           [
             2,
             2
           ]
         ],
         "group": null,
-        "kind": "statue",
+        "kind": "window",
         "side": "south",
         "size": [
-          0.9200000166893005,
-          0.9200000166893005
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "notice",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            7,
+            1
+          ],
+          [
+            7,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "notice",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            10,
+            1
+          ],
+          [
+            10,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -53695,22 +54833,6 @@
         ],
         "group": null,
         "kind": "plant",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
-          [
-            10,
-            2
-          ]
-        ],
-        "group": null,
-        "kind": "statue",
         "side": "south",
         "size": [
           0.9200000166893005,
@@ -55236,31 +56358,26 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
             4
           ],
           [
-            4,
-            5
-          ]
-        ],
-        "group": null,
-        "kind": "table",
-        "side": "west",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
+            5,
+            4
+          ],
           [
             6,
             4
+          ],
+          [
+            4,
+            5
+          ],
+          [
+            5,
+            5
           ],
           [
             6,
@@ -55269,10 +56386,10 @@
         ],
         "group": null,
         "kind": "table",
-        "side": "east",
+        "side": "south",
         "size": [
-          1.9199999570846558,
-          0.9200000166893005
+          2.9200000762939453,
+          1.9199999570846558
         ]
       },
       {
@@ -55418,31 +56535,26 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
             12
           ],
           [
-            4,
-            13
-          ]
-        ],
-        "group": null,
-        "kind": "table",
-        "side": "west",
-        "size": [
-          1.9199999570846558,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
-        "cells": [
+            5,
+            12
+          ],
           [
             6,
             12
+          ],
+          [
+            4,
+            13
+          ],
+          [
+            5,
+            13
           ],
           [
             6,
@@ -55451,10 +56563,10 @@
         ],
         "group": null,
         "kind": "table",
-        "side": "east",
+        "side": "south",
         "size": [
-          1.9199999570846558,
-          0.9200000166893005
+          2.9200000762939453,
+          1.9199999570846558
         ]
       },
       {
@@ -55520,6 +56632,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -55531,6 +56681,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -57296,6 +58480,63 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            14
+          ],
+          [
+            14,
+            14
+          ],
+          [
+            13,
+            15
+          ],
+          [
+            14,
+            15
+          ]
+        ],
+        "group": [
+          3.9200000762939453,
+          2.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            15
+          ],
+          [
+            12,
+            15
+          ],
+          [
+            11,
+            16
+          ],
+          [
+            12,
+            16
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
         ]
       },
       {
@@ -59262,6 +60503,90 @@
         ]
       },
       {
+        "cells": [
+          [
+            16,
+            14
+          ],
+          [
+            17,
+            14
+          ],
+          [
+            18,
+            14
+          ]
+        ],
+        "group": [
+          2.9200000762939453,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            16,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            21,
+            14
+          ],
+          [
+            22,
+            14
+          ],
+          [
+            23,
+            14
+          ]
+        ],
+        "group": [
+          2.9200000762939453,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            21,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -59431,6 +60756,90 @@
       {
         "cells": [
           [
+            16,
+            18
+          ],
+          [
+            17,
+            18
+          ],
+          [
+            18,
+            18
+          ]
+        ],
+        "group": [
+          2.9200000762939453,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            16,
+            19
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            21,
+            18
+          ],
+          [
+            22,
+            18
+          ],
+          [
+            23,
+            18
+          ]
+        ],
+        "group": [
+          2.9200000762939453,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            21,
+            19
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
             29,
             18
           ],
@@ -59445,22 +60854,35 @@
           [
             30,
             19
-          ],
+          ]
+        ],
+        "group": [
+          2.9200000762939453,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
           [
             31,
             19
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          3.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             31,
@@ -59469,7 +60891,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "east",
+        "side": "west",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -59502,15 +60924,14 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
+        "kind": "office desk",
         "side": "south",
         "size": [
-          2.0,
-          0.0
+          1.9199999570846558,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -60075,6 +61496,51 @@
         ]
       },
       {
+        "cells": [
+          [
+            5,
+            11
+          ],
+          [
+            6,
+            11
+          ],
+          [
+            7,
+            11
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          2.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          2.9200000762939453
+        ]
+      },
+      {
+        "cells": [
+          [
+            6,
+            12
+          ],
+          [
+            7,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          1.9199999570846558
+        ]
+      },
+      {
         "against_wall": true,
         "cells": [
           [
@@ -60091,7 +61557,51 @@
         ]
       },
       {
-        "against_wall": true,
+        "cells": [
+          [
+            15,
+            11
+          ],
+          [
+            16,
+            11
+          ],
+          [
+            17,
+            11
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          2.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          2.9200000762939453
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            12
+          ],
+          [
+            17,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          1.9199999570846558
+        ]
+      },
+      {
         "cells": [
           [
             5,
@@ -60100,14 +61610,13 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "east",
         "size": [
           0.9200000166893005,
           0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             15,
@@ -60116,14 +61625,13 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "east",
         "size": [
           0.9200000166893005,
           0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             32,
@@ -60162,11 +61670,11 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          2.0,
-          0.0
+          1.9199999570846558,
+          1.9199999570846558
         ]
       },
       {
@@ -60182,6 +61690,22 @@
         "size": [
           0.8399999737739563,
           0.8399999737739563
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            5,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -60216,6 +61740,22 @@
         "size": [
           0.8399999737739563,
           0.8399999737739563
+        ]
+      },
+      {
+        "against_wall": true,
+        "cells": [
+          [
+            15,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -60750,7 +62290,79 @@
         ]
       },
       {
+        "cells": [
+          [
+            13,
+            5
+          ],
+          [
+            14,
+            5
+          ],
+          [
+            15,
+            5
+          ],
+          [
+            16,
+            5
+          ]
+        ],
+        "group": [
+          2.9200000762939453,
+          3.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          3.9200000762939453
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            6
+          ],
+          [
+            15,
+            6
+          ],
+          [
+            16,
+            6
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          2.9200000762939453
+        ]
+      },
+      {
         "against_wall": true,
+        "cells": [
+          [
+            13,
+            7
+          ],
+          [
+            14,
+            7
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          1.9199999570846558
+        ]
+      },
+      {
         "cells": [
           [
             13,
@@ -60759,7 +62371,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "east",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -61044,7 +62656,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             29,
@@ -61072,18 +62683,32 @@
           [
             31,
             13
-          ],
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
           [
             30,
             14
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          2.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -61102,7 +62727,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             31,
@@ -61111,7 +62735,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "west",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -61200,7 +62824,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             29,
@@ -61228,18 +62851,32 @@
           [
             31,
             17
-          ],
+          ]
+        ],
+        "group": [
+          1.9199999570846558,
+          1.9199999570846558
+        ],
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
           [
             30,
             18
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          2.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -61290,7 +62927,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             31,
@@ -61299,7 +62935,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "west",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -61794,33 +63430,11 @@
           [
             27,
             11
-          ]
-        ],
-        "group": null,
-        "kind": "shutter",
-        "side": "south",
-        "size": [
-          3.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
+          ],
           [
             28,
             11
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "north",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "cells": [
+          ],
           [
             29,
             11
@@ -61828,7 +63442,21 @@
           [
             30,
             11
-          ],
+          ]
+        ],
+        "group": [
+          4.920000076293945,
+          5.920000076293945
+        ],
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          0.9200000166893005,
+          5.920000076293945
+        ]
+      },
+      {
+        "cells": [
           [
             29,
             12
@@ -61842,12 +63470,50 @@
             13
           ],
           [
+            30,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
             28,
             14
           ],
           [
             29,
             14
+          ],
+          [
+            28,
+            15
+          ],
+          [
+            29,
+            15
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "west",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            25,
+            15
           ],
           [
             26,
@@ -61856,26 +63522,48 @@
           [
             27,
             15
-          ],
-          [
-            28,
-            15
-          ],
-          [
-            29,
-            15
-          ],
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
           [
             30,
             15
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          5.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            28,
+            12
+          ],
+          [
+            28,
+            13
+          ]
+        ],
+        "group": null,
+        "kind": "computer",
+        "side": "west",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
         ]
       },
       {
@@ -61930,38 +63618,6 @@
         ]
       },
       {
-        "against_wall": true,
-        "cells": [
-          [
-            28,
-            13
-          ]
-        ],
-        "group": null,
-        "kind": "computer",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "cells": [
-          [
-            30,
-            13
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
-        ]
-      },
-      {
-        "against_wall": true,
         "cells": [
           [
             30,
@@ -61970,7 +63626,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "west",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -61989,21 +63645,6 @@
         "size": [
           0.8399999737739563,
           0.8399999737739563
-        ]
-      },
-      {
-        "cells": [
-          [
-            25,
-            15
-          ]
-        ],
-        "group": null,
-        "kind": "notice",
-        "side": "south",
-        "size": [
-          1.0,
-          0.0
         ]
       },
       {
@@ -62686,7 +64327,21 @@
           [
             23,
             10
-          ],
+          ]
+        ],
+        "group": [
+          7.920000076293945,
+          2.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          6.920000076293945,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
           [
             18,
             11
@@ -62714,7 +64369,18 @@
           [
             24,
             11
-          ],
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          6.920000076293945,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
           [
             18,
             12
@@ -62741,15 +64407,14 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "north",
         "size": [
-          8.0,
-          0.0
+          5.920000076293945,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             24,
@@ -62758,7 +64423,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "east",
+        "side": "north",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -62814,6 +64479,25 @@
       {
         "cells": [
           [
+            17,
+            11
+          ],
+          [
+            17,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "computer",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
             16,
             12
           ]
@@ -62827,23 +64511,6 @@
         ]
       },
       {
-        "against_wall": true,
-        "cells": [
-          [
-            17,
-            12
-          ]
-        ],
-        "group": null,
-        "kind": "computer",
-        "side": "south",
-        "size": [
-          0.9200000166893005,
-          0.9200000166893005
-        ]
-      },
-      {
-        "against_wall": true,
         "cells": [
           [
             24,
@@ -62852,7 +64519,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "north",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -63262,6 +64929,7 @@
         ]
       },
       {
+        "against_wall": true,
         "cells": [
           [
             3,
@@ -63277,11 +64945,11 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
+        "kind": "office desk",
         "side": "south",
         "size": [
-          3.0,
-          0.0
+          2.9200000762939453,
+          0.9200000166893005
         ]
       },
       {
@@ -63434,15 +65102,14 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "west",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             29,
@@ -63451,7 +65118,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "east",
+        "side": "west",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -63470,6 +65137,60 @@
         "size": [
           0.8399999737739563,
           0.8399999737739563
+        ]
+      },
+      {
+        "cells": [
+          [
+            9,
+            11
+          ],
+          [
+            10,
+            11
+          ],
+          [
+            9,
+            12
+          ],
+          [
+            10,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
+          [
+            12,
+            11
+          ],
+          [
+            13,
+            11
+          ],
+          [
+            12,
+            12
+          ],
+          [
+            13,
+            12
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "north",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
         ]
       },
       {
@@ -63834,7 +65555,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -63855,7 +65575,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "west",
+        "side": "east",
         "size": [
           3.9200000762939453,
           0.9200000166893005
@@ -63878,7 +65598,21 @@
           [
             3,
             7
-          ],
+          ]
+        ],
+        "group": [
+          4.920000076293945,
+          2.9200000762939453
+        ],
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          1.9199999570846558,
+          1.9199999570846558
+        ]
+      },
+      {
+        "cells": [
           [
             2,
             8
@@ -63888,16 +65622,23 @@
             9
           ],
           [
-            3,
-            9
-          ],
-          [
-            1,
-            10
-          ],
-          [
             2,
             10
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          2.9200000762939453,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            9
           ],
           [
             3,
@@ -63905,11 +65646,26 @@
           ]
         ],
         "group": null,
-        "kind": "shutter",
-        "side": "south",
+        "kind": "office desk",
+        "side": "east",
         "size": [
-          3.0,
-          0.0
+          1.9199999570846558,
+          0.9200000166893005
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            10
+          ]
+        ],
+        "group": null,
+        "kind": "office desk",
+        "side": "east",
+        "size": [
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -63999,7 +65755,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -64008,7 +65763,7 @@
         ],
         "group": null,
         "kind": "computer",
-        "side": "south",
+        "side": "east",
         "size": [
           0.9200000166893005,
           0.9200000166893005
@@ -64940,8 +66695,101 @@
         ]
       }
     ],
-    "SilphCo_Elevator": [],
+    "SilphCo_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "SixIsland_Harbor": [
+      {
+        "cells": [
+          [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "cells": [
           [
@@ -64956,6 +66804,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -66489,6 +68371,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -66500,6 +68420,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -68458,22 +70412,19 @@
     ],
     "TrainerTower_1F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -68544,6 +70495,21 @@
         "size": [
           3.0,
           4.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -68726,22 +70692,19 @@
     ],
     "TrainerTower_2F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -68812,6 +70775,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -68994,22 +70972,19 @@
     ],
     "TrainerTower_3F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -69080,6 +71055,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -69266,22 +71256,19 @@
     ],
     "TrainerTower_4F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -69352,6 +71339,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -69538,22 +71540,19 @@
     ],
     "TrainerTower_5F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -69624,6 +71623,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -69818,22 +71832,19 @@
     ],
     "TrainerTower_6F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -69904,6 +71915,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -70106,22 +72132,19 @@
     ],
     "TrainerTower_7F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -70192,6 +72215,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -70394,22 +72432,19 @@
     ],
     "TrainerTower_8F": [
       {
+        "against_wall": true,
         "cells": [
           [
             16,
             4
-          ],
-          [
-            16,
-            5
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -70480,6 +72515,21 @@
         "size": [
           3.0,
           5.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            16,
+            5
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       },
       {
@@ -70680,7 +72730,62 @@
         ]
       }
     ],
-    "TrainerTower_Elevator": [],
+    "TrainerTower_Elevator": [
+      {
+        "cells": [
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "button panel",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "lamp rail",
+        "side": "south",
+        "size": [
+          3.0,
+          0.0
+        ]
+      }
+    ],
     "TrainerTower_Lobby": [
       {
         "cells": [
@@ -70792,7 +72897,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -70805,10 +72909,10 @@
         ],
         "group": null,
         "kind": "counter",
-        "side": "west",
+        "side": "south",
         "size": [
-          1.9199999570846558,
-          0.9200000166893005
+          0.9200000166893005,
+          1.9199999570846558
         ]
       },
       {
@@ -71128,11 +73232,11 @@
           ]
         ],
         "group": null,
-        "kind": "monitor",
+        "kind": "computer",
         "side": "south",
         "size": [
-          1.0,
-          0.0
+          0.9200000166893005,
+          0.9200000166893005
         ]
       },
       {
@@ -71564,6 +73668,44 @@
       {
         "cells": [
           [
+            3,
+            1
+          ],
+          [
+            3,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            1
+          ],
+          [
+            5,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             6,
             1
           ],
@@ -71575,6 +73717,40 @@
         "group": null,
         "kind": "monitor",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            1
+          ],
+          [
+            11,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            13,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -71853,6 +74029,29 @@
         "side": "south",
         "size": [
           1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            0
+          ],
+          [
+            6,
+            0
+          ],
+          [
+            6,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "back doorway",
+        "side": "south",
+        "size": [
+          2.0,
           0.0
         ]
       },
@@ -73916,6 +76115,21 @@
       }
     ],
     "VermilionCity_Gym": [
+      {
+        "cells": [
+          [
+            5,
+            0
+          ]
+        ],
+        "group": null,
+        "kind": "gym crest",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
       {
         "against_wall": true,
         "cells": [
@@ -76160,6 +78374,21 @@
       {
         "cells": [
           [
+            2,
+            0
+          ]
+        ],
+        "group": null,
+        "kind": "gym crest",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             15,
             20
           ]
@@ -77316,6 +79545,21 @@
       {
         "cells": [
           [
+            0,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             1,
             1
           ],
@@ -77329,6 +79573,21 @@
         "side": "south",
         "size": [
           2.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            3,
+            1
+          ]
+        ],
+        "group": null,
+        "kind": "window end",
+        "side": "south",
+        "size": [
+          1.0,
           0.0
         ]
       },
