@@ -481,8 +481,8 @@ pub(super) const TAKES: [Shot; 16] = [
         hold: 240,
         max_frames: 6000,
     },
-    // The reel's closing card (promo/next/tour-takes.md): the card lifts out of black over 1.2 s and is held 4 s, 160 frames in all; the cut is the
-    // held 4 s (the pictures agent crossfades the last Sevii frames into the lifted card).
+    // The reel's closing card (promo/next/tour-takes.md): the card lifts out of black over 1.2 s and is held, 240 frames in all (the cut runs on into the hold); the cut is the
+    // held part (the pictures agent crossfades the last Sevii frames into the lifted card).
     Shot {
         name: "closing-card",
         start: ("pallet", Cell(12, 18)),
@@ -491,7 +491,7 @@ pub(super) const TAKES: [Shot; 16] = [
         follower: None,
         roaming: false,
         turn: None,
-        tail: 160,
+        tail: 240,
         cut_seconds: 4,
         sound: Sound::Effects,
         event: Event::Card,
@@ -804,7 +804,7 @@ pub(super) const TAKES: [Shot; 16] = [
         follower: Some("SPECIES_PIKACHU"),
         roaming: false,
         turn: None,
-        tail: 160,
+        tail: 240,
         cut_seconds: 5,
         sound: Sound::Effects,
         event: Event::None,
