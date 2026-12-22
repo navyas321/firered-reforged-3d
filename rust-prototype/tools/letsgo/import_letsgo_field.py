@@ -6281,7 +6281,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # wore a stair of one dirt weight a sample): the model's own ground, vertex weights and all, on the walked height
             cut_mark, lay_l = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.lawn_kind, what='lawn or soil ground', still=still)
             # BUG-3ef82d8b (Saffron's road): where the walk climbs to a neighbour the street lies far under it, and the hole wore the game's soil: the road is laid up there
-            cut_mark, lay_r = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.road_kind, what='road', under=hole_lay.ROAD_UNDER)
+            cut_mark, lay_r = lay_paving_holes(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid, kind=hole_lay.road_kind, what='road', still=still, under=hole_lay.ROAD_UNDER)
             md['lay'] = hole_lay.merge_lays(lay_p, lay_l, lay_r)
         if cut_mark is not None:
             # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample

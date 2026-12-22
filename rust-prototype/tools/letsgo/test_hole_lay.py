@@ -182,9 +182,10 @@ def test_the_importer_lays_lawn_after_paving_and_merges_both_into_the_convert_la
     src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
     a = src.index("cut_mark, lay_p = lay_paving_holes(md, fm")
     b = src.index("cut_mark, lay_l = lay_paving_holes(md, fm")
-    c = src.index("md['lay'] = hole_lay.merge_lays(lay_p, lay_l)")
+    r = src.index("cut_mark, lay_r = lay_paving_holes(md, fm")
+    c = src.index("md['lay'] = hole_lay.merge_lays(lay_p, lay_l, lay_r)")
     d = src.index('ground_cut.close_ledge_runs(cut_mark')
-    assert a < b < c < d
+    assert a < b < r < c < d
 
 
 # route14-entrance-again: a hole that holds a cell the rules cannot lay (a ledge, a walk hole, a lipped slab) is laid cell by cell: the cells that pass are laid, the others stay
@@ -225,7 +226,7 @@ def test_the_importer_lays_by_cell_and_eases_the_edge_against_the_hole_that_stay
     a = src.index('def lay_paving_holes')
     body = src[a:src.index('def stairs_cells')]
     # route14-entrance-again: the call also hands on the height without the seams (`still`).
-    assert 'lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res, still=still)' in body
+    assert 'lay_holes(cut_mark, info, grid, hole_never(md, fm, w, h, res, cut_mark, walk_holes), res=res, still=still, under=under)' in body
     assert 'hole_lay.inside(laid, res, x * s + tx, z * s + tz, hole=staying)' in body
 
 

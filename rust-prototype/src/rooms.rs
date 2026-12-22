@@ -3226,7 +3226,7 @@ mod tests {
     }
 
     /// room-back-wall-slot (BUG-4cb5a46b): where a wall one cell thick steps out of the back wall (Lavender's volunteer house (8, 2), Celadon's Hotel (9, 2)) the
-    /// back wall goes on behind it: the cell at the partition's end draws the edge that faces it, over the whole cell's width.
+    /// back wall goes on behind it: the wall cell at the partition's end (row 0; row 1 is that wall too) draws the edge that faces it, over the whole cell's width.
     #[test]
     fn the_back_wall_goes_on_behind_a_wall_that_steps_out_of_it() {
         let w = world();
@@ -3235,7 +3235,7 @@ mod tests {
             let drawn = drawn_walls(m, &plan(m));
             let at = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
             for px in [x - 0.4, x, x + 0.4] {
-                assert!(at(px, 1.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
+                assert!(at(px, 0.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
             }
         }
     }
@@ -4162,7 +4162,11 @@ mod tests {
             let p = plan(w.maps.iter().find(|m| m.source == source).unwrap());
             let q = p.pieces.iter().find(|q| q.kind == "elevator door").unwrap_or_else(|| panic!("{source}: no elevator door"));
             let foot = q.cells.iter().map(|c| c.1).max().unwrap();
-            assert!(q.front == Side::South && q.rect.lo[1] >= foot as f32 + 0.49, "{source}: the door stands at {} with its wall's face at {}", q.rect.lo[1], foot as f32 + 0.5);
+            // Silph Co. 2F's foot row is not one straight run: it keeps a drawn ledge, and the door stands on the wall's plane above it (RC-11g).
+            let ledge = p.walls.iter().any(|b| b.height == LEDGE && b.rect == Rect::of_cell(Cell(q.cells[0].0, foot)));
+            assert!(!ledge || source == "SilphCo_2F", "{source}: its wall stands flush");
+            let face = foot as f32 + if ledge { -0.5 } else { 0.5 };
+            assert!(q.front == Side::South && q.rect.lo[1] >= face - 0.01, "{source}: the door stands at {} with its wall's face at {face}", q.rect.lo[1]);
         }
     }
 

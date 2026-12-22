@@ -15,5 +15,5 @@ def test_the_5fs_shelves_are_made_by_rule(tmp_path):
     assert R.made_how(data, 'CeladonCity_DepartmentStore_5F', 'shelf') == 'shelf'
     assert R.made_repeats('shelf') and not R.made_repeats('counter')
     size, ys = R.MAKERS['shelf'](str(tmp_path / 's.glb'), 2.0, 3.0)
-    assert 1.8 < size[0] <= 2.0 and abs(size[1] - 1.0) < 1e-6, size      # one cell deep whatever the group: copies make the run
+    assert 1.8 < size[0] <= 2.0 and abs(size[2] - 1.0) < 1e-6, size      # one cell deep whatever the group: copies make the run
     assert ys[0] == 0.0 and 1.5 < ys[1] < 1.8

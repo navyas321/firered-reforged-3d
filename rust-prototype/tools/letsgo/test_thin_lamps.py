@@ -16,6 +16,6 @@ def test_the_tunnels_lamps_hang_on_the_wall_and_the_roofs_posts_are_thin(tmp_pat
         assert R.made_how(data, room, 'lamp') == 'wall_lamp'
     assert R.made_how(data, 'TrainerTower_Roof', 'lamp post') == 'lamp_post'
     size, ys = R.MAKERS['wall_lamp'](str(tmp_path / 'w.glb'), 1.0, 1.0)
-    assert ys[0] > 1.4 and size[1] < 0.35, (size, ys)
+    assert ys[0] > 1.4 and size[2] < 0.35, (size, ys)
     size, ys = R.MAKERS['lamp_post'](str(tmp_path / 'p.glb'), 1.0, 2.0)
-    assert max(size) < 0.4 and ys[0] == 0.0, (size, ys)
+    assert max(size[0], size[2]) < 0.4 and ys[0] == 0.0, (size, ys)
