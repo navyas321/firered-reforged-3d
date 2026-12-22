@@ -13,7 +13,7 @@ use firered_native_prototype::quest_log_screen::{Screen, Stage};
 use firered_native_prototype::quest_log_sentences::Names;
 use firered_native_prototype::quest_log_snapshot::Snapshot;
 use firered_native_prototype::quest_log_stage::{move_of, offset, Move, Rig, Story};
-use firered_native_prototype::core::{Data, Events, State};
+use firered_native_prototype::core::{Data, Events, PokemonStorage, State};
 use firered_native_prototype::{Cell, Input};
 use fr3d_app_base::Simulation;
 
@@ -238,14 +238,16 @@ struct GameNames<'a> {
     player: String,
     rival: String,
     badges: Vec<bool>,
+    boxes: PokemonStorage,
 }
 
 impl<'a> GameNames<'a> {
     fn new(data: &'a Data, state: &State) -> Self {
         GameNames {
             data,
-            player: state.player_name.clone().unwrap_or_else(|| "RED".into()),
-            rival: state.rival_name.clone().unwrap_or_else(|| "BLUE".into()),
+            player: state.player_name().to_string(),
+            rival: state.rival_name().to_string(),
+            boxes: state.storage.clone(),
             badges: Vec::new(),
         }
     }
@@ -281,7 +283,7 @@ impl Names for GameNames<'_> {
 
 impl NamesMore for GameNames<'_> {
     fn box_name(&self, id: u8) -> String {
-        format!("BOX{}", u16::from(id) + 1)
+        self.boxes.name(usize::from(id)).to_string()
     }
     fn pocket(&self, item: u16) -> Pocket {
         let p = self.data.items.get(&item).map_or("", |i| i.pocket.as_str());
