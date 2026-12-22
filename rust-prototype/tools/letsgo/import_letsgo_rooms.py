@@ -8013,6 +8013,16 @@ def make_rooms(run, rooms, log=print, announce=None):
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
+        for kind, item in entry["pieces"].items():      # rooms-wall-top: nothing hung on the wall stands over its top
+            if table["kinds"].get(kind, {}).get("class") != "wall":
+                continue
+            for one in [item] + item.get("fitted", []):
+                got = one.get("path") and os.path.isfile(os.path.join(dest, os.path.basename(one["path"]))) and room_cover.under_the_wall(os.path.join(dest, os.path.basename(one["path"])))
+                if got:
+                    one["size"] = got[0]
+                    if one is item:
+                        item["y"] = got[1]
+                    log(f"rooms: {name}: {kind}: reached over the wall's top, pressed down to end under it")
         for kind, cells in unaccounted(plans[name], entry):
             log(f"rooms: {name}: ACCOUNT: FireRed's {kind} at {cells} has no piece")
         if own_room_named(name) and fr_box and not room.get("quay"):
