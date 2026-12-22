@@ -1823,7 +1823,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         // BUG-2f7c85f3: the room's own tint on its walls' picture (rooms.json `wall_tint`).
         if let Some([red, green, blue]) = firered_native_prototype::rooms::rooms().rooms.iter().find(|x| x.map == *map).and_then(|x| x.wall_tint) {
             if let Some(m) = materials.get_mut(&wall.0) {
-                m.base_color = Color::linear_rgb(red, green, blue);
+                let c = m.base_color.to_linear();      // (over Let's Go's own vertex colour, where it has one)
+                m.base_color = Color::linear_rgb(c.red * red, c.green * green, c.blue * blue);
             }
         }
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
