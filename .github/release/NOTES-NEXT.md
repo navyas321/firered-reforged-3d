@@ -140,7 +140,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Rooms: The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
-- Saffron City: Some houses without a door are rock mounds, and mounds line the streets.
 - Maps: Vermilion City's two harbour posts are not drawn.
 - Maps: Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts.
 

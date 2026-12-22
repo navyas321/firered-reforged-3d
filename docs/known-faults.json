@@ -16,7 +16,6 @@
     {"id": "furniture-dropped", "area": "Rooms", "sees": "The Celadon Hotel's stairs, armchairs and sofa, and the S.S. ANNE's deck chairs, are not drawn.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "low-pieces-over-paths", "area": "Maps", "sees": "On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).", "since": "1.3.0", "kind": "fault", "in_readme": false},
-    {"id": "saffron-houses-as-mounds", "area": "Saffron City", "sees": "Some houses without a door are rock mounds, and mounds line the streets.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "sea-rocks-missing", "area": "Maps", "sees": "Vermilion City's two harbour posts are not drawn.", "since": "1.3.0", "kind": "fault", "in_readme": false},
     {"id": "outdoor-things-missing", "area": "Maps", "sees": "Some of FireRed's outdoor things are not drawn yet: statues and white pillars at Route 23 and Indigo Plateau, the Memorial Pillar, Two Island's stall, some wooden posts.", "since": "1.3.0", "kind": "fault", "in_readme": false}
   ]
