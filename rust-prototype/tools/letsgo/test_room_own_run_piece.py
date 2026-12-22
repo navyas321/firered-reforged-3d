@@ -57,3 +57,51 @@ class PerRunPick(unittest.TestCase):
         import import_letsgo_rooms as R
         tried = [dict(e=self.e(1.3, 0.92), q=0, order=0, name="far"), dict(e=self.e(0.92, 0.92), q=0, order=2, name="exact"), dict(e=self.e(0.92, 0.92), q=0, order=1, name="exact_earlier")]
         self.assertEqual(R.per_run_picks([(0.92, 0.92)], tried)[(0.92, 0.92)]["name"], "exact_earlier")
+
+
+class TwoGroupsOfAWholeCounter(unittest.TestCase):
+    """BUG-ed438ef8 (the Indigo Plateau Center's counter drawn twice): a room with two groups of a kind laid whole and a single cell of it. The piece is measured over EACH group on its
+    own box, stands only on a group it fits, and a counter's other cells are its bar's."""
+
+    def test_each_group_is_measured_on_its_own_box_and_a_group_too_small_for_the_piece_is_left_to_the_bar(self):
+        folder = tempfile.mkdtemp()
+        # A U seven cells wide and three deep, its arms back, its front bar at +z.
+        test_rooms.FrameCounterBar.boxes_glb(os.path.join(folder, "counter.glb"), [(-3.46, -2.54, -1.46, 1.46, 0.7), (2.54, 3.46, -1.46, 1.46, 0.7), (-2.54, 2.54, 0.54, 1.46, 0.7)])
+        small_head, small = [[1, 7], [1, 8]], [[0, 8]]
+        big_head, big = [[10, 9], [10, 10], [10, 11]], [[[16, 9], [16, 10], [16, 11]], [[11, 11], [12, 11], [13, 11], [14, 11], [15, 11]]]
+        part = lambda cells, **more: dict(kind="counter", cells=cells, side="south", **more)
+        plan = [part([[0, 5]]), part(small_head, group=[2.0, 2.0]), part(small), part(big_head, group=[7.0, 3.0])] + [part(c) for c in big]
+        entry = {"pieces": {"counter": {"path": "letsgo/rooms/counter.glb", "size": [6.92, 0.7, 2.92], "whole": True, "squeeze": [1.0, 1.0]}}}
+        cells = {tuple(c) for q in plan for c in q["cells"]}
+        old = room_cover.blocked_cells
+        room_cover.blocked_cells = lambda m: cells
+        try:
+            bare = room_cover.bare_cells({}, plan, entry, {"counter": {"class": "piece"}}, folder, released=False)
+        finally:
+            room_cover.blocked_cells = old
+        self.assertEqual(sorted(bare), [(0, 5), (0, 8), (1, 7), (1, 8)], "the U stands over all its own cells; the small group and the single are the bar's")
+
+
+class WholeGroupPieceAndItsSingles(unittest.TestCase):
+    """furn-fill-true-size (C iii): a piece laid whole over a group is never the art for the single cells of its kind elsewhere in the room: each single run takes a variant of its own size."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        test_rooms.CounterCorner.box_glb(self.folder, "room_machine.glb", 3.0, 0.8, 1.0)
+        self.src = os.path.join(self.folder, "room_machine.glb")
+
+    def test_a_single_cell_of_a_whole_kind_takes_a_variant_of_its_own_size_and_the_group_keeps_the_whole_piece(self):
+        item = {"path": "letsgo/rooms/room_machine.glb", "size": [3.0, 0.8, 1.0], "whole": True, "squeeze": [0.9, 0.9]}
+        made = room_cover.single_runs_of_whole(item, self.src, self.folder, "room_machine", [(0.92, 0.92), (0.92, 0.92), (1.92, 0.92)])
+        self.assertEqual([m["want"] for m in made], [[1.92, 0.92], [0.92, 0.92]], "one file for each distinct single run, the larger first")
+        self.assertEqual(item["fitted"], made)
+        self.assertEqual(item["path"], "letsgo/rooms/room_machine.glb", "the group still has the whole piece")
+        self.assertAlmostEqual(made[1]["size"][0], 0.92, places=2, msg="the single is the piece at the single's size, not the group's")
+
+    def test_a_kind_with_no_single_run_or_not_laid_whole_is_left_alone(self):
+        item = {"path": "letsgo/rooms/room_machine.glb", "size": [3.0, 0.8, 1.0], "whole": True}
+        self.assertEqual(room_cover.single_runs_of_whole(item, self.src, self.folder, "room_machine", []), [])
+        self.assertNotIn("fitted", item)
+        plain = {"path": "x.glb", "size": [3.0, 0.8, 1.0]}
+        self.assertEqual(room_cover.single_runs_of_whole(plain, self.src, self.folder, "room_machine", [(0.92, 0.92)]), [])
+        self.assertNotIn("fitted", plain)

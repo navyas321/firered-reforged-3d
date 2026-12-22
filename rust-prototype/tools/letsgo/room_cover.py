@@ -24,6 +24,7 @@ import struct
 SUB = 8                 # samples per cell side
 HIGH = 0.25             # a solid part counts when its top is more than this above the floor (metres)
 BARE_BELOW = 0.15       # a blocking cell whose piece stands over less than this share of it is bare
+WHOLE_OVER = 0.1        # rooms.rs WHOLE_OVER: a piece laid whole over a group is laid only when it overhangs the group's box by no more than this, in cells
 INSET = 0.04            # rooms.rs INSET: a piece is drawn this far inside its cells' edge
 FIT_MATCH = 0.05        # a run matches a fitted file's run within this, in cells (rooms.rs FIT_MATCH)
 PRIMARY_COUNT = 0x280
@@ -244,14 +245,9 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
 NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block"}
 
 
-def turned_groups(plan_pieces, first):
-    """RC-11k, BUG-a9d0ae7c (rooms.rs `whole_side`): the other groups of `first`'s kind (a group: the cells of the kind joined side by side
-    round a piece the plan cuts from a group, `group`) that are `first`'s group turned a quarter, a half or three quarters, each with the
-    side the kind's one piece faces over it, turned the same: [(cells, side)]; a group of the first's own shape keeps its own side. The
-    Underground Path entrances' two C-shaped counters are each the other turned a half."""
-    kind = first["kind"]
+def kind_groups(plan_pieces, kind):
+    """The cells of the plan's `kind` joined side by side, one set for each group."""
     left = {tuple(c) for q in plan_pieces if q["kind"] == kind for c in q["cells"]}
-    heads = {tuple(c) for q in plan_pieces if q["kind"] == kind and q.get("group") for c in q["cells"]}
     groups = []
     while left:
         group, todo = set(), [left.pop()]
@@ -263,8 +259,18 @@ def turned_groups(plan_pieces, first):
                 if o in left:
                     left.discard(o)
                     todo.append(o)
-        if group & heads:
-            groups.append(group)
+        groups.append(group)
+    return groups
+
+
+def turned_groups(plan_pieces, first):
+    """RC-11k, BUG-a9d0ae7c (rooms.rs `whole_side`): the other groups of `first`'s kind (a group: the cells of the kind joined side by side
+    round a piece the plan cuts from a group, `group`) that are `first`'s group turned a quarter, a half or three quarters, each with the
+    side the kind's one piece faces over it, turned the same: [(cells, side)]; a group of the first's own shape keeps its own side. The
+    Underground Path entrances' two C-shaped counters are each the other turned a half."""
+    kind = first["kind"]
+    heads = {tuple(c) for q in plan_pieces if q["kind"] == kind and q.get("group") for c in q["cells"]}
+    groups = [g for g in kind_groups(plan_pieces, kind) if g & heads]
 
     def shape(cells):
         x0, z0 = min(c[0] for c in cells), min(c[1] for c in cells)
@@ -300,32 +306,39 @@ def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
         if cls not in ("piece", "structure") or p["kind"] in WAYS:
             continue    # a way up is chosen whole (the importer's way_up_whole) and listed by the audit; a way down is a shaft
         art = entry["pieces"].get(p["kind"], {})
-        if art.get("whole") and p.get("group"):
-            # RC-11k: one piece laid over the whole group's box (the Museum's reception counter), once; every rectangle is under it.
-            if p["kind"] in done:
-                continue
-            done.add(p["kind"])
-            mine = [q for q in plan_pieces if q["kind"] == p["kind"]]
-            cells = [tuple(c) for q in mine for c in q["cells"]]
-            gw, gd = round(p["group"][0]), round(p["group"][1])
-            x0 = min(c[0] for c in cells)
-            bottom = max(c[1] for c in cells) + 0.5
-            tx, tz = x0 - 0.5 + gw / 2, bottom - gd / 2
-            tris = cache.setdefault(art["path"], read_glb(os.path.join(glb_dir, os.path.basename(art["path"]))))
-            sx, sz = art["squeeze"]
-            cover = footprint(tris, tx, tz, YAW[p["side"]], sx, sz, [c for c in cells if c in blocked])
-            for c, v in cover.items():
-                if v < BARE_BELOW:
-                    bare[c] = (p["kind"], round(v, 3))
-            # BUG-a9d0ae7c: a later group that is the first turned has the piece laid over it turned the same (rooms.rs whole_side).
-            for g, side in turned_groups(plan_pieces, p):
-                cx, cz = (min(c[0] for c in g) + max(c[0] for c in g)) / 2, (min(c[1] for c in g) + max(c[1] for c in g)) / 2
-                for c in g:
-                    bare.pop(c, None)
-                for c, v in footprint(tris, cx, cz, YAW[side], sx, sz, [c for c in g if c in blocked]).items():
+        if art.get("whole"):
+            # RC-11k: one piece over a GROUP's box (the Museum's reception counter); a room may hold several groups of the kind, each the cells of the kind joined side by side
+            # round a head (the plan's rectangle with `group`). BUG-ed438ef8: each is measured over its own cells on its own box (the first one's was measured over all the
+            # kind's cells, so the Indigo Center's counter read bare under its own piece and got a second counter of bars over it).
+            mine = next((g for g in kind_groups(plan_pieces, p["kind"]) if tuple(p["cells"][0]) in g), set())
+            head = next((q for q in plan_pieces if q["kind"] == p["kind"] and q.get("group") and tuple(q["cells"][0]) in mine), None)
+            if head is not None:
+                key = (p["kind"], min(mine))
+                if key in done:
+                    continue
+                done.add(key)
+                want = head["group"]
+                first = next(q for q in plan_pieces if q["kind"] == p["kind"] and q.get("group"))
+                side = next((s for g, s in turned_groups(plan_pieces, first) if g == mine), head["side"])
+                here = [c for c in mine if c in blocked]
+                size, (sx, sz) = art.get("size"), art["squeeze"]
+                if size and (size[0] * sx > want[0] + WHOLE_OVER or size[2] * sz > want[1] + WHOLE_OVER):
+                    for c in here:      # too big for this group: the game leaves it off (rooms.rs whole_is_laid) and lays the bar
+                        bare[c] = (p["kind"], 0.0)
+                    continue
+                gw, gd = (round(want[0]), round(want[1])) if side in ("south", "north") else (round(want[1]), round(want[0]))
+                tx = min(c[0] for c in mine) - 0.5 + gw / 2
+                tz = max(c[1] for c in mine) + 0.5 - gd / 2
+                tris = cache.setdefault(art["path"], read_glb(os.path.join(glb_dir, os.path.basename(art["path"]))))
+                for c, v in footprint(tris, tx, tz, YAW[side], sx, sz, here).items():
                     if v < BARE_BELOW:
                         bare[c] = (p["kind"], round(v, 3))
-            continue
+                continue
+            if p["kind"] == "counter":
+                for c in p["cells"]:    # a counter's cell outside its groups: the bar, never the whole counter shrunk onto it (rooms.rs whole_is_laid)
+                    if tuple(c) in blocked:
+                        bare[tuple(c)] = (p["kind"], 0.0)
+                continue
         if "joined_into" in entry["pieces"].get(p["kind"], {}):
             continue    # drawn as one piece with its partner (RC-13): the partner's footprint covers both
         cover = piece_cover(entry, p, cls, glb_dir, cache, blocked, world_map, plan_pieces, bool(kinds.get(p["kind"], {}).get("stand")))
@@ -989,6 +1002,18 @@ def scaled_piece(src, dst, scale):
     pts = [v for _, _, _, tris in out for t in tris for v in t]
     _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
     return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3), round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
+
+
+def single_runs_of_whole(item, src, dest, stem, singles):
+    """furn-fill-true-size (C iii): a piece laid whole over a group (`whole`) is the art of that group only. The single runs of its kind elsewhere in the room (`singles`: each
+    (width, depth) of a plan piece with no group) each take a variant of the piece at that run's own size (`run_pieces`), set as the entry's `fitted` as the game reads it; the
+    entry's own file stays the group's. [] (and no `fitted`) for an entry not laid whole or a kind with no single run."""
+    if not item.get("whole") or not singles:
+        return []
+    runs = sorted(dict.fromkeys((round(w, 3), round(d, 3)) for w, d in singles), key=lambda r: -r[0] * r[1])
+    made = run_pieces(src, dest, stem, runs)
+    item["fitted"] = made
+    return made
 
 
 def run_pieces(src, dest, stem, runs):
