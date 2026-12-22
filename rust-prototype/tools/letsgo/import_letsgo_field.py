@@ -8491,6 +8491,11 @@ def keyed_plan(out, romfs, named, maps_):
     """An update with keys in the install (SETUP-MAP-CACHE): the maps to make again, from the maps the rows name (`named`; FR3D_LETSGO_KEYED_MAPS: those
     named only by keyed rows) and the keys of the maps made before. A map with no key keeps the rows' word; the rest are made again when their key moved
     (a rule that ran for them changed, their sources, the global inputs), and a keyed row's map when the functions its make reaches are not the same."""
+    carried = map_keys.unpassed(out)      # import-stop-keeps: the maps a run that stopped had finished
+    if carried['passing']:      # it stopped inside the passes over them: their files are part passed, so they are made again
+        map_keys.forget(out, carried['maps'], fragments=False)
+        map_keys.set_unpassed(out, [])
+        carried['maps'] = []
     old = map_keys.load(out)
     if not old and map_keys.format_changed(out):      # a keys file of another version, cut off or damaged: every covered map is made again (S3)
         print('field key: the keys file is not readable as this version\'s: every map is made again', flush=True)
@@ -8506,7 +8511,7 @@ def keyed_plan(out, romfs, named, maps_):
     except map_keys.Uncomputable as e:      # the global inputs cannot be told: every map the keys cover is made again
         print(f'field key: every map is made again: {e}', flush=True)
         return named + [m for m in held if m not in named]
-    keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m]
+    keyed = [m for m in (os.environ.get('FR3D_LETSGO_KEYED_MAPS') or '').split(',') if m] + carried['maps']      # a finished map is taken as it is while its key stands
     sources = {}
     for m in held:
         try:
@@ -8520,6 +8525,26 @@ def keyed_plan(out, romfs, named, maps_):
         print(f'field key: {m} made again: {why}', flush=True)
     print(f'field key: {len(result["kept"])} maps kept by their keys', flush=True)
     return [m for m in named if m not in held] + result['remake']
+
+
+def keep_made(out, romfs):
+    """The maps a part just finished keep their keys at once (map_keys.keep_made), so a run that stops later does not lose them."""
+    try:
+        for m in map_keys.keep_made(out, *key_globals(romfs, out)):
+            print(f'field key: {m} is kept from here', flush=True)
+    except Exception as e:  # noqa: BLE001
+        if stopped.not_the_maps(e):
+            raise
+        print(f'field: no key kept yet: {type(e).__name__}: {e}', flush=True)
+
+
+def passes_over(out, made):
+    """`made` (the maps this run made, or None for all) with the maps a stopped run finished and left unpassed; their state says the passes have begun."""
+    carried = map_keys.unpassed(out)['maps']
+    if not carried:
+        return made
+    map_keys.set_unpassed(out, carried, passing=True)
+    return None if made is None else sorted(set(made) | (set(carried) & set(held_entries(out))))
 
 
 def finish_keys(out, romfs, maps_, remade=()):
@@ -8546,9 +8571,14 @@ def write_keys(out, romfs, maps_, remade=()):
         map_keys.forget(out, map_keys.load(out))
         return
     # remade None: the run made EVERY map, so no old key stands: a map whose part raised or wrote no fragment is keyed by its reach below, never by its old files' key
-    entries = {} if remade is None else map_keys.load(out)
+    done = set(map_keys.unpassed(out)['maps'])      # keyed as each was finished (keep_made); keyed once more with the folders as they end
+    entries = map_keys.load(out)
+    if remade is None:
+        entries = {m: e for m, e in entries.items() if m in done}
     for m in remade or ():      # a map made again whose part wrote no key (Python before 3.12, a part that raised) must not keep the key of its old files
-        entries.pop(m, None)
+        if m not in done:
+            entries.pop(m, None)
+    entries.update({m: map_keys.rekey(e, g, r) for m, e in entries.items() if m in done})
     entries.update({m: map_keys.rekey(e, g, r) for m, e in map_keys.take_fragments(out).items()})
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')) if os.path.exists(os.path.join(out, 'scenery.json')) else {}
     rows = plan()
@@ -8560,6 +8590,7 @@ def write_keys(out, romfs, maps_, remade=()):
             except map_keys.Uncomputable as e:
                 print(f'field: no key for {m}: {e}', flush=True)
     map_keys.save(out, {m: e for m, e in entries.items() if m in covered})
+    map_keys.set_unpassed(out, [])
 
 
 def update_plan(out, named, whole, maps):
@@ -9239,6 +9270,10 @@ def main(romfs, out, work, only=None, log=print):
             named = keyed_plan(out, romfs, named, maps_)
             if not named:
                 say('field: no map to make again: every key stands')
+                left = passes_over(out, [])
+                if left:
+                    water_then_walls(out, left, log=log, step=timeline.to)
+                    in_whole_order(out, whole)
                 finish_keys(out, romfs, maps_)
                 timeline.end()
                 return
@@ -9300,6 +9335,8 @@ def main(romfs, out, work, only=None, log=print):
                     released_cache_store(cache, cache_key, out, before, bool(named))
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         timeline.to('clear the maps to be made')
+        if not named:
+            map_keys.set_unpassed(out, [])      # a whole run makes every map
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
@@ -9329,13 +9366,14 @@ def main(romfs, out, work, only=None, log=print):
                 field_parts.run_part([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part,
                                      dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                           FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                keep_made(out, romfs)
                 made_now.update(part)
                 done += len(part)
             if cascade:
                 cascade.finish()
             field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
             made = made_maps(named, cascade, released_ran)
-            water_then_walls(out, made, log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
+            water_then_walls(out, passes_over(out, made), log=log, step=timeline.to)      # the maps made here: the others' walls are the folder's (made_maps); walls after the wet rules
             if cascade:
                 cascade.record()
             timeline.to('whole order')
@@ -9364,12 +9402,12 @@ def main(romfs, out, work, only=None, log=print):
         # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
-                              keep=cascade.keep if cascade else None, first=FIRST_UNIT)
+                              keep=cascade.keep if cascade else None, first=FIRST_UNIT, finished=lambda: keep_made(out, romfs))
         if cascade:
             cascade.finish()
         field_parts.finish_collecting(lambda mid, text: stopped.STOPPED.append((mid, 'parts', text)))      # the maps a part stopped: said with the others' at the end, exit 3
         # each part wrote the walls of its own maps before this water pass: written again over the maps made, now that the wet rules have edited their scenes
-        water_then_walls(out, made_maps(named, cascade, released_ran), log=log, step=timeline.to)
+        water_then_walls(out, passes_over(out, made_maps(named, cascade, released_ran)), log=log, step=timeline.to)
         if cascade:
             cascade.record()
         timeline.to('whole order')
