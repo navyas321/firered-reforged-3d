@@ -1,0 +1,9 @@
+{
+ "id": "berry-forest-s-trees-are-yellow",
+ "areas": [
+  "berry_forest"
+ ],
+ "changes": "Berry Forest's trees take FireRed's yellow",
+ "gains": "yellow trees in Berry Forest",
+ "at": "1.4.0"
+}

@@ -5,6 +5,7 @@ import glb_stage
 import json
 import math
 import statistics
+import os
 import struct
 
 import area_rules
@@ -296,3 +297,52 @@ def _save(path, j, b):
     out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(b))
     out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(b), 0x004E4942) + bytes(b)
     glb_stage.put(path, out)
+
+
+# berry-yellow-trees (BUG-939325a5): the maps whose trees FireRed draws in another colour than the model's, and the colour its crowns are mostly drawn in
+CROWN_COLOURS = {'berry_forest': (222, 213, 98)}
+
+
+def recolour(path, mid):
+    """The leaves of one written scene file of a map of CROWN_COLOURS take FireRed's colour, their light and shade kept (stand_in.tinted); every other picture stays.
+    Returns how many pictures were made again."""
+    want = CROWN_COLOURS.get(mid)
+    if not want:
+        return 0
+    import tempfile
+
+    import mips
+    import stand_in
+    j, b = glb_merge.read(path)
+    leaves, others = set(), set()
+    for material in j.get('materials', []):
+        texture = material.get('pbrMetallicRoughness', {}).get('baseColorTexture')
+        if texture is not None:
+            name = material.get('name', '')
+            (leaves if part(name) == 'leaf' and scenery_kinds.kind(name, False) == 'tree' else others).add(j['textures'][texture['index']]['source'])
+    views = [bytes(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]) for v in j['bufferViews']]
+    made = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for i in sorted(leaves - others):
+            src, dst = os.path.join(tmp, 'leaf.in'), os.path.join(tmp, 'leaf.png')
+            view = j['images'][i]['bufferView']
+            glb_stage.put(src, views[view])
+            if stand_in.colour_far(stand_in.mean_colour(src), want) <= 2:
+                continue      # made again already
+            stand_in.tinted(src, want, dst)
+            with open(dst, 'rb') as f:
+                views[view] = mips.picture(f.read(), j['images'][i].get('name', 'leaf'))
+            j['images'][i]['mimeType'] = mips.MIME
+            made += 1
+    if not made:
+        return 0
+    data = bytearray()
+    for v, bytes_ in zip(j['bufferViews'], views):
+        while len(data) % 4:
+            data.append(0)
+        v['byteOffset'], v['byteLength'] = len(data), len(bytes_)
+        data += bytes_
+    out = glb_merge.Out()
+    out.j, out.bin = j, data
+    out.save(path)
+    return made

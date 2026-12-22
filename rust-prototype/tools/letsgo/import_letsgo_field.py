@@ -6756,7 +6756,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if mid in tree_tops.MAPS:      # rule T (BUG-fe5e733b): every tree of the written scenes ends in leaves, after all cuts and before the fill
         for e in entries_out:
             made_path = os.path.join(out, os.path.basename(e['path']))
-            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log):
+            if tree_tops.apply_glb(made_path, fm, lambda x, z: terrain.sample(res, grid, x, z), log) + tree_tops.recolour(made_path, mid):
                 e['sha256'] = hashlib.sha256(open(made_path, 'rb').read()).hexdigest()
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list or stand}
@@ -6926,6 +6926,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')
         if mid in tree_tops.MAPS:
             tree_tops.apply_glb(tmp, dict(id=mid, tiles=['']), lambda x, z: 0.0, lambda *_: None)      # the fill's copy ends in leaves too
+            tree_tops.recolour(tmp, mid)
         glb_merge.trim(tmp)      # setup-speed: the thing without the vertices of its model it does not use (the merged scene is the same)
         made_things[key] = tmp
         return tmp
