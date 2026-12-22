@@ -356,6 +356,15 @@ def _put(path, j, b, start):
     glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
 
 
+def _covered(e, tri):
+    """Whether the made face of `e` stands over all of `tri`: its top runs straight from `tops[0]` at `a` to `tops[1]` at `b` (BUG-48d7ae15: under the higher end alone a
+    sloped face leaves a wedge open)."""
+    (ax, az), (bx, bz) = e['a'], e['b']
+    ta, tb = e['tops']
+    size = (bx - ax) ** 2 + (bz - az) ** 2
+    return all(p[1] <= ta + (tb - ta) * max(0.0, min(1.0, ((p[0] - ax) * (bx - ax) + (p[2] - az) * (bz - az)) / size)) + 0.05 for p in tri)
+
+
 def drop_behind(path, edges):
     """Rule c: the model's steep pieces wholly inside a made face's band go, so no second layer stands behind it. The number of triangles taken. The file's
     nodes each have their own mesh (`unshare`)."""
@@ -375,7 +384,7 @@ def drop_behind(path, edges):
             keep = []
             for k in range(0, len(idx) - 2, 3):
                 tri = [pos[idx[k + n]] for n in range(3)]
-                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' for e in edges):
+                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' and _covered(e, tri) for e in edges):
                     taken += 1
                 else:
                     keep += idx[k:k + 3]

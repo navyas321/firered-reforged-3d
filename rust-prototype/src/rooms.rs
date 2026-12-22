@@ -1408,6 +1408,8 @@ pub struct Shell {
     pub sides: [Option<String>; 3],
     /// (file, where its middle stands, in the game's cells, quarter turns, scale).
     pub extras: Vec<(String, [f32; 2], i32, f32)>,
+    /// rooms-shut-doors: the room's own door for a doorway a script shuts (`shut_door`): (file, whether its long side lies along x, its width).
+    pub shut: Option<(String, bool, f32)>,
 }
 
 pub const SHELL_SIDES: [&str; 3] = ["N", "W", "E"];
@@ -1437,6 +1439,7 @@ impl Shell {
                     Some((path(e)?, [at[0] - 0.5, at[1] - 0.5], e["turn"].as_i64().unwrap_or(0) as i32, num(&e["scale"]).unwrap_or(1.)))
                 })
                 .collect(),
+            shut: path(&room["shut_door"]).map(|p| (p, room["shut_door"]["along"] == "x", num(&room["shut_door"]["width"]).unwrap_or(1.))),
         }
     }
     /// Where the shell's files stand: the middle of its box, in the game's cells.
