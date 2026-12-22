@@ -5417,7 +5417,7 @@ def own_picks(mdl, plan, kinds, fr_box, name):
         mine = [k for k in mdl.under(bone) if k in extents]
         if bone in ridden or mine and all(k in ridden for k in mine) or bone in mdl.objects and carried.get(mdl.objects[bone][0]):
             continue      # (no lumps of a thing that carries others: cut into its lumps they were lost)
-        things.append({"bone": bone, "e": e, "words": words, "class": "piece", "box": outline(e)})
+        things.append({"bone": bone, "e": e, "words": own_room.words_carried(bone, found, carried, mdl.under), "class": "piece", "box": outline(e)})
 
     def stands(t, r):
         """(turn, window, cost) of thing `t` on run `r`, or None where it cannot stand there (O5)."""
@@ -5466,6 +5466,11 @@ def fit_box(model, texdir):
     box = room_box(model)
     model.inner = box if box[0][0] <= -1e8 else room_shell.inner_box(box, wall_faces(model, texdir))
     return model.inner
+
+
+def is_sheet(cells):
+    """N1: a wall picture whose one repeat is four cells or more along the side is no tile: it is laid once along each side."""
+    return cells >= 4.0
 
 
 def own_counter(name):
@@ -5753,6 +5758,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
             entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
+            if is_sheet(cells):
+                entry["wall"]["once"] = True
             # O2: the wall's bands (a wainscot, a cornice), in every room.
             trim = wall_trim(own, texdir)
             if trim:

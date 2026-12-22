@@ -325,3 +325,14 @@ def test_one_part_of_three_counters_gives_each_run_its_bar():
     assert R.own_room.bar_on(south, [(1.0, 6.0, 9.0, 9.5, 1), (6.5, 7.0, 10.0, 12.0, 1)], lay, [[(7, 10), (7, 11)]]) == ((1.0, 6.0), (9.0, 9.5)), "the stub is the other run's"
     assert R.own_room.bar_on([(7, 10), (7, 11)], lumps, lay) == ((6.5, 7.0), (10.0, 12.0))
     assert R.own_room.bar_on([(2, 20)], lumps, lay) is None
+
+
+def test_a_sheet_wall_is_laid_once_along_a_side():
+    assert R.is_sheet(6.0) and R.is_sheet(4.0) and not R.is_sheet(1.4)
+
+
+def test_a_thing_with_a_kinds_word_on_a_stand_makes_the_stand_that_kind():
+    # Rival's house: the TV rides on its stand, and no run took the stand: two TVs stood in the room, FireRed's borrowed one and the own one on a wall.
+    found = [(41, None, {"shelf"}), (43, None, {"tv"})]
+    assert R.own_room.words_carried(41, found, {41: [44]}, lambda b: {43: [43, 44], 41: [41, 42]}[b]) == {"shelf", "tv"}
+    assert R.own_room.words_carried(43, found, {41: [44]}, lambda b: [b]) == {"tv"}

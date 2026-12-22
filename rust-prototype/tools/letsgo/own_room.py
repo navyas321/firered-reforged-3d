@@ -185,6 +185,17 @@ def bar_on(cells, lumps, outline, others=()):
     return ((min(m[0] for m in mine), max(m[1] for m in mine)), (min(m[2] for m in mine), max(m[3] for m in mine))) if mine else None
 
 
+def words_carried(bone, found, carried, under):
+    """O4b: the words of the thing `bone` with those of the things that ride on it: a TV's stand is a TV too. `found`: [(part, extent, words)];
+    `carried`: {part: its riders}; `under(part)`: the part and the parts under it."""
+    riding = set(carried.get(bone, []))
+    out = set(next(w for b, _, w in found if b == bone))
+    for b, _, w in found:
+        if b != bone and riding & set(under(b)):
+            out |= w
+    return out
+
+
 def pin_or_twin(pin, twin, twin_fits):
     """O8: what a released room's run takes: its own thing where it fits, else what it shipped with, else None (today's search, then the maker)."""
     return twin if twin is not None and twin_fits else pin
