@@ -170,7 +170,9 @@ pub(super) fn observe(
         follow.turned = false;
     }
     let trail = &follow.trail;
-    follow.drawn = pop.filter(|_| asked.is_none()).map(|look| {
+    // Its place is water (he surfed here, or a warp set him on the shore): nothing is drawn there, not a shape under the sea.
+    let wet = trail.map() == s.game.map && trail.stands_in_water(|x, z| s.world.map(&s.game.map).water(firered_native_prototype::Cell(x, z)));
+    follow.drawn = pop.filter(|_| asked.is_none() && !wet).map(|look| {
         let mut face = trail.facing();
         if follow.turned {
             let (at, to) = (trail.at(), head);
