@@ -3069,10 +3069,13 @@ def wall_measure(model, texdir):
         kept = [f for f in kept if not f.thing] or kept      # a thing is no wall here either
         kept = repeating(kept) or kept
     area, band = {}, {}
+    # the wall is the picture the faces show at RED's height, not the one with the most area (a header over it, a gallery's wall)
+    at_red = [f for f in kept if f.low <= FLOOR_Y + UNIT <= f.high]
     for f in kept:
-        area[f.picture] = area.get(f.picture, 0.0) + f.area
+        area[f.picture] = area.get(f.picture, 0.0) + (f.area if not at_red or f in at_red else 0.0)
         lo, hi = band.get(f.picture, (1e30, -1e30))
         band[f.picture] = (min(lo, f.low), max(hi, min(f.high, top)))
+    area = {t: a for t, a in area.items() if a > 0} or area
     span, up = wall_rates(kept)
     return (area, span, band, up) if area else None
 

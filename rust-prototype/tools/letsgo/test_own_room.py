@@ -379,3 +379,9 @@ def test_a_picture_with_no_measured_rows_is_no_wall(monkeypatch):
     faces = [R.room_shell.Face(t, 1.0, 0.0, 1.0, "N", (0, 1), 0, False, (0, 1, 2), {}) for t in ("a", "b")]
     monkeypatch.setattr(R, "wall_rates", lambda f: ({}, {"a": [1.0]}))
     assert [f.picture for f in R.repeating(faces)] == ["a"]
+
+
+def test_the_wall_is_the_picture_at_reds_height_not_the_larger_one(tmp_path, monkeypatch):
+    # The Pewter Museum: the higher picture has more area; the one the hall shows at RED's height is the wall.
+    wall, _ = measured(tmp_path, monkeypatch, [("wall1", shell(0.0, 1.4, 0)), ("wall2", shell(1.4, 3.2, 2))])
+    assert wall == "lower"
