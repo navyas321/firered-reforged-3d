@@ -5300,6 +5300,8 @@ def own_things(mdl, wanted, sizes):
 def own_picks(mdl, plan, kinds, fr_box, name):
     """O3, O4: {kind: {run (width, depth, x, y): the thing of the room's own model that stands on it}} for the runs of a room that fits its model;
     {} for a room that does not."""
+    if not mdl.m.get("bones"):
+        return {}          # no part, nothing of its own
     box = room_box(mdl)
     fitted = own_room.fit(box, fr_box, UNIT) if box[0][0] > -1e8 else None
     if fitted is None:
