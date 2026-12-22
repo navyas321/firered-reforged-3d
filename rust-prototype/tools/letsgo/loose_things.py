@@ -14,6 +14,7 @@ import wet_rules
 import world_fit
 
 SMALL = 3.0      # tiles: a piece wider or deeper than this is a cliff or a wall, never a loose thing
+LOW = 0.6      # tiles: a strip longer than SMALL is a loose line of rocks only this low; a taller one is a cliff
 UP = 0.3         # tiles: a piece not this tall is paving or a patch
 PROPS = ('lamp', 'roadbench')      # the props the model strews along a way (a potted plant or a board keeps its own rules)
 
@@ -33,14 +34,25 @@ def free_cells(fm, doors=()):
             if (x, z) not in doors and (c in '.gp' or (c == 'X' and cells and cells[z * w + x] & 0x3ff in fences))}
 
 
-def loose(pos, idx, free):
-    """The first indices of the triangles of every loose piece: small, standing up, and no cell under it but `free` ones."""
+def loose(pos, idx, free, whole=False):
+    """The first indices of the triangles of every loose piece: small (or a low strip), standing up, and no cell under it but `free` ones. `whole`: pieces
+    over one another in plan are one thing (a lamp's foot, pole and head)."""
     out = set()
+    boxes = []
     for g in low_over_walked._pieces(pos, idx):
         ps = [pos[idx[t + q]] for t in g for q in range(3)]
-        x0, x1 = min(p[0] for p in ps), max(p[0] for p in ps)
-        z0, z1 = min(p[2] for p in ps), max(p[2] for p in ps)
-        if x1 - x0 > SMALL or z1 - z0 > SMALL or max(p[1] for p in ps) - min(p[1] for p in ps) < UP:      # (by its own height: the height map takes a rock's top for ground)
+        boxes.append(([min(p[a] for p in ps) for a in range(3)], [max(p[a] for p in ps) for a in range(3)], list(g)))
+    if whole:
+        joined = []
+        for lo, hi, g in sorted(boxes, key=lambda b: b[0][0]):
+            for k in [k for k in joined if all(lo[a] <= k[1][a] + 0.05 and k[0][a] <= hi[a] + 0.05 for a in (0, 2))]:
+                joined.remove(k)
+                lo, hi, g = [min(lo[a], k[0][a]) for a in range(3)], [max(hi[a], k[1][a]) for a in range(3)], g + k[2]
+            joined.append((lo, hi, g))
+        boxes = joined
+    for (x0, y0, z0), (x1, y1, z1), g in boxes:
+        wide, narrow, high = max(x1 - x0, z1 - z0), min(x1 - x0, z1 - z0), y1 - y0      # (its own height: the height map takes a rock's top for ground)
+        if high < UP or narrow > SMALL or (wide > SMALL and high > LOW):
             continue
         under = {(x, z) for x in range(area_rules.cell_of(x0 + 0.05, z0)[0], area_rules.cell_of(x1 - 0.05, z0)[0] + 1)
                  for z in range(area_rules.cell_of(x0, z0 + 0.05)[1], area_rules.cell_of(x0, z1 - 0.05)[1] + 1)}
@@ -124,7 +136,7 @@ def drop_file(path, free, plants=frozenset()):
             if 'indices' not in p or not (may_go(name(p)) or (i, n) in stray):
                 continue
             pos, idx = read(m, p)
-            gone = loose(pos, idx, free) if may_go(name(p)) else stray[(i, n)]
+            gone = loose(pos, idx, free, whole=scenery_kinds.kind(name(p)) == 'prop') if may_go(name(p)) else stray[(i, n)]
             if not gone:
                 continue
             keep = [k for t in range(0, len(idx) - 2, 3) if t not in gone for k in idx[t:t + 3]]
