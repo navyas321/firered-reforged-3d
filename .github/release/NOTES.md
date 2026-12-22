@@ -181,34 +181,15 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Faults we know of:**
 
 - Maps: Grass lies in flat squares and sheets with straight or stepped edges on dirt and sand, in Viridian City and on Routes 3, 4, 14, 19 and 22. Some slopes end in torn edges, as at Viridian City's west exit.
-- Maps: Most of Cinnabar's Pokémon Mansion is missing, and some of Saffron City's gate houses are missing or stand as plain houses.
-- Maps: Route 1: a ledge's end is a torn brown wedge. Short grooves and trenches cross a few paths beside ledges (Route 4, Route 22).
 - Pallet Town: The pond's bank wall is two flat tones, with a flat lime slab at its foot.
 - Maps: Past some maps' edges the sea ends in a hard straight line or lies in flat sheets with straight seams, as seen from Vermilion City and Routes 12, 14 and 19.
 - Caves: Torn, folded pale sheets lie on Victory Road 1F's floor, and loose tan sheets on Mt. Moon B1F and B2F.
-- Route 4: Torn brown and lime sheets patch the ground beside the Mt. Moon gate.
-- Fuchsia City: A sunken trench with a dark striped face crosses the paving before the Pokémon Center, and a dark square pit with bare wood sides lies beside a pen.
 - Cerulean Cave: 1F's grey floor shows flat straight-edged sheets.
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
-- Caves: Seafoam Islands B3F: parts of the floor are steep, ragged plates.
-- Celadon City: At the fountain a large tan slab lies over the way and hides RED, and flat slabs fill the basin.
-- Maps: Saffron City's connection road: a flat sheet of grass slants up beside the road, and see-through sheets hang over it near the camera.
-- Maps: Route 21: torn wedges of sand lie at the edges of the ground slabs.
-- Maps: Pewter City: rocks stand in front of the museum's door.
-- Maps: Saffron City: the houses south of the road are plain stand-ins.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
-- Maps: Far land beside the sea (Bond Bridge, Water Path, Tanoby, Kindle Road) can show a flat edge with no wall down to the water.
-- Maps: Some gate arches (Route 10, Route 23) are filled with plank slabs.
-- Maps: Route 12's pier shows floating lime strips and small holes under the deck.
-- Maps: Route 16's east gate shows a dark standing slab and a loose fence rail near the Celadon border.
-- Maps: Some fences are drawn twice, with lone posts or loose rails.
-- Maps: Viridian Forest shows some tall bare trunks with no crowns.
-- Maps: Safari Zone East's hill foot is drawn as rows of lime rock lumps.
-- Sevii Islands: Some island pads show brown striped slabs in their banks, and some lawns have square notches beside water.
 - Rooms: Some furniture is a plain block or left out: the first-aid box beside the nurse, some machines, counters and plants, elevator doors, and a few things on the S.S. ANNE's deck.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
-- Maps: Vermilion City's quay: a torn orange wedge at the far end of the gangway, loose green cubes at its foot, and tile slabs lying over the quay.
 
 **Not built yet:**
 

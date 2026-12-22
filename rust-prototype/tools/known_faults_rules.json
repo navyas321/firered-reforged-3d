@@ -6,11 +6,11 @@
     "galarian-and-other-megas": "owner D-108: only the forms Let's Go or Brilliant Diamond have come in; the rest are left out on purpose (R15, no record)"
   },
   "queue_signature": [
-    {"match": "^look\\|route21-sand-wedges$", "entry": "route21-sand-wedges"},
-    {"match": "^look\\|pewter-museum-rocks$", "entry": "pewter-museum-rocks"},
-    {"match": "^look\\|saffron-row-stand-ins$", "entry": "saffron-row-stand-ins"},
+    {"match": "^look\\|route21-sand-wedges$", "not_a_fault": "mended in 1.3.2"},
+    {"match": "^look\\|pewter-museum-rocks$", "not_a_fault": "mended in 1.3.2"},
+    {"match": "^look\\|saffron-row-stand-ins$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^look\\|route8-lawn-over-red$", "entry": "route8-lawn-over-red"},
-    {"match": "^look\\|lavender-tower$", "entry": "lavender-tower"},
+    {"match": "^look\\|lavender-tower$", "not_a_fault": "mended in 1.3.2"},
     {"match": "^beat-timeout\\|icefall_cave_entrance\\|OwnScene_RepelAgain_Max$", "not_a_fault": "the play-test walker surfing at (17,20)-(17,21) in the Icefall Cave entrance met the repel prompt over and over (test record, not a game fault)"},
     {"match": "^look\\|icefall_cave_1f\\|ice-does-not-slide$", "not_a_fault": "fixed by #1223: the player slides on the Icefall Cave's ice"},
     {"match": "^look\\|trees-left-for-decision\\|", "not_a_fault": "fixed by #1294 and #1298: the low-crown cut runs on every tree"},
