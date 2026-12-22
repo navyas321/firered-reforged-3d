@@ -65,6 +65,9 @@ pub fn fanfare_of(song: u16) -> (u16, u32) {
     (song_number(found.0).unwrap_or(0), found.1)
 }
 
+/// CRY_VOLUME_RS (include/constants/sound.h): the volume of the POKeDEX's cry (CRY_VOLUME, the others', is 120).
+pub const CRY_VOLUME_RS: u32 = 125;
+
 /// `CRY_MODE_*` (include/constants/sound.h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CryMode {
@@ -771,6 +774,13 @@ impl Sounds {
     }
     /// A cry by internal species number and occasion. The music is turned down while it plays (not for DOUBLES).
     pub fn cry(&mut self, species: u16, mode: CryMode, pan: i32) {
+        self.cry_with(species, mode, pan, None, mode.ducks());
+    }
+    /// The POKeDEX's cry (PlayCry_NormalNoDucking, pokedex_screen.c 1758: CRY_VOLUME_RS, the music not turned down).
+    pub fn cry_no_ducking(&mut self, species: u16) {
+        self.cry_with(species, CryMode::Normal, 0, Some(CRY_VOLUME_RS), false);
+    }
+    fn cry_with(&mut self, species: u16, mode: CryMode, pan: i32, volume: Option<u32>, ducks: bool) {
         self.note(Request::Cry { species, mode, pan });
         let Some(id) = cry_id(species) else { return };
         let Some(clip) = self.bank.cry(id) else { return };
@@ -783,8 +793,8 @@ impl Sounds {
         let fade_frames60 = if n.release == 0 { 0.0 } else { (1024f64.ln() / (256.0 / f64::from(n.release)).ln()).ceil() };
         let total = (sample_frames60.min(f64::from(n.length) + fade_frames60)).ceil() as u32;
         self.cry_left = total;
-        self.ducking = mode.ducks();
-        let gain = volume_gain(self.sound_volume) * n.volume as f32 / 127.0;
+        self.ducking = ducks;
+        let gain = volume_gain(self.sound_volume) * volume.unwrap_or(n.volume) as f32 / 127.0;
         self.mixer.play(Play {
             key: 10_000 + u32::from(id),
             kind: Kind::Cry,

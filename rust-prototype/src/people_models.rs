@@ -10,7 +10,7 @@
 //! - a thing of Let's Go's field objects: `thing_<name>` (import_letsgo_things.py);
 //! - a Pokemon: its species key (`SPECIES_NIDORAN_F` is `nidoran_f`, as models::species_key).
 use serde::Deserialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 #[derive(Deserialize)]
@@ -98,14 +98,41 @@ pub struct Row {
     /// picture's model (a RANGER has no model of its own: its row is only a stand-in).
     #[serde(default)]
     pub own: bool,
+    /// The class's own model from Brilliant Diamond (bd-trainer-classes): the catalog key of the person Setup makes from the player's Brilliant Diamond files
+    /// (`bd_trainer_...`). Where the catalog holds it the row is the class's own model on the map and in a battle (as `own` says); where it does not, the row is
+    /// what `pack` and `own` say: the Let's Go stand-in.
+    #[serde(default)]
+    pub bd: Option<String>,
     #[serde(skip)]
     key: Option<String>,
 }
 impl Row {
-    /// The catalog key of the model that draws this kind, if a model does.
+    /// The catalog key of the model that draws this kind, if a model does: the Brilliant Diamond person when the catalog holds it, else the pack's.
     pub fn key(&self) -> Option<&str> {
-        self.key.as_deref()
+        self.key_in(bd_held)
     }
+    /// `key` against a given test of which Brilliant Diamond people are held.
+    pub fn key_in(&self, held: impl Fn(&str) -> bool) -> Option<&str> {
+        self.bd.as_deref().filter(|k| held(k)).or(self.key.as_deref())
+    }
+    /// Whether the row is the CLASS's own model (see `own`): marked so, or a Brilliant Diamond person the catalog holds.
+    pub fn is_own(&self) -> bool {
+        self.is_own_in(bd_held)
+    }
+    /// `is_own` against a given test of which Brilliant Diamond people are held.
+    pub fn is_own_in(&self, held: impl Fn(&str) -> bool) -> bool {
+        self.own || self.bd.as_deref().is_some_and(held)
+    }
+}
+/// The prefix of the keys Setup holds Brilliant Diamond's people under (`bdsp_people.BD_PREFIX`).
+pub const BD_PREFIX: &str = "bd_trainer_";
+static BD_HELD: OnceLock<BTreeSet<String>> = OnceLock::new();
+/// The catalog says which Brilliant Diamond people it holds (called once, with every key of the catalog): a row with a `bd` key held here is drawn by it.
+pub fn hold_bd_models<'a>(keys: impl IntoIterator<Item = &'a String>) {
+    let _ = BD_HELD.set(keys.into_iter().filter(|k| k.starts_with(BD_PREFIX)).cloned().collect());
+}
+fn bd_held(key: &str) -> bool {
+    BD_HELD.get().is_some_and(|set| set.contains(key))
 }
 pub struct Table {
     pub player_pack: String,
@@ -199,18 +226,18 @@ impl Table {
     pub fn row(&self, graphics: &str) -> Option<&Row> {
         // A trainer of a class with a model of its own (`own_class_graphics`): "<picture>~<TRAINER_PIC_...>" is drawn by the class's row.
         if let Some((_, pic)) = graphics.split_once(CLASS_MARK) {
-            return self.pics.get(pic).filter(|r| r.own);
+            return self.pics.get(pic).filter(|r| r.is_own());
         }
         self.kinds.get(self.kind(graphics))
     }
     /// The picture a placed trainer of class picture `pic` is drawn by on the map: its own walking picture `graphics` marked with the class when the
     /// class's row has a model of its own, else `graphics` as it is.
     pub fn own_class_graphics(&self, graphics: &str, pic: &str) -> String {
-        if self.pics.get(pic).is_some_and(|r| r.own && r.key().is_some()) { format!("{graphics}{CLASS_MARK}{pic}") } else { graphics.to_string() }
+        if self.pics.get(pic).is_some_and(|r| r.is_own() && r.key().is_some()) { format!("{graphics}{CLASS_MARK}{pic}") } else { graphics.to_string() }
     }
     /// Whether the class picture `pic` is drawn by a model of its own (its row's `own`): its battle takes the class's model before the person's.
     pub fn is_own_class(&self, pic: &str) -> bool {
-        self.pics.get(pic).is_some_and(|r| r.own && r.key().is_some())
+        self.pics.get(pic).is_some_and(|r| r.is_own() && r.key().is_some())
     }
     pub fn drawn(&'static self, graphics: &str) -> Drawn {
         match self.row(graphics) {
@@ -584,6 +611,22 @@ mod tests {
     }
     /// BL-3184: every row says its kind (person, Pokemon or thing); a row without one, or with one its source cannot make, fails the
     /// table; and the kind decides: a person is a Let's Go trainer or a script's picture, a Pokemon's row names a species.
+    /// bd-trainer-classes: a class row that names a Brilliant Diamond person is that person (and the class's own model, on the map and in a battle) only where the
+    /// catalog holds it; where it does not, the row is the Let's Go stand-in it was, and not the class's own.
+    #[test]
+    fn a_row_with_a_brilliant_diamond_person_is_that_person_only_where_it_is_held() {
+        let json = r#"{"player":{"key":"red","pack":"tr0022_00_red"},"aliases":{},"kinds":{},"pics":{"TRAINER_PIC_AROMA_LADY":{"kind":"person","pack":"tr0063_00_adultf","bd":"bd_trainer_aroma_lady"},"TRAINER_PIC_BEAUTY":{"kind":"person","pack":"tr0033_00_woman"}}}"#;
+        let t = parse(json).expect("the table");
+        let row = &t.pics["TRAINER_PIC_AROMA_LADY"];
+        assert_eq!(row.key_in(|_| false), Some("tr0063_00_adultf"), "no Brilliant Diamond files: the Let's Go stand-in");
+        assert!(!row.is_own_in(|_| false), "and not the class's own model");
+        assert_eq!(row.key_in(|k| k == "bd_trainer_aroma_lady"), Some("bd_trainer_aroma_lady"));
+        assert!(row.is_own_in(|k| k == "bd_trainer_aroma_lady"), "with them the person is the class's own model");
+        assert_eq!(row.key_in(|k| k == "bd_trainer_somebody_else"), Some("tr0063_00_adultf"), "another person held is not this row's");
+        let plain = &t.pics["TRAINER_PIC_BEAUTY"];
+        assert_eq!(plain.key_in(|_| true), Some("tr0033_00_woman"), "a row with no Brilliant Diamond person never changes");
+        assert!(!plain.is_own_in(|_| true));
+    }
     #[test]
     fn every_row_says_what_it_is() {
         let ok = r#"{"player":{"key":"red","pack":"tr0022_00_red"},"aliases":{},"kinds":{"X":{"kind":"thing","pack":"ob0204_00_monsterball"}}}"#;

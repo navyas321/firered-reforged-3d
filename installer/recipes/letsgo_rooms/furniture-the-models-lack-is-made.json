@@ -1,0 +1,30 @@
+{
+  "id": "furniture-the-models-lack-is-made",
+  "areas": [
+    "CeladonCity_DepartmentStore_1F",
+    "CeladonCity_DepartmentStore_2F",
+    "CeladonCity_DepartmentStore_3F",
+    "CeladonCity_DepartmentStore_4F",
+    "CeladonCity_DepartmentStore_5F",
+    "RocketHideout_B1F",
+    "RocketHideout_B2F",
+    "RocketHideout_B4F",
+    "SSAnne_Deck",
+    "SilphCo_10F",
+    "SilphCo_11F",
+    "SilphCo_1F",
+    "SilphCo_2F",
+    "SilphCo_3F",
+    "SilphCo_4F",
+    "SilphCo_5F",
+    "SilphCo_6F",
+    "SilphCo_7F",
+    "SilphCo_8F",
+    "SilphCo_9F",
+    "TrainerTower_Lobby",
+    "TrainerTower_Roof"
+  ],
+  "changes": "A piece of FireRed's furniture that no part of Let's Go's names is made for its cells, not left as a plain block: the ship deck's portholes, cabin doors, barrels and crates, and a lift's doors where the building's model has none; each made piece takes the colour of FireRed's own tile under it",
+  "gains": "portholes, cabin doors, barrels, crates and lift doors drawn where FireRed has them",
+  "at": "1.3.2"
+}

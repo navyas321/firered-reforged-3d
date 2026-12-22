@@ -2,6 +2,7 @@
 under 1 GB) no longer start from the wet rules' 19.4 GB and run one at a time, and a map gate no longer takes a walls worker's small peak as a map's figure.
 Run: python -m pytest tools/letsgo/test_gate_figures.py"""
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))

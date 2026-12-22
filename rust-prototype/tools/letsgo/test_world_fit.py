@@ -158,3 +158,18 @@ def test_every_group_of_a_building_an_entry_took_moves_with_it_when_its_front_li
     assert not rep['buildings_without_door'] and not rep['gone_parts'] and not rep['gone_buildings'], (rep['buildings_without_door'], rep['gone_parts'])
     assert shift(body) == shift(roof) == shift(porch) != (0.0, 0.0), 'the whole building moves with its door'
     assert {tuple(k) for k in rep['placed_parts']} == {(1, 0), (2, 0), (3, 0)}, 'and every group of it is a placed part'
+
+
+def test_a_sevii_islands_port_is_an_entry_of_a_building_only_when_asked():
+    # BUG-2cf6cddb (Q4): the arrow warp at the end of an island's pier (into the ferry harbour) has FireRed's port behind it; with `ports` it is a house's entry facing
+    # the arrow's side, as the islands' houses are; without, no building stands on it (the Route 25 house on Birth Island's pier).
+    tiles = ['.....', '.....', '.....']
+    behaviours = [0] * 15
+    behaviours[1 * 5 + 2] = 0x65      # a south arrow warp on (2, 1)
+    fm = dict(id='island', tiles=tiles, behaviors=behaviours, connections=[], warps=[dict(at=[2, 1], map='island_harbor')])
+    maps = dict(island=fm, island_harbor=dict(id='island_harbor', indoor=False, tilesets=['primary/general', 'secondary/island_harbor'], connections=[]))
+    assert world_fit.entries(fm, maps) == []
+    got = world_fit.entries(fm, maps, ports=True)
+    assert [(e['cells'], e['kind'], e['arrow']) for e in got] == [([(2, 1)], 'house', 'down')]
+    behaviours[1 * 5 + 2] = 0x60      # not an arrow warp: still no entry
+    assert world_fit.entries(fm, maps, ports=True) == []

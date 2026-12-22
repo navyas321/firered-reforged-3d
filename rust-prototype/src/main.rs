@@ -54,6 +54,7 @@ mod trade_scene;
 mod hatch_screen;
 mod after_catch;
 mod closing_card;
+mod ui_cries;
 mod scripted_battle;
 mod teachy_tv;
 mod teachy_tv_bag;
@@ -1450,6 +1451,7 @@ fn main() {
         .init_resource::<evolution_screen::ClockHeld>()
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, closing_card::draw)
+        .add_systems(Update, (ui_cries::summary, ui_cries::dex, ui_cries::learned_fanfare))
         .add_systems(Update, keep_region_section)
         .init_resource::<evolution_screen::Stage>()
         .init_resource::<trade_cable_screen::CableUi>()

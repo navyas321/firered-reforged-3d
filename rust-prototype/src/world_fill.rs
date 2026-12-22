@@ -757,6 +757,12 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
+/// sevii-pad-planks: whether the game's own face quads (the ground it draws on a blocked or steep cell) wear the made rock rather than the cliff picture. True on a map the
+/// Sevii rule made (the importer lists the cells its made cliff stands on, `made_rock`): the brown striped plank strips beside the banks of Sevii pads were those faces.
+pub fn game_face_is_made_rock(made_rock: &std::collections::HashSet<(i32, i32)>) -> bool {
+    !made_rock.is_empty()
+}
+
 /// gate-arch-planks: how deep behind a cave door (MB_CAVE_DOOR) on a map that is no cave the rock cells that show through the arch are dark, tiles.
 pub const DOOR_INSIDE_DEPTH: i32 = 3;
 /// gate-arch-planks (Route 23's and Route 10's cave gates): the rock cells inside the arch of a cave door on a map that is no cave. FireRed shows the inside of a
@@ -1165,7 +1171,15 @@ mod tests {
         border_cells(world, &[id.to_string()], &[(id.to_string(), bevy::math::Vec3::ZERO)], &|_| false, 3)
     }
 
-    /// BUG-5d7e1a40: where FireRed's border block is the sea (0x1d9: Route 19, Route 20, Vermilion and the other sea routes) the fill past an open edge
+    /// sevii-pad-planks: a map with a made Sevii cliff draws the game's face quads in the made rock; a map with none keeps the cliff picture.
+    #[test]
+    fn the_games_face_quads_wear_the_made_rock_on_a_sevii_made_map_only() {
+        let mut rock = std::collections::HashSet::new();
+        assert!(!game_face_is_made_rock(&rock), "no made rock: the cliff picture stays");
+        rock.insert((3, 4));
+        assert!(game_face_is_made_rock(&rock), "a made cliff stands on the map");
+    }
+
     /// gate-arch-planks: Route 23's and Route 10's cave gates showed brown planks in the arch (the cliff picture on the blocked cells behind the door).
     /// Those cells are the door's inside, dark; a cell one walks on, or one beside the gate, is not.
     #[test]
@@ -1180,6 +1194,7 @@ mod tests {
         assert!(door_inside_cells(world.map("viridian")).is_empty(), "a map with no cave door has none");
     }
 
+    /// BUG-5d7e1a40: where FireRed's border block is the sea (0x1d9: Route 19, Route 20, Vermilion and the other sea routes) the fill past an open edge
     /// is sea, not grass: every cell of such a map's fill says so, and none of them stands a tree.
     #[test]
     fn a_map_whose_border_is_the_sea_has_a_sea_fill() {

@@ -2727,6 +2727,7 @@ pub(super) fn setup(
         }
     }
     let _ = HELD_KEYS.set(catalog.0.keys().cloned().collect());
+    firered_native_prototype::people_models::hold_bd_models(catalog.0.keys());      // the trainer classes Brilliant Diamond's people draw (bd-trainer-classes)
     let key = args.iter().position(|a| a == "--model-key").and_then(|i| args.get(i + 1)).map_or("red", String::as_str);
     assert!(catalog.0.contains_key(key), "Unknown preview model {key}");
     spawn(&mut c, &catalog, key, Role::Player, Vec3::ZERO);

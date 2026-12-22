@@ -502,7 +502,7 @@ def deck_samples(layers):
     return {k for k, items in layers.items() if any(c == 'land' and scenery_kinds.kind(n.split('|')[0]) == 'bridge' for _, c, n in items)}
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
@@ -517,7 +517,9 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     surface, or left to the kit grass where that is grass); a blocked cell R2 did not reshape is still left to the game. Never in a cave (the
     game draws no ground on a cave's blocked cells) and never on water.
     bank-loose-parts (the pier's half cell): `decks`, a set, is filled with the samples (j, i) a model's own deck (a bridge piece) covers; `write_walk`
-    draws no walk surface over them."""
+    draws no walk surface over them.
+    BUG-ff9383fb (Vermilion's quay): `covered` (a dict, filled in place) names, for each cell laid that kept some of the town's own ground, the samples
+    (dj, di) that ground covers: write_walk lays the cell over the others only, never a second layer of paving over the town's."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = classes(files, w, h, res)
     if decks is not None and not cave:
@@ -526,6 +528,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
     fill = dry_cells(fm) if dry else None
     surface = {}      # cell -> material of the top land sample (walk surfaces only; grass is noted as None)
+    floors = {}       # cave-floor-quads: the same, of the cells whose material is a floor's (kind ground or paving), never a cliff's
     for (j, i), items in layers.items():
         top = max(items)
         if top[1] != 'land':
@@ -534,6 +537,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
         short = top[2].split('|')[0]
         if is_walk_surface(short) or cave:
             surface.setdefault(cell, top[2])
+            if cave and scenery_kinds.kind(picture_part(top[2], True), True) in ('ground', 'paving'):
+                floors.setdefault(cell, top[2])
         elif scenery_kinds.is_grass(short):
             surface.setdefault(cell, None)
     needs = {}
@@ -543,6 +548,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
             if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
                 continue
             n = 0
+            have = set()
             for dj in range(res):
                 for di in range(res):
                     j, i = z * res + dj, x * res + di
@@ -556,9 +562,15 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
                         continue                      # a thing stands there: class B, the fill rules' (R6)
                     if not ground or (top is not None and top[1] == 'water'):
                         n += 1
-            if n > 0:      # any sample without ground: a cell that kept some of the model's ground and lost the rest was left a bare tooth where the lost part met the water (Vermilion's quay, 12-10)
+                    else:
+                        have.add((dj, di))
+            if n > 0:
+                if covered is not None and have:
+                    covered[(x, z)] = have      # any sample without ground: a cell that kept some of the model's ground and lost the rest was left a bare tooth where the lost part met the water (Vermilion's quay, 12-10)
                 needs[(x, z)] = n
     quads, grass = [], []
+    if cave and floors:
+        surface = floors      # a hole cell's floor wears the floor's material; a cliff's is a wall's (a cave with no floor material of its own keeps the rock)
     for (x, z) in sorted(needs):
         best = None
         for (sx, sz), mat in surface.items():
@@ -594,6 +606,7 @@ def corner_height(res, grid, tiles, cx, cz, dx, dz, closed='W'):
     return terrain.sample(res, grid, x, z)
 
 
+CAVE_RISE_CAP = 0.3      # cave-floor-quads: the most a cave floor's quad rises inside its one cell
 QUAD_OVER = 0.05      # how far a walk quad may stand over the grid at a sample inside its own cell
 
 
@@ -627,7 +640,12 @@ def riser_faces(cx, cz, flat, size, deep):
     return faces
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None):
+def lattice_samples(k, res):
+    """The samples of a cell's row (or column) the lattice piece `k` of `write_walk` lies over: the end pieces one sample, the others the two they join."""
+    return (0,) if k == 0 else (res - 1,) if k == res else (k - 1, k)
+
+
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tiles=None, risers=False, size=None, deep=None, closed='W', decks=None, cuts=None, covered=None, rise_cap=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
     `flat` ({cell: y}): a cell in it is drawn flat at that height (a pond's bed), not at the grid's.
     `risers` (one-island-slits): between two flat cells of different heights the higher one has an upright face down to the lower, and a flat cell on the map's border (`size` =
@@ -636,6 +654,10 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     `cuts` ({cell: eased corners}, hole_outline): a flat cell's polygon has each of those corners cut across (sevii-lawn-holes: the bed ends where the lid and the bank do).
     `decks` (bank-loose-parts, `deck_samples`): the samples a model's own deck covers: a cell over some of them is laid only over the others, its quads ending exactly on
     the deck's edge (a sample line); a cell over all of them is not laid. The walking heights are the grid's, as for a whole cell.
+    `rise_cap` (cave-floor-quads, a cave's floor): no quad rises more than this inside its one cell. A cell whose corners differ by more has its corners held to the band that
+    starts at the lowest ground the player stands on inside it, within the cap: the floor it lays is one step of a floor, not a ramp or a sheet standing on its edge.
+    `covered` (BUG-ff9383fb, `plan_walk`'s): {cell: {(dj, di)}} the samples of a cell the town's own ground covers; the cell is laid on the sample lattice
+    and a piece of the lattice whose samples are all covered is not written, so no second layer of paving lies over the town's.
     Returns the glb's manifest info, or None when there are no quads."""
     if not quads:
         return None
@@ -664,13 +686,14 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
         for cx, cz in cells:
             corners = [(cx + dx, (flat[(cx, cz)] if flat and (cx, cz) in flat else corner_height(res, grid, tiles, cx, cz, dx, dz, closed) + lift), cz + dz)
                        for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5))]
+            have = (covered or {}).get((cx, cz)) if not (flat and (cx, cz) in flat) else None
             under = {(a, b) for a in range(res) for b in range(res) if (cz * res + b, cx * res + a) in decks} if decks and not (flat and (cx, cz) in flat) else set()
             if under:
                 # the deck carries part of this cell: a quad for each sample it does not carry, its corners on the sample lines at the grid's height
                 quads_at = [[(cx - 0.5 + a / res, corner_height(res, grid, tiles, cx, cz, -0.5 + a / res, -0.5 + b / res, closed) + lift, cz - 0.5 + b / res)
                              for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
                             for b0 in range(res) for a0 in range(res) if (a0, b0) not in under]
-            elif not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners]):
+            elif have or (not (flat and (cx, cz) in flat) and quad_over_samples(res, grid, cx, cz, [c[1] for c in corners])):
                 # The quad stands over the ground the player is stood on inside this cell (a shore: the corners read the land beside it, the cell's own
                 # samples are lower): laid on the grid's own sample lattice, each vertex at the grid's height, so no sample of it is over the player.
                 xs = [cx - 0.5] + [cx - 0.5 + (k + 0.5) / res for k in range(res)] + [cx + 0.5]
@@ -679,11 +702,17 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
                 edge = lambda k, n: (-0.5 if k == 0 else 0.5 if k == n - 1 else 0)
                 quads_at = [[(xs[a], corner_height(res, grid, tiles, cx, cz, edge(a, len(xs)), edge(b, len(zs)), closed) + lift, zs[b])
                              for a, b in ((a0, b0), (a0 + 1, b0), (a0 + 1, b0 + 1), (a0, b0 + 1))]
-                            for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)]
+                            for b0 in range(len(zs) - 1) for a0 in range(len(xs) - 1)
+                            if not (have and all((m, k) in have for m in lattice_samples(b0, res) for k in lattice_samples(a0, res)))]
             else:
                 quads_at = [corners]
                 if cuts and flat and (cx, cz) in flat and (cx, cz) in cuts:
                     quads_at = [[(px, flat[(cx, cz)], pz) for px, pz in hole_outline.cell_outline((cx, cz), cuts[(cx, cz)])]]
+            if rise_cap is not None and not (flat and (cx, cz) in flat) and max(c[1] for c in corners) - min(c[1] for c in corners) > rise_cap:
+                # the band starts at the lowest ground the player stands on inside the cell (never over it, so nobody sinks into the floor), and is `rise_cap` deep
+                lo = min(terrain.sample(res, grid, cx - 0.5 + (k + 0.5) / res, cz - 0.5 + (m + 0.5) / res) for k in range(res) for m in range(res)) + lift
+                hi = lo + rise_cap
+                quads_at = [[(x, min(hi, max(lo, y)), z) for x, y, z in four] for four in quads_at]
             for four in quads_at:
                 base = len(pos)
                 for x, y, z in four:
@@ -715,10 +744,28 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
 
 
-def write_stairs(path, tops, risers, rates):
+def _picture_material(j, name):
+    """The first material of the parsed glb `j` that has a base colour picture and is called `name` or `name|...` (a joined material name keeps the first part's
+    name where a rule writes one part alone), exact names first; None when there is none."""
+    have = [m for m in j.get('materials', []) if 'baseColorTexture' in m.get('pbrMetallicRoughness', {})]
+    return next((m for m in have if m.get('name') == name), None) or next((m for m in have if m.get('name', '').startswith(name + '|')), None)
+
+
+def _has_picture(path, name):
+    """True when the glb at `path` holds a material called `name` (or `name|...`) that has a base colour picture."""
+    try:
+        j, _, _ = _read(path)
+    except (OSError, ValueError, KeyError):
+        return False
+    return _picture_material(j, name) is not None
+
+
+def write_stairs(path, tops, risers, rates, files=()):
     """`<map>_stairs.glb` (CAVE-FALLS-STAIRS part S): a cave's treads. `tops`: [((x0, z0, x1, z1, y), material)] each a level quad; `risers`: [((x0, z0, x1, z1, y0, y1),
     material)] each an upright quad on the line from (x0, z0) to (x1, z1), from y0 up to y1. A material's picture is taken from `rates[material]` = (rate, source file)
-    as write_walk does (none: a plain quad). Returns the glb's manifest info, or None when there is nothing to write."""
+    as write_walk does. A material with no rate takes the picture of the material of that name in the first of `files` that has one (Cerulean Cave's white
+    stairs: a tread's material with no rate was written with no picture and drew plain white); none anywhere: a plain quad. Returns the glb's manifest info, or None
+    when there is nothing to write."""
     if not tops and not risers:
         return None
     g = gf2glb.GLB()
@@ -729,13 +776,16 @@ def write_stairs(path, tops, risers, rates):
     for quad, mat in risers:
         by_mat.setdefault(mat, ([], []))[1].append(quad)
     prims = []
+    named = plain = 0      # quads whose picture was found by the material's name / left with none
     for n, (mat, (flat, upright)) in enumerate(sorted(by_mat.items())):
         r = rates.get(mat)
-        src = r[1] if r else None
+        src = r[1] if r else next((f for f in files if _has_picture(f, mat)), None)
+        named += (not r and src is not None) * (len(flat) + len(upright))
+        plain += (src is None) * (len(flat) + len(upright))
         png = None
         if src:
             j, b, start = _read(src)
-            m = next((m for m in j['materials'] if m.get('name') == mat), None)
+            m = next((m for m in j['materials'] if m.get('name') == mat), None) or _picture_material(j, mat)
             tex = m and m['pbrMetallicRoughness'].get('baseColorTexture')
             if tex is not None:
                 image = j['images'][j['textures'][tex['index']]['source']]
@@ -767,7 +817,7 @@ def write_stairs(path, tops, risers, rates):
     g.j['nodes'].append(dict(name='cave_stairs', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
-    return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
+    return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[], named=named, plain=plain)
 
 
 def one_water(has_sea, ponds, sea_levels):
