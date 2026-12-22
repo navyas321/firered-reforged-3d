@@ -79,5 +79,15 @@ def covered(plan, chosen):
     return out
 
 
+def claim(heights, lowered, planned):
+    """The plan's cells `planned` are its own: covered whole, listed as the height file's `fence` (no fill there, and write_walls leaves them out of <map>_walls.json,
+    so the game stands no filler on them), and taken out of the cells the D-260 step lowered (`lowered`), which are given their old cover back when nothing is
+    drawn on them."""
+    for x, z in planned:
+        heights['cover'][z][x] = 1.0
+        lowered.pop((x, z), None)
+    heights['fence'] = sorted(list(c) for c in planned)
+
+
 def seat(run, ground):
     return dict(run, ground=ground, posts=[(x, ground(x, z), z) for x, _, z in run['posts']])

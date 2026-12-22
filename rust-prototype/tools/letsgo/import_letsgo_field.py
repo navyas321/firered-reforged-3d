@@ -6709,9 +6709,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     fence_donors = fence_apply.donors(fence_plan_, things_by_model, {r['model'] for r in rows}) if fence_plan_ else {}
     if fence_plan_:
         planned = fence_apply.covered(fence_plan_, fence_donors)
-        for x, z in planned:
-            heights['cover'][z][x] = 1.0
-        heights['fence'] = sorted(list(c) for c in planned)
+        fence_apply.claim(heights, lowered, planned)
         log(f"{mid}: fences: {sum(1 for r in fence_plan_['runs'] if r['source'] == 'model')} run(s) keep the model's fence, {len(fence_donors)} made anew, {len(planned)} cell(s)")
     for s in report['signs']:      # OWN-SIGN: the map's own sign stands on this cell; no fill lays a second one
         x, z = s['cell']
@@ -7942,7 +7940,7 @@ def walls_without_no_cube(out, mid, cells, hj):
     cell that has its stone must not be in the file (and a cell the models own fence is, `model_fence` of the height file: the game's pickets would be a second fence): a cell the rule gave no cube (`no_cube` of the height file: a building body FireRed has more of than Let's Go draws)
     and a cell a Let's Go rock is drawn on (a `fill` of kind rock that is `drawn`: a mound or a whole rock; its cover is 1.0 and the file put the cube back under it).
     Rewrites the file without them and returns the cells left."""
-    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
+    skip = {tuple(c) for c in hj.get('no_cube', [])} | {tuple(c) for c in hj.get('model_fence', [])} | {tuple(c) for c in hj.get('fence', [])} | {tuple(c) for c in hj.get('rock_boxes', [])} | drawn_rock_cells(hj) | {tuple(c) for c in hj.get('hill', [])}
     if not skip or not ({tuple(c) for c in cells} & skip):
         return cells
     left = [c for c in cells if tuple(c) not in skip]
