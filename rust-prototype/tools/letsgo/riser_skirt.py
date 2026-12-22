@@ -642,12 +642,20 @@ class Looks:
         return r[len(r) // 2] if r else 1.0 / wet_rules.SIDE_UV
 
 
-def bank_pick_by_level(files):
+def bank_pick_by_level(files, bank=None):
     """`face -> wet_rules.bank_material(files, face[4])`, the answer kept for each level `face[4]`: the pick reads every triangle of every file, and a map's faces stand at a few levels
     (it was asked once for each face, Route 2's cliffs and the like). The files do not change while the faces are looked at."""
     kept = {}
+    # design-banks (D-1349): where the map's shore was planned (`bank`, its <map>_bank.glb), a skirt face wears the material of the run it stands by
+    runs = []
+    if bank and os.path.exists(bank):
+        for mat, t in ((m, t) for _, m, t in world_fit.glb_triangles(bank, materials=True)):
+            runs.append((sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3, mat))
 
     def pick(face):
+        if runs:
+            x, z = (face[0][0] + face[1][0]) / 2, (face[0][1] + face[1][1]) / 2
+            return bank, min(runs, key=lambda r: (math.hypot(r[0] - x, r[1] - z), r[2]))[2]
         level = face[4]
         if level not in kept:
             kept[level] = wet_rules.bank_material(files, level)
@@ -742,7 +750,7 @@ def apply(out, mid, fm, log=print, maps=None):
     got = got + _border_faces_of(out, mid, fm, m, maps, log)
     if not got:
         return False
-    fallback = bank_pick_by_level(files)      # import clock 1.3.1: the map's bank material is read from every file once for a level, not once for every face
+    fallback = bank_pick_by_level(files, os.path.join(out, wet_rules.BANK_FILE % mid))      # import clock 1.3.1: the map's bank material is read from every file once for a level, not once for every face
     groups = collections.OrderedDict()
     for face in got:
         pick = looks.of(face, fallback)

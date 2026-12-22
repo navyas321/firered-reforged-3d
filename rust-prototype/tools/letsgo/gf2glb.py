@@ -1626,6 +1626,7 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
     for poly, name in zip(polys, names):
         (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
     touched, opened = set(), {}
+    layer = lay.get('layer')      # G2: (x, z) -> the height of the face that is the ground there; only it is laid, what lies over it goes
     for pi, (poly, name) in enumerate(zip(polys, names)):
         if not lay['ground'](name):
             continue
@@ -1641,10 +1642,24 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
             inside_p, outside_p = split_by_squares(xz, near)
             if not inside_p:
                 continue
+            below = []
+            if layer:
+                laid_p = []
+                for piece in inside_p:
+                    mid = [sum(ws[k] for ws in piece) / len(piece) for k in range(3)]
+                    px, py, pz = (sum(mid[k] * pos[tri[k]][a] for k in range(3)) for a in range(3))
+                    at = layer(px, pz)
+                    if at is None or py < at - lay['tol']:
+                        below.append(piece)      # hidden under the laid ground: left where it is
+                    elif py <= at + lay['tol']:
+                        laid_p.append(piece)
+                lay['pieces'] = lay.get('pieces', 0) + len(laid_p)
+                inside_p = laid_p
             out_tris = []
-            for piece in inside_p + outside_p:
+            for k_p, piece in enumerate(inside_p + outside_p + below):
                 ids = [mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old) for ws in piece]
-                touched.update(ids)
+                if k_p < len(inside_p) + len(outside_p):
+                    touched.update(ids)
                 out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
             opened[(pi, t)] = out_tris
     for v in touched:

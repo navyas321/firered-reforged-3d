@@ -604,17 +604,11 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
             return k
 
         for prim in j['meshes'][node['mesh']]['primitives']:
-            a = j['accessors'][prim['attributes']['POSITION']]
-            v = j['bufferViews'][a['bufferView']]
-            step = v.get('byteStride', 12)
-            at = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
             keys = []
-            for k in range(a['count']):
-                q = struct.unpack_from('<3f', raw, at + k * step)
-                world = [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]
-                keys.append(tuple(round(c, 3) for c in world))
-                rows.append((at + k * step, a, world, keys[-1]))
-            idx = [r[0] for r in _accessor(j, bytes(raw), start, prim['indices'])] if 'indices' in prim else list(range(a['count']))
+            for off, a, q in scene_points(j, raw, start, m, prim):
+                keys.append(tuple(round(c, 3) for c in q))
+                rows.append((off, a, q, keys[-1]))
+            idx = [r[0] for r in _accessor(j, bytes(raw), start, prim['indices'])] if 'indices' in prim else list(range(len(keys)))
             for t0 in range(0, len(idx) - 2, 3):
                 for k in idx[t0 + 1:t0 + 3]:
                     parent[find(keys[k])] = find(keys[idx[t0]])
@@ -643,28 +637,39 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     return moved
 
 
+def scene_points(j, raw, start, m, prim):
+    """[(offset in `raw`, accessor, point in tiles)] of a primitive's vertices under the world matrix `m` of its node (low_over_walked._nodes). A scene file holds
+    centimetres under a root that scales them onto the tiles: a rule that compares a vertex with tiles reads it here, never from the accessor alone."""
+    a = j['accessors'][prim['attributes']['POSITION']]
+    v = j['bufferViews'][a['bufferView']]
+    step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    out = []
+    for k in range(a['count']):
+        q = struct.unpack_from('<3f', raw, at + k * step)
+        out.append((at + k * step, a, [m[r][0] * q[0] + m[r][1] * q[1] + m[r][2] * q[2] + m[r][3] for r in range(3)]))
+    return out
+
+
 def weld_cliff_lips(path, reach=0.03):
     """BUG-deb40427 (black lines along the tops of the cave walls): the model's cap and the face under it share their edge in plan but stand 0.02 apart in
     height, and the camera looks into the slit. A vertex of a `cliff` material standing no more than `reach` under another at the same x and z is raised to
-    it (only the height moves). Returns how many vertices moved."""
+    it (only the height moves). Places and heights are read through the node's parents (the scene's root holds the model in centimetres). Returns how many vertices
+    moved."""
+    import low_over_walked      # it imports this module
     with open(path, 'rb') as f:
         raw = bytearray(f.read())
     n = struct.unpack_from('<I', raw, 12)[0]
     j, start = json.loads(bytes(raw[20:20 + n])), 28 + n
-    places = collections.defaultdict(list)      # (x, z) in the file's units -> [(offset, accessor, y, unit of height)]
-    for node in j.get('nodes', []):
-        if 'mesh' not in node or 'matrix' in node or 'rotation' in node or 'children' in node:
+    places = collections.defaultdict(list)      # (x, z) in tiles -> [(offset, accessor, y, (unit of height, its zero))]
+    for i, m in list(low_over_walked._nodes(j)):
+        node = j['nodes'][i]
+        if abs(m[1][0]) > 1e-9 or abs(m[1][2]) > 1e-9 or abs(m[1][1]) < 1e-9:
             continue
-        s, t = node.get('scale', [1, 1, 1]), node.get('translation', [0, 0, 0])
         for prim in j['meshes'][node['mesh']]['primitives']:
             if not (j['materials'][prim['material']].get('name') or '').startswith('cliff'):
                 continue
-            a = j['accessors'][prim['attributes']['POSITION']]
-            v = j['bufferViews'][a['bufferView']]
-            step, at = v.get('byteStride', 12), start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
-            for k in range(a['count']):
-                x, y, z = struct.unpack_from('<3f', raw, at + k * step)
-                places[(round(x * s[0] + t[0], 3), round(z * s[2] + t[2], 3))].append((at + k * step, a, y * s[1] + t[1], (s[1], t[1])))
+            for off, a, q in scene_points(j, raw, start, m, prim):
+                places[(round(q[0], 3), round(q[2], 3))].append((off, a, q[1], (m[1][1], m[1][3])))
     moved = 0
     for held in places.values():
         top = max(y for _, _, y, _ in held)
@@ -723,7 +728,7 @@ def tongue_quads(cx, cz, sides, four):
     return out
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, tongues=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, tongues=None, lawn=False):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
@@ -764,7 +769,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
             if cave and scenery_kinds.kind(picture_part(top[2], True), True) in ('ground', 'paving'):
                 floors.setdefault(cell, top[2])
         elif scenery_kinds.is_grass(short):
-            surface.setdefault(cell, None)
+            surface.setdefault(cell, top[2] if lawn else None)
     needs = {}
     roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: water under a roof: no deck
     for z in range(h):
@@ -812,6 +817,23 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     if cave and tongues is not None:
         tongues.update(wall_tongues(fm, quads, layers, res))
     return quads, grass, rates
+
+
+def lawn_beside(path, fm, files, grid, holes, res):
+    """Route 16's dark sheet: a walked cell with samples of no model ground, whose nearest walk surface is the model's lawn, was left to the game, which draws its own
+    darker lawn there: a patch with a seam in colour. It is laid at `path` in the picture of the model's lawn beside it and its samples are no holes any more (`holes`
+    is changed in place). -> (the file's manifest info or None, the cells laid)."""
+    covered = {}
+    quads, _, rates = plan_walk(fm, files, grid, holes, res, covered=covered, lawn=True)
+    quads = [(c, m) for c, m in quads if scenery_kinds.is_grass(m.split('|')[0])]
+    info = write_walk(path, quads, rates, files, grid, res, tiles=fm['tiles'], closed=WALK_CLOSED, covered=covered)
+    if not info:
+        return None, []
+    for (cx, cz), _ in quads:
+        for dj in range(res):
+            for di in range(res):
+                holes[cz * res + dj][cx * res + di] = False
+    return info, [c for c, _ in quads]
 
 
 WALK_CLOSED = 'WX'      # the tiles a walked cell's floor does not read across: water and blocked cells (the rock beside a cave floor stands high)

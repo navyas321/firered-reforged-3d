@@ -55,6 +55,22 @@ def test_a_layer_over_blocked_cells_stays():
     assert not changed and len(over(tris, 0.5)) == 2
 
 
+def test_a_terraces_sheet_standing_out_past_where_the_ground_climbs_goes():
+    # Route 3 (x 19.5 to 20.15): the walk ground stays low into the blocked cell and climbs only in its far half; the upper sheet starts before it,
+    # a flat slab with air under it. Its part over the low half goes, the rest and the ground under it stay.
+    out = tempfile.mkdtemp()
+    floor(os.path.join(out, 't_0.glb'), [(-0.5, 4.5, -0.5, 2.5, 0.0), (2.65, 4.5, 0.5, 1.5, 0.5)])
+    with open(os.path.join(out, 't_height.json'), 'w') as f:
+        json.dump(dict(res=2, grid=[[0, 0, 0, 0, 0, 0, 0, .5, .5, .5] for _ in range(6)], holes=[]), f)
+    entry = dict(scenes=[dict(path='letsgo/t_0.glb', sha256='old')])
+    assert hung_layers.apply(out, 't', dict(tiles=TILES, map_type='MAP_TYPE_TOWN'), entry, log=lambda s: None)
+    tris = [t for _, _, t in world_fit.glb_triangles(os.path.join(out, 't_0.glb'), materials=True)]
+    top = [t for t in tris if all(v[1] > 0.4 for v in t)]
+    assert top and min(v[0] for t in top for v in t) > 2.99, top
+    assert [t for t in over(tris, 0.0) if min(v[0] for v in t) < 2.0], 'the ground under it stays'
+    assert entry['scenes'][0]['sha256'] != 'old'
+
+
 def test_raised_ground_with_nothing_under_it_stays():
     changed, tris, _ = made([(-0.5, 4.5, -0.5, 0.5, 0.5)])
     assert not changed and len(over(tris, 0.5)) == 2

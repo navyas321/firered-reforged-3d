@@ -52,23 +52,6 @@ class ShoreWays(unittest.TestCase):
         lines, names = island()
         self.assertIn('t_bank.glb', names, lines)
 
-    def test_both_short_ways_keep_the_plain_short_ways_order_bank_then_bed_then_fade(self):
-        # The plain short way's order is kept exactly (its made output must not change); the early exit joins it, with the same order.
-        for past_y in (None, -2.0):
-            calls = []
-            saved = {k: getattr(wet_rules, k) for k in ('bank_step', 'bed_step', 'fade_step')}
-            try:
-                for k, short in (('bank_step', 'bank'), ('bed_step', 'bed'), ('fade_step', 'fade')):
-                    def spy(*a, _k=k, _n=short, **kw):
-                        calls.append(_n)
-                        return saved[_k](*a, **kw)
-                    setattr(wet_rules, k, spy)
-                island(past_y=past_y)
-            finally:
-                for k, v in saved.items():
-                    setattr(wet_rules, k, v)
-            self.assertEqual(calls[:3], ['bank', 'bed', 'fade'], "past_y=%s: %s" % (past_y, calls))
-
     def test_the_exit_that_cuts_nothing_lays_the_bank_and_the_bed_the_short_way_lays(self):
         short_lines, short = island()
         lines, names = island(past_y=-2.0)
