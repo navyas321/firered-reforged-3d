@@ -693,7 +693,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         // BUG-d9bee3db (cutaway.rs EAVE_ASIDE): a roof's eave under a raised camera is cleared at the lens.
         let under = in.world_position.y;
-        if (building && under > head.y + 1.2 && under < eye.y - 1.0) {
+        if (building && under > head.y + 1.2 && (under < eye.y - 1.0 || (eye.y - head.y > 3.0 && under < eye.y - 0.2))) {
             let rel = in.world_position.xyz - eye;
             let flat_len = max(dot(line.xz, line.xz), 1e-4);
             let along = dot(rel.xz, line.xz) / flat_len;

@@ -2,6 +2,7 @@
 water pass has cut and raised that ground. The scene step lays them on the model's ground; the border and wet passes then cut and level the ground, and a decal vertex is left
 under it (thin black lines on the grass, Saffron's connection road) or over a ground that is no more. A vertex takes the nearest ground layer of the map's files within REACH of
 its height (a decal over a roof, a bridge or another floor keeps what it has), and a vertex that is already on it is not touched (its file keeps its bytes)."""
+import glb_stage
 import hashlib
 import json
 import os
@@ -51,6 +52,6 @@ def apply(out, mid, log=print):
     if total:
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
-        os.replace(mpath + '.part', mpath)
+        glb_stage.again(os.replace, mpath + '.part', mpath)
         log('%s: shadow decals laid on the finished ground: %d vertices' % (mid, total))
     return total

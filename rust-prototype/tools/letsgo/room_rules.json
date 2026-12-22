@@ -1,5 +1,14 @@
 {
  "_comment": "Maps batch 3: the rules make_room_rows.py applies, first match wins (a map with a hand row in rooms.json is never touched). `towns` gives the Let's Go town number of a FireRed town prefix; a template's {t} is that number. `named` maps are matched by their whole source name; `tilesets` is the last rule: the donor by the map's secondary tileset. An indoor map on outdoor tilesets (primary/general: the nine harbours, SSAnne_Exterior) gets no row (batch 4's).",
+ "made_skins": {
+  "_comment": "ROOMS-WHOLE rule 1: a made piece wears the room's own model's picture of its role. words: the room's material names that serve; parts: the made parts that wear it (a part not named keeps FireRed's colour)",
+  "body": {"words": ["counter", "desk", "shelf", "table"], "parts": ["body", "top", "stand", "case", "plinth", "counter", "lid", "end", "ends", "foot", "legs", "wood", "door", "panel", "box", "slat", "slats"]},
+  "metal": {"words": ["machine", "pc", "frame"], "parts": ["keys", "metal", "tank", "handle", "knob", "shaft", "pole", "post", "frame"]},
+  "glass": {"words": ["glass"], "parts": ["glass"]},
+  "cloth": {"words": ["sofa", "chair", "zabuton", "cushion"], "parts": ["seat", "pad", "cloth", "pillow", "cover"]},
+  "tread": {"words": ["stairs", "step", "floor"], "parts": ["treads"]},
+  "dark": {"words": ["display", "screen", "monitor"], "parts": ["screen", "dark", "handrail"]}
+ },
  "towns": {"ViridianCity": "t002", "PewterCity": "t003", "CeruleanCity": "t004", "LavenderTown": "t005", "VermilionCity": "t006", "CeladonCity": "t007", "FuchsiaCity": "t008", "CinnabarIsland": "t009", "SaffronCity": "t011", "Route4": "r003", "Route10": "r009"},
  "rules": [
   {"id": "center", "match": "^(?P<town>[A-Za-z0-9]+)_PokemonCenter_1F$", "needs_town": true, "letsgo": "{t}pc01/{t}pc01_00", "building": "center", "turned": true},

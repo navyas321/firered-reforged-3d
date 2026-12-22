@@ -2594,7 +2594,7 @@ def roof_tinted(rec, rgb, work):
             out = Image.merge('RGB', [g.point(lambda v, c=c: min(255, round(c * v / max(1.0, mean)))) for c in want])
             out.putalpha(p.getchannel('A'))
             out.save(os.path.join(dst + '.tmp', n))
-        os.replace(dst + '.tmp', dst)
+        glb_stage.again(os.replace, dst + '.tmp', dst)
     return dict(rec, texdir=dst)
 
 
@@ -3831,13 +3831,17 @@ def placed_roofs(files):
     return [dict(tris=[('placed', tri) for tri in scene_ground.world_tris(f)]) for f in files]
 
 
+def parts_at(parts, dy):
+    """`parts` drawn `dy` higher than the model has them."""
+    return [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
+
+
 def under_placed(parts, roofs, dy):
     """leaves-in-gate-doorway: whether the tree of `parts`, drawn `dy` higher than its model has it, stands inside a building as it is placed (Route 8's hut stands
     off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
     if not roofs:
         return False
-    moved = [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
-    return area_rules.tree_under_roof(moved, roofs)
+    return area_rules.tree_under_roof(parts_at(parts, dy), roofs)
 
 
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
@@ -3863,6 +3867,15 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             log(f'{mid}: a tree stands inside a building (its trunk under the roof): all {len(tris)} triangle(s) of it cut away (BUG-2601b098)')
             continue
+        if trim is not None and (houses or roofs):      # BUG-79e5141d: the trunk stands outside, the leaves inside
+            dy = thing_dy(t) if thing_dy else 0.0
+            tx0, tz0 = md['root'][0], md['root'][1]
+            # (placed buildings stand where the tree is drawn, `dy` up; the model's own houses where the model has it: the key is the model's own triangle)
+            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
+            for tri in inside:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            if inside:
+                log(f'{mid}: a tree beside a building: {len(inside)} triangle(s) of it inside the building cut away (BUG-79e5141d)')
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             # SF-5 takes a tree whose middle stands on a cell one walks on; its crown is still cut where it hangs below head height over a
@@ -4309,7 +4322,7 @@ def write_edge(out, mid, heights):
     path, marker = edge_paths(out, mid)
     with open(path + '.part', 'w') as f:
         json.dump(doc, f)
-    os.replace(path + '.part', path)
+    glb_stage.again(os.replace, path + '.part', path)
     open(marker, 'w').close()
 
 
@@ -4400,7 +4413,7 @@ def share_things(key, got):
     try:
         with open(mine, 'wb') as f:
             pickle.dump(got, f, protocol=pickle.HIGHEST_PROTOCOL)
-        os.replace(mine, path)
+        glb_stage.again(os.replace, mine, path)
     except OSError:      # disk full, a held file, another process's same answer being read: not shared, nothing left
         try:
             os.remove(mine)
@@ -4902,7 +4915,7 @@ def released_shared_rock(out, fms, log=print):
     if level_shared_rock(fms['route1'], mine['grid'], mine['res'], fms, {'pallet': theirs}, log=log):
         with open(paths[0] + '.part', 'w', encoding='utf-8') as f:
             json.dump(mine, f)
-        os.replace(paths[0] + '.part', paths[0])
+        glb_stage.again(os.replace, paths[0] + '.part', paths[0])
 
 
 def released_tree_cut_in_workers(out, romfs, work, fms, log=print):
@@ -7931,8 +7944,16 @@ def make_exterior(mid, models, out):
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
-    return dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
-                fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    entry = dict(scenes=extra + [ship], overlay=False, heights='letsgo/%s_height.json' % mid, sea_edges=['down', 'left', 'right', 'up'],
+                 fit=dict(buildings=[]), models=[dict(model=r['model'], area=r['area'], root=row['root'], band=None, how='the harbour of ' + spec['like'] + ' moved by the two maps warps') for r in plan()[spec['like']][:1]])
+    return harbour_one_sea(out, entry, fm, maps, mid)
+
+
+def harbour_one_sea(out, entry, fm, maps, mid, log=print):
+    """one-sea (BUG-18d92d0a): a harbour is under the game's one sheet as every sea map is, after every step that reads its sea file is done (the
+    donor's sea ended in a straight edge past the dock, and its waves lay as frames beside the sheet). Returns the entry."""
+    one_sea_files.apply(out, entry, fm, maps, log=log, mid=mid)
+    return entry
 
 
 def sevii_made(maps):
@@ -8689,7 +8710,7 @@ class Cascade:
         for m in self.named + self.readers + sorted(self.released_made):
             for name in (m + '_height.json', m + '_kept.json'):
                 if os.path.exists(os.path.join(self.out, name)):
-                    shutil.copy2(os.path.join(self.out, name), os.path.join(self.before, name))
+                    glb_stage.again(shutil.copy2, os.path.join(self.out, name), os.path.join(self.before, name))
             entry = held.get(m)
             self.wet[m] = isinstance(entry, dict) and any(os.path.basename(s.get('path', '')) == m + '_wet.glb' for s in entry.get('scenes', []))
 
@@ -8937,7 +8958,8 @@ def write_keys(out, romfs, maps_, remade=()):
                 entries[m] = map_keys.entry(map_sources(m, rows[m], maps_), ['*reach'], global_digest=g, reach=r)
             except map_keys.Uncomputable as e:
                 print(f'field: no key for {m}: {e}', flush=True)
-    map_keys.save(out, {m: e for m, e in entries.items() if m in covered})
+    broke = {m for m, _, _ in stopped.STOPPED}      # a stopped map is not whole: it holds no key, so the next run makes it again
+    map_keys.save(out, {m: e for m, e in entries.items() if m in covered and m not in broke})
     map_keys.set_unpassed(out, [])
 
 
@@ -9020,7 +9042,7 @@ def one_level_per_body(out, manifest, maps_, log=print):
         h['lake_levels'] = lakes
         with open(os.path.join(out, m + '_height.json') + '.part', 'w', encoding='utf-8') as f:
             json.dump(h, f)
-        os.replace(os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
+        glb_stage.again(os.replace, os.path.join(out, m + '_height.json') + '.part', os.path.join(out, m + '_height.json'))
 
 
 def over_neighbour_pass(out, manifest, maps_, mids, log=print):
@@ -9195,7 +9217,6 @@ def water_then_walls(out, mids, log=print, step=lambda name: None):
         far_reach.run(out, mids, world(), log=log)      # F4 (BUG-7ea60fd9): how far the model's land goes past each edge, into the height file
         step('walls')
         write_walls(out, mids, log=log)
-    finish_stopped(log)
 
 
 def water_pass(out, log=print, mids=None):
@@ -9248,7 +9269,7 @@ def water_pass(out, log=print, mids=None):
     def save():
         with open(path + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
-        os.replace(path + '.part', path)
+        glb_stage.again(os.replace, path + '.part', path)
     save()      # ahead of the last step: its error never costs the list of the maps the run made
 
     def towns(unit):
@@ -9375,7 +9396,7 @@ def in_whole_order(out, order):
     ordered.update({k: held[k] for k in order if k in held})
     with open(path + '.order', 'w', encoding='utf-8') as fh:      # written whole, then put in place: a stop here never cuts the list short
         json.dump(ordered, fh, indent=1)
-    os.replace(path + '.order', path)
+    glb_stage.again(os.replace, path + '.order', path)
 
 
 def keep_entries(base, made):
@@ -9405,7 +9426,7 @@ def hold_maps(out, held, mids):
     for mid in mids:
         os.makedirs(os.path.join(held, mid))
         for f in stopped.owned(out, mid, MAPS):      # every file of the map, its water, bank and foam too
-            shutil.copy2(os.path.join(out, f), os.path.join(held, mid, f))
+            glb_stage.again(shutil.copy2, os.path.join(out, f), os.path.join(held, mid, f))
 
 
 def put_back_stopped(out, held, mids, log=print):
@@ -9418,7 +9439,7 @@ def put_back_stopped(out, held, mids, log=print):
         for f in stopped.owned(out, mid, MAPS):
             remove_when_free(os.path.join(out, f))
         for f in os.listdir(kept):
-            shutil.copy2(os.path.join(kept, f), os.path.join(out, f))
+            glb_stage.again(shutil.copy2, os.path.join(kept, f), os.path.join(out, f))
         log(f'field: {mid} stopped: its files are as they were before this run')
 
 
@@ -9461,7 +9482,7 @@ def add_roof_heights(out, mid):
     heights['buildings'] = [list(b) for b in boxes]
     with open(path + '.part', 'w') as f:
         json.dump(heights, f)
-    os.replace(path + '.part', path)
+    glb_stage.again(os.replace, path + '.part', path)
 
 
 def cover_model_walls_and_bodies(mid, fm, maps, heights, mat_tris, cave, log=print):
@@ -9510,7 +9531,7 @@ def released_body_cover(out, fms, log=print):
             heights['cover'][z][x] = 1.0
         with open(path + '.part', 'w') as fh:
             json.dump(heights, fh)
-        os.replace(path + '.part', path)
+        glb_stage.again(os.replace, path + '.part', path)
         log(f'{mid}: {len(cells)} blocked stone cell(s) of a building body FireRed has more of than Let\'s Go draws get no cube: {cells}')
 
 
@@ -9702,6 +9723,9 @@ def main(romfs, out, work, only=None, log=print):
                     water_then_walls(out, left, log=log, step=timeline.to)
                     in_whole_order(out, whole)
                 finish_keys(out, romfs, maps_)
+                if stopped.STOPPED:      # the report and exit 3 are behind the keys: left ahead of them, the passes stayed marked unended and the next run made every map again
+                    timeline.end()
+                    finish_stopped(log)
                 timeline.end()
                 return
             named, readers = update_plan(out, named, whole, maps_)
@@ -9811,6 +9835,9 @@ def main(romfs, out, work, only=None, log=print):
             if whole:
                 in_whole_order(out, whole)
             finish_keys(out, romfs, maps_, made)      # the one-part run keys its maps as the several-part run does
+            if stopped.STOPPED:      # the report and exit 3 are behind the keys: left ahead of them, the passes stayed marked unended and the next run made every map again
+                timeline.end()
+                finish_stopped(log)
             timeline.end()
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
@@ -9846,6 +9873,9 @@ def main(romfs, out, work, only=None, log=print):
         if whole:
             in_whole_order(out, whole)
         finish_keys(out, romfs, maps_, made_maps(named, cascade, released_ran))
+        if stopped.STOPPED:      # the report and exit 3 are behind the keys: left ahead of them, the passes stayed marked unended and the next run made every map again
+            timeline.end()
+            finish_stopped(log)
         timeline.end()
         return
     maps = world()

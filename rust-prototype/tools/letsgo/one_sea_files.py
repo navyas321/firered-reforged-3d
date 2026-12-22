@@ -22,6 +22,7 @@ import wet_rules
 
 SEA = -0.5          # tiles: the sea's level in a map's files
 NEAR = 0.2          # a sheet or wave card this near it is the sea's; water higher or lower is inland
+CARD = 0.3          # a wave card rises from the sea to this far over it (the rings round the sea rocks): it goes whole
 
 
 def block_is_water(maps, fm, block):
@@ -89,7 +90,7 @@ def sea_of(maps, fm, entry, heights, files):
     open_ = is_sea_map(maps, fm, entry)
     ponds = {tuple(c) for p in heights.get('ponds') or [] for c in p['cells']}
     tops = wet_rules.water_tops(files, dict(tiles=['W' * w] * d))
-    at_sea = lambda c: abs(tops[c] - SEA) <= NEAR      # noqa: E731
+    at_sea = lambda c: -NEAR <= tops[c] - SEA <= (CARD if open_ else NEAR)      # noqa: E731  (a rock's wave ring stands on open sea)
     before = {tuple(c) for c in (heights.get('sea') or {}).get('cells', [])}       # files already stripped draw no sea
     if open_:
         sea = {c for c in water - ponds if c not in tops or at_sea(c)}
@@ -215,6 +216,7 @@ def drop_file(path, carrier=False, stays=frozenset()):
             if 'indices' not in p or not _sea_water(mat):
                 prims.append(p)
                 continue
+            high = CARD if 'wave' in mat else NEAR
             pos = harbour_rules._accessor(j, b, start, p['attributes']['POSITION'])
             idx = [k[0] for k in harbour_rules._accessor(j, b, start, p['indices'])]
             keep, out = [], 0
@@ -222,7 +224,7 @@ def drop_file(path, carrier=False, stays=frozenset()):
                 ks = idx[t:t + 3]
                 at = [[r[0] * pos[k][0] + r[1] * pos[k][1] + r[2] * pos[k][2] + r[3] for r in (m[0], m[1], m[2])] for k in ks]
                 middle = (round(sum(p_[0] for p_ in at) / 3), round(sum(p_[2] for p_ in at) / 3))
-                if all(abs(p_[1] - SEA) <= NEAR for p_ in at) and middle not in stays:
+                if all(-NEAR <= p_[1] - SEA <= high for p_ in at) and middle not in stays:
                     out += 1
                 else:
                     keep += ks
@@ -291,7 +293,7 @@ def apply(out, entry, fm, maps, log=print, mid=''):
             heights.pop('sea', None)
         with open(hpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(heights, fh)
-        os.replace(hpath + '.part', hpath)
+        glb_stage.again(os.replace, hpath + '.part', hpath)
     if not got:
         return 0
     total = 0

@@ -14,6 +14,7 @@ output folder and its entries put into scenery.json in the parts' own order, so 
 Which keys of those two files a map's import reads is pinned in import_letsgo_field.py (HEIGHT_READS, edge_band); an update asks, as each
 reader's turn comes, whether that changed (run_parts' `keep`, import_letsgo_field.Cascade).
 """
+import glb_stage
 import json
 import traceback
 import errno
@@ -252,19 +253,19 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             early_from = edge_part(n)
             if early_from is not None:       # EDGE-EARLY: the part making `n` is running and has said its edge is final: its snapshot stands for its height file
                 src = os.path.join(running[early_from][2], n + '_edge.json')
-                shutil.copy2(src, os.path.join(part_out, n + '_height.json'))
+                glb_stage.again(shutil.copy2, src, os.path.join(part_out, n + '_height.json'))
                 kept = os.path.join(running[early_from][2], n + '_kept.json')
                 if os.path.exists(kept):
-                    shutil.copy2(kept, os.path.join(part_out, n + '_kept.json'))
+                    glb_stage.again(shutil.copy2, kept, os.path.join(part_out, n + '_kept.json'))
                 seeded[n] = {'edge_early': True}
             elif n in entries or n in base_entries:
                 height = os.path.join(out, n + '_height.json')
                 if os.path.exists(height):
-                    shutil.copy2(height, os.path.join(part_out, n + '_height.json'))
+                    glb_stage.again(shutil.copy2, height, os.path.join(part_out, n + '_height.json'))
                     seeded[n] = entries.get(n) or base_entries[n]
                 kept = os.path.join(out, n + '_kept.json')
                 if os.path.exists(kept):
-                    shutil.copy2(kept, os.path.join(part_out, n + '_kept.json'))      # R1: what the map kept standing, for the fills of the maps after it
+                    glb_stage.again(shutil.copy2, kept, os.path.join(part_out, n + '_kept.json'))      # R1: what the map kept standing, for the fills of the maps after it
         if seeded:
             with open(os.path.join(part_out, 'scenery.json'), 'w', encoding='utf-8') as f:
                 json.dump(seeded, f, indent=1)
@@ -314,7 +315,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 continue
             if name in seeds or name == 'scenery.json':
                 continue
-            os.replace(os.path.join(part_out, name), os.path.join(out, name))
+            glb_stage.again(os.replace, os.path.join(part_out, name), os.path.join(out, name))
         made = read_json(os.path.join(part_out, 'scenery.json')) if os.path.exists(os.path.join(part_out, 'scenery.json')) else {}
         for m in parts[j]:
             if m in made:
@@ -322,7 +323,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         if finished:      # import-stop-keeps: its files are whole in `out`: its entry is written and its key kept now, not when the run ends
             with open(manifest_path + '.part', 'w') as f:
                 json.dump(dict(base_entries, **entries), f, indent=1)
-            os.replace(manifest_path + '.part', manifest_path)
+            glb_stage.again(os.replace, manifest_path + '.part', manifest_path)
             finished()
         shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
         done.add(j)

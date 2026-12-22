@@ -61,21 +61,27 @@ def notes_section(faults=None):
 
 
 def readme_block(text):
-    """(start, end) of the lines between the heading and the tail line, and the lines themselves."""
+    """(lines, start, end): the list's part of the README, from its heading to the tail line. With no heading (an empty list
+    leaves it out) start and end are both the tail line."""
     lines = text.split('\n')
-    try:
-        h = lines.index(HEADING)
-    except ValueError:
-        raise SystemExit('README.md has no %s' % HEADING)
-    t = next((i for i in range(h + 1, len(lines)) if lines[i] == TAIL), None)
+    t = next((i for i, l in enumerate(lines) if l == TAIL), None)
     if t is None:
-        raise SystemExit('README.md: the line "%s" is missing after the heading' % TAIL)
-    return lines, h + 1, t
+        raise SystemExit('README.md: the line "%s" is missing' % TAIL)
+    h = lines.index(HEADING) if HEADING in lines[:t] else t
+    return lines, h, t
 
 
 def readme_listed(text):
     lines, a, b = readme_block(text)
-    return [l for l in lines[a:b] if l.strip()]
+    return [l for l in lines[a:b] if l.strip() and l != HEADING]
+
+
+def readme_text(text, faults=None):
+    """The README with its list made anew: heading and lines, or neither when the list is empty."""
+    lines, a, b = readme_block(text)
+    listed = readme_lines(faults)
+    lines[a:b] = [HEADING, ''] + listed + [''] if listed else []
+    return '\n'.join(lines)
 
 
 def main(argv):
@@ -85,10 +91,7 @@ def main(argv):
     elif cmd == 'notes':
         sys.stdout.write(notes_section())
     elif cmd == 'write-readme':
-        text = README.read_text(encoding='utf-8')
-        lines, a, b = readme_block(text)
-        lines[a:b] = [''] + readme_lines() + ['']
-        README.write_text('\n'.join(lines), encoding='utf-8', newline='')
+        README.write_text(readme_text(README.read_text(encoding='utf-8')), encoding='utf-8', newline='')
     else:
         print(__doc__)
         return 2

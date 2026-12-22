@@ -1631,12 +1631,12 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
     index): [triangles of vertex ids]}; `pos` gets the new vertices (and the moved heights)."""
     bounds = square_bounds(lay['squares'])
     ground_v, other_v = set(), set()
-    for poly, name in zip(polys, names):
-        (ground_v if lay['ground'](name) else other_v).update(poly['faces'])
+    for poly in polys:      # `names` are the model's materials, in their own order: a face list names its own by its number
+        (ground_v if lay['ground'](names[poly['material']]) else other_v).update(poly['faces'])
     touched, opened = set(), {}
     layer = lay.get('layer')      # G2: (x, z) -> the height of the face that is the ground there; only it is laid, what lies over it goes
-    for pi, (poly, name) in enumerate(zip(polys, names)):
-        if not lay['ground'](name):
+    for pi, poly in enumerate(polys):
+        if not lay['ground'](names[poly['material']]):
             continue
         f = poly['faces']
         for t in range(0, len(f) - 2, 3):
@@ -1677,6 +1677,19 @@ def lay_ground_faces(polys, names, pos, nrm, colr, uv_ext, col_ext, src_cols, n_
         if y is not None:
             pos[v] = (pos[v][0], y, pos[v][2])
     return opened
+
+
+def cut_owners(owner, polys, n_old, opened, face_cuts, cuts):
+    """`owner` (crown_owners) with the corners the cuts added to a crown's faces: each hangs from the trunk its face's old corners hang from."""
+    out = dict(owner)
+    for faces in (opened, face_cuts, cuts):
+        for (pi, t), tris in faces.items():
+            trunk = next((owner[v] for v in polys[pi]['faces'][t:t + 3] if v in owner), None)
+            if trunk is None:
+                continue
+            for tri in tris:
+                out.update((v, trunk) for v in (tri[0] if faces is cuts else tri) if v >= n_old)
+    return out
 
 
 def clip_below(ys, line):
@@ -2483,6 +2496,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # `crowns` False (a battle arena): no fill and no census reads this file's trees, and an arena's trees are not laid out as a field's batched
         # forest is (btl_N_grass mesh 18 has crown parts with no trunk of their class): asking would stop the import for nothing.
         owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if crowns else {}
+        if owner:
+            owner = cut_owners(owner, mesh['polys'], n_old, opened, face_cuts, cuts)
         if owner or (source is not None and source['owner']):      # (the whole mesh's crowns are named even where the kept parts hold none)
             # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
             # vertex numbers.
