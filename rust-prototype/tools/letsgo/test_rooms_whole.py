@@ -6,6 +6,8 @@ import collections
 import json
 import os
 
+import game_data
+
 PROTO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PRIMARY = 0x280
 FAR = 48 / 255.0          # the distance the cave walls use
@@ -27,7 +29,9 @@ def floor_drawings():
     colours = _read('tile-colours.json')
     rooms = {r['map'] for r in _read('rooms.json')['rooms']}
     out = {}
-    for m in _read('data', 'world.json')['maps']:
+    with open(game_data.data_file('world.json', PROTO), encoding='utf-8') as f:
+        maps = json.load(f)['maps']
+    for m in maps:
         if m.get('source') not in rooms or not m.get('indoor'):
             continue
         w = len(m['tiles'][0])
