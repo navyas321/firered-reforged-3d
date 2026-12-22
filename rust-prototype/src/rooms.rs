@@ -3960,10 +3960,11 @@ mod tests {
             let (walls, raised) = standing_walls(m, drawn_walls(m, &p));
             (p, walls, raised)
         };
-        let (_, warehouse, _) = stood("FiveIsland_RocketWarehouse");
+        let (plan_of, warehouse, _) = stood("FiveIsland_RocketWarehouse");
         for x in 8..=13 {
-            // (the last cell is a thin upright, so its box is narrower than the cell)
-            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - 1.).abs() < 0.1).map(|b| b.height).collect();
+            // (where an orange unit stands on the lower row the wall is the row behind it; the last cell is a thin upright, so its box is narrower than the cell)
+            let row = if plan_of.pieces.iter().any(|q| q.kind == "conveyor unit" && q.cells.contains(&Cell(x, 1))) { 0.4 } else { 1. };
+            let here: Vec<f32> = warehouse.iter().filter(|b| (b.rect.centre()[0] - x as f32).abs() < 0.5 && (b.rect.centre()[1] - row).abs() < 0.1).map(|b| b.height).collect();
             assert!(!here.is_empty() && here.iter().all(|h| *h == WALL_HIGH), "cell ({x}, 1) beside the telephone is a low block: {here:?}");
         }
         for source in ["FourIsland_PokemonDayCare", "TwoIsland_JoyfulGameCorner"] {
