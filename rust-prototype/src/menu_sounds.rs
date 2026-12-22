@@ -298,6 +298,7 @@ mod tests {
         use firered_native_prototype::sound::{song_number, Request};
         let mut app = App::new();
         app.insert_resource(ButtonInput::<KeyCode>::default())
+            .init_resource::<Time>()
             .insert_resource(Preferences::load(Default::default()))
             .init_resource::<super::super::gamepad::Pad>()
             .init_resource::<super::super::start_menu::StartMenu>()
