@@ -5737,7 +5737,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         o_ = back_opening(fm, e_o) if e_o['kind'] != 'cave' else None
         if o_ is None or tuple(e_o['at']) in glb_of:
             continue
-        host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)), None)
+        host_o = next((h_ for h_ in all_entries if h_ is not e_o and tuple(h_['at']) in glb_of and one_building(fm, h_, e_o)
+                       and building_backs.spans(glb_of[tuple(h_['at'])], o_['face'], o_['side'])), None)
         donor_glb = None
         if host_o is None:
             donor_glb = make_donor_of(e_o, o_)      # BUILDING-BACKS-1221 B4: the building of the room's other way in, from the other map
