@@ -395,3 +395,34 @@ def test_thin_ice_is_marked_with_cracks_on_its_own_cells_alone():
     cracks = out['floor_thin_1_4_crack']
     assert len(cracks) >= 8 and all(abs(v[0] - 1) < 0.5 and abs(v[2] - 4) < 0.5 and y < v[1] < y + 0.05 for q in cracks for v in q), 'on the cell, just over the floor'
     assert len(out['floor_thin_1_4']) == 16, 'the floor itself is whole'
+
+
+def test_a_rock_that_stands_free_in_a_made_cave_is_a_stone_on_the_floor_and_no_pillar_of_wall():
+    """sevii-cave-things: in the 67 made caves a lone blocked cell stood as a block of wall to the ceiling."""
+    import stand_in
+    fm = made_up()
+    fm['tiles'][2] = 'X..X....X'
+    made = dict(fm, lone_rocks=True)
+    assert stand_in.made_rock(made, 3, 2) == 'boulder' and stand_in.made_rock(fm, 3, 2) is None
+    assert not stand_in.made_wall(made, {}, set(), 3, 2) and stand_in.made_wall(made, {}, set(), 0, 2)
+    assert cave_plan.kinds(made)[(3, 2)] == 'floor' and cave_plan.kinds(fm)[(3, 2)] == 'rock', 'floor under it; a model cave is as before'
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert 'lone_rocks=True' in src and 'size = stand_in.made_rock(lfm, x, z)' in src
+
+
+def test_the_rock_stairs_of_the_named_caves_rise_in_treads():
+    """sevii-cave-things: a stair reads as one when its treads rise (Altering Cave, the Ember Spa, Ruby Path B3F, Summit Path 2F, Navel Rock)."""
+    with open(game_data.data_file('world.json', PROTO), encoding='utf-8') as f:
+        world = json.load(f)['maps']
+    named = ('altering_cave', 'kindle_road_ember_spa', 'mt_ember_ruby_path_b3f', 'mt_ember_summit_path_2f', 'navel_rock_base', 'navel_rock_fork', 'navel_rock_summit')
+    stairs = 0
+    for fm in (world.values() if isinstance(world, dict) else world):
+        if fm['id'] not in named:
+            continue
+        p = cave_plan.plan(fm)
+        for c, k in p['kind'].items():
+            if k == 'ramp':
+                stairs += 1
+                treads = [cave_plan.sample_height(p, c, 0, j) for j in range(cave_plan.RES)]
+                assert all(a - b > 0.05 for a, b in zip(treads, treads[1:])), (fm['id'], c, treads)
+    assert stairs >= 18, stairs

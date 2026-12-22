@@ -84,7 +84,8 @@ def test_a_kept_level_still_gets_its_pit_side_and_the_face_under_a_wall_reaches_
     p = cave_plan.plan(fm, own=lambda x, z, y: True)
     assert (2, 1) in p['kept']
     quads, _ = cave_plan.faces(fm, p)
-    assert quads.get('wall') and not quads.get('floor'), 'the side of the pit, and no flat floor over the kept one'
+    over_kept = [q for q in quads.get("floor", []) if sum(v[0] for v in q) / 4 > 1.5]      # (the pit is cell (1,1): its own cell lays the floor round it)
+    assert quads.get('wall') and not over_kept, 'the side of the pit, and no flat floor over the kept one'
     plain = cave_plan.plan(fm)
     high = [('cliff001_01_r010d01', [(1.0, 2.5, 0.0), (2.0, 2.5, 0.0), (1.0, 3.0, 0.0)])]
     assert scenery_kinds.kind('cliff001_01_r010d01', True) == 'rock'

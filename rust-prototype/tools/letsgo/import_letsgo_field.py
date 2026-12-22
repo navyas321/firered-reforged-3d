@@ -578,14 +578,17 @@ def level_shared_rock(fm, grid, res, maps, made, log=print):
 STAIRS = 0x2A      # CE-4: FireRed's rock stairs (a behavior): a rise between two levels, like a ledge, never levelled across
 
 
-def hole_never(md, fm, w, h, res, cut_mark, walk_holes):
-    """The samples of `cut_mark` no hole rule frees or lays: walk holes, samples under the model's water, ledge and stairs cells."""
+def hole_never(md, fm, w, h, res, cut_mark, walk_holes, lay=False):
+    """The samples of `cut_mark` no hole rule frees or lays: walk holes, samples under the model's water, ledge and stairs cells. `lay` (the laying of the
+    model's ground): a ledge's sample the model paves is laid with its paving, for the game's own ground has no paving picture (Fuchsia's tan strips)."""
     wet = terrain.water_mask([md['rec']['m']], md['root'], w, h, res)
     ledges = {(x, z) for z, row in enumerate(fm['tiles']) for x, t in enumerate(row) if t == 'L'} | set(stairs_cells(fm))
     never = set(walk_holes or ())
+    paved = terrain.rim_blockers(md['rec']['m'], md['root'], w, h, res) if lay else set()
+    paved = {(i, j) for i, j in paved if fm['tiles'][j // res][i // res] == 'L'}
     for j, row in enumerate(cut_mark):
         for i, on in enumerate(row):
-            if on and (wet[j][i] or (i // res, j // res) in ledges):
+            if on and (wet[j][i] or ((i // res, j // res) in ledges and (i, j) not in paved)):
                 never.add((i, j))
     return never
 
@@ -619,7 +622,7 @@ def lay_model_ground(md, fm, w, h, res, grid, offset, cut_mark, walk_holes, log,
         top = max((y for y, _ in ground.under((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5)), default=None) if (i, j) in near else None
         return None if top is None else top - grid[j][i]
     md['stand_over'] = [[over(i, j) for i in range(W_)] for j in range(H_)]
-    laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, ()) | roofed_samples(fm, res), res, lambda cx, cz: area_rules.walkable(fm, cx, cz), walk_holes)
+    laid = hole_lay.lay_model(mark, ground, grid, hole_never(md, fm, w, h, res, mark, (), lay=True) | roofed_samples(fm, res), res, lambda cx, cz: area_rules.walkable(fm, cx, cz), walk_holes)
     md['lay'] = None
     n = sum(map(sum, laid))
     if not n:
@@ -8221,6 +8224,7 @@ def make_sevii(mid, fm, models, out, log=print):
     scenes = []
     log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
     for k, (lname, lfm) in enumerate(shown):
+        lfm = dict(lfm, lone_rocks=True)      # sevii-cave-things: a rock that stands free is a stone on the floor, no pillar of wall
         # the first layout's files keep their names (<map>_0.glb, <map>_things.glb); a second layout's are <map>_<2k-1>.glb and <map>_<2k>.glb
         warps = stand_in.warp_looks(lfm)
         open_ = stand_in.opened(lfm, warps)       # SV-6: an arrow warp's or a cave door's way out
@@ -8231,7 +8235,7 @@ def make_sevii(mid, fm, models, out, log=print):
         going_up = set(cave_plan.up_ladders(lfm))
         # D-1352: the floor, a ladder's opening and a pit are the plan's; here are the walls (the island's wall maker, BUG-2cf6cddb) and the pond beds
         made_, meshes_ = sevii_wall_faces(mid, lfm, ground, looks, is_wall, wall_glb, log, None, holes, water, set(ladders), floors=False)
-        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.raised(cave_plan.same_heights(cave_plan.plan(lfm, up=going_up), sevii_cave_plan(fm)[1]), cave_plan.falls(lfm)),
+        _, _, floor_path = cave_plan.lay(out, mid if not k else '%s_%d' % (mid, k), lfm, cave_plan.raised(cave_plan.same_heights(cave_plan.plan(lfm, up=going_up), sevii_cave_plan(dict(fm, lone_rocks=True))[1]), cave_plan.falls(lfm)),
                                          dict(floor=(pictures['floor'], rates['floor']), cliff=(pictures['wall'], rates['wall'])), made=True)
         faces_out, pics_, rates_ = ({'floor': made_['floor']} if made_['floor'] else {}), dict(pictures), dict(rates)
         mesh_pics = sevii_wall_pictures(made_, meshes_, looks, wall_glb, wall_faces, work, wall_tag, faces_out, pics_, rates_)
@@ -8248,7 +8252,7 @@ def make_sevii(mid, fm, models, out, log=print):
         placed = {}
         for z in range(h):      # sevii-cave-things: FireRed's boulders and rubble, each a rock of its size
             for x in range(w):
-                size = stand_in.rock_thing(lfm, x, z)
+                size = stand_in.made_rock(lfm, x, z)
                 if size:
                     placed.setdefault(rock_piece(size, (x, z), lfm), []).append((float(x), round(ground(x, z), 3), float(z)))
         for x, z in ladders:
