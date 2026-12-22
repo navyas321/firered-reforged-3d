@@ -1,0 +1,22 @@
+{
+  "id": "a-cave-gate-shows-a-black-doorway",
+  "areas": [
+    "cerulean",
+    "kindle_road",
+    "outcast_island",
+    "resort_gorgeous",
+    "route10",
+    "route11",
+    "route2",
+    "route20",
+    "route23",
+    "route4",
+    "ruin_valley",
+    "sevault_canyon",
+    "tanoby_ruins",
+    "three_isle_port"
+  ],
+  "changes": "A cave's stone gate shows FireRed's black doorway; no hillside or grass lip shows through it.",
+  "gains": "cave mouths read as ways in",
+  "at": "1.3.3"
+}

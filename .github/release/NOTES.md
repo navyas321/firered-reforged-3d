@@ -218,7 +218,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Pokémon Tower's outside stairs have gaps between the steps.
 - Caves: On Victory Road 2F and 3F the rock walls stand as rows of the same grey drums, blocks and pillars.
 - Maps: In the Pokémon Mansion rows of blank grey curved sheets stand on the floor.
-- Maps: On Nugget Bridge feet and shins sink into the bridge floor.
 - Sevii Islands: Stones stand in the way in of the gate at Three Isle Port and before Two Island's harbour house.
 - Maps: In the Celadon Department Store some counters are plain grey-violet boxes.
 - Maps: In the Celadon Department Store a white slab lies on the floor beside the stairs.

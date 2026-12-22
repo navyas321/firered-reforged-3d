@@ -1,0 +1,12 @@
+{
+  "id": "a-big-safari-tree-is-a-tree-not-a-hedge",
+  "areas": [
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west"
+  ],
+  "changes": "The Safari Zone's big trees are planted as trees: low hedges and a few rocks stood where FireRed draws them",
+  "gains": "tall trees where FireRed has them",
+  "at": "1.3.3"
+}

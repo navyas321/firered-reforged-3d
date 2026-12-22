@@ -358,16 +358,22 @@ def neighbour_ground_squares(fm, maps, made, later=()):
     return [(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5) for x0, x1, z0, z1 in out]
 
 
-def bare_samples(fm, layers, holes, res):
+WATER_UNDER = 0.5      # a walked sample with only water this far under it is bare
+
+
+def bare_samples(fm, layers, holes, res, grid=None):
     """BUG-7fe14cbb: the samples (row, column) of the map's dry cells (FireRed's tiles: not water) that are no hole and over which nothing of
     the map's own written files is drawn (`layers`: harbour_rules.classes of them, no land, water or standing piece there). The model held
     ground there when the holes were measured, and a rule took it away after (a cliff on a cell one walks on, SF-10); the game draws its own
     ground only on holes, so nothing was drawn at all, or only the ground of a neighbour's piece running on over this map. Each becomes a hole:
     every dry cell of a map is drawn by the map, its model's ground or the game's, which is what neighbour_ground_squares rests on when a map
-    made before cuts its ground at the edge."""
+    made before cuts its ground at the edge.
+    With `grid` (the walked heights), on a walked cell: water more than WATER_UNDER below the walked height draws no ground there (Route 24 past the Nugget Bridge: a
+    quarter cell between the bridge's edge and the grass showed the sea 1.4 tiles down, a slit of sky colour along the path)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    drawn = lambda j, i: (j, i) in layers and (grid is None or fm['tiles'][j // res][i // res] == 'X' or any(cls != 'water' or y >= grid[j][i] - WATER_UNDER for y, cls, _ in layers[(j, i)]))
     return [(j, i) for j in range(h * res) for i in range(w * res)
-            if not holes[j][i] and fm['tiles'][j // res][i // res] != 'W' and (j, i) not in layers]
+            if not holes[j][i] and fm['tiles'][j // res][i // res] != 'W' and not drawn(j, i)]
 
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
@@ -3703,11 +3709,19 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
     moved = {}
+    houses = [p for p in aparts if p['kind'] == 'building']
     for t in area_rules.things(aparts):
         if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
             continue
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
+            continue
+        if trim is not None and area_rules.tree_under_roof(parts, houses):
+            tx0, tz0 = md['root'][0], md['root'][1]
+            tris = [tri for p in t['parts'] for _, tri in p['tris']]
+            for tri in tris:
+                trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+            log(f'{mid}: a tree stands inside a building (its trunk under the roof): all {len(tris)} triangle(s) of it cut away (BUG-2601b098)')
             continue
         if trim is not None:
             # viridian-canopy (BUG-36ea3b24): a trunk that stands over its own crown (Let's Go's camera never shows the top) ends in the crown
@@ -6213,15 +6227,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             gate_openings.append((op_o, floor_o))
             glb_g = glb_of.get(tuple(at_o))
             if glb_g and os.path.exists(glb_g):
-                # a gate reads as a way in with a black mouth between its posts: one without a dark piece gets a sheet (gate_opening.dark_sheet)
-                names_g = [m_.get('name') for m_ in scene_ground._read(glb_g)[0].get('materials', [])]
-                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), names_g)
-                if sheet_g is not None:
-                    scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
-                    for r_ in entries_out:
-                        if r_['path'].endswith(os.path.basename(glb_g)):
-                            r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
-                    log(f'{mid}: entry {list(at_o)} (cave): the gate has no dark piece: a dark sheet between its posts, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
+                # a gate reads as a way in with a black mouth between its posts, just behind the arch (gate_opening.dark_sheet)
+                sheet_g = gate_opening.dark_sheet(op_o, floor_o, gate_opening.roof_underside(tris_o, op_o, floor_o, max(v[1] for t_ in tris_o for v in t_)), at_o)
+                scene_ground.dark_sheet(glb_g, sheet_g['a'], sheet_g['b'], sheet_g['y0'], sheet_g['y1'])
+                for r_ in entries_out:
+                    if r_['path'].endswith(os.path.basename(glb_g)):
+                        r_['sha256'] = hashlib.sha256(open(glb_g, 'rb').read()).hexdigest()
+                log(f'{mid}: entry {list(at_o)} (cave): a black doorway behind the arch, {sheet_g["y0"]:.2f}..{sheet_g["y1"]:.2f} high (CAVE-GATE-OPEN-1221)')
             log(f'{mid}: entry {list(at_o)} (cave): the gate\'s opening, between its posts at {op_o["lat"][0]:.2f}..{op_o["lat"][1]:.2f} and '
                 f'{op_o["depth"][0]:.2f}..{op_o["depth"][1]:.2f} along the way in, holds none of the model\'s ground or cliffs above the floor {floor_o:.2f} (CAVE-GATE-OPEN-1221)')
     forced_holes, wet_raised = set(), None
@@ -6800,7 +6812,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     elif holes is not None:
         # BUG-7fe14cbb: a dry sample nothing of this map draws is the game's ground (bare_samples), so the map draws every dry cell of its own.
         layers, _ = harbour_rules.classes([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], w, h, res)
-        bare = bare_samples(fm, layers, holes, res)
+        bare = bare_samples(fm, layers, holes, res, grid)
         for j, i in bare:
             holes[j][i] = True
         # BUG-65bc14c9 (lavender-slab): the grid there still holds the height of the piece a rule took away: the ground beside it instead
