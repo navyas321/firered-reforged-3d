@@ -1,0 +1,10 @@
+{
+  "id": "a-tables-bar-is-not-its-top-on-the-floor",
+  "areas": [
+    "PowerPlant",
+    "FiveIsland_RocketWarehouse"
+  ],
+  "changes": "Where a table's cells run longer than its piece, the straight bar cut from the piece's middle was the table top alone, laid flat on the floor between the tables (the Rocket Warehouse). Such a table is now laid whole.",
+  "gains": "No flat strips lying on the floor between tables",
+  "at": "1.3.3"
+}

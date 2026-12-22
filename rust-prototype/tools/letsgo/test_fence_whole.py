@@ -96,3 +96,10 @@ def test_the_upper_and_the_lower_rail_over_the_same_posts_are_one_piece():
     nxt = rail((0, 5), 1.1, 6.9)      # the next run starts at the shared post: another piece, not the same span
     got = area_rules.whole_fences(pool(upper, nxt, p1, p2))
     assert len(got) == 2, 'two runs that only meet at a post are two pieces'
+
+
+def test_a_roofs_railing_is_no_donor():
+    roof = piece((9, 0), 0.0, 1.2, 0.0, 0.1, 15.6, 16.1)     # nine tiles over the model's ground fences
+    ground = rail((0, 1)), post((0, 2), 0.0), post((0, 3), 1.1)
+    got = area_rules._pool('fence', models(roof, *ground), [], 0.0)
+    assert [t['parts'][0]['key'] for _, t in got] == [(0, 1)]
