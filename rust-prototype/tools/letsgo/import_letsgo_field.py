@@ -4743,6 +4743,25 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     own_tiles = {tile: rec_d for md in md_list for tile, rec_d in md['own_doors'].items()}
+
+    def model_aparts(md):
+        # C39: a batched tree mesh's parts know their tree (gf2glb.tree_ids), so SF-5 and the fills take a tree whole.
+        return area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
+                                      md['rec']['placed'] if tuple(md['root']) == tuple(md['rec']['root']) else None,
+                                      tree_of=lambda m_, mesh, mi, n=md['row']['model']: gf2glb.tree_ids(m_, mesh, f'{n} mesh {mi}'))
+    # An entry no door of the model pairs with, with a house of a long decor row over its cell, is the ROW's house (Saffron's (27, 21) wore the generic
+    # stand-in where the row has a house of its own, 1.3.1 tour): no stand-in is drawn for it and decor_houses keeps the house over it.
+    row_claimed = set()
+    if mid in area_rules.DECOR_SLIDE_MAPS and area_rules.decor_on(False):
+        for md in md_list:
+            if md['cave']:
+                continue
+            md['aparts'] = model_aparts(md)
+            keys_ = set().union(*[set(d_.get('parts', [])) for d_ in md['rec']['doors']]) if md['rec'].get('doors') else set()
+            row_claimed |= area_rules.row_claims(md['aparts'], md['gone'], [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in keys_],
+                                                 {tuple(e_['at']) for e_ in all_entries if tuple(e_['at']) not in own_tiles})
+        for c_ in sorted(row_claimed):
+            log(f'{mid}: entry {list(c_)}: no door of the model is paired with it and a house of the decor row stands over it: the row\'s house is its building, no stand-in (1.3.2)')
     drawn = []      # SF-4c: (entry, model name, door node, a stand-in, its footprint) of every entry a building was placed for, in order
     occupied = set()      # SF-4e: the cells the buildings placed so far stand on (area_rules.covered_cells, tall): no stand-in over them
     covers = {}      # SF-4f: each placed building's footprint, by its entry's tile
@@ -4966,6 +4985,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         return second_copy(models, candidates(models, md_list, e, own, fm, owned_doors), e, fm, ground_final, occupied, north)
 
     def place_entry(e, final=False):
+        if tuple(e['at']) in row_claimed:
+            return None      # the row's own house is drawn here (row_claimed, above): no stand-in, nothing listed as left without a building
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
         jp = join_plan(e) if own is not None else None      # BUG-70e70b97: this entry is half of a mirror join
         host = door_host(fm, e, own, all_entries, own_tiles, drawn, final=final) if own is None else None
@@ -5445,10 +5466,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     bt('bank cuts')
     grass_have = set()
     for md in md_list:
-        # C39: a batched tree mesh's parts know their tree (gf2glb.tree_ids), so SF-5 and the fills take a tree whole.
-        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
-                                              md['rec']['placed'] if tuple(md['root']) == tuple(md['rec']['root']) else None,
-                                              tree_of=lambda m_, mesh, mi, n=md['row']['model']: gf2glb.tree_ids(m_, mesh, f'{n} mesh {mi}'))
+        md['aparts'] = md.get('aparts') or model_aparts(md)      # (made above for a map with a decor row that may claim an entry)
         for p in md['aparts']:
             for name, tri in p['tris']:
                 if scenery_kinds.is_encounter_grass(name):
@@ -5488,7 +5506,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()
             door_boxes = [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in door_keys]
             decor, follow = area_rules.decor_houses(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_boxes,
-                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries}, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS, slide=mid in area_rules.DECOR_SLIDE_MAPS)
+                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries} - row_claimed, occupied, why=why_, deep=mid in area_rules.DECOR_DEEP_MAPS, slide=mid in area_rules.DECOR_SLIDE_MAPS,
+                                                    claimed=row_claimed)
             area_rules.house_with_its_other_kinds(md.get('whole', []), {p_['key'] for p_ in md['aparts']}, decor, follow)      # OB-7
             for w_ in why_:
                 log(f'{mid}: decor house {"slid" if w_[0].startswith("slid ") else "left out"} ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
