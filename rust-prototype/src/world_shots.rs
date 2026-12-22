@@ -70,6 +70,16 @@ const FADE_WAIT: &str = "the fade of the way through has not lifted";
 /// How long a placed shot whose scenery is drawn waits for its fade alone (the fade's own hold is a few seconds).
 const FADE_CAP_SECS: f32 = 30.;
 
+/// vp-camera-over-roof: a shot entered through a warp is an arrival (D-1146: the building he came out of is no wall for the camera), also on the map the
+/// last shot stood on, where no change of map says so: the Forest gate's picture was taken after a Forest shot and the eye went over the gate's roof.
+pub(super) fn arrive(scenery: &super::models::Scenery, world: &firered_native_prototype::World, map: &str, cell: Cell, through: bool) {
+    if through {
+        if let Ok(mut came) = scenery.came_out.lock() {
+            *came = super::presentation::came_out_of(world, scenery, map, cell);
+        }
+    }
+}
+
 /// What placing a shot starts: (the fade, a warp). Every shot entered through a warp starts the fade it then waits for, also on the map the last shot stood on;
 /// only a new map is a warp.
 fn way_through(through: bool, new_map: bool) -> (bool, bool) {
@@ -477,6 +487,7 @@ pub(super) fn drive(
     mut clear: ResMut<ClearColor>,
     fade: Res<super::fade::Fade>,
     loaded: Res<super::scenery_loaded::SceneryLoaded>,
+    scenery: Option<Res<super::models::Scenery>>,
     people: Query<(&super::models::Character, &GlobalTransform)>,
 ) {
     let w = &mut *w;
@@ -532,6 +543,9 @@ pub(super) fn drive(
         // waits until it has (below). A move of three tiles or less, or a turn on the spot, would otherwise ease in under the picture.
         view.cut = true;
         s.game.position = Cell(x.round() as i32, z.round() as i32);
+        if let Some(scenery) = scenery.as_deref() {
+            arrive(scenery, &s.world, &map, s.game.position, shot.through);
+        }
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
         // The player faces the way the camera looks, as when walking away from it, or the shot's own `face`.
@@ -714,6 +728,20 @@ mod tests {
         let loading = vec![FADE_WAIT.to_string(), "2 people's models still loading".to_string()];
         assert_eq!(overdue(31., &loading), None, "something still loading waits the whole cap");
         assert_eq!(overdue(301., &loading), Some(loading.clone()));
+    }
+
+    #[test]
+    fn a_shot_through_on_the_same_map_is_still_an_arrival_out_of_the_door() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian_forest");
+        let mut heights = super::super::models::Heights::new(1, m.width() as usize, m.height() as usize, vec![0.; (m.width() * m.height()) as usize]);
+        heights.buildings = vec![[25.2, 32.8, 61.683, 68.125]];
+        let mut scenery = super::super::models::Scenery::default();
+        scenery.heights.insert("viridian_forest".into(), heights);
+        arrive(&scenery, &world, "viridian_forest", Cell(29, 62), false);
+        assert_eq!(*scenery.came_out.lock().unwrap(), None, "a shot placed, not entered: no arrival");
+        arrive(&scenery, &world, "viridian_forest", Cell(29, 62), true);
+        assert_eq!(*scenery.came_out.lock().unwrap(), Some(("viridian_forest".to_string(), 0)), "out of the gate's door");
     }
 
     #[test]
