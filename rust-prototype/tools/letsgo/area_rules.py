@@ -4461,6 +4461,11 @@ def point_down(p):
     return width(0.0, 0.1) < 0.4 * width(0.5, 1.0)
 
 
+def is_column(p):
+    """BUG-0b7aa320: a piece wholly in a cliff column's picture (`column*`): stood on cells it made rows of one stone drum."""
+    return bool(p['tris']) and all((name or '').lower().startswith('column') for name, _ in p['tris'])
+
+
 def boulders(parts, cave=False):
     """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
     (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
@@ -4469,7 +4474,7 @@ def boulders(parts, cave=False):
     rocky = [p for p in parts if p['kind'] in ('rock', 'wall') and not is_ceiling(p)]
     if cave:
         rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
-        rocky = [p for p in rocky if not point_down(p)]      # the pieces that stand on the cave's floor
+        rocky = [p for p in rocky if not point_down(p) and not is_column(p)]      # the pieces that stand on the cave's floor; no cliff column
     return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
 

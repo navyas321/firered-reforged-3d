@@ -186,6 +186,9 @@ def test_a_cave_fill_takes_no_crystal_that_stands_on_its_point():
     down, up = cone(0, 0.02, 0.3), cone(3, 0.3, 0.02)
     assert area_rules.point_down(down) and not area_rules.point_down(up)
     assert [p['key'] for p in area_rules.boulders([down, up], cave=False)] == [(0, 0), (0, 3)], 'outdoors as before'
+    # Victory Road's drums: a cliff column is Let's Go's to place, never a cell's rock
+    drum = dict(up, key=(0, 9), tris=[('column01_01', t) for _, t in up['tris']])
+    assert area_rules.is_column(drum) and not area_rules.is_column(up)
 
 
 def test_fill_kind_reads_firered_tiles():
