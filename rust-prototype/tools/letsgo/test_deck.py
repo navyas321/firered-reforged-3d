@@ -94,3 +94,16 @@ def test_a_models_deck_pieces_are_cut_on_the_outline():
 def test_a_standing_thing_goes_or_stays_whole_by_its_foot():
     zone = deck.zone({(2, 2)}, set())
     assert not deck.stays((2.4, 2.0), zone) and deck.stays((6.0, 2.0), zone)
+
+
+def test_a_made_deck_has_one_top_a_kerb_on_every_open_edge_and_a_side_down_to_the_water():
+    """Rule d: a jetty of 2 x 3 cells, land north of it, water round the rest: the top ends on the outline, the kerb stands on every open edge and nowhere
+    else, each open edge is closed from the top down, and at the join there is neither."""
+    run = {(x, z) for x in (2, 3) for z in (2, 3, 4)}
+    wet = lambda x, z: z >= 2 and (x, z) not in run
+    got = deck.made(run, lambda x, z: 0.5, wet, bottom=0.2)
+    assert len(got['top']) == len(run) and {p[1] for q in got['top'] for p in q} == {0.5}
+    assert len(got['side']) == 3 + 3 + 2 == len(got['kerb_edges']), (len(got['side']), got['kerb_edges'])
+    assert not any(q[0][2] == q[1][2] == 1.5 for q in got['side']), 'no face at the join with the land'
+    assert all(sorted({p[1] for p in q}) == [0.2, 0.5] for q in got['side'])
+    assert len(got['kerb']) == len(got['kerb_edges']) * 3 and max(p[1] for q in got['kerb'] for p in q) == 0.5 + deck.KERB_UP

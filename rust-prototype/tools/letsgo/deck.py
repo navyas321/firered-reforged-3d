@@ -120,3 +120,10 @@ def cut(tris, cells_off):
 def stays(foot, cells_off):
     """A standing thing (container, lamp, post) goes or stays whole, by the cell its foot (x, z) is on."""
     return tile_clip.area_cell(*foot) not in cells_off
+
+
+KERB_UP = 0.0
+
+
+def made(run, height, wet, bottom):
+    return dict(top=[], side=[], kerb=[], kerb_edges=[])
