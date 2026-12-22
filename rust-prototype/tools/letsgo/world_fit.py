@@ -932,7 +932,7 @@ def node_matrix(n):
 
 PARSES = 0                # how many files were really read (a test counts them)
 CACHE_AGE = 3.0           # a file written this recently is never kept: two writes can share one file time (the clock ticks in milliseconds), a file older than this cannot
-CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); the oldest entries go first
+CACHE_MAX = 400000        # triangles kept at most (about 125 MB: test_import_speed measures a kept triangle); what was kept first stays
 _kept = threading.local()
 
 
@@ -977,10 +977,10 @@ def glb_triangles(path, materials=False, pictures=False):
             return got
         for k in [k for k in cache if k[0] == key[0]]:
             del cache[k]                      # an older state of the same file
-        while cache and sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
-            del cache[next(iter(cache))]
-        if len(got) > CACHE_MAX:
-            return got                        # too big to keep (a map's fills: 758,000 triangles): nobody else holds this list, so it is handed out as it is, not copied
+        # What does not fit beside what is kept is not kept (a map's fills: 758,000 triangles): the steps read the files in the same order round after round, so
+        # dropping the oldest for the newest read every file again each round. Nobody else holds this list: it is handed out as it is, not copied.
+        if sum(len(v) for v in cache.values()) + len(got) > CACHE_MAX:
+            return got
         cache[key] = got
     if materials:
         return [(n, m, list(t)) for n, m, t in got]
