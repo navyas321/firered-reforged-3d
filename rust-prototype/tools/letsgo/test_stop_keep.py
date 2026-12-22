@@ -97,7 +97,7 @@ def test_the_three_passes_that_copy_keep_the_folder_for_the_whole_pass():
         src = f.read()
     with open(os.path.join(here, 'late_bare.py'), encoding='utf-8') as f:
         late = f.read()
-    assert src.count('with stopped.keeping(out):') == 3 and late.count('with stopped.keeping(out):') == 1      # the walls, the wet rules, and round all three passes
+    assert src.count('with stopped.keeping(out):') == 4 and late.count('with stopped.keeping(out):') == 1      # the walls, the wet rules, and round all three passes
 
 
 def test_the_folder_opened_and_closed_many_times_in_a_row_stops_no_pass(monkeypatch):
