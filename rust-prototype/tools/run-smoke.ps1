@@ -65,6 +65,9 @@ param(
     # Tests only: print the game count this text would give as FR3D_GAME_SLOTS (2 when it is not 1 to 8), and stop.
     [string]$SlotCountFor
 )
+# The two windows of the stop, for the tools' own tests (test-playtest.ps1's stopped game): a caller that names neither may set them here.
+if ($env:FR3D_SMOKE_STALL_SECONDS -and -not $PSBoundParameters.ContainsKey('StallSeconds')) { $StallSeconds = [int]$env:FR3D_SMOKE_STALL_SECONDS }
+if ($env:FR3D_SMOKE_CPU_SECONDS -and -not $PSBoundParameters.ContainsKey('CpuWindowSeconds')) { $CpuWindowSeconds = [int]$env:FR3D_SMOKE_CPU_SECONDS }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'run-keep.ps1')

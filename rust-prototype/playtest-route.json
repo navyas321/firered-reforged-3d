@@ -1867,7 +1867,7 @@
         "--stutter-smoke"
       ],
       "env": {},
-      "paired": true, "covers": "the stutter smoke walked by the build players have (the base) and then by this build, back to back on the same assets: this build at or below the base on the slowest crossing, render frames over 200 ms, the darkest way through a door and the average frame (D-824; the smoke's own 4 ms rule failed on every run, the base's included)"
+      "crossing_limit_ms": 100, "covers": "At no crossing between two maps does a single frame take longer than 100 ms, on the build alone, once (D-1346, BUG-24511ded: the pause a player sees crossing from one map into the next). Each crossing's slowest frame is written with its two maps (crossings.txt)."
     },
     {
       "id": "C14",
