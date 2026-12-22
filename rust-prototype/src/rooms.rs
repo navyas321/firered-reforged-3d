@@ -3559,7 +3559,7 @@ mod tests {
         assert!(bare.is_empty(), "row 6 is bare at columns {bare:?}");
     }
 
-    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell is on a wall: the line it hangs on (`on_wall_face`) is the face of a
+    /// posters-mid-floor (BUG-e3da9bed, R15), bedroom-notice-floats (BUG-75f15f3f): a thing FireRed hangs on one column of wall (the bedroom's notice is two cells high) is on a wall: the line it hangs on (`on_wall_face`) is the face of a
     /// full-height wall.
     #[test]
     fn a_thing_hung_on_one_wall_cell_is_on_a_wall() {
@@ -3568,7 +3568,7 @@ mod tests {
         for m in w.maps.iter().filter(|m| thin_walls(m)) {
             let p = plan(m);
             let (drawn, raised) = standing_walls(m, drawn_walls(m, &p));
-            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
+            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.iter().all(|c| c.0 == p.cells[0].0)) {
                 if stands_free(&drawn, piece.front, on_wall_face(&drawn, piece.front, on_raised_face(&raised, piece.front, piece.rect))) {
                     off.push(format!("{} {} {:?} {:?}", m.source, piece.kind, piece.cells[0], piece.front));
                 }
