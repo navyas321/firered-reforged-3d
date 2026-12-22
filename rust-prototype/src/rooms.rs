@@ -3262,6 +3262,24 @@ mod tests {
         }
     }
 
+    /// posters-mid-floor (BUG-e3da9bed, R15): a thing FireRed hangs on one wall cell stays on it, so the cell is a wall it can hang on: never a low ledge that
+    /// leaves it upright over the floor.
+    #[test]
+    fn a_thing_hung_on_one_wall_cell_has_a_full_wall_behind_it() {
+        let w = world();
+        let mut low = Vec::new();
+        for m in w.maps.iter().filter(|m| thin_walls(m)) {
+            let p = plan(m);
+            for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
+                let c = piece.cells[0];
+                if p.walls.iter().any(|b| b.height == LEDGE && b.rect.covers(c) > 0.5) {
+                    low.push(format!("{} {} ({}, {})", m.source, piece.kind, c.0, c.1));
+                }
+            }
+        }
+        assert!(low.is_empty(), "hung over a low ledge: {low:?}");
+    }
+
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
     #[test]
     fn the_outer_wall_goes_on_past_a_thick_wall_that_ends_on_the_maps_edge() {
