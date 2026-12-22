@@ -42,3 +42,31 @@ def test_an_island_ponds_foam_and_bank_stand_at_the_ponds_own_level():
     donor = (0, 0, -0.5, -0.47, 0.3, "wave", "sea.glb", (0.0, 0.0, 0.0, 0.0))
     strips = wet_rules.shore_strips(fm["tiles"], [], [], frozenset(levels), donor, levels)
     assert strips and all("-0.5" not in str(s) and "1.4" in str(s) for s in strips), strips[:2]
+
+
+def test_the_wet_step_to_its_end_on_an_island_with_a_pond(tmp_path):
+    """The made-up island through the wet step: the pond stays a pond at its own level, its foam and its bank stand there."""
+    import json
+    import wet_rules
+    import test_sevii_foam_stray as made
+    fm = island()
+    w, h = len(fm["tiles"][0]), len(fm["tiles"])
+    ground = lambda x, z: 0.0 if z == 0 else 1.5
+    ponds, beds = stand_in.island_water("made_up", fm, ground, [-0.5])
+    grid = [[ground(i, j) for i in range(w + 1)] for j in range(h + 1)]
+    field.lower_pond_beds(grid, 1, beds)
+    folder = str(tmp_path)
+    made.wave_file(folder, "pallet_1.glb")
+    assert wet_rules.freeze_sevii_donor(folder, log=lambda s: None)
+    made.foam_quad(folder, "sea.glb", 0.0, 11.0, -0.4, 0.4)
+    cells = [list(c) for c in sorted(ponds[0]["set"])]
+    json.dump(dict(res=1, width=w, height=h, grid=grid, water=-0.5, ponds=[dict(level=ponds[0]["level"], cells=cells)], buildings=[]),
+              open(tmp_path / "t_height.json", "w"))
+    json.dump({"t": dict(sevii=True, scenes=[dict(path="letsgo/sea.glb", sha256="old")])}, open(tmp_path / "scenery.json", "w"))
+    said = []
+    wet_rules.apply(folder, "t", fm, log=said.append)
+    after = json.load(open(tmp_path / "t_height.json"))
+    assert [(p["level"], sorted(p["cells"])) for p in after["ponds"]] == [(1.38, cells)], said
+    strips = wet_rules.foam_triangles([str(tmp_path / "t_foam.glb")])
+    at_pond = [t for t in strips if 2.4 <= t[0] <= 4.6 and 1.4 <= t[1] <= 3.6]
+    assert at_pond and all(abs(t[2] - 1.4) < 0.01 for t in at_pond), (at_pond[:3], said)
