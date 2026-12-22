@@ -8472,6 +8472,8 @@ def wet_map(mid, fm):
     (make_sevii: stand_in.cave_ponds), so the wet rules read it as it is: one sheet a cell, never two."""
     if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' and MAPS.get(mid, {}).get('terraced') and mid in plan():
         return area_rules.cave_wet(fm)
+    if MAPS.get(mid, {}).get('released'):
+        return dict(fm, steps_kept=True)      # its files are the released importer's: a step inside a walked cell stays (Pallet's west edge)
     return fm
 
 

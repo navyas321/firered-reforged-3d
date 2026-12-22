@@ -200,7 +200,7 @@ def drop_cells(fm, samples, level, walk):
     is spread over the cell and the two borders it makes with its neighbours, each half as big (under STEP_LIMIT), where it was one step of the whole gap inside the cell.
     A cave has none, and a cell with a behaviour of its own (stairs, a slope, a ledge) is kept. `samples` is {cell: its ground samples}, `level` {cell: their mean}.
     -> {cell: (the halfway level, the walked neighbour on the high side)}"""
-    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND' or fm.get('steps_kept'):      # (a released map keeps its steps as they shipped: import_letsgo_field.wet_map)
         return {}
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     beh = fm.get('behaviors') or []

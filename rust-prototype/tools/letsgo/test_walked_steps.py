@@ -107,3 +107,20 @@ def test_a_drop_beside_ground_of_lets_gos_is_spread_to_halfway(tmp_path):
     fm = dict(id='t', tiles=['.' * n], cells=[0] * n, behaviors=[0] * n, map_type='MAP_TYPE_ROUTE')
     got = wet_rules.plan(fm, files, grid, res)['raised']
     assert [(c, round(lv, 3)) for c, lv, _ in got] == [((3, 0), round((HI + LO) / 2, 3))]
+
+
+def test_a_released_map_keeps_its_steps_as_they_shipped(tmp_path):
+    """Pallet's west edge: the released importer's files keep their lawn lip, so its walked cells keep the slope up to it (halfway, RED stood a quarter tile under the lip)."""
+    from test_shore_ground import cells_file
+    n, res = 6, 2
+    grid = [[HI if i < 3 * res + 1 else LO for i in range(n * res)] for _ in range(res)]
+    files = [cells_file(str(tmp_path), [(x, 0, HI if x < 3 else LO) for x in range(n)], 'land.glb')]
+    fm = dict(id='t', tiles=['.' * n], cells=[0] * n, behaviors=[0] * n, map_type='MAP_TYPE_TOWN', steps_kept=True)
+    assert wet_rules.plan(fm, files, grid, res)['raised'] == []
+
+
+def test_the_import_keeps_the_steps_of_the_released_maps_alone():
+    import import_letsgo_field as field
+    kept = {m for m in field.MAPS if field.wet_map(m, dict(map_type='MAP_TYPE_ROUTE')).get('steps_kept')}
+    assert kept == {m for m, v in field.MAPS.items() if v.get('released')} and 'pallet' in kept
+
