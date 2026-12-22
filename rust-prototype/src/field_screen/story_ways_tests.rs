@@ -974,6 +974,25 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                         continue;
                     }
                 }
+                // Two parts of one map that only another map joins (Route 12 through its gate, the Mansion's floors, Silph's teleports): out through a door of
+                // this part that has a way back, and the way is planned again from where he comes back.
+                if !did && cur == map {
+                    let here_map = world.map(&cur);
+                    let doors: Vec<(Cell, String)> = here_map.warps.iter().filter(|w| takes_him(here_map, w.at)).map(|w| (w.at, w.map.clone())).collect();
+                    let back = |x: &str| world.map(x).warps.iter().any(|w| w.map == cur);
+                    let mut left = false;
+                    for (at, _) in doors.iter().filter(|(_, x)| *x == cur || back(x)) {
+                        if detours.insert((cur.clone(), *at)) && walk_goal(app, &Goal::At(*at)).is_ok_and(|taken| taken) {
+                            detoured_from.insert(cur.clone());
+                            settle_all(app, said);
+                            left = true;
+                            break;
+                        }
+                    }
+                    if left {
+                        continue;
+                    }
+                }
                 if !did {
                     return Err(format!("{cur}: no way from {pos:?} to {target:?}, and no door left to read ({e}); said {said:?}; {diag}; around the target {:?}", {
                         let sim = app.world().resource::<Simulation>();
@@ -1440,6 +1459,11 @@ fn the_rocket_hideout_leads_from_the_game_corner_to_the_lift_key_and_giovanni() 
     let opens = |l: &str| l.ends_with("_EventScript_Poster");
     // The poster at (11,1) is read as a player reads it (CeladonCity_GameCorner_EventScript_Poster: the switch behind it opens the stairs at (15,2), FLAG_OPENED_ROCKET_HIDEOUT):
     // the stairs' warp is a wall until then, so the way finds no road to it and left for Celadon, where there is none.
+    // The Rocket in front of the poster stands on the one cell it is read from: beaten, he runs off.
+    unbeat(&mut app, "CeladonCity_GameCorner_EventScript_RocketGrunt");
+    go_beside(&mut app, "celadon_game_corner", Cell(11, 2), &|_: &str| false, false, &mut said).unwrap_or_else(|e| panic!("to the Rocket by the poster: {e}"));
+    talk(&mut app, Cell(11, 2), false, &mut said);
+    settle_all(&mut app, &mut said);
     go_beside(&mut app, "celadon_game_corner", Cell(11, 1), &|_: &str| false, false, &mut said).unwrap_or_else(|e| panic!("to the poster: {e}"));
     talk(&mut app, Cell(11, 1), false, &mut said);
     settle_all(&mut app, &mut said);
