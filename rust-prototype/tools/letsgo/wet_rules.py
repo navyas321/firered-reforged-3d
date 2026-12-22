@@ -189,6 +189,101 @@ def pocket_cells(fm, level, walk):
     return out
 
 
+POOL_CELLS = 24      # pit-walls: the most cells of a walled pool (Fuchsia's two: 10 and 21)
+
+
+def _round(c):
+    return [(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b]
+
+
+def sunk_walled(fm, grid, res, groups):
+    """pit-walls (BUG-f9d22097): of the walled `groups` of cells (a pen's walkable pocket, a walled pool), those lying more than DUG_MAX under the walked
+    land straight across a wall cell: [(group, that land's lowest level, its cell)]. A cave has none."""
+    if fm.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+        return []
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    level = lambda c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res)
+    out = []
+    for g in groups:
+        near = [((x + a, z + b), (x + 2 * a, z + 2 * b)) for x, z in g for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        if not all(n in g or (0 <= n[0] < w and 0 <= n[1] < h and fm['tiles'][n[1]][n[0]] == 'X') for n, _ in near):
+            continue
+        beyond = {m for n, m in near if n not in g and 0 <= m[0] < w and 0 <= m[1] < h and m not in g and area_rules.walkable(fm, *m) and fm['tiles'][m[1]][m[0]] not in 'WXL'}
+        if not beyond:
+            continue
+        low = min(beyond, key=lambda m: (level(m), m))
+        if level(low) - sum(map(level, g)) / len(g) > DUG_MAX:
+            out.append((g, level(low), low))
+    return out
+
+
+def joined(cells):
+    """The 4-neighbour groups of `cells`, in order."""
+    left, out = set(cells), []
+    while left:
+        group, todo = set(), [min(left)]
+        while todo:
+            x, z = c = todo.pop()
+            if c in left:
+                left.discard(c)
+                group.add(c)
+                todo += [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)]
+        out.append(group)
+    return out
+
+
+def walled_pools(fm):
+    """The groups of FireRed's water cells, each of at most POOL_CELLS."""
+    return [g for g in joined((x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W') if len(g) <= POOL_CELLS]
+
+
+def pit_walls(fm, grid, res, groups):
+    """The wall cells round a sunk walled pocket or pool that lie in the pit too: {cell: (the land's level, the land's cell)}. The pit is one hole: its
+    pocket raised alone (or its pool filled) left a black ditch along the walls. The pool's own floor is its bed and stays."""
+    level = lambda c: sum(grid[j][i] for j, i in _cell_samples(c[0], c[1], res)) / (res * res)
+    out = {}
+    for g, land, low in sunk_walled(fm, grid, res, groups):
+        for c in sorted({n for c_ in g for n in _round(c_)} - g):
+            if 0 <= c[1] < len(fm['tiles']) and 0 <= c[0] < len(fm['tiles'][0]) and fm['tiles'][c[1]][c[0]] == 'X' and land - level(c) > DUG_MAX:
+                out[c] = (land, low)
+    return out
+
+
+def sink_pool_water(fm, files, grid, res, log=print):
+    """pit-walls (R4, the west pen's pond): a sheet of Let's Go's standing above the land round a sunk walled pool goes to just under that land (its water,
+    waves and foam rings in `files`, in place). Left alone, and said, when water at that level also lies away from such pools. Returns the files changed."""
+    pools = sunk_walled(fm, grid, res, walled_pools(fm))
+    if not pools:
+        return []
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    layers, rates = harbour_rules.classes(files, w, h, res)
+    body = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
+    sheet = {}      # cell -> the highest water sheet over it
+    for (j, i), items in layers.items():
+        tops = [y for y, cls, name in items if cls == 'water' and name in body]
+        if tops:
+            c = (i // res, j // res)
+            sheet[c] = max(tops + [sheet.get(c, -1e9)])
+    moves = {}      # the sheet's level -> the level it goes to
+    for g, land, _ in pools:
+        over = [sheet[c] for c in g if c in sheet]
+        if over and max(over) > land + 0.1:
+            y = round(max(over), 2)
+            moves[y] = min(land - 0.1, moves.get(y, land - 0.1))
+    changed = set()
+    for old, new in sorted(moves.items()):
+        near = {(x + a, z + b) for g, _, _ in pools for x, z in g for a in range(-4, 5) for b in range(-4, 5)}
+        away = sorted(c for c, y in sheet.items() if abs(y - old) <= 0.3 and c not in near)
+        if away:
+            log('%s: pit-walls: a walled pool stands at %.2f above its land, but water at that level also lies at %s: left as it is' % (fm.get('id', '?'), old, away[:6]))
+            continue
+        for f in files:
+            if shift_water(f, old, new - old):
+                changed.add(f)
+        log('%s: pit-walls: the water of the walled pools brought from %.2f to %.2f, under the land round them' % (fm.get('id', '?'), old, new))
+    return sorted(changed)
+
+
 STEP_LIMIT = 0.3      # walked-steps-one-level: a step inside one walked cell's own ground, over this, is a fault where FireRed has no ledge or stair
 STEP_LONGEST = 0.7    # ... a drop bigger than this inside a cell is a wall or a pit FireRed built, kept
 STEP_SIDE = 0.15      # ... a walked neighbour lies on a side's level when its ground is within this of that side's
@@ -272,6 +367,8 @@ def plan(fm, files, grid, res, lakes=()):
     # "wet", the other five were no walled group without them, and the pit stayed black)
     pocket = pocket_cells(fm, ground_of, walkable - dug)
     wet |= set(pocket)
+    # pit-walls: the wall cells in the same pit as the pen or a walled pool
+    walls = pit_walls(fm, grid, res, joined(pocket) + walled_pools(fm))
     drops = drop_cells(fm, {c: [grid[j][i] for j, i in _cell_samples(c[0], c[1], res)] for c in walkable - wet}, ground_of, walkable - wet - stair_layer_cells(layers, res))      # walked-steps-one-level: a drop inside one cell is spread over the cell
     pocket.update(drops)
     wet |= set(pocket)
@@ -352,6 +449,9 @@ def plan(fm, files, grid, res, lakes=()):
             level[c], material[c] = lv, mat
             raised.append((c, round(lv, 3), mat))
             todo.discard(c)
+    for c, (lv, low) in sorted(walls.items()):
+        if low in material and c not in {r[0] for r in raised}:
+            raised.append((c, round(lv, 3), material[low]))
     # water-flood (W1b): a walkable land cell at the edge of a FireRed water cell whose ground lies under that water's level (Vermilion's quay edge, 0.1 to 0.8
     # under the sea). When the land one cell further inland (across from the water) is not below the water, the edge cell is a dip at the shore: it is raised to the
     # water's top + 0.12 in its own ground, as a cell under water is. When that land is also below the water, raising the edge would build a dyke round low ground and the
@@ -3256,6 +3356,10 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     roofed = area_rules.roofed_water(fm)      # BUG-1aadb31e: under a roof over the water the cells are water to look at
     if roofed:
         fm = dict(fm, tiles=[''.join('W' if (x, z) in roofed else ch for x, ch in enumerate(row)) for z, row in enumerate(fm['tiles'])])
+    sunk_sheets = sink_pool_water(dict(fm, id=mid), files, heights['grid'], res, log)
+    for e, f in zip(entry['scenes'], files):
+        if f in sunk_sheets:
+            e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     for c, lo, inland, wl in got['lowland']:
         log('%s: wet rules water-flood: land cell %s lies at %s under the water %s beside it and the land inland of it at %s is under it too: left as it is (the water\'s level is in question)' % (mid, c, lo, wl, inland))
