@@ -55,6 +55,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Vermilion City's two harbour posts stand beside the way to the S.S. ANNE.
 - The striped awnings on the way to the S.S. ANNE stand on their posts, and you walk under them.
 - Statues and short white pillars stand on Route 23 and at the Indigo Plateau, where rock mounds stood.
+- The Memorial Pillar, Ruin Valley's pillars and Two Island's stall stand as themselves, not as blocks of rock.
 
 **Rooms**
 
