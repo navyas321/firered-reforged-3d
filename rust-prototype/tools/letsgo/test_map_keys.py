@@ -373,6 +373,21 @@ def test_a_map_made_again_with_no_key_of_its_own_is_keyed_afresh(importer):
     assert got['refs'] == [map_keys.REACH_REF]
 
 
+def test_a_whole_run_drops_every_old_key_so_a_map_whose_part_wrote_none_is_keyed_afresh(importer):
+    """F4 (c) for a whole run (`remade` None: every map was made): no old key stands, so a map whose part raised or wrote no key does not keep the key of its old files."""
+    ilf, out, maps = importer
+    ilf.finish_keys(out, 'romfs', maps)
+    old = map_keys.load(out)['m2']
+    map_keys.RECORDED['m1'] = ['mod:f']
+    ilf.record_key('m1', ['r1'], maps, out, 'romfs')      # m1's part wrote its key; m2's and m3's wrote none
+    ilf.finish_keys(out, 'romfs', dict(maps, m2={'a': 99}), remade=None)
+    got = map_keys.load(out)
+    assert got['m1']['refs'] == ['mod:f']
+    assert got['m2']['sources'] != old['sources'], 'the old key of a map made again stood'
+    assert got['m2']['refs'] == [map_keys.REACH_REF], 'keyed on the whole reach, as a map with no key is'
+    assert sorted(got) == ['m1', 'm2', 'm3']
+
+
 def test_global_inputs_that_cannot_be_told_make_every_map(importer, monkeypatch):
     ilf, out, maps = importer
     ilf.finish_keys(out, 'romfs', maps)

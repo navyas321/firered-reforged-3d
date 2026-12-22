@@ -93,7 +93,8 @@ def test_staging_reads_a_file_from_disk_once_and_writes_it_once(tmp_path):
     real_open = builtins.open
 
     def spy(file, mode='r', *a, **k):
-        if os.path.abspath(str(file)) == os.path.abspath(path):
+        # a write is a new file put in the old one's place (glb_stage.put: `<file>.part`, then os.replace), so a stopped step's hard-linked copy keeps the old bytes
+        if os.path.abspath(str(file)) in (os.path.abspath(path), os.path.abspath(path + '.part')):
             disk.append(mode)
         return real_open(file, mode, *a, **k)
 
