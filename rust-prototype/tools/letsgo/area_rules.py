@@ -1046,6 +1046,25 @@ def parts_beyond(parts, inside):
     return out
 
 
+def close_pairs(ids, points, reach):
+    """[(distance, a, b)] in order for every pair a < b of `ids` (at `points`, (x, z) each) less than `reach` apart. Found by squares of `reach`: a forest has
+    thousands of trunks, and every trunk was measured against every other one."""
+    at, grid, out = dict(zip(ids, points)), {}, []
+    for i, (x, z) in at.items():
+        grid.setdefault((int(x // reach), int(z // reach)), []).append(i)
+    for a, (x, z) in at.items():
+        gx, gz = int(x // reach), int(z // reach)
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                for b in grid.get((gx + dx, gz + dz), ()):
+                    if a < b:
+                        d = math.hypot(x - at[b][0], z - at[b][1])
+                        if d < reach:
+                            out.append((d, a, b))
+    out.sort()
+    return out
+
+
 def things(parts, by_cell=False):
     """Things that stand and can be taken away whole. A tree is its trunk (parts of a `miki` material within
     TREE_REACH of each other) with the other tree parts whose middle lies within TRUNK_REACH of it, nearest trunk
@@ -1085,11 +1104,8 @@ def things(parts, by_cell=False):
     trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
     # Trunks within TREE_REACH of each other are one tree, the nearest pair first (terrain.tree_filter's rule), so an unnamed trunk between
     # two named trees joins the nearer one whatever order the parts came in.
-    close = sorted((math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]), a, b)
-                   for a in trunk for b in trunk if a < b)
-    for d, a, b in close:
-        if d < TREE_REACH:
-            join(a, b)
+    for d, a, b in close_pairs(trunk, [trees[i]['centre'] for i in trunk], TREE_REACH):
+        join(a, b)
     grid = {}
     for i in trunk:
         grid.setdefault((int(trees[i]['centre'][0] // TRUNK_REACH), int(trees[i]['centre'][1] // TRUNK_REACH)), []).append(i)
@@ -2321,17 +2337,42 @@ def footprint_fit(cluster, fm, ground, free=(), strict=False):
 ROOF_REACH = 0.3     # a trunk with a building over it and over this far round it stands inside the building, not under an eave
 
 
-def tree_under_roof(parts, houses, reach=ROOF_REACH):
+def roof_index(houses):
+    """{(x, z) whole tile: [(number, triangle)]} of the buildings' triangles, each under every tile its box reaches: built once for a map's trees."""
+    out = {}
+    for i, tri in enumerate(tri for p in houses for _, tri in p['tris']):
+        for x in range(math.floor(min(v[0] for v in tri) - 0.001), math.floor(max(v[0] for v in tri) + 0.001) + 1):
+            for z in range(math.floor(min(v[2] for v in tri) - 0.001), math.floor(max(v[2] for v in tri) + 0.001) + 1):
+                out.setdefault((x, z), []).append((i, tri))
+    return out
+
+
+def trunk_spot(parts):
+    """(trunk parts, x, z): where a tree stands (its `miki` parts, else all)."""
+    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
+    return trunks, sum(p['centre'][0] for p in trunks) / len(trunks), sum(p['centre'][1] for p in trunks) / len(trunks)
+
+
+def roof_near(index, x, z, reach=ROOF_REACH):
+    """The triangles of `index` that can lie over (x, z) or a point `reach` round it."""
+    got = {}
+    for gx in range(math.floor(x - reach), math.floor(x + reach) + 1):
+        for gz in range(math.floor(z - reach), math.floor(z + reach) + 1):
+            got.update(index.get((gx, gz), ()))
+    return [got[i] for i in sorted(got)]
+
+
+def tree_under_roof(parts, houses, reach=ROOF_REACH, index=None):
     """A town tree that stands inside a building (Celadon's store front: a Let's Go street tree whose trunk the placed store covers, its crown
     coming out of the wall as a loose bush; Route 8's gate: the leaves hung in the doorway): a building triangle higher than the trunk lies
     over the trunk's middle and over the four points `reach` tiles round it. A tree beside a house, or under its eaves, has at least one of
     them open. The crown may stand above the roof (the gate's tree does): the trunk says where the tree stands."""
-    trunks = [p for p in parts if any('miki' in (n or '').lower() for n, _ in p['tris'])] or parts
-    tx = sum(p['centre'][0] for p in trunks) / len(trunks)
-    tz = sum(p['centre'][1] for p in trunks) / len(trunks)
+    trunks, tx, tz = trunk_spot(parts)
+    near = roof_near(index, tx, tz, reach) if index is not None else [tri for p in houses for _, tri in p['tris']]
+    if not near:
+        return False
     top = max(v[1] for p in trunks for _, tri in p['tris'] for v in tri)
-    roof = [tri for p in houses for _, tri in p['tris'] if min(v[1] for v in tri) > top]
-    return _well_under(roof, tx, tz, reach)
+    return _well_under([tri for tri in near if min(v[1] for v in tri) > top], tx, tz, reach)
 
 
 def _well_under(roof, tx, tz, reach):
@@ -2350,16 +2391,21 @@ def _well_under(roof, tx, tz, reach):
     return all(over(tx + dx, tz + dz) for dx, dz in ((0, 0), (reach, 0), (-reach, 0), (0, reach), (0, -reach)))
 
 
-def crown_inside(parts, houses, reach=ROOF_REACH):
+def roof_array(houses):
+    """The buildings' triangles as crown_inside reads them, (N, 3, 3): made once for a map's trees."""
+    import numpy as np
+    return np.array([tri for p in houses for _, tri in p['tris']], dtype=float).reshape(-1, 3, 3)
+
+
+def crown_inside(parts, houses, reach=ROOF_REACH, roof=None):
     """leaves-in-gate-doorway: the triangles of a tree that lie inside a building though its trunk does not stand wholly in it (Route 8's gate: the trunk at its
     west wall, the leaves in the doorway): the middle well under a building triangle higher than the leaf itself (tree_under_roof's reach, so what hangs
     outside the wall or under an eave stays)."""
     import numpy as np
-    built = [tri for p in houses for _, tri in p['tris']]
+    roof = roof_array(houses) if roof is None else roof
     leaves = [tri for p in parts for _, tri in p['tris']]
-    if not built or not leaves:
+    if not len(roof) or not leaves:
         return []
-    roof = np.array(built, dtype=float)
     leaf = np.array(leaves, dtype=float)
     x, z = ((leaf[:, 0, i] + leaf[:, 1, i] + leaf[:, 2, i]) / 3 for i in (0, 2))
     lo, hi = roof.min(axis=(0, 1)), roof.max(axis=(0, 1))
@@ -2401,6 +2447,8 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
     tx = sum(p['centre'][0] for p in trunks) / len(trunks)
     tz = sum(p['centre'][1] for p in trunks) / len(trunks)
     cx, cz = float(round(tx)), float(round(tz))
+    if not open_under([v for p in parts for _, tri in p['tris'] for v in tri], fm, free):
+        return None      # a tree with no open cell under it covers none: not sampled (a forest's trees stand on blocked cells)
     cov = _cover(parts, fm, ground, free, cx, cz, strict=strict, low=True)
     if cov is None:
         return None
@@ -2419,6 +2467,16 @@ def tree_fit(parts, fm, ground, free=(), strict=False):
         if best[0] == 0:
             break
     return dict(best[1], cx=cx, cz=cz, before=before, after=best[0])
+
+
+def open_under(points, fm, free=()):
+    """Whether a cell one walks on (not one of `free`) lies under the box of `points`: without one, no sample of those triangles can name a cell."""
+    if not points:
+        return False
+    xs, zs = [v[0] for v in points], [v[2] for v in points]
+    return any(walkable(fm, x, z) and (x, z) not in free
+               for x in range(math.floor(min(xs) + 0.499999), math.floor(max(xs) + 0.500001) + 1)
+               for z in range(math.floor(min(zs) + 0.499999), math.floor(max(zs) + 0.500001) + 1))
 
 
 KEY_OFF = 0.000013
@@ -2440,6 +2498,9 @@ def low_crown_cut(parts, fm, ground):
         crown = [tri for n, tri in p['tris'] if 'miki' not in (n or '').lower()]
         hit = []
         for tri in crown:
+            if not open_under(tri, fm):
+                hit.append(False)
+                continue
             g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
             hit.append(any(walkable(fm, sx // world_fit.SUB, sz // world_fit.SUB) for sx, sz in world_fit.low_samples(tri, g)))
         # BUG-70e70b97: a leaf card (a vertex-joined group of at most CARD_TRIANGLES triangles) goes whole when any triangle of it is cut: a bush on the

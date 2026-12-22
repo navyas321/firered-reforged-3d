@@ -3855,12 +3855,14 @@ def parts_at(parts, dy):
     return [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
 
 
-def under_placed(parts, roofs, dy):
+def under_placed(parts, roofs, dy, index=None):
     """leaves-in-gate-doorway: whether the tree of `parts`, drawn `dy` higher than its model has it, stands inside a building as it is placed (Route 8's hut stands
     off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
     if not roofs:
         return False
-    return area_rules.tree_under_roof(parts_at(parts, dy), roofs)
+    if index is not None and not area_rules.roof_near(index, *area_rules.trunk_spot(parts)[1:]):
+        return False      # no placed building near the trunk: the tree is not copied
+    return area_rules.tree_under_roof(parts_at(parts, dy), roofs, index=index)
 
 
 def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
@@ -3873,13 +3875,16 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
     moved = {}
     houses = [p for p in aparts if p['kind'] == 'building']
     roofs = placed_roofs(placed_files)
+    # the buildings are the same for every tree of the map: indexed once
+    house_at, roof_at = area_rules.roof_index(houses), area_rules.roof_index(roofs)
+    house_tris, roof_tris = area_rules.roof_array(houses), area_rules.roof_array(roofs)
     for t in area_rules.things(aparts):
         if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
             continue
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
-        if trim is not None and (area_rules.tree_under_roof(parts, houses) or under_placed(parts, roofs, thing_dy(t) if thing_dy else 0.0)):
+        if trim is not None and (area_rules.tree_under_roof(parts, houses, index=house_at) or under_placed(parts, roofs, thing_dy(t) if thing_dy else 0.0, roof_at)):
             tx0, tz0 = md['root'][0], md['root'][1]
             tris = [tri for p in t['parts'] for _, tri in p['tris']]
             for tri in tris:
@@ -3890,7 +3895,7 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, place
             dy = thing_dy(t) if thing_dy else 0.0
             tx0, tz0 = md['root'][0], md['root'][1]
             # (placed buildings stand where the tree is drawn, `dy` up; the model's own houses where the model has it: the key is the model's own triangle)
-            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs)] + area_rules.crown_inside(t['parts'], houses)
+            inside = [tuple((v[0], v[1] - dy, v[2]) for v in tri) for tri in area_rules.crown_inside(parts_at(t['parts'], dy), roofs, roof=roof_tris)] + area_rules.crown_inside(t['parts'], houses, roof=house_tris)
             for tri in inside:
                 trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
             if inside:
