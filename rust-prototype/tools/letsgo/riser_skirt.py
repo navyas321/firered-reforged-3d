@@ -28,6 +28,8 @@ CENTRE_STEP = 0.25     # a rim stands more than this over its foot (the game's o
 MAX_DROP = 6.0         # and at most this
 PIECE = 0.25           # a rim is judged in pieces this long
 CONT_TOL = 0.12        # a sheet at the same height (within this) beyond an edge: the edge is a seam, no rim
+SEAM_STEP = 0.02       # ...unless every such sheet is lower than the rim by more than this: a small step, closed by a thin skirt (vr3f-crack)
+SEAM_FOOT = 0.02       # that skirt's foot goes this far under the lower sheet
 OVER_REACH = 2.6       # a plate over the outer side this near: the rim is inside the hill
 INSET = 0.03           # the skirt stands this far inside the rim
 MIN_RUN = 0.5          # an open run shorter than this gets none
@@ -238,6 +240,7 @@ class Map:
         self.buildings = buildings
         self.holes = {(i, j) for j, row in enumerate(holes or ()) for i, v in enumerate(row) if v is True or v == '1'}
         self.warps = {tuple(w['at']) for w in fm.get('warps') or [] if w.get('at')}
+        self.seams_only = False       # a cave: only the small step between two floor pieces is closed (vr3f-crack), no rim is judged
 
     def ground(self, x, z):
         return terrain.sample(self.res, self.grid, x, z)
@@ -284,10 +287,16 @@ class Map:
         p = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
         y = (ta + tb) / 2
         out = (p[0] + n[0] * 0.05, p[1] + n[1] * 0.05)
-        for t in self.sheet.at(*out):                       # a sheet goes on at this height: a seam
-            h = _height_at(t, *out)
-            if h is not None and abs(h - y) <= CONT_TOL:
-                return 'seam', None
+        beyond = [h for t in self.sheet.at(*out) for h in [_height_at(t, *out)] if h is not None and abs(h - y) <= CONT_TOL]
+        if beyond:                                          # a sheet goes on at this height: a seam
+            lower = [h for h in beyond if y - h > SEAM_STEP]
+            if len(lower) < len(beyond) or not self.seams_only:
+                return 'seam', None      # outdoors thousands of rims differ by a few hundredths (Fuchsia, Pewter): only a cave's floor pieces are stitched
+            # vr3f-crack: every sheet beyond is a little LOWER: two floor pieces that meet at a step under CONT_TOL (Victory Road 3F, 0.09). Nothing closed it, and a ray
+            # under the higher piece's rim saw the dark. This rim gets a thin skirt down to the lower piece (it looks toward it, the way every skirt does).
+            return None, max(lower) - SEAM_FOOT
+        if self.seams_only:
+            return 'cave', None
         q = (p[0] + n[0] * 0.5, p[1] + n[1] * 0.5)
         foot = self.foot(q[0], q[1], y - 0.02)
         if foot is None:
@@ -621,6 +630,19 @@ class Looks:
         return r[len(r) // 2] if r else 1.0 / wet_rules.SIDE_UV
 
 
+def bank_pick_by_level(files):
+    """`face -> wet_rules.bank_material(files, face[4])`, the answer kept for each level `face[4]`: the pick reads every triangle of every file, and a map's faces stand at a few levels
+    (it was asked once for each face, Route 2's cliffs and the like). The files do not change while the faces are looked at."""
+    kept = {}
+
+    def pick(face):
+        level = face[4]
+        if level not in kept:
+            kept[level] = wet_rules.bank_material(files, level)
+        return kept[level]
+    return pick
+
+
 SKIP_PLATE = ('_doors', '_water', '_foam', '_bed', '_bank', '_wet', '_skirt', '_fills')
 
 
@@ -628,11 +650,17 @@ def left_alone(entry, fm):
     return bool(entry.get('cave') or entry.get('ground') == 'firered' or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND')
 
 
+def cave_of(entry, fm):
+    """vr3f-crack: a cave on its own model's floor (not FireRed's ground) has the skirt only for the small step between two floor pieces."""
+    return bool(entry.get('cave') or fm.get('map_type') == 'MAP_TYPE_UNDERGROUND') and entry.get('ground') != 'firered'
+
+
 def read_map(out, mid, entry, fm):
     """The rule's reading of one map from its files (nothing written): (faces, Looks, area files) or None when the map is left alone or has no height file."""
     import stand_in
     hpath = os.path.join(out, mid + '_height.json')
-    if left_alone(entry, fm) or not os.path.exists(hpath):
+    cave = cave_of(entry, fm)
+    if (left_alone(entry, fm) and not cave) or not os.path.exists(hpath):
         return None
     heights = json.load(open(hpath, encoding='utf-8'))
     faces_of, meta, plate_tris, solid, lips = {}, {}, [], [], []
@@ -659,12 +687,13 @@ def read_map(out, mid, entry, fm):
         if is_area:
             faces_of[f] = faces
     m = Map(fm, plate_tris, solid, heights['grid'], heights['res'], heights.get('holes'), [tuple(b[:5]) for b in heights.get('buildings', [])], lips)
+    m.seams_only = cave
     return m, Looks(faces_of, meta), list(faces_of)
 
 
 def _border_faces_of(out, mid, fm, m, maps, log):
     """`border_faces` for one map of `out`: the made neighbours are those before it in the table (`maps`' order), read from their height files."""
-    if not maps or mid not in maps:
+    if not maps or mid not in maps or getattr(m, 'seams_only', False):      # a cave has no border faces (vr3f-crack: only the small step between floor pieces)
         return []
     order = list(maps)
     made = {}
@@ -701,7 +730,7 @@ def apply(out, mid, fm, log=print, maps=None):
     got = got + _border_faces_of(out, mid, fm, m, maps, log)
     if not got:
         return False
-    fallback = lambda face: wet_rules.bank_material(files, face[4])
+    fallback = bank_pick_by_level(files)      # import clock 1.3.1: the map's bank material is read from every file once for a level, not once for every face
     groups = collections.OrderedDict()
     for face in got:
         pick = looks.of(face, fallback)

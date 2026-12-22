@@ -383,17 +383,22 @@ def test_the_timing_lines_count_each_moment_once_under_its_one_reason():
         def __init__(self, free_when_running):
             self.free_when_running = free_when_running
 
-        def may_start(self, running, held):
+        # changed on purpose (speed review rec 1): the real gate also takes the unit figures and names the peak's unit; this stand-in has no figures
+        def may_start(self, running, held, **figures):
             return running <= self.free_when_running
 
-        def measure(self, peak):
+        def figure_for(self, *names):
+            return None
+
+        def measure(self, peak, unit=None):
             pass
 
     def schedule(parts, neighbours, capacity, looks, gate):
         real = (field_parts.time.monotonic, field_parts.time.sleep, field_parts.par.MemoryGate)
         field_parts.time.monotonic = lambda: Clock.now
         field_parts.time.sleep = lambda seconds: setattr(Clock, 'now', Clock.now + seconds)
-        field_parts.par.MemoryGate = lambda: gate
+        # changed on purpose: the field parts ask for their own named gate (par.MemoryGate('field-parts')), so the stand-in takes the name
+        field_parts.par.MemoryGate = lambda *name: gate
         Clock.now = 0.0
         lines = []
         try:
@@ -565,12 +570,24 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
     all_ = load('import_all')
     stages = [s for s, _ in all_.STAGES]
     log, lock = [], threading.Lock()
-    field_seconds = [0.2]
+    # The scenery stage ends only after the event the property is about has happened (a count of the log, not a sleep that a busy PC can outrun: 12-21 the kit
+    # began 12 events in, after the field's end at 11, because a 1.5 s sleep ended before the kit's twice-a-second look): `field_waits_for` is that event, and
+    # the stage gives up waiting after a minute so a stage that never gets it fails the assertion instead of hanging.
+    field_waits_for = [('end', 'import_letsgo_rooms.py')]
+
+    def seen(event):
+        with lock:
+            return event in log
 
     def runner(script, *args, started=None, env=None):
         with lock:
             log.append(('begin', script))
-        time.sleep(field_seconds[0] if script == 'import_letsgo_field.py' else 0.02)
+        if script == 'import_letsgo_field.py':
+            give_up = time.time() + 60
+            while not seen(field_waits_for[0]) and time.time() < give_up:
+                time.sleep(0.01)
+        else:
+            time.sleep(0.02)
         with lock:
             log.append(('end', script))
     with tempfile.TemporaryDirectory() as root:
@@ -583,7 +600,7 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
         assert position[('end', 'import_letsgo_rooms.py')] < position[('end', 'import_letsgo_field.py')], 'a stage that needs nothing runs beside the scenery'
         # the scenery importer's mark lets the kit begin before the stage ends (stages look for it twice a second)
         log.clear()
-        field_seconds[0] = 1.5
+        field_waits_for[0] = ('begin', 'import_letsgo_kit.py')      # the scenery stage ends once the kit has begun: the mark let it begin early
 
         def marking(script, *args, started=None, env=None):
             runner(script, *args)
@@ -599,6 +616,7 @@ def test_a_stage_waits_for_the_stage_it_needs_and_a_failure_ends_the_run():
                 raise subprocess.CalledProcessError(2, script)
             runner(script, *args)
         log.clear()
+        field_waits_for[0] = ('end', 'import_letsgo_rooms.py')      # the kit never begins here: the scenery stage waits for something that does
         try:
             all_.run_together(stages, {s: [] for s in stages}, failing, mark)
         except subprocess.CalledProcessError as e:

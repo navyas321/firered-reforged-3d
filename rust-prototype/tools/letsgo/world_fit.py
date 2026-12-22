@@ -780,6 +780,45 @@ def low_samples_many(tris, gs, head=HEAD, step=0.1, chunk=256):
     return np.concatenate(xs), np.concatenate(zs)
 
 
+def low_samples_split(tris, gs, head=HEAD, step=0.1, chunk=256):
+    """`low_samples_many`'s points, kept apart by triangle: [(sx, sz)] one pair of int arrays per triangle given, in the order `low_samples` meets its points (the lattice's order), so
+    `set(zip(sx.tolist(), sz.tolist()))` is the very set `low_samples` returns for it, made by the same inserts. The caller has dropped the triangles `low_samples` would pass
+    over, as for `low_samples_many` (same arithmetic per point; test_low_samples_split)."""
+    import numpy as np
+    T = len(tris)
+    out = [None] * T
+    if not T:
+        return out
+    A, B, C = tris[:, 0], tris[:, 1], tris[:, 2]
+    u_, v_, w_ = B - A, C - B, A - C
+    longest = np.maximum(np.maximum(np.sqrt(u_[:, 0] * u_[:, 0] + u_[:, 1] * u_[:, 1] + u_[:, 2] * u_[:, 2]),
+                                    np.sqrt(v_[:, 0] * v_[:, 0] + v_[:, 1] * v_[:, 1] + v_[:, 2] * v_[:, 2])),
+                         np.sqrt(w_[:, 0] * w_[:, 0] + w_[:, 1] * w_[:, 1] + w_[:, 2] * w_[:, 2])) / step
+    n = np.clip(np.ceil(longest), 1, 48).astype(int)
+    for i in np.nonzero(np.abs(longest - np.round(longest)) < 1e-6)[0].tolist():
+        n[i] = _edge_steps([tuple(float(x) for x in v) for v in tris[i]], step)
+    empty = np.zeros(0, dtype=int)
+    for size in np.unique(n).tolist():
+        if (size,) not in _lattice:
+            uv = [(i / size, j / size) for i in range(size + 1) for j in range(size + 1 - i)]
+            _lattice[(size,)] = (np.array([p[0] for p in uv], dtype=float), np.array([p[1] for p in uv], dtype=float))
+        u, v = _lattice[(size,)]
+        which = np.nonzero(n == size)[0]
+        for at in range(0, len(which), chunk):
+            idx = which[at:at + chunk]
+            a, b, c, g = A[idx], B[idx], C[idx], gs[idx][:, None]
+            py = a[:, 1:2] + u[None, :] * (b[:, 1:2] - a[:, 1:2]) + v[None, :] * (c[:, 1:2] - a[:, 1:2])
+            keep = ((py - g) > HIGH) & ((py - g) < head)
+            px = a[:, 0:1] + u[None, :] * (b[:, 0:1] - a[:, 0:1]) + v[None, :] * (c[:, 0:1] - a[:, 0:1])
+            pz = a[:, 2:3] + u[None, :] * (b[:, 2:3] - a[:, 2:3]) + v[None, :] * (c[:, 2:3] - a[:, 2:3])
+            SX = np.floor((px + 0.5) * SUB).astype(int)
+            SZ = np.floor((pz + 0.5) * SUB).astype(int)
+            for r, i in enumerate(idx.tolist()):
+                m = keep[r]
+                out[i] = (SX[r][m], SZ[r][m]) if m.any() else (empty, empty)
+    return out
+
+
 def cover(tris, ground, width, height):
     """Share of each cell (rows of `width`) covered by triangles standing more than HIGH above the ground there.
     `tris`: [(x, y, z) * 3] in tiles; `ground(x, z)`: the ground's height."""

@@ -15,6 +15,20 @@ def made_map(rows, **kw):
                      connections=[], props=[]), **kw)
 
 
+def test_a_cave_fill_takes_no_stone_with_grass_on_it_and_keeps_the_bare_ones():
+    def stone(*mats):
+        return dict(kind='rock', tris=[(m, ((0, 0, 0), (1, 0, 0), (0, 1, 0))) for m in mats], bbox=(0, 1, 0, 1), centre=(0.5, 0.5))
+    grassy = stone('rock01_com_grass01_com|rock01_com', 'rock01_com_grass01_com|grass01_com')
+    bare = stone('rock01_com|rock01_com')
+    assert area_rules.has_grass(grassy) and not area_rules.has_grass(bare)
+    pool = [('road020_00', [grassy, bare]), ('road003_00', [grassy])]
+    got = area_rules.bare_stones(True, pool)
+    assert got == [('road020_00', [bare]), ('road003_00', [])], got
+    assert area_rules.bare_stones(False, pool) == pool, 'an outdoor map keeps its grassy stones'
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert "rocks_by_model[:] = area_rules.bare_stones(cave, rocks_by_model)" in src
+
+
 def test_seam_is_the_middle_of_the_overlap():
     # Route 2's way: a south model on rows 40-79 and a north model on rows 0-49 of a 24 x 80 map.
     south, north = [0, 24, 40, 80], [0, 24, 0, 50]
@@ -682,6 +696,15 @@ def test_a_kindless_blocked_cell_beside_a_walked_cell_is_a_mound_cell():
     assert got == {(2, 0), (2, 1), (0, 2), (1, 2)}, got
 
 
+def test_no_mound_stands_in_line_with_a_door_two_cells_or_less():
+    # Pewter's museum door (25,4): the walked cell in front (25,5) and the kindless cell beyond (25,6) stay clear; the kindless cells beside it keep their mounds.
+    rows = ['.....', '..d..', '.....', 'XXXXX']
+    fm = kindless_map(rows, [1] * 15 + [824] * 5)
+    fm['warps'] = [dict(at=[2, 1], map='m', to=[0, 0])]
+    assert area_rules.kindless_beside_walk(dict(fm, warps=[])) == {(0, 3), (1, 3), (2, 3), (3, 3), (4, 3)}
+    assert area_rules.kindless_beside_walk(fm) == {(0, 3), (1, 3), (3, 3), (4, 3)}
+
+
 def test_a_cave_or_an_indoor_map_has_no_kindless_mound_cells():
     fm = kindless_map(['..X', '.XX', 'XXX'], [1, 1, 824, 1, 105, 232, 1, 643, 1])
     assert area_rules.kindless_beside_walk(dict(fm, map_type='MAP_TYPE_UNDERGROUND')) == set()
@@ -724,6 +747,33 @@ def test_neighbouring_mounds_are_not_the_same_rock_and_a_second_call_gives_the_s
                     assert key[(x + a, z + b)] != k, ((x, z), (x + a, z + b))
     assert all(f['stretch'] <= area_rules.MOUND_STRETCH for f in out)
     assert run() == out, 'stable per cell: two imports give the same result'
+
+
+def test_a_run_of_mounds_is_turned_too_no_two_cells_that_share_an_edge_alike():
+    # D-1282 (stone-rows-turn): the owner asked for the rocks of a stone row to differ in source rock, size AND turn. One whole rock, 6 x 3 stone cells: every mound
+    # carries a quarter-turn in degrees (`turn`, 0 90 180 270), the cells that share an edge differ in it, all four turns are used, and a second call gives the same.
+    fm = stone_map(['XXXXXX'] * 3, [105] * 18)
+    rocks = [rock_slab((2.5, 1), 0.9, 0.3, depth=0.5, key=(1, 1))]
+    cells = {(x, z) for x in range(6) for z in range(3)}
+    run = lambda: area_rules.fill(fm, [[0.0] * 6] * 3, [], [('own', rocks)], ground=lambda x, z: 0.0, mound=cells)
+    out = run()
+    turn = {tuple(f['cell']): f['source']['turn'] for f in out}
+    assert len(turn) == 18 and set(turn.values()) == {0, 90, 180, 270}, turn
+    for (x, z), t_ in turn.items():
+        for a, b in ((1, 0), (0, 1)):
+            assert turn.get((x + a, z + b), -1) != t_, ((x, z), (x + a, z + b))
+    assert run() == out, 'stable per cell: two imports give the same result'
+
+
+def test_a_quarter_turn_swaps_a_rock_s_sides_about_its_middle_and_four_make_it_whole():
+    rock = dict(kind='rock', centre=(2.5, 1.0), parts=[rock_slab((2.5, 1), 1.0, 0.3, depth=0.5, key=(1, 1))])
+    one = area_rules.turn_thing(rock, 1)
+    x0, x1, z0, z1 = one['parts'][0]['bbox']
+    assert (round(x1 - x0, 3), round(z1 - z0, 3)) == (0.5, 1.0) and one['centre'] == rock['centre']
+    assert (round((x0 + x1) / 2, 3), round((z0 + z1) / 2, 3)) == (2.5, 1.0)
+    assert area_rules.turn_thing(rock, 0) is rock
+    four = area_rules.turn_thing(area_rules.turn_thing(area_rules.turn_thing(one, 1), 1), 1)
+    assert [[[round(c, 6) for c in v] for v in tri] for _, tri in four['parts'][0]['tris']] == [[[round(c, 6) for c in v] for v in tri] for _, tri in rock['parts'][0]['tris']]
 
 
 def test_with_two_rocks_the_cells_that_share_an_edge_still_differ():
@@ -1052,6 +1102,19 @@ def test_saffron_road_squares_a_shadow_decal_is_no_part_of_a_thing_a_fill_plants
     pool = area_rules.sources([('m', made)], 'tree')
     names = [n for _, t in pool for p in t['parts'] for n, _ in p['tris']]
     assert names and not any('shadow' in n for n in names), names
+    assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
+
+
+def test_a_tree_thing_of_a_trunk_alone_is_no_tree_a_fill_plants():
+    # vforest-crownless-trunks: Let's Go's forest holds trunks whose crown is another piece of the model (108 stand 2.3 to 5.5 tiles over their own crown). The cut leaves a trunk of
+    # them cut at 5.5 over its foot, and a fill that took it as the nearest "tree" planted bare poles on the forest's blocked cells (66 of them on Viridian Forest). A thing a fill
+    # plants as a tree has a crown: a thing of trunk parts alone is no source.
+    trunk = part('tree', (0, 0), ('area02_tree1_tree_miki',))
+    crown = part('tree', (0.2, 0.1), ('area02_tree1_leaf',))
+    pole = part('tree', (9, 9), ('area02_tree2_tree_miki',))
+    made = [t for t in area_rules.things([trunk, crown, pole]) if t['kind'] == 'tree']
+    assert any(p is pole for t in made for p in t['parts']), 'the trunk alone is a thing (a tree) today'
+    pool = area_rules.sources([('m', made)], 'tree')
     assert len(pool) == 1 and {p['key'] for p in pool[0][1]['parts']} == {trunk['key'], crown['key']}
 
 

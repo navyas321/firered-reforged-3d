@@ -4181,8 +4181,15 @@ pub(super) fn update(
             if let Some(fx) = field.fx.as_mut().filter(|fx| fx.flying) {
                 // FLY: out and standing; the escape scene ends it (escape_scene.rs).
                 fx.frames = (fx.frames + 1).min(firered_native_prototype::field_move::BACK_AT - 1);
+                // The picture is in its place: the Pokemon cries (SpriteCB_FieldMoveMonSlideOnscreen, field_effect.c 2938-2942).
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
             } else if let Some(fx) = field.fx.as_mut() {
                 fx.frames += 1;
+                if fx.frames == firered_native_prototype::field_move::OUT {
+                    sound.sounds.cry(fx.species, firered_native_prototype::sound::CryMode::Normal, 0);
+                }
                 if !fx.released && firered_native_prototype::field_move::released(fx.frames) {
                     // FieldMoveCallback_CutTree: PlaySE(SE_M_CUT), then the script goes on. (FLASH's own sound is below.)
                     fx.released = true;
@@ -4251,6 +4258,10 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Normal => "SE_DOOR",
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
+    }
+    // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
+    for hook in std::mem::take(&mut simulation.game.step_sounds) {
+        sound.sounds.hook(hook);
     }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
@@ -5186,6 +5197,10 @@ pub(super) fn update(
                             field.warp_then = Some((number, x, y, Some(facing)));
                             field.waiting = Some(Host::WaitWarpFx);
                             return Ok(());
+                        }
+                        // ScrCmd_warp is DoWarp, which plays SE_EXIT as the screen fades; warpsilent is DoDiveWarp, which does not.
+                        if how.plays_exit() {
+                            sound.sounds.hook("exit");
                         }
                         warp_by_script(&mut field, &mut simulation, &mut session, number, x, y)?;
                         if how == WarpHow::SpinEnter {
@@ -12798,6 +12813,8 @@ mod day_care_tests;
 mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
+#[cfg(test)]
+mod field_move_cry_tests;
 
 #[cfg(test)]
 mod safari_tests;

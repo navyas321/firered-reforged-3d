@@ -112,3 +112,23 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             fn()
     print('ok')
+
+
+def test_a_row_made_for_1_3_2_or_later_is_keyed_unless_it_says_otherwise():
+    """SETUP-MAP-CACHE: older rows and rows with a place number are a floor; later ones are keyed by default, and a row may say `keyed: false`."""
+    skip_if_staged()
+    j = script()
+    assert j.keyed({'id': 'a', 'at': '1.3.2'}) and j.keyed({'id': 'a', 'at': '1.4.0'}) and j.keyed({'id': 'a', 'at': '2.0.0'})
+    assert not j.keyed({'id': 'a', 'at': '1.3.1'}) and not j.keyed({'id': 'a', 'at': 12}) and not j.keyed({'id': 'a', 'at': '0.20.0'})
+    assert not j.keyed({'id': 'a', 'at': '1.3.2', 'keyed': False}) and j.keyed({'id': 'a', 'at': '1.0.0', 'keyed': True})
+    table = json.loads(j.join())
+    rows = [r for g in table['recipes'] for r in g['rows']]
+    files = {}
+    for g in os.listdir(ROWS):
+        d = os.path.join(ROWS, g)
+        if os.path.isdir(d):
+            for f in os.listdir(d):
+                if not f.startswith('_') and f.endswith('.json'):
+                    files[f[:-5]] = json.load(open(os.path.join(d, f), encoding='utf-8'))
+    for r in rows:
+        assert bool(r.get('keyed')) == j.keyed(files[r['id']]), r['id']

@@ -96,9 +96,8 @@ class Bundles:
                         out.add(cab_of(o.assets_file.externals[m['m_FileID'] - 1].path))
         return out
 
-    def missing_cabs(self):
-        """The bundles the loaded ones name as externals and that are not loaded."""
-        have = {cab for cab, _ in self.idx}
+    def named_cabs(self):
+        """The bundles this set names as externals."""
         need = set()
         seen = {}
         for o in self.env.objects:
@@ -106,7 +105,21 @@ class Bundles:
         for f in seen.values():
             for e in getattr(f, 'externals', None) or []:
                 need.add(cab_of(e.path))
-        return need - have
+        return need
+
+    def missing_cabs(self):
+        """The bundles the loaded ones name as externals and that are not loaded."""
+        return missing_cabs_of(self)
+
+
+def missing_cabs_of(*loaded):
+    """The bundles that the loaded sets name as externals and none of them holds: what Bundles.missing_cabs says of one set holding all their objects."""
+    have = set()
+    need = set()
+    for b in loaded:
+        have |= {cab for cab, _ in b.idx}
+        need |= b.named_cabs()
+    return need - have
 
 
 def declared_dependency_paths(assistant, names):
@@ -179,6 +192,18 @@ def read_catalog(romfs):
             if tt.get('m_Name') == 'PokemonInfo':
                 return tt['Catalog']
     raise SystemExit('Dpr/masterdatas has no PokemonInfo table: not a Brilliant Diamond RomFS, or an update this reader was not made for')
+
+
+def read_trainer_types(romfs):
+    """TrainerTable.TrainerType of Dpr/masterdatas: the game's own table of each trainer class (its label and the model that draws it, 108 rows)."""
+    UnityPy, _ = _unitypy()
+    env = UnityPy.load(os.path.join(romfs, *MASTERDATAS))
+    for o in env.objects:
+        if o.type.name == 'MonoBehaviour':
+            tt = o.read_typetree()
+            if tt.get('m_Name') == 'TrainerTable':
+                return tt['TrainerType']
+    raise SystemExit('Dpr/masterdatas has no TrainerTable: not a Brilliant Diamond RomFS, or an update this reader was not made for')
 
 
 def read_motion_timing(romfs):
@@ -567,10 +592,40 @@ def prefab_context(romfs, B, cab, trs, idle0):
     return dict(cn=cn, idle0=idle0, shaders=shader_table(romfs), hidden=hidden)
 
 
-def read_meshes(B, cab, sk, ctx, report):
+def _geometry(B, mo, rname, bones, sk, MeshHandler):
+    """One mesh object turned for the glTF: (mesh, handler, bone indices, bone weights, positions, normals, UVs, joints, weights, inverse bind).
+    The part of read_meshes that does not depend on a look's pictures; it raises what read_meshes always raised."""
+    mesh = mo.read()
+    mtt = B.typetree(mo)
+    h = MeshHandler(mesh)
+    h.process()
+    if any(b not in sk.node_of for b in bones):
+        raise ValueError('%s: a bone outside the Origin tree' % rname)
+    n = h.m_VertexCount
+    lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0)) if n and not have]
+    if lacking:
+        raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
+    if n and not h.m_BoneIndices:
+        raise ValueError('%s: the mesh holds no bone indices' % rname)
+    if n and not h.m_BoneWeights:
+        # one bone index a vertex and no weight channel (HERACROSS's wings, the balls' halves): each vertex follows its bone in full
+        bi, bw = one_bone_skin(rname, h.m_BoneIndices, len(bones))
+    else:
+        bi, bw = h.m_BoneIndices, h.m_BoneWeights
+    pos = [br.convert_vertex(v) for v in h.m_Vertices]
+    nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
+    uv = [(u[0], 1.0 - u[1]) for u in h.m_UV0]
+    joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
+    ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
+    return mesh, h, bi, bw, pos, nrm, uv, joints, weights, ib
+
+
+def read_meshes(B, cab, sk, ctx, report, geometry=None, material_reader=None):
     """The skinned meshes of the prefab in bundle `cab` and their materials, as bdsp_reader.write_model takes them: (meshes, materials).
     A Pokemon's (read_kind) and a ball's (bdsp_balls.read_ball) are read alike. ctx: cn (custom node materials), idle0 (the idle's first
-    frame), shaders (shader_table), hidden (the renderers the idle hides). report: materials and undrawn_submeshes lists, added to."""
+    frame), shaders (shader_table), hidden (the renderers the idle hides). report: materials and undrawn_submeshes lists, added to.
+    geometry: None, or a dict a kind's looks share (read_kind's `shared`): the vertices of a mesh object are turned once for all the looks that
+    draw it with the same skeleton, and only the materials (the pictures) are read again for each look."""
     _, MeshHandler = _unitypy()
     cache, materials, mat_index = {}, [], {}
     meshes = []
@@ -580,31 +635,18 @@ def read_meshes(B, cab, sk, ctx, report):
         mo = B.ref(ro, r['m_Mesh'])
         if mo is None:
             raise ValueError('%s: its mesh is in a bundle that is not loaded' % rname)
-        mesh = mo.read()
-        mtt = B.typetree(mo)
-        h = MeshHandler(mesh)
-        h.process()
         bones = [b['m_PathID'] for b in r['m_Bones']]
-        if any(b not in sk.node_of for b in bones):
-            raise ValueError('%s: a bone outside the Origin tree' % rname)
-        n = h.m_VertexCount
-        lacking = [what for what, have in (('normals', h.m_Normals), ('UVs', h.m_UV0)) if n and not have]
-        if lacking:
-            raise ValueError('%s: the mesh holds no %s' % (rname, ', '.join(lacking)))
-        if n and not h.m_BoneIndices:
-            raise ValueError('%s: the mesh holds no bone indices' % rname)
-        if n and not h.m_BoneWeights:
-            # one bone index a vertex and no weight channel (HERACROSS's wings, the balls' halves): each vertex follows its bone in full
-            bi, bw = one_bone_skin(rname, h.m_BoneIndices, len(bones))
+        gkey = (cab_of(mo.assets_file.name), mo.path_id, rname, tuple(bones))
+        if geometry is not None and gkey in geometry:
+            mesh, h, bi, bw, pos, nrm, uv, joints, weights, ib = geometry[gkey]
+            n = h.m_VertexCount
         else:
-            bi, bw = h.m_BoneIndices, h.m_BoneWeights
-        pos = [br.convert_vertex(v) for v in h.m_Vertices]
-        nrm = [br.convert_vertex(br.unit(v)) for v in h.m_Normals]
+            mesh, h, bi, bw, pos, nrm, uv, joints, weights, ib = _geometry(B, mo, rname, bones, sk, MeshHandler)
+            n = h.m_VertexCount
+            if geometry is not None:
+                geometry[gkey] = (mesh, h, bi, bw, pos, nrm, uv, joints, weights, ib)
         raw_uv = list(h.m_UV0)
         raw_uv1 = list(h.m_UV1) if h.m_UV1 else None
-        uv = [(u[0], 1.0 - u[1]) for u in raw_uv]
-        joints, weights = zip(*[br.normalise_weights(i, w) for i, w in zip(bi, bw)]) if n else ((), ())
-        ib = [[[bp['e%d%d' % (i, j)] for j in range(4)] for i in range(4)] for bp in mtt['m_BindPose']]
         step = 2 if h.m_Use16BitIndices else 4
         prims = []
         refs = r['m_Materials']
@@ -617,7 +659,7 @@ def read_meshes(B, cab, sk, ctx, report):
             first = sm.firstByte // step
             idx = [h.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
             raw_tris = [(idx[k], idx[k + 1], idx[k + 2]) for k in range(0, len(idx) - 2, 3)]
-            got = _material(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
+            got = (material_reader or _material)(B, ro, refs[si], cache, report['materials'], rname, ctx, raw_uv, raw_uv1, raw_tris)
             if got is None:
                 continue
             m, own = got
@@ -650,8 +692,11 @@ def one_bone_skin(rname, indices, nbones):
     return joints, [(1.0, 0.0, 0.0, 0.0)] * len(joints)
 
 
-def read_kind(romfs, row):
-    """Reads one kind (a catalog row) into (skeleton, meshes, materials, clips, report). See bdsp_reader.write_model."""
+def read_kind(romfs, row, shared=None):
+    """Reads one kind (a catalog row) into (skeleton, meshes, materials, clips, report). See bdsp_reader.write_model.
+    shared: None, or a dict that the looks of one variant hand to each other (bdsp_import.make_variant). A look that finds the same clip objects in
+    the same files, and the same transforms in its prefab, takes the clips, the role choice and the skeleton of the look read before it, and the
+    vertices of the meshes it draws with that skeleton; its pictures and materials are read again. A look that differs in any of these is read whole."""
     names = br.bundle_names(row['AssetBundleName'])
     base = pokemons_dir(romfs)
     paths = {k: os.path.join(base, *v.split('/')) for k, v in names.items()}
@@ -664,9 +709,10 @@ def read_kind(romfs, row):
     # A female model (`pm0154_01_00`) has no shape, colour or clip bundle of its own: its prefab names the male's (`pm0154_00`...) as externals,
     # and the files holding them are found the same way, the clips' folders included, until nothing is missing that the kind's files hold.
     # The field prefab is only read for the bundles it names (the field clips: Run, Walk...), never for its meshes.
+    field = Bundles([paths['field']]) if os.path.exists(paths['field']) else None
     while True:      # until a pass finds no file that holds a missing bundle (dependency_files never returns a loaded file, so it ends)
-        probe = Bundles(files + [paths['field']]) if os.path.exists(paths['field']) else B
-        more = dependency_files(base, row['MonsNo'], probe.missing_cabs(), files) or declared_dependency_files(os.path.dirname(os.path.dirname(base)), B, files)
+        missing = missing_cabs_of(B, field) if field is not None else B.missing_cabs()      # the files and the field prefab, the prefab loaded once
+        more = dependency_files(base, row['MonsNo'], missing, files) or declared_dependency_files(os.path.dirname(os.path.dirname(base)), B, files)
         if not more:
             break
         files += more
@@ -677,25 +723,39 @@ def read_kind(romfs, row):
     battle_cab = animators.pop()
     trs = transforms(B, battle_cab)
     # The clips first: Origin's scale in them is the rest scale (BD-5).
-    codes = {}
-    owners = set()
-    for o in B.of_type('AnimationClip'):
-        clip = bc.Clip(B.typetree(o))
-        codes[bc.clip_code(clip.name)] = clip
-        owners.add(bc.clip_owner(clip.name))
-    chosen, missing = bc.pick_roles(codes)
-    # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
-    # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
-    elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)
-    if elsewhere:
-        raise ValueError('clips for %s are in files that were not loaded: %s' % (', '.join(sorted(elsewhere)), '; '.join('%s in %s' % kv for kv in sorted(elsewhere.items()))))
-    if 'Idle' not in chosen:
-        raise ValueError('%s: no idle clip, the rest pose of the materials and visibility nodes' % row['AssetBundleName'])
-    origin_hash = bc.crc_path(br.SKELETON_ROOT)
-    idle = chosen['Idle'][1]
-    idle0 = idle.sample(idle.start)
-    sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
+    own = {paths[k] for k in ('battle', 'field', 'common_colour')}
+    ckey = (tuple(sorted((cab_of(o.assets_file.name), o.path_id) for o in B.of_type('AnimationClip'))), tuple(sorted(f for f in files if f not in own)))
+    hit = shared.get('clips') if shared is not None else None
+    if hit is not None and hit['key'] == ckey and hit['trs'] == trs:
+        chosen, missing, idle0, sk = hit['chosen'], hit['missing'], hit['idle0'], hit['sk']
+        geometry = shared.setdefault('geometry', {})
+    else:
+        # The names first, then only the clips a role picks are decoded (about nine of a kind's many): the names come from the type tree, which
+        # the reader holds already; the last clip of a code wins, as when all were decoded.
+        codes = {}
+        owners = set()
+        for o in B.of_type('AnimationClip'):
+            name = B.typetree(o)['m_Name']
+            codes[bc.clip_code(name)] = o
+            owners.add(bc.clip_owner(name))
+        picked, missing = bc.pick_roles(codes)
+        chosen = {role: (code, bc.Clip(B.typetree(o))) for role, (code, o) in picked.items()}
+        # A role with no clip is the game's own only if no file of the kind holds a clip of its codes made for this model: one that does is a clip
+        # not found, and fails the kind. Another form's clip (same folders, another owner) is not this model's.
+        elsewhere = role_clips_elsewhere(base, row['MonsNo'], files, missing, owners)
+        if elsewhere:
+            raise ValueError('clips for %s are in files that were not loaded: %s' % (', '.join(sorted(elsewhere)), '; '.join('%s in %s' % kv for kv in sorted(elsewhere.items()))))
+        if 'Idle' not in chosen:
+            raise ValueError('%s: no idle clip, the rest pose of the materials and visibility nodes' % row['AssetBundleName'])
+        origin_hash = bc.crc_path(br.SKELETON_ROOT)
+        idle = chosen['Idle'][1]
+        idle0 = idle.sample(idle.start)
+        sk = br.Skeleton(trs, idle0.get(origin_hash, {}).get('scale'))
+        geometry = None
+        if shared is not None:
+            shared['clips'] = dict(key=ckey, trs=trs, chosen=chosen, missing=missing, idle0=idle0, sk=sk)
+            shared['geometry'] = geometry = {}
     ctx = prefab_context(romfs, B, battle_cab, trs, idle0)
     report = dict(kind=row['MonsNo'], bundle=row['AssetBundleName'], missing_roles=missing, materials=[], undrawn_submeshes=[])
-    meshes, materials = read_meshes(B, battle_cab, sk, ctx, report)
+    meshes, materials = read_meshes(B, battle_cab, sk, ctx, report, geometry)
     return sk, meshes, materials, chosen, report

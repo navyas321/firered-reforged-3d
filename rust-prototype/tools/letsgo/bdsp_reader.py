@@ -228,7 +228,7 @@ def parse_glb(data):
 
 # ---- a kind, assembled ----
 
-def write_model(skeleton, meshes, materials, clips, scale=1.0):
+def write_model(skeleton, meshes, materials, clips, scale=1.0, tracks_of=None):
     """The whole .glb for one kind, as bytes.
 
     skeleton: a Skeleton. clips: {role: (code, bdsp_clips.Clip)}.
@@ -240,7 +240,9 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
       prims [(triangles [(a, b, c)] already through convert_triangles, material index[, uv list for this primitive])], hidden bool)].
     The skeleton's nodes and the clips are turned to glTF space here; the caller turns each mesh's positions and normals
     with convert_vertex and its triangles with convert_triangles (BD-2) and hands over the bind matrices in Unity's own
-    values (`ibm`), which are turned here."""
+    values (`ibm`), which are turned here.
+    tracks_of: None, or a dict the looks of one variant share: a clip sampled on the same skeleton object is sampled once (the tracks are the same
+    function of the clip and the skeleton, and are only read here)."""
     g = Glb()
     g.j['nodes'] = skeleton.gltf_nodes()
     root_node = 0
@@ -295,8 +297,14 @@ def write_model(skeleton, meshes, materials, clips, scale=1.0):
         mesh_nodes.append(len(g.j['nodes']) - 1)
     report = {}
     for role, (code, clip) in clips.items():
-        tracks, times = bc.gltf_tracks(clip, skeleton.node_of_hash, skeleton.origin_node,
-                                       rest_origin_xz=(skeleton.rest(skeleton.origin_node)[0][0], skeleton.rest(skeleton.origin_node)[0][2]))
+        got = tracks_of.get(id(clip)) if tracks_of is not None else None
+        if got is not None and got[0] is clip and got[1] is skeleton:
+            tracks, times = got[2]
+        else:
+            tracks, times = bc.gltf_tracks(clip, skeleton.node_of_hash, skeleton.origin_node,
+                                           rest_origin_xz=(skeleton.rest(skeleton.origin_node)[0][0], skeleton.rest(skeleton.origin_node)[0][2]))
+            if tracks_of is not None:
+                tracks_of[id(clip)] = (clip, skeleton, (tracks, times))
         t_full = g.acc(times, 'SCALAR', target=None, minmax=True)
         t_one = None
         chans, samps = [], []

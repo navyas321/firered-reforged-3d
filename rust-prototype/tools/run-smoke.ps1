@@ -30,7 +30,12 @@ param(
     [switch]$Quick,
     # This run's own folder under the build's folder.
     [string]$Name,
+    # A CHECK TIME, not a limit (owner 12-07, no time limits on PC jobs; D-707, R29; BUG-ff525c1d: C04 was stopped at 1800 s while the game was busy at step 55 and filed
+    # as game-died): past it one line says so and the run goes on. The run is stopped only when it is quiet (no file in its folder written for -StallSeconds) AND
+    # its process tree used no CPU for -CpuWindowSeconds, as tools\run-watch.sh does.
     [int]$TimeoutSeconds = 600,
+    [int]$StallSeconds = 900,
+    [int]$CpuWindowSeconds = 300,
     # The game's first life sign: the name of a file the game writes in the run's folder while it lives (the play test's story-progress.json). With it,
     # the clock of -TimeoutSeconds starts when that file has been written by this run (its time is not before the start), not when the process starts: a
     # game that starts slowly on a loaded PC is not timed for its start. A game that ends before writing it ends the wait as ever.
@@ -315,6 +320,19 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
+# CPU time (100 ns units, kernel + user) of the process tree under a process id, for the stop rule of the wait below.
+function Get-TreeCpu([int]$RootId) {
+    $all = @(Get-CimInstance Win32_Process)
+    $ids = @($RootId)
+    $n = 0
+    while ($n -ne $ids.Count) {
+        $n = $ids.Count
+        $ids = @($all | Where-Object { $ids -contains [int]$_.ProcessId -or $ids -contains [int]$_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId } | Sort-Object -Unique)
+    }
+    $sum = ($all | Where-Object { $ids -contains [int]$_.ProcessId } | ForEach-Object { [int64]$_.KernelModeTime + [int64]$_.UserModeTime } | Measure-Object -Sum).Sum
+    return [int64]$sum
+}
+
 # The graphics device is sometimes lost when the card is busy (BL-3081; the errors log says when). A test run then
 # ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ended (test run)". That run FAILS like any
 # other and is never started again here (lead, 12-08, gpu-device-lost-under-load: a loss is a fault with its evidence,
@@ -379,9 +397,35 @@ try {
             }
         }
     }
-    elseif (!$p.WaitForExit($TimeoutSeconds * 1000)) {
-        $p.Kill()
-        throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
+    else {
+        $checkAt = (Get-Date).AddSeconds($TimeoutSeconds)
+        $said = $false
+        $cpuBase = Get-TreeCpu $p.Id
+        $cpuAt = Get-Date
+        $idle = $false
+        $tick = [Math]::Min(15000, [Math]::Max(200, [int]($CpuWindowSeconds * 500)))
+        while (!$p.WaitForExit($tick)) {
+            if ((Get-Date) -ge $cpuAt.AddSeconds($CpuWindowSeconds)) {
+                $now = Get-TreeCpu $p.Id
+                $idle = ($now - $cpuBase) -lt 10000000      # under 1 s of CPU in the window (100 ns units)
+                $cpuBase = $now
+                $cpuAt = Get-Date
+            }
+            if ((Get-Date) -lt $checkAt) { continue }
+            if (!$said) {
+                $said = $true
+                $line = "run-smoke $(Get-Date -Format 'MM-dd HH:mm'): ${Mode} ($Name) is past its check time of $TimeoutSeconds s and goes on (stopped only when quiet for $StallSeconds s and no CPU for $CpuWindowSeconds s)"
+                Write-Host $line
+                try { Add-Content -LiteralPath (Join-Path $dir 'past-check-time.txt') -Value $line } catch { }
+            }
+            $newest = Get-ChildItem -LiteralPath $dir -Recurse -Depth 1 -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            $quiet = (-not $newest) -or (((Get-Date) - $newest.LastWriteTime).TotalSeconds -ge $StallSeconds)
+            if ($quiet -and $idle) {
+                & taskkill.exe /T /F /PID $p.Id | Out-Null
+                $p.WaitForExit()
+                throw "${Mode}: no end after $TimeoutSeconds s, quiet for $StallSeconds s and no CPU (stopped)"
+            }
+        }
     }
 } finally {
     if ($slot) { $slot.ReleaseMutex(); $slot.Dispose() }

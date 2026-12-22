@@ -45,6 +45,11 @@ def map_of(plates, solid, rows=None, ground=0.0, buildings=(), holes=(), grid=No
     return rs.Map(fm, plates, solid + plates + list(lips), g, 1, holes, buildings, lips)
 
 
+def _cave(m):
+    m.seams_only = True
+    return m
+
+
 def hill(y=2.0, x0=7.5, z0=7.5, x1=11.5, z1=11.5):
     return quad(x0, z0, x1, z1, y)
 
@@ -196,6 +201,45 @@ class LipSheet(unittest.TestCase):
             self.assertFalse([f for f in faces if 9.2 <= f[0][0] <= 9.8 and abs(f[0][0] - f[1][0]) < 1e-6], 'no skirt along the seam')
         self.assertEqual(rs.plan(map_of(hill(0.25), [])), [])
         self.assertEqual(rs.plan(map_of(hill(0.2), [])), [])
+
+    def test_5a_outdoors_a_small_step_between_two_plates_stays_a_seam(self):
+        faces = rs.plan(map_of(quad(7.5, 7.5, 9.5, 11.5, 2.0) + quad(9.5, 7.5, 11.5, 11.5, 2.09), []))
+        self.assertFalse([f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6], 'no skirt outdoors')
+
+    def test_5b_two_floor_pieces_that_meet_at_a_small_step_get_a_thin_skirt_on_the_higher_piece(self):
+        """vr3f-crack: Victory Road 3F's two floor pieces meet at z 11.5 with 0.09 between them; nothing closed the step and a ray under the higher piece saw the dark."""
+        low, high = quad(7.5, 7.5, 9.5, 11.5, 2.0), quad(9.5, 7.5, 11.5, 11.5, 2.09)
+        cave = map_of(low + high, [])
+        cave.seams_only = True
+        faces = rs.plan(cave)
+        along = [f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6]
+        self.assertTrue(along, 'a skirt along the step')
+        self.assertTrue(all(f[5] == (-1, 0) for f in along), 'looking toward the lower piece')
+        self.assertTrue(all(abs(f[2] - 2.09) < 1e-6 and f[4] <= 2.0 for f in along), 'from the higher rim down to the lower piece')
+        for hairline in (2.01, 2.0):
+            self.assertFalse([f for f in rs.plan(_cave(map_of(low + quad(9.5, 7.5, 11.5, 11.5, hairline), []))) if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6], 'a step of a hair or none is a seam')
+
+    def test_5c_a_cave_gets_only_the_small_step_skirt_and_no_rim_skirt(self):
+        low, high = quad(7.5, 7.5, 9.5, 11.5, 2.0), quad(9.5, 7.5, 11.5, 11.5, 2.09)
+        cave = map_of(low + high, [])
+        cave.seams_only = True
+        faces = rs.plan(cave)
+        self.assertTrue([f for f in faces if 9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6], 'the step is closed in a cave too')
+        self.assertEqual([f for f in faces if not (9.3 <= f[0][0] <= 9.7 and abs(f[0][0] - f[1][0]) < 1e-6)], [], 'a cave plate rim over a drop gets no skirt')
+        hill_cave = map_of(hill(), [])
+        hill_cave.seams_only = True
+        self.assertEqual(rs.plan(hill_cave), [])
+        self.assertTrue(rs.cave_of({'cave': True}, {}) and rs.cave_of({}, {'map_type': 'MAP_TYPE_UNDERGROUND'}) and not rs.cave_of({'cave': True, 'ground': 'firered'}, {}) and not rs.cave_of({}, {'map_type': 'MAP_TYPE_CITY'}))
+
+    def test_5d_the_setup_row_names_the_caves_whose_files_have_a_small_step(self):
+        """THE RULE THAT NAMES THE ROW'S MAPS: a cave whose floor pieces meet at a step over SEAM_STEP and within CONT_TOL (read_map and plan over the files 1.3.0 made, with
+        and without the rule): cerulean_cave_1f/2f, mt_moon_b2f, rock_tunnel_b1f, seafoam_islands_1f/b1f/b2f/b3f, victory_road_1f/2f/3f."""
+        row = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                           'two-floor-pieces-of-a-cave-that-meet-at-a-small-step-are-closed.json')
+        j = json.load(open(row, encoding='utf-8'))
+        self.assertEqual(j['at'], '1.3.1')
+        self.assertEqual(j['areas'], ['cerulean_cave_1f', 'cerulean_cave_2f', 'mt_moon_b2f', 'rock_tunnel_b1f', 'seafoam_islands_1f', 'seafoam_islands_b1f',
+                                      'seafoam_islands_b2f', 'seafoam_islands_b3f', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'])
 
     def test_6_water_a_walked_cell_or_warp_under_a_door_box_and_a_ledge_stop_it(self):
         west = lambda faces: [f for f in faces if f[5] == (-1, 0)]
@@ -411,3 +455,18 @@ class SkirtWinding(unittest.TestCase):
                     cross = (e1[1] * e2[2] - e1[2] * e2[1], e1[0] * e2[1] - e1[1] * e2[0])
                     self.assertGreater(cross[0] * n[0] + cross[1] * n[1], 0, 'normal %s, swap %s' % (n, swap))
 
+
+
+def test_the_banks_material_is_read_once_for_a_level_not_once_for_a_face():
+    """Import clock 1.3.1: the skirt's fallback pick (wet_rules.bank_material over every triangle of every file) was asked once for each face: it is asked once for each level."""
+    real, asked = wet_rules.bank_material, []
+    wet_rules.bank_material = lambda files, level, **k: asked.append(level) or ('f.glb', 'cliff_%s' % level)
+    try:
+        pick = rs.bank_pick_by_level(['a.glb', 'b.glb'])
+        faces = [((0, 0), (1, 0), 0, 1, 0.0), ((1, 0), (2, 0), 0, 1, 0.0), ((2, 0), (3, 0), 0, 1, 1.5), ((3, 0), (4, 0), 0, 1, 0.0), ((4, 0), (5, 0), 0, 1, 1.5)]
+        got = [pick(f) for f in faces]
+        assert got == [('f.glb', 'cliff_0.0')] * 2 + [('f.glb', 'cliff_1.5')] + [('f.glb', 'cliff_0.0'), ('f.glb', 'cliff_1.5')]
+        assert asked == [0.0, 1.5]      # today's code: five calls, one for each face
+    finally:
+        wet_rules.bank_material = real
+    assert 'fallback = bank_pick_by_level(files)' in open(rs.__file__, encoding='utf-8').read()
