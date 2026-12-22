@@ -1155,7 +1155,11 @@ impl Scenery {
         let cell = (x.round() as i32, z.round() as i32);
         let level = match h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
             Some((pond, _)) => *pond,
-            None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+            // one-sea (BUG-18d92d0a): on a cell the one sheet lies on, its level and no other: a swimmer and the player's SURF are on it.
+            None => match h.sea.as_ref().filter(|s| s.cells.contains(&cell)) {
+                Some(sea) => sea.level,
+                None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+            },
         };
         Some(level + self.scene_level(map))
     }
@@ -6211,6 +6215,25 @@ mod tests {
         assert!(looked[0] > 0 && looked[1] > 0, "both edges give where one walks across ({looked:?} samples up, down)");
         // The level is in the grid: the map's origin stands at 0, its scenes at the fitted level.
         assert_eq!((sc.level("route1"), sc.scene_level("route1"), sc.heights["route1"].lift), (0., 0.7, 0.7));
+    }
+
+    /// BUG-18d92d0a (one-sea): whoever is on a cell the one sheet lies on (a swimmer, the player's SURF) is on the sheet's level, whatever water the
+    /// map's files still hold there; a pond keeps its own, and water the sheet does not lie on is as it was.
+    #[test]
+    fn a_swimmer_on_the_one_sea_stands_at_its_level() {
+        use super::Scenery;
+        let mut h = super::Heights::new(1, 4, 1, vec![0.; 4]);
+        h.sea = Some(super::SeaKey { level: -0.5, open: true, cells: [(0, 0), (1, 0), (2, 0)].into_iter().collect() });
+        h.water = Some(0.1);
+        h.water_top.insert((0, 0), -0.2);
+        h.ponds = vec![(0.4, [(2, 0)].into_iter().collect())];
+        let mut sc = Scenery::default();
+        sc.heights.insert("sea".into(), h);
+        assert_eq!(sc.afloat(true, "sea", 0., 0.), Some(-0.5), "the files' water under him does not lift him off the sheet");
+        assert_eq!(sc.afloat(true, "sea", 1., 0.), Some(-0.5), "nor the harbour's sea");
+        assert_eq!(sc.afloat(true, "sea", 2., 0.), Some(0.4), "a pond is its own");
+        assert_eq!(sc.afloat(true, "sea", 3., 0.), Some(0.1), "off the sheet as it was");
+        assert_eq!(sc.surface(true, "sea", 0., 0.), -0.5);
     }
 
     /// C32 (map-seam-lines): two maps the game draws (Route 22 and Route 23, made-up heights): the one whose id sorts first gives. Every

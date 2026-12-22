@@ -2353,6 +2353,7 @@ fn pond_water_donor(map: &str) -> &str {
         "cerulean_cave_b1f" => "cerulean_cave_1f",
         "seafoam_islands_b4f" | "icefall_cave_entrance" | "icefall_cave_back" | "navel_rock_base" | "kindle_road_ember_spa" => "seafoam_islands_b3f",
         "route19" => "route20",      // sea-past-the-edge: Route 19 has a sea past its edge and the install makes no water sheet for it (route19_bed.glb only)
+        "ssanne_exterior" => "vermilion",      // one-sea: Vermilion's dock, under the game's sheet, has no made water of its own
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
     }
@@ -7344,6 +7345,7 @@ mod tests {
             ("seafoam_islands_b4f", "seafoam_islands_b3f"), ("cerulean_cave_b1f", "cerulean_cave_1f"), ("icefall_cave_entrance", "seafoam_islands_b3f"),
             ("icefall_cave_back", "seafoam_islands_b3f"), ("navel_rock_base", "seafoam_islands_b3f"), ("kindle_road_ember_spa", "seafoam_islands_b3f"),      // ember-spa-water: its four hot springs are ponds with no made water of their own, a flat plain sheet in the 1.3.1 tour
             ("route19", "route20"),      // sea-past-the-edge: Route 19 has a sea past its edge and no made water sheet of its own (the 1.3.0 install: route19_bed.glb only)
+            ("ssanne_exterior", "vermilion"),      // one-sea: the dock is under the game's sheet and writes no made water of its own
         ] {
             assert_eq!(pond_water_donor(map), donor, "{map}");
         }

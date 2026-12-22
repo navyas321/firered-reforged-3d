@@ -1,0 +1,17 @@
+{
+ "id": "a-ledge-on-a-made-floor-is-a-step",
+ "areas": [
+  "berry_forest",
+  "bond_bridge",
+  "kindle_road",
+  "mt_ember_exterior",
+  "resort_gorgeous",
+  "ruin_valley",
+  "six_island",
+  "tanoby_key",
+  "water_path"
+ ],
+ "changes": "On the islands' maps made by rule, a ledge is a step with its face, as FireRed draws it, and no longer a slope with the ledge's grass edge standing in the air over it.",
+ "gains": "no green bar across the lawn at a ledge",
+ "at": "1.4.0"
+}

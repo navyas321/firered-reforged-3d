@@ -920,11 +920,36 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=(), shafts=(), side_fa
     shafts and pits the plan lays (cave_plan.py): of the floors only the pond beds' are made here."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall, tops = [], [], []
+
+    def bare(x, z):      # no floor quad on this cell
+        return is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds)
+
+    # BUG-fe5e733b: a ledge is a step on a made floor too: the floor is flat at each side's own height up to the ledge's line, and a face stands on it
+    # (spread over two cells the drop left the game's lip in the air, a green bar across the lawn).
+    steps = {}      # (cell, the side of it the line lies on)
+    for z, row in enumerate(fm['tiles'] if floors else ()):
+        for x, c in enumerate(row):
+            d = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}.get((fm.get('behaviors') or [0] * (w * h))[z * w + x]) if c == 'L' else None      # world_fill.rs ledge_drop
+            nx, nz = (x + d[0], z + d[1]) if d else (-1, -1)
+            if not (0 <= nx < w and 0 <= nz < h) or bare(x, z) or bare(nx, nz):
+                continue
+            high, low = ground(x, z), ground(nx, nz)
+            if high - low <= STEP_FACE_MIN:
+                continue
+            steps[((x, z), d)] = steps[((nx, nz), (-d[0], -d[1]))] = True
+            a = (x + d[0] * .5 - d[1] * .5, z + d[1] * .5 + d[0] * .5)
+            b = (x + d[0] * .5 + d[1] * .5, z + d[1] * .5 - d[0] * .5)
+            wall.append([(a[0], low, a[1]), (b[0], low, b[1]), (b[0], high, b[1]), (a[0], high, a[1])])
+
+    def corner(x, z, dx, dz):
+        on_line = ((x, z), (int(dx * 2), 0)) in steps or ((x, z), (0, int(dz * 2))) in steps
+        return ground(x, z) if on_line else ground(x + dx, z + dz)
+
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes or (x, z) in shafts or (not floors and (x, z) not in beds):
+            if bare(x, z):
                 continue
-            floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
+            floor.append([(x + dx, corner(x, z, dx, dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):
         top = ground(x, z) + looks['wall_height']
         if side is None:
