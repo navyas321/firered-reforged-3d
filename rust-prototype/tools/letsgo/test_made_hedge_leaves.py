@@ -126,3 +126,16 @@ def test_a_hedge_cell_is_made_joined_to_the_hedges_beside_it(tmp_path, monkeypat
     fm = dict(tiles=["...", "XXX", "..."], cells=[1] * 9, tilesets=["a", "b"])
     rooms.made_fill("hedge", str(tmp_path / "a.glb"), fm, (1, 1))
     assert seen == ["ew"] and rooms.hedge_sides(fm, (0, 1)) == "e"
+
+
+def test_a_joined_side_of_a_made_hedge_has_its_end_face(tmp_path):
+    """Review of #1703, S3: beside a lower model hedge the open end of the made roll showed."""
+    out = str(tmp_path / "joined.glb")
+    rooms.hedge_piece(out, 1.0, 1.0, joined="ew")
+    data = open(out, "rb").read()
+    n = struct.unpack_from("<I", data, 12)[0]
+    j, binary = json.loads(data[20:20 + n]), data[28 + n:]
+    a = j["accessors"][j["meshes"][0]["primitives"][0]["attributes"]["NORMAL"]]
+    at = j["bufferViews"][a["bufferView"]].get("byteOffset", 0) + a.get("byteOffset", 0)
+    normals = {tuple(round(v) for v in struct.unpack_from("<3f", binary, at + 12 * k)) for k in range(a["count"])}
+    assert {(1, 0, 0), (-1, 0, 0)} <= normals

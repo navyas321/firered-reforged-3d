@@ -1,0 +1,9 @@
+{
+ "id": "a-wall-takes-its-vines-with-it",
+ "areas": [
+  "cinnabar_island"
+ ],
+ "changes": "Leaves hung in the air where a wall was cut away",
+ "gains": "the leaves go with the wall",
+ "at": "1.4.0"
+}

@@ -245,6 +245,9 @@ def lay_deck(path, walk, turn, slide, floor_y, sea, log=print):
     return filled, floored, laid
 
 
+DECK_BAND_LOW = 0.08      # cells over the deck's floor: what stands higher over a walked cell goes (the foot of a cut wall or rail lay across the planks as a white beam)
+
+
 def cut_walk_band(path, walk, blocked, turn, slide, floor_y, head, clearance):
     """BUG-53dbaa31, deck rule 4: nothing of the scene stands in the walk band over a walkable cell. FireRed's grid says where the player walks; a part of
     the scene that stands lower than the player's clearance there (the hull's bulwark along the bow, the cabin wall on the east walkway, a lamp, the wall

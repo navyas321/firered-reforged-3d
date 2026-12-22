@@ -38,6 +38,13 @@ def turned(tris, to):
     return [tuple(f(v) for v in t) for t in tris]
 
 
+def test_a_tree_or_a_sign_inside_the_gates_box_keeps_its_thing():
+    """Review of #1703, S4."""
+    tris = [((0.0, 1.0, 0.0), (2.0, 1.0, 0.0), (2.0, 1.0, 1.0))]
+    assert go.covered_cells(tris, ['XXX', 'XXX']) == {(x, z) for x in range(3) for z in range(2)}
+    assert (1, 1) not in go.covered_cells(tris, ['XXX', 'XXX'], {(1, 1)})
+
+
 def test_the_opening_is_the_gap_between_the_posts_inner_faces():
     op = go.opening_of(gate_down(), (8.0, 19.0), 'down')
     assert op is not None
