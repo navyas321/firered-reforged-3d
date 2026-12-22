@@ -374,7 +374,8 @@ mod boulder_tests {
             }
         }
         let f = Floor::new(&world, "mt_ember_ruby_path_b5f");
-        let ball = f.map().npcs.iter().find(|n| n.script.ends_with("EventScript_Ruby")).expect("the RUBY").at;
+        // (World::load leaves out what a flag hides, the RUBY's ball among them: its cell is pret's MtEmber_RubyPath_B5F object.)
+        let ball = Cell(7, 7);
         let first = entrance(&world, "mt_ember_ruby_path_b5f", Cell(11, 7));
         assert!(f.solve(first, &|_, _, reach| reach.iter().any(|(c, _)| [NORTH, SOUTH, EAST, WEST].iter().any(|d| ball.offset(*d) == *c))).is_some(), "B5F: no way from the stairs to a cell beside the RUBY at {ball:?}");
     }

@@ -210,6 +210,15 @@ impl Goal {
 /// The cells he walks through to `target` on this map by the game's own step (collision, elevation, ledges), found over copies of the game: breadth first, a press that
 /// moves him is an edge. A step onto `target` that takes him to another map (a warp) reaches it.
 fn plan(app: &App, goal: &Goal) -> Result<Vec<(Cell, Cell)>, String> {
+    plan_over(app, goal, false)
+}
+
+/// The most cells a way through other maps looks at: two or three maps' worth.
+const THROUGH_BOUND: usize = 30_000;
+
+/// `plan`, or with `through` the way to a cell of this map that leaves it and comes in again: through a building (Route 12's gatehouse) or a neighbour map (Route 24's water
+/// to Cerulean Cave's side of Cerulean). The path returned is only its steps on this map, the last being the key that takes him off it: the walk goes on from where he lands.
+fn plan_over(app: &App, goal: &Goal, through: bool) -> Result<Vec<(Cell, Cell)>, String> {
     let sim = app.world().resource::<Simulation>();
     let (world, start) = (&sim.world, sim.game.clone());
     let map = start.map.clone();
@@ -220,6 +229,10 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<(Cell, Cell)>, String> {
             let before = g.position;
             g.tick(world, Input { direction: Some(d), run: false, interact: false });
             moved |= g.position != before || g.map != start.map;
+            // (A door's way out waits on the screen, which only the field lifts: a copy of the game has none.)
+            if g.map != start.map {
+                (g.screen_held, g.fade_done) = (false, true);
+            }
             if (moved || n > 12) && !g.busy() && !g.spinning() {
                 break;
             }
@@ -235,49 +248,63 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<(Cell, Cell)>, String> {
         }
         g
     };
-    let mut came: HashMap<(i32, i32, u8), ((i32, i32, u8), Cell)> = HashMap::new();
-    let key = |g: &firered_native_prototype::Game| (g.position.0, g.position.1, g.elevation);
+    let mut came: HashMap<(String, i32, i32, u8), ((String, i32, i32, u8), Cell, Cell)> = HashMap::new();
+    let key = |g: &firered_native_prototype::Game| (g.map.clone(), g.position.0, g.position.1, g.elevation);
+    let here_map = world.map(&map);
+    let near: HashSet<String> = here_map.warps.iter().map(|w| w.map.clone()).chain(here_map.connections.iter().map(|c| c.map.clone())).chain([map.clone()]).collect();
     let mut queue = VecDeque::from([start.clone()]);
-    let mut seen: HashSet<(i32, i32, u8)> = HashSet::from([key(&start)]);
+    let mut seen: HashSet<(String, i32, i32, u8)> = HashSet::from([key(&start)]);
     while let Some(g) = queue.pop_front() {
         for d in [Cell(0, -1), Cell(0, 1), Cell(1, 0), Cell(-1, 0)] {
             let at = Cell(g.position.0 + d.0, g.position.1 + d.1);
             let next = settle_step(&g, d);
-            let warped = next.map != map;
-            if goal.reached(&sim.world.map(&map), at, warped, next.position) {
+            let warped = next.map != g.map;
+            let reached = if through { next.map == map && matches!(goal, Goal::At(c) if next.position == *c) } else { goal.reached(&sim.world.map(&map), at, warped, next.position) };
+            if reached {
                 // Each cell of the way with the key that was pressed to arrive on it: one press onto an arrow tile slides him over a whole chain of them, and the cell he stops on is
                 // not the one beside him (the Rocket warehouse's arrows), so the key is the plan's own, not a guess from where the cell lies.
                 let mut path = vec![];
                 let mut k = key(&g);
-                while let Some((prev, via)) = came.get(&k) {
-                    path.push((Cell(k.0, k.1), *via));
-                    k = *prev;
+                while let Some((prev, via, stepped)) = came.get(&k) {
+                    path.push((prev.0.clone(), *stepped, *via));
+                    k = prev.clone();
                 }
                 path.reverse();
-                path.push((at, d));
-                return Ok(path);
+                path.push((g.map.clone(), at, d));
+                // The steps on this map, up to and with the one that takes him off it.
+                let mut out = vec![];
+                for (on, cell, via) in path {
+                    if on != map {
+                        break;
+                    }
+                    out.push((cell, via));
+                }
+                return Ok(out);
             }
-            if warped || next.position == g.position {
+            if (warped && !(through && near.contains(&next.map))) || (!warped && next.position == g.position) {
                 continue;
             }
             // A cell whose trigger turns him back (a locked door's: "The door is locked") is no way on.
             let locked = {
                 let session = app.world().resource::<Session>();
-                app.world().resource::<Field>().actor_data.maps.get(&map).and_then(|m| m.coord_at(next.position, next.elevation, &session.state).ok().flatten()).is_some_and(|c| c.script.contains("Locked"))
+                app.world().resource::<Field>().actor_data.maps.get(&next.map).and_then(|m| m.coord_at(next.position, next.elevation, &session.state).ok().flatten()).is_some_and(|c| c.script.contains("Locked"))
             };
             if locked {
                 continue;
             }
             let k = key(&next);
-            if seen.insert(k) {
-                came.insert(k, (key(&g), d));
+            if seen.len() < THROUGH_BOUND && seen.insert(k.clone()) {
+                // The cell the step was made to: across a warp or an edge, the one he pressed toward on the map he left.
+                came.insert(k, (key(&g), d, if warped { at } else { next.position }));
                 queue.push_back(next);
             }
         }
     }
     let aim = if let Goal::At(c) = goal { *c } else { Cell(0, 0) };
-    NEAREST.with(|n| *n.borrow_mut() = if matches!(goal, Goal::At(_)) { seen.iter().min_by_key(|k| (k.0 - aim.0).abs() + (k.1 - aim.1).abs()).map(|k| Cell(k.0, k.1)) } else { None });
-    let nearest = seen.iter().min_by_key(|k| (k.0 - aim.0).abs() + (k.1 - aim.1).abs()).copied();
+    let nearest = seen.iter().filter(|k| k.0 == map).min_by_key(|k| (k.1 - aim.0).abs() + (k.2 - aim.1).abs()).map(|k| (k.1, k.2, k.3));
+    if !through {
+        NEAREST.with(|n| *n.borrow_mut() = if matches!(goal, Goal::At(_)) { nearest.map(|k| Cell(k.0, k.1)) } else { None });
+    }
     // What the start state is, so a walk that reaches one cell names why no key moved him (a script, a held screen, a spin, a step under way, the way he faces).
     let state = format!("busy {} spinning {} motion {} pending script {} facing {:?} elevation {} surf {}", start.busy(), start.spinning(), start.motion.is_some(), start.pending_script.is_some(), start.facing, start.elevation, start.surf.is_some());
     Err(format!("{map}: no way over walkable cells from {:?} to {goal:?} ({} cells reached, nearest {nearest:?}; start: {state})", start.position, seen.len()))
@@ -287,6 +314,21 @@ fn plan(app: &App, goal: &Goal) -> Result<Vec<(Cell, Cell)>, String> {
 /// `Ok(false)` when he stands on the target or a warp has taken him to another map.
 pub(super) fn walk_to(app: &mut App, target: Cell) -> Result<bool, String> {
     walk_goal(app, &Goal::At(target))
+}
+
+/// `walk_to` as a player walks it: a trainer who stops him, or a wild Pokemon, is fought, and the walk goes on to where he was going (until the map changes).
+pub(super) fn walk_through(app: &mut App, target: Cell, said: &mut Vec<String>) -> Result<(), String> {
+    let map = here(app).0;
+    for _ in 0..20 {
+        if !walk_to(app, target)? {
+            return Ok(());
+        }
+        settle_all(app, said);
+        if here(app).0 != map || here(app).1 == target {
+            return Ok(());
+        }
+    }
+    Err(format!("{map}: the walk to {target:?} is cut short again and again, he is at {:?}", here(app)))
 }
 
 fn walk_goal(app: &mut App, goal: &Goal) -> Result<bool, String> {
@@ -300,6 +342,17 @@ fn walk_goal(app: &mut App, goal: &Goal) -> Result<bool, String> {
         return Ok(false);
     }
     let path = plan(app, goal)?;
+    follow(app, path)
+}
+
+/// The keys of a planned path, held step by step, until it ends, the map changes (`Ok(false)`) or a script or battle takes over (`Ok(true)`).
+fn follow(app: &mut App, path: Vec<(Cell, Cell)>) -> Result<bool, String> {
+    let start_map = here(app).0;
+    let taken = |app: &App| {
+        let field = app.world().resource::<Field>();
+        let game = &app.world().resource::<Simulation>().game;
+        field.active() || field.sighting() || battle_on(app) || game.pending_script.is_some()
+    };
     for (step, via) in path {
         let mut ticks = 0;
         loop {
@@ -486,6 +539,12 @@ pub(super) fn ice_drop_steps(thin: &[Cell], reach: &dyn Fn(Cell) -> bool) -> Opt
     None
 }
 
+/// Whether a warp's cell takes him when he steps on it. FireRed warps on its warp behaviours only (field_control_avatar.c IsWarpMetatileBehavior: 0x60..0x71 here);
+/// a warp event on any other cell is a landing place (the Mansion 2F's (27, 17), where the 3F's hole lets him down), and no way on.
+pub(super) fn takes_him(m: &firered_native_prototype::Map, at: Cell) -> bool {
+    !m.in_bounds(at) || (0x60..=0x71).contains(&m.behavior(at))
+}
+
 /// The way over the maps: the maps from `from` to `to`, the shortest in warps, over the world's own warp events.
 fn map_path(world: &firered_native_prototype::World, from: &str, to: &str, dead: &HashSet<(String, String)>) -> Option<Vec<String>> {
     let mut came: HashMap<String, String> = HashMap::new();
@@ -503,7 +562,7 @@ fn map_path(world: &firered_native_prototype::World, from: &str, to: &str, dead:
             return Some(path);
         }
         let here_map = world.map(&m);
-        for next in here_map.warps.iter().map(|w| &w.map).chain(here_map.connections.iter().map(|c| &c.map)) {
+        for next in here_map.warps.iter().filter(|w| takes_him(here_map, w.at)).map(|w| &w.map).chain(here_map.connections.iter().map(|c| &c.map)) {
             if world.maps.iter().any(|x| &x.id == next) && !came.contains_key(next) && !dead.contains(&(m.clone(), next.clone())) {
                 came.insert(next.clone(), m.clone());
                 queue.push_back(next.clone());
@@ -690,6 +749,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
     let mut pushed: HashSet<(String, Cell)> = HashSet::new();
     let mut shoved: HashSet<(String, Cell, Cell)> = HashSet::new();
     let mut pushes: Vec<String> = Vec::new();
+    let mut throughs: HashSet<(String, Cell, Cell)> = HashSet::new();
     for _ in 0..600 {
         let (cur, pos) = here(app);
         if maps.last() != Some(&cur) {
@@ -721,7 +781,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                 Some(p) => p,
                 None => {
                     // No way on from here by the maps: out through a door that has one back, and in again by another, then the way is planned anew.
-                    let warps_of = |m: &str| world.map(m).warps.iter().map(|w| (w.at, w.map.clone())).collect::<Vec<_>>();
+                    let warps_of = |m: &str| world.map(m).warps.iter().filter(|w| takes_him(world.map(m), w.at)).map(|w| (w.at, w.map.clone())).collect::<Vec<_>>();
                     let Some((at, x)) = detour_warp(&warps_of, &cur, &dead, &detours) else {
                         return Err(format!("no warp leads from {cur} to {map} (given up on {dead:?}; the last: {last_err})"));
                     };
@@ -734,7 +794,7 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
             next_map = Some(next.clone());
             let here_map = world.map(&cur);
             // A map may have several warps to the next one (the Route 16 gate's four): the first none of which has failed is walked to.
-            let door = back_warp(&here_map.warps.iter().map(|w| (w.at, w.map.clone())).collect::<Vec<_>>(), next, &|at| failed_warps.contains(&(cur.clone(), at)), avoid.as_ref().filter(|(m, _)| m == &cur).map(|(_, c)| *c));
+            let door = back_warp(&here_map.warps.iter().filter(|w| takes_him(here_map, w.at)).map(|w| (w.at, w.map.clone())).collect::<Vec<_>>(), next, &|at| failed_warps.contains(&(cur.clone(), at)), avoid.as_ref().filter(|(m, _)| m == &cur).map(|(_, c)| *c));
             match (door, here_map.connections.iter().find(|c| &c.map == next)) {
                 (Some(at), _) => (at, Goal::At(at)),
                 (None, Some(c)) => (Cell(-1, -1), Goal::Edge(c.direction.clone())),
@@ -864,6 +924,14 @@ pub(super) fn go(app: &mut App, map: &str, cell: Cell, opens: &dyn Fn(&str) -> b
                     let near = NEAREST.with(|n| *n.borrow());
                     if let Some(n) = near.filter(|n| *n != pos && stepped_off.insert((cur.clone(), *n))) {
                         if walk_to(app, n) == Ok(true) {
+                            settle_all(app, said);
+                        }
+                        continue;
+                    }
+                }
+                if !did && cur == map && cell != ANY && throughs.insert((cur.clone(), pos, cell)) {
+                    if let Ok(path) = plan_over(app, &Goal::At(cell), true) {
+                        if follow(app, path)? || here(app).0 != cur {
                             settle_all(app, said);
                         }
                         continue;
@@ -1045,7 +1113,8 @@ fn the_mansion_gives_the_secret_key_and_cinnabars_gym_leads_to_blaine() {
     assert!(r.is_ok() && here(&app).1 == Cell(2, 17), "to the 2F statue: {r:?} {:?}", here(&app));
     talk(&mut app, Cell(2, 16), false, &mut said);
     assert!(has(&app, "FLAG_POKEMON_MANSION_SWITCH_STATE"), "the 2F statue turns the switch on: {said:?}");
-    step(&mut app, "pokemon_mansion_3f", Cell(27, 17), &mut said);
+    // (The 2F's (27, 17) is where the 3F's hole lets him down, no stairs up: the way up is found, to beside the 3F's hole.)
+    go_beside(&mut app, "pokemon_mansion_3f", Cell(20, 18), &opens, false, &mut said).unwrap_or_else(|e| panic!("up the Mansion to the 3F's hole: {e}"));
     step(&mut app, "pokemon_mansion_1f", Cell(20, 18), &mut said);
     step(&mut app, "pokemon_mansion_b1f", Cell(25, 27), &mut said);
     go_beside(&mut app, "pokemon_mansion_b1f", Cell(5, 7), &opens, false, &mut said).unwrap_or_else(|e| panic!("to the key: {e}"));
@@ -1402,8 +1471,7 @@ fn rock_tunnel_leads_in_the_dark_through_both_ladders_to_route_10s_south_end() {
     // that can be walked to, which from the north part is the north door again, so each ladder is walked to by name.
     for (floor, ladder) in [("rock_tunnel_1f", Cell(45, 2)), ("rock_tunnel_b1f", Cell(33, 3)), ("rock_tunnel_1f", Cell(20, 13)), ("rock_tunnel_b1f", Cell(2, 3))] {
         assert_eq!(here(&app).0, floor, "the next ladder is on {floor}");
-        walk_to(&mut app, ladder).unwrap_or_else(|e| panic!("to the ladder at {ladder:?} on {floor}: {e}"));
-        settle_all(&mut app, &mut said);
+        walk_through(&mut app, ladder, &mut said).unwrap_or_else(|e| panic!("to the ladder at {ladder:?} on {floor}: {e}"));
     }
     assert_eq!(here(&app).0, "rock_tunnel_1f", "up the last ladder, in the 1F's south part");
     // Route 10 has two parts too (the pond and the walls between them): the south door (18,37) leads to (8,57), the door cell of Route 10's south end, whose land is rows 56 to 61.
@@ -2060,4 +2128,13 @@ fn the_thin_ice_drop_is_planned_as_on_off_on() {
     let two = [Cell(5, 5), Cell(5, 6)];
     let r2 = |c: Cell| c.0 == 5 && (5..=6).contains(&c.1);
     assert_eq!(ice_drop_steps(&two, &r2).unwrap(), vec![Cell(5, 5), Cell(5, 6), Cell(5, 5)], "only the other thin cell is beside it: that one");
+}
+
+#[test]
+fn a_landing_place_is_no_way_up_and_a_stair_is() {
+    let (app, dir) = story("pokemon_mansion_2f", spawn_of("pokemon_mansion_2f"), &[]);
+    let m = app.world().resource::<Simulation>().world.map("pokemon_mansion_2f");
+    assert!(!takes_him(&m, Cell(27, 17)), "the hole's landing");
+    assert!(takes_him(&m, Cell(9, 14)), "a stair up");
+    let _ = std::fs::remove_dir_all(dir);
 }
