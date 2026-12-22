@@ -159,6 +159,9 @@ DOOR_TABLE_FUNCTIONS = (
 
 # The released step: the pinned released importer (every file of tools/letsgo_released, hashed whole), then its rewrites in import_letsgo_field and mips.
 RELEASED_FUNCTIONS = (
+    # a sign's cell takes no tree and no fill (sign-cells)
+    ('area_rules', 'sign_cells'),
+    ('area_rules', 'signs_kept'),
     ('import_letsgo_field', 'walls_kind'),
     # the Pallet bank's end piece squared on copies (pallet-bank-end)
     ('bank_end', 'square_toe'),
