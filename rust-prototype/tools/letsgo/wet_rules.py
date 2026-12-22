@@ -707,6 +707,17 @@ def past_levels(fm, maps, files, heights, sea):
     return out
 
 
+def cut_paving_past_sea(files, fm, edges=None):
+    """BUG-ff9383fb (the gangway's far end): a town's model carries its paving past the map's last row, where that side opens on the sea: torn slabs of white and
+    orange lay on the water by the ship. Paving past an open sea side is taken off whole; planks, rocks and the ground of a coast stay. -> the triangles cut."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    sides = area_rules.open_sea_sides(fm)
+    past = {'up': lambda x, z: z < 0, 'down': lambda x, z: z >= h, 'left': lambda x, z: x < 0, 'right': lambda x, z: x >= w}
+    cells = {c for c in drawn_past(files, w, h) if any(past[s](*c) for s in sides)} if sides else set()
+    over = {c: float('-inf') for c in cells}
+    return sum(cut_ground(f, over, lambda own: scenery_kinds.kind(own) == 'paving', edges=edges) for f in files) if over else 0
+
+
 def _kind(path, name):
     """The Let's Go kind a material of a file names (its `extras.lg.kind`, gf2glb's KIND_*: the importer's own class of its shader), None for none."""
     j = harbour_rules._read(path)[0]
@@ -3264,6 +3275,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     rect = past_rect(fm, maps) if maps is not None and (water or bed) else set()
     rect_counts = [cut_ground(f, {c: float('-inf') for c in rect}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER, gf2glb.KIND_WAVE}) if rect else 0 for f in files]
     past_counts = [a + b for a, b in zip(past_counts, rect_counts)]
+    slabs = cut_paving_past_sea(files, fm, edges=edges)
+    if slabs:
+        log('%s: wet rules: %d paving triangle(s) past a side that opens on the sea taken off' % (mid, slabs))
     # W3c (owner 12-17, the strip across Pallet's pond): the game's sheet overran a kept pond by a strip over the land beside it (Pallet row 16, 0.4 north
     # of the bank), so water showed on both sides of the bank face and the face stood across the water. On a map that keeps a pond (`bed`), the sheet and
     # waves are cut to the water cells: nothing of them lies over any cell that is not water, at any distance.

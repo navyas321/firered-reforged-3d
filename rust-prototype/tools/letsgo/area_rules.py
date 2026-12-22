@@ -1720,6 +1720,54 @@ def lay_trenches(fm, mark, grid, res):
     return laid | _lay_channels(mark, grid, res, lambda i, j: plain((i // res, j // res)) and not (len(beh) == w * h and beh[(j // res) * w + i // res]))
 
 
+PIT_CELLS = 24      # a closed pit of blocked cells no larger than this is a fault of the model's, not land
+
+
+def lay_closed_pits(fm, mark, grid, res):
+    """Route 7's moat round the Underground Path's hut: blocked cells that lie together more than TRENCH under EVERY cell round them, with walked ground on that rim,
+    are no land of FireRed's: they take the walked rim's level and their samples join `mark`. A drop with lower land beyond it, water, and a pit that reaches the
+    map's edge stay. Returns the samples."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    at = lambda c: [(i, j) for j in range(c[1] * res, (c[1] + 1) * res) for i in range(c[0] * res, (c[0] + 1) * res)]
+    level = {(x, z): sum(grid[j][i] for i, j in at((x, z))) / (res * res) for z in range(h) for x in range(w)}
+    walked = lambda c: fm['tiles'][c[1]][c[0]] not in 'XW' and walkable(fm, *c)
+    laid, seen = set(), set()
+    for start in sorted(level):
+        if start in seen or fm['tiles'][start[1]][start[0]] != 'X':
+            continue
+        near = lambda c: [n for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))]
+        beside = [level[n] for n in near(start) if n in level and walked(n)]
+        floor = max(beside) if beside else None
+        if floor is None or level[start] >= floor - TRENCH:
+            continue
+        pit, todo, rim, open_ = {start}, [start], [], False
+        while todo and not open_:
+            c = todo.pop()
+            for n in near(c):
+                if n not in level:
+                    open_ = True
+                elif n in pit:
+                    continue
+                elif fm['tiles'][n[1]][n[0]] == 'X' and level[n] < floor - TRENCH:
+                    pit.add(n)
+                    todo.append(n)
+                else:
+                    rim.append(n)
+            open_ = open_ or len(pit) > PIT_CELLS
+        seen |= pit
+        low = max(level[c] for c in pit)
+        if open_ or any(fm['tiles'][c[1]][c[0]] == 'W' or level[c] <= low + TRENCH for c in rim):
+            continue
+        floor = max(level[c] for c in rim if walked(c))
+        for c in pit:
+            for i, j in at(c):
+                if grid[j][i] < floor:
+                    grid[j][i] = floor
+                    mark[j][i] = True
+                    laid.add((i, j))
+    return laid
+
+
 def _lay_channels(mark, grid, res, walked):
     """The runs of samples along a row or a column, two cells long at most, that lie more than TRENCH under the sample at each end, the two ends level with each
     other and every sample from end to end `walked`: they take the lower end's level. Read from the heights as they came, so neither pass feeds the other."""

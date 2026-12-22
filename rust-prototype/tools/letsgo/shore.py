@@ -143,6 +143,18 @@ def _sides(edges):
     return out
 
 
+def _one_quay(edges):
+    """A quay's wall wears one picture (BUG-1aadb31e, Vermilion's pier: a lime strip with a brown top along the stone): on a straight side where at least as much
+    is paved as lawn, the lawn's edges take the paving's class and ground (the model's lawn under the paving is no land one sees there)."""
+    for side in _sides(edges):
+        paved = [e for e in side if e['class'] == 'paving']
+        lawn = [e for e in side if e['class'] == 'lawn']
+        if lawn and paved and len(paved) >= len(lawn):
+            grounds = [e['ground'] for e in paved]
+            for e in lawn:
+                e['class'], e['ground'] = 'paving', max(sorted(set(grounds)), key=grounds.count)
+
+
 def _bodies(cells):
     return wet_rules.pond_cell_groups(cells)
 
@@ -243,6 +255,7 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
                 if s[1] > e['bottom'] + 0.02:      # rule f: the bed never comes up to a model wall: the made face goes on from its foot down
                     e['source'] = 'foot'
                     e['tops'] = [round(s[1], 3)] * 2
+    _one_quay(edges)
     made = [e for e in edges if e['source'] == 'made']
     walls = list(_walls(files))
     for e in made:

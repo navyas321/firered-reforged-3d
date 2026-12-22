@@ -432,7 +432,12 @@ def cross_step():
     return run(firered(['......'] * 3), [flat(-0.5, 2.5, 0.0, 3), flat(2.5, 5.5, 0.26, 3)])
 
 
-PIECES = dict(channel1=channel_one_cell_wide, channel2=channel_two_cells_wide, channel_astride=channel_astride_two_cells, cross=cross_step, bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high, wall=wall_across_the_path, tall=tall_step_across_the_path)
+def channel_along_the_path():
+    # Route 7, row 9 (lawn-route7-10-9): a trench half a tile deep that runs with the walked path, one cell wide
+    return run(firered(['......'] * 4), [(LAWN, -0.5, 5.5, -0.5, 0.5, 0.0, 0.0), (LAWN, -0.5, 5.5, 0.5, 1.5, -0.5, -0.5), (LAWN, -0.5, 5.5, 1.5, 3.5, 0.0, 0.0)])
+
+
+PIECES = dict(along=channel_along_the_path, channel1=channel_one_cell_wide, channel2=channel_two_cells_wide, channel_astride=channel_astride_two_cells, cross=cross_step, bank=lawn_with_a_bank, stairs=model_stairs, pond=pond, ledge=ledge_the_model_lacks, seam=seam_to_a_higher_neighbour, lone=half_a_cell_high, wall=wall_across_the_path, tall=tall_step_across_the_path)
 
 
 @pytest.mark.parametrize('piece', sorted(PIECES))
@@ -459,3 +464,16 @@ def test_a_grass_card_over_a_walked_hole_goes_and_one_over_tall_grass_stays():
     place = {0: (0.9, 0.5, 0.0), 1: (1.3, 0.5, 0.0), 2: (1.1, 0.5, 0.2)}
     hung = gf2glb.hung_cards([(0, 1, 2)], ['card'], lambda v: place[v], squares, lambda x, y, z: y > gf2glb.CARD_HANG)
     assert hung == {'card'}
+
+
+def test_a_moat_round_a_hut_takes_the_walked_level_and_a_drop_with_land_below_stays():
+    # Route 7's Underground Path hut (mend-route7-front1): blocked cells a tile down between the hut and the path
+    res = 4
+    hut = ['......', '.XXXX.', '.XXXX.', '......']
+    grid = [[-1.0 if 1 <= i // res <= 4 and 1 <= j // res <= 2 else 0.0 for i in range(6 * res)] for j in range(4 * res)]
+    laid = ilf.area_rules.lay_closed_pits(firered(hut), [[False] * (6 * res) for _ in range(4 * res)], grid, res)
+    assert len(laid) == 8 * res * res and min(min(r) for r in grid) == 0.0
+    cliff = ['......', 'XXXXXX', '......']
+    grid = [[0.0] * (6 * res) for _ in range(res)] + [[-1.0] * (6 * res) for _ in range(2 * res)]
+    assert not ilf.area_rules.lay_closed_pits(firered(cliff), [[False] * (6 * res) for _ in range(3 * res)], grid, res), 'a drop with lower land beyond it'
+

@@ -166,3 +166,16 @@ def test_every_shore_edge_of_a_made_island_gets_its_foam_strip(mid, at):
     want = {(x + dx * 0.5, z + dz * 0.5) for z, row in enumerate(tiles) for x, c in enumerate(row) if c == 'W' for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
             if 0 <= x + dx < len(row) and 0 <= z + dz < len(tiles) and tiles[z + dz][x + dx] != 'W'}
     assert want and want <= got, sorted(want - got)
+
+
+@pytest.mark.parametrize('paved, want', [((1, 2, 3), {'paving'}), ((1,), {'paving', 'lawn'})])
+def test_a_quays_wall_wears_one_picture_where_the_models_lawn_lies_under_its_paving(paved, want):
+    # Vermilion's pier front (14, 11): one straight side, paved, with the model's lawn under part of the paving
+    rows = ['......', '.WWWW.', '......']
+    land = land_of(rows, SOIL)
+    land.update({(x, 0): 'tile01_01_area05|tile' for x in paved})
+    land.update({(x, 0): 'grass01_com|grass01_com' for x in range(1, 5) if x not in paved})
+    got = run_plan(rows, scene('quay'), land)
+    north = [e for e in got['edges'] if e['water'][1] == 1 and e['d'] == (0, -1)]
+    assert len(north) == 4 and {e['class'] for e in north} == want, [(e['water'], e['class']) for e in north]
+
