@@ -6183,7 +6183,7 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         if room_shell.covers_cells(flat_tris, [(x, z) for x, z in walkable if fx0 <= x < fx1 and fz0 <= z < fz1]):
             shell["floor"] = {"path": written(laid, "shell_floor"), "box": [[fx0, fz0], [fx1, fz1]]}
         else:
-            log(f"rooms: {name}: its own floor has a hole: the flat floor stays")
+            print(f"rooms: {name}: its own floor has a hole under a walked cell: the flat floor stays", flush=True)
     spans = {}
     taken_under = set()      # review-1700 M5: what a taken part holds is drawn with its piece, never again in a side or beside it
     for i in taken:
@@ -6380,6 +6380,13 @@ def center_lamps(mdl, cells, romfs, work, dest, stem, first):
     file = f"{stem}_lamp.glb"
     write_piece(mdl, textures_for(romfs, mdl.folder, work), one["tris"], os.path.join(dest, file), ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2))
     return [{"path": "letsgo/rooms/" + file, "at": [x + 0.5, z + 0.5], "turn": 0, "scale": 1.0, "source": mdl.key + ":lamp01_com_pc"} for x, z in cells]
+
+
+def whole_count(mdl, bone, tris):
+    """[triangles of the whole thing of `bone` (Model.whole_of) that `tris` hold, triangles of the whole thing]: rooms.json carries it for the made-folder check."""
+    key = lambda t: (id(t[2]), tuple(t[1]))
+    whole = {key(t) for t in mdl.triangles([mdl.whole_of(bone)])}
+    return [len(whole & {key(t) for t in tris}), len(whole)]
 
 
 def seats_offered(plan, pieces, own_key, frozen, building):
@@ -6752,7 +6759,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if bone is None or (len(part_names) > 1 and under is None):
                     raise SystemExit(f"rooms: {name} is a released room: its {kind} must be the part {pin['source']} as it shipped, and your Let's Go files do not hold that part")
                 if under is None and (not pin.get("grouping") or re.search(r"#lumps\d+$", part_names[0])):
-                    bone = mdl.whole_of(bone)      # rule 2: a released piece is the whole of its thing too (a part of one is never offered)
+                    whole_bone = mdl.whole_of(bone)      # rule 2: a released piece is the whole of its thing too (a part of one is never offered)
+                    if whole_bone != bone:
+                        bone = whole_bone
+                        thawed.add((name, kind))      # it is another size than it shipped: it gained its own case, frame or stem
                 if under is not None and info.get("device"):
                     mdl.narrow_pairs.add((bone, under))
                 if "whole" in pin:
@@ -7451,6 +7461,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 for r, t in alts_of[(name, kind)].items():
                     _, mdl2, bone2, _e2, _u2, _j2, _s2 = t["item"]
                     tris2, e2, q2, _d2 = made(mdl2, t.get("bones", [bone2]), False)
+                    of_whole = whole_count(mdl2, bone2, tris2)
                     q2 = t.get("q", q2)
                     if t.get("window"):
                         tris2 = clip_to_window(tris2, t["window"])[0]      # O5b: at its own size, cut to the run's cells and capped
@@ -7464,7 +7475,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                     ptex2 = texdir if mdl2.folder == own.folder else lent_textures(romfs, own.folder, mdl2.folder, work)
                     write_piece(mdl2, ptex2, tris2, os.path.join(dest, vfile), (c2[0], floor2, c2[1]))
                     pts2 = [(p[0], p[1] - floor2, p[2]) for t2 in tris2 for v in t2[1] for p in (t2[2][0][v],)]
-                    made_runs.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + vfile,
+                    made_runs.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + vfile, "whole_tris": of_whole,
                                       "size": [round((max(p[i] for p in pts2) - min(p[i] for p in pts2)) / UNIT, 3) for i in (0, 1, 2)],
                                       "source": mdl2.key + ":" + mdl2.name(bone2), **({"at": list(r[2:])} if len(r) > 2 else {})})
                     log(f"rooms: {name}: {kind} run {r[0]:.2f} x {r[1]:.2f} <- {mdl2.key}:{mdl2.name(bone2)} ({t['place']})")
@@ -7508,6 +7519,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 made_singles = room_cover.single_runs_of_whole(item, os.path.join(dest, file), dest, file[:-4], wants_of[kind])
                 if made_singles:
                     log(f"rooms: {name}: {kind} one piece over its group, and its single runs each its own size: " + ", ".join(f"{v['want']} -> {v['size']}" for v in made_singles))
+            if str(item.get("found", "")).startswith("pinned") and twins_of.get(kind):
+                item["own_has"] = True
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):

@@ -96,8 +96,8 @@ def shell_floor_allowed(room_name, kinds):
     return "Gym" not in room_name and not any(k in SIGNS for k in kinds)
 
 
-def covers_cells(flat, cells):
-    """Whether the triangles `flat` [((x, z), (x, z), (x, z))], in cells, lie under the middle of every cell of `cells` [(x, z)] (the walked ones). A model's floor
+def covers_cells(flat, cells, bare=0.15):
+    """Whether the triangles `flat` [((x, z), (x, z), (x, z))], in cells, lie under the middle of every cell of `cells` [(x, z)] (the walked ones), all but a share `bare` of them (a strip at the door is the mat's; the Lab's is one). A model's floor
     with a hole in it (the Champion room's, lent to the Indigo Center) would show black there, since the game lays no floor of its own under a shell's."""
     todo = {(x + 0.5, z + 0.5) for x, z in cells}
     for a, b, c in flat:
@@ -110,7 +110,7 @@ def covers_cells(flat, cells):
             v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (z - c[1])) / d
             if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
                 todo.discard((x, z))
-    return not todo
+    return len(todo) <= bare * len(cells)
 
 
 def side_cells(box, side):

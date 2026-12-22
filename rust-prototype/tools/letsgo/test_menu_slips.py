@@ -39,5 +39,5 @@ def test_a_floor_with_a_hole_is_not_taken_for_the_rooms_floor():
     cells = [(x, z) for x in range(4) for z in range(3)]
     assert R.room_shell.covers_cells(quad(0, 0, 4, 3), cells)
     ring = quad(0, 0, 4, 1) + quad(0, 2, 4, 3) + quad(0, 1, 1, 2) + quad(3, 1, 4, 2)
-    assert not R.room_shell.covers_cells(ring, cells)
+    assert not R.room_shell.covers_cells(ring, cells), "two cells of twelve are bare"
     assert R.room_shell.covers_cells(ring, [c for c in cells if c[1] == 0]), "a hole under no walked cell is no fault"
