@@ -1907,6 +1907,18 @@ pub fn on_wall_face(drawn: &[WallBox], front: Side, rect: Rect) -> Rect {
     out
 }
 
+/// Whether a thing hung along `rect` (after `on_wall_face`) has no full-height wall behind it: its line is no full wall's face. Such a thing stands free in
+/// the room's picture, so the camera cuts it as it cuts furniture (hideout-white-panel, BUG-ce15322f: the Hideout's elevator door on a free block).
+pub fn stands_free(drawn: &[WallBox], front: Side, rect: Rect) -> bool {
+    let step = front.step();
+    let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
+    let along = 1 - axis;
+    !drawn.iter().any(|b| {
+        let face = if way > 0. { b.rect.hi[axis] } else { b.rect.lo[axis] };
+        b.height == WALL_HIGH && b.rect.lo[along] < rect.hi[along] - 0.01 && b.rect.hi[along] > rect.lo[along] + 0.01 && (face - rect.lo[axis]).abs() < 0.05
+    })
+}
+
 /// A thing hung on the edge between the wall cell `wall` and the floor cell `room` beside it, facing the room.
 fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
     let d = Cell(room.0 - wall.0, room.1 - wall.1);
@@ -3318,17 +3330,22 @@ mod tests {
             let p = plan(m);
             let drawn = drawn_walls(m, &p);
             for piece in p.pieces.iter().filter(|p| p.class == Class::Wall && p.cells.len() == 1) {
-                let r = on_wall_face(&drawn, piece.front, piece.rect);
-                let step = piece.front.step();
-                let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
-                let face = |b: &Rect| if way > 0. { b.hi[axis] } else { b.lo[axis] };
-                let along = 1 - axis;
-                if !drawn.iter().any(|b| b.height == WALL_HIGH && b.rect.lo[along] < r.hi[along] - 0.01 && b.rect.hi[along] > r.lo[along] + 0.01 && (face(&b.rect) - r.lo[axis]).abs() < 0.05) {
+                if stands_free(&drawn, piece.front, on_wall_face(&drawn, piece.front, piece.rect)) {
                     off.push(format!("{} {} {:?} {:?}", m.source, piece.kind, piece.cells[0], piece.front));
                 }
             }
         }
         assert!(off.is_empty(), "{} hung things on no wall: {off:?}", off.len());
+    }
+
+    /// hideout-white-panel: a made-up wall face at x 3.1; a thing on it stands on a wall, one with no wall or only a low one behind it stands free.
+    #[test]
+    fn a_hung_thing_with_no_full_wall_behind_it_stands_free() {
+        let wall = |height: f32| WallBox { rect: Rect { lo: [2.9, 0.5], hi: [3.1, 2.5] }, height };
+        let on = Rect { lo: [3.1, 0.5], hi: [3.1, 1.5] };
+        assert!(!stands_free(&[wall(WALL_HIGH)], Side::East, on));
+        assert!(stands_free(&[], Side::East, on), "no wall at all");
+        assert!(stands_free(&[wall(WALL_LOW)], Side::East, on), "a low wall only");
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
