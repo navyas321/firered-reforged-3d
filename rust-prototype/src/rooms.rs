@@ -619,6 +619,23 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             out.push(b.clone());
             continue;
         }
+        // silph9f-back-wall-gap: where a thick wall ends on the map's edge, the ring cells outside have no room beside them and the wall's own cells draw no edge
+        // toward the outside: the outer wall broke off there, a black slit (Silph Co. 9F's west wall, rows 14 and 15). The ring cell draws its inward edge when the
+        // outer wall runs into it from both sides.
+        let gap = (!map.in_bounds(c))
+            .then(|| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].into_iter().find(|d| map.in_bounds(c.offset(*d))))
+            .flatten()
+            .filter(|inward| {
+                let held = |o: Cell| solid.contains(&o) && solid.contains(&o.offset(*inward));
+                let along = Cell(inward.1.abs(), inward.0.abs());
+                held(c) && [along, Cell(-along.0, -along.1)].into_iter().all(|d| {
+                    let mut o = c.offset(d);
+                    while held(o) {
+                        o = o.offset(d);
+                    }
+                    solid.contains(&o) && map.in_bounds(o.offset(*inward))
+                })
+            });
         let hung = plan.pieces.iter().any(|p| p.class == Class::Wall && p.cells.contains(&c));
         if north && south && !west && !east || west && east && !north && !south {
             if hung {
@@ -636,7 +653,7 @@ pub fn drawn_walls(map: &Map, plan: &Plan) -> Vec<WallBox> {
             (Cell(1, 0), [x + 0.5 - PARTITION, z - 0.5], [x + 0.5, z + 0.5]),
             (Cell(-1, 0), [x - 0.5, z - 0.5], [x - 0.5 + PARTITION, z + 0.5]),
         ] {
-            if open(d) || (!(north || south || west || east) && (juts(c.offset(d)) || thin(c.offset(d)))) {
+            if open(d) || gap == Some(d) || (!(north || south || west || east) && (juts(c.offset(d)) || thin(c.offset(d)))) {
                 out.push(WallBox { rect: Rect { lo, hi }, height: b.height });
             }
         }
@@ -3177,6 +3194,17 @@ mod tests {
             for px in [x - 0.4, x, x + 0.4] {
                 assert!(at(px, 1.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
             }
+        }
+    }
+
+    /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).
+    #[test]
+    fn the_outer_wall_goes_on_past_a_thick_wall_that_ends_on_the_maps_edge() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "SilphCo_9F").unwrap();
+        let drawn = drawn_walls(m, &plan(m));
+        for pz in [13.0_f32, 14.0, 15.0, 16.0] {
+            assert!(drawn.iter().any(|d| d.rect.lo[0] <= -0.6 && d.rect.hi[0] >= -0.6 && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz), "a hole in the west outer wall at z {pz}");
         }
     }
 
