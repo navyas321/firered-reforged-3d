@@ -2939,6 +2939,7 @@ pub(super) fn run(
 ) {
     let d = &mut *d;
     let world = screen.active && screen.integrated;
+    let foe_party = pulse.1.as_ref().map_or(0, |f| f.foe_party_len());
     let pulse = match pulse {
         (Some(mosaic), Some(field)) => mosaic.active(&field),
         _ => false,
@@ -2967,7 +2968,7 @@ pub(super) fn run(
         let lesson = screen.demo.as_ref();
         let man = lesson.and_then(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson.map(|_| man));
-        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(with_party_tray(with_mugshot(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), screen.battle.foe_rank), session.state.party.len(), if trainer { pulse.1.as_ref().map_or(0, |f| f.foe_party_len()) } else { 0 }), &early, &foe) });
+        d.player.begin(if let Some(l) = lesson { super::scripted_battle::beats(l.row, &foe) } else { with_start_events(with_party_tray(with_mugshot(start_beats_entering(&opening, &own, &after, on[0] && on[1], follow.entrance == Some(firered_native_prototype::follower::Entrance::WalksIn) && on[0]), screen.battle.foe_rank), session.state.party.len(), if trainer { foe_party } else { 0 }), &early, &foe) });
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
         d.player.release = release_times(&catalog, &screen, on, man);
