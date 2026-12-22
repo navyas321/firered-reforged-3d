@@ -201,7 +201,31 @@ pub enum CellKind {
 /// off the map. FireRed leaves such a cell open where it draws something over a wall (a Pokemon Center's plant top at (1,0)) because the
 /// player can never reach it; a room in three dimensions draws it as the wall it stands in when its north is wall (`plan`).
 pub fn sealed(map: &Map, c: Cell) -> bool {
-    map.shipped_walkable(c) && !is_fixture(map, c) && [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !map.shipped_walkable(c.offset(*d)))
+    map.shipped_walkable(c) && !is_fixture(map, c) && ([Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().all(|d| !map.shipped_walkable(c.offset(*d))) || walled_off(map, c))
+}
+
+/// The same for open cells side by side: the ones joined to `c` hold no warp and no person, so no one gets there, and FireRed draws something
+/// of the wall on one of them (Pewter Gym's four windows stand in an open row of five).
+fn walled_off(map: &Map, c: Cell) -> bool {
+    let (mut joined, mut i) = (vec![c], 0);
+    while i < joined.len() {
+        let at = joined[i];
+        if map.warps.iter().any(|w| w.at == at) || map.npcs.iter().any(|n| n.at == at) {
+            return false;
+        }
+        for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+            let o = at.offset(d);
+            if map.shipped_walkable(o) && !joined.contains(&o) {
+                // (a floor is larger than any wall's open row: the flood ends there)
+                if joined.len() > 8 {
+                    return false;
+                }
+                joined.push(o);
+            }
+        }
+        i += 1;
+    }
+    joined.iter().any(|&j| !is_fixture(map, j) && kinds().by_metatile.get(&metatile(map, j)).and_then(|k| kinds().kinds.get(k)).is_some_and(|i| i.class == Class::Wall))
 }
 
 /// The fixture rule of the facts (research/furniture-facts.md): a cell counts when its behaviour is not
@@ -1809,7 +1833,7 @@ pub fn plan(map: &Map) -> Plan {
         let Some(info) = k.kinds.get(n) else { continue };
         let hung = info.class == Class::Wall || lamp(c);
         let stairs = STAIRS.contains(&n);
-        if info.class == Class::Cushion && !band(c) {
+        if info.class == Class::Cushion && info.stand && !band(c) {
             // RC-15a: a flat cushion on its own cell; one walks over it.
             let r = Rect::of_cell(c);
             let rect = Rect { lo: [r.lo[0] + INSET * 2., r.lo[1] + INSET * 2.], hi: [r.hi[0] - INSET * 2., r.hi[1] - INSET * 2.] };
@@ -1818,7 +1842,8 @@ pub fn plan(map: &Map) -> Plan {
             out.pieces.push(Piece { kind: n.to_string(), class: Class::Cushion, cells: vec![c], rect, front, stand: true, against_wall: false, group: None, stairs: None });
             continue;
         }
-        if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover)) || (!hung && band(c)) {
+        // (a cushion nobody stands on is a thing stood behind: one piece per group of its cells)
+        if seen.contains(&c) || !(hung || stairs || matches!(info.class, Class::Piece | Class::Cover) || info.class == Class::Cushion && !info.stand) || (!hung && band(c)) {
             continue;
         }
         let mut group = vec![c];
@@ -1849,7 +1874,7 @@ pub fn plan(map: &Map) -> Plan {
         // (a released room keeps its plan as shipped, RC-24: no rule changes it)
         let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
         let escalator = n.starts_with("escalator") && !kept;
-        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator || n.starts_with(WALKED)).collect();
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator || n.starts_with(WALKED) || info.class == Class::Cushion).collect();
         if all_feet.is_empty() {
             continue;
         }
@@ -2940,7 +2965,7 @@ mod tests {
     fn the_orange_units_and_the_fish_tanks_are_what_firered_draws() {
         let w = world();
         for (source, kind, cells) in [
-            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 3), (4, 3), (7, 1), (8, 2)][..]),
+            ("FiveIsland_RocketWarehouse", "conveyor unit", &[(3, 4), (4, 3), (7, 2), (8, 2)][..]),
             ("SilphCo_9F", "conveyor unit", &[(21, 15), (22, 16), (21, 17)]),
             ("VermilionCity_PokemonFanClub", "fish tank", &[(11, 5), (11, 8), (0, 6)]),
             ("Route5_PokemonDayCare", "fish tank", &[(0, 5)]),
@@ -2964,7 +2989,7 @@ mod tests {
         ] {
             let p = of(source);
             for &(x, z) in cells {
-                assert!(p.pieces.iter().any(|q| q.kind == kind && q.stand && q.cells.contains(&Cell(x, z))), "{source}: no {kind} at ({x}, {z})");
+                assert!(p.pieces.iter().any(|q| q.kind == kind && !q.stand && q.cells.contains(&Cell(x, z))), "{source}: no {kind} at ({x}, {z})");
             }
         }
         for (source, cells) in [("CeladonCity_Gym", &[(4, 5), (6, 6)][..]), ("CeruleanCity_Gym", &[(3, 4), (7, 6), (13, 17)]),
@@ -3996,7 +4021,7 @@ mod tests {
         let w = world();
         let p = plan(w.maps.iter().find(|m| m.source == "LavenderTown_VolunteerPokemonHouse").unwrap());
         for x in [0, 11] {
-            assert!(p.pieces.iter().any(|q| q.kind == "plant" && q.cells.contains(&Cell(x, 4)) && q.cells.contains(&Cell(x, 5))), "the cabinet at column {x}: {:?}", p.pieces.iter().filter(|q| q.kind == "plant").map(|q| q.cells.clone()).collect::<Vec<_>>());
+            assert!(p.pieces.iter().any(|q| q.kind == "fish tank" && q.cells.contains(&Cell(x, 4)) && q.cells.contains(&Cell(x, 5))), "the cabinet at column {x}: {:?}", p.pieces.iter().filter(|q| q.kind == "fish tank").map(|q| q.cells.clone()).collect::<Vec<_>>());
         }
     }
 
@@ -4192,6 +4217,11 @@ mod tests {
             ("PokemonTower_7F", 13, 2),
             ("CeladonCity_Gym", 6, 0),
             ("CinnabarIsland_Gym", 5, 0),
+            ("PewterCity_Gym", 4, 1),
+            ("PewterCity_Gym", 5, 1),
+            ("PewterCity_Gym", 6, 1),
+            ("PewterCity_Gym", 7, 1),
+            ("PewterCity_Gym", 8, 1),
             ("RocketHideout_B4F", 1, 2),
             ("CinnabarIsland_PokemonLab_Entrance", 18, 1),
             ("CinnabarIsland_PokemonLab_ExperimentRoom", 14, 2),

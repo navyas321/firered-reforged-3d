@@ -4501,6 +4501,11 @@ def lamp_rail_piece(out, w, d, colour=None):
     return _made_parts(out, [("lamps", (0.95, 0.94, 0.86, 1.0), lamps), ("rail", tone(colour, (0.75, 0.58, 0.20, 1.0)), rail + posts)])
 
 
+def maker_for(info, kind):
+    """The maker of `kind` by its table entry `info`: the entry's own `made` first, else the one its name gives."""
+    return info.get("made") or made_how_for(kind)
+
+
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
@@ -4975,7 +4980,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0, colour_of=None):
         log(f"rooms: {map_name}: piece {piece['kind']} at {piece['cells']} from the scene's {piece['part']}, scale {entry['scale']}")
     for j, x in enumerate(listed):
         # furn-made-by-rule: a piece the scene has no part for is made by rule on its cells (a porthole, a cabin door, a barrel, a crate), turned to its side; never left out.
-        how = (kinds or {}).get(x["kind"], {}).get("made") or made_how_for(x["kind"])
+        how = maker_for((kinds or {}).get(x["kind"], {}), x["kind"])
         name = f"{map_name}_made_{j:02d}_{re.sub(r'[^a-z0-9]+', '_', x['kind'].lower())}.glb"
         w, d = x["size"]
         how = how or "block"
@@ -6074,8 +6079,11 @@ def shell_and_extras(mdl, texdir, name, plan, kinds, fr_box, walkable, warps, ta
         centre = ((e[0][0] + e[0][1]) / 2, FLOOR_Y, (e[2][0] + e[2][1]) / 2)
         extras.append({"path": written(mdl.triangles([i]), f"extra_{len(extras)}", centre), "at": [round(at[0], 3), round(at[1], 3)], "turn": 0, "scale": 1.0,
                        "source": mdl.key + ":" + mdl.name(i)})
-    for kind in walked_things(mdl, loose, outline, fr_box, walkable, pieces | stood, seats or {}, written, extras, dropped):
+    heights = {}
+    for kind in walked_things(mdl, loose, outline, fr_box, walkable, pieces | stood, seats or {}, written, extras, dropped, heights):
         shell.setdefault("taken", []).append(kind)
+    if heights:
+        shell["heights"] = heights
     # (where the posters hang, in FireRed's cells: FireRed's own wall thing there is not borrowed too)
     at_cell = lambda side, v: lay(v, v)[0 if side == "N" else 1]
     shell["hung"] = {side: [(round(at_cell(side, a), 2), round(at_cell(side, b), 2), words) for a, b, words in got] for side, got in spans.items()}
@@ -6092,10 +6100,11 @@ def seat_words(kind):
     return set()
 
 
-def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, extras, dropped):
+def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, extras, dropped, heights=None):
     """D-1403: Let's Go's things that do not stand where it has them (`loose`: [(part, side)]): (a) where FireRed has a seat, table or plant on or beside,
     Let's Go's own is taken for it (`seats` {kind: [run cells]}); (b) another slides to the nearest blocked, empty cells within one; (c) a flat or hung one
-    lies where it is; (d) what fits none of these is not drawn and is named in `dropped`. Adds to `extras`; returns the kinds (a) drew."""
+    lies where it is; (d) what fits none of these is not drawn and is named in `dropped`. Adds to `extras`; returns the kinds (a) drew, and fills
+    `heights` {kind: how high one sits on the thing taken}."""
     (fx0, fx1), (fz0, fz1) = fr_box
     lumps = []
     for i, side in loose:
@@ -6112,18 +6121,26 @@ def walked_things(mdl, loose, outline, fr_box, walkable, held, seats, written, e
         (a, b), (c, d) = outline((x0, x1), (z0, z1))
         things.append(dict(t, box=((a, b), (c, d)), model=t["box"], parts=parts, words=set().union(*(material_words(mdl, i, tokens(mdl.name(i))) for i in parts))))
 
-    def put(t, at):
+    def put(t, at, scale=1.0):
         x0, x1, z0, z1 = t["model"]
         tris = [tri for _, _, tri in t["tris"]]
         extras.append({"path": written(tris, f"extra_{len(extras)}", ((x0 + x1) / 2, FLOOR_Y, (z0 + z1) / 2)), "at": [round(at[0], 3), round(at[1], 3)],
-                       "turn": 0, "scale": 1.0, "source": mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"])})
+                       "turn": 0, "scale": round(scale, 3), "source": mdl.key + ":" + "+".join(mdl.name(i) for i in t["parts"])})
     used, drawn = set(), []
     for kind, runs in sorted(seats.items()):
         got = own_room.takes(runs, [t if n not in used else dict(t, words=set()) for n, t in enumerate(things)], seat_words(kind))
         if got is None:
             continue
         for cells, n in zip(runs, got):
-            put(things[n], (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5))
+            # (never over a walked cell: shrunk into its run)
+            (a, b), (c, d) = things[n]["box"]
+            wide, long = (max(v) - min(v) + 1 for v in zip(*cells))
+            scale = min(1.0, wide / max(b - a, 1e-6), long / max(d - c, 1e-6))
+            put(things[n], (sum(c for c, _ in cells) / len(cells) + 0.5, sum(r for _, r in cells) / len(cells) + 0.5), scale)
+            if heights is not None and kind not in heights:
+                high = piece_tops.stand([tuple((p[0] / UNIT, (p[1] - FLOOR_Y) / UNIT, p[2] / UNIT) for p in (t[2][0][v] for v in t[1])) for _, _, t in things[n]["tris"]])
+                if high is not None:
+                    heights[kind] = round(high * scale, 3)
         used |= set(got)
         drawn.append(kind)
     blocked = lambda x, z: (x, z) not in walkable and fx0 <= x < fx1 and fz0 <= z < fz1
@@ -6837,17 +6854,17 @@ def make_rooms(run, rooms, log=print, announce=None):
             if found and cuts_red(kind, (found[2][1][1] - found[2][1][0]) / UNIT, plans[name]):
                 log(f"rooms: {name}: {kind}: Let's Go's seat would stand over RED's waist between him and the camera: made by rule (low)")
                 made_here[kind] = want
-                made_by_how[kind] = made_how_for(kind)
+                made_by_how[kind] = maker_for(scoped(table["kinds"][kind], name), kind)
                 continue
             if found and made_instead_of_anywhere(kind, found[-1], info["class"], stairs, frozen(name)):
                 made_here[kind] = want
-                made_by_how[kind] = made_how_for(kind)
+                made_by_how[kind] = maker_for(scoped(table["kinds"][kind], name), kind)
                 log(f"rooms: {name}: {kind}: the search found it only in another kind of building: made by rule ({made_by_how[kind]}) on FireRed's cells (borrowed-furn-b)")
                 continue
             if not found and made_when_unfound(info, kind, stairs):
                 # furn-made-by-rule (owner 12-21 16:15: no FireRed furniture is left undrawn): no part anywhere names this kind, so it is made by rule on FireRed's cells.
                 made_here[kind] = want
-                made_by_how[kind] = made_how_for(kind)
+                made_by_how[kind] = maker_for(scoped(table["kinds"][kind], name), kind)
                 log(f"rooms: {name}: {kind}: no part of any room names it: made by rule ({made_by_how[kind]}) on FireRed's cells")
                 continue
             if not found:
@@ -7244,9 +7261,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                                              people={tuple(n["at"]) for n in fr.get("npcs", [])}, surfaces=surfaces, seats=seats, dropped=dropped)
             if dropped:
                 log(f"rooms: {name}: not drawn, nowhere to stand but on a walked cell (D-1403): {dropped}")
+            heights = (shell or {}).pop("heights", {})
             for kind in (shell or {}).pop("taken", []):
                 log(f"rooms: {name}: {kind}: the room's own, on FireRed's cells (D-1403)")
                 del entry["pieces"][kind]
+                if kind in heights and table["kinds"][kind].get("stand"):
+                    entry["pieces"][kind] = {"joined_into": "extras", "source": room["letsgo"] + ":extras", "stand": heights[kind]}      # one still sits at the seat's height
             if shell and not (shell.get("floor") or shell.get("sides")):
                 shell = None
             if shell:

@@ -304,7 +304,7 @@ def make(names, root):
         kinds[name]["made"] = how
     # D-1397 (R15): a standing thing on cells one walks on is drawn too, at the back edge: RED never stands inside it.
     for name, how in (("orb lamp", "orb_lamp"), ("glass screen", "glass_screen"), ("flower vase", "flower_vase")):
-        kinds[name] = {"class": "cushion", "letsgo": [], "made": how, "stand": True}
+        kinds[name] = {"class": "cushion", "letsgo": [], "made": how}
     kinds["gym crest"]["made"] = "crest"      # a gym's badge sign is round (BUG-6804e1f8)
     # BUG-ed97c4ce, BUG-57c4942e: no model of Let's Go's holds FireRed's orange units or its fish tanks: both are made, never another kind's part.
     for name, how in (("conveyor unit", "conveyor"), ("fish tank", "fish_tank")):

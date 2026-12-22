@@ -876,20 +876,17 @@
   "orb lamp": {
    "class": "cushion",
    "letsgo": [],
-   "made": "orb_lamp",
-   "stand": true
+   "made": "orb_lamp"
   },
   "glass screen": {
    "class": "cushion",
    "letsgo": [],
-   "made": "glass_screen",
-   "stand": true
+   "made": "glass_screen"
   },
   "flower vase": {
    "class": "cushion",
    "letsgo": [],
-   "made": "flower_vase",
-   "stand": true
+   "made": "flower_vase"
   },
   "conveyor unit": {
    "class": "piece",
