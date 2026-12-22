@@ -48,6 +48,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tree_tops
 import ledge_paving, same_town, gate_opening, hole_lay, hole_outline, gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, ledge_corner, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, riser_skirt, cave_mouth, entrance_slab, mips, standing_glb, deck_level, sea_reach, hill_mound, hung_layers, doorless_houses, low_over_walked  # noqa: E402
 import stand_in  # noqa: E402
 import drop_ground  # noqa: E402
@@ -6878,6 +6879,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lowered[(x, z)] = heights['cover'][z][x]
             heights['cover'][z][x] = 0.49
     log(f'{mid}: blocked cells with a side nothing shows (D-260): {len(lowered)} more get a thing of the area own')
+    if mid in tree_tops.MAPS:      # rule T (BUG-fe5e733b): every tree of the written scenes ends in leaves, after all cuts and before the fill
+        for e in entries_out:
+            tree_tops.apply_glb(os.path.join(out, os.path.basename(e['path'])), fm, lambda x, z: terrain.sample(res, grid, x, z), log)
     # SF-6 and SF-8: what the game stands on the cells Let's Go leaves bare.
     areas = {md['area'] for md in md_list or stand}
     mine = {md['row']['model'] for md in md_list}
@@ -7016,6 +7020,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0, soft=scenery_kinds.soft_of(cave), place=((0.0, 0.0, 0.0), yaw) if key[4] else None,
                                    authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2], kept_only=True, tree_clip=fill_tree_clip(src, cave))      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                    if mid in tree_tops.MAPS:
+                        tree_tops.apply_glb(tmp, dict(id=mid, tiles=['']), lambda x, z: 0.0, lambda *_: None)      # the fill's copy ends in leaves too
                     if key[3]:
                         # route17-fence-rails: a wide fence's thing is the middle cell of the run (area_rules.slice_wide_fence): the file is cut to the cell about its middle
                         fence_run.to_run(tmp, lambda x_, z_: (x_, z_) != (0, 0), lambda x_, z_: 0.0, lambda own: scenery_kinds.kind(own) == 'fence')

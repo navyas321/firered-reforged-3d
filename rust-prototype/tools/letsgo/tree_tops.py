@@ -1,11 +1,17 @@
 """Rule T (reports/design-no-plan-1222.md section 5, BUG-fe5e733b): a tree ends in leaves. Let's Go's forest has no crown for its thick trunk (its camera never
 shows the tops), so a trunk its leaves do not close is cut and given a crown made from leaf fans by rule. Pure geometry in tiles, y up: a triangle is three
 (x, y, z) points."""
+import json
 import math
 import statistics
+import struct
 
 import area_rules
+import glb_merge
+import scenery_kinds
+import world_fit
 
+MAPS = ('viridian_forest', 'berry_forest', 'pattern_bush')      # the forest model's maps: its trunks have no crown of their own
 NEAR_AXIS = 1.0        # a leaf this near the trunk's axis, horizontally, hides its end from that side
 UNDER_TOP = 0.5        # leaves count from this far under the trunk's top
 SIDES_HIDDEN = 6       # of eight directions
@@ -131,3 +137,141 @@ def plan(trees, fm, ground):
         cut = min(top_of(t['trunk']), usual if usual is not None else foot + CROWN_OVER_FOOT)
         out.append(dict(cut=cut, fan_of=src, crown=crown(highest_fan(trees[src]['leaves']), axis, axis_of(trees[src]['trunk']), cut, fm, ground)))
     return out
+
+
+AXIS_JOIN = 0.6        # two pieces of trunk this near in plan are one tree's
+LEAF_REACH = 2.0       # a leaf fan belongs to the nearest trunk within this
+
+
+def _corners(j, b, i):
+    values, width, _ = glb_merge.accessor_values(j, b, i)
+    return [values[k:k + width] for k in range(0, len(values), width)]
+
+
+def _walk(j):
+    """(node, world matrix) of every node with a mesh."""
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in j['scenes'][j.get('scene', 0)]['nodes']]
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd:
+            yield nd, m
+        stack += [(c, m) for c in nd.get('children', [])]
+
+
+def _trees(faces):
+    """`faces`: [(triangle, is trunk, where it is from)] of the tree materials. [dict(trunk, leaves)] and the leaf triangles' places by id."""
+    trunk = [f for f in faces if f[1]]
+    if not trunk:
+        return []
+    pieces = fans([f[0] for f in trunk])
+    trees = []
+    for piece in sorted(pieces, key=top_of, reverse=True):
+        x, z = axis_of(piece)
+        near = next((t for t in trees if math.hypot(x - t['axis'][0], z - t['axis'][1]) <= AXIS_JOIN), None)
+        if near is None:
+            trees.append(dict(axis=(x, z), trunk=list(piece), leaves=[]))
+        else:
+            near['trunk'] += piece
+    for fan in fans([f[0] for f in faces if not f[1]]):
+        x, z = axis_of(fan)
+        best = min(trees, key=lambda t: math.hypot(x - t['axis'][0], z - t['axis'][1]))
+        if math.hypot(x - best['axis'][0], z - best['axis'][1]) <= LEAF_REACH:
+            best['leaves'] += fan
+    return trees
+
+
+def apply_glb(path, fm, ground, log=print):
+    """Rule T on one written scene file, in place (a map's scene, or a fill's thing with its foot at 0 before it is seated): every tree its leaves do not close
+    has its trunk ended at the plan's height (the vertices above it come down to it: a flat lid inside the crown) and its crown added as a node of its own.
+    Returns how many trees were closed."""
+    j, b = glb_merge.read(path)
+    b = bytearray(b)
+    faces, source, trunk_vertices = [], {}, {}
+    for nd, m in _walk(j):
+        for prim in j['meshes'][nd['mesh']]['primitives']:
+            name = j['materials'][prim['material']].get('name', '') if 'material' in prim else ''
+            if scenery_kinds.kind(name, False) != 'tree' or 'indices' not in prim:
+                continue
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in _corners(j, b, prim['attributes']['POSITION'])]
+            idx = [v[0] for v in _corners(j, b, prim['indices'])]
+            trunk = area_rules.is_trunk_material(name)
+            for t in range(0, len(idx) - 2, 3):
+                tri = (pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]])
+                faces.append((tri, trunk))
+                source[id(tri)] = (prim, idx[t:t + 3], m)
+                if trunk:
+                    for v in idx[t:t + 3]:
+                        trunk_vertices[(prim['attributes']['POSITION'], v)] = (pos[v], m)
+    trees = _trees(faces)
+    plans = plan(trees, fm, ground)
+    crowns = {}      # material -> (attribute lists, positions)
+    done = 0
+    for tree, made in zip(trees, plans):
+        if made is None:
+            continue
+        done += 1
+        for tri in tree['trunk']:
+            prim, ids, m = source[id(tri)]
+            acc = j['accessors'][prim['attributes']['POSITION']]
+            view = j['bufferViews'][acc['bufferView']]
+            start, stride = view.get('byteOffset', 0) + acc.get('byteOffset', 0), view.get('byteStride', 12)
+            for v in ids:
+                at, _ = trunk_vertices[(prim['attributes']['POSITION'], v)]
+                if at[1] > made['cut'] and abs(m[1][1]) > 1e-9:
+                    x, _y, z = struct.unpack_from('<3f', b, start + v * stride)
+                    y = (made['cut'] - m[1][3] - m[1][0] * x - m[1][2] * z) / m[1][1]
+                    struct.pack_into('<f', b, start + v * stride + 4, y)
+        donor = highest_fan(trees[made['fan_of']]['leaves'])
+        for copy in made['crown']:
+            for tri, moved in zip(donor, copy):
+                prim, ids, _ = source[id(tri)]
+                out = crowns.setdefault(prim['material'], dict(POSITION=[], others={}))
+                out['POSITION'] += moved
+                for key, accessor in prim['attributes'].items():
+                    if key != 'POSITION':
+                        values = _corners(j, b, accessor)
+                        out['others'].setdefault(key, (j['accessors'][accessor], []))[1].extend(values[v] for v in ids)
+    if not done:
+        return 0
+    for material, got in crowns.items():
+        attributes = dict(POSITION=_append(j, b, got['POSITION'], dict(componentType=5126, type='VEC3'), bounds=True))
+        for key, (like, values) in got['others'].items():
+            if len(values) == len(got['POSITION']):
+                attributes[key] = _append(j, b, values, like)
+        indices = _append(j, b, [(k,) for k in range(len(got['POSITION']))], dict(componentType=5125, type='SCALAR'))
+        j['meshes'].append(dict(primitives=[dict(attributes=attributes, indices=indices, material=material)]))
+        j['nodes'].append(dict(name='made_crown', mesh=len(j['meshes']) - 1))
+        j['scenes'][j.get('scene', 0)]['nodes'].append(len(j['nodes']) - 1)
+    _save(path, j, b)
+    log(f'{fm.get("id", "?")}: {done} tree(s) their leaves did not close are cut and given a crown (rule T, BUG-fe5e733b)')
+    return done
+
+
+def _append(j, b, rows, like, bounds=False):
+    fmt = glb_merge.COMPONENT[like['componentType']]
+    while len(b) % 4:
+        b.append(0)
+    data = b''.join(struct.pack('<%d%s' % (len(r), fmt), *r) for r in rows)
+    j['bufferViews'].append(dict(buffer=0, byteOffset=len(b), byteLength=len(data)))
+    b += data
+    a = dict(bufferView=len(j['bufferViews']) - 1, componentType=like['componentType'], type=like['type'], count=len(rows))
+    if like.get('normalized'):
+        a['normalized'] = True
+    if bounds:
+        a['min'] = [min(r[k] for r in rows) for k in range(3)]
+        a['max'] = [max(r[k] for r in rows) for k in range(3)]
+    j['accessors'].append(a)
+    return len(j['accessors']) - 1
+
+
+def _save(path, j, b):
+    while len(b) % 4:
+        b.append(0)
+    j['buffers'] = [dict(byteLength=len(b))]
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(b))
+    out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(b), 0x004E4942) + bytes(b)
+    open(path, 'wb').write(out)

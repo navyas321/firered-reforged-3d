@@ -1,11 +1,13 @@
 """Rule T (BUG-fe5e733b): a tree ends in leaves."""
 import math
 import os
+import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import glb_merge          # noqa: E402
 import tree_tops          # noqa: E402
 
 
@@ -64,3 +66,48 @@ def test_no_made_leaf_hangs_low_over_a_walked_cell():
     p = tree_tops.plan(low, FM, GROUND)[0]
     walked = [v for fan in p['crown'] for t in fan for v in t if tree_tops.area_rules.walkable(FM, *tree_tops.area_rules.cell_of(v[0], v[2]))]
     assert walked and min(v[1] for v in walked) >= tree_tops.WALKED_CLEAR - 1e-9
+
+
+def write_forest(path, trees):
+    """The made-up forest as a scene file under a root scaled 0.01, as the converter writes one."""
+    out = glb_merge.Out()
+    out.j['materials'] = [dict(name='shadowtable01_t|wood01_forest'), dict(name='shadowtable01_t3|leaf02_forest')]
+    prims = []
+    for material, key in ((0, 'trunk'), (1, 'leaves')):
+        pts = [tuple(c * 100 for c in v) for tree in trees for tri in tree[key] for v in tri]
+        data = b''.join(struct.pack('<3f', *p) for p in pts)
+        out.j['accessors'].append(dict(bufferView=out.view(data, {}), componentType=5126, type='VEC3', count=len(pts)))
+        ids = b''.join(struct.pack('<I', k) for k in range(len(pts)))
+        out.j['accessors'].append(dict(bufferView=out.view(ids, {}), componentType=5125, type='SCALAR', count=len(pts)))
+        prims.append(dict(attributes=dict(POSITION=len(out.j['accessors']) - 2), indices=len(out.j['accessors']) - 1, material=material))
+    out.j['meshes'] = [dict(primitives=prims)]
+    out.j['nodes'] = [dict(scale=[0.01] * 3, children=[1]), dict(mesh=0)]
+    out.j['scenes'] = [dict(nodes=[0])]
+    out.save(path)
+
+
+def read_forest(path):
+    j, b = glb_merge.read(path)
+    faces = []
+    for nd, m in tree_tops._walk(j):
+        for prim in j['meshes'][nd['mesh']]['primitives']:
+            pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in tree_tops._corners(j, b, prim['attributes']['POSITION'])]
+            idx = [v[0] for v in tree_tops._corners(j, b, prim['indices'])]
+            trunk = tree_tops.area_rules.is_trunk_material(j['materials'][prim['material']]['name'])
+            faces += [((pos[idx[k]], pos[idx[k + 1]], pos[idx[k + 2]]), trunk) for k in range(0, len(idx), 3)]
+    return faces
+
+
+def test_the_written_file_has_every_tree_closed_and_the_slim_one_untouched(tmp_path):
+    path = str(tmp_path / 'forest.glb')
+    write_forest(path, forest())
+    before = read_forest(path)
+    assert tree_tops.apply_glb(path, FM, GROUND, log=lambda *_: None) == 3
+    trees = tree_tops._trees(read_forest(path))
+    assert len(trees) == 4
+    for tree in trees:
+        assert tree_tops.closed(tree['trunk'], tree['leaves']), tree['axis']
+    slim = [f for f in before if tree_tops.math.hypot(f[0][0][0] - 3, f[0][0][2] - 1) <= 1.0]
+    after = read_forest(path)
+    assert slim and all(any(all(math.dist(p, q) < 1e-3 for p, q in zip(f[0], g[0])) for g in after) for f in slim)
+    assert tree_tops.apply_glb(path, FM, GROUND, log=lambda *_: None) == 0, 'a closed forest is left as it is'
