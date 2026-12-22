@@ -62,7 +62,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - More sounds play: the Elite Four's and Champion's mugshots, the party balls, ball bounces, the escalator, the Trainer Card and OAK's welcome.
 - Scientists wear Let's Go's researcher model; with Brilliant Diamond's files, eleven more trainer classes wear its own people (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more).
 - A trainer who walks up to talk to you stands in view beside RED.
-- Crossing between maps has a smaller bump, most of all at Route 7.
+- Walking from one map into the next pauses for less, most of all at Route 7.
 - Pound, Double Slap, Mirror Move and Power Trip have their own look.
 - Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
 - Charmander's tail flame is a whole flame, not a shard.
