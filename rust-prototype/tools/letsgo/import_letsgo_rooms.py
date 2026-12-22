@@ -3937,7 +3937,7 @@ ESCALATOR_RISE = 2.6      # an escalator reaches what it leads to: 0.9 of the wa
 ESCALATOR_TREADS = 13
 
 
-def _escalator(out, w, d, colour, up, treads=None, rise=None):
+def _escalator(out, w, d, colour, up, treads=None, rise=None, picture=None):
     """borrowed-furn-b (the Pokemon Centers' escalators): Let's Go's Center is one floor and no model draws a way between floors, so none is taken from a house or a gate (a flight of
     stairs is another kind of thing): a belt of 13 treads made on FireRed's cells (`w` wide, `d` long, a hand's width less across), rising (up) from the front (+z, y = 0) to the back
     to ESCALATOR_RISE, or (down) sinking from y = 0 to -ESCALATOR_RISE; a rail on each side stepped with the treads. Facing south."""
@@ -3956,8 +3956,11 @@ def _escalator(out, w, d, colour, up, treads=None, rise=None):
         rails = [("prism", x - 0.06, x + 0.06, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, front - 0.05, hz - 0.08), (x + 0.03, front + 0.56, hz - 0.02)) for x in (-hx * 0.9, hx * 0.9)]
         rails += [((x - 0.03, back - 0.05, -hz + 0.02), (x + 0.03, back + 0.56, -hz + 0.08)) for x in (-hx * 0.9, hx * 0.9)]
-        return _made_parts(out, [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
-                                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)])
+        parts = [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)]
+        if picture:      # BUG-1f1cbd9d: the room's own picture on the flight; the colour only shades it
+            parts = [(key, (k, k, k, 1.0), solids, picture) for (key, _, solids), k in zip(parts, (1.0, 0.7, 0.5))]
+        return _made_parts(out, parts)
     treads, rails = [], []
     for i in range(n):
         z1 = hz - i * dz
@@ -4022,12 +4025,20 @@ def made_instead_of_anywhere(kind, place, klass, stairs, released):
     return place.split(",")[0] == "anywhere" and kind in BORROWED_MADE_KINDS and klass in ("piece", "wall") and not stairs and not released
 
 
-def stairs_up_piece(out, w, d, colour=None):
+def stairs_up_piece(out, w, d, colour=None, picture=None):
     """borrowed-furn-b (the Route gates' stairs, 1F): the gate's own model draws no flight that fits and a house's stairs are another kind of building's, so none is taken: a flight made
     over FireRed's cells (`w` wide, `d` long), a step to every 0.45 of its run, rising from the front (+z, where one steps on, y = 0) to the height it leads to (ESCALATOR_RISE), a
     banister each side stepped with the treads. Facing south. A flight rises no more than its run (BUG-d147ac5c: 2.6 in the one cell of the
     Celadon Hotel's flight stood as a ladder, taller than the wall)."""
-    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d))
+    return _escalator(out, w, d, colour, True, treads=max(4, round(d / 0.45)), rise=min(ESCALATOR_RISE, d), picture=picture)
+
+
+def flight_picture(how, entry, copies, dest):
+    """room-stairs-grey (BUG-1f1cbd9d): the picture a made flight of stairs wears, the room's own wall picture (the file `copies` puts there for `entry["wall"]`), or None."""
+    if how != "stairs_up" or not entry.get("wall"):
+        return None
+    worn = os.path.join(dest, os.path.basename(entry["wall"]["texture"]))
+    return next((src for src, dst, *_ in copies if dst == worn), None)
 
 
 APART_KINDS = ("plant",)      # things that stand one by one: never one piece over a group's box
@@ -5817,7 +5828,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             how = made_how(rooms_data, name, kind) or made_by_how.get(kind) or scoped(table["kinds"][kind], name)["made"]
             maker = MAKERS[how]
             tint = cell_tone(proto, world.get(name), next((p["cells"] for p in plans[name] if p["kind"] == kind), None))
-            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}))
+            worn = flight_picture(how, entry, copies, dest)
+            size, ys = maker(os.path.join(dest, file), bw, bd, **({"colour": tint} if how in COLOURED else {}), **({"picture": worn} if worn else {}))
             entry["pieces"][kind] = {"path": "letsgo/rooms/" + file, "source": "made:" + how,
                                      "found": ("made by rule (silph-fountains): the Silph lobby's pool, a basin and its water on each run of FireRed's cells" if how == "pool" else
                                                "made by rule (silph-desks-blocks): no room of Silph's has a desk to fill FireRed's table" if how == "office_desk" else
