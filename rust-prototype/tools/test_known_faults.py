@@ -22,5 +22,13 @@ notes = kf.notes_section(faults)
 assert notes.startswith('### Known problems') and all(f['sees'] in notes for f in faults), 'the notes section leaves an entry out'
 # The owner's rule: an entry stays only while it is being fixed or the owner has approved it, so the list shrinks as faults are
 # fixed and a group can empty: no count or group is required, only that the notes have something to say.
+# an empty README list leaves the heading out, and it comes back with the first line
+empty = kf.readme_text(text, [])
+assert kf.HEADING not in empty.split('\n') and kf.TAIL in empty.split('\n') and kf.readme_listed(empty) == [], 'an empty list keeps a heading'
+assert kf.readme_text(empty, []) == empty, 'writing the empty list twice changes the README'
+one = [{'sees': 'A line.', 'in_readme': True}]
+back = kf.readme_text(empty, one)
+assert kf.HEADING in back.split('\n') and kf.readme_listed(back) == ['- A line.'], 'the heading does not come back'
+assert kf.readme_text(back, one) == back and kf.readme_text(back, []) == empty, 'the list is not written the same way twice'
 assert faults, 'the list is empty: the notes section and the README list would say nothing'
 print('known faults: %d entries, %d in the README' % (len(faults), len(want)))
