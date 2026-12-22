@@ -4,7 +4,29 @@ from collections import namedtuple
 
 # side: "W", "E", "N" or "S" where the face lies along that edge of the floor box and faces the room, else None. run: (lowest, highest) point of the
 # face along that side. part: its part's number. thing: whether its part is a thing (a candidate of some kind, by name or material word).
-Face = namedtuple("Face", "picture area low high side run part thing tri cols")
+# wall: whether its part is called wall (by name, or by a material whose first word is wall).
+Face = namedtuple("Face", "picture area low high side run part thing tri cols wall", defaults=(False,))
+
+
+def wall_first(faces):
+    """O2: the faces of the parts called wall; all of them where a model names none (the Marts' floor runs under their walls, so the faces at its edge
+    are the fridge and the shelves)."""
+    return [f for f in faces if f.wall] or list(faces)
+
+
+def inner_box(box, faces):
+    """O3: the floor box ((x0, x1), (z0, z1)) drawn in, on each side, to where the faces of the parts called wall stand (their middle by area)."""
+    edges = {"W": box[0][0], "E": box[0][1], "N": box[1][0], "S": box[1][1]}
+    for side, axis, way in (("W", 0, 1), ("E", 0, -1), ("N", 2, 1), ("S", 2, -1)):
+        at = sorted((sum(f.cols[0][v][axis] for v in f.tri) / 3, f.area) for f in faces if f.wall and f.side == side)
+        half = sum(a for _, a in at) / 2
+        for p, a in at:
+            half -= a
+            if half <= 0:
+                if (p - edges[side]) * way > 0:
+                    edges[side] = p
+                break
+    return (edges["W"], edges["E"]), (edges["N"], edges["S"])
 
 
 def storey(faces, floor, unit):
@@ -37,11 +59,15 @@ def along_the_side(faces, lengths):
     return [f for f in faces if f.side and ((f.side, "part", f.part) in long or (f.side, "picture", f.picture) in long)]
 
 
-def bands(faces, wall, floor, top, lengths):
+def bands(faces, wall, floor, top, lengths, unit=None):
     """O2: the pictures beside the wall's own that run along a side (`along_the_side`), each a band of its own height: a wainscot, a cornice. Faces that
     start over the storey's `top` are another storey's. [(picture, low, high, share of the sides' faces' area)], lowest first."""
+    over = []      # a header standing on the wall's own picture is this wall's (the Mart's), though it starts over the storey's top
+    head = max((f.high for f in along_the_side([f for f in faces if f.picture == wall and f.low < top], lengths)), default=None)
+    if unit and head is not None:
+        over = [f for f in faces if f.picture != wall and f.low >= top and f.low >= head - 0.15 * unit and f.high <= floor + 3.1 * unit]
     held = {}
-    for f in along_the_side([f for f in faces if f.low < top], lengths):
+    for f in along_the_side([f for f in faces if f.low < top] + over, lengths):
         a, lo, hi = held.get(f.picture, (0.0, f.low, f.high))
         held[f.picture] = (a + f.area, min(lo, f.low), max(hi, f.high))
     total = sum(a for a, _, _ in held.values())
@@ -78,8 +104,10 @@ def side_cells(box, side):
 
 
 def straight_side(box, side, open_cell):
-    """O6: whether FireRed's wall along `side` of its floor box is one straight line: no cell beyond it is open (`open_cell(x, z)`)."""
-    return not any(open_cell(*c) for c in side_cells(box, side))
+    """O6: whether FireRed's wall along `side` of its floor box is one straight line: no cell beyond it is open (`open_cell(x, z)`). An open cell with no
+    open cell beside it is wall ((1, 0) in every Center, the room's own tanks and pillars were lost for it)."""
+    open_ = lambda x, z: open_cell(x, z) and any(open_cell(*n) for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)))
+    return not any(open_(*c) for c in side_cells(box, side))
 
 
 def beside_ways(length, ways):
@@ -92,3 +120,42 @@ def beside_ways(length, ways):
     if at < length:
         out.append((at, length))
     return out
+
+
+def flat_on_wall(tris, axis, edge, floor, top, unit):
+    """The faces of `tris` that lie flat on the wall of the side at `edge` along `axis` (0: x, a west or east wall; 2: z, the north wall): upright in the
+    wall's own plane, within half a cell of the edge, wholly half a cell or more over the floor and under `top`. A poster painted into a larger part."""
+    out = []
+    for t in tris:
+        p = [t[2][0][v] for v in t[1]]
+        at = [q[axis] for q in p]
+        if max(at) - min(at) <= 0.03 * unit and abs(at[0] - edge) <= 0.55 * unit and min(q[1] for q in p) >= floor + 0.5 * unit and max(q[1] for q in p) < top:
+            out.append(t)
+    return out
+
+
+# The things that hang: where the own room shows one on a side, FireRed's thing there is not borrowed too.
+HUNG_WORDS = {"window", "poster", "picture", "clock", "calendar"}
+
+
+def hangs(words):
+    """Whether a part of these words is a thing that hangs."""
+    return bool(set(words) & HUNG_WORDS)
+
+
+# review-1700 M1 (R15): the words a part of Let's Go's room must carry to stand for FireRed's wall thing of a kind: window for window, map for map, sign
+# for sign. A kind with no row (every door and doorway, lamps, buttons) is never stood for: FireRed's own piece is kept.
+STANDS_FOR = {"window": {"window"}, "window end": {"window"}, "picture": {"picture"}, "poster": {"poster", "picture"}, "town map": {"map"},
+              "blackboard": {"blackboard"}, "notice": {"calendar", "pamphlet"}, "porthole": {"porthole"}, "floor sign": {"plate"}}
+
+
+def shown_on(kind, cells, spans, box):
+    """Whether FireRed's wall thing of `kind` on `cells` is one the shell's sides already show: `spans` {side: [(from, to, words)] along the side, in
+    cells} of what hangs on each, `box` FireRed's floor box. Each cell needs a part of the kind over half its width or more."""
+    (fx0, fx1), (fz0, fz1) = box
+
+    same = STANDS_FOR.get(kind, set())
+
+    def over(side, at):
+        return any(min(b, at + 1) - max(a, at) >= 0.5 and same & set(words) for a, b, words in spans.get(side, []))
+    return bool(same) and all(over("N", x) if y <= fz0 else over("W", y) if x <= fx0 else x >= fx1 - 1 and over("E", y) for x, y in cells)

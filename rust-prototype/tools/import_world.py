@@ -1305,9 +1305,9 @@ sections={m['id']:m['name'] for m in json.loads((REF/'src/data/region_map/region
 # own list in region_map.c sSeviiMapsecs (which page the player's map section puts him on, InitRegionMapType 1007-1050); the Kanto page has none.
 PAGES=(('kanto','region_map_layout_kanto.h',None),('sevii123','region_map_layout_sevii_123.h','123'),
        ('sevii45','region_map_layout_sevii_45.h','45'),('sevii67','region_map_layout_sevii_67.h','67'))
-def page_grid(file):
+def page_grid(file,dungeons=False):
     text=(REF/'src/data/region_map/'/file).read_text(encoding='utf-8')
-    layer=text[text.index('[LAYER_MAP]'):text.index('[LAYER_DUNGEON]')]
+    layer=text[text.index('[LAYER_DUNGEON]'):] if dungeons else text[text.index('[LAYER_MAP]'):text.index('[LAYER_DUNGEON]')]
     grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
     assert len(grid)==15 and all(len(r)==22 for r in grid),file+': a page of the town map is 22 by 15'
     return grid
@@ -1316,7 +1316,7 @@ seviis=seviis[:seviis.index('};')]
 def sevii_sections(index):
     body=re.search(r'\[REGIONMAP_SEVII%s - 1\]\s*=\s*\{(.*?)MAPSEC_NONE'%index,seviis,re.S)
     return re.findall(r'MAPSEC_\w+',body.group(1))
-pages=[dict(id=pid,grid=page_grid(file),sections=sevii_sections(idx) if idx else []) for pid,file,idx in PAGES]
+pages=[dict(id=pid,grid=page_grid(file),dungeons=page_grid(file,True),sections=sevii_sections(idx) if idx else []) for pid,file,idx in PAGES]
 # InitRegionMapType (region_map.c 1032-1045) looks a section from SEVII_MAPSEC_START (= MAPSEC_ONE_ISLAND, in region_map_sections.json's order) up in
 # sSeviiMapsecs and would run past the array for one in no list: stop on a map whose section is such.
 _all_sections=[e['id'] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections']]
@@ -1339,7 +1339,9 @@ hidden_until=dict(MAPSEC_NAVEL_ROCK=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'],
 # decomp reads zeros there, and divides by a zero width: the player is never there).
 boxes={e['id']:[e['x'],e['y'],e['width'],e['height']] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if all(k in e for k in ('x','y','width','height'))}
 assert boxes['MAPSEC_PALLET_TOWN']==[4,11,1,1],boxes['MAPSEC_PALLET_TOWN']
-town_map=dict(pages=pages,boxes=boxes,kanto=_all_sections[:_sevii_start],sevii=_all_sections[_sevii_start:],names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
+# The Cerulean Cave is no dungeon to the cursor until this flag (GetDungeonMapsecUnderCursor, region_map.c 2947).
+dungeon_hidden=dict(MAPSEC_CERULEAN_CAVE=FLAGS['FLAG_SYS_CAN_LINK_WITH_RS'])
+town_map=dict(dungeon_hidden=dungeon_hidden,pages=pages,boxes=boxes,kanto=_all_sections[:_sevii_start],sevii=_all_sections[_sevii_start:],names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
 assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'

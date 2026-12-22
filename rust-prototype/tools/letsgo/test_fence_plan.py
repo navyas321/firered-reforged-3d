@@ -50,17 +50,40 @@ def test_every_fence_cell_has_one_source():
     assert set(got['cells']) == F.fence_cells(fm) and set(got['cells'].values()) == {'made'}
 
 
-def test_a_made_run_starts_and_ends_with_a_post_has_one_at_its_corner_and_no_rail_ends_outside_a_post():
+def test_a_made_run_starts_and_ends_with_a_post_and_two_runs_that_meet_end_on_the_corners_one_post():
     fm = fm_of(['XXXXXX', 'XFFFXX', 'XFXXXX', 'XFXXXX', 'XXXXXX'])
     got = F.fence_plan(fm, [], flat)
     row, col = got['runs']
-    assert [(p[0], p[2]) for p in row['posts']][0] == (0.6, 1.0) and (round(row['posts'][-1][0], 3), row['posts'][-1][2]) == (3.4, 1.0)
+    assert (row['posts'][0][0], row['posts'][0][2]) == (1.0, 1.0), 'no stub past the corner: the row ends at its post'
+    assert (round(row['posts'][-1][0], 3), row['posts'][-1][2]) == (3.4, 1.0), 'the free end is as it was'
     assert (col['posts'][0][0], col['posts'][0][2]) == (1.0, 1.0), 'the column starts at the corner cell middle: the one post the two share'
-    assert (1.0, 1.0) in [(p[0], p[2]) for p in row['posts']] or (row['posts'][0][0] < 1.0), 'the row passes the corner'
     for r in (row, col):
         ends = {a for a, _, _ in r['spans']} | {b for _, b, _ in r['spans']}
         assert ends == set(range(len(r['posts'])))
         assert all(F.STRETCH[0] - 1e-9 <= k <= F.STRETCH[1] + 1e-9 for _, _, k in r['spans'])
+
+
+def test_a_row_the_column_meets_at_either_end_stops_there_and_a_column_in_its_middle_cuts_nothing():
+    got = F.fence_plan(fm_of(['XXXXXXX', 'XFFFFFX', 'XXXFXFX', 'XXXFXFX', 'XXXXXXX']), [], flat)
+    row = got['runs'][0]
+    assert (row['posts'][0][0], round(row['posts'][-1][0], 3)) == (0.6, 5.0), 'the T in the middle leaves the left end; the corner at the right cuts it'
+    up = F.fence_plan(fm_of(['XXXXX', 'XFXXX', 'XFXXX', 'XFFFX', 'XXXXX']), [], flat)['runs']
+    assert (up[0]['posts'][0][0], up[0]['posts'][0][2]) == (1.0, 3.0), 'a column from above joins the same way'
+
+
+def test_a_row_keeps_its_end_where_the_column_that_meets_it_is_the_models():
+    fm = fm_of(['XXXXXX', 'XFFFXX', 'XFXXXX', 'XFXXXX', 'XXXXXX'])
+    column = dict(id='c', box=(0.97, 1.03, 1.5, 3.4))
+    got = F.fence_plan(fm, [column], flat)
+    assert [r['source'] for r in got['runs']] == ['made', 'model']
+    assert got['runs'][0]['posts'][0][0] == 0.6
+
+
+def test_the_post_two_runs_share_is_laid_once():
+    import fence_glb
+    got = F.fence_plan(fm_of(['XXXXXX', 'XFFFXX', 'XFXXXX', 'XFXXXX', 'XXXXXX']), [], flat)
+    posts = dict(fence_glb.sources(got['runs'], lambda run: ('post', 'span', 1.0)))['post']
+    assert len(posts) == len(set(posts)) and posts.count((1.0, 0.0, 1.0)) == 1
 
 
 def test_every_post_stands_on_the_ground_under_it_on_both_sides_of_a_step():
