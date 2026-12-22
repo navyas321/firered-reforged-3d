@@ -2950,22 +2950,47 @@ def harbour_entry(fm, entry):
     return any(tuple(w['at']) == tuple(entry['at']) and w['map'].endswith('_harbor') for w in fm.get('warps', ()))
 
 
+def harbour_cells(fm, entry):
+    """The cells of the harbour FireRed draws behind its way in: its one warp cell is the step before it, one walks south into it. Row by row below the warp, the run of
+    blocked cells through the warp's column; a block that reaches the map's last row goes one row on (FireRed's roof runs off the map). The entry's own cells where no
+    blocked cell lies below."""
+    x, z = (int(v) for v in entry['cells'][0])
+    tiles = fm['tiles']
+    out = []
+    for row in range(z + 1, len(tiles)):
+        if tiles[row][x] != 'X':
+            break
+        x0 = x1 = x
+        while x0 > 0 and tiles[row][x0 - 1] == 'X':
+            x0 -= 1
+        while x1 + 1 < len(tiles[row]) and tiles[row][x1 + 1] == 'X':
+            x1 += 1
+        out += [(c, row) for c in range(x0, x1 + 1)]
+        if row == len(tiles) - 1:
+            out += [(c, row + 1) for c in range(x0, x1 + 1)]
+    return out or [tuple(c) for c in entry['cells']]
+
+
 def harbour_copy(models, cands, entry, fm, ground):
     """harbour-buildings (1.3.2): a harbour no house of the map fits at a building's own scales takes the first house of the candidates whose door faces the way
-    one comes out, smallest first, made the size of FireRed's harbour cells (each axis on its own, never larger than it is), its door at the entry; smaller by
-    tenths while it still stands on a cell one walks on. None when no candidate's door faces that way."""
+    one comes out, else (every door of Let's Go's houses opens south and a harbour's way out is north) of one whose door faces the other way, standing on the
+    block with its back to the way in; smallest first, made the size of FireRed's harbour cells (each axis on its own, never larger than it is), its door at the entry; smaller by
+    tenths while it still stands on a cell one walks on. None when no candidate's door faces either way."""
     side = way_out_side(fm, entry)
-    xs, zs = [c[0] for c in entry['cells']], [c[1] for c in entry['cells']]
+    block = harbour_cells(fm, entry)
+    xs, zs = [c[0] for c in block], [c[1] for c in block]
     want = (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
-    for cand in sorted(cands, key=lambda c: building_area(models, c[0], c[1])):
+    by_size = sorted(cands, key=lambda c: building_area(models, c[0], c[1]))
+    back = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}.get(side)
+    for cand in [c for c in by_size if not side or c[1].get('opening') == side] + [c for c in by_size if side and c[1].get('opening') == back]:
         rec, d = cand[0], cand[1]
-        if side and d.get('opening') != side:
-            continue
         parts = building_parts(models, rec, d)
         keep = building_of(models, rec, d)
         if not parts:
             continue
         src, dst = world_fit.door_face(d), world_fit.entry_face(entry, d['opening'])
+        if side and d.get('opening') == back:      # turned away from the way in: its front is the far face of the block
+            dst = world_fit.tile_face((int(entry['cells'][0][0]), max(zs)), d['opening'])
         cover = area_rules.covered_cells(parts, src, dst, 1.0, ground, tall=True)
         if not cover:
             continue
