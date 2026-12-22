@@ -14,7 +14,7 @@
     {"id": "galarian-and-other-megas", "area": "Pokémon", "sees": "Galarian forms and 26 of the Mega Evolutions.", "since": "0.17.0", "kind": "left-out", "in_readme": false},
     {"id": "route8-lawn-over-red", "area": "Maps", "sees": "Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "rooms-wrong-furniture", "area": "Rooms", "sees": "Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.", "since": "1.3.0", "kind": "fault", "in_readme": false},
-    {"id": "furniture-dropped", "area": "Rooms", "sees": "Some furniture is a plain block or left out: the first-aid box beside the nurse, some machines, counters and plants, elevator doors, and a few things on the S.S. ANNE's deck.", "since": "1.3.1", "kind": "fault", "in_readme": false},
+    {"id": "furniture-dropped", "area": "Rooms", "sees": "A cabin door in the S.S. ANNE's 3F corridor is left out.", "since": "1.3.1", "kind": "fault", "in_readme": false},
     {"id": "route20-horizon-wedges", "area": "Maps", "sees": "Route 20: grey wedge sheets stand at the sea's horizon.", "since": "1.3.1", "kind": "fault", "in_readme": false}
   ]
 }

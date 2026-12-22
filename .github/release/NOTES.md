@@ -188,7 +188,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A short pause can still show as you cross between maps; it is meant to be shorter now, but that has not been measured on this version.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet. Flat lawn sheets can hang over a few other paths (Route 7).
 - Rooms: Pewter Museum 1F: a counter has a torn edge and one glass case is a dark lump. Counters in Celadon Department Store 3F and the Indigo Plateau's Center are stacked thin sheets.
-- Rooms: Some furniture is a plain block or left out: the first-aid box beside the nurse, some machines, counters and plants, elevator doors, and a few things on the S.S. ANNE's deck.
+- Rooms: A cabin door in the S.S. ANNE's 3F corridor is left out.
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 
 **Not built yet:**
