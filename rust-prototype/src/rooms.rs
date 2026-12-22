@@ -2038,6 +2038,12 @@ pub fn plan(map: &Map) -> Plan {
             } else {
                 front
             };
+            // rooms-read-c: a walked sofa standing free beside a table faces it (the Fan Clubs' side armchairs).
+            let front = if n == "walked sofa" && !released && !(edge(Side::North) || edge(Side::West) || edge(Side::East)) {
+                [Side::East, Side::West, Side::South, Side::North].into_iter().find(|d| feet.iter().any(|c| matches!(name(c.offset(d.step())), Some("table" | "desk")))).unwrap_or(front)
+            } else {
+                front
+            };
             // The stairs' way between floors and the side one steps on from. Set dressing has none.
             let way: Option<(bool, Side)> = if stairs {
                 // A side stairs' landing is its directional warp (above); else the open cell of the stairs beside the steps (its warp says up
@@ -5339,6 +5345,18 @@ mod tests {
         assert!(inside.is_empty(), "{inside:#?}");
     }
 
+    /// The shipped plan and today's, without the backed chairs that shipped as stools (12-22, rooms-read-c, decided: the five shipped
+    /// houses' blue chairs with backs are chairs now, turned to their table): where a shipped "seat" is a chair today, both are left out.
+    fn but_the_chairs_given_backs(now: Vec<serde_json::Value>, shipped: &serde_json::Value) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+        let shipped: Vec<serde_json::Value> = shipped.as_array().unwrap().clone();
+        let given: Vec<serde_json::Value> = shipped.iter()
+            .filter(|p| p["kind"] == "seat" && now.iter().any(|n| n["cells"] == p["cells"] && n["kind"] == "chair"))
+            .map(|p| p["cells"].clone())
+            .collect();
+        let keep = |v: Vec<serde_json::Value>| v.into_iter().filter(|p| !given.contains(&p["cells"])).collect();
+        (keep(now), keep(shipped))
+    }
+
     /// RC-24: no new rule changes a room the newest release shipped as built: its plan is the one that shipped (the pinned
     /// file holds the rooms shipped through 0.10.11; it is replaced when a release ships more).
     #[test]
@@ -5356,8 +5374,10 @@ mod tests {
         for m in released {
             // (12-22, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only pieces of kinds it did not have are added: walked furniture, wall things.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
-            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
-            assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
+            let kept: Vec<_> = now["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap()) || p["kind"] == "chair").cloned().collect();
+            let (mut kept, shipped_plan) = but_the_chairs_given_backs(kept, &shipped["rooms"][m]["plan"]);
+            kept.retain(|p| had.contains(p["kind"].as_str().unwrap()));
+            assert_eq!(kept, shipped_plan, "{m}: a new rule changed the plan of a released room");
         }
     }
 
@@ -5371,7 +5391,8 @@ mod tests {
         let m = w.maps.iter().find(|m| m.source == "VermilionCity_PokemonFanClub").expect("the fan club");
         let p = plan(m);
         let under = rest_under(&p, Cell(4, 6)).expect("SEEL's cell has its chair");
-        assert!(under.stand && under.kind.ends_with("chair"), "{}", under.kind);
+        // (12-22: the Fan Clubs' side armchairs are two cells long, so they are sofas by their kind.)
+        assert!(under.stand && (under.kind.ends_with("chair") || under.kind.ends_with("sofa")), "{}", under.kind);
     }
 
     #[test]
@@ -5989,8 +6010,10 @@ mod tests {
             assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
             // (12-21, changed: the owner wants the walked furniture in every room. What shipped stays as it shipped; only pieces of kinds it did not have are added: walked furniture, wall things.)
             let had: HashSet<&str> = shipped["rooms"][m]["plan"].as_array().unwrap().iter().filter_map(|p| p["kind"].as_str()).collect();
-            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap())).cloned().collect();
-            assert_eq!(serde_json::Value::Array(kept), shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
+            let kept: Vec<_> = plans["rooms"][m].as_array().unwrap().iter().filter(|p| had.contains(p["kind"].as_str().unwrap()) || p["kind"] == "chair").cloned().collect();
+            let (mut kept, shipped_plan) = but_the_chairs_given_backs(kept, &shipped["rooms"][m]["plan"]);
+            kept.retain(|p| had.contains(p["kind"].as_str().unwrap()));
+            assert_eq!(kept, shipped_plan, "{m}: a released room keeps its plan as shipped");
         }
     }
 
