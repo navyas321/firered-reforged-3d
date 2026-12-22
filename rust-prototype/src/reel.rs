@@ -363,7 +363,7 @@ pub(super) fn music_args(args: &[String], shot: &Shot, fps: f64) -> Result<(Opti
 
 /// The words of the closing-card take under the game's own name art, the two sentences of FB\promo\next\TEXTS.md section 4 ("One line"), one
 /// to a row; the link is read at run time (`card_args`), so no rebuild is needed when the owner gives it.
-pub(super) const CARD_LINES: [&str; 2] = ["FireRed, remade from scratch in 3D for Windows.", "Free, made on your own computer from your own game."];
+pub(super) const CARD_LINES: [&str; 2] = ["FireRed, remade from scratch in 3D for Windows.", "Free, made on your own computer from your own games."];
 
 /// The closing-card take's link line: `--card-link <text>` or `--card-link-file <path>` (its first line), one of the two, for the closing-card take
 /// and for no other. The placeholder `<link>` is a text like any other: the take is a few seconds, filmed again when the link is known.
@@ -2390,7 +2390,8 @@ mod tests {
     /// The card's own words are the release texts' (TEXTS.md section 4), and come in with the card, never over its black.
     #[test]
     fn the_cards_lines_are_the_texts_words_and_come_in_as_its_black_lifts() {
-        assert_eq!(CARD_LINES.join(" "), "FireRed, remade from scratch in 3D for Windows. Free, made on your own computer from your own game.");
+        // "games": the look comes from the player's Let's Go, the sprites and music from their FireRed (coordinator, 12-21).
+        assert_eq!(CARD_LINES.join(" "), "FireRed, remade from scratch in 3D for Windows. Free, made on your own computer from your own games.");
         assert_eq!((card_seconds(0), card_seconds(30), card_seconds(45)), (0., 1., 1.5));
         assert_eq!(card_alpha(0.), 0.);
         assert_eq!(card_alpha(super::super::closing_card::LIFT), 1.);
