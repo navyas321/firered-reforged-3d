@@ -1729,6 +1729,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let mut next_row = nz;
     let ladder_cells = if only.is_none() && rock_or_cave(rock, m) { super::world_fill::kit_ladder_cells(m) } else { Vec::new() };
     let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
+    let door_inside = super::world_fill::door_inside_cells(m);
     for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
@@ -1801,6 +1802,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 rise > STEEP && !walked
             };
             let k = ground_kind(face, cave);
+            // gate-arch-planks: the rock inside a cave door's arch is dark, as FireRed shows it, not the cliff picture's brown planks.
+            let door_inside = k == 2 && door_inside.contains(&Cell(mx, mz));
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -1815,7 +1818,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 part.0.push(p.to_array());
                 part.1.push(normal.to_array());
                 part.2.push(match top { Some(top) => [p.x + p.z, cliff_v(top, p.y)], None => [p.x, p.z] });
-                let t = if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
+                let t = if door_inside { [0.03, 0.03, 0.03] } else if k == 2 { [1., 1., 1.] } else { tint(p.x, p.z) };
                 part.4.push([t[0], t[1], t[2], 1.]);
             }
             part.3.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
