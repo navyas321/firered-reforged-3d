@@ -36,3 +36,20 @@ def test_a_file_that_has_not_changed_is_read_for_the_ground_once_a_map(monkeypat
     run_pond()
     assert read, 'the step asks the ground'
     assert max(read.values()) == 1, read
+
+
+def test_files_read_round_after_round_do_not_push_each_other_out_of_what_is_kept(tmp_path, monkeypatch):
+    """A map's steps read its files in the same order, round after round. When they did not all fit, the oldest was dropped for the newest, so every round read every
+    file again (celadon: each file 16 times). What was kept now stays; only what does not fit is read again."""
+    paths = [str(tmp_path / ('%d.glb' % i)) for i in range(4)]
+    for p in paths:
+        open(p, 'wb').write(b'x')
+        os.utime(p, (1, 1))
+    parsed = collections.Counter()
+    monkeypatch.setattr(world_fit, '_read_triangles', lambda path, *a, **k: parsed.update([path]) or [('n', [(0.0, 0.0, 0.0)] * 3)] * 10)
+    monkeypatch.setattr(world_fit, 'CACHE_MAX', 30)      # three of the four fit
+    with world_fit.kept_parses():
+        for _ in range(3):
+            for p in paths:
+                world_fit.glb_triangles(p)
+    assert [parsed[p] for p in paths] == [1, 1, 1, 3], parsed
