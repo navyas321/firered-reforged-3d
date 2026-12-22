@@ -3750,7 +3750,21 @@ def fill_tree_clip(src, cave):
     return lambda name, c: line if c[2] > line and area_rules.is_trunk_material(name) and scenery_kinds.kind(name, cave) == 'tree' else None
 
 
-def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
+def placed_roofs(files):
+    """The placed buildings of `files` (their glbs, where they stand) as the `houses` tree_under_roof reads."""
+    return [dict(tris=[('placed', tri) for tri in scene_ground.world_tris(f)]) for f in files]
+
+
+def under_placed(parts, roofs, dy):
+    """leaves-in-gate-doorway: whether the tree of `parts`, drawn `dy` higher than its model has it, stands inside a building as it is placed (Route 8's hut stands
+    off the model's own: the model's house list did not reach the trunk under it, and the crown hung in the doorway)."""
+    if not roofs:
+        return False
+    moved = [dict(p, tris=[(n, tuple((v[0], v[1] + dy, v[2]) for v in t)) for n, t in p['tris']]) for p in parts]
+    return area_rules.tree_under_roof(moved, roofs)
+
+
+def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None, placed_files=()):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
     for a decision, never cut. Returns the parts with the fitted trees moved (md['shift'] carries the move to the scene)."""
@@ -3759,13 +3773,14 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
     moved = {}
     houses = [p for p in aparts if p['kind'] == 'building']
+    roofs = placed_roofs(placed_files)
     for t in area_rules.things(aparts):
         if t['kind'] != 'tree' or any(p['key'] in md['shift'] for p in t['parts']):
             continue
         parts = [p for p in t['parts'] if p['kind'] == 'tree']
         if not parts:
             continue
-        if trim is not None and area_rules.tree_under_roof(parts, houses):
+        if trim is not None and (area_rules.tree_under_roof(parts, houses) or under_placed(parts, roofs, thing_dy(t) if thing_dy else 0.0)):
             tx0, tz0 = md['root'][0], md['root'][1]
             tris = [tri for p in t['parts'] for _, tri in p['tris']]
             for tri in tris:
@@ -3867,7 +3882,7 @@ def tree_fit_maps(maps, rows_by_map):
 
 
 @step_clock.tally('scene fits')
-def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None, maps=None):
+def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, entry_cells, thing_dy, north, lift=None, maps=None, placed_files=()):
     """The two fits of a map's scene, in the order they always ran: buildings to their footprints, then trees (md['trim'] carries the cut)."""
     cave = md['cave']
     # neighbour-crowns: a tree or a fence is measured against the cells the neighbours let one walk on past this map's border too (FireRed's tiles only)
@@ -3877,7 +3892,7 @@ def scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprint
     if wants_tree_fits(cave, north):
         md['trim'] = set()
         md['trim_clip'] = {}
-        aparts = tree_fits(md, aparts, tfm, ground_final, log, mid, thing_dy, md['trim'])
+        aparts = tree_fits(md, aparts, tfm, ground_final, log, mid, thing_dy, md['trim'], placed_files)
     aparts = prop_fits(md, aparts, placed, fm, ground_final, log, mid, thing_dy, entry_cells, lift)
     aparts = water_fits(md, aparts, fm, log, mid)
     md['fence_trim'] = set(md.get('fence_planned') or ())
@@ -6065,7 +6080,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         aparts = [area_rules.moved_part(p, follow[p['key']]) if p['key'] in follow else p for p in aparts]      # a decor house stands where it follows
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
-        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north, lift=up, maps=maps)
+        aparts = scene_fits(md, aparts, placed, fm, ground, ground_final, log, mid, footprints, [c for e in all_entries for c in e['cells']], thing_dy, north, lift=up, maps=maps,
+                            placed_files=[os.path.join(out, os.path.basename(r['path'])) for r in entries_out if r.get('building')])
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
