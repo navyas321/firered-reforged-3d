@@ -1,0 +1,11 @@
+{
+ "id": "the-houses-firered-joins-touch",
+ "areas": [
+  "celadon",
+  "cerulean",
+  "saffron"
+ ],
+ "changes": "Where FireRed joins a house with no door to its neighbours, the neighbour's model stood over its place, so none was built: a gap was left in the row and one could see into a house's end. The house is built now",
+ "gains": "closed rows of houses",
+ "at": "1.4.0"
+}

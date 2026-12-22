@@ -472,3 +472,27 @@ def test_a_house_too_wide_for_its_box_gives_way_to_a_narrower_one_or_is_left(tmp
     block_fit.run('m', fm, [dict(path=path, entries=[entry], doors=[])], log=lambda s: None, narrower=narrower)
     x0, x1 = _walls(path)[:2]
     assert 3.4 <= x0 and x1 <= 7.6, (x0, x1)
+
+
+def test_a_doorless_house_joined_to_a_wide_model_is_still_built():
+    """Celadon's shop row, FireRed's own map: the placed houses' models covered the doorless houses at x 32..35 and 44..47, so none was built and the fit left a
+    gap between houses FireRed joins and an end one saw into."""
+    import json
+    import os
+    import pytest
+    import doorless_houses
+    import game_data
+    import import_letsgo_field as imp
+    import world_fit
+    path = game_data.data_file('world.json', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+    if not os.path.exists(path):
+        pytest.skip('no world.json made here')
+    maps = {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    fm = maps['celadon']
+    entries = world_fit.entries(fm, maps)
+    covers = {at: {(x, z) for x in range(x0, x1 + 1) for z in range(26, 30)} for at, x0, x1 in (((37, 29), 32, 39), ((41, 29), 39, 45), ((49, 29), 46, 51))}
+    joined = {(32, 35, 26, 29), (44, 47, 26, 29)}
+    taken = set().union(*covers.values())
+    assert not joined & set(doorless_houses.blocks(fm, entries, taken)), 'the models as they stand hide them'
+    kept = block_fit.cells_kept(fm, entries, covers, ours=imp._block_tiles(maps))
+    assert joined <= set(doorless_houses.blocks(fm, entries, kept)), sorted(taken - kept)[:8]

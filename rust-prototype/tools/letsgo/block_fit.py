@@ -96,6 +96,18 @@ def building_block(fm, entry, others=(), ours=None):
     return block
 
 
+def cells_kept(fm, entries, covers, ours=None):
+    """The cells the placed buildings (`covers`: {the entry's cell: the cells its model covers}) keep once `run` has fitted them: a building that will be fitted
+    keeps what it covers of its own block only. A wide model reached over the doorless house FireRed joins to it, so none was built there and the fit left a gap."""
+    kept = set()
+    by_at = {tuple(e['at']): e for e in entries}
+    for at, cover in covers.items():
+        e = by_at.get(at)
+        block = building_block(fm, e, entries, ours) if e and e['kind'] != 'cave' else set()
+        kept |= set(cover) & block if block and target_box(block, [faces(fm, e)]) else set(cover)
+    return kept
+
+
 def way_in(fm, entry, cell):
     """The step that takes one from the walked side into the building: an arrow warp's arrow, else north (a door is walked into from below)."""
     behaviours = fm.get('behaviors') or []

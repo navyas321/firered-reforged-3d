@@ -5845,7 +5845,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     halls, hall_cells = harbour_halls(out, mid, fm, harbours, ground_final)
     entries_out.extend(halls)
     occupied |= hall_cells
+    # the doorless houses are built round what the fit will leave of the others (block_fit.cells_kept), not round the models as they stand now
+    stood = set(occupied)
+    if not fm.get('indoor'):
+        stepped_ = [dict(e_, step=block_fit.way_in(fm, e_, e_['cells'][0])) if e_.get('arrow') else e_ for e_ in all_entries]
+        kept_ = block_fit.cells_kept(fm, stepped_, covers, ours=_block_tiles(maps))
+        occupied.difference_update(set().union(set(), *covers.values()) - kept_ - hall_cells)
     doorless = doorless_houses.build(mid, fm, all_entries, occupied, place_doorless, log=log) if md_list else set()      # after every way in has its building
+    occupied |= stood
     def make_donor_of(e_o, o_):
         """BUILDING-BACKS-1221 B4: a way in with no building of its own on its map (the Safari Zone's way out) takes the building Let's Go draws at the OTHER outdoor way into
         the same room (Fuchsia's Safari building): whole, unscaled, its rear wall on the face, its middle on the middle of the arrows; the door and the sign left out. The donor's
