@@ -5925,6 +5925,32 @@ pub(super) fn head_of(scenery: &models::Scenery, letsgo: bool, map: &str, at: [f
 pub(super) fn sighting_goal(red: Vec3, trainer: Vec3) -> Vec3 {
     red.lerp(trainer, 0.5)
 }
+/// How near a trainer is to RED for the two to be framed as a pair (its walk-up and its talk).
+pub(super) const PAIR_RANGE: f32 = 3.5;
+/// The turn (radians, added to the camera's `angle`) that takes RED and a trainer near him out of one line of sight: when the line between them lies within 50 degrees of the
+/// camera's view the nearer hides the other, so the camera goes round them by the least turn (at most a quarter circle) that leaves it 65 degrees or more off the line; 0 when
+/// they already show side by side. `red` and `trainer` are ground positions (x, z).
+pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
+    let axis = (trainer[0] - red[0], trainer[1] - red[1]);
+    let len = axis.0.hypot(axis.1);
+    if len < 1e-3 {
+        return 0.;
+    }
+    // |cos| of the angle between the line RED-trainer and the camera's view (from the eye to the player: minus the boom's horizontal).
+    let along = |a: f32| ((axis.0 * -a.sin() + axis.1 * -a.cos()) / len).abs();
+    if along(angle) <= 50_f32.to_radians().cos() {
+        return 0.;
+    }
+    for degrees in 1..=90 {
+        for sign in [1., -1.] {
+            let turn = sign * (degrees as f32).to_radians();
+            if along(angle + turn) <= 65_f32.to_radians().cos() {
+                return turn;
+            }
+        }
+    }
+    0.
+}
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -6599,7 +6625,7 @@ pub(super) fn animate(
         With<SceneCamera>,
     >,
     time: Res<Time>,
-    mut rig: Local<(Option<Vec3>, f32, String, f32)>,
+    mut rig: Local<(Option<Vec3>, f32, String, f32, f32)>,
     // TS-4: the trainer of the sighting under way, and whether it was out of the picture when it saw the player.
     mut look: Local<(Option<u16>, bool)>,
     shift: Res<WorldShift>,
@@ -6714,9 +6740,20 @@ pub(super) fn animate(
                 let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
                 *look = (Some(id), out);
             }
+            // The talk after the walk-up (the trainer's script runs) is part of the same picture: the trainer stays the one framed until it ends.
+            None if look.0.is_some() && field.active() => {}
             None => *look = (None, false),
             _ => {}
         }
+        // The pair: the trainer walking up to RED or talking to him, near him. When the two stand along the camera's line of sight the one nearer hides the other (a trainer who
+        // comes straight at him from ahead is behind RED), so the camera is turned about them (Let's Go turns the camera to the pair) and aims between them.
+        let pair = look.0.filter(|_| focus.is_some() || field.active()).and_then(|id| field.actors.displayed(id)).filter(|(at, _)| {
+            let d = (at[0] - s.displayed.x).hypot(at[1] - s.displayed.z);
+            d > 0.2 && d <= PAIR_RANGE
+        });
+        let turn = pair.map_or(0., |(at, _)| pair_turn(p.angle, [s.displayed.x, s.displayed.z], at));
+        rig.4 += (turn - rig.4) * (1. - (-4. * time.delta_secs().min(0.1)).exp());
+        let angle = p.angle + rig.4;
         let trainer = match (focus, *look) {
             (Some((id, false)), (_, true)) => field.actors.displayed(id).map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at)),
             _ => None,
@@ -6726,7 +6763,8 @@ pub(super) fn animate(
         let red = s.displayed + Vec3::Y * frame_height;
         // A sighting shows the trainer WITH RED: the camera aims between them (a point on the drawn ground's own height, never on
         // FireRed's flat one); a script's camera object is looked at alone.
-        let goal = scripted.unwrap_or_else(|| trainer.map_or(red, |t| sighting_goal(red, t)));
+        let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
+        let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
@@ -6743,10 +6781,10 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, p.angle, pitch, frame_boom);
+        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom);
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
-        let direction = boom_direction(p.angle, pitch + rig.3);
+        let direction = boom_direction(angle, pitch + rig.3);
         // D-1146: it ends when the boom at his pitch no longer meets that building.
         let came = scenery.came_out.lock().ok().and_then(|g| g.clone());
         if came.as_ref().is_some_and(|b| !boom_meets(&s.world, &s.game.map, &scenery, target, direction, frame_boom, b)) {
@@ -8456,6 +8494,29 @@ mod tests {
         assert!(faults.is_empty(), "{} of {views} views have the room's cut walls left standing over RED:\n{}", faults.len(), faults.join("\n"));
     }
 
+    /// A trainer who walks up to RED from straight ahead (or comes from behind him) stands in the camera's line of sight and is hidden behind him, through the walk-up and the talk:
+    /// the camera is turned about the pair until the line between them is 65 degrees or more off its view; a trainer who already shows beside him changes nothing.
+    #[test]
+    fn a_trainer_in_reds_line_of_sight_is_turned_out_of_it_and_one_beside_him_is_left() {
+        let red = [10_f32, 10.];
+        let off_the_line = |angle: f32, trainer: [f32; 2]| {
+            let view = (-angle.sin(), -angle.cos());
+            let axis = (trainer[0] - red[0], trainer[1] - red[1]);
+            ((axis.0 * view.0 + axis.1 * view.1) / axis.0.hypot(axis.1)).abs().acos().to_degrees()
+        };
+        for angle in [0_f32, 1.0, -2.2] {
+            let view = (-angle.sin(), -angle.cos());
+            for (name, trainer) in [("ahead", [red[0] + 2. * view.0, red[1] + 2. * view.1]), ("behind", [red[0] - 2. * view.0, red[1] - 2. * view.1]), ("nearly ahead", [red[0] + 2. * view.0 + 0.5 * view.1, red[1] + 2. * view.1 - 0.5 * view.0])] {
+                let turn = pair_turn(angle, red, trainer);
+                assert!(turn != 0., "angle {angle}, {name}: the camera is turned");
+                assert!(turn.abs() <= std::f32::consts::FRAC_PI_2 + 1e-3, "angle {angle}, {name}: at most a quarter circle");
+                assert!(off_the_line(angle + turn, trainer) >= 65. - 0.6, "angle {angle}, {name}: turned off the line ({})", off_the_line(angle + turn, trainer));
+            }
+            let beside = [red[0] + 2. * view.1, red[1] - 2. * view.0];
+            assert_eq!(pair_turn(angle, red, beside), 0., "angle {angle}: one beside him is left");
+        }
+        assert_eq!(pair_turn(0., red, red), 0., "no line between two at one place");
+    }
     /// A trainer's sighting on ground that stands above FireRed's flat height (Route 3 is lifted by Let's Go's terrain) and on a flat map:
     /// at every step of the trainer's walk to RED the camera (the sighting's goal, clear_view, eye_of: the walking camera's own path)
     /// stays above the drawn ground under it, and both heads are in the picture.
