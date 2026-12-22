@@ -47,3 +47,37 @@ def bands(faces, wall, floor, top, lengths):
     total = sum(a for a, _, _ in held.values())
     out = [(t, lo, hi, area / total) for t, (area, lo, hi) in held.items() if t != wall and 0 < hi - lo < 0.75 * (top - floor)]
     return sorted(out, key=lambda b: (b[1], b[0]))
+
+
+# O6: the shell. FireRed's floor signs (and its ice, water and grates) are never covered, and a gym keeps its tiles (D-1364).
+SIGNS = ("spin arrow", "stop pad", "warp pad", "ice", "water", "pool", "grate")
+FLAT = 0.25      # cells: a part no deeper than this from a side's edge line is fixed to that wall
+
+
+def shell_floor_allowed(room_name, kinds):
+    """O6 (D-1364): a room with floor signs, and every gym, keeps its tiled floor. `kinds`: the kind names of its cells."""
+    return "Gym" not in room_name and not any(k in SIGNS for k in kinds)
+
+
+def side_cells(box, side):
+    """The cells just beyond `side` of FireRed's floor box ((x0, x1), (z0, z1), in cells)."""
+    (x0, x1), (z0, z1) = box
+    x0, x1, z0, z1 = int(x0), int(x1), int(z0), int(z1)
+    return {"N": [(x, z0 - 1) for x in range(x0, x1)], "W": [(x0 - 1, z) for z in range(z0, z1)], "E": [(x1, z) for z in range(z0, z1)]}[side]
+
+
+def straight_side(box, side, open_cell):
+    """O6: whether FireRed's wall along `side` of its floor box is one straight line: no cell beyond it is open (`open_cell(x, z)`)."""
+    return not any(open_cell(*c) for c in side_cells(box, side))
+
+
+def beside_ways(length, ways):
+    """O6: the stretches of a side (0..length, in cells) left when FireRed's doors and ways (`ways`: (from, to) along it) are cut out of it."""
+    at, out = 0.0, []
+    for lo, hi in sorted(ways):
+        if lo > at:
+            out.append((at, min(lo, length)))
+        at = max(at, hi)
+    if at < length:
+        out.append((at, length))
+    return out

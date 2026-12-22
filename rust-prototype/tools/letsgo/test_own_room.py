@@ -164,3 +164,17 @@ def test_a_pin_gives_way_only_to_the_rooms_own_thing():
     assert R.own_room.pin_or_twin("ship:picture", "lab:poster", True) == "lab:poster"
     assert R.own_room.pin_or_twin("ship:picture", None, False) == "ship:picture"
     assert R.own_room.pin_or_twin("lab:desk", "lab:shelf", False) == "lab:desk"
+
+
+def test_no_shell_floor_over_floor_signs_or_in_a_gym():
+    assert R.room_shell.shell_floor_allowed("PalletTown_ProfessorOaksLab", ["floor", "table"])
+    assert not R.room_shell.shell_floor_allowed("ViridianCity_Gym", ["floor"])
+    assert not R.room_shell.shell_floor_allowed("RocketHideout_B2F", ["floor", "spin arrow"])
+
+
+def test_a_side_is_straight_only_with_nothing_open_beyond_it_and_is_cut_at_its_ways():
+    box = ((0.0, 15.0), (1.0, 9.0))
+    assert R.room_shell.straight_side(box, "N", lambda x, z: False)
+    assert not R.room_shell.straight_side(box, "W", lambda x, z: (x, z) == (-1, 4))
+    assert R.room_shell.beside_ways(15.0, [(7.0, 9.0)]) == [(0.0, 7.0), (9.0, 15.0)]
+    assert R.room_shell.beside_ways(4.0, [(0.0, 1.0), (3.0, 4.0)]) == [(1.0, 3.0)]
