@@ -642,10 +642,15 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
     let open_to = |goal: Option<Cell>| move |c: Cell| m.terrain_walkable(c) && !others_r.contains(&c) && (!warps_r.contains(&c) || Some(c) == goal);
     let hole = |c: Cell| m.behavior(c) == firered_native_prototype::MB_FALL_WARP;
     let door = |c: Cell| m.behavior(c) == 0x60;
+    // IsElevationMismatchAt: elevation 0 and 15 pass, another elevation does not.
+    let step = |a: Cell, b: Cell| {
+        let (a, b) = (m.elevation(a), m.elevation(b));
+        a == 0 || a == 15 || b == 0 || b == 15 || a == b
+    };
     let mut plans: Vec<(Vec<Cell>, Cell)> = Vec::new();
     {
         let open = open_to(target);
-        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &step };
         if let Some(sw) = switch {
             if let Some(keys) = solve(&floor, pos, &boulders, Want::Press(sw), BOUND) {
                 plans.push((keys, sw));
@@ -675,7 +680,7 @@ fn push_goal(app: &mut App, target: Option<Cell>, keep: &[Cell], switch: Option<
         return Ok(false);
     }
     let open = open_to(target);
-    let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin };
+    let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &step };
     let expect = replay(&floor, pos, &boulders, &keys);
     app.world_mut().resource_mut::<Simulation>().game.strength = true;
     let movable = |app: &App| -> Vec<Cell> { boulder_cells(app).into_iter().filter(|c| !keep.contains(c)).collect() };

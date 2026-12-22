@@ -27,6 +27,8 @@ pub(super) struct Floor<'a> {
     pub door: &'a dyn Fn(Cell) -> bool,
     /// Thin ice (the Icefall Cave's): the first step onto the cell cracks it, a second step onto it breaks it and he falls, so the cell is crossed once in a whole way.
     pub thin: &'a dyn Fn(Cell) -> bool,
+    /// The game's elevation rule lets a step (his, or a pushed boulder's) go from the first cell to the second.
+    pub step: &'a dyn Fn(Cell, Cell) -> bool,
 }
 
 const DIRS: [Cell; 4] = [Cell(0, 1), Cell(-1, 0), Cell(1, 0), Cell(0, -1)];
@@ -58,7 +60,7 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
                 let to = Cell(n.0 + d.0, n.1 + d.1);
                 // A hole is a cell a boulder is pushed onto though no one may stand on it: the story walks' `open` leaves out every warp's cell (the holes of the Seafoam Islands are fall
                 // warps), which let no boulder fall on any floor ("0 boulders fell"). The player's own step onto `n` still asks `open`.
-                if !((floor.open)(to) || (floor.hole)(to)) || (floor.door)(to) || b.contains(&to) {
+                if !((floor.open)(to) || (floor.hole)(to)) || (floor.door)(to) || b.contains(&to) || !(floor.step)(n, to) {
                     continue;
                 }
                 let mut nb = b.clone();
@@ -69,7 +71,7 @@ pub(super) fn solve(floor: &Floor, start: Cell, boulders: &[Cell], want: Want, b
                     nb.sort_by_key(|c| (c.0, c.1));
                 }
                 (*p, nb, ice.clone())
-            } else if (floor.open)(n) {
+            } else if (floor.open)(n) && (floor.step)(*p, n) {
                 let mut ni = ice.clone();
                 if (floor.thin)(n) {
                     if ni.contains(&n) {
@@ -164,7 +166,7 @@ mod tests {
             let hole = |c: Cell| self.at(c) == 'H';
             let door = |_: Cell| false;
             let thin = |c: Cell| self.at(c) == '~';
-            let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin };
+            let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &|_: Cell, _: Cell| true };
             solve(&floor, self.find('@')[0], &self.find('o'), want, 100_000)
         }
     }
@@ -199,7 +201,7 @@ mod tests {
         let keys = r.solve(Want::Stand(Cell(3, 1))).unwrap();
         let open = |c: Cell| r.at(c) != '#';
         let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false, step: &|_: Cell, _: Cell| true };
         let after = replay(&floor, r.find('@')[0], &r.find('o'), &keys);
         assert_eq!(after.last().unwrap().0, Cell(3, 1));
         assert_eq!(after.last().unwrap().1, vec![Cell(4, 1)], "the boulder rests at the end of the gap");
@@ -212,7 +214,7 @@ mod tests {
         let keys = r.solve(Want::Stand(Cell(3, 0))).unwrap();
         let open = |c: Cell| r.at(c) != '#';
         let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false, step: &|_: Cell, _: Cell| true };
         assert!(replay(&floor, r.find('@')[0], &r.find('o'), &keys).last().unwrap().1.is_empty(), "it fell");
     }
 
@@ -222,7 +224,7 @@ mod tests {
         let r = Room::new(&["@oH#"]);
         let open = |c: Cell| r.at(c) != '#' && r.at(c) != 'H';
         let (hole, door) = (|c: Cell| r.at(c) == 'H', |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false, step: &|_: Cell, _: Cell| true };
         let keys = solve(&floor, r.find('@')[0], &r.find('o'), Want::Fall, 1000).expect("the boulder falls");
         assert_eq!(keys, vec![Cell(1, 0)], "one push east");
     }
@@ -249,8 +251,20 @@ mod tests {
         let r = Room::new(&["@.......", "..o.o.o.", "........", ".o.o.o.o", "........", "#######X"]);
         let open = |c: Cell| r.at(c) != '#' && r.at(c) != 'X';
         let (hole, door) = (|_: Cell| false, |_: Cell| false);
-        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false };
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &|_: Cell| false, step: &|_: Cell, _: Cell| true };
         assert!(solve(&floor, Cell(0, 0), &r.find('o'), Want::Stand(Cell(7, 5)), 50).is_none());
+    }
+
+    /// A step of another elevation is no way, for him or for a boulder (Seafoam B1F, the Tanoby Key).
+    #[test]
+    fn a_step_the_elevation_rule_refuses_is_no_way() {
+        let r = Room::new(&["@.."]);
+        let open = |c: Cell| r.at(c) != '#';
+        let (hole, door, thin) = (|_: Cell| false, |_: Cell| false, |_: Cell| false);
+        let step = |_: Cell, to: Cell| to != Cell(2, 0);
+        let floor = Floor { open: &open, hole: &hole, door: &door, thin: &thin, step: &step };
+        assert!(solve(&floor, Cell(0, 0), &[], Want::Stand(Cell(2, 0)), 100).is_none());
+        assert!(solve(&floor, Cell(0, 0), &[], Want::Stand(Cell(1, 0)), 100).is_some());
     }
 
     /// Thin ice is crossed once: a way over it is found, but a boulder pushed back across it needs him on the ice a second time (it has cracked, the second step breaks it
