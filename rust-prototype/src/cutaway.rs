@@ -145,6 +145,27 @@ mod tests {
 
     use super::*;
 
+    /// BUG-f9134e5a: a cave gate stands whole (the importer cuts nothing of it); what of it lies between the camera and RED on the way out's cell gives way, and
+    /// only then. A made gate in the cave: lintel, roof and back over and behind him as the camera south of him sees it, two jambs a cell to each side.
+    #[test]
+    fn a_whole_cave_gate_gives_way_only_between_the_camera_and_red() {
+        let red = |z: f32| ([10., 1.15, z], [10., 3.45, z + 3.9]);      // head on the cell, the eye behind and above him
+        let on_line = |eye: [f32; 3], head: [f32; 3], t: f32| [0, 1, 2].map(|i| eye[i] + (head[i] - eye[i]) * t);
+        let (head, eye) = red(10.);
+        // a cave: the gate's pieces thin as rock does (`house_strip` is false under no sky)
+        assert!(!house_strip(true, 1.));
+        for t in [0.45, 0.6, 0.75] {
+            let p = on_line(eye, head, t);
+            assert!(amount(eye, head, p, 1., false, false) > 0.8, "the lintel and roof on the line to his head give way: {p:?}");
+        }
+        for jamb in [[8.2, 1.2, 10.4], [11.8, 1.2, 10.4]] {
+            assert_eq!(amount(eye, head, jamb, 1., false, false), 0., "a jamb beside him stands");
+        }
+        // he has walked on into the room: the same lintel stands whole
+        let (away, far) = red(5.);
+        assert_eq!(amount(far, away, on_line(eye, head, 0.6), 1., false, false), 0.);
+    }
+
     // RED's head at the origin of the street, the camera behind and above him (south, looking north).
     const HEAD: [f32; 3] = [10., 1.15, 10.];
     const EYE: [f32; 3] = [10., 3.2, 14.];
