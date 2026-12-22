@@ -1700,33 +1700,6 @@ pub(crate) fn joint_diagonal(alpha: [f32; 4]) -> bool {
     let whole: Vec<usize> = (0..4).filter(|&n| alpha[n] > 0.5).collect();
     whole.len() == 1 && whole[0] % 2 == 1
 }
-/// pits (GROUND-STEPS): how far over the walked height the drawn ground stands at a lattice corner (ci, cj): the mean, over every LISTED sample round it, of its `hole_rim`
-/// height (hundredths of a tile; 255 = not listed). A hole sample with no value counts as 0 (drawn at the walked height); a ring sample (no hole) with none is left out, so a
-/// corner on the outline is the model's own edge height. 0 where no sample counts or the import gave none.
-pub(crate) fn hole_rim_corner(rim: &[u8], holes: &[bool], nx: usize, nz: usize, ci: i32, cj: i32) -> f32 {
-    if rim.is_empty() {
-        return 0.;
-    }
-    let (mut sum, mut n) = (0., 0.);
-    for j in cj - 1..=cj {
-        for i in ci - 1..=ci {
-            if i < 0 || j < 0 || i as usize >= nx || j as usize >= nz {
-                continue;
-            }
-            let at = j as usize * nx + i as usize;
-            let hole = holes.get(at).copied().unwrap_or(false);
-            match rim.get(at) {
-                Some(&d) if d != 255 => {
-                    sum += d as f32 / 100.;
-                    n += 1.;
-                }
-                _ if hole => n += 1.,
-                _ => {}
-            }
-        }
-    }
-    if n > 0. { sum / n } else { 0. }
-}
 /// hole-picture: the soil weight (0 to 1) at a lattice corner (ci, cj) of the samples round it that carry the model's own weight, None when none does.
 fn hole_soil_corner(soil: &[u8], nx: usize, nz: usize, ci: i32, cj: i32) -> Option<f32> {
     let (mut sum, mut n) = (0., 0.);
@@ -1827,16 +1800,8 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
                 Some(d) => height(x - d.0 as f32 / g.res(), z - d.1 as f32 / g.res()),
                 None => height(x, z),
             };
-            // pits: where the model's own ground stands over the walked height round a hole's cut, the hole's rim is drawn at that height and eases down (the import's hole_rim);
-            // the height grid, the walk and the collision are not changed.
-            let rim = |ci: usize, cj: usize| if only.is_some() { hole_rim_corner(&g.hole_rim, &g.holes, nx, nz, ci as i32, cj as i32) } else { 0. };
             let at = [(i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j)];
-            let mut corner_at = 0;
-            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| {
-                let (ci, cj) = at[corner_at];
-                corner_at += 1;
-                Vec3::new(x, corner_height(x, z) - down - set_back + rim(ci, cj), z)
-            });
+            let corners = [(x0, z0), (x0, z1), (x1, z1), (x1, z0)].map(|(x, z)| Vec3::new(x, corner_height(x, z) - down - set_back, z));
             let ys = corners.map(|p| p.y);
             let rise = ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min);
             // S-16: only a face wears the cliff picture: a quad over a cell one walks on (a ledge cell is a face) is ground,
@@ -1991,11 +1956,6 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     }
     let cols = g.columns();
     let mut fill = super::world_fill::hole_fill(&g.holes, cols, g.holes.len() / cols.max(1));
-    super::world_fill::flat_ring(&mut fill, &g.holes, cols, &|i, j| {
-        let at = |a: usize, b: usize| drawn_height(m, g, beyond, lattice(g, a), lattice(g, b));
-        let y = [at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)];
-        y.iter().fold(f32::MIN, |a, b| a.max(*b)) - y.iter().fold(f32::MAX, |a, b| a.min(*b))
-    });
     // A cave draws it only where one can stand, in rock, never as grass over or behind its walls.
     let cave = m.map_type == "MAP_TYPE_UNDERGROUND";
     if cave {
@@ -10675,37 +10635,13 @@ mod hole_rim_tests {
         assert!(!wears_joint(false, true, false, b'.', true), "a ledge quad");
     }
     #[test]
-    fn a_corner_takes_the_mean_of_the_listed_samples_round_it() {
-        // 3 samples across: sample 0 no hole and not listed, samples 1 and 2 holes with 32 and 7 (hundredths), 255 = not listed
-        let (rim, holes) = ([255u8, 32, 7], [false, true, true]);
-        assert!((hole_rim_corner(&rim, &holes, 3, 1, 1, 0) - 0.32).abs() < 1e-6, "a corner on the cut outline meets the model's edge");
-        assert!((hole_rim_corner(&rim, &holes, 3, 1, 2, 0) - 0.195).abs() < 1e-6, "between two hole samples: their mean");
-        assert_eq!(hole_rim_corner(&rim, &holes, 3, 1, 0, 0), 0., "no listed sample round it");
-    }
-    #[test]
-    fn the_outline_corner_is_the_models_edge() {
-        // holes [false, true], rim [8, 12] (hundredths): the corner between them is the mean of both listed samples
-        assert!((hole_rim_corner(&[8, 12], &[false, true], 2, 1, 1, 0) - 0.10).abs() < 1e-6, "ring and hole sample both count");
-        assert!((hole_rim_corner(&[8, 255], &[false, true], 2, 1, 1, 0) - 0.04).abs() < 1e-6, "a hole sample with no value counts as 0");
-        assert!((hole_rim_corner(&[255, 12], &[false, true], 2, 1, 1, 0) - 0.12).abs() < 1e-6, "a ring sample with none is left out");
-        assert_eq!(hole_rim_corner(&[255, 255, 255], &[true, true, true], 3, 1, 1, 0), 0., "a hole sample at the walked height is 0, not missing");
-    }
-    #[test]
-    fn a_file_without_the_list_draws_as_before() {
-        assert_eq!(hole_rim_corner(&[], &[false, true], 2, 1, 1, 0), 0.);
-        assert_eq!(hole_rim_corner(&[], &[true, true, true], 3, 1, 2, 0), 0.);
-    }
-    #[test]
-    fn the_walk_reads_the_walked_height_and_only_the_drawn_ground_eases() {
-        // a flat walked height of 1.0; a hole of two samples (1, 2) of three whose rim is drawn 0.32 and 0.07 over it
+    fn the_listed_ring_does_not_move_the_walked_height() {
         let mut g = models::Heights::new(1, 3, 1, vec![1.0; 3]);
         let before: Vec<f32> = [0.0f32, 0.5, 1.0, 1.5, 2.0].iter().map(|&x| g.at(x, 0.0)).collect();
         g.holes = vec![false, true, true];
-        g.hole_rim = vec![255, 32, 7];
+        g.hole_rim = vec![0, 255, 255];
         let after: Vec<f32> = [0.0f32, 0.5, 1.0, 1.5, 2.0].iter().map(|&x| g.at(x, 0.0)).collect();
-        assert_eq!(before, after, "the height RED stands on is the walked grid's, the rim does not move it");
-        let drawn = hole_rim_corner(&g.hole_rim, &g.holes, 3, 1, 1, 0);
-        assert!((g.at(1.0, 0.0) + drawn - 1.32).abs() < 1e-5, "the drawn ground at the cut outline is the model's edge, 0.32 over the walked height");
+        assert_eq!(before, after);
     }
 }
 #[cfg(test)]

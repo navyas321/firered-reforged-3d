@@ -984,18 +984,6 @@ pub fn hole_fill(holes: &[bool], cols: usize, rows: usize) -> Vec<bool> {
     out
 }
 
-/// A step one sample of ground can hold; a ring sample whose square climbs more is a face of a bank, not ground to tuck under a model's edge.
-pub const RING_STEP: f32 = 0.75;
-/// BUG-65bd525c (the Route 7 / Saffron border): the ring sample of `hole_fill` at the foot of a bank 3 tiles high was drawn from the bank's top to its foot, as a torn
-/// brown slab. A ring sample (no hole itself) whose square spans more than `RING_STEP` (`span(i, j)`: highest less lowest corner) is left to the model; a hole is kept.
-pub fn flat_ring(fill: &mut [bool], holes: &[bool], cols: usize, span: &dyn Fn(usize, usize) -> f32) {
-    for n in 0..fill.len() {
-        if fill[n] && !holes.get(n).copied().unwrap_or(false) && span(n % cols.max(1), n / cols.max(1)) > RING_STEP {
-            fill[n] = false;
-        }
-    }
-}
-
 /// How far the border fill reaches past the nearest map in view (tiles; S2, SW-5).
 pub const FILL: i32 = 8;
 
@@ -2467,15 +2455,6 @@ mod tests {
         assert_eq!(run_cell_at(&south, 2.6), (3, 11));
         let east = LedgeRun { row: 15, from: 4, to: 6, drop: Cell(1, 0) };
         assert_eq!(run_cell_at(&east, 5.0), (15, 5));
-    }
-
-    #[test]
-    fn a_ring_square_that_climbs_a_bank_is_not_drawn_and_the_hole_is() {
-        // Saffron Connection (0,17): one hole sample at the foot of a bank; the ring sample beside it climbs from -0.5 to 2.72
-        let holes = [false, true, false];
-        let mut fill = hole_fill(&holes, 3, 1);
-        flat_ring(&mut fill, &holes, 3, &|i, _| if i == 0 { 3.22 } else if i == 1 { 1.0 } else { 0.1 });
-        assert_eq!(fill, vec![false, true, true]);
     }
 
     #[test]
