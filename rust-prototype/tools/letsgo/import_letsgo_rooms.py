@@ -4049,15 +4049,19 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     if ground and walk:
         parts = scene_fit.ground_parts(dst)
         # The ground the file holds NOW: the parts the pieces were cut from are left out above, so a cell only such a part covered has none and is filled.
-        ground_now, _ = scene_fit.ground_cells(dst)
-        held = {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(ground_now, turn)}
+        slid = (round(at[0]), round(at[2]))
+
+        def laid():
+            # a cell has ground when the scene covers half of it, not when a plank's corner touches it (the sailor who walked on air beside the deck)
+            mine = {scene_ground.unturned(c, turn, slid): c for c in walk}
+            return {mine[c] for c in scene_fit.well_covered(dst, mine)}
+        held = laid()
         runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
         filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
         # The census is read back from the written glb: its ground now, not the fill's own list.
-        after, _ = scene_fit.ground_cells(dst)
-        without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
+        without = len(walk - laid())
         # Rule 4 (BUG-53dbaa31): what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell is cut out of the scene
         # (the player never walks through a drawn wall; the cabin wall over the door cells opens); the census below reads the file back.
         blocked = {(x, z) for z, row in enumerate(fr["tiles"]) for x, ch in enumerate(row) if ch == "X"}

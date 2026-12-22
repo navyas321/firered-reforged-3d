@@ -191,3 +191,14 @@ class DeckGround(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeckGroundHalfCells(unittest.TestCase):
+    """The sailor beside the S.S. Anne's deck walked on air: a cell the hull's edge merely touches counted as having ground, so no planks were laid under it."""
+
+    def test_a_cell_the_planks_only_touch_has_no_ground_and_gets_its_quad(self):
+        from test_jetty_past_walk import flat, write
+        path = os.path.join(tempfile.mkdtemp(), "deck.glb")
+        write(path, [("floor", [[(x, y, z) for x, y, z in flat(-50.0, 55.0, -50.0, 50.0)][::-1]])])
+        self.assertIn((1, 0), S.ground_cells(path)[0], "touched: the old measure counts it")
+        self.assertEqual(S.well_covered(path, {(0, 0), (1, 0), (2, 0)}), {(0, 0)})
