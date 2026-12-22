@@ -8,6 +8,7 @@ import harbour_rules as hr  # noqa: E402
 import json
 import pytest
 import wet_rules  # noqa: E402
+import register_areas  # noqa: E402
 import shore  # noqa: E402
 
 LEVEL = -0.5
@@ -154,7 +155,7 @@ def test_an_inland_pond_just_under_its_lawn_gets_faces_of_the_lawns_earth_from_t
     assert got['runs'] and all(not r['material'][0].split('|')[-1].startswith('grass') for r in got['runs'])
 
 
-WORLD = {m['id']: m for m in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json'), encoding='utf-8'))['maps']}
+WORLD = register_areas.world()
 
 @pytest.mark.parametrize('mid,at', [('green_path', (68, 5)), ('kindle_road', (16, 23)), ('memorial_pillar', (15, 28)), ('outcast_island', (16, 22))])
 def test_every_shore_edge_of_a_made_island_gets_its_foam_strip(mid, at):
