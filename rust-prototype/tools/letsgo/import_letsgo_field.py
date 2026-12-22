@@ -1123,6 +1123,38 @@ def covered_ledges(fm, md_list, grid, res):
     return {tuple(c) for c in spanning_ledge_cells(ledge_cells(fm), tris, lambda x, z: terrain.sample(res, grid, x, z))}
 
 
+def late_town_steps(fm, grid, res, log=print, covered=()):
+    """pewter-ledge-end: a town's model may step a row below FireRed's ledge (Pewter: a tenth of a tile at the ledge cell, the rest at the
+    model's bank in the cell one lands on), which left the upper level over the cells south of the ledge, their ground missing or laid over
+    the paving. Where the model falls less than a lip (LIP_MIN_DROP) from a ledge cell to the cell landed on and a whole ledge step
+    (LEDGE_STEP) by two cells past it, the two cells past every ledge cell of that run (side by side, one drop) that stands a step over its
+    own ground there take that low ground: the drop is at FireRed's ledge. Returns the ledge cells."""
+    w, hh = len(fm['tiles'][0]), len(fm['tiles'])
+    ledges = {(x, z): d for x, z, d in ledge_cells(fm) if (x, z) not in covered and 0 <= x + 3 * d[0] < w and 0 <= z + 3 * d[1] < hh}
+    at = lambda c, k: terrain.sample(res, grid, c[0] + ledges[c][0] * k, c[1] + ledges[c][1] * k)
+    todo = [c for c in ledges if at(c, 0) - at(c, 1) < LIP_MIN_DROP and at(c, 0) - at(c, 3) >= LEDGE_STEP]
+    late = {}
+    while todo:
+        c = todo.pop()
+        if c in late or at(c, 0) - at(c, 3) < LEDGE_STEP:
+            continue
+        late[c] = at(c, 3)
+        d = ledges[c]
+        todo += [n for n in ((c[0] + abs(d[1]), c[1] + abs(d[0])), (c[0] - abs(d[1]), c[1] - abs(d[0]))) if ledges.get(n) == d]
+    for (x, z), low in late.items():
+        d = ledges[(x, z)]
+        for j in range(hh * res):
+            pz = (j + 0.5) / res - 0.5
+            for i in range(w * res):
+                px = (i + 0.5) / res - 0.5
+                along = (px - x) * d[0] + (pz - z) * d[1]
+                if 0.5 < along < 2.5 and abs((px - x) * d[1] - (pz - z) * d[0]) < 0.5:
+                    grid[j][i] = min(grid[j][i], round(low, 3))
+    if late:
+        log(f"{fm['id']}: {len(late)} town ledge(s) the model steps a row below take the drop at the ledge: {sorted(late)}")
+    return sorted(late)
+
+
 def ledge_ground(fm, grid, res, log=print, covered=()):
     """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell (`ledge_cells`) the ground
     does not fall across (`ledge_stepped`) gets FireRed's drop there: the high side's height (the one the cell before it,
@@ -1142,6 +1174,8 @@ def ledge_ground(fm, grid, res, log=print, covered=()):
     falls below it there, so nothing dips between where one stands and the ridge. Those two (the ledge cell and the upper cell's front
     half) are the only cells a town's ledge changes."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
+    if town(fm):
+        late_town_steps(fm, grid, res, log, covered)
     # R24 (F2): the one rule, whole jump, every map; BUG-247379e8: and the ground falls across the jump edge where the face is drawn (not in a
     # town: its ledge is the kit's raised ledge, built only where the model has no step of its own, #755); part 2 (a): and a whole step of the ground
     # lies outside the face quads (the fall across them is under LIP_MIN_DROP, the game draws no lip there)
