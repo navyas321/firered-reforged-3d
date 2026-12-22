@@ -7171,6 +7171,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                                           holes, water=lambda cx, cz: 0 <= cz < h and 0 <= cx < w and fm['tiles'][cz][cx] == 'W').at
 
     def place_fills(skip_cells):
+        import deck      # rule e: nothing is planted on a deck but a fence
+        skip_cells = set(skip_cells) | deck.fills_off(heights['fill'], fm)
         placed_at, sources = {}, []
         for f in heights['fill']:
             f.pop('drawn', None)

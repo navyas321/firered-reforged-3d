@@ -234,4 +234,6 @@ def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
 
 
 def fills_off(fills, fm):
-    return set()
+    """Rule e: the cells of the fills `fills` that are not planted because they lie on a deck: every one there but a fence."""
+    on = cells(fm)
+    return {tuple(f['cell']) for f in fills if tuple(f['cell']) in on and f.get('kind') != 'fence'}
