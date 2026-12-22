@@ -62,6 +62,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - TEACHY TV opens from the bag or from SELECT and plays the BATTLE, STATUS, MATCHUPS and CATCHING lessons with the POKé DUDE's voice-over.
 - Crossing between maps has a smaller bump, on foot and on the bicycle, most of all at Route 7.
 - A rare graphics-driver fault while the screen is covered no longer loses the display.
+- Sounds as FireRed plays them in the Bag, the Summary and the POKéDEX, and the Pokémon that comes out for a field move cries; a level from a RARE CANDY plays the level-up fanfare.
+- A crash when crossing between maps, or when the Cerulean gym fight began, is fixed.
 
 **Maps: ground and paths**
 
@@ -112,6 +114,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Vermilion City's pier, Route 12's pier and the S.S. Anne's dock end on their own decks, with no torn orange wedges.
 - Route 12's pier stands over the sea, with no gap under the planks.
+- Vermilion's quay is paved once, not twice.
 
 **Maps: caves**
 
