@@ -73,6 +73,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
+- Maps: On Route 20 the far sea lies in layers with straight edges, some of them see-through.
 - Maps: Past some maps' edges the sea is a flat sheet with straight edges, as on Route 14.
 - Maps: At the gate houses of Routes 12 and 15 the roof and walls hang over RED.
 - Maps: On Route 12 pier planks lie tilted at the border with Route 13, and a strip of lawn hangs past the pier's end.
