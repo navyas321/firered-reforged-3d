@@ -5163,11 +5163,12 @@ def cut_of_model(fm, mid, md, w, h, res, grid, map_offset, reshaped, seam_grid, 
             else:
                 left = ground_cut.leave_cells([], walk_holes, stairs_m, res)[1]
             walk_holes.intersection_update(left)
+    if cut_mark is not None:
+        # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample. Before the
+        # lay, so that a sample the closing marks is laid where the model has ground, never laid and marked both
+        cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
     if not firered and (cut_mark is not None or walk_holes):
         cut_mark = lay_model_ground(md, fm, w, h, res, grid, md['offset'] + map_offset, cut_mark, walk_holes, log, mid)
-    if cut_mark is not None:
-        # vp-ledge-run-one-drawer: along one ledge run the game's sheet is one piece: the mark is closed between its first and last marked sample
-        cut_mark = ground_cut.close_ledge_runs(cut_mark, res, ground_cut.ledge_runs(fm), lambda cx, cz: area_rules.walkable(fm, cx, cz))
     if cut_mark is not None and forced and not firered:
         cut_mark = [[on or (i, j) in forced for i, on in enumerate(row)] for j, row in enumerate(cut_mark)]
     md['cut_mark'] = cut_mark

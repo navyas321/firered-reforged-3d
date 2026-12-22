@@ -117,7 +117,7 @@ def broken(got):
         if sheet and ys and max(ys) < grid[j][i] - 0.03:
             ys = []      # what the model has lies under the quad, out of sight
         # a laid sample is the model's own faces moved to the walked height: one surface, wherever they stood
-        drawn = ([grid[j][i]] if sheet else []) + ([grid[j][i]] if laid else ([max(ys)] if ys and not cut else []) + ([grid[j][i]] if hole and not sheet else []))
+        drawn = ([grid[j][i]] if sheet else []) + ([grid[j][i]] * (2 if cut and not sheet else 1) if laid else ([max(ys)] if ys and not cut else []) + ([grid[j][i]] if hole and not sheet else []))
         if len(drawn) != 1:
             bad[1].append((i, j, len(drawn)))
         elif abs(drawn[0] - grid[j][i]) > 0.03 and not on_stairs:
