@@ -1226,3 +1226,23 @@ def run_pieces(src, dest, stem, runs):
         got = scaled_piece(src, os.path.join(dest, file), run_scale(size, r))
         made.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + file, "size": got})
     return made
+
+
+def rail_end(src, dst, want, side=0.35):
+    """museum-beige-block (BUG-3ae8fec8): the end panel of a stairwell's own railing for a run of `want` = (width, depth) cells: of the stairs piece `src`, the
+    part that reaches highest over the floor (the railing), its run along one side that goes the run's long way, cut to that length as a counter is
+    (counter_body: the posts at its ends stay, the middle repeats). Written to `dst`. Returns [width, height, depth], or None where the piece has no railing."""
+    j, binary, prims = _glb_prims(src)
+    tops = [(max(v[1] for t in p[4] for v in t), i) for i, p in enumerate(prims) if p[4]]
+    if not tops or max(tops)[0] < 0.3:
+        return None
+    pr, _, names, comps, tris = prims[max(tops)[1]]
+    axis = 0 if want[0] < want[1] else 2      # across the run
+    lo = min(v[axis] for t in tris for v in t)
+    run = [t for t in tris if sum(v[axis] for v in t) / 3 <= lo + side]
+    part = dst + ".part"
+    _write_glb(part, j, binary, [(pr, names, comps, run)], None)
+    try:
+        return counter_body(part, dst, want)
+    finally:
+        os.remove(part)

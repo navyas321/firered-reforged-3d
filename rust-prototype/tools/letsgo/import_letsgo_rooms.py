@@ -4062,7 +4062,7 @@ def made_when_unbound(info, kind, stairs, released):
     return info["class"] == "piece" and not stairs and not released and kind != "counter"
 
 
-COLOURED = ("office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
+COLOURED = ("stair_panel", "office_desk", "armchair", "settee", "lounger", "register", "stool", "telephone", "low_bed", "machine", "statue", "firstaid", "barrel", "crate", "block", "elevator", "pc", "table", "counter", "monitor", "fridge", "panel", "pillar", "vent", "cable", "escalator_up", "escalator_down", "stairs_up",
             "plant", "shutter", "binoculars", "rubble", "food", "sign", "lamp_rail", "cabinet", "stairs_down")      # the makers that take FireRed's tile colour (the S1 door and porthole, and the beam, keep their own)
 
 FLAT_WALL = ("panel", "lamp_rail")      # indoor-wall-details: the makers of a thing flat on a wall
@@ -4087,6 +4087,8 @@ def lamp_rail_piece(out, w, d, colour=None):
 def made_how_for(kind):
     """furn-made-by-rule: the maker for a kind that no part of Let's Go's, no field kit and no named piece gives (cause A of design FURNITURE-NOT-DROPPED): by the kind's name."""
     k = kind.lower()
+    if k == "stair panel":
+        return "stair_panel"
     if k in ("armchair", "settee"):
         return k
     if k.startswith("lounger "):
@@ -4846,6 +4848,31 @@ def bars_for_crushed_counters(name, laid, entry, wants_of, dest, released, log, 
 # A counter made by rule for a part that does not join is cut half a cell long: a run is FireRed's cells less 0.08 and takes whole pieces only (rooms.rs
 # run_layout), so half cells leave no end of a counter open.
 MADE_BAR_LONG = 0.46
+
+
+def stair_panel_piece(out, w, d, colour=None):
+    """museum-beige-block (BUG-3ae8fec8): the panel closing a stairwell's end, where the stairs' piece has no railing to take it from: two posts and a top rail."""
+    z = max(d - 0.1, 0.4) / 2
+    posts = [((-0.07, 0.0, s * z - 0.07), (0.07, 1.0, s * z + 0.07)) for s in (-1, 1)]
+    return _made_parts(out, [("rail", tone(colour, (0.45, 0.30, 0.20, 1.0)), posts + [((-0.05, 0.82, -z), (0.05, 0.94, z))])])
+
+
+def stair_panels(name, entry, dest, log):
+    """museum-beige-block (BUG-3ae8fec8): FireRed closes a stairwell's end with a panel on cells of its own: it is the end panel of that stairwell's own railing,
+    its picture and height (room_cover.rail_end). Returns whether the panel's art changed."""
+    art = entry["pieces"].get("stair panel", {})
+    stairs = next((entry["pieces"][k]["path"] for k in ("stairs down", "stairs up") if entry["pieces"].get(k, {}).get("path")), None)
+    if not art.get("path") or stairs is None:
+        return False
+    at = lambda path: os.path.join(dest, os.path.basename(path))
+    size = room_cover.rail_end(at(stairs), at(art["path"]), art["want"])
+    if size is None:
+        return False
+    art.update(size=size, y=[0.0, size[1]], source="cut:" + os.path.basename(stairs), counted=[1.0, 1.0], worst=1.0)
+    for k in ("repeat", "tops", "unbound", "fitted", "anim"):
+        art.pop(k, None)
+    log(f"rooms: {name}: stair panel: the end of {os.path.basename(stairs)}'s railing, {size}")
+    return True
 
 
 def counter_off_its_cells(name, laid, entry, bare, dest, log):
@@ -5984,6 +6011,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
         off = counter_off_its_cells(name, laid, entry, bare, dest, log)
         off = phones_on_stands(name, laid, entry, bare, dest, log) or off
+        off = stair_panels(name, entry, dest, log) or off
         if counter_in_one_bar(name, entry, dest, log, colour=counter_tone) or off:      # what the new art covers is measured again
             bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
             bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
@@ -6280,7 +6308,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
 MAKERS.update({"stairs_down": stairs_down_piece, "cabinet": cabinet_piece, "lab_machine": lab_machine_piece, "beam": beam_piece, "door": door_piece, "doorway": doorway_piece, "porthole": porthole_piece, "machine": machine_piece, "statue": statue_piece, "firstaid": firstaid_piece, "barrel": barrel_piece,
                "crate": crate_piece, "block": block_piece, "elevator": elevator_door_piece, "pc": pc_piece, "table": table_piece, "counter": counter_piece, "monitor": monitor_piece,
                "fridge": fridge_piece, "panel": panel_piece, "lamp_rail": lamp_rail_piece, "pillar": pillar_piece, "vent": vent_piece, "cable": cable_piece, "escalator_up": escalator_up_piece, "escalator_down": escalator_down_piece, "stairs_up": stairs_up_piece, "armchair": armchair_piece, "settee": settee_piece, "lounger": lounger_piece, "register": register_piece, "stool": stool_piece, "telephone": telephone_piece, "low_bed": low_bed_piece,
-               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece})
+               "plant": plant_piece, "shutter": shutter_piece, "binoculars": binoculars_piece, "rubble": rubble_piece, "food": food_piece, "sign": sign_piece, "office_desk": office_desk_piece, "pool": pool_piece, "shelf": shelf_piece, "wall_lamp": wall_lamp_piece, "lamp_post": lamp_post_piece, "stair_panel": stair_panel_piece})
 
 
 def made_how(rooms_data, name, kind):
