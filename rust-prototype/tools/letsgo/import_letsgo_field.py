@@ -498,9 +498,8 @@ def level_rock_borders(fm, grid, res, maps, made, log=print):
     under the walked cells either side of it (2.7 to 3.0, FireRed's elevation 3, the same on both maps), so the rock beside the neighbour's stood 3.4 lower.
     A blocked border cell whose neighbour across the border is blocked too takes the level of the walked cell that ends its run along the border (both
     maps' cells open there), the neighbour's own level where it is made and within ROCK_STEP of that (the seam stays level), or that walked cell's where
-    the neighbour is not made yet; a neighbour made off that level leaves the cell. Only a Sevii map's. Returns the cells set."""
-    if not stand_in.is_sevii(fm):
-        return 0
+    the neighbour is not made yet; a neighbour made off that level leaves the cell. Every map's (kanto-steps: Fuchsia | Route 19 and Route 14 | Route 15
+    stood 1.1 to 1.3 apart at single cells). Returns the cells set."""
     tiles = fm['tiles']
     set_cells = 0
     for c in fm['connections']:

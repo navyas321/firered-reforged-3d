@@ -43,10 +43,11 @@ def test_the_blocked_border_cells_take_the_level_of_the_walked_cell_that_ends_th
     assert abs(rock(grid, 5) - 3.0) < 0.05
 
 
-def test_a_map_that_is_not_sevii_keeps_its_own_ground():
+def test_a_map_that_is_not_sevii_has_the_same_rule():
+    # kanto-steps: two neighbouring maps give their shared border one height, Kanto's too
     maps, made, grid = pair(sevii=False)
     imp.settle_borders(maps['a'], grid, RES, maps, made, log=QUIET)
-    assert abs(rock(grid, 1) - 0.27) < 0.01
+    assert abs(rock(grid, 1) - 3.0) < 0.05
 
 
 def test_a_neighbour_whose_rock_is_not_at_that_level_either_leaves_it():
