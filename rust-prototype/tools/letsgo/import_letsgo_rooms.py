@@ -3516,7 +3516,7 @@ def _made_parts(out, parts):
     g = gf2glb.GLB()
     prims = []
     allpos = []
-    for key, rgba, solids in parts:
+    for key, rgba, solids, *picture in parts:      # (a fourth entry: the picture laid over the solids, one to a cell; the colour then only tints it)
         pos, nr, idx = [], [], []
         for solid in solids:
             if solid[0] == "disc":
@@ -3541,6 +3541,22 @@ def _made_parts(out, parts):
                     nn = (mx / ln, my / ln, 0.0)
                     pos += [(xa, ya, z0), (xb, yb, z0), (xb, yb, z1), (xa, ya, z1)]
                     nr += [nn] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
+            if solid[0] == "taper":      # a four-sided body narrowing upward: centre cx, half widths (hx0, hz0) at y0 and (hx1, hz1) at y1, its top closed
+                _, cx, y0, hx0, hz0, y1, hx1, hz1 = solid
+                c = [(cx + sx * hx, y, sz * hz) for y, hx, hz in ((y0, hx0, hz0), (y1, hx1, hz1)) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+                for face in ((0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7)):
+                    q = [c[i] for i in face]
+                    u, v = [q[2][k] - q[0][k] for k in range(3)], [q[3][k] - q[1][k] for k in range(3)]
+                    nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    mid = [sum(p[k] for p in q) / 4 - sum(p[k] for p in c) / 8 for k in range(3)]
+                    if sum(a * b for a, b in zip(nn, mid)) < 0:
+                        q, nn = q[::-1], [-a for a in nn]
+                    ln = math.hypot(*nn) or 1.0
+                    base = len(pos)
+                    pos += q
+                    nr += [tuple(a / ln for a in nn)] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
             if solid[0] == "prism":      # a box sheared in y: from z `za` (bottom ya0, top ya1) to z `zb` (bottom yb0, top yb1), x0 to x1
@@ -3575,10 +3591,12 @@ def _made_parts(out, parts):
                 nr += [tuple(n)] * 4
                 order = (0, 1, 2, 0, 2, 3) if sign > 0 else (0, 2, 1, 0, 3, 2)
                 idx += [base + i for i in order]
-        mid = g.material(key, None, False, True, rgba)
+        mid = g.material(key, picture[0] if picture else None, False, True, rgba)
+        attributes = dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3"))
+        if picture:      # laid flat on each face: the two axes the face does not look along
+            attributes["TEXCOORD_0"] = g.acc([tuple(q[i] for i in range(3) if i != max(range(3), key=lambda a: abs(m[a]))) for q, m in zip(pos, nr)], "VEC2")
         g.j["meshes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, primitives=[dict(
-            attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True), NORMAL=g.acc(nr, "VEC3")),
-            indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
+            attributes=attributes, indices=g.acc(idx, "SCALAR", comp=5125, target=34963), material=mid)]))
         g.j["nodes"].append(dict(name=os.path.basename(out)[:-4] + "_" + key, mesh=len(g.j["meshes"]) - 1))
         allpos += pos
     g.j["scenes"][0]["nodes"] = list(range(len(g.j["nodes"])))
@@ -3605,11 +3623,12 @@ def door_piece(out, w, d):
 
 def doorway_piece(out, w, d, colour=None):
     """back-doorway-not-drawn: the doorway FireRed draws in a back wall with no way through it (the Four Island Day Care, the Two Island Game Corner): a grey
-    frame round the dark of the opening, `w` cells wide, a door's height."""
-    hx, t = max(w, 1.0) / 2 - 0.05, 0.05
-    frame = [((-hx - 0.07, 0.0, -t), (-hx, 2.1, t)), ((hx, 0.0, -t), (hx + 0.07, 2.1, t)), ((-hx - 0.07, 2.03, -t), (hx + 0.07, 2.1, t))]
-    dark = [((-hx, 0.0, -t * 0.6), (hx, 2.03, t * 0.4))]
-    return _made_parts(out, [("frame", (0.66, 0.66, 0.66, 1.0), frame), ("dark", (0.32, 0.32, 0.42, 1.0), dark)])
+    frame standing out from the wall round the dark of the opening, `w` cells wide, a door's height. The colours are linear light: FireRed's opening is
+    (82, 81, 106), which written as it reads came out a pale panel (BUG-ea96b250)."""
+    hx, t, deep = max(w, 1.0) / 2 - 0.05, 0.05, 0.2
+    frame = [((-hx - 0.09, 0.0, -t), (-hx, 2.12, deep)), ((hx, 0.0, -t), (hx + 0.09, 2.12, deep)), ((-hx - 0.09, 2.03, -t), (hx + 0.09, 2.12, deep))]
+    dark = [((-hx, 0.0, -t), (hx, 2.03, 0.01))]
+    return _made_parts(out, [("frame", (0.40, 0.40, 0.38, 1.0), frame), ("dark", (0.03, 0.028, 0.05, 1.0), dark)])
 
 
 def shelf_piece(out, w, d):
@@ -3643,11 +3662,11 @@ def wall_lamp_piece(out, w, d):
 
 
 def lamp_post_piece(out, w, d):
-    """roof-lamp-posts-thick: FireRed's thin post on the Trainer Tower's roof: a foot plate and a slim pole with a capped head, whatever cells it is drawn over
-    (the grey 0.8 pillar filled half a view from the door)."""
-    return _made_parts(out, [("foot", (0.55, 0.57, 0.62, 1.0), [((-0.18, 0.0, -0.18), (0.18, 0.08, 0.18))]),
-                             ("pole", (0.88, 0.89, 0.92, 1.0), [((-0.05, 0.08, -0.05), (0.05, 1.9, 0.05))]),
-                             ("head", (0.45, 0.46, 0.52, 1.0), [((-0.09, 1.9, -0.09), (0.09, 2.02, 0.09))])])
+    """roof-lamp-posts-thick: FireRed's aerial on the Trainer Tower's roof, at FireRed's own measure (of a 16 pixel cell: the pole 4 wide, 19 high, on a foot a little wider),
+    whatever cells it is drawn over (the grey 0.8 pillar filled half a view from the door)."""
+    return _made_parts(out, [("foot", (0.55, 0.57, 0.62, 1.0), [((-0.19, 0.0, -0.19), (0.19, 0.08, 0.19))]),
+                             ("pole", (0.88, 0.89, 0.92, 1.0), [((-0.12, 0.08, -0.12), (0.12, 1.12, 0.12))]),
+                             ("head", (0.45, 0.46, 0.52, 1.0), [((-0.12, 1.12, -0.12), (0.12, 1.2, 0.12))])])
 
 
 def porthole_piece(out, w, d):
@@ -4120,6 +4139,34 @@ def statue_piece(out, w, d, colour=None):
 
 
 HEDGE_GREEN = (0.28, 0.52, 0.20, 1.0)      # the kit hedge's green (the map's hedge bush when no colour is given)
+LEAF_GREENS = ((52, 108, 40), (84, 148, 52), (118, 182, 66), (150, 206, 84))      # the leaf picture's greens, dark gaps to lit leaf
+
+
+def leaf_picture(folder, side=64):
+    """BUG-b8ba6bc4: a picture of small leaves that tiles, the same every run, written into `folder`: the made hedge and bush were flat dark blocks."""
+    import random
+    from PIL import Image
+    rng = random.Random(5)
+    px = [[LEAF_GREENS[0]] * side for _ in range(side)]
+    for shade, count in ((1, 90), (2, 70), (3, 30)):
+        for _ in range(count):
+            cx, cy, turn = rng.randrange(side), rng.randrange(side), rng.choice((-1, 1))
+            for dy in range(-4, 5):
+                for dx in range(-4, 5):
+                    if (dx + turn * dy) ** 2 / 32.0 + (dx - turn * dy) ** 2 / 10.0 <= 1.0:      # a pointed oval, on one slant or the other
+                        px[(cy + dy) % side][(cx + dx) % side] = LEAF_GREENS[shade]
+    im = Image.new("RGB", (side, side))
+    im.putdata([c for row in px for c in row])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "made_leaves.png")
+    im.save(path)
+    return path
+
+
+def leaves(out, key, colour, boxes):
+    """A part of leaves: the leaf picture, tinted only when the map gives its own colour (tone against HEDGE_GREEN)."""
+    tint = tuple(min(1.0, c / g) for c, g in zip(colour, HEDGE_GREEN)) if colour else (1.0, 1.0, 1.0, 1.0)
+    return (key, tint, boxes, leaf_picture(os.path.dirname(os.path.abspath(out))))
 
 
 def hedge_piece(out, w, d, colour=None):
@@ -4127,7 +4174,7 @@ def hedge_piece(out, w, d, colour=None):
     cell's size (a metre square, 0.45 high, its top a little narrower than its foot: a clipped hedge), in the hedge's green."""
     lo, hi = (-0.5, 0.0, -0.5), (0.5, 0.30, 0.5)
     top_lo, top_hi = (-0.45, 0.30, -0.45), (0.45, 0.45, 0.45)
-    return _made_parts(out, [("hedge", tuple(colour) if colour else HEDGE_GREEN, [(lo, hi), (top_lo, top_hi)])])
+    return _made_parts(out, [leaves(out, "hedge", colour, [(lo, hi), (top_lo, top_hi)])])
 
 
 def sea_rock_piece(out, w, d, colour=None):
@@ -4175,11 +4222,51 @@ def obelisk_piece(out, w, d, colour=None):
                              ("ends", tone(colour, (0.60, 0.62, 0.68, 1.0), 0.85), [((-0.4, 0.0, -0.4), (0.4, 0.15, 0.4)), ((-0.26, 2.0, -0.26), (0.26, 2.15, 0.26))])])
 
 
-def memorial_piece(out, w, d, colour=None):
-    """outdoor-things: the Memorial Pillar of Five Isle: a stepped stone cone over two cells by three, its origin the middle left cell's middle."""
-    steps = [(0.95, 1.45, 0.0, 0.5), (0.75, 1.15, 0.5, 1.1), (0.55, 0.85, 1.1, 1.7), (0.38, 0.55, 1.7, 2.3), (0.2, 0.3, 2.3, 2.9)]
-    solids = [((0.5 - hx, lo, -hz), (0.5 + hx, hi, hz)) for hx, hz, lo, hi in steps]
-    return _made_parts(out, [("stone", tone(colour, (0.62, 0.64, 0.70, 1.0)), solids[::2]), ("band", tone(colour, (0.54, 0.56, 0.62, 1.0), 0.85), solids[1::2])])
+STONE_TONES = ((128, 130, 140), (152, 154, 164), (168, 170, 180), (112, 114, 124))
+SAND_TONES = ((214, 192, 132), (226, 206, 146), (236, 218, 160), (200, 178, 120))
+# FireRed's patch of sand round the Memorial Pillar (primary/general's edges and the Sevii set's two), beside the stone's own six cells
+MEMORIAL_SAND = (0xD0, 0xD2, 0xD8, 0xDA, 0xE1, 0xE2, 0x2C2, 0x2CA, 0x30A, 0x2C8, 0x2C9, 0x2D0, 0x2D1, 0x2D8, 0x2D9)
+
+
+def speckle_picture(folder, name, tones, side=64):
+    """A picture of fine grain that tiles, the same every run: `tones[0]` with specks of the others."""
+    import random
+    from PIL import Image
+    rng = random.Random(7)
+    px = [[tones[0]] * side for _ in range(side)]
+    for k in range(700):
+        cx, cy, shade, r = rng.randrange(side), rng.randrange(side), tones[1 + k % (len(tones) - 1)], rng.choice((0, 1, 1, 2))
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy <= r * r:
+                    px[(cy + dy) % side][(cx + dx) % side] = shade
+    im = Image.new("RGB", (side, side))
+    im.putdata([c for row in px for c in row])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "made_%s.png" % name)
+    im.save(path)
+    return path
+
+
+def memorial_piece(out, w, d, colour=None, sand=()):
+    """outdoor-things, BUG-11fe8806: the Memorial Pillar of Five Isle: one tall tapering stone over two cells by three, its origin the middle left cell's
+    middle, on FireRed's patch of sand (`sand`: the patch's cells, from the origin)."""
+    folder = os.path.dirname(os.path.abspath(out))
+    stone = [("taper", 0.5, 0.0, 0.95, 1.45, 0.45, 0.8, 1.2), ("taper", 0.5, 0.45, 0.8, 1.2, 2.6, 0.42, 0.55), ("taper", 0.5, 2.6, 0.42, 0.55, 3.0, 0.1, 0.14)]
+    parts = [("stone", (1.0, 1.0, 1.0, 1.0), stone, speckle_picture(folder, "stone", STONE_TONES))]
+    if sand:
+        cells = set(sand)
+        edge = lambda x, z, dx, dz: 0.45 if (x + dx, z + dz) not in cells else 0.5      # a finger inside the patch's edge
+        slabs = [((x - edge(x, z, -1, 0), 0.0, z - edge(x, z, 0, -1)), (x + edge(x, z, 1, 0), 0.03, z + edge(x, z, 0, 1))) for x, z in sorted(cells)]
+        parts.append(("sand", (1.0, 1.0, 1.0, 1.0), slabs, speckle_picture(folder, "sand", SAND_TONES)))
+    return _made_parts(out, parts)
+
+
+def memorial_sand(fm, cell):
+    """The cells of FireRed's sand round the memorial whose middle left cell is `cell`, from that cell."""
+    w = len(fm["tiles"][0])
+    return [(x - cell[0], z - cell[1]) for z in range(max(0, cell[1] - 2), min(len(fm["tiles"]), cell[1] + 3))
+            for x in range(max(0, cell[0] - 1), min(w, cell[0] + 3)) if fm["cells"][z * w + x] & 0x3ff in MEMORIAL_SAND]
 
 
 def awning_piece(out, w, d, colour=None):
@@ -4232,6 +4319,8 @@ def made_fill(made, out, fm, cell, models=None):
     if made == 'hedge':
         import area_rules  # (lazily: area_rules imports this module the same way)
         return (bush_piece if area_rules.round_bush(fm, *cell) else hedge_piece)(out, 1.0, 1.0)
+    if made == 'memorial':
+        return memorial_piece(out, 1.0, 1.0, sand=memorial_sand(fm, cell))
     if made == 'statue' and letsgo_statue(out, models):
         return None
     maker = {'kerb': kerb_piece, 'statue': statue_piece, 'pillar': post_piece, 'obelisk': obelisk_piece, 'mailbox': mailbox_piece, 'memorial': memorial_piece, 'awning': awning_piece,
@@ -4245,7 +4334,7 @@ def bush_piece(out, w, d, colour=None):
     """BUG-a03647f9: FireRed's round bush made by rule: a clipped dome, 0.64 high, in four eight-cornered layers (two crossed boxes each), in the hedge's green."""
     layers = ((0.0, 0.14, 0.38), (0.14, 0.40, 0.47), (0.40, 0.54, 0.38), (0.54, 0.64, 0.24))
     boxes = [box for y0, y1, r in layers for box in (((-r, y0, -r * 0.55), (r, y1, r * 0.55)), ((-r * 0.55, y0, -r), (r * 0.55, y1, r)), ((-r * 0.82, y0, -r * 0.82), (r * 0.82, y1 - 0.005, r * 0.82)))]
-    return _made_parts(out, [("bush", tuple(colour) if colour else HEDGE_GREEN, boxes)])
+    return _made_parts(out, [leaves(out, "bush", colour, boxes)])
 
 
 def glb_box(path):
@@ -4373,6 +4462,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
     shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
+    scene_ground.sea_to_horizon(dst)      # BUG-eb16ea34: the sea reaches the horizon
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
@@ -4399,6 +4489,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     # of the map; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
     without = len(walk)   # a scene with no ground has none under any walkable cell
     filled = []
+    floored = set()
     low = {}
     if ground and walk:
         parts = scene_fit.ground_parts(dst)
@@ -4412,6 +4503,11 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         held = laid()
         runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
         filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
+        # BUG-eb16ea34: where planks were laid past the model's deck, its edge moves out to them.
+        over = [c for c, _, _ in filled]
+        beside = {scene_ground.unturned((c[0] + dx, c[1] + dz), turn, slid): (c[0] + dx, c[1] + dz) for c in over for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        floored = {beside[c] for c in scene_fit.well_covered(dst, beside)} - set(over)
+        log(f"rooms: {room['map']}: {scene_ground.deck_edge(dst, over, walk, floored, turn, slid, floor_y)} side(s) of the filled planks got the deck's edge board")
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
         # The census is read back from the written glb: its ground now, not the fill's own list.
@@ -4441,7 +4537,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     if anim:
         entry["scene"]["anim"] = {"path": "letsgo/rooms/" + os.path.basename(anim), "sha256": hashlib.sha256(open(anim, "rb").read()).hexdigest()}
     if ground:
-        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log, table, corrections))
+        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log, table, corrections, filled, floored))
     return entry
 
 
@@ -4500,16 +4596,18 @@ RAIL_STEP = 0.25   # cells: the spacing of the samples along the model's own rai
 RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
 
 
-def rail_edges(walk, pieces, kind_at, own_rail):
+def rail_edges(walk, pieces, kind_at, own_rail, filled=frozenset(), floored=frozenset()):
     """The edges [x, z, side] the deck's rail is hung on (the deck rule, rule 2): a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a
     cell FireRed draws as sea or as railing, or toward the map's edge (`kind_at(cell)`), unless it is a piece of the plan's or the model's own rail runs along that edge (a
     sample of `own_rail`, the model's rail in map cells, within RAIL_ON of the edge's middle: D-699, the model's rail stays and ours goes only where
-    it has none). With no rail of its own, every such edge is hung."""
+    it has none). With no rail of its own, every such edge is hung. A cell whose planks were laid past the model's deck (`filled`) is railed toward
+    every cell that is neither walked nor floored by the model (`floored`), whatever FireRed draws there: the planks end at the rail (BUG-eb16ea34)."""
     edges = []
     for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
         for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
             nb = (x + dx, z + dz)
-            if nb in walk or nb in pieces or kind_at(nb) not in ("sea", "railing", "edge of the map"):
+            past = (x, z) in filled and nb not in floored
+            if nb in walk or nb in pieces or not (past or kind_at(nb) in ("sea", "railing", "edge of the map")):
                 continue
             mid = (x + dx / 2, z + dz / 2)
             if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
@@ -4518,7 +4616,7 @@ def rail_edges(walk, pieces, kind_at, own_rail):
     return edges
 
 
-def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections):
+def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections, filled=(), floored=frozenset()):
     """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
     `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
     that FireRed draws as sea or as railing (not a piece of the plan's), and where the model's own rail does not already run along the edge (D-699). Returns the manifest keys to add
@@ -4549,7 +4647,7 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, tab
         if not (0 <= c[0] < w and 0 <= c[1] < h):
             return "edge of the map"   # beyond FireRed's map there is no cell: the deck's open side, hung as before (D-699: "or no cell at all")
         return fr_kind_at(fr, table, c, corrections, fr["source"])
-    edges = rail_edges(walk, pieces, kind_at, own)
+    edges = rail_edges(walk, pieces, kind_at, own, {(c[0], c[1]) for c, _, _ in filled}, floored)
     out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},
            "rail_edges": edges}
     if post:
@@ -4701,6 +4799,60 @@ def phone_stand_piece(out, colour=None):
     handset = [((-0.18, 0.46, -0.04), (0.18, 0.52, 0.04))]
     return _made_parts(out, [("stand", tone(colour, (0.60, 0.50, 0.36, 1.0), 0.85), stand), ("top", tone(colour, (0.78, 0.68, 0.50, 1.0), 1.1), top),
                              ("phone", tone(colour, (0.30, 0.32, 0.36, 1.0), 0.7), phone + handset)])
+
+
+def screen_in_frame(path, colour=(0.08, 0.08, 0.14, 1.0)):
+    """nurse-dark-frame (BUG-a6e672b4): the Center's monitor is Let's Go's frame alone, so the wall was seen through it. Where nothing of the piece lies across
+    its middle, a screen in FireRed's dark blue is set at the frame's back. Returns whether it was."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    n = struct.unpack_from("<I", raw, 12)[0]
+    j, blob = json.loads(raw[20:20 + n]), bytearray(raw[28 + n:])
+
+    def values(i):
+        a = j["accessors"][i]
+        view = j["bufferViews"][a["bufferView"]]
+        kind = {5121: "B", 5123: "H", 5125: "I", 5126: "f"}[a["componentType"]]
+        wide = {"SCALAR": 1, "VEC3": 3}[a["type"]]
+        step = view.get("byteStride") or wide * struct.calcsize(kind)
+        at = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<%d%s" % (wide, kind), blob, at + k * step) for k in range(a["count"])]
+
+    tris = []
+    for mesh in j["meshes"]:
+        for prim in mesh["primitives"]:
+            pos = values(prim["attributes"]["POSITION"])
+            idx = [v[0] for v in values(prim["indices"])]
+            tris += [[pos[i] for i in idx[t:t + 3]] for t in range(0, len(idx), 3)]
+    lo = [min(p[i] for t in tris for p in t) for i in range(3)]
+    hi = [max(p[i] for t in tris for p in t) for i in range(3)]
+    mx, my = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2
+    for a, b, c in tris:
+        side = [(q[0] - p[0]) * (my - p[1]) - (q[1] - p[1]) * (mx - p[0]) for p, q in ((a, b), (b, c), (c, a))]
+        area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        if abs(area) > 1e-6 and (all(v >= 0 for v in side) or all(v <= 0 for v in side)):
+            return False
+    inset, z = 0.08, lo[2] + 0.005
+    corners = [(lo[0] + inset, lo[1] + inset, z), (hi[0] - inset, lo[1] + inset, z), (hi[0] - inset, hi[1] - inset, z), (lo[0] + inset, hi[1] - inset, z)]
+    data = [(struct.pack("<12f", *[v for p in corners for v in p]), 5126, 4, "VEC3"), (struct.pack("<12f", *[0.0, 0.0, 1.0] * 4), 5126, 4, "VEC3"),
+            (struct.pack("<6H", 0, 1, 2, 0, 2, 3), 5123, 6, "SCALAR")]
+    made = []
+    for bytes_, comp, count, kind in data:
+        j["bufferViews"].append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(bytes_)})
+        blob += bytes_ + b"\0" * (-len(bytes_) % 4)
+        acc = {"bufferView": len(j["bufferViews"]) - 1, "componentType": comp, "count": count, "type": kind}
+        if not made:
+            acc.update(min=[min(p[i] for p in corners) for i in range(3)], max=[max(p[i] for p in corners) for i in range(3)])
+        j["accessors"].append(acc)
+        made.append(len(j["accessors"]) - 1)
+    j["materials"].append({"name": "screen", "pbrMetallicRoughness": {"baseColorFactor": list(colour), "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+    j["meshes"][0]["primitives"].append({"attributes": {"POSITION": made[0], "NORMAL": made[1]}, "indices": made[2], "material": len(j["materials"]) - 1})
+    j["buffers"][0]["byteLength"] = len(blob)
+    head = json.dumps(j, separators=(",", ":")).encode()
+    head += b" " * (-len(head) % 4)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<3I", 0x46546C67, 2, 28 + len(head) + len(blob)) + struct.pack("<2I", len(head), 0x4E4F534A) + head + struct.pack("<2I", len(blob), 0x004E4942) + bytes(blob))
+    return True
 
 
 def phones_on_stands(name, laid, entry, bare, dest, log, colour=None):
@@ -5896,6 +6048,9 @@ def make_rooms(run, rooms, log=print, announce=None):
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name), colour=counter_tone)
+        screen = entry["pieces"].get("monitor", {})
+        if "com_pc_display" in screen.get("source", "") and screen_in_frame(os.path.join(dest, os.path.basename(screen["path"]))):
+            log(f"rooms: {name}: monitor: the kit's frame is empty: a dark screen set in it")
         off = counter_off_its_cells(name, laid, entry, bare, dest, log)
         off = phones_on_stands(name, laid, entry, bare, dest, log) or off
         if counter_in_one_bar(name, entry, dest, log, colour=counter_tone) or off:      # what the new art covers is measured again

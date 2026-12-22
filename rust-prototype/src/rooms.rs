@@ -363,6 +363,11 @@ pub const PARTITION: f32 = 0.2;
 /// Not buildings: the Underground Path is a tunnel under the city, its walls are rock (the whole cells stay).
 const NOT_BUILDINGS: [&str; 1] = ["UndergroundPath_"];
 
+/// A room under the sky (rooms.json `roof`: the roofs, which FireRed's map type calls indoors): the sky stands round it, lit as out of doors.
+pub fn under_sky(map: &Map) -> bool {
+    room(map).is_some_and(|r| r.roof)
+}
+
 /// Whether a room's walls are drawn as partitions: a building the builder makes (rooms.json), not a tunnel.
 pub fn thin_walls(map: &Map) -> bool {
     room(map).is_some() && !NOT_BUILDINGS.iter().any(|p| map.source.starts_with(p))
@@ -1527,9 +1532,11 @@ pub fn plan(map: &Map) -> Plan {
     let band = |c: Cell| base_band(c) || top(c);
     // RC-11g: the back wall is one plane at the far edge of its foot row (the row between the wall above and the
     // room below); a foot-row cell that holds no piece is the wall's foot, a ledge as deep as the cell.
+    // room-partition-ends (BUG-046d69a9): a wall going north to south (wall above, floor on both sides) is no wall's foot: its last cell stands as high as the rest.
+    let upright = |c: Cell| !band(Cell(c.0 - 1, c.1)) && !band(Cell(c.0 + 1, c.1));
     let foot = |c: Cell| {
         let (n, s) = (Cell(c.0, c.1 - 1), Cell(c.0, c.1 + 1));
-        band(c) && map.in_bounds(n) && band(n) && map.in_bounds(s) && !band(s)
+        band(c) && map.in_bounds(n) && band(n) && map.in_bounds(s) && !band(s) && !(upright(c) && upright(n))
     };
     // RC-14, RC-7: the back and side walls stand full height; only the near wall (a wall with the room on its
     // north side) is cut low.
@@ -1874,6 +1881,28 @@ pub fn plan(map: &Map) -> Plan {
         for b in out.walls.iter_mut() {
             b.height = b.height.min(WALL_LOW);
         }
+    }
+    out
+}
+
+/// bedroom-notice-floats (BUG-75f15f3f): a thing hung on a thin wall lies on that wall's face. `rect` is the line it hangs on, at its wall cell's edge; where the
+/// full-height wall drawn in that cell stops short of the edge (a partition), the line goes back to the wall's face. It never comes forward.
+pub fn on_wall_face(drawn: &[WallBox], front: Side, rect: Rect) -> Rect {
+    let step = front.step();
+    let (axis, way) = if step.0 != 0 { (0, step.0 as f32) } else { (1, step.1 as f32) };
+    let along = 1 - axis;
+    let line = rect.lo[axis];
+    // how far towards the room each box of the wall cell behind the line reaches, along the whole of the thing
+    let face = drawn
+        .iter()
+        .filter(|b| b.height == WALL_HIGH && b.rect.lo[along] < rect.hi[along] - 0.01 && b.rect.hi[along] > rect.lo[along] + 0.01)
+        .filter(|b| (b.rect.centre()[axis] - (line - way * 0.5)).abs() < 0.5)
+        .map(|b| way * if way > 0. { b.rect.hi[axis] } else { b.rect.lo[axis] })
+        .fold(f32::NEG_INFINITY, f32::max)
+        * way;
+    let mut out = rect;
+    if face.is_finite() && (line - face) * way > 0.01 {
+        (out.lo[axis], out.hi[axis]) = (face, face);
     }
     out
 }
@@ -3238,6 +3267,45 @@ mod tests {
                 assert!(at(px, 0.5 - PARTITION / 2.), "{source}: a hole in the back wall at x {px}");
             }
         }
+    }
+
+    /// room-partition-ends (BUG-046d69a9): a wall going north to south is no wall's foot: its last cell is as high as the rest, and the back wall has no gap
+    /// where it meets it. A made-up room: a second partition put into Lavender's volunteer house (its own two cells, two columns west, under the window, floor on both sides).
+    #[test]
+    fn a_partition_keeps_its_height_to_its_end() {
+        let w = world();
+        let mut m = w.maps.iter().find(|m| m.source == "LavenderTown_VolunteerPokemonHouse").unwrap().clone();
+        let width = m.width();
+        for z in [2_usize, 3] {
+            m.cells[z * width + 6] = m.cells[z * width + 8];
+            m.tiles[z].replace_range(6..7, "X");
+        }
+        let p = plan(&m);
+        let drawn = drawn_walls(&m, &p);
+        let high = |px: f32, pz: f32| drawn.iter().any(|d| d.height == WALL_HIGH && d.rect.lo[0] <= px && d.rect.hi[0] >= px && d.rect.lo[1] <= pz && d.rect.hi[1] >= pz);
+        for pz in [1.6, 2.0] {
+            assert!(high(6.0, pz), "the partition is low or gone at z {pz}");
+        }
+        // the end cell is drawn by its edges (floor under its middle): both its faces stand full
+        for pz in [2.6, 3.0, 3.4] {
+            assert!(high(5.6, pz) && high(6.4, pz), "the partition's end is low or gone at z {pz}");
+        }
+        for px in [5.6, 6.0, 6.4] {
+            assert!(high(px, 0.5 - PARTITION / 2.), "a gap in the back wall at x {px}");
+        }
+    }
+
+    /// bedroom-notice-floats: a made-up thin wall, a partition down the middle of column 3, and a thing hung on the east edge of that cell.
+    #[test]
+    fn a_thing_hung_on_a_thin_wall_lies_on_its_face() {
+        let wall = |x0: f32, x1: f32| WallBox { rect: Rect { lo: [x0, 0.5], hi: [x1, 2.5] }, height: WALL_HIGH };
+        let hung = Rect { lo: [3.5, 0.5], hi: [3.5, 1.5] };
+        let on = on_wall_face(&[wall(2.9, 3.1)], Side::East, hung);
+        assert_eq!((on.lo, on.hi), ([3.1, 0.5], [3.1, 1.5]), "on the partition's east face");
+        assert_eq!(on_wall_face(&[wall(2.5, 3.5)], Side::East, hung).lo, hung.lo, "a whole wall cell: already on its face");
+        assert_eq!(on_wall_face(&[], Side::East, hung).lo, hung.lo, "no wall drawn there: left where it was");
+        let west = Rect { lo: [2.5, 0.5], hi: [2.5, 1.5] };
+        assert_eq!(on_wall_face(&[wall(2.9, 3.1)], Side::West, west).lo, [2.9, 0.5], "from the west side too");
     }
 
     /// silph9f-back-wall-gap: Silph Co. 9F's west outer wall goes on past the thick wall of rows 14 and 15 that ends on the map's edge (it was a black slit).

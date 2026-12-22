@@ -202,17 +202,6 @@ def _under(tri, cells):
     return sorted(c for c in cells if x0 < c[0] + 0.5 and x1 > c[0] - 0.5 and z0 < c[1] + 0.5 and z1 > c[1] - 0.5)
 
 
-def clear_floor(path, fm, log=print):
-    """BUG-18d92d0a: nothing of the building at a cave's way out stands over a cell one walks on, at any height: the camera looks down, and the cave gate of
-    Let's Go (a gatehouse of the outdoors, four cells deep) laid its flat top over the floor in front of the exit. The part in the wall's row stays: its arch.
-    Returns the number of triangles cut or taken."""
-    walked = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if area_rules.walkable(fm, x, z)}
-    n = cut_file(path, walked, None, whole=True)
-    if n:
-        log('%s: the way out\'s building: %d triangle(s) over walked cells cut at any height (BUG-18d92d0a)' % (os.path.basename(path), n))
-    return n
-
-
 def cut_file(path, cells, ground, whole=False):
     """The file with nothing standing under head height over `cells` (`whole`: at any height); the number of triangles cut, moved or taken."""
     j, b, start = harbour_rules._read(path)
