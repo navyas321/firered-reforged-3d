@@ -2552,8 +2552,8 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                     if (x, z) in levels:
                         y = round(levels[(x, z)] + 0.02, 3)
                         near = near[:2] + (y, y) + near[4:]
-                    elif donor is not None:
-                        # BUG-0493bfb0: a made Sevii map's land edge is an upright bank face: foam rising to the shore stood white against it, so the strip lies flat
+                    else:
+                        # BUG-0493bfb0 (design-banks rule g): a face at the shore is upright: foam rising to it stood white against it, so the strip lies flat
                         near = near[:3] + (near[2],) + near[4:]
                     depth = min(max(near[4], 0.15), 0.5)
                     tx, tz = (0, 1) if dx else (1, 0)
@@ -2591,9 +2591,9 @@ def shore_strips(tiles, before, after, ponds=(), donor=None, levels=None, land_c
                 near = min(had, key=lambda t: math.hypot(t[0] - mx, t[1] - mz))
                 depth = min(max(near[4], 0.15), 0.5)
                 if dx:
-                    out.append((mx, mz - 0.5, mx, mz + 0.5, depth, near[2], near[3], near[5], near[6], (-dx, 0)))
+                    out.append((mx, mz - 0.5, mx, mz + 0.5, depth, near[2], near[2], near[5], near[6], (-dx, 0)))
                 else:
-                    out.append((mx - 0.5, mz, mx + 0.5, mz, depth, near[2], near[3], near[5], near[6], (0, -dz)))
+                    out.append((mx - 0.5, mz, mx + 0.5, mz, depth, near[2], near[2], near[5], near[6], (0, -dz)))
     return out
 
 
@@ -3356,14 +3356,19 @@ def shore_step(out, mid, fm, files, entry, heights, res, got, water, cells, log)
         beds.setdefault(c, round(lv - SHORE_DOWN, 3))
     got_['beds'] = beds
     bank, bed = os.path.join(out, BANK_FILE % mid), os.path.join(out, BED_FILE % mid)
-    infos = shore.lay(got_, files, heights, bank, bed, got['rates'], len(fm['tiles'][0]), len(fm['tiles']), island=island, cuts=eased_of(entry, fm['tiles'], beds), land=got.get('land'))
+    infos = shore.lay(got_, files, heights, bank, bed, got['rates'], len(fm['tiles'][0]), len(fm['tiles']), island=island, cuts=eased_of(entry, fm['tiles'], beds), land=got.get('land'), levels=levels)
+    for e, f in zip(list(entry['scenes']), files):
+        if f in infos['changed']:
+            e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     for key, dst, source in (('bank', bank, "the wet rules (W8): a face under every land edge at FireRed's shore, down to under the water"),
                              ('bed', bed, "the wet rules (W7e): one flat bed under each water body, under its shore's faces")):
         if infos[key]:
             entry['scenes'].append(dict(path='letsgo/%s' % os.path.basename(dst), source=source, sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **infos[key]))
-    if infos['bank'] or infos['bed']:
+    if infos['bank']:
         log('%s: wet rules shore: %d edge(s), %d made face(s), %d bed cell(s)'
             % (mid, len(got_['edges']), sum(e['source'] == 'made' for e in got_['edges']), len(beds)))
+    elif levels:
+        log('%s: wet rules W8: no bank face laid: %d water cell(s), every shore edge is shut by the model\'s own side or stands at the water' % (mid, len(levels)))
     return bool(infos['bank'] or infos['bed'])
 
 

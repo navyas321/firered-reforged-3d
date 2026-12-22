@@ -2,8 +2,12 @@
 shares with a cell that is not water, joined into one outline. Each SIDE of the outline (a straight run of edges between two corners) is the model's where its
 own steep pieces shut it whole, else made; made sides that meet at a corner at one height and under one kind of land are one RUN and wear one material. One bed
 a water body, at one height. `plan` reads and changes nothing."""
+import copy
+import json
 import math
+import struct
 
+import glb_stage
 import harbour_rules
 import hole_outline
 import scenery_kinds
@@ -127,6 +131,39 @@ def _key(p):
     return (round(p[0], 3), round(p[1], 3))
 
 
+def _side_pieces(e, tri, top):
+    """How a steep triangle stands to the made edge `e` whose land stands at `top`: 'band' (wholly inside the face's band: up to SIDE_REACH behind the line,
+    between the bed and just over the top: the made face takes its place), 'rises' (on the line, reaching above the band: a cliff or a wall, which stays), else None."""
+    (ax, az), (bx, bz) = e['a'], e['b']
+    dx, dz = e['d']
+    if dx and dz:
+        return None
+    across = [((p[0] - ax) * dx + (p[2] - az) * dz) for p in tri]
+    along = [(p[2] if dx else p[0]) for p in tri]
+    lo, hi = sorted((az, bz) if dx else (ax, bx))
+    if min(across) < -0.1 or max(across) > wet_rules.SIDE_REACH:
+        return None
+    ux, uy, uz = (tri[1][i] - tri[0][i] for i in range(3))
+    vx, vy, vz = (tri[2][i] - tri[0][i] for i in range(3))
+    n = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+    if abs(n[1]) / (math.sqrt(sum(c * c for c in n)) + 1e-12) >= 0.3:
+        return None
+    high = max(p[1] for p in tri)
+    if min(along) >= lo - 0.05 and max(along) <= hi + 0.05 and high <= top + 0.05 and min(p[1] for p in tri) >= e['bottom'] - 1.0:
+        return 'band'
+    mid = sum(along) / 3
+    return 'rises' if high > top + 0.05 and lo <= mid <= hi else None
+
+
+def _walls(files):
+    """The steep triangles of the files that are no water and no standing piece."""
+    for f in files:
+        for _, m, t in wet_rules.world_fit.glb_triangles(f, materials=True):
+            own = (m or '').split('|')[0]
+            if scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None:
+                yield t
+
+
 def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False):
     """`levels`: {water cell: its water's level}; `land`: {cell: the land's material name} (wet_rules.plan's `land`); `eased`: hole_outline.eased_corners;
     `decked(x, z)`: a pier's deck stands over the land there. Returns dict(edges, runs, beds): every edge with `source` ('model', 'made', 'none'), `tops` (at a, b)
@@ -148,10 +185,20 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         e['source'] = 'none' if hidden or max(e['tops']) <= levels[e['water']] + 0.05 else 'made'
     for side in _sides(edges):
         wanted = [e for e in side if e['source'] == 'made']
-        if wanted and all(e['d'][0] * e['d'][1] == 0 and (wet_rules.own_side_closes(own, [e['a'], e['b']], e['d'], levels[e['water']]) or ('',))[0] == 'closed' for e in wanted):
-            for e in wanted:
+        shut = [wet_rules.own_side_closes(own, [e['a'], e['b']], e['d'], levels[e['water']]) if e['d'][0] * e['d'][1] == 0 else None for e in wanted]
+        if wanted and all(s is not None and s[0] == 'closed' for s in shut):
+            for e, s in zip(wanted, shut):
                 e['source'] = 'model'
+                if s[1] > e['bottom'] + 0.02:      # rule f: the bed never comes up to a model wall: the made face goes on from its foot down
+                    e['source'] = 'foot'
+                    e['tops'] = [round(s[1], 3)] * 2
     made = [e for e in edges if e['source'] == 'made']
+    walls = list(_walls(files))
+    for e in made:
+        top = max(e['tops'])
+        feet = [min(p[1] for p in t) for t in walls if _side_pieces(e, t, top) == 'rises']
+        if feet and min(feet) > levels[e['water']] + 0.02:      # the face ends at the foot of the cliff or wall that stands over it
+            e['tops'] = [min(v, round(min(feet), 3)) for v in e['tops']]
     meet = {}
     for n, e in enumerate(made):
         for end, p in enumerate((e['a'], e['b'])):
@@ -176,6 +223,9 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
         groups.setdefault(find(n), []).append(e)
     held = _materials(files)
     runs = []
+    for e in edges:
+        if e['source'] == 'foot':
+            groups.setdefault(('foot', e['d'], e['class']), []).append(e)
     for group in groups.values():
         cells = {e['water'] for e in group}
         lands = [land.get(e['land']) for e in group if land.get(e['land'])]
@@ -201,14 +251,92 @@ def bed_material(got, files, held, level, cells, island, land=None):
     for name in wet_rules.bed_picture_first(sorted(n for n in held if 'sand' in n.split('|')[0])):
         return held[name], name
     # nothing of the files fits: the nearest land's own ground, by its name (R15: there is always one)
-    near = [c for c, m in (land or {}).items() if wet_rules.bed_wears(m.split('|')[0])]
-    if near:
-        at = min(sorted(near), key=lambda q: min(math.hypot(q[0] - c[0], q[1] - c[1]) for c in cells))
-        return held.get(land[at]), land[at]
-    return floor
+    near = sorted((min(math.hypot(q[0] - c[0], q[1] - c[1]) for c in cells), q) for q, m in (land or {}).items() if wet_rules.bed_wears(m.split('|')[0]))
+    lawn = lambda m: m.split('|')[-1].startswith('grass') or m.startswith('grass')
+    for _, q in near:
+        if not lawn(land[q]):
+            return held.get(land[q]), land[q]
+    return floor or ((held.get(land[near[0][1]]), land[near[0][1]]) if near else None)
 
 
-def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=False, cuts=None, land=None):
+def unshare(path):
+    """Every node gets its own mesh (and its own index list), so a cut at one place never cuts or moves the same model drawn at another (rule b: no triangle
+    is judged by its middle because another node draws its mesh). True when the file was rewritten."""
+    j, b, start = harbour_rules._read(path)
+    seen, shared = set(), []
+    for i, nd in enumerate(j['nodes']):
+        if 'mesh' in nd:
+            (shared.append(i) if nd['mesh'] in seen else seen.add(nd['mesh']))
+    if not shared:
+        return False
+    b = bytearray(b)
+    for i in shared:
+        mesh = copy.deepcopy(j['meshes'][j['nodes'][i]['mesh']])
+        for p in mesh['primitives']:
+            if 'indices' in p:
+                rows = [tuple(r) for r in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                p['indices'] = wet_rules._append(j, b, start, rows, p['indices'], indices=True)
+        j['meshes'].append(mesh)
+        j['nodes'][i]['mesh'] = len(j['meshes']) - 1
+    _put(path, j, b, start)
+    return True
+
+
+def _put(path, j, b, start):
+    b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+    j['buffers'][0]['byteLength'] = len(b) - start
+    js = json.dumps(j, separators=(',', ':')).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    binary = bytes(b[start:])
+    head = struct.pack('<II', len(js), 0x4E4F534A) + js
+    glb_stage.put(path, struct.pack('<III', 0x46546C67, 2, 12 + len(head) + 8 + len(binary)) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+
+
+def drop_behind(path, edges):
+    """Rule c: the model's steep pieces wholly inside a made face's band go, so no second layer stands behind it. The number of triangles taken. The file's
+    nodes each have their own mesh (`unshare`)."""
+    import low_over_walked
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    taken = 0
+    for i, m in list(low_over_walked._nodes(j)):
+        for p in j['meshes'][j['nodes'][i]['mesh']]['primitives']:
+            name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+            own = name.split('|')[0]
+            if 'indices' not in p or scenery_kinds.kind(own) == 'water' or scenery_kinds.standing_piece(own) is not None:
+                continue
+            pos = [tuple(m[r][0] * v[0] + m[r][1] * v[1] + m[r][2] * v[2] + m[r][3] for r in range(3))
+                   for v in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+            idx = [r[0] for r in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+            keep = []
+            for k in range(0, len(idx) - 2, 3):
+                tri = [pos[idx[k + n]] for n in range(3)]
+                if any(_side_pieces(e, tri, max(e['tops'])) == 'band' for e in edges):
+                    taken += 1
+                else:
+                    keep += idx[k:k + 3]
+            if len(keep) < len(idx):
+                p['indices'] = wet_rules._append(j, b, start, [(v,) for v in (keep or idx[:1] * 3)], p['indices'], indices=True)
+    if taken:
+        _put(path, j, b, start)
+    return taken
+
+
+def cut(got, files, levels):
+    """Rule b and c on the files: nothing of ground stays over any water cell's water, cut at the cells' edges; the model's pieces behind a made face go.
+    The files changed."""
+    made = [e for e in got['edges'] if e['source'] == 'made']
+    changed = []
+    for f in files:
+        n = unshare(f) if levels else False
+        n = bool(wet_rules.cut_ground(f, dict(levels))) or n if levels else n
+        n = bool(drop_behind(f, made)) or n
+        if n:
+            changed.append(f)
+    return changed
+
+
+def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=False, cuts=None, land=None, levels=None):
     """Writes the plan: one face an edge of the made runs into `bank_path`, the beds of `got['beds']` into `bed_path`. `rates`: wet_rules.plan's. Returns
     {'bank': the manifest info or None, 'bed': ...}."""
     groups = []
@@ -219,7 +347,6 @@ def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=F
         rate = wet_rules.side_rate(src, name) or (1 / wet_rules.SIDE_UV, 1 / wet_rules.SIDE_UV)     # no side picture: the same rate up as along
         faces = [(e['a'], e['b'], e['tops'][0], e['tops'][1], e['bottom'], e['d']) for e in run['edges']]
         groups.append((faces, src, name, rate))
-    out = dict(bank=wet_rules.write_banks(bank_path, groups) if groups else None, bed=None)
     held = _materials(files)
     rates, quads = dict(rates), []
     for body in _bodies(set(got['beds'])):
@@ -227,6 +354,9 @@ def lay(got, files, heights, bank_path, bed_path, rates, width, height, island=F
         if pick:
             rates[pick[1]] = ((1.0, 0.0, 0.0, 1.0), pick[0])
             quads += [(c, pick[1]) for c in sorted(body) if 0 <= c[0] < width and 0 <= c[1] < height]
+    # every picture is read above, then the files are cut (a material stays in its file when its last triangle goes)
+    changed = cut(got, files, levels or {})
+    out = dict(bank=wet_rules.write_banks(bank_path, groups) if groups else None, bed=None, changed=changed)
     if quads:
         out['bed'] = harbour_rules.write_walk(bed_path, quads, rates, files, heights['grid'], heights['res'], flat=got['beds'], cuts=cuts)
     return out
