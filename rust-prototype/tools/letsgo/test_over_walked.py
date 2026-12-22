@@ -298,3 +298,15 @@ def test_a_prop_whose_faces_are_a_hair_apart_is_still_one_piece():
         n_cut = sum(1 for k in c if prop['tris'][k][1] in cut_set)
         assert n_cut in (0, 10), 'a crate is cut whole or not at all: %d of 10 faces' % n_cut
     assert cut_set and len(cut_set) == 10, 'the crate over the walked end goes, no other face'
+
+
+def test_a_planter_is_never_moved_across_a_fence():
+    # Cerulean (38,26): FireRed's fence runs along the blocked column; Let's Go's planter stood beside it on the walked cell and was moved west until it stood
+    # astride the fence.
+    fm = dict(tiles=['.X.', '.X.', '.X.'], cells=[1, 0xf5, 1] * 3, fence_metatiles=[0xf5])
+    planter = box((0, 0), 1.3, 2.2, 0.3, 1.7, name='plant01')
+    res = area_rules.over_walked_props([planter], fm, FLAT)
+    if (0, 0) not in res['gone']:
+        q = moved(planter, res, (0, 0))
+        xs = [v[0] for _, tri in q['tris'] for v in tri]
+        assert not (min(xs) < 1.0 < max(xs)), (min(xs), max(xs))

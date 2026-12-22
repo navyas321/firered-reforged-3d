@@ -1,0 +1,9 @@
+{
+  "id": "no-planter-is-moved-across-a-fence",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "A thing of Let's Go that stood in a cell he walks is moved off it, and Cerulean's planter was moved onto FireRed's fence, where it stood astride the pickets. Nothing is moved across a fence now",
+  "gains": "no planter standing through Cerulean's fence",
+  "at": "1.3.3"
+}
