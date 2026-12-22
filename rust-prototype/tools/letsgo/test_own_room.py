@@ -502,3 +502,23 @@ def test_the_importer_takes_slides_lays_or_names_what_stands_on_walked_cells(mon
     assert got == ["walked blue stool"] and at["chair01"] == [5.5, 5.5], at
     assert at["easel01"][0] < 1.0, "slid to the wall"
     assert at["paper01"] == [4.45, 4.45] and dropped == ["r000/made:table09"], (at, dropped)
+
+
+def test_a_seat_taken_is_no_wider_than_its_run_and_says_how_high_one_sits(monkeypatch):
+    """The joined head's review, small 1 and 2: a two-cell sofa copied to a run of one cell is shrunk into it (never over a walked cell), and the
+    seat taken keeps the height one sits at, or RED walks through it."""
+    U = 100.0
+    def top(x0, x1, z0, z1, high):
+        a, b, c, d = x0 * U, x1 * U, z0 * U, z1 * U
+        return [(0, (0, 1, 2), {0: [(a, high, c), (b, high, c), (b, high, d)]}, None), (0, (0, 1, 2), {0: [(a, high, c), (b, high, d), (a, high, d)]}, None)]
+    class Sofa(Named):
+        def triangles(self, bones):
+            return top(3.0, 5.0, 5.0, 6.0, 0.4 * U)
+    mdl = Sofa([("sofa01", [])])
+    monkeypatch.setattr(R, "UNIT", U)
+    monkeypatch.setattr(R, "material_words", lambda m, i, t: {"sofa"})
+    extras, heights = [], {}
+    got = R.walked_things(mdl, [(0, None)], lambda xs, zs: ((xs[0] / U, xs[1] / U), (zs[0] / U, zs[1] / U)), ((0, 8), (2, 8)), set(), set(),
+                          {"walked sofa": [[(3, 5)]]}, lambda tris, suffix, centre: suffix, extras, [], heights=heights)
+    assert got == ["walked sofa"] and extras[0]["scale"] == 0.5, extras
+    assert heights == {"walked sofa": 0.2}, heights

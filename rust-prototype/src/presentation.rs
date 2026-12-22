@@ -2172,12 +2172,16 @@ pub(super) fn animate_water(art: Option<Res<Art>>, mut materials: ResMut<Assets<
 
 /// The upper part of a near-wall run (rooms::near_wall_runs), which also goes while it stands south of RED for a camera south of him.
 #[derive(Component)]
-pub(super) struct NearWall;
+pub(super) struct NearWall {
+    /// The run stands on a wall across the room (rooms::across_the_room): floor lies both sides of it.
+    across: bool,
+}
 
 /// review-1700 M3: a near wall never hides more than the wall RED stands behind: from a camera south of him every run that reaches south of him
-/// is cut, wherever along the wall it stands (the line from the eye to his head meets only the run behind him).
-pub(super) fn near_wall_cut(run: &firered_native_prototype::rooms::Rect, eye: Vec3, head: Vec3) -> bool {
-    eye.z > head.z + 0.5 && run.hi[1] > head.z + 0.01
+/// is cut, wherever along the wall it stands (the line from the eye to his head meets only the run behind him). A wall across the room has floor
+/// behind it too: its upper part goes whichever side of it he stands, and the low part stays.
+pub(super) fn near_wall_cut(run: &firered_native_prototype::rooms::Rect, across: bool, eye: Vec3, head: Vec3) -> bool {
+    eye.z > head.z + 0.5 && (across || run.hi[1] > head.z + 0.01)
 }
 
 /// A water vertex's colour: bright and see-through where it touches land (the shore band), deeper and darker out in the water.
@@ -4188,7 +4192,7 @@ pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Que
     let rects: Vec<_> = walls.iter().map(|(w, _, _)| w.rect).collect();
     let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
     for ((w, near, mut v), hide) in walls.iter_mut().zip(cut) {
-        let want = if hide || (p.third_person && near.is_some() && near_wall_cut(&w.rect, eye, head)) { Visibility::Hidden } else { Visibility::Inherited };
+        let want = if hide || (p.third_person && near.is_some_and(|n| near_wall_cut(&w.rect, n.across, eye, head))) { Visibility::Hidden } else { Visibility::Inherited };
         if *v != want {
             *v = want;
         }
@@ -4413,10 +4417,17 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         if let Some(mat) = look.panels.get("stop pad") {
             stops.spawn(c, meshes, mat.clone());
         }
-    } else if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
+    }
+    // Every other marked cell (a warp pad, a floor mark), in a room with spin panels too: a panel takes its own tile's place alone.
+    if let (false, Some(picture)) = (plan.marked.is_empty(), a.textures.get(&format!("{}_ground", m.id))) {
         let (mw, mh) = (m.width() as f32, m.height() as f32);
+        let panelled = |cell: Cell| match m.behaviors.get(cell.1 as usize * m.width() + cell.0 as usize) {
+            Some(0x54..=0x57) => look.panels.contains_key("spin arrow"),
+            Some(0x58) => look.panels.contains_key("stop pad"),
+            _ => false,
+        };
         let mut marks = Quads::default();
-        for cell in &plan.marked {
+        for cell in plan.marked.iter().filter(|c| !panelled(**c)) {
             let r = Rect::of_cell(*cell);
             let p = [Vec3::new(r.lo[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.lo[1]), Vec3::new(r.hi[0], 0.012, r.hi[1]), Vec3::new(r.lo[0], 0.012, r.hi[1])];
             marks.quad(p, Vec3::Y, p.map(|v| [(v.x + 0.5) / mw, (v.z + 0.5) / mh]));
@@ -4468,7 +4479,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
         upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
         if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
-            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall));
+            c.entity(e).insert((CutWall { rect: in_world(run) }, NearWall { across: firered_native_prototype::rooms::across_the_room(m, &run) }));
         }
     }
     let with_wall: std::collections::HashSet<usize> = foot.iter().flatten().copied().collect();
@@ -4595,7 +4606,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let repeat = laid.and_then(|(_, _, r)| r);
         let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
-        } else if matches!(p.class, Class::Cover | Class::Cushion) {
+        } else if p.class == Class::Cover || p.class == Class::Cushion && p.stand {
             Vec3::new(want_w / art_size.x, 1., want_d / art_size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
@@ -9099,7 +9110,7 @@ mod tests {
         let mut hiding = Vec::new();
         for m in world.maps.iter().filter(|m| rooms::built(m)) {
             let plan = rooms::plan(m);
-            let runs = rooms::near_wall_runs(m, &plan, &rooms::drawn_walls(m, &plan));
+            let runs = rooms::near_wall_runs(m, &plan, &rooms::standing_walls(m, rooms::drawn_walls(m, &plan)).0);
             if runs.is_empty() {
                 continue;
             }
@@ -9109,7 +9120,7 @@ mod tests {
             for red in &plan.floor {
                 let head = Vec3::new(red.0 as f32, head.y, red.1 as f32);
                 let eye = head + off;
-                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(r, eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
+                let standing: Vec<_> = runs.iter().filter(|r| !super::near_wall_cut(r, rooms::across_the_room(m, r), eye, head)).map(|r| (*r, rooms::WALL_HIGH)).collect();
                 most = most.max(plan.floor.iter().filter(|c| hidden_by(&standing, eye, Vec3::new(c.0 as f32, 0.6, c.1 as f32))).count());
             }
             if most > 0 {
