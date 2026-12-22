@@ -2942,6 +2942,22 @@ def _reads_kept(fn):
 
 
 @_reads_kept
+def shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest):
+    """C2 (the Sevii map, M2): what a map that drew no water, raised no cell and cut nothing still gets at its shore, ONE function on both of `apply`'s short
+    ways (nothing to do at all; nothing drawn above the level): W8's bank where a land edge stands beside FireRed water, then the bed near the shore
+    (W7f), then the sheet's fade: the plain short way's own order, kept exactly (its made output must not change). The manifest is written when any of them added a file. True when something changed. (The long way ends in the same three steps inline, fade first.)"""
+    # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
+    added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, [], log, skip_present=True, ponds=ponds)
+    # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
+    added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, {**bedless_near(fm, files), **got['deep']}, log)) or bool(added)
+    faded = fade_step(mid, fm, files, entry, maps)
+    if added or faded:
+        with open(mpath + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(manifest, fh, indent=1)
+        os.replace(mpath + '.part', mpath)
+    return bool(added) or bool(faded)
+
+
 def apply(out, mid, fm, log=print, maps=None, ponds=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
@@ -2991,16 +3007,8 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     bed = got['deep']
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
-        # water-edge: Let's Go's sheet covers every water cell, yet a land edge at the shore still has no face down to the water: W8 lays it.
-        added = BANK_ON and any('W' in row for row in fm['tiles']) and bank_step(out, mid, fm, files, entry, heights, res, water, log, skip_present=True, ponds=ponds)
-        # water-bedless: no ground under a sheet near the shore: the bed the pond rule lays (W7f) also here.
-        added = bool(BANK_ON and bed_step(out, mid, fm, files, entry, heights, res, got, bedless_near(fm, files), log)) or bool(added)
-        faded = fade_step(mid, fm, files, entry, maps)
-        if added or faded:
-            with open(mpath + '.part', 'w', encoding='utf-8') as fh:
-                json.dump(manifest, fh, indent=1)
-            os.replace(mpath + '.part', mpath)
-        return any(foam) or any(sliv) or bool(strips) or bool(added) or faded
+        changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
+        return any(foam) or any(sliv) or bool(strips) or changed_tail
     before = [row[:] for row in heights['grid']]
     # The fills (scenery.json `fills`) stand on the ground as the import seated them (standing_glb.seat_fill): on a map that keeps its own
     # ground, outdoors, the ground the game draws (terrain.DrawnGround), read here before this step cuts it; elsewhere the grid.
@@ -3121,12 +3129,9 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
                 past_gone += gone
     if not got['raised'] and not water and not any(changed):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
-        if fade_step(mid, fm, files, entry, maps):
-            with open(mpath + '.part', 'w', encoding='utf-8') as fh:
-                json.dump(manifest, fh, indent=1)
-            os.replace(mpath + '.part', mpath)
-            return True
-        return any(foam) or any(sliv) or bool(strips)
+        # C2: no way out of here skips the shore: the same tail as the short way (the fade, the bank, the bed).
+        changed_tail = shore_tail(out, mid, fm, files, entry, heights, res, got, log, maps, ponds, mpath, manifest)
+        return any(foam) or any(sliv) or bool(strips) or changed_tail
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
