@@ -22,7 +22,11 @@ def run(tmp_path, monkeypatch, **broken):
         monkeypatch.setattr(wet_rules if name == 'freeze_sevii_donor' else field, name, fn)
     said = []
     field.water_pass(str(tmp_path), log=said.append, mids={'a'})
-    return [step for _, step, _ in stopped.STOPPED]
+    # no name that is no map stands among the stopped maps: the updater would hand it back to the importer as a map to make
+    stopped.report(said.append)
+    assert [m for m, _, _ in stopped.STOPPED if m not in field.world()] == []
+    assert not any(line.startswith('STOPPED MAP') for line in said) and stopped.exit_code() == 0
+    return [line.split(' over the whole run')[0].split('the step ')[1] for line in said if line.startswith('field: FAILED')]
 
 
 def boom(*a, **k):

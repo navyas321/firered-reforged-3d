@@ -8287,8 +8287,14 @@ def water_pass(out, log=print, mids=None):
     maps_ = world()
     todo = [m for m in manifest if (mids is None or m in mids) and m in maps_ and os.path.exists(os.path.join(out, m + '_height.json'))]
     over_neighbour_pass(out, manifest, maps_, mids, log=log)      # route22-slabs: first, on the files as the parts wrote them; the entries are saved with the pass's own below
-    def bare(step, func):      # a step over the whole run that stood bare: its error is named at the end and the wet rules, the walls and the list go on
-        stopped.note(stopped.Guard(step, lambda unit: func(), whole=False)((out, 'every map')))
+    def bare(step, func):
+        # A step over the whole run is no map's: never stopped.note'd (the updater would ask for a map of that name). It is said, and the run goes on.
+        try:
+            func()
+        except Exception as e:  # noqa: BLE001
+            if stopped.not_the_maps(e):
+                raise
+            log(f'field: FAILED, the step {step} over the whole run is left out: {type(e).__name__}: {e}')
     bare('water level', lambda: one_level_per_body(out, manifest, maps_, log=log))
     if any(m == 'pallet' or manifest[m].get('sevii') for m in todo):      # only a run that makes an island, or Pallet (its foam goes in this pass, and a later run may make an island alone)
         bare('sevii foam', lambda: wet_rules.freeze_sevii_donor(out, log=log))      # lawn-water-notches: Kanto's foam row frozen before any map's wet rules run, so a Sevii island never waits on Pallet's turn
