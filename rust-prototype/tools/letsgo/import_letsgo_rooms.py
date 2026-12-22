@@ -6121,11 +6121,25 @@ def _make_one(room):
     try:
         import profile_parts      # FR3D_PROFILE_PARTS=<dir>: this room's own cProfile file; unset, the room is made as ever
         made = profile_parts.run_named(room["map"], lambda: make_one_room(_RUN, room, lines))
-    except MemoryError as e:
-        raise par.out_of_memory("rooms: " + room["map"]) from e      # the stop Setup shows names the room, not a bare MemoryError
+    except MemoryError:
+        return dict(short=True, name=room["map"], log=lines)      # import-memory-stop: made again alone after the others (again_alone)
     made["log"] = lines
     made["name"] = room["map"]
     return made
+
+
+def again_alone(rows, results, make, log):
+    """import-memory-stop: each room that ran out of memory beside the others is made again with nothing beside it (`make(row)`, a process of its own), in the
+    rows' order; a second time, alone, ends the run with the line Setup shows."""
+    import par
+    for i, made in enumerate(results):
+        if not made.get("short"):
+            continue
+        log(f"rooms: {rows[i]['map']} ran out of memory beside the others: made again alone")
+        results[i] = make(rows[i])
+        if results[i].get("short"):
+            raise par.out_of_memory("rooms: " + rows[i]["map"])
+    return results
 
 
 def files_of(entry):
@@ -6251,6 +6265,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
     else:
         def finished(i, row, made):
+            if made.get("short"):
+                return
             for line in made["log"]:
                 log(line)
             said(row["map"])
@@ -6258,6 +6274,13 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             if t:
                 log(time_line(*t))
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+
+        def make(row):
+            with par.pool(1, _start_worker, (romfs, out, proto, work)) as ex:
+                made = ex.submit(_make_one, row).result()
+            finished(None, row, made)
+            return made
+        results = again_alone(rows, results, make, log)
     for line in slowest_table([t for t in (timing_of(made, made["name"]) for made in results if "seconds" in made) if t]):
         log(line)
     stops = [made["stop"] for made in results if made.get("stop")]

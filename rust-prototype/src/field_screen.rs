@@ -4697,10 +4697,7 @@ pub(super) fn update(
             firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
         });
     }
-    // EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts.
-    if std::mem::take(&mut simulation.game.escalator) {
-        sound.sounds.effect("SE_ESCALATOR");
-    }
+    escalator_sound(&mut simulation.game.escalator, &mut sound.sounds);
     // PlayerJumpLedge's SE_LEDGE and PlayCollisionSoundIfNotFacingWarp's SE_WALL_HIT, asked for by the walk (Game::step_sounds).
     for hook in std::mem::take(&mut simulation.game.step_sounds) {
         sound.sounds.hook(hook);
@@ -14209,6 +14206,13 @@ pub(crate) mod badge_row_tests {
 
 /// TRAINERS and WILD POKeMON (0.19.0 TA-1, TA-2): the battle's foes choose by the rows: `set_ai` hands the battle SMART trainers and SENSIBLE wild Pokemon
 /// under Modern and neither under FireRed original, with the trainer's level from its class.
+/// EscalatorWarpEffect_2: PlaySE(SE_ESCALATOR) as the ride starts; `asked` is the game's mark (Game::escalator), taken.
+fn escalator_sound(asked: &mut bool, sounds: &mut firered_native_prototype::sound::Sounds) {
+    if std::mem::take(asked) {
+        sounds.effect("SE_ESCALATOR");
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod ai_row_tests {
     use super::*;
@@ -14333,5 +14337,20 @@ mod standing_pokemon_tests {
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
+    }
+}
+
+#[cfg(test)]
+mod escalator_tests {
+    use super::*;
+
+    /// BUG-11adf03a: the ride's mark is played as SE_ESCALATOR once.
+    #[test]
+    fn the_escalator_plays_its_sound_once() {
+        use firered_native_prototype::sound::{song_number, Request, Sounds};
+        let (mut s, mut asked) = (Sounds::new(None), true);
+        escalator_sound(&mut asked, &mut s);
+        escalator_sound(&mut asked, &mut s);
+        assert_eq!(s.take_requests(), [Request::Effect(song_number("SE_ESCALATOR").expect("FireRed has it"))]);
     }
 }

@@ -34,6 +34,7 @@ TIME_LINE = re.compile(r'^field time: (\S+) ([\d.]+) s, peak (\d+) bytes, (\d+) 
 SLOWEST = 10      # how many maps the table at the end of the run lists
 STOP_LINE = re.compile(r'^STOP (\S+): ')     # FR3D_FIELD_COLLECT=1: a map's stop, said by the process that made it
 STOPS = []                                    # the STOP lines the parent has seen from its parts (a proof job's list)
+NO_MEMORY_LINE = re.compile(r'^(\S+\.)?MemoryError\b')      # the last line of a part that ran out of memory (par.out_of_memory)
 
 
 def time_line(mid, seconds, peak, models):
@@ -163,7 +164,7 @@ def kept_line(maps, why, n, total):
     return 'field: %s kept, %s (%d of %d)' % (' '.join(maps), why, n, total)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None, first=()):
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None, first=(), finished=None):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
@@ -203,6 +204,10 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     keep_going = os.environ.get('FR3D_FIELD_KEEP_GOING') == '1'
     failed = []                     # (maps, return code) of the parts that failed under keep-going
     begun = [0]
+    numbers = {}                    # map -> the number its progress line was given: a map made again keeps it
+    short = set()                   # the parts that said they ran out of memory
+    alone = []                      # import-memory-stop: those parts, to be made again one at a time, each with nothing beside it
+    again = set()                   # the parts on that second turn: a second MemoryError ends the run
     map_times = []                  # (map, seconds, peak bytes, models) from each map's "field time:" line, for the table of the slowest
     # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
     # ran, and for the whole run how long parts waited, each moment counted once under the one reason no pending part could start: none was ready,
@@ -266,16 +271,18 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             proc.kill()
             proc.wait()
             raise
-        reader = threading.Thread(target=pump, args=(proc,), daemon=True)
+        reader = threading.Thread(target=pump, args=(proc, j), daemon=True)
         reader.start()
         running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
         began[j] = clock()
         say('field timing: part %d (%s) began at %.0f s with %d part(s) already running' % (j, ' '.join(part), began[j] - t_begin, len(running) - 1))
         say(step_clock.clock_line('part %d (%s)' % (j, ' '.join(part)), 'began', time.time()))
 
-    def pump(proc):
+    def pump(proc, j):
         for raw in proc.stdout:
             line = raw.rstrip('\r\n')
+            if NO_MEMORY_LINE.match(line):
+                short.add(j)
             m = FIELD_LINE.match(line)
             held = MEMORY_LINE.match(line)
             timed = TIME_LINE.match(line)
@@ -285,8 +292,10 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 if held:
                     gate.measure(int(held.group(2)), unit=held.group(1))      # a map of it is made: the most the process has held by now, kept for that map by name
                 if m:
-                    begun[0] += 1
-                    line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
+                    if m.group(1) not in numbers:
+                        begun[0] += 1
+                        numbers[m.group(1)] = begun[0]
+                    line = 'field: %s (%d of %d)' % (m.group(1), numbers[m.group(1)], total)
                 note(line)
                 say(line)
 
@@ -306,6 +315,11 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         for m in parts[j]:
             if m in made:
                 entries[m] = made[m]
+        if finished:      # import-stop-keeps: its files are whole in `out`: its entry is written and its key kept now, not when the run ends
+            with open(manifest_path + '.part', 'w') as f:
+                json.dump(dict(base_entries, **entries), f, indent=1)
+            os.replace(manifest_path + '.part', manifest_path)
+            finished()
         shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
         done.add(j)
         made_maps.update(parts[j])
@@ -374,8 +388,14 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
 
     first_part = next((where[m] for m in first if m in where and not deps[where[m]]), None) if keep is None else None
     try:
-        while pending or running:
+        while pending or running or alone:
             look()
+            # import-memory-stop: a part that ran out of memory beside the others is made again once nothing else runs, and nothing starts beside it
+            if alone and not running and (not pending or not any(ready_to_start(j) for j in pending)):
+                j = alone.pop(0)
+                again.add(j)
+                short.discard(j)
+                start(j)
             if first_part in pending and not running and not gate.measured and not gate.kept:
                 pending.remove(first_part)
                 start(first_part)
@@ -385,6 +405,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                     pending.remove(chosen)
                     start(chosen)
             for j in list(pending):
+                if again & set(running):
+                    break
                 if not ready_to_start(j):
                     continue
                 if keep is not None and j not in asked and ask(j):
@@ -405,6 +427,16 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             for j in list(running):
                 code = running[j][0].poll()
                 if code is None:
+                    continue
+                if code != 0:
+                    running[j][1].join(10)      # its last line is read before it is judged
+                if code != 0 and j in short and j not in again:
+                    kill_part(running[j][0])
+                    running.pop(j)[5].close()
+                    shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
+                    alone.append(j)
+                    with lock:
+                        say('field: %s ran out of memory beside the others: made again alone after them' % ' '.join(parts[j]))
                     continue
                 if code != 0 and keep_going:
                     kill_part(running[j][0])
