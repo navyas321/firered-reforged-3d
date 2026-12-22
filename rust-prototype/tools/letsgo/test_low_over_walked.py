@@ -125,3 +125,15 @@ def test_with_the_maps_as_the_wet_pass_hands_them_a_way_in_keeps_its_wall():
     assert not low_over_walked.apply(out, 't', fm, entry, log=lambda s: None, maps=maps)
     # the same wall with no way in there is cut
     assert low_over_walked.apply(out, 't', dict(fm, warps=[]), entry, log=lambda s: None, maps=maps) and entry['scenes'][0]['sha256'] != 'old'
+
+
+def test_a_sea_rock_is_cut_from_the_walked_cells_though_its_name_reads_as_water():
+    # Route 16's, 17's and 18's shore: Let's Go's searock02_com is water-kind by its name ('^sea'), so no standing rule saw it and it stood in the cells he walks.
+    before, after, changed, tris, _ = run([('searock02_com', [(0.5, 1.5, -1.0, 0.7, 0.5, 1.5), (3.0, 4.0, -1.0, 0.7, 0.5, 1.5)]),
+                                           ('sea_com', [(0.5, 1.5, -0.5, -0.5, 0.5, 1.5)])])
+    assert before == {(1, 1)}
+    assert not after
+    assert changed
+    rock = [v for m, t in tris if m.startswith('searock') for v in t]
+    assert any(v[0] > 2.9 for v in rock), 'the rock off the walked cells stays'
+    assert any(m.startswith('sea_com') for m, _ in tris), 'the sea itself stays'
