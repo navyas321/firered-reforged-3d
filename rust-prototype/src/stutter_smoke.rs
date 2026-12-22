@@ -356,7 +356,16 @@ fn walk_script() -> Vec<Step> {
     // the reach of the pause mend), and Route 1 into Viridian City on the bicycle.
     // (12,150): the lane's last ten cells (the middle of the road has cells a rider cannot pass; the game's own rules decide, see the test below).
     // He mounts first and the Place after it settles three seconds, so a ride the field drops (no bicycle model) shows in the check.
+    // C13's second gap (12-21): a border that brings many maps. Celadon City into Route 7 on foot (the five-map border: the walker
+    // is at the far side of Celadon's east edge, so the crossing makes Route 7 and the maps seen past it), then, on the bicycle,
+    // Saffron City's connection back into Route 7 (the bicycle covers the planner's reach faster). Like the bicycle ones, the base
+    // build's old script has neither, so they come after its walk and are told for the build under test alone.
+    s.push(Step::Place("celadon", 55, 13, Cell(1, 0)));
+    s.push(Step::Cross { label: "celadon->route7 five maps #1", key: KeyCode::ArrowRight, to: "route7", then_ms: 1500 });
     s.push(Step::Bicycle(true));
+    s.push(Step::Place("saffron_connection", 3, 20, Cell(-1, 0)));
+    s.push(Step::OnBicycle("saffron_connection->route7 bicycle #2"));
+    s.push(Step::Cross { label: "saffron_connection->route7 bicycle #2", key: KeyCode::ArrowLeft, to: "route7", then_ms: 1500 });
     s.push(Step::Place("route17", 12, 150, Cell(0, 1)));
     s.push(Step::OnBicycle("route17->route18 bicycle #1"));
     s.push(Step::Cross { label: "route17->route18 bicycle #1", key: KeyCode::ArrowDown, to: "route18", then_ms: 1500 });
@@ -752,10 +761,12 @@ mod tests {
         let script = walk_script();
         let label = |s: &Step| if let Step::Cross { label, .. } = s { Some(*label) } else { None };
         let labels: Vec<&str> = script.iter().filter_map(label).collect();
-        let first_bike = labels.iter().position(|l| l.ends_with(" bicycle #1")).expect("a bicycle crossing in the walk");
+        let five = labels.iter().position(|l| *l == "celadon->route7 five maps #1").expect("the Route 7 foot crossing in the walk");
+        assert_eq!(five, 18, "the base build's 18 crossings come first, then the Route 7 foot one");
+        let first_bike = labels.iter().position(|l| l.contains(" bicycle #")).expect("a bicycle crossing in the walk");
         assert!(labels[first_bike..].iter().all(|l| l.contains(" bicycle #")), "the bicycle crossings come last, so the base build's foot walk is a prefix of the same order: {labels:?}");
-        assert_eq!(&labels[first_bike..], ["route17->route18 bicycle #1", "route1->viridian bicycle #1"]);
-        for (want, to) in [("route17->route18 bicycle #1", "route18"), ("route1->viridian bicycle #1", "viridian")] {
+        assert_eq!(&labels[first_bike..], ["saffron_connection->route7 bicycle #2", "route17->route18 bicycle #1", "route1->viridian bicycle #1"]);
+        for (want, to) in [("saffron_connection->route7 bicycle #2", "route7"), ("route17->route18 bicycle #1", "route18"), ("route1->viridian bicycle #1", "viridian")] {
             let at = script.iter().position(|s| label(s) == Some(want)).unwrap();
             assert!(matches!(script[at], Step::Cross { to: t, .. } if t == to), "{want} ends on {to}");
             assert!(matches!(script[at - 1], Step::OnBicycle(l) if l == want), "{want}: checked on the bicycle just before it");
@@ -764,15 +775,30 @@ mod tests {
         }
         assert!(matches!(script[script.len() - 2], Step::Bicycle(false)), "he gets off at the end");
         let expected = script.iter().filter(|s| matches!(s, Step::Cross { .. })).count();
-        assert_eq!(expected, 20, "18 crossings and doors of the base build's walk + 2 bicycle ones");
+        assert_eq!(expected, 22, "18 crossings and doors of the base build's walk + the Route 7 foot one + 3 bicycle ones");
     }
 
-    /// The two bicycle walks reach their borders by the game's own rules: from where the script puts him, holding the arrow the script holds,
+    /// The Route 7 foot walk reaches its border by the game's own rules.
+    #[test]
+    fn the_celadon_walk_crosses_into_route_7_on_foot() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "celadon");
+        game.position = Cell(55, 13);
+        game.facing = Cell(1, 0);
+        let mut ticks = 0;
+        while game.map == "celadon" && ticks < 4000 {
+            game.tick(&world, firered_native_prototype::Input { direction: Some(Cell(1, 0)), run: false, interact: false });
+            ticks += 1;
+        }
+        assert_eq!(game.map, "route7", "on {} at {:?} after {ticks} ticks", game.map, game.position);
+    }
+
+    /// The bicycle walks reach their borders by the game's own rules: from where the script puts him, holding the arrow the script holds,
     /// the bicycle (Route 17's Cycling Road slope pulls it down) ends on the map the crossing names.
     #[test]
     fn the_bicycle_walks_cross_their_borders() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for (map, x, y, facing, held, to) in [("route17", 12, 150, Cell(0, 1), Cell(0, 1), "route18"), ("route1", 12, 4, Cell(0, -1), Cell(0, -1), "viridian")] {
+        for (map, x, y, facing, held, to) in [("saffron_connection", 3, 20, Cell(-1, 0), Cell(-1, 0), "route7"), ("route17", 12, 150, Cell(0, 1), Cell(0, 1), "route18"), ("route1", 12, 4, Cell(0, -1), Cell(0, -1), "viridian")] {
             let mut game = firered_native_prototype::Game::new(&world, map);
             game.position = Cell(x, y);
             game.facing = facing;
