@@ -54,15 +54,15 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - The help system is in: press F (RT on a controller), or choose HELP in the START menu, for FireRed's own answers about the place you stand in.
 - TEACHY TV plays the POKé DUDE's BATTLE, STATUS, MATCHUPS and CATCHING lessons on its own screen, from the bag or SELECT.
-- Songs are mixed as on the cartridge and are no longer quiet; more songs play, among them the title screen, the Hall of Fame and DEOXYS's battle.
-- More sounds play: the Elite Four's and Champion's mugshots, the party balls, ball bounces, the escalator, the Trainer Card and OAK's welcome.
-- FireRed's sounds are back in many places: ledge jumps, wall bumps, doors out, saving, menus, the Bag, the Summary, the POKéDEX and field moves.
+- The GRAND MASTER title can be won: the eight Master Trainers missing from Route 23 and Victory Road stand there now.
 - Two crashes are fixed: when crossing between maps, and when the Cerulean gym fight began.
 - Eggs hatch as they should: walking no longer sets them back.
-- The GRAND MASTER title can be won: the eight Master Trainers missing from Route 23 and Victory Road stand there now.
+- FireRed's sounds are back in many places: ledge jumps, wall bumps, doors out, saving, menus, the Bag, the Summary, the POKéDEX and field moves.
+- Songs are mixed as on the cartridge and are no longer quiet; more songs play, among them the title screen, the Hall of Fame and DEOXYS's battle.
+- More sounds play: the Elite Four's and Champion's mugshots, the party balls, ball bounces, the escalator, the Trainer Card and OAK's welcome.
+- Scientists wear Let's Go's researcher model; with Brilliant Diamond's files, eleven more trainer classes wear its own people (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more).
 - A trainer who walks up to talk to you stands in view beside RED.
 - Crossing between maps has a smaller bump, most of all at Route 7.
-- Scientists wear Let's Go's researcher model; with Brilliant Diamond's files, eleven more trainer classes wear its own people (Aroma Lady, Lady, the Rangers, the Tubers, Twins and more).
 - Pound, Double Slap, Mirror Move and Power Trip have their own look.
 - Seven Poké Balls (Safari, Net, Dive, Nest, Repeat, Timer, Luxury) have their own colours without Brilliant Diamond.
 - Charmander's tail flame is a whole flame, not a shard.
