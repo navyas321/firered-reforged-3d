@@ -4065,6 +4065,11 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
+def runs_of(want, wants):
+    """The sizes a kind's runs are made at, its largest first: `want` (width, depth) and each of `wants`, each once, none with no size."""
+    return [r for r in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants]) if min(r) > 0]
+
+
 def kit_piece(entry):
     """A field-kit entry of the kind table: "buildmodel/model" (the whole model) or "buildmodel/model:part" (that part of it, which names the thing
     itself, D-1285). Returns (model key, part or None)."""
@@ -5013,7 +5018,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             elif (name, kind) in unbound and info["class"] == "piece" and not frozen(name) and not item.get("joins") and not item.get("whole") and not item.get("scene"):
                 # furn-never-left-out (B): a kind with several runs that no one piece fits within the bound: each run takes the piece scaled whole to ITS size (one file each, the
                 # manifest's `fitted` as the game reads it), never one piece for all of them; `unbound` stays listed as a fault, and the game draws every run.
-                run_sizes = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                # (`ch["want"]`, this kind's own cells: the loop read `want`, left over from the selection loop, so a counter was scaled to another kind's cells, an
+                # elevator door's 3 x 0, and came out with no size)
+                run_sizes = runs_of(ch["want"], wants_of.get(kind, []))
                 if len(run_sizes) > 1:
                     src_file = os.path.join(dest, file)
                     made_runs = room_cover.run_pieces(src_file, dest, file[:-4], run_sizes)

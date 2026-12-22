@@ -627,7 +627,8 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
             kept = [v for _, _, _, out in cut for t in out for v in t]
             xs, zs, ys = [v[0] for v in kept], [v[2] for v in kept], [v[1] for v in kept]
     cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
-    if cross > max_cross or max(ys) < 0.2:
+    along = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
+    if cross > max_cross or max(ys) < 0.2 or (not box and min(cross, along) < 0.05):     # (a bar with no size is never laid; a box cut may be a flat rail)
         return None
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
     floor = min(ys) if floor_at is None else floor_at
