@@ -87,6 +87,20 @@ def test_a_piece_level_with_the_neighbours_ground_stays():
     assert run('cliff04_com_soil09_com', 4.55)
 
 
+def test_no_step_of_a_cut_block_is_left_over_a_walked_cell():
+    """viridian-west-exit-lips (BUG-4395c9f6): a block past the edge was cut at 0.6 over the neighbour's ground and what lay under it stood as torn steps."""
+    def after(block=(), cover=None, stub=4.4):
+        mine, maps, heights = maps_and_heights(block, cover)
+        level_of, walked = O.levels(mine, maps, heights), O.walked_past_edge(mine, maps)
+        path = glb('grass01_com_soil01_com', square((-1, 1), stub) + square((-1, 1), 5.0))
+        level_of = O.no_lips(level_of, walked, wet_rules.GroundAt([path]))
+        wet_rules.cut_ground(path, level_of, which=imp.seam_cut_material)
+        return sorted(round(t[0][1], 2) for t in read_tris(path) if t[0] != t[1])
+    assert after() == [], 'the whole block over a walked cell'
+    assert after(block=[(3, 1)], cover={(3, 1): 1.0}) == [4.4, 4.4], 'a blocked cell keeps what is within a step'
+    assert after(stub=4.2) == [4.2, 4.2], 'level with the ground stays'
+
+
 def test_a_deck_stays():
     assert run('bridge01_com', 6.5)
 

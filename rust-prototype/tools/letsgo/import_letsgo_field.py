@@ -8730,6 +8730,9 @@ def border_unit(unit):
              if os.path.exists(os.path.join(out, os.path.basename(e['path']))) and not e['building'] and over_neighbour.is_glb(os.path.join(out, os.path.basename(e['path'])))]
     cut, trees, paved_cut = 0, 0, 0
     with glb_stage.staging(), wet_rules.holding_ground():
+        walked = over_neighbour.walked_past_edge(maps_[m], maps_) & set(level_of)
+        if walked:      # viridian-west-exit-lips: no torn step left on a walked cell
+            level_of = over_neighbour.no_lips(level_of, walked, wet_rules.GroundAt(files))
         ground = None      # the ground the files draw, read again only after a cut changed it (a tree taken never does)
         extent = {f: file_extent(f) for f in files}      # a neighbour's cells outside a file's own extent cannot change a byte of it: the file is not asked about them
         for nb in sorted(set(owners.values())):
