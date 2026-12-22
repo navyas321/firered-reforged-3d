@@ -1207,7 +1207,7 @@ pub(super) fn fade_made_rock(
     mut cache: Local<HashMap<AssetId<StandardMaterial>, Handle<FieldMaterial>>>,
 ) {
     for (entity, material, name) in &meshes {
-        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) {
+        if !is_made_rock(&name.0) && !firered_native_prototype::cutaway::made_roof(&name.0) && !firered_native_prototype::cutaway::made_dark(&name.0) {
             continue;
         }
         let handle = match cache.get(&material.0.id()) {
