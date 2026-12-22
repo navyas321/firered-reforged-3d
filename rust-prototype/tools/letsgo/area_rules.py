@@ -3889,6 +3889,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             elif cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
+            if made is None and kind == 'rock' and (x, z) in (fm.get('wall_cells') or ()):
+                cover[z][x] = 1.0      # mounds-in-buildings: FireRed draws its building here; no rock stands for a wall
+                continue
             if made == 'bare':
                 cover[z][x] = 1.0      # FireRed draws the floor there: no fill, and the game draws no block of its own
                 continue
