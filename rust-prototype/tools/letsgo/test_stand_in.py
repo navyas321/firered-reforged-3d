@@ -181,9 +181,9 @@ def test_no_map_with_a_row_and_no_kanto_map_is_made_by_the_sevii_rules():
     made_ = field.sevii_maps(maps)
     assert made_ and not set(made_) & set(field.plan())
     assert all(maps[m]['region_section'] in stand_in.SEVII_MAPSECS and not stand_in.has_sky(maps[m]) for m in made_)
-    # SV-B: the 28 islands under the open sky, none with a row either, and a whole run makes both (sevii_made)
+    # SV-B: the 28 islands under the open sky and, since card sevii-berry-pattern, the two forests (Berry Forest, Pattern Bush): 30, none with a row either, and a whole run makes both (sevii_made)
     isles = field.sevii_islands(maps)
-    assert len(isles) == 28 and not set(isles) & set(field.plan()) and all(stand_in.has_sky(maps[m]) for m in isles)
+    assert len(isles) == 30 and not set(isles) & set(field.plan()) and all(stand_in.has_sky(maps[m]) for m in isles)
     assert field.sevii_made(maps) == made_ + field.rowless_caves(maps) + isles
 
 
@@ -253,7 +253,7 @@ def test_firered_s_yellow_ground_is_a_path_and_its_plain_grass_is_grass_census()
     assert counts['water_labyrinth'].get('path', 0) == 18, counts['water_labyrinth']      # the yellow patch on its island
     assert counts['treasure_beach'].get('sand', 0) == 123 and counts['treasure_beach'].get('path', 0) == 8, counts['treasure_beach']
     assert counts['two_island'].get('path', 0) == 0 and counts['four_island'].get('path', 0) == 0      # all grass and beach in FireRed
-    assert sum(n.get('path', 0) for n in counts.values()) == 290, {m: n.get('path', 0) for m, n in counts.items() if n.get('path')}
+    assert sum(n.get('path', 0) for n in counts.values()) == 293, {m: n.get('path', 0) for m, n in counts.items() if n.get('path')}
 
 
 def test_the_yellow_ground_table_is_firered_s_own_tiles():
@@ -632,3 +632,43 @@ def test_a_ground_picture_a_donors_cliffs_wear_on_their_sides_is_still_the_islan
     faces = [('grass01_com', up), ('grass01_com', side), ('grass01_com', side), ('soil01_com', up), ('sand01_com', up), ('rock01_com', up)]
     got = stand_in.class_pictures(faces, of, 'm')
     assert got['grass'][0] == 'grass01_com' and got['rock'][0] == 'rock01_com'
+
+
+def test_the_forest_donors_floor_is_its_flat_blend_picture_not_the_grass_picture_that_lies_on_no_flat_face():
+    # Berry Forest and Pattern Bush (card sevii-berry-pattern): the forest donor's grass06_com stands on steep faces only (0 flat, 226 steep on the 1.3.1 Viridian Forest files);
+    # the floor one walks on is greenblend01_com (4934 flat). The islands' pattern `grass\d+` takes none of them for the floor, so the forest's own table (class_patterns('forest'))
+    # names the blend, and a donor of the islands' area keeps the islands' table.
+    up = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    side = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+    names = ['grass06_com', 'greenblend01_com', 'cliff01_com']
+    of = stand_in.shown_picture_of({}, names)
+    faces = [('greenblend01_com', up), ('greenblend01_com', up), ('grass06_com', side), ('cliff01_com', side), ('cliff01_com', up)]
+    got = stand_in.class_pictures(faces, of, 'pattern_bush', ['grass'], donor_area='forest')
+    assert got['grass'][0] == 'greenblend01_com', got
+    try:
+        stand_in.class_pictures(faces, of, 'pattern_bush', ['grass'])
+    except stand_in.SeviiError as e:
+        assert 'grass' in str(e)
+    else:
+        raise AssertionError('the islands\' table finds no flat grass picture on the forest donor')
+    assert dict(stand_in.class_patterns('area02')) == dict(stand_in.CLASS_PICTURES), 'an island donor keeps the islands\' table'
+    assert dict(stand_in.class_patterns('forest'))['grass'] != dict(stand_in.CLASS_PICTURES)['grass']
+
+
+def test_berry_forest_and_pattern_bush_are_made_by_the_island_rule_after_the_islands_and_viridian_forest_is_not():
+    import import_letsgo_field as field
+    maps = field.world()
+    isles = field.sevii_islands(maps)
+    assert 'berry_forest' in isles and 'pattern_bush' in isles, isles
+    assert 'viridian_forest' not in isles, 'Viridian Forest has its own row'
+    last_island = max(i for i, m in enumerate(isles) if stand_in.secondary(maps[m]) in stand_in.ISLAND_TILESETS[:3])
+    assert min(isles.index('berry_forest'), isles.index('pattern_bush')) > last_island, 'the forests come after the three island groups (SV-C)'
+    for secondary in ('secondary/berry_forest', 'secondary/viridian_forest'):
+        assert secondary in stand_in.YELLOW_GROUND, secondary
+
+
+def test_the_setup_row_names_berry_forest_and_pattern_bush():
+    import json
+    row = json.load(open(os.path.join(HERE, '..', '..', '..', 'installer', 'recipes', 'letsgo_scenery',
+                                      'berry-forest-and-pattern-bush-are-made-from-lets-gos-forest-floor.json'), encoding='utf-8'))
+    assert row['at'] == '1.3.2' and row['areas'] == ['berry_forest', 'pattern_bush']
