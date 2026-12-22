@@ -99,7 +99,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - Viridian Forest has no bare trunks, and no lone fence post or grass tuft stands by itself.
 - Blocked cells hold one hedge, not loose green cubes.
-- Cinnabar's Pokémon Mansion and Saffron City's houses and gate houses are whole buildings, not plain boxes; Route 12's gate has both doors.
+- Cinnabar's Pokémon Mansion is a whole building, not a plain box; Route 12's gate has both doors.
 - No black hollow or lone dark doorway on Route 16; Celadon City's fountain has no stone in it; the Safari Zone's way out has both its doorways.
 - Cave floors lie level with no ragged plates or gaps, cave stairs wear the floor's picture, and cave gates are dark inside.
 - Cave walls have no black gaps at their foot.
@@ -135,6 +135,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: Route 20: grey wedge sheets stand at the sea's horizon.
 - Maps: On a few paths a fence rail, a gate house's edge or a bench hangs over where RED walks (Routes 15 and 17, the Safari Zone).
 - Celadon City: Along the north and south edges a flat lawn can hang over the walked ground.
+- Saffron City: Some houses without a door are rock mounds, and mounds line the streets.
 
 **Not built yet:**
 
