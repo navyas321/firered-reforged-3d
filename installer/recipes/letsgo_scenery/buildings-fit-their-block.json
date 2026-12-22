@@ -23,7 +23,7 @@
     "six_island",
     "three_isle_port",
     "two_island",
-    "viridian_forest"
+    "viridian_forest", "viridian", "route6", "vermilion", "route7"
   ],
   "changes": "A building stands on the whole of the block FireRed draws for it: no house stops short of its door, stands open at its end or has a pillar in its doorway",
   "gains": "whole houses with open doorways",

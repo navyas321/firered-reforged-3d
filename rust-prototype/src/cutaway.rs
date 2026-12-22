@@ -45,6 +45,13 @@ pub fn fades_piece(kind: u32, flat: bool) -> bool {
     fades(kind) && !flat
 }
 
+/// A made roof one walks under (vermilion-awning-hides-red, BUG-1dde2cdc: FireRed's covered way to the S.S. ANNE; the importer names its materials `roof` or
+/// `roof_*`). It is a plain glTF material, which the fade never reached: the striped awning stood whole between the camera and RED. It takes the made rock's
+/// field material (letsgo_material::fade_made_rock) and thins as any other thing on the line to his head.
+pub fn made_roof(material: &str) -> bool {
+    material == "roof" || material.starts_with("roof_")
+}
+
 /// Whether a flat ground or paving piece at height `piece_y` is spared by the fade: only while it lies at or under RED's head. A road or a lawn he walks on is
 /// below his head, so the fade never smears it (Saffron Connection); the grass top of a ledge or a cliff's lip lies ABOVE his head when the camera is
 /// high and he stands in a recess under it (Mt. Ember's outside, a Sevii cave mouth), and spared it hid him whole.
@@ -143,6 +150,19 @@ pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, bu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_roof_one_walks_under_is_one_the_fade_reaches() {
+        for roof in ["roof", "roof_white", "roof_blue", "roof_front_white"] {
+            assert!(made_roof(roof), "{roof}");
+        }
+        for other in ["post", "white", "blue", "counter", "house_roof", ""] {
+            assert!(!made_roof(other), "{other:?}");
+        }
+        // Vermilion (23, 33): the awning two rows south of RED, on the line from the camera to his head, gives way.
+        let (eye, head) = ([23.0, 4.06, 36.6], [23.0, 1.4, 33.0]);
+        assert!(amount(eye, head, [23.0, 2.4, 34.5], 1., false, false) > 0.3);
+    }
+
     #[test]
     fn on_a_ladders_cell_what_stands_between_him_and_the_camera_gives_way() {
         // RED on (5, 5), head 1.15 over the floor; the camera north of him looking south; the ladder's rails on the north half of his cell.
