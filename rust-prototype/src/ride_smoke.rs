@@ -92,7 +92,7 @@ mod road_tests {
     #[test]
     fn the_cycling_road_script_has_its_checks_and_its_ways() {
         let script = cyclingroad_script();
-        assert_eq!(road_checks(&script), 13);
+        assert_eq!(road_checks(&script), 15);
         let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let nobody = Default::default();
         let mut at = ("route16".to_string(), Cell(19, 13));
@@ -206,7 +206,8 @@ enum Step {
     Walk(KeyCode, &'static str, i32, i32),
     /// C19: walk to this cell of this map, the keys chosen over the maps' own cells (`road_way`).
     WalkTo(&'static str, i32, i32),
-    /// C19: hold the key until the attendant speaks: his words must name the BICYCLE; the picture, then the lines are read and he is turned back.
+    /// C19: hold the key until the attendant stops him; his lines are read to the end: they must name CYCLING ROAD (pictured there), and he is still
+    /// in the gate, as he came (on foot or on the ARCANINE), the road not entered.
     TurnedBack(KeyCode, &'static str, &'static str),
     /// C19: no key at all for a second and a half: where the slope takes him.
     LetGo,
@@ -381,6 +382,8 @@ fn trainer_local() -> u16 {
 
 #[derive(Resource, Default)]
 pub(super) struct RideSmoke {
+    /// C19: the attendant's lines of the turning back under way.
+    said: String,
     /// The map `HoldUntilAnswer` started on.
     hold_map: String,
     result: Option<PathBuf>,
@@ -892,6 +895,11 @@ fn cyclingroad_script() -> Vec<Step> {
     let mut v = vec![Step::Wait(40), Step::SetupRoad(false), Step::Wait(60), Step::ScriptsOn];
     v.extend([Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::TurnedBack(ArrowLeft, "road: Route 16's gate turns him back", "ride-road-01-route16-turned-back")]);
     v.extend([Step::Place("route18", 49, 9, Cell(-1, 0)), Step::Scenery, Step::TurnedBack(ArrowLeft, "road: Route 18's gate turns him back", "ride-road-02-route18-turned-back")]);
+    // The same on the ridden ARCANINE (X): FireRed asks for the BICYCLE itself, not for being mounted.
+    v.extend([Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::Press(KeyX), Step::Wait(90), Step::TurnedBack(ArrowLeft, "road: Route 16's gate turns the rider back", "ride-road-01b-route16-rider")]);
+    v.extend([Step::Place("route18", 49, 9, Cell(-1, 0)), Step::Scenery, Step::TurnedBack(ArrowLeft, "road: Route 18's gate turns the rider back", "ride-road-02b-route18-rider")]);
+    // Off the ARCANINE again (X), to walk up to the road with the BICYCLE only in the bag.
+    v.extend([Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::Press(KeyX), Step::Wait(60)]);
     v.extend([Step::SetupRoad(true), Step::Place("route16", 28, 13, Cell(-1, 0)), Step::Scenery, Step::Walk(ArrowLeft, "route16", 0, 19), Step::Wait(60)]);
     v.extend([Step::Check("road: on the BICYCLE on the road"), Step::Shot("ride-road-03-on-the-road")]);
     v.extend([Step::UseBicycle, Step::Wait(60), Step::Check("road: the BICYCLE is not got off"), Step::Shot("ride-road-04-cannot-get-off"), Step::Press(Space), Step::Wait(30)]);
@@ -2248,12 +2256,11 @@ pub(super) fn drive(
             }
         }
         Step::TurnedBack(k, check, name) => {
+            let line = s.game.dialogue.as_ref().map(|d| d.1.join(" ").replace('\n', " "));
             if sm.sub == 0 {
-                if let Some(line) = s.game.dialogue.as_ref().map(|d| d.1.join(" ")) {
-                    let flag = session.state.events.flag_get(firered_native_prototype::riding::FLAG_SYS_ON_CYCLING_ROAD);
-                    sm.check(check, line.contains("BICYCLE") && s.game.mount.is_none() && !flag, format!("{line:?} on {} at {:?}, mount {:?}, flag {flag}", s.game.map, s.game.position, s.game.mount));
-                    shot(sm, &mut c, name);
-                    sm.sub = 1;
+                if line.is_some() {
+                    sm.said.clear();
+                    sm.sub = if s.game.mount.is_some() { 2 } else { 1 };
                     sm.free_for = 0;
                 } else if sm.t > 900 {
                     sm.check(check, false, format!("nobody stopped him: on {} at {:?}", s.game.map, s.game.position));
@@ -2262,12 +2269,26 @@ pub(super) fn drive(
                     keys.press(k);
                 }
             } else {
+                if let Some(line) = line.filter(|l| !sm.said.contains(l.as_str())) {
+                    if line.contains("CYCLING ROAD") {
+                        shot(sm, &mut c, name);
+                    }
+                    sm.said.push_str(&line);
+                    sm.said.push(' ');
+                }
                 let busy = s.game.dialogue.is_some() || s.game.script_locked || s.game.pending_script.is_some() || field.active();
                 sm.free_for = if busy { 0 } else { sm.free_for + 1 };
-                if busy && sm.t % 24 == 12 {
+                if busy && s.game.dialogue.is_some() && sm.t % 48 == 24 {
                     keys.press(KeyCode::Space);
                 }
                 if sm.free_for > 40 {
+                    let flag = session.state.events.flag_get(firered_native_prototype::riding::FLAG_SYS_ON_CYCLING_ROAD);
+                    let as_he_came = s.game.mount.is_some() == (sm.sub == 2);
+                    let ok = sm.said.contains("CYCLING ROAD") && s.game.map.ends_with("_gate_1f") && !flag && as_he_came;
+                    sm.check(check, ok, format!("{:?} on {} at {:?}, mount {:?}, flag {flag}", sm.said, s.game.map, s.game.position, s.game.mount));
+                    sm.next();
+                } else if sm.t > 3000 {
+                    sm.check(check, false, format!("never let go: {:?} on {} at {:?}", sm.said, s.game.map, s.game.position));
                     sm.next();
                 }
             }
