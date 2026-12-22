@@ -636,7 +636,7 @@ def drop_gate_foot(path, door, foot, over=0.3, head=2.0):
     return moved
 
 
-def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(), decks=None, covered=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def plan_walk(fm, files, grid, holes, res, keep=(), dry=False, bed=None, met=(), decks=None, covered=None, lawn=False):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     The cells of `keep` are not filled. A cave has no walk surface: its floor is the plan's (cave_plan.py, D-1352).
