@@ -17,7 +17,7 @@ import world_fit
 
 SIDE = 0.5            # rule b (1): the model's walls stand this near the block's outline on every side
 DOOR_NEAR = 0.3       # rule b (3): and a doorway of its own this near each entry's face
-SCALE_MIN, SCALE_MAX = 0.66, 1.5      # rule c, x and z apart
+SCALE_MIN, SCALE_MAX = 0.7, 1.4       # rule c, x and z apart: no house is squeezed or stretched past these, in any direction
 DOOR_HIGH = 1.85      # rule d
 DOOR_THROUGH = 0.6    # the box goes this far into the building, through the wall
 DOOR_FRONT = 2.0      # and this far in front of it: no pillar or canopy post stands before a door
@@ -489,6 +489,28 @@ def targets(box, houses):
     return out
 
 
+def scales(have, target):
+    """What `fit` stretches walls of box `have` by to take `target`, x and z apart."""
+    return tuple(min(SCALE_MAX, max(SCALE_MIN, (target[i + 1] - target[i]) / (have[i + 1] - have[i]))) for i in (0, 2))
+
+
+def reach(path, ways):
+    """A house the ceiling (SCALE_MAX) leaves short of its box stands against its way in, not in the middle of the box: its wall is on the face walked into."""
+    have = walls_box(read_tris(path))
+    move = [0.0, 0.0]
+    for face, side, _ in ways:
+        for i in (0, 1):
+            if not side[i]:
+                continue
+            edge = have[2 * i] if side[i] > 0 else have[2 * i + 1]
+            short = (face[i] - edge) * -side[i]      # over 0: the wall stands this far behind the face
+            if short > 0.005:
+                move[i] = face[i] - edge
+    if move != [0.0, 0.0]:
+        stretch(path, 1.0, 1.0, *move)
+    return move
+
+
 def fit(path, target, log=print, name=''):
     """Rule c for one building: its walls' box onto `target`, x and z apart. A row too long even at SCALE_MIN is first cut to the whole bays that fit, at a
     pillar's middle, and its end wall is set at the cut."""
@@ -517,8 +539,7 @@ def fit(path, target, log=print, name=''):
             log(f'block_fit: {name}: a row of bays {bay:.2f} wide cut at x {cut:.2f} of {have[0]:.2f}..{have[1]:.2f}, its end wall set there')
             tris = read_tris(path)
             have = walls_box(tris)
-    kx = min(SCALE_MAX, max(SCALE_MIN, width / (have[1] - have[0])))
-    kz = min(SCALE_MAX, max(SCALE_MIN, (target[3] - target[2]) / (have[3] - have[2])))
+    kx, kz = scales(have, target)
     mx, mz = (target[0] + target[1]) / 2.0, (target[2] + target[3]) / 2.0
     ox, oz = (have[0] + have[1]) / 2.0, (have[2] + have[3]) / 2.0
     moved = (kx, kz, mx - ox * kx, mz - oz * kz)
@@ -715,6 +736,8 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None, narrowe
                 filled |= {(x, z) for x, z in cells if have[0] < x < have[1] and have[2] < z < have[3]}
             else:
                 h['stretch'] = fit(h['path'], target, log, name)
+                dx, dz = reach(h['path'], ways)
+                h['stretch'] = (h['stretch'][0], h['stretch'][1], h['stretch'][2] + dx, h['stretch'][3] + dz)
                 close_ends(h['path'], log, name, floor)
                 close_halls(h['path'], ways, log, name, floor)
                 filled |= {(x, z) for x, z in cells if target[0] < x < target[1] and target[2] < z < target[3]}
@@ -732,6 +755,8 @@ def run(mid, fm, houses, log=print, ours=None, unhoused=(), ground=None, narrowe
         target = (min(xs), max(xs), min(zs), max(zs))
         if any(abs(a - b) > 0.05 for a, b in zip(have, target)):
             h['stretch'] = fit(h['path'], target, log, f'{mid}: building of entry {h["entries"][0]["cells"][0]}')
+            dx, dz = reach(h['path'], ways)
+            h['stretch'] = (h['stretch'][0], h['stretch'][1], h['stretch'][2] + dx, h['stretch'][3] + dz)
         for way in ways:
             open_way(h['path'], *way, floor=floor_at(way))
         fitted.append(h)

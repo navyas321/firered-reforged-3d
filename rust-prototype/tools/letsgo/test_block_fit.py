@@ -83,7 +83,7 @@ def test_two_houses_on_one_block_fill_it_and_every_way_in_is_open(tmp_path):
     warps = {(1, 4): 0x62, (8, 4): 0x63, (1, 11): 0x62, (8, 11): 0x63}
     fm = _map(rows, warps)
     north = _glb(tmp_path / 'a.glb', _house(1.7, 7.2, 0.6, 6.6))
-    south = _glb(tmp_path / 'b.glb', _house(1.6, 7.8, 8.8, 12.2))
+    south = _glb(tmp_path / 'b.glb', _house(1.6, 7.8, 8.6, 12.2))      # (deep enough to take its half at the 1.4 ceiling)
     houses = [dict(path=north, entries=[_entry([(1, 4)]), _entry([(8, 4)])], doors=[]),
               dict(path=south, entries=[_entry([(1, 11)]), _entry([(8, 11)])], doors=[])]
     cells, fitted = block_fit.run('made_up', fm, houses, log=lambda *a: None)
@@ -500,3 +500,53 @@ def test_a_doorless_house_joined_to_a_wide_model_is_still_built():
     assert not joined & set(doorless_houses.blocks(fm, entries, taken)), 'the models as they stand hide them'
     kept = block_fit.cells_kept(fm, entries, covers, ours=imp._block_tiles(maps))
     assert joined <= set(doorless_houses.blocks(fm, entries, kept)), sorted(taken - kept)[:8]
+
+
+def test_every_houses_scale_on_every_map_lies_between_the_floor_and_the_ceiling(monkeypatch):
+    """Owner's look: a house squeezed to 0.16 or 0.3 of its depth is a wrong picture. Every doorless block and every door's block of every map, against a wide
+    house (8 x 4) and a small one (3 x 2)."""
+    import json
+    import os
+    import pytest
+    import doorless_houses
+    import game_data
+    import import_letsgo_field as imp
+    import world_fit
+    path = game_data.data_file('world.json', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+    if not os.path.exists(path):
+        pytest.skip('no world.json made here')
+    maps = {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    size = []
+    monkeypatch.setattr(imp, 'building_parts', lambda models, rec, d: [dict(key=1, tris=[('wall', ((0.0, 0.0, 0.0), (size[-1][0], 1.0, 0.0), (size[-1][0], 1.0, size[-1][1])))])])
+    monkeypatch.setattr(imp, 'building_of', lambda models, rec, d: {1})
+    monkeypatch.setattr(imp.world_fit, 'door_face', lambda d: (size[-1][0] / 2, size[-1][1]))
+    monkeypatch.setattr(imp.area_rules, 'placed_cells', lambda *a, **k: ([], 0.0))
+    seen = 0
+    for mid, fm in maps.items():
+        if fm.get('indoor'):
+            continue
+        entries = [e for e in world_fit.entries(fm, maps) if e['kind'] != 'cave']
+        boxes = [(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5) for x0, x1, z0, z1 in doorless_houses.blocks(fm, entries)]
+        for e in entries:
+            block = block_fit.building_block(fm, e, entries)
+            box = block and block_fit.target_box(block, [block_fit.faces(fm, e)])
+            if box:
+                boxes.append(box)
+        for box in boxes:
+            share = (int(box[0] + 0.5), int(box[1] - 0.5), int(box[2] + 0.5), int(box[3] - 0.5))
+            for w, d in ((8.0, 4.0), (3.0, 2.0)):
+                size.append((w, d))
+                got = imp.doorless_copy(None, ({}, dict(opening='down')), dict(cells=[(0, 0)], doorless=share), fm, None)
+                for k in (*got['axis'], *block_fit.scales((0.0, w, 0.0, d), box)):
+                    assert block_fit.SCALE_MIN <= k <= block_fit.SCALE_MAX, (mid, box, w, d, k)
+                assert (w * got['axis'][0] - got.get('cut', (0, 0))[0]) <= share[1] - share[0] + 1 + 1e-6, (mid, box, got)
+                seen += 1
+    assert seen > 100 and (block_fit.SCALE_MIN, block_fit.SCALE_MAX) == (0.7, 1.4)
+
+
+def test_a_placement_too_big_for_its_block_loses_a_slice_and_keeps_its_front(tmp_path):
+    import import_letsgo_field as imp
+    path = _glb(tmp_path / 'c.glb', _house(0.0, 8.0, 0.0, 4.0))
+    imp.cut_to_block(path, dict(cut=(2.0, 1.0), dst=(4.0, 4.0)))
+    x0, x1, z0, z1 = _walls(path)
+    assert abs(x0 - 1.0) < 0.05 and abs(x1 - 7.0) < 0.05 and abs(z1 - 4.0) < 0.05 and abs(z0 - 1.0) < 0.05, (x0, x1, z0, z1)
