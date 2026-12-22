@@ -3484,6 +3484,22 @@ def _made_parts(out, parts):
                     nr += [nn] * 4
                     idx += [base, base + 1, base + 2, base, base + 2, base + 3]
                 continue
+            if solid[0] == "prism":      # a box sheared in y: from z `za` (bottom ya0, top ya1) to z `zb` (bottom yb0, top yb1), x0 to x1
+                _, x0, x1, za, ya0, ya1, zb, yb0, yb1 = solid
+                c = [(x, y, z) for x in (x0, x1) for z, ys in ((za, (ya0, ya1)), (zb, (yb0, yb1))) for y in ys]      # index 4*x + 2*z + y
+                for face in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (1, 5, 7, 3), (0, 2, 6, 4)):
+                    q = [c[i] for i in face]
+                    u, v = [q[2][k] - q[0][k] for k in range(3)], [q[3][k] - q[1][k] for k in range(3)]
+                    nn = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+                    mid = [sum(p[k] for p in q) / 4 - sum(p[k] for p in c) / 8 for k in range(3)]
+                    if sum(a * b for a, b in zip(nn, mid)) < 0:
+                        q, nn = q[::-1], [-a for a in nn]
+                    ln = math.hypot(*nn) or 1.0
+                    base = len(pos)
+                    pos += q
+                    nr += [tuple(a / ln for a in nn)] * 4
+                    idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+                continue
             lo, hi = solid
             for axis, sign in ((0, -1), (0, 1), (1, -1), (1, 1), (2, -1), (2, 1)):
                 n = [0.0, 0.0, 0.0]
@@ -3696,6 +3712,19 @@ def _escalator(out, w, d, colour, up, treads=None, rise=None):
     n = treads or ESCALATOR_TREADS
     dz = d / n
     sign = 1.0 if up else -1.0
+    if up:
+        # BUG-1f1cbd9d: the treads between two smooth sides that slope with the flight, a rail over each. Blocks to the floor with a rail block over
+        # each tread stood as a bare saw tooth.
+        high = rise or ESCALATOR_RISE
+        step = high / n
+        treads = [((-hx * 0.8, max(0.0, step * i - 0.04), hz - (i + 1) * dz), (hx * 0.8, step * (i + 1), hz - i * dz)) for i in range(n)]
+        front, back = step + 0.02, high + step + 0.02      # the sides' tops: a line over every tread's nose
+        sides = [("prism", x - 0.06, x + 0.06, hz, 0.0, front, -hz, 0.0, back) for x in (-hx * 0.9, hx * 0.9)]
+        rails = [("prism", x - 0.06, x + 0.06, hz, front + 0.55, front + 0.65, -hz, back + 0.55, back + 0.65) for x in (-hx * 0.9, hx * 0.9)]
+        rails += [((x - 0.03, front - 0.05, hz - 0.08), (x + 0.03, front + 0.56, hz - 0.02)) for x in (-hx * 0.9, hx * 0.9)]
+        rails += [((x - 0.03, back - 0.05, -hz + 0.02), (x + 0.03, back + 0.56, -hz + 0.08)) for x in (-hx * 0.9, hx * 0.9)]
+        return _made_parts(out, [("treads", tone(colour, (0.72, 0.72, 0.76, 1.0), 1.15), treads), ("sides", tone(colour, (0.42, 0.42, 0.46, 1.0), 0.65), sides),
+                                 ("rails", tone(colour, (0.20, 0.20, 0.24, 1.0), 0.4), rails)])
     treads, rails = [], []
     for i in range(n):
         z1 = hz - i * dz

@@ -202,6 +202,26 @@ def test_a_flight_on_one_cell_of_run_is_stairs_not_a_ladder(monkeypatch):
     assert len(treads) >= 3 and 0.5 <= top <= 1.0 + 1e-9, top
 
 
+def test_a_flight_has_smooth_sides_not_a_saw_tooth(tmp_path):
+    """BUG-1f1cbd9d: the made flight's side was a stack of blocks, one a tread, with a rail block over each: a bare grey saw tooth in the Centers and the
+    gates. Its outer sides are one straight slope, and its treads are a lighter tone than the sides."""
+    for maker, w, d in ((rooms.escalator_up_piece, 0.8, 2.0), (rooms.stairs_up_piece, 3.0, 5.0)):
+        out = str(tmp_path / (maker.__name__ + '.glb'))
+        maker(out, w, d)
+        j, blob = rooms.scene_pieces._read_glb(out)
+        edge, top = max(abs(v) for a in j["accessors"] if a["type"] == "VEC3" and "max" in a for v in (a["min"][0], a["max"][0])), {}
+        for mesh in j["meshes"]:
+            for v in rooms.scene_pieces._values(j, blob, mesh["primitives"][0]["attributes"]["POSITION"])[0]:
+                if abs(abs(v[0]) - edge) < 1e-6:
+                    z = round(v[2], 3)
+                    top[z] = max(top.get(z, -9.0), v[1])
+        (za, ya), (zb, yb) = min(top.items()), max(top.items())
+        off = max(abs(y - (ya + (yb - ya) * (z - za) / (zb - za))) for z, y in top.items())
+        assert off < 1e-3, (maker.__name__, off, sorted(top.items()))
+        tone = {m["name"]: sum(m["pbrMetallicRoughness"]["baseColorFactor"][:3]) for m in j["materials"]}
+        assert tone["treads"] > tone["sides"] + 0.3, tone
+
+
 def test_every_gate_flight_is_the_one_plan_the_piece_is_made_for_and_the_table_makes_it():
     t = table()
     plans = json.load(open(os.path.join(PROTO, "room-plans.json"), encoding="utf-8"))
