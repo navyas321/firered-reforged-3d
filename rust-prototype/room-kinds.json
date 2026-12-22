@@ -3702,7 +3702,6 @@
     "2c3",
     "2c4",
     "2b9",
-    "36a",
     "34d",
     "34e",
     "34f",
@@ -3711,7 +3710,7 @@
     "357"
    ],
    "kind": "elevator door",
-   "note": "orange double door with its frame (36a lamp post beside it)"
+   "note": "orange double door with its frame"
   },
   {
    "tileset": "secondary/trainer_tower",
@@ -3767,7 +3766,8 @@
    "tileset": "secondary/trainer_tower",
    "ids": [
     "368",
-    "369"
+    "369",
+    "36a"
    ],
    "kind": "lamp post",
    "note": "lamp on a post (roof)"

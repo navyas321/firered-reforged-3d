@@ -1984,6 +1984,11 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     out.pieces = out.pieces.into_iter().flat_map(one_to_a_pot).collect();
+    // trainer-tower-roof-block: an aerial stands on its foot, the lower of its two cells; its shaft is drawn over the sky in the upper one.
+    for p in out.pieces.iter_mut().filter(|p| p.kind == "lamp post") {
+        let low = p.cells.iter().map(|c| c.1).max().unwrap_or(0);
+        p.rect.lo[1] = p.rect.lo[1].max(low as f32 - 0.5);
+    }
     out
 }
 
@@ -3564,6 +3569,19 @@ mod tests {
                 .collect();
             assert!(open.is_empty(), "{name}: columns with no back wall: {open:?}");
         }
+    }
+
+    /// trainer-tower-roof-block (BUG-2f7c85f3): FireRed's two aerials stand on the same row, each on its foot, and the lift's doors are the three
+    /// cells beside the right one, not the aerial's cell too.
+    #[test]
+    fn the_towers_roof_has_its_two_aerials_on_their_feet_and_the_lift_beside() {
+        let w = world();
+        let p = plan(w.maps.iter().find(|m| m.source == "TrainerTower_Roof").unwrap());
+        let mut posts: Vec<(i32, f32)> = p.pieces.iter().filter(|q| q.kind == "lamp post").map(|q| (q.cells[0].0, q.rect.centre()[1].round())).collect();
+        posts.sort_by_key(|q| q.0);
+        assert_eq!(posts, vec![(6, 4.0), (11, 4.0)]);
+        let door = p.pieces.iter().find(|q| q.kind == "elevator door").expect("the lift");
+        assert!(door.cells.iter().all(|c| c.0 >= 12), "{:?}", door.cells);
     }
 
     /// lavender-cabinets (BUG-88264516): FireRed's two blue cabinets are two cells each; neither is a block of wall.
