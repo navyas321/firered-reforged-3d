@@ -207,9 +207,17 @@ def sample_height(p, c, i, j):
 
 
 def grid_of(fm, p):
-    """The walked height of every sample of the map as the plan has it (rows of samples), None where the cell has no top."""
+    """The walked height of every sample of the map as the plan has it (rows of samples), None where nobody walks. A shaft has no top but is walked (one arrives
+    standing on a ladder's cell): it takes its level."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    return [[sample_height(p, (i // RES, j // RES), i % RES, j % RES) for i in range(w * RES)] for j in range(h * RES)]
+
+    def at(i, j):
+        c = (i // RES, j // RES)
+        if p['kind'][c] == 'shaft' and c in p['level']:
+            return p['height'][p['level'][c]]
+        return sample_height(p, c, i % RES, j % RES)
+
+    return [[at(i, j) for i in range(w * RES)] for j in range(h * RES)]
 
 
 def faces(fm, p, rock=None, made=False):
@@ -218,7 +226,8 @@ def faces(fm, p, rock=None, made=False):
     how high the model's rock stands over the line behind that side, or None. `made`: a made cave, whose wall stands on the cell line."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     kind, top = p['kind'], p['top']
-    grid = grid_of(fm, p)
+    w_, h_ = w * RES, h * RES
+    grid = [[sample_height(p, (i // RES, j // RES), i % RES, j % RES) for i in range(w_)] for j in range(h_)]     # the tops alone
     out, water = {}, []
     add = lambda k, q: out.setdefault(k, []).append(q)
     wall_height = 1.0

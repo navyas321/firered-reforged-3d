@@ -84,11 +84,12 @@ def test_the_laid_floor_has_one_face_a_sample_and_every_step_is_closed(tmp_path)
                     found.add(round(ay, 3))
         return found
 
+    assert grid[1 * 4][3 * 4] == p['height'][p['level'][(3, 1)]], 'one arrives standing on the shaft: it is walked at its level'
     bottoms = [c for c, k in p['kind'].items() if k in ('shaft', 'pit')]
     for j, row in enumerate(grid):
         for i, y in enumerate(row):
             x, z = (i + 0.4) / 4 - 0.5, (j + 0.6) / 4 - 0.5
-            if y is not None:
+            if y is not None and p['kind'][(i // 4, j // 4)] != 'shaft':
                 assert len(over(x, z)) == 1 and abs(next(iter(over(x, z))) - y) <= 0.004, (i, j, y, over(x, z))
     for c in bottoms:
         assert over(c[0] + 0.02, c[1] + 0.01) == {round(p['height'][p['level'][c]] - 0.9, 3)}, 'a shaft and a pit have a bottom and no top'
@@ -101,7 +102,7 @@ def test_the_laid_floor_has_one_face_a_sample_and_every_step_is_closed(tmp_path)
     loose = []
     for j, row in enumerate(grid):
         for i, y in enumerate(row):
-            if y is None:
+            if y is None or p['kind'][(i // 4, j // 4)] == 'shaft':
                 continue
             x0, z0 = i / 4 - 0.5, j / 4 - 0.5
             for side, a, b in (((0, -1), (x0, z0), (x0 + .25, z0)), ((0, 1), (x0, z0 + .25), (x0 + .25, z0 + .25)),
