@@ -2,6 +2,7 @@
 import json
 import struct
 
+from moves import lg_particles
 from world import made_effects
 
 
@@ -19,21 +20,24 @@ def test_a_placed_effect_is_written_in_the_zone_s_cells():
         {'name': 'ef_env_silph_fountain', 'file': JET, 'at': [1.0, 0.0, 1.0], 'turn': 0.0, 'scale': [0.8, 1.0, 0.8], 'when': 'ba58a12ca45ea290'}]
 
 
-def one_emitter():
+def one_emitter(once):
+    """A particle file of one emitter block (the moves' reader takes 0x1088 bytes of it), marked to fire once or not."""
     def section(tag, size, child=None, data=0x20):
         none = 0xFFFFFFFF
         return tag.encode() + struct.pack('<IIIIIIHH', size, none if child is None else child, none, none, data, 0, 0, 0)
-    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + 0xa80) + bytearray(0xa80)
+    block = bytearray(lg_particles.BLOCK)
+    block[lg_particles.ONCE] = once
+    d = bytearray(0x40) + section('ESET', 0x40, child=0x20, data=0x100) + section('EMTR', 0x20 + len(block)) + block
     d[0:4] = b'VFXB'
     d[0x40 + 0x100 + 0x10:0x40 + 0x100 + 0x14] = b'fire'
     d[0x80 + 0x10:0x80 + 0x14] = b'ring'
     return bytes(d)
 
 
-def test_every_effect_a_zone_places_is_read_once(tmp_path):
+def test_every_effect_a_zone_places_is_made_once_in_the_player_s_form(tmp_path):
     romfs, world = tmp_path / 'romfs', tmp_path / 'world'
     (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a').mkdir(parents=True)
-    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter())
+    (romfs / 'bin' / 'field' / 'effect' / 'particle' / 'a' / 'ef_a.ptcl').write_bytes(one_emitter(0))
     (world / 'zones').mkdir(parents=True)
     here = {'name': 'ef_a', 'file': 'bin/field/effect/particle/a/ef_a.ptcl'}
     gone = {'name': 'ef_b', 'file': 'bin/field/effect/particle/b/ef_b.ptcl'}
@@ -43,5 +47,6 @@ def test_every_effect_a_zone_places_is_read_once(tmp_path):
     said = []
     made_effects.make(str(romfs), str(world), log=said.append)
     out = json.loads((world / 'effects.json').read_text())
-    assert list(out['effects']) == ['ef_a'] and [(e['set'], e['name']) for e in out['effects']['ef_a']['emitters']] == [('fire', 'ring')]
-    assert out['not_made'] == ['ef_b'] and len(said) == 1
+    assert list(out['effects']) == ['ef_a'] and out['not_made'] == ['ef_b'] and len(said) == 1
+    (e,) = out['effects']['ef_a']['emitters']
+    assert e['name'] == 'ring' and e['loop'] is True and 'life' in e and 'slots' not in e
