@@ -347,7 +347,7 @@ def story_leaks(maps, zones, layers):
                 for start in (c for c in from_zone if c not in shut):
                     far.update(anchors.distances(walked - shut, start, zone["ledges"]))
                 for b, (to_fr, to_zone) in sorted(ways.items()):
-                    if b != a and any(met(full, c, fr) for c in to_fr) and not any(met(cut, c, fr) for c in to_fr) and any(met(far, c, walked) for c in to_zone):
+                    if b != a and (b.startswith("the ") or not checks.felled(place, line)) and any(met(full, c, fr) for c in to_fr) and not any(met(cut, c, fr) for c in to_fr) and any(met(far, c, walked) for c in to_zone):
                         found = {"place": name, "line": ident, "layer": layer, "sources": [c for c in from_zone if c not in shut],
                                  "sinks": [c for c in to_zone], "floor": walked, "shut": shut,
                                  "jumps": [((c[0] - d[0], c[1] - d[1]), (c[0] + d[0], c[1] + d[1])) for c, d in zone["ledges"].items()]}
