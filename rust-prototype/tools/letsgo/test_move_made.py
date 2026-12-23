@@ -159,3 +159,21 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         return move(*hit, unread=['0x99'] if number == 2 else []), files, {}
 
     assert made.whole_list(range(1, 6), {1, 2}.__contains__, {2, 3, 4}.__contains__, read) == ([1], [3])
+
+
+def test_a_models_animation_steps_pass_when_they_name_its_own_clip_from_its_start():
+    def move(*more):
+        steps = [{'do': 'model', 'at': 33, 'to': 50, 'handle': 4, 'file': 'made_hand.gfbmdl'}]
+        return {'steps': steps + [dict(at=33, to=50, handle=4, **m) for m in more], 'unread': []}
+
+    models = {'made_hand.gfbmdl': 'made/models/made_hand.glb'}
+    own = [{'do': 'model_clip', 'file': 'made_hand.gfbanmcfg'}, {'do': 'model_state', 'state': 'made_hand'}]
+    assert made.lacks(move(*own), {}, models) == []
+    assert made.lacks(move({'do': 'model_clip', 'index': 0}), {}, models) == []         # Brilliant Diamond's: the first
+    for other in ({'do': 'model_clip', 'file': 'made_foot.gfbanmcfg'}, {'do': 'model_clip', 'index': 1},
+                  {'do': 'model_state', 'state': 'made_open'}, {'do': 'model_state'}):
+        assert made.lacks(move(other), {}, models) == ['step ' + other['do']]
+    late = {'steps': move()['steps'] + [{'do': 'model_clip', 'at': 40, 'to': 50, 'handle': 4, 'file': 'made_hand.gfbanmcfg'}], 'unread': []}
+    assert made.lacks(late, {}, models) == ['step model_clip']
+    stray = {'steps': move()['steps'] + [{'do': 'model_clip', 'at': 33, 'to': 50, 'handle': 9, 'file': 'made_hand.gfbanmcfg'}], 'unread': []}
+    assert made.lacks(stray, {}, models) == ['step model_clip']

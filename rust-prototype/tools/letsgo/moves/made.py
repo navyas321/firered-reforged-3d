@@ -104,6 +104,18 @@ STOOD_IN = frozenset(('damage',))
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
 
+def own_clip(step, steps):
+    """Whether a `model_clip` or `model_state` step asks for what the player does anyway: the model's one animation, its own by
+    name (Let's Go) or the first (Brilliant Diamond), from the frame the model starts."""
+    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle') and m['at'] == step['at']), None)
+    if not model:
+        return False
+    own = model['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0]
+    if step['do'] == 'model_state':
+        return step.get('state') == own
+    return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
+
+
 def lacks(move, files, models):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
@@ -113,6 +125,8 @@ def lacks(move, files, models):
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
+        elif do in ('model_clip', 'model_state') and own_clip(step, move['steps']):
+            pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'turn_special' and step.get('spot') == 1) and not (
                 do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):

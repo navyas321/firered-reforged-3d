@@ -98,3 +98,9 @@ def test_record_0xbc_gives_each_hits_own_frames():
     move = lg.read(timeline(record(0, 0, 0, 0xbc, words)), 3)
     assert move['hits'] == [[0, 60], [64, 102]] and move['unread'] == [] and move['steps'] == []
     assert 'hits' not in lg.read(timeline(record(0, 0, 0, 0xbc, (0,) * 12)), 3)
+
+
+def test_a_models_state_record_carries_the_name_it_gives():
+    move = lg.read(timeline(record(33, 50, 4, 0x4d, (0, 0, 0, 0), text='data:/bin/battle/waza/model/made/made_hand.gfbmdl'),
+                            record(33, 50, 4, 0x6a, text='made_hand', text_size=64)), 7)
+    assert [(s['do'], s.get('state')) for s in move['steps']] == [('model', None), ('model_state', 'made_hand')]

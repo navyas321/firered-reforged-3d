@@ -8,6 +8,7 @@ import lg_timeline as timeline
 from . import form
 
 TEXT = {0x36: 256, 0x4d: 256, 0x67: 256}
+STATE = 0x6a            # the name of the animation a model is in: its own where it has one
 
 
 def _int(w):
@@ -48,7 +49,11 @@ def step(record):
         base.update(do=kind.do, handle=record.track & 0xFFFF)
     else:
         base.update(do=kind.do)
-    if record.op in TEXT:
+    if record.op == STATE:
+        name = _name(record, 64)
+        if name:
+            base['state'] = name
+    elif record.op in TEXT:
         name = _name(record)
         if name is None:
             return None
