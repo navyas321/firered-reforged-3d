@@ -8405,6 +8405,13 @@ def room_names(world):
     return {m["id"]: m["source"] for m in world["maps"]}
 
 
+def longest_rooms_first(maps_):
+    """par.run_ordered's `longest_first` for the rooms (maps_: world.json's maps): the cells of FireRed's plan times the things that stand in
+    it (its cells that are not open floor), so a gym or a store floor does not start last and end the stage alone. No file depends on the order."""
+    size = {m["source"]: len(m["tiles"]) * len(m["tiles"][0]) * (1 + sum(c != "." for row in m["tiles"] for c in row)) for m in maps_}
+    return lambda row: size.get(row["map"], 0)
+
+
 def rooms_to_update(named, known, old, room_of=None):
     """D-1108: the rooms Setup's update names (FR3D_LETSGO_ROOMS) are made over the rooms the game has, every other room kept as it is.
     Returns the set of rooms to make, or None for a whole run: no room named, a room this importer does not know (a row written before
@@ -8542,7 +8549,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             t = timing_of(made, row["map"])
             if t:
                 log(time_line(*t))
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms')
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True, gate='rooms',
+                                  longest_first=longest_rooms_first(load_json(game_data.data_file("world.json", proto))["maps"]))
 
         def make(row):
             with par.pool(1, _start_worker, (romfs, out, proto, work)) as ex:

@@ -21,7 +21,7 @@ import shutil
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import anim_names, bntx, char2glb, gfbanm, gfpak
+import anim_names, bntx, char2glb, gfbanm, gfpak, model_records
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -221,6 +221,12 @@ def own_balls(romfs, models, entries, clips, failed):
         made = []
         for kind, (_, source, _, _) in sorted(OWN_BALLS.items()):
             key = 'ball_' + kind
+            held = model_records.kept(models, 'lg-' + key)
+            if held:
+                entries[key] = held
+                made.append(key)
+                print(key, 'in its own colours')
+                continue
             entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
             dst = os.path.join(models, entry['file'].split('/', 1)[1])
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -246,6 +252,7 @@ def own_balls(romfs, models, entries, clips, failed):
             entry.pop('height', None)
             entry.pop('scale', None)
             entries[key] = entry
+            model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
             made.append(key)
             print(key, 'in its own colours, clips', info['clips'])
         return made
@@ -270,6 +277,12 @@ def main(romfs):
         if not os.path.exists(src):
             failed.append((key, 'no pack %s' % pack))
             continue
+        held = model_records.kept(models, 'lg-' + key)
+        if held:
+            entries[key] = held
+            made.append(key)
+            print(key)
+            continue
         entry = entries.get(key) or {'key': key, 'file': 'models/%s/%s.glb' % (key, key)}
         dst = os.path.join(models, entry['file'].split('/', 1)[1])
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -288,13 +301,16 @@ def main(romfs):
         entry.pop('height', None)
         entry.pop('scale', None)
         entries[key] = entry
+        model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
         made.append(key)
         print(key, 'clips', info['clips'])
     made_own = own_balls(romfs, models, entries, clips, failed)
     made += made_own
     # Keep the manifest's order: the entries already there first, the balls after.
     keys = [e['key'] for e in manifest] + [k for k in entries if k not in {e['key'] for e in manifest}]
-    json.dump([entries[k] for k in keys], open(manifest_path, 'w', encoding='utf8'), indent=2)
+    with open(manifest_path + '.tmp', 'w', encoding='utf8') as f:
+        json.dump([entries[k] for k in keys], f, indent=2)
+    os.replace(manifest_path + '.tmp', manifest_path)
     for key, why in failed:
         print(key, 'not imported (drawn as the POKE BALL):', why)
     print('balls: %d of %d ball models made' % (len(made), len(BALLS) + len(OWN_BALLS)))

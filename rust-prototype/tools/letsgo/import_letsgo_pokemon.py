@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names, stride_speed, ride_rule, par, game_data
+import gfpak, char2glb, anim_names, stride_speed, ride_rule, par, game_data, model_records
 
 LAST_DEX = 151
 
@@ -307,7 +307,9 @@ def make_kind(job):
                                        ride_low_m=info['ride_low_m'], ride_top_m=info['ride_top_m'])))
             ops.append(('update', dict(ride_s={c: round(max(1, a['frames'] - 1) / float(a['fps'] or 30), 4) for c, a in clips.items() if c.startswith('Ride') and a is not None})))
         sizes += os.path.getsize(dst)
-        return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
+        got = dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=None)
+        model_records.keep(models, 'lg-' + key, got, ['%s/%s.glb' % (key, key)] + (['%s/%s_shiny.glb' % (key, key)] if os.path.exists(sdst) else []))
+        return got
     except Exception as e:  # one bad pack must not stop the other 150
         return dict(key=key, ops=ops, size=sizes, moves=moves, height=height, error=str(e)[:120] or type(e).__name__)
 
@@ -386,7 +388,8 @@ def main(romfs, only=None):
     # The kinds are made by every core but one (FR3D_IMPORT_WORKERS=1: by this one, in order). What each does to the manifest is applied
     # after, in the kinds' own order, so the list and each entry's keys come out as they did one after another: the manifest is the one a
     # single core makes.
-    results = par.run_ordered(make_kind, [(romfs, models, k) for k in todo], finished=progress, memory=True)
+    # A kind a stopped Setup finished (one record for the model and its shiny one) is taken as it is.
+    results = model_records.run(make_kind, [(romfs, models, k) for k in todo], ['lg-' + k['key'] for k in todo], models, progress, memory=True)
     for made in results:
         apply_made(manifest, by_key, made)
         sizes += made['size']
