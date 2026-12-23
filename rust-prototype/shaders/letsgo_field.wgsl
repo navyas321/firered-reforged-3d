@@ -181,6 +181,8 @@ const SOIL_LO: f32 = 0.4;
 const SOIL_HI: f32 = 0.8;
 const SOIL_AMP: f32 = 0.4;
 const SOIL_CLOUD_SCALE: f32 = 0.25;
+// 2.0.0: repeats of the ground's blend picture per world unit (one cell): one picture over eight cells. Our scale: the material names none.
+const GROUND_MIX_SCALE: f32 = 0.125;
 // A Let's Go hedge (letsgo_material.rs F_HEDGE, FieldTreeShader01): its cards take the material's rim colour (foliage_shading).
 const F_HEDGE: u32 = 268435456u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
@@ -641,6 +643,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(in.world_normal);
         pbr_input.world_normal = normalize(in.world_normal);
     }
+#ifdef VERTEX_UVS_A
+    // 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by GrassBlendTex (slot 4, grey): GrassTex02 (slot 1) over the
+    // grass (white.w 1), GroundTex02 (slot 3) over the soil (2). letsgo_material::ground_mix.
+    if (lg.kind == 1u && lg.white.w > 0.5) {
+        let n = srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r;
+        var second: vec3<f32>;
+        if (lg.white.w > 1.5) {
+            second = textureSample(t3_tex, t3_smp, in.uv).rgb;
+        } else {
+            second = textureSample(t1_tex, t1_smp, in.uv).rgb;
+        }
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, second, n), pbr_input.material.base_color.a);
+    }
+#endif
 #ifdef VERTEX_UVS_B
     // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
     if (lg.kind == 1u && lg.rim.w > 0.5) {

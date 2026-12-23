@@ -46,7 +46,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 35
+MADE = 36
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -231,6 +231,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         else:
             first = gf2glb.tex_name(model, source, sampler) if sampler else None
         lg = gf2glb.lg_extras(shim, model, source, shader, pictures.texdir, first)
+        ground = shader.startswith('FieldGroundShader')
+        if ground and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
+            lg['mix'] = 1      # Let's Go lays GrassTex02 over the first grass by GrassBlendTex (the game: letsgo_material::ground_mix)
         if scenery_kinds.is_foliage(source['name']):
             lg['foliage'] = 1
         for slot in mips.RAMP_SLOTS.get(lg['kind'], ()):      # a light ramp is read clamped: a texture of its own, the picture's other wearers keep theirs
@@ -359,6 +362,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 if (mid_, 'soil') not in made:
                     layer = dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_soil', alphaMode='BLEND')
                     layer.pop('alphaCutoff', None)
+                    lg = {k: v for k, v in layer['extras']['lg'].items() if k != 'mix'}
+                    if lg['tex'][3] >= 0 and lg['tex'][4] >= 0:
+                        lg['mix'] = 2      # the soil's own second picture, GroundTex02
+                    layer['extras'] = dict(layer['extras'], lg=lg)
                     if opened_by(index):
                         lg = layer['extras']['lg']
                         mask_at = next(m_['texture'] for m_ in layer['extras']['lg_world']['maps'] if m_['slot'] == 'BlendTex')
