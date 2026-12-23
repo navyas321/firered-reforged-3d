@@ -83,6 +83,15 @@ def lay(files, infos, out_dir):
                 picture['linear'] = True
 
 
+def split(numbers, lets_go_has, diamond_has):
+    """(Let's Go's, Brilliant Diamond's, ours) of the game's move `numbers`: a move Let's Go made is Let's Go's, any other that
+    Brilliant Diamond made is its, the rest keep our look (the owner's rule)."""
+    lg_list, bd_list, ours = [], [], []
+    for n in numbers:
+        (lg_list if lets_go_has(n) else bd_list if diamond_has(n) else ours).append(n)
+    return lg_list, bd_list, ours
+
+
 def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None):
     """Writes made/<number>.json for Brilliant Diamond's `moves`: `sequence(number)` gives a move's commands (bd.load),
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
