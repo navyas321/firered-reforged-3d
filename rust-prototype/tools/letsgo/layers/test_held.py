@@ -214,3 +214,9 @@ def test_a_story_line_walked_round_over_a_ledge_is_sealed_at_the_way_round():
     leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": floor, "shut": {(2, 0)},
             "jumps": [((1, 0), (1, 2)), ((3, 2), (3, 0))]}
     assert close.seal(leak) == [(1, 0)], "the cell one hops from, beside the line"
+
+
+def test_a_story_line_is_never_sealed_with_another_lines_cell():
+    layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}, {"events": ["u"], "cells": [[2, 1]]}]}
+    leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": {(x, y) for x in range(5) for y in range(2)}, "shut": {(2, 0)}}
+    assert (2, 1) not in close.seal(leak) and close.seal(dict(leak, sources=[(0, 0)])) is not None

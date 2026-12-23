@@ -286,3 +286,18 @@ def test_a_guard_in_a_booth_nobody_can_enter_stands_behind_lets_gos_counter(tmp_
     got = plan.run(str(tmp_path / "lg"), {m["id"]: m for m in (town, fr)}, str(tmp_path / "rows"), None)
     at = got.places["made_house"].anchored.cells["npc:1"]
     assert at in ((1, 1), (3, 1)), "behind the counter, not %s" % (at,)
+
+
+def test_no_furniture_of_fire_red_s_answers_on_the_counter_one_stands_behind(tmp_path):
+    """Four Island's Day Care: the PC's answer lay on the woman's counter and nobody could talk to her."""
+    fr = firered("made_house", "made_town", [{"local_id": 1, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_POLICEMAN"}])
+    for i in (2, 7, 12, 18, 19):
+        fr["cells"][i] = 0x3400
+    fr["behaviors"][7], fr["behaviors"][12] = 0x80, 0x83
+    world(tmp_path, furniture=())
+    zone = made_zone("made002", "made_town", [2, 2], [{"id": "made002:person:0", "kind": "person", "cell": [1, 2], "facing": "south"}])
+    zone.update(cells=["#####", "#.#.#", "#...#", "##.##"], furniture=[{"name": "made/counter_set/counter_01", "cells": [[2, 1]]}])
+    put(tmp_path / "lg" / "zones" / "made002.json", zone)
+    got = plan.run(str(tmp_path / "lg"), {m["id"]: m for m in (firered("made_town", "made_house"), fr)}, str(tmp_path / "rows"), None)
+    acts_ = got.places["made_house"].acts
+    assert [a["behavior"] for a in acts_ if a["cell"] == (2, 1) or a["cell"] == [2, 1]] == [128], acts_
