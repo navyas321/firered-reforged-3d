@@ -7004,9 +7004,9 @@ pub(super) fn rebuild(
                 if let Some([x, y, z]) = laid.and_then(|l| l.shown(&m.id, n.local_id)) {
                     (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
                 } else if !m.terrain_walkable(n.at) {
-                    let made = laid.and_then(|l| l.zone_of(&m.id)).unwrap_or(&m.id);
+                    let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
                     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
-                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, n.at, ground));
+                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell, ground));
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }

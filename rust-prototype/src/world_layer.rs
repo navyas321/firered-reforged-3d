@@ -191,7 +191,12 @@ impl Laid {
 
     /// The zone whose files draw `cell` of `place`, and the cell there.
     pub fn file_at<'a>(&'a self, place: &'a str, cell: Cell) -> (&'a str, Cell) {
-        (self.zone_of(place).unwrap_or(place), cell)
+        // A cut place's second grid lies below its first; a zone that holds two places keeps one set of files.
+        let part = self.parts.get(place).and_then(|parts| parts.iter().rev().find(|(_, by)| cell.1 >= by.1));
+        match part {
+            Some((zone, by)) => (zone, Cell(cell.0 - by.0, cell.1 - by.1)),
+            None => (self.zone_of(place).unwrap_or(place).split('/').next().unwrap_or(place), cell),
+        }
     }
 
     /// The zone a laid place stands on: what its model and pieces are named by.
@@ -455,6 +460,14 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut other.pc {
         moved(&mut pc.cell, by);
+    }
+    for gate in &mut other.gates {
+        gate.cells.iter_mut().for_each(|c| moved(c, by));
+        (gate.at[0], gate.at[2]) = (gate.at[0] + by.0 as f32, gate.at[2] + by.1 as f32);
+    }
+    layer.gates.extend(other.gates);
+    for (id, at) in other.shown {
+        layer.shown.entry(id).or_insert([at[0] + by.0 as f32, at[1], at[2] + by.1 as f32]);
     }
     for (id, cell) in other.cells {
         layer.cells.entry(id).or_insert(cell);
