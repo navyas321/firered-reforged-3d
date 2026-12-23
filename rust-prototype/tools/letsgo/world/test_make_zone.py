@@ -2044,3 +2044,22 @@ def test_a_vertex_many_triangles_share_is_stood_once(monkeypatch):
     got = list(make_zone.triangles(model, (0, 0)))
     assert [corners for _, corners, _ in got] == [[(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (1.0, 0.0, 2.0)], [(3.0, 0.0, 0.0), (3.0, 0.0, 2.0), (1.0, 0.0, 2.0)]]
     assert len(stood) == 4
+
+
+def test_a_sheet_of_pictures_many_places_share_is_decoded_once(tmp_path, monkeypatch):
+    """An area's shared sheet was decoded anew for every place of it: decoding was about a quarter of the model step."""
+    decoded = []
+
+    def export(sheet, out):
+        decoded.append(sheet)
+        with open(os.path.join(out, sheet.decode() + '.png'), 'wb') as f:
+            f.write(sheet + b'!')
+
+    monkeypatch.setattr(make_zone.bntx, 'export', export)
+    work, one, two = tmp_path / 'work', tmp_path / 'one', tmp_path / 'two'
+    for folder in (work, one, two):
+        folder.mkdir()
+    make_zone.sheets_into([b'area', b'own1'], str(one), str(work))
+    make_zone.sheets_into([b'area', b'own2'], str(two), str(work))
+    assert decoded == [b'area', b'own1', b'own2']
+    assert {f.name: f.read_bytes() for f in two.iterdir()} == {'area.png': b'area!', 'own2.png': b'own2!'}

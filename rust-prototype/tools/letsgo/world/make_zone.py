@@ -531,6 +531,23 @@ def glass_picture(source, shim_dir, picture):
     return name
 
 
+# (work folder, a sheet's bytes) -> the folder its pictures were decoded into: an area's shared sheets serve every place of it
+SHEETS = {}
+
+
+def sheets_into(sheets, out, work):
+    """Every picture of the BNTX `sheets` in the folder `out`, a later sheet's over an earlier one's; a sheet is decoded once in a run."""
+    for sheet in sheets:
+        key = (work, hashlib.sha256(sheet).digest())
+        folder = SHEETS.get(key)
+        if folder is None or not os.path.isdir(folder):
+            folder = tempfile.mkdtemp(dir=work)
+            bntx.export(sheet, folder)
+            SHEETS[key] = folder
+        for name in os.listdir(folder):      # (copied, not linked: `out` is the caller's own to change)
+            shutil.copyfile(os.path.join(folder, name), os.path.join(out, name))
+
+
 def read_source(romfs, source, work):
     """(model, materials, the folder of pictures) of a zone's `source`: {"pack": "<area>/<model>"} in the field's area packs, or {"room":
     "<folder>/<model>"} among the loose field models, with the pictures the pack or folder holds (decoded into a folder under `work`)."""
@@ -553,8 +570,7 @@ def read_source(romfs, source, work):
                 with open(os.path.join(top, f), 'rb') as sheet:
                     sheets.append(sheet.read())
     out = tempfile.mkdtemp(dir=work)
-    for sheet in sheets:
-        bntx.export(sheet, out)
+    sheets_into(sheets, out, work)
 
     model, materials = gfbmdl.load(data), make_materials.settings(data)
     for part in source.get('more', ()):      # a long zone is several packs (source.py `locate`): all of them are its model, as all are its collision
