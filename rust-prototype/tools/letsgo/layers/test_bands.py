@@ -78,3 +78,12 @@ def test_a_thing_moved_into_its_band_lands_dry_where_firered_has_it_on_land():
     made = plan(cells)
     bands.lay(p, zone, made, FR, (1, 19), (1, 29))
     assert made.cells["npc:1"] not in water, made.cells["npc:1"]
+
+
+def test_a_check_s_guard_with_no_dry_ground_in_his_band_stands_on_made_land():
+    """Route 23's Marsh guard: Let's Go's stretch between the two lines is all water."""
+    p = {"npcs": [{"local_id": 5, "at": [2, 9], "script": "Route_EventScript_ThunderBadgeGuard"}, {"local_id": 6, "at": [1, 9], "script": "Route_EventScript_Swimmer"}],
+         "tiles": [[0] * 4] * 20, "terrains": [0] * 80}
+    rows = ["....", "~~~~", "~~~~"]
+    assert bands.pedestals(p, rows, {"npc:5": (2, 1), "npc:6": (1, 2)}) == [[2, 1]]
+    assert bands.pedestals(p, rows, {"npc:5": (2, 0)}) == []

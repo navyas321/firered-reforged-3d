@@ -19,6 +19,19 @@ def _lines(place):
     return out
 
 
+def pedestals(place, rows, cells):
+    """A check's guard FireRed has on land stands on land: where his band is all water, his own cell is made ground. -> [[x, z]]."""
+    out = []
+    for n in place.get("npcs", []):
+        cell = cells.get("npc:%d" % n["local_id"])
+        x, y = n["at"]
+        if not cell or not CHECKS.search(n.get("script") or "") or place["terrains"][y * len(place["tiles"][0]) + x] == 2:
+            continue
+        if rows[cell[1]][cell[0]] == "~":
+            out.append(list(cell))
+    return out
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
     """Sets each line's events and each thing on the wrong side of one in `plan.cells`; -> [{"events", "cells"}], none where no line cuts
     FireRed's way (it is walked round there too)."""
