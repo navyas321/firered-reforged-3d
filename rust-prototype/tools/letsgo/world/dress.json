@@ -1,6 +1,6 @@
 {
   "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`. `tree`: in place of a wall block, one tree of that zone: a trunk and the crown about it. `rock`: the pieces its shut cells take by their shape (a cave's rock; a room's own walls on the sides `faces` turns to, floor to top).",
-  "made": ["cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout"],
+  "made": ["cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean"],
   "kinds": {
     "cave": {"from": "r010d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004", "rock": {"from": "r010d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "room": {"from": "t001r0101", "floor": "floor01_t001r01", "wall": "wall01_t001r01", "rock": {"from": "t001r0101", "material": ["wall01_t001r01", "frame01_t001r01"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
@@ -9,13 +9,15 @@
     "room_gym": {"from": "t002gym01", "floor": "floor02_01_t002gym", "wall": "wall01_01_t002gym", "rock": {"from": "t002gym01", "material": ["wall01_01_t002gym"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "route": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "town": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
+    "cave_cerulean": {"from": "t004d0103", "floor": "greenblend01_com", "wall": "cliff002_01_t004_grd001_01", "rock": {"from": "t004d0103", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
+    "forest": {"from": "forest001", "floor": "greenblend01_com", "tree": {"trunk": "tree08_01", "crown": "tree08_01"}},
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}},
     "mountain": {"from": "r023d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r023d01_grd002_01", "rock": {"from": "r023d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "cave_seafoam": {"from": "r020d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd001", "lone": {"from": "r020d0101", "parts": ["r020d0101_00_iwa_08_001", "r020d0101_00_iwa_03_028"]}, "rock": {"from": "r020d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}},
     "room_hideout": {"from": "t007r0801", "floor": "floor01_t007r08", "wall": "wall01_t007r08", "rock": {"from": "t007r0801", "material": ["wall01_t007r08"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270], "low": 0.46}},
     "room_harbor": {"from": "t006r0301", "floor": "asphalt01_area02", "wall": "tile03_01_area09"}
   },
-  "places": {"mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "icefall_cave_entrance": "cave_seafoam", "icefall_cave_1f": "cave_seafoam", "icefall_cave_b1f": "cave_seafoam", "rocket_warehouse": "room_hideout"},
+  "places": {"mt_ember_ruby_path_1f": "mountain", "mt_ember_ruby_path_b1f": "mountain", "mt_ember_ruby_path_b2f": "mountain", "mt_ember_ruby_path_b3f": "mountain", "mt_ember_ruby_path_b4f": "mountain", "mt_ember_ruby_path_b5f": "mountain", "mt_ember_ruby_path_b1f_stairs": "mountain", "mt_ember_ruby_path_b2f_stairs": "mountain", "mt_ember_summit_path_1f": "mountain", "mt_ember_summit_path_2f": "mountain", "mt_ember_summit_path_3f": "mountain", "mt_ember_summit": "mountain", "navel_rock_base": "cave_cerulean", "pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "icefall_cave_entrance": "cave_seafoam", "icefall_cave_1f": "cave_seafoam", "icefall_cave_b1f": "cave_seafoam", "rocket_warehouse": "room_hideout"},
   "furnished": {
     "two_island_game_corner": [
       {"cells": [2, 1, 7, 3], "from": "t007r0601", "part": "bm_counter02_1", "takes": [2, 2, 7, 2]},
@@ -301,6 +303,7 @@
       {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "dustbox01"},
       {"cells": [24, 11, 1, 1], "from": "r025r0101", "part": "dustbox01"}],
     "trainer_tower_lobby": [
+      {"cells": [10, 1, 2, 2], "from": "t011r0402", "part": "stairsup_1", "turn": 270},
       {"cells": [0, 10, 1, 1], "rule": "counter"},
       {"cells": [2, 8, 2, 2], "from": "r025r0101", "part": "machine01"},
       {"cells": [4, 8, 2, 0], "from": "s001r0101", "part": "wall_moniter4", "wall": true},
@@ -320,6 +323,8 @@
       {"cells": [16, 15, 1, 1], "from": "r025r0101", "part": "plant01"},
       {"cells": [18, 15, 1, 1], "from": "r025r0101", "part": "plant01"}],
     "trainer_tower_1f": [
+      {"cells": [2, 6, 2, 2], "from": "t011r0402", "part": "stairsdown_1", "turn": 90, "sunk": true},
+      {"cells": [13, 6, 2, 2], "from": "t011r0402", "part": "stairsup_1", "turn": 90},
       {"cells": [8, 8, 3, 0], "from": "s001r0101", "part": "wall_moniter4", "wall": true},
       {"cells": [16, 5, 1, 0], "from": "t007r0601", "part": "poster_04", "wall": true},
       {"cells": [3, 10, 1, 3], "rule": "column"},
@@ -336,6 +341,7 @@
     "trainer_tower_7f": "trainer_tower_1f",
     "trainer_tower_8f": "trainer_tower_1f",
     "trainer_tower_roof": [
+      {"cells": [2, 6, 2, 2], "from": "t011r0402", "part": "stairsdown_1", "turn": 90, "sunk": true},
       {"cells": [6, 4, 1, 1], "from": "t001r0201", "part": "lamp01"},
       {"cells": [11, 4, 1, 1], "from": "t001r0201", "part": "lamp01"},
       {"cells": [13, 5, 1, 0], "from": "t007r0401", "part": "door01_t007r0401", "turn": 270, "wall": true}]
