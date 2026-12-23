@@ -756,7 +756,8 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     if not quads:
         return None
     g = gf2glb.GLB()
-    tmp = tempfile.mkdtemp()
+    holder = tempfile.TemporaryDirectory()      # the loose pictures go with the function (the file holds them)
+    tmp = holder.name
     by_mat = {}
     for cell, mat in quads:
         by_mat.setdefault(mat, []).append(cell)
@@ -830,6 +831,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004, flat=None, tile
     g.j['nodes'].append(dict(name='harbour_walk', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
+    holder.cleanup()
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[])
 
 
@@ -858,7 +860,8 @@ def write_stairs(path, tops, risers, rates, files=()):
     if not tops and not risers:
         return None
     g = gf2glb.GLB()
-    tmp = tempfile.mkdtemp()
+    holder = tempfile.TemporaryDirectory()      # the loose pictures go with the function (the file holds them)
+    tmp = holder.name
     by_mat = {}
     for quad, mat in tops:
         by_mat.setdefault(mat, ([], []))[0].append(quad)
@@ -906,6 +909,7 @@ def write_stairs(path, tops, risers, rates, files=()):
     g.j['nodes'].append(dict(name='cave_stairs', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
     g.save(path)
+    holder.cleanup()
     return dict(meshes=1, materials=len(g.j['materials']), images=len(g.j.get('images', [])), skipped=[], named=named, plain=plain)
 
 
