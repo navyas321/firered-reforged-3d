@@ -1,14 +1,16 @@
 """Where a place Let's Go lacks has a cliff, a rocky shore or a fence in FireRed (the zone's `walls`, FORM.md), a straight length of Let's Go's
 own is cut from a place that has one and stood along FireRed's run of such cells, not a piece a cell."""
 import math
+import struct
 
 import gf2glb
+from world import tile_clip
 
 REACH = 0.75      # cells: how far a face's middle lies from the length's line
 
 
 def faced(model, placed, prefix):
-    """(every face of the materials whose names begin `prefix` as (mesh, poly, face, middle, lowest y, the way it looks))."""
+    """(every face of the materials whose names begin `prefix` as (mesh, poly, face, middle, lowest y, the way it looks, its corners))."""
     out = []
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
@@ -24,30 +26,70 @@ def faced(model, placed, prefix):
                 nx, ny, nz = (sum(n[i] for n in normals) for i in range(3)) if normals else (0, 0, 1)
                 size = math.hypot(nx, ny, nz) or 1.0
                 way = 'south' if nz > 0.7 * size else 'east' if nx > 0.7 * size else None
-                out.append((group['mesh'], k, list(face), middle, min(p[1] for p in points), way))
+                out.append((group['mesh'], k, list(face), middle, min(p[1] for p in points), way, points))
     return out
 
 
 def only(model, faces):
     """The model with only `faces` (as faced() gives them) kept."""
     kept = {}
-    for mesh, poly, face, _, _, _ in faces:
+    for mesh, poly, face in (f[:3] for f in faces):
         kept.setdefault((mesh, poly), []).extend(face)
     meshes = [dict(m, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(m['polys']) if (i, k) in kept]) for i, m in enumerate(model['meshes'])]
     groups = [g for g in model['groups'] if any((g['mesh'], k) in kept for k in range(len(model['meshes'][g['mesh']]['polys'])))]
     return dict(model, meshes=meshes, groups=groups)
 
 
+def clipped(model, faces, axes, bounds):
+    """only() of `faces`, each cut at `bounds` (tile_clip.clip over the two coordinates `axes` of its corners): nothing of the model lies past
+    them; its new vertices are the corners' own, weighed. `height`: the highest point kept."""
+    meshes, rows, added, kept, high = model['meshes'], {}, {}, [], None
+    for f in faces:
+        mesh, poly, face, points = f[0], f[1], f[2], f[6]
+        parts = tile_clip.clip([(p[axes[0]], p[axes[1]]) for p in points], bounds)
+        if not parts:
+            continue
+        if mesh not in rows:
+            attrs = meshes[mesh]['attrs']
+            form = '<' + ''.join(gf2glb.FS[a['fmt']][0] * a['count'] for a in attrs)
+            data = bytes(meshes[mesh]['data'])
+            step = struct.calcsize(form)
+            rows[mesh] = (form, list(struct.iter_unpack(form, data[:len(data) // step * step])))
+            added[mesh] = []
+        form, verts = rows[mesh]
+        ids = []
+        for weights in parts:
+            own = next((face[k] for k in range(3) if weights[k] > 1 - 1e-9), None)
+            if own is None:
+                values = [sum(w * verts[v][i] for w, v in zip(weights, face)) for i in range(len(verts[face[0]]))]
+                values = [v if c in 'fe' else int(round(v)) for v, c in zip(values, form[1:])]
+                own = len(verts) + len(added[mesh])
+                added[mesh].append(struct.pack(form, *values))
+            ids.append(own)
+        kept += [(mesh, poly, [ids[0], ids[i], ids[i + 1]]) for i in range(1, len(ids) - 1)]
+        for weights in parts:
+            y = sum(w * p[1] for w, p in zip(weights, points))
+            high = y if high is None else max(high, y)
+    out = only(model, kept)
+    out['meshes'] = [dict(m, data=bytes(m['data']) + b''.join(added[i])) if added.get(i) else m for i, m in enumerate(out['meshes'])]
+    out['height'] = high
+    return out
+
+
 def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
     """Up to `count` straight south-facing lengths of `length` cells of the materials whose names begin `prefix`, from different places, the
-    fullest first: [(the model with only that length, (middle x, lowest y, line z) in cells)]. Fullest: a face in the most of its half cells,
+    fullest first: [(the model with only that length, cut at its ends, its `height` above its lowest y; (middle x, lowest y, line z) in cells)].
+    A cliff is taken over its whole height; a room's wall (`foot` given) over `tall`. Fullest: a face in the most of its half cells,
     then the most faces; a length with fewer than half of its half cells holding anything is no run. `prefix`: a name's beginning or a tuple of
     them. `foot`: the highest level a length may start at (a room's wall stands on its floor, its top trim is not a length of its own)."""
     faces = faced(model, placed, prefix)
     lines = {}      # (line z, level): the half cells along x with a face, and their z
-    for _, _, _, (x, _, z), low, way in faces:
+    for _, _, _, (x, _, z), low, way, points in faces:
         if way == 'south':
-            lines.setdefault((round(z), math.floor(low + 0.25)), {}).setdefault(math.floor(x * 2), []).append(z)
+            first, past = math.floor(min(p[0] for p in points) * 2 + 1e-6), math.ceil(max(p[0] for p in points) * 2 - 1e-6)
+            halves = lines.setdefault((round(z), math.floor(low + 0.25)), {})
+            for half in range(first, max(past, first + 1)):
+                halves.setdefault(half, []).append(z)
     found = []
     for (line, level), halves in sorted(lines.items()):
         if foot is not None and level > foot:
@@ -63,8 +105,12 @@ def straights(model, placed, prefix, length, count, tall=1.2, foot=None):
         if len(out) == count or any(l == line and v == level and abs(x0 - x) < length for l, v, x in taken):
             continue
         taken.append((line, level, x0))
-        mine = [f for f in faces if x0 <= f[3][0] < x0 + length and level - 0.25 <= f[3][1] < level + tall and abs(f[3][2] - z_at) <= REACH]
-        out.append((only(model, mine), (x0 + length / 2, level, round(z_at, 3))))
+        top = level + tall if foot is not None else math.inf
+        mine = [f for f in faces if max(p[0] for p in f[6]) > x0 + 1e-6 and min(p[0] for p in f[6]) < x0 + length - 1e-6
+                and level - 0.25 <= f[3][1] < top and abs(f[3][2] - z_at) <= REACH]
+        cut = clipped(model, mine, (0, 1), ((0, x0, True), (0, x0 + length, False)) + (((1, top, False),) if foot is not None else ()))
+        cut['height'] = round(cut['height'] - level, 3)
+        out.append((cut, (x0 + length / 2, level, round(z_at, 3))))
     return out
 
 
@@ -97,7 +143,7 @@ def corner(model, placed, prefix, tall=1.2):
         return None
     cx, cz, level = best
     mine = [f for f in faces if cx <= f[3][0] < cx + 1.5 and cz <= f[3][2] < cz + 1.5 and level - 0.25 <= f[3][1] < level + tall]
-    return only(model, mine), (cx + 0.5, level, cz + 0.5)
+    return clipped(model, mine, (0, 2), ((0, cx, True), (0, cx + 1.5, False), (1, cz, True), (1, cz + 1.5, False))), (cx + 0.5, level, cz + 0.5)
 
 
 CORNERS = ((((0, 1), (1, 0)), 0), (((1, 0), (0, -1)), 90), (((0, -1), (-1, 0)), 180), (((-1, 0), (0, 1)), 270))

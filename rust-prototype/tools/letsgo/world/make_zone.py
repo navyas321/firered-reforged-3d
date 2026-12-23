@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 50
+MADE = 53
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -370,8 +370,9 @@ def middle_of(area, tri):
     return (math.floor(mid[0] / UNITS), math.floor(mid[2] / UNITS)), mid[1]
 
 
-def ground_at_walk(model, walk):
-    """The walked cells whose own ground the model draws at their height: a ground, cliff or rock face covers the cell's middle there."""
+def ground_at_walk(model, walk, fits=lambda over: abs(over) <= AT_WALK * UNITS):
+    """The walked cells whose ground the model draws at their height: a ground, cliff or rock face covers the cell's middle there. `fits` asks
+    another height over the walk."""
     found = set()
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
@@ -392,19 +393,113 @@ def ground_at_walk(model, walk):
                         px, pz = (x + 0.5) * UNITS, (z + 0.5) * UNITS
                         u = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
                         v = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
-                        if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 and abs(u * ay + v * by + (1 - u - v) * cy - walk[x, z]) <= AT_WALK * UNITS:
+                        if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 and fits(u * ay + v * by + (1 - u - v) * cy - walk[x, z]):
                             found.add((x, z))
     return found
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None):
+def owners_ground(model, walk, zones, name, read):
+    """The walked cells `model` draws raised ground over without ground of its own there, whose own zone's model draws it (road020's under
+    road020_2's cliffs): `read(source)` gives that model. A neighbour is read only when such a cell is its."""
+    bare_ = ground_at_walk(model, walk, lambda over: over > OVERHEAD * UNITS) - ground_at_walk(model, walk)
+    found = set()
+    for other, z in sorted(zones.items()):
+        if not bare_ - found or other == name or z.get('area') != zones[name].get('area') or 'pack' not in (z.get('source') or {}) or z['source'] == zones[name].get('source'):
+            continue
+        theirs = {(z['origin'][0] + x, z['origin'][1] + y) for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
+        if theirs & (bare_ - found):
+            found |= ground_at_walk(read(z['source']), {c: walk[c] for c in theirs & bare_})
+    return found
+
+
+WATER_SHADERS = 'FieldWaterShader'
+UNDER_BANK = 0.3      # cells: ground this far over a water cell's surface is a bank a surfer would go into
+
+
+def heights_at(a, b, c, cells):
+    """(cell, height) for each of `cells` whose middle the face of corners a, b, c (x, height, z in cells) covers."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = a, b, c
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if not d:
+        return
+    for x in range(math.ceil(min(ax, bx, cx) - 0.5), math.floor(max(ax, bx, cx) - 0.5) + 1):
+        for z in range(math.ceil(min(az, bz, cz) - 0.5), math.floor(max(az, bz, cz) - 0.5) + 1):
+            if (x, z) in cells:
+                u = ((bz - cz) * (x + 0.5 - cx) + (cx - bx) * (z + 0.5 - cz)) / d
+                v = ((cz - az) * (x + 0.5 - cx) + (ax - cx) * (z + 0.5 - cz)) / d
+                if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6:
+                    yield (x, z), u * ay + v * by + (1 - u - v) * cy
+
+
+def under_a_bank(zone, faces, model, surfaces=None):
+    """The water cells ('~') of `zone` with ground drawn more than UNDER_BANK over their water's surface (0 where the model draws no water
+    there). `faces`: triangles() of the model drawn for it, in the zone's cells. `surfaces` takes each one's water height."""
+    wet = {(x, z) for z, row in enumerate(zone.get('cells', ())) for x, c in enumerate(row) if c == '~'}
+    water, land = {}, {}
+    for material, corners, _ in faces:
+        shader = model['materials'][material]['shader'] or ''
+        into = water if shader.startswith(WATER_SHADERS) else land if shader.startswith(GROUND_SHADERS) else None
+        if into is None:
+            continue
+        for cell, high in heights_at(*corners, wet):
+            into[cell] = max(into.get(cell, -1e9), high)
+    under = {c for c, high in land.items() if high - water.get(c, 0.0) > UNDER_BANK}
+    if surfaces is not None:
+        surfaces.update({c: water.get(c, 0.0) for c in under})
+    return under
+
+
+def joined_cells(cells):
+    """The runs of cells next to one another in `cells` (a set)."""
+    left, out = set(cells), []
+    while left:
+        todo = [left.pop()]
+        run = set(todo)
+        while todo:
+            x, z = todo.pop()
+            for c in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+                if c in left:
+                    left.discard(c)
+                    run.add(c)
+                    todo.append(c)
+        out.append(run)
+    return out
+
+
+def shut_water(cells, under, named):
+    """(the cell rows with the water cells `under` shut, the runs of them left open): a cell stays open where shutting it would cut the ways by
+    its cells (two cells joined before and no longer, or a stretch of an edge of the grid with no way off it any more). A run of them that
+    cuts none is shut whole; of one that does, each cell that cuts none."""
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# '}
+    wide, deep = max((len(r) for r in cells), default=0), len(cells)
+    edges = [lambda c: c[0] == 0, lambda c: c[0] == wide - 1, lambda c: c[1] == 0, lambda c: c[1] == deep - 1]
+    shut, kept = set(), set()
+
+    def cuts(run):
+        now, then = open_ - shut, open_ - shut - run
+        if any(len([p for p in joined_cells(then) if p <= whole]) > 1 for whole in joined_cells(now)):
+            return True
+        return any(not stretch - run for side in edges for stretch in joined_cells({c for c in now if side(c)}))
+
+    for run in sorted(joined_cells(set(under) - set(named)), key=min):
+        if not cuts(run):
+            shut |= run
+            continue
+        for cell in sorted(run):
+            (kept if cuts({cell}) else shut).add(cell)
+    kept = sorted(sorted(run) for run in joined_cells(kept))
+    return [''.join('#' if (x, z) in shut else c for x, c in enumerate(row)) for z, row in enumerate(cells)], kept
+
+
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None, below=(), banks=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
     each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
     pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first set is written as 1 - V, as glTF counts it, of every
     material the game does not turn itself (`game_turns`). `walk` (walk_of): the area's walked cells and their heights: ground drawn
-    overhead of one that has its ground at the walk is left out (`ground_at_walk`)."""
+    overhead of one that has its ground at the walk is left out (`ground_at_walk`; `below`: cells whose own zone's model has it, `owners_ground`). `banks` ({(x, z) in the zone's cells: the water's
+    height}): water cells left open under a bank (`shut_water`): the ground over them is left out, so whoever surfs there is seen."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -594,7 +689,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         return cards[index]
 
     on = laid_on(model)
-    floored_ = ground_at_walk(model, walk) if walk else set()
+    floored_ = ground_at_walk(model, walk) | set(below) if walk else set()
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -627,6 +722,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 mid = [sum(area[v][c] for v in tri) / 3 / UNITS for c in (0, 2)]
                 if not takes(boxes, zone, *mid):
                     continue
+                if banks and shader.startswith(GROUND_SHADERS):
+                    a_, b_, c_ = ((area[v][0] / UNITS - ox, area[v][1] / UNITS, area[v][2] / UNITS - oz) for v in tri)
+                    cell_, high = middle_of(area, tri)
+                    over = [(banks.get((cell_[0] - ox, cell_[1] - oz)), high / UNITS)] + [(banks[c], h) for c, h in heights_at(a_, b_, c_, banks)]
+                    if any(water is not None and h - water > UNDER_BANK for water, h in over):
+                        continue
                 if floored_ and shader.startswith(GROUND_SHADERS):      # ground overhead of a walked cell hides who walks it
                     cell_, high = middle_of(area, tri)
                     if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS:
@@ -1832,7 +1933,7 @@ def commonest_cluster(faces):
 
 def one_tree(model, trunk, crown):
     """(a model of one tree alone, the middle of its trunk in cells (x, z), its lowest height) from a forest merged into one mesh: the first trunk
-    (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it; None where there is none."""
+    (triangles that share a corner) of material `trunk`, with the triangles of `crown` within TREE_REACH of it that reach over it; None where there is none."""
     index = {m['name']: i for i, m in enumerate(model['materials'])}
     faces = []      # (mesh, poly, face corners, material, points in cells)
     for group in model['groups']:
@@ -1872,10 +1973,14 @@ def one_tree(model, trunk, crown):
         points = [p for f in one for p in f[4]]
         mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
         worn_ = [f for f in crowns if all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
-        first = first or (one + worn_, mx, mz)
-        if worn_:
+        if trunk == crown:
+            first = first or (one + worn_, mx, mz)
+        # a tree is a trunk with its crown over it: what reaches no higher than the trunk is a sprig at its foot
+        if worn_ and (trunk == crown or max(p[1] for f in worn_ for p in f[4]) > max(p[1] for p in points)):
             first = (one + worn_, mx, mz)
             break
+    if not first:
+        return None
     one, mx, mz = first
     if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
         one = commonest_cluster(trunks)
@@ -2732,7 +2837,30 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         if area not in waters:
                             waters[area] = water_of(romfs, area, work)
                         whole, wears = with_water(own, materials, texdir, waters[area], boxes[name])
-                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk_of(zones, zones[name]))
+                    zone, banks = zones[name], {}
+                    if any('~' in row for row in zone.get('cells', ())):      # no way by water runs into a bank Let's Go draws over it
+                        layer = {}
+                        path = os.path.join(world, 'layers', name + '.json')
+                        if os.path.isfile(path):
+                            with open(path, encoding='utf-8') as f:
+                                layer = json.load(f)
+                        named = {tuple(c) for d in zone.get('doors', []) for c in d['cells']} | {tuple(c['cell']) for c in zone.get('spots', [])}
+                        for each in [layer] + layer.get('also', []):
+                            named |= {tuple(c) for c in each.get('cells', {}).values()} | {tuple(c) for c in each.get('open', [])}
+                            named |= {tuple(c) for row in each.get('triggers', []) + each.get('gates', []) for c in row['cells']}
+                        surfaces = {}
+                        under = under_a_bank(zone, list(triangles(whole, zone['origin'])), whole, surfaces)
+                        rows, open_still = shut_water(zone['cells'], under, named)
+                        banks = {c: surfaces[c] for c in under if rows[c[1]][c[0]] == '~'}
+                        if banks:
+                            log('world: %s: the bank is left out over %d water cells a way needs or a layer names: %s' % (name, len(banks), sorted(banks)))
+                        if rows != zone['cells']:
+                            zones[name] = zone = dict(zone, cells=rows)
+                            write(os.path.join(world, 'zones', name + '.json'), json.dumps(zone).encode())
+                            shut_rows = rows
+                    walk = walk_of(zones, zones[name])
+                    below = owners_ground(own, walk, zones, name, lambda source: read_source(romfs, source, work)[0]) if 'pack' in said_ else set()
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk, below=below, banks=banks)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))

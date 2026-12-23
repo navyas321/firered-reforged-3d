@@ -682,6 +682,81 @@ def test_no_ground_is_drawn_over_a_walked_cell_that_has_its_ground_at_the_walk(t
     assert drawn == [(0, 0), (1, 0), (1, 2), (2, 2), (3, 0), (3, 2)]
 
 
+def sheets(*faces):
+    """A model of triangles, each (shader, cell x, cell z, height) over the middle of its cell."""
+    shaders = sorted({f[0] for f in faces})
+    data, idx = b'', {}
+    for i, (shader, x, z, y) in enumerate(faces):
+        for c in ((100 * x + 10, y, 100 * z + 10), (100 * x + 90, y, 100 * z + 10), (100 * x + 50, y, 100 * z + 90)):
+            data += struct.pack('<3f2f', *c, 0.0, 0.0)
+        idx.setdefault(shaders.index(shader), []).extend(range(3 * i, 3 * i + 3))
+    return dict(textures=['rock'], materials=[dict(name=n, shader=n, maps=[('Texture01', 0), ('GroundTex01', 0)], switches={}, values={}, colors={}) for n in shaders],
+                groups=[dict(bone=0, mesh=0)], bones=[part()],
+                meshes=[dict(polys=[dict(material=m, faces=f) for m, f in idx.items()], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)])
+
+
+def test_a_cliff_over_a_neighbour_s_walked_cell_is_left_out_where_the_neighbour_s_model_draws_its_ground(tmp_path):
+    """road020's walked cells stood hidden under road020_2's cliffs: the model that draws the cliff has no ground there; the zone that walks the
+    cell has. The owner's model is asked."""
+    mine = sheets(('FieldCliffShader01', 0, 0, 200), ('FieldCliffShader01', 1, 0, 200))
+    theirs = sheets(('FieldGroundShader01', 0, 0, 0))
+    zones = {'a': dict(area='area01', origin=[0, 0], cells=['..'], heights=[[0, 0]], source=dict(pack='area01/a')),
+             'b': dict(area='area01', origin=[0, 0], cells=['..'], heights=[[0, 0]], source=dict(pack='area01/b'))}
+    walk = make_zone.walk_of(zones, zones['a'])
+    asked = []
+    below = make_zone.owners_ground(mine, walk, zones, 'a', lambda source: asked.append(source['pack']) or theirs)
+    assert below == {(0, 0)} and asked == ['area01/b']
+    settings = [dict(name=m['name'], shader=m['shader'], switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])
+                for m in mine['materials']]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    data, _ = make_zone.zone_glb(mine, settings, pictures, 'a', {'a': (0, 0, 2, 1)}, walk=walk, below=below)
+    j, rows = read(data)
+    assert [min(p[0] for p in rows(m['primitives'][0]['attributes']['POSITION'])) > 1 for m in j['meshes']] == [True]      # cell 1's alone
+
+
+def test_a_water_cell_under_a_bank_is_shut_unless_the_way_by_water_would_be_cut():
+    """A surfing player went into the shore bank Let's Go draws over its water's collision. Such a cell is shut; never where that cuts a way
+    (inside the zone, or off one of its edges), and a named cell stays: those are said."""
+    cells = ['~~~~~',
+             '~~~~~',
+             '~~#~~']
+    model = sheets(('FieldWaterShader01', 1, 0, -50), ('FieldGroundShader01', 1, 0, 0),      # a bank half a cell over its water
+                   ('FieldGroundShader01', 3, 0, -45),                                       # the water's bed or lip, under or at the surface
+                   ('FieldGroundShader01', 4, 1, 100))
+    zone = dict(zone='z', origin=[0, 0], cells=cells, doors=[], spots=[])
+    under = make_zone.under_a_bank(zone, list(make_zone.triangles(model, (0, 0))), model)
+    assert under == {(1, 0), (4, 1)}
+    rows, kept = make_zone.shut_water(cells, under, set())
+    assert rows == ['~#~~~', '~~~~#', '~~#~~'] and not kept
+    # a channel one cell wide: shutting its cell would cut it, so it stays
+    rows, kept = make_zone.shut_water(['~~~'], {(1, 0)}, set())
+    assert rows == ['~~~'] and kept == [[(1, 0)]]
+    # of a bank only the cells a way needs stay; the rest of it is shut
+    assert make_zone.shut_water(['~~~', '~~#'], {(1, 0), (1, 1)}, set()) == (['~~~', '~##'], [[(1, 0)]])
+    # the only way off an edge stays; a named cell stays
+    assert make_zone.shut_water(['##', '~#', '##'], {(0, 1)}, set()) == (['##', '~#', '##'], [[(0, 1)]])
+    assert make_zone.shut_water(['~~', '~~'], {(0, 0)}, {(0, 0)}) == (['~~', '~~'], [])
+
+
+def test_the_bank_is_left_out_over_a_water_cell_that_cannot_be_shut(tmp_path):
+    """The water cells a way needs, or a layer names, stay open under their bank: the bank's ground is left out over those cells alone, so a
+    surfer is seen there; its water stays, and the bank beside them."""
+    model = sheets(('FieldWaterShader01', 0, 0, -50), ('FieldGroundShader01', 0, 0, 40), ('FieldGroundShader01', 1, 0, 100),
+                   ('FieldGroundShader01', 2, 0, -45), ('FieldTreeShader02', 0, 0, 200))
+    settings = [dict(name=m['name'], shader=m['shader'], switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])
+                for m in model['materials']]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    data, _ = make_zone.zone_glb(model, settings, pictures, 'a', {'a': (0, 0, 3, 1)}, banks={(0, 0): -0.5})
+    j, rows = read(data)
+    drawn = sorted((int(min(p[0] for p in tri)), round(tri[0][1], 2)) for mesh in j['meshes'] for prim in mesh['primitives']
+                   for tri in zip(*[iter(rows(prim['attributes']['POSITION'])[i[0]] for i in rows(prim['indices']))] * 3))
+    assert drawn == [(0, -0.5), (0, 2.0), (1, 1.0), (2, -0.45)]
+    zone = dict(cells=['~~~'])
+    surfaces = {}
+    assert make_zone.under_a_bank(zone, list(make_zone.triangles(model, (0, 0))), model, surfaces) == {(0, 0), (1, 0)}
+    assert surfaces == {(0, 0): -0.5, (1, 0): 0.0}
+
+
 def game_source(name):
     """The game's own source (the tests of one answer read its rules from it, so the maker's and the game's never part)."""
     with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', name), encoding='utf-8') as f:
@@ -838,14 +913,33 @@ def test_every_answering_kind_of_firered_s_furniture_has_a_thing_to_stand_there(
     assert sorted(hex(b) for b in made_furniture.acts.ACTS if b not in made_furniture.FROM and b not in made_furniture.MADE_BY_RULE) == []
 
 
+def test_an_added_tree_is_a_trunk_with_its_crown_over_it():
+    """The added places' trees were bare spikes with the leaves at their foot: the table named a low sprig's material as the crown. A crown
+    that does not reach over its trunk makes no tree, and every row of the table that names a tree names the crown that does."""
+    def model(crown_top):
+        data = struct.pack('<9f', 0, 0, 0, 40, 0, 0, 0, 600, 0) + struct.pack('<9f', 0, crown_top - 100, 0, 40, crown_top - 100, 0, 0, crown_top, 40)
+        return dict(textures=[], materials=[dict(name='trunk'), dict(name='crown')], bones=[part()], groups=[dict(bone=0, mesh=0)],
+                    meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2]), dict(material=1, faces=[3, 4, 5])], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    assert make_zone.one_tree(model(400), 'trunk', 'crown') is None      # leaves at the foot
+    cut = make_zone.one_tree(model(700), 'trunk', 'crown')[0]
+    assert sum(len(p['faces']) for p in cut['meshes'][0]['polys']) == 6
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        kinds = json.load(f)['kinds']
+    # the crown read from each zone's own model (its mesh reaches over the trunk's top)
+    crowns = {'road001': 'tree004_sha', 'gogo_park01': 'tree001_sha', 'forest001': 'tree08_01'}
+    rows = {k: (v['from'], v['tree']['crown']) for k, v in kinds.items() if 'tree' in v}
+    assert rows and all(crowns[zone] == crown for zone, crown in rows.values()), rows
+
+
 def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, monkeypatch):
     """Let's Go's forests are one mesh: a tree is one trunk and the crown about it, cut out, stood where the place's ground ends."""
-    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree006_sha')
+    names = ('grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree004_sha')
     maps = [('Texture01', 0)]
     materials = [dict(name=n, shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={}) for n in names]
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
     at = [(100, 100), (500, 500), (900, 500), (520, 520), (920, 520)]      # grass, two trunks, their crowns
-    data = b''.join(struct.pack('<3f2f', x + dx, 0, z + dz, dx / 100, dz / 100) for x, z in at for dx, dz in ((0, 0), (40, 0), (0, 40)))
+    high = lambda k, dz: (0, 100, 100, 150, 150)[k] if dz else 0      # the trunks a cell high, the crowns over them
+    data = b''.join(struct.pack('<3f2f', x + dx, high(k, dz), z + dz, dx / 100, dz / 100) for k, (x, z) in enumerate(at) for dx, dz in ((0, 0), (40, 0), (0, 40)))
     model = dict(textures=['leaf'], materials=materials, groups=[dict(bone=0, mesh=0)], bones=[part()],
                  meshes=[dict(polys=[dict(material=m, faces=[3 * k, 3 * k + 1, 3 * k + 2]) for k, m in enumerate((0, 1, 1, 2, 2))], attrs=attrs, data=data)])
     settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
@@ -857,7 +951,7 @@ def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, mo
     # the zone's own pieces: D-1557's ground carried past the edges (test_skirt.py) lies outside it
     pieces = [p for p in json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces'] if 0 <= p['at'][0] < 3 and 0 <= p['at'][2] < 3]
     worn_by = [tuple(box_of(tmp_path / p['model'])[1]) for p in pieces]
-    assert set(worn_by) == {('grass01_com_soil01_com',), ('area02_tree2_tree_miki', 'tree006_sha')} and len(pieces) == 5
+    assert set(worn_by) == {('grass01_com_soil01_com',), ('area02_tree2_tree_miki', 'tree004_sha')} and len(pieces) == 5
     tree = next(p for p, w in zip(pieces, worn_by) if len(w) == 2)
     box, _ = box_of(tmp_path / tree['model'])
     assert box[1] - box[0] < 1 and abs(box[0] + box[1]) < 0.5      # one tree, about its own trunk
@@ -865,7 +959,7 @@ def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, mo
 
 @pytest.mark.parametrize('name, kind, source, floor, rest', [
     ('house', 'room', 't001r0101', 'floor01_t001r01', ('wall01_t001r01',)),
-    ('isle_town', 'town', 'road001', 'grass01_com_soil01_com', ('area02_tree2_tree_miki', 'tree006_sha')),
+    ('isle_town', 'town', 'road001', 'grass01_com_soil01_com', ('area02_tree2_tree_miki', 'tree004_sha')),
     ('safari_zone_center', 'route', 'gogo_park01', 'greenblend01_com', ('area02_tree2_tree_miki', 'tree001_sha')),
 ])
 def test_an_added_room_town_and_safari_each_wear_their_own_let_s_go_zone(tmp_path, monkeypatch, name, kind, source, floor, rest):
@@ -873,7 +967,7 @@ def test_an_added_room_town_and_safari_each_wear_their_own_let_s_go_zone(tmp_pat
     maps = [('Texture01', 0)]
     materials = [dict(name=n, shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={}) for n in names]
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
-    data = b''.join(struct.pack('<3f2f', 500 + dx, 0, 500 + dz, dx / 100, dz / 100) for dx, dz in ((0, 0), (40, 0), (0, 40)) * len(names))
+    data = b''.join(struct.pack('<3f2f', 500 + dx, 100 * k if dz else 0, 500 + dz, dx / 100, dz / 100) for k in range(len(names)) for dx, dz in ((0, 0), (40, 0), (0, 40)))
     model = dict(textures=['leaf'], materials=materials, groups=[dict(bone=0, mesh=0)], bones=[part()],
                  meshes=[dict(polys=[dict(material=m, faces=[3 * m, 3 * m + 1, 3 * m + 2]) for m in range(len(names))], attrs=attrs, data=data)])
     settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
@@ -888,7 +982,7 @@ def test_an_added_room_town_and_safari_each_wear_their_own_let_s_go_zone(tmp_pat
 
 def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_stands_in_it(tmp_path, monkeypatch):
     """The source town's house is two meshes and a door frame shared with a house far off; it is cut whole, its door cell on FireRed's."""
-    names = ('house01', 'rooftile01', 'doorway01', 'grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree006_sha')
+    names = ('house01', 'rooftile01', 'doorway01', 'grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree004_sha')
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
 
@@ -920,14 +1014,14 @@ def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_s
     assert [(p['at'], sorted(worn_by[p['model']])) for p in house] == [([6.5, 0.0, 6.5], ['doorway01', 'house01', 'rooftile01'])]
     box, _ = box_of(tmp_path / house[0]['model'])
     assert -2.6 < box[0] < -2.4 and 1.4 < box[1] < 1.6      # its own 4 cells about its own door, not the far house's frame
-    trees = [tuple(p['at'][::2]) for p in pieces if 'tree006_sha' in worn_by[p['model']]]
+    trees = [tuple(p['at'][::2]) for p in pieces if 'tree004_sha' in worn_by[p['model']]]
     assert trees and not any(4 < x < 8 and 4 < z < 6 for x, z in trees)
 
 
 def test_an_added_route_s_door_into_a_cave_gets_let_s_go_s_cave_gate(tmp_path, monkeypatch):
     """FireRed's cave door (no arrow) in a place Let's Go lacks: Let's Go's own cave gate, its parts alone (not the ground, not a far gate),
     stands about the door cell as it stands about its own; an arrow warp is a way through and gets nothing."""
-    names = ('cavegate01', 'grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree006_sha')
+    names = ('cavegate01', 'grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree004_sha')
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
     attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
 
@@ -2342,7 +2436,7 @@ def test_a_tree_alone_is_cut_where_its_crown_stands():
     assert mx > 8 and [p['faces'] for p in tree['meshes'][0]['polys']] == [[3, 4, 5], [6, 7, 8]]
     with open(make_zone.DRESS, encoding='utf-8') as f:
         kinds = json.load(f)['kinds']
-    assert kinds['route']['tree']['crown'] == kinds['town']['tree']['crown'] == 'tree006_sha', 'the crown of the trees beside the way'
+    assert kinds['route']['tree']['crown'] == kinds['town']['tree']['crown'] == 'tree004_sha', 'the crown of the trees beside the way'
 
 
 def test_altering_cave_and_dunsparce_tunnel_wear_their_caves_rock_and_the_safari_houses_have_fire_red_s_furniture():

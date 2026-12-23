@@ -183,7 +183,7 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `zone` | FireRed's place id (`one_island`): a name of ours, no Let's Go name looks like it |
 | `area` | the zone's own name; `origin` `[0, 0]` |
 | `width`, `height`, `cells` | FireRed's map cell for cell: `~` where the game's water rule holds, `^v<>` where FireRed's ledge behaviours are, `.` where its collision is 0, `#` else; blank is not used |
-| `floor_kinds`, `floor`, `heights`, `grass` | the dress's floor kind by FireRed's behaviour; heights 0; grass where FireRed rolls land encounters on tall grass |
+| `floor_kinds`, `floor`, `heights`, `grass`, `walls` | floor `ground` or `path`, heights 0, as the zone is born; then it takes its cell table (`world/added_cells.py`): the ground's kind on each cell (`grass`, `tallgrass`, `sand`, `path`, `rock`, `stairs`, `plank`, `ice`, `thin_ice`, `cave`, `ladder`, `pit`, else `ground`), heights by FireRed's levels (a ledge a step of 50, rock stairs 100, land 31 over its water, a shut cell at the highest walked level nearest it), and a cave's walls. Grass cells stay where FireRed rolls land encounters on tall grass |
 | `doors` | one for each of FireRed's warps (cells touching and leading to one place are one), `to` the zone of that place |
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
 | `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
