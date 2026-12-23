@@ -353,6 +353,49 @@ mod tests {
         assert!(!opened.is_empty() && opened.iter().all(|p| p.starts_with(&folder)), "opened: {opened:?}");
     }
 
+    /// The walk's rule on a made-up world: two zones joined and a room, from the room's mat to the far zone's north end.
+    #[test]
+    fn a_made_up_room_and_two_zones_are_walked_from_the_bed_to_the_far_end() {
+        let mut house = zone("house", &["...", "...", ".#."]);
+        let mut town = zone("town", &["..#..", ".....", "....."]);
+        let mut road = zone("road", &["..#..", ".#...", "...#."]);
+        house.kind = "room".into();
+        house.doors = vec![Door { cells: vec![Cell(0, 2)], dir: Some(Side::South), to: "town".into(), arrive: Cell(2, 2), face: Side::South }];
+        town.doors = vec![Door { cells: vec![Cell(2, 2)], dir: None, to: "house".into(), arrive: Cell(0, 1), face: Side::North }];
+        town.joins = vec![Join { to: "road".into(), side: Side::North, offset: [0, -3] }];
+        road.joins = vec![Join { to: "town".into(), side: Side::South, offset: [0, 3] }];
+        let world = ZonePlaces(vec![house, town, road]).world(&|_, _| true).unwrap();
+        let there = walk_to(&world, ("house", Cell(2, 0)), "road", Cell(4, 0));
+        assert_eq!((there.map.as_str(), there.position), ("road", Cell(4, 0)));
+    }
+
+    /// Wave 0's test 1 (design 2.0.0, section 7): the made world alone, walked from where it starts (the bedroom) out of the house to the
+    /// north end of Route 1 (road001). It runs where FR3D_WORLD_ZONES names a made world (a player's own files make one), and says so
+    /// where none is named.
+    #[test]
+    fn the_made_world_is_walked_from_the_bedroom_to_route_1_s_north_end() {
+        let Some(folder) = setting(std::env::var_os(SETTING)) else {
+            eprintln!("skipped: {SETTING} names no made world");
+            return;
+        };
+        let before = place_reads().len();
+        let made = read(&folder).unwrap();
+        let world = ZonePlaces(made.zones.clone()).world(&|_, _| true).unwrap();
+        let (room, bed) = made.start.clone();
+        let map = world.map("road001");
+        let north = (0..map.height() as i32).find(|y| (0..map.width() as i32).any(|x| map.terrain_walkable(Cell(x, *y)))).unwrap();
+        let mut game = Game::new(&world, &room);
+        (game.position, game.previous) = (bed, (room.clone(), bed));
+        let at = route::At { map: room.clone(), cell: bed, elevation: game.elevation };
+        let end = (0..map.width() as i32)
+            .map(|x| Cell(x, north))
+            .find(|c| route::route(&world, &at, "road001", Some(*c)).is_some())
+            .unwrap_or_else(|| panic!("no way from {room} {bed:?} to row {north} of road001"));
+        let there = walk_to(&world, (&room, bed), "road001", end);
+        eprintln!("walked: {room} {bed:?} to road001 {:?}", there.position);
+        assert!(place_reads()[before..].iter().all(|p| p.starts_with(&folder)), "a file outside the made world was opened");
+    }
+
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
     }
