@@ -318,6 +318,36 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
 
 
 OBSTACLES = ("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "SS_ANNE")
+def workable(place, cells, walked, entrance, held=(), keep=()):
+    """A boulder stands where it is pushed every way FireRed's is (ground behind and ahead), a cut tree and a smash rock on ground (D-1579):
+    the nearest free walked cell that serves and shuts nothing off. Moves `cells`; -> the events moved."""
+    tiles = place.get("tiles") or []
+    width, height = len(tiles[0]) if tiles else 0, len(tiles)
+    solid = place.get("cells")
+    things = {tuple(n["at"]) for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(THINGS + OBSTACLES)}
+    free_there = lambda x, y: 0 <= x < width and 0 <= y < height and bool(solid) and not (solid[y * width + x] >> 10) & 3
+    out = []
+    for n in place.get("npcs", []):
+        ident, look = "npc:%d" % n["local_id"], str(n.get("graphics", ""))
+        here = cells.get(ident)
+        if here is None or ident in keep or not look.endswith(("CUT_TREE", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK")):
+            continue
+        x, y = n["at"]
+        ways = [(dx, dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)) if look.endswith("BOULDER")
+                and free_there(x - dx, y - dy) and free_there(x + dx, y + dy) and (x + dx, y + dy) not in things]
+        serves = lambda c: c in walked and all((c[0] - dx, c[1] - dy) in walked and (c[0] + dx, c[1] + dy) in walked for dx, dy in ways)
+        if serves(tuple(here)):
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident} | {tuple(c) for c in held} | {tuple(entrance)}
+        reached = set(distances(walked - taken, entrance))
+        near = sorted((c for c in walked - taken if serves(c)), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        cell = next((c for c in near if len(set(distances(walked - taken - {c}, entrance))) >= len(reached) - 1), None)
+        if cell is not None:
+            cells[ident] = cell
+            out.append(ident)
+    return out
+
+
 # words of Let's Go's part names that are furniture one cannot stand in; a room's floor, carpet, walls and hung things are not
 FURNITURE = frozenset("counter showcase acecase table desk bed chair sofa stool bench shelf bookshelf woodshelf kitchen kitchenset cupboard icebox machine planter plant dustbox".split())
 

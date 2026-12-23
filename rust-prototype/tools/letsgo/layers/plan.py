@@ -230,6 +230,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
                                        set(served) | set(led), data[zone_id]["spots"]):
         made.spot_of.pop(ident, None)
+    for ident in anchors.workable(place, made.cells, zone["walked"], tuple(zone_from), held, set(served) | set(led)):
+        made.spot_of.pop(ident, None)
     unmatched = []
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)
     # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)

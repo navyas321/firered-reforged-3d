@@ -412,3 +412,17 @@ def test_one_firered_has_on_walked_ground_never_stands_on_a_shut_cell():
     cells = {"npc:1": (3, 3), "npc:2": (0, 1)}
     assert anchors.off_furniture(fr, cells, walked, grid, [], (2, 4)) == ["npc:1"]
     assert cells["npc:1"] in walked and cells["npc:2"] == (0, 1)
+
+
+def test_a_boulder_stands_where_it_can_be_pushed_as_fire_red_s_can_and_a_tree_on_ground():
+    """D-1579: Victory Road's boulders stood on Let's Go's floor's edge (no push north or south); Celadon Gym's trees in its walls."""
+    grid = ["########", "#......#", "#......#", "#......#", "#......#", "########"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    boulder = dict(npc(1, (3, 3)), graphics="OBJ_EVENT_GFX_PUSHABLE_BOULDER")
+    tree = dict(npc(2, (5, 3)), graphics="OBJ_EVENT_GFX_CUT_TREE")
+    fr = dict(place(npcs=[boulder, tree], tiles=[[0] * 8] * 6), cells=[0] * 48)
+    cells = {"npc:1": (3, 4), "npc:2": (0, 0)}
+    anchors.workable(fr, cells, walked, (1, 4), (), ())
+    x, y = cells["npc:1"]
+    assert {(x, y), (x, y - 1), (x, y + 1), (x - 1, y), (x + 1, y)} <= walked, "every way FireRed's is pushed"
+    assert cells["npc:2"] in walked and cells["npc:2"] != cells["npc:1"]
