@@ -28,6 +28,8 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 ### What's new in <version>
 
+- A double battle no longer stops when a side's second Pokémon faints.
+
 ### Known problems
 
 **Faults we know of:**

@@ -5,6 +5,8 @@ import anchors
 
 BEHAVIORS = {(1, 0): 0x38, (-1, 0): 0x39, (0, -1): 0x3A, (0, 1): 0x3B}
 OWN = 3  # cells: a ledge of the zone's own this near is the same one
+REACH = 16  # cells: how far a row is looked for ground
+SHIFTS = sorted(((x, y) for x in range(-REACH, REACH + 1) for y in range(-REACH, REACH + 1) if abs(x) + abs(y) <= REACH), key=lambda s: (abs(s[0]) + abs(s[1]), s))
 
 
 def rows(theirs):
@@ -23,9 +25,31 @@ def rows(theirs):
     return out
 
 
-def lay(theirs, pairs, walked, own, entrance, things):
+def _back(ledges):
+    """The same ground walked backwards: each ledge jumped the other way."""
+    out = anchors.Ledges({c: (-w[0], -w[1]) for c, w in ledges.items()})
+    out.walls, out.movers = ledges.walls, ledges.movers
+    return out
+
+
+def _shuts_nothing(ground, cells, ledged, trial, entrances):
+    """From every way in, what was walked to still is, and what led back to it still does."""
+    seen = set()
+    for e in entrances:
+        if e in seen:
+            continue
+        for was, now in ((ledged, trial), (_back(ledged), _back(trial))):
+            before = set(anchors.distances(ground, e, was))
+            if before - cells - set(anchors.distances(ground - cells, e, now)):
+                return False
+            if was is ledged:
+                seen |= before
+    return True
+
+
+def lay(theirs, pairs, walked, own, entrance, things, ways=()):
     """`theirs`: FireRed's {cell: way}; `pairs`: (FireRed's cell, the plan's) of what is anchored; `walked`, `own`: the zone's walked cells
-    and ledges; `things`: the plan's cells that stay reached. -> ({cell: way} laid, rows refused)."""
+    and ledges; `things`: the plan's cells no ledge lies on; `ways`: the zone's other ways in. No ground reached is shut. -> ({cell: way} laid, rows refused)."""
     laid, refused = {}, 0
     for row, way in rows(theirs) if pairs else []:
         fr, to = min(pairs, key=lambda p: (min(abs(p[0][0] - x) + abs(p[0][1] - y) for x, y in row), p))
@@ -36,17 +60,21 @@ def lay(theirs, pairs, walked, own, entrance, things):
         ledged.update(laid)
         ledged.walls, ledged.movers = getattr(own, "walls", set()), getattr(own, "movers", {})
         ground = walked - set(laid)
-        fits = there <= ground and not there & (set(things) | {entrance}) and all(
-            (x - way[0], y - way[1]) in ground - there and (x + way[0], y + way[1]) in ground - there for x, y in there)
-        if fits:
-            was = anchors.distances(ground, entrance, ledged)
-            ledged.update({c: way for c in there})
-            now = anchors.distances(ground - there, entrance, ledged)
-            # nothing reached before is lost, and from each of those one still gets back to where one came in
-            fits = all(anchors._met(now, c) < anchors.FAR and anchors._met(anchors.distances(ground - there, c, ledged), entrance) < anchors.FAR
-                       for c in things if anchors._met(was, c) < anchors.FAR)
-        if fits:
-            laid.update({c: way for c in there})
+        taken = set(things) | {entrance}
+        taken |= {(x + dx, y + dy) for x, y in things if (x, y) not in ground for dx, dy in anchors.STEPS}  # what is on a shut cell is met from beside it
+        found = []
+        for dx, dy in SHIFTS:  # where it lay, else the nearest ground that takes the most of it
+            cells = {(x + dx, y + dy) for x, y in there}
+            cells = {(x, y) for x, y in cells if (x, y) in ground - taken and (x - way[0], y - way[1]) in ground - cells and (x + way[0], y + way[1]) in ground - cells}
+            if cells and not any(abs(a - x) + abs(b - y) <= OWN for a, b in own for x, y in cells):
+                found.append(cells)
+        for cells in sorted(found, key=len, reverse=True)[:40]:  # (stable: of as many, the nearest)
+            trial = anchors.Ledges(ledged)
+            trial.walls, trial.movers = ledged.walls, ledged.movers
+            trial.update({c: way for c in cells})
+            if _shuts_nothing(ground, cells, ledged, trial, [entrance] + list(ways)):
+                laid.update({c: way for c in cells})
+                break
         else:
             refused += 1
     return laid, refused

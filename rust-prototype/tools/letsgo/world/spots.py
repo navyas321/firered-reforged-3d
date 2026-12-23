@@ -10,6 +10,12 @@ FACED = ('person', 'trainer', 'heal')
 MODELLED = ('object', 'plant')
 # Let's Go puts both versions' things in one spot, each row marked (D-1542: the maker takes the Pikachu game's): the Eevee game's mark.
 EEVEE_ONLY = 0xf28734215c62915f
+# Let's Go places a Chansey beside the nurse in each Center; FireRed has no such person. The FNV-1a hashes of "poke" (the row's sort)
+# and of Chansey's name as a placement row holds it.
+CHANSEY = (0xfb0600093042adfc, 0x1bda85d17717940)
+NONE = 0xcbf29ce484222645             # a row's condition mark when it has none
+# Let's Go's Pokemon that FireRed places itself as its story goes (Snorlax, the three birds, Mewtwo): never stood by Let's Go's rows.
+STORY = (143, 144, 145, 146, 150)
 
 
 def name_of(path):
@@ -34,10 +40,21 @@ def covered(at, size, turn):
     return [[x, z] for z in zs for x in xs]
 
 
-def spots(zone, lists, origin, width, height, grass_of=None):
+def shut_under(cells, rows):
+    """The zone's cell rows with the cell under each helper shut: she stands there and says nothing."""
+    out = [list(row) for row in cells]
+    for s in rows:
+        if s['kind'] == 'helper':
+            x, z = s['cell']
+            out[z][x] = '#'
+    return [''.join(row) for row in out]
+
+
+def spots(zone, lists, origin, width, height, grass_of=None, dex=None):
     """`lists` {list number: rows}. The number <n> of an id counts the rows of the kind in the file's order, those left out included, so
     an id stays the same however much of a zone is read. A row with no place, or outside the zone's grid, is left out. A patch of tall grass is
-    one row with one clump's model: with `grass_of(row)`, its spot names the cells the patch covers, and the clump stands on each."""
+    one row with one clump's model: with `grass_of(row)`, its spot names the cells the patch covers, and the clump stands on each.
+    A person's row that places one of Let's Go's Pokemon (`dex`: {its name's hash: its number}) says which (`pokemon`, `turn`): stood.py."""
     out, count = [], {}
     for number in sorted(KINDS):
         kind = KINDS[number]
@@ -51,9 +68,17 @@ def spots(zone, lists, origin, width, height, grass_of=None):
             if not (0 <= cell[0] < width and 0 <= cell[1] < height):
                 continue
             s = {'id': '%s:%s:%d' % (zone, kind, n), 'kind': kind, 'cell': cell, 'at': [round(x, 3), round(y, 3), round(z, 3)]}
+            if number == 1 and row.get('who') == CHANSEY and lists.get(24):      # in a Center she is a helper, no person FireRed's could be laid on
+                out.append(dict(s, id='%s:helper:%d' % (zone, n), kind='helper', model='pm0113_00', turn=round(row['yaw'], 3), scale=[1, 1, 1],
+                                at=[cell[0] + 0.5, s['at'][1], s['at'][2]]))      # across, on her cell's middle as the game stands the nurse
+                continue
             if kind in FACED:
                 s['facing'] = facing(row['yaw'])
             if kind == 'person':
+                who = row.get('who')
+                kept = (dex or {}).get(who[1]) if who and who[0] == CHANSEY[0] and row.get('mark') in (None, NONE) else None
+                if kept and kept not in STORY:
+                    s.update(pokemon='pm%04d_00' % kept, turn=round(row['yaw'], 3))
                 pose = next((t for t in row['strings'] if '.' not in t and '/' not in t), None)
                 if pose:
                     s['pose'] = pose

@@ -231,3 +231,12 @@ def test_a_switch_on_a_variable_the_script_set_takes_its_one_case():
     })
     town = place(signs=[{"at": [4, 4], "script": "Made_EventScript_Statue"}])
     assert set(walks.read(town, field).tiles) <= {(2, 2)} and (1, 1) not in walks.read(town, field).named
+
+
+def test_cells_that_lie_together_in_firered_move_together():
+    """Rocket Hideout's barrier: the two cells under it were laid by another anchor, nine rows from the gate."""
+    named = [[20, 19, 7, 20], [20, 20, 7, 21], [20, 21, 7, 12], [21, 19, 8, 20], [21, 20, 8, 21], [21, 21, 8, 13], [3, 3, 9, 9]]
+    got = walks.together(named)
+    assert [n for n in got if n[1] == 21] == [[20, 21, 7, 22], [21, 21, 8, 22]] and got[-1] == [3, 3, 9, 9] and got[:2] == named[:2]
+    two = [[1, 1, 4, 4], [2, 1, 9, 9]]
+    assert walks.together(two) == two, "with no offset the most of them share, each keeps its own"

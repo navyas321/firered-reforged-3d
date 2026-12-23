@@ -11,6 +11,9 @@ Diamond's into this one form; `example/move.json` is a made-up one. Nothing here
 | `rate` | frames a second of every `at` and `to`: 60 (Let's Go), 30 (Brilliant Diamond) |
 | `end` | the last frame |
 | `steps` | in time order (of one frame, the file's order) |
+| `solid`, `premultiplied` | Brilliant Diamond: the alpha is taken for 1 (lying over, it is drawn as a solid thing); the picture's colour already carries its alpha |
+| `frames_at`, `first_random`, `fps` | a sheet's cells by the file's own curve `[[time, share], ...]` when it is not one straight rise; `[low, high]`: the share each particle starts from; cells a second when the sheet goes by a rate (a falling curve is taken as written: a reading) |
+| `trail` | a strip drawn behind each particle: `{life, width, colour, alpha, world, dies, inherit}`: `life` a share of the particle's, `width` of its size, `colour` and `alpha` keys along the strip, `world` its points stay where they were, `dies` it goes with its particle, `inherit` it takes the particle's colour. Let's Go: a plugin part EP02 or EP03 is read as one (a reading), and a move with one (`trail_part`) keeps our look until its length and width are settled |
 | `unread` | `{"code", "count", "frames"}`: what the game has there and the reader does not know, by its opcode or command name |
 | `counts` | `{"read", "likely", "unread"}`: `likely` = read under a name that is the best one, not a sure one |
 
@@ -21,7 +24,8 @@ A reader passes over keys and kinds it does not know.
 
 - `who`: 0 the user, 1 its target; other numbers as the game has them.
 - `ease`: the game's own number of how a change runs from `at` to `to` (0 at once or even; which curve the others are is not known).
-- `node`: the game's own number of the place on a Pokemon. `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
+- `node`: the game's own number of the place on a Pokemon (the player takes the model's own point for 2 the mouth, 4 over the head, 5
+  the body's middle, 6 the head, 7 the eyes; all but 2 are readings from the moves that name them; the others are taken by height). `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
 - `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
@@ -125,6 +129,19 @@ not give, or the reader does not know in that game, is left out.
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |
 | `alpha`, `alpha_2` | `[[time, a], ...]` |
 | `grow` | `[[time, x, y, z], ...]`: the size's share over a life |
+| `tint`, `tint_alpha` | Brilliant Diamond: the start colour times the colour over life, over the finished colour (a reading); without custom data the colour over life is `colour` and the tint is the start colour alone |
+| `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
+| `colour_pick` | Brilliant Diamond: each particle takes one colour of the keys |
+| `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second); `picture` and `add` are a reading |
+| `draw`, `pivot` | Brilliant Diamond, when not a billboard: `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
+| `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
+| `turn3` | Brilliant Diamond, a mesh: the start turn `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
+| `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
+| `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |
+| `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
+| `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
+| `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `sub-emitter` and `trail`; the others are only said |
+| `born_of` | a child emitter: `{emitter, at, inherit}`: its parent's place in the list, the share of each parent particle's life at which this one starts from it (0 as it is born, 1 as it dies), and what it takes over then (`rotation`, `colour` with its alpha, `size`); its own delay, count, `every` and bursts run from there, at where that particle then is. Let's Go: the start share and what it takes over are readings, and it goes on as long as the parent particle lives |
 
 The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
 

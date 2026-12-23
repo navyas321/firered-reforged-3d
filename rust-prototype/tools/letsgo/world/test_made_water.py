@@ -1,0 +1,73 @@
+import json
+import struct
+
+import gf2glb
+import make_zone
+import made_water
+from test_make_zone import folder, part, read
+
+POND = dict(zone='pond', origin=[6, 0], width=6, height=5, cells=['......', '.~~~~.', '.~~~~.', '.~~~~.', '......'], heights=[[0] * 6] * 5)
+WET = {(x, z) for z in (1, 2, 3) for x in (1, 2, 3, 4)}
+
+
+def test_a_water_cell_with_no_sheet_gets_one_in_let_s_go_s_form():
+    sheet, _ = made_water.shapes(POND, WET)
+    assert len(sheet) == 6 * len(WET), 'two triangles a cell'
+    for (x, y, z), uv, alpha in sheet:
+        assert y == -0.12 and uv == ((6 + x) / 6.0, -z / 6.0)
+        assert alpha == (127 if x in (1, 5) or z in (1, 4) else 229), (x, z)
+
+
+def test_every_land_edge_of_made_water_has_one_band_strip_of_three_rows():
+    _, band = made_water.shapes(POND, WET)
+    assert len(band) == 12 * 14, 'two quads an edge, 14 edges round a 4 by 3 pond'
+    assert {alpha for _, _, alpha in band} == {153}
+    assert {(uv[1], y) for (_, y, _), uv, _ in band} == {(0.15, -0.1), (0.54, -0.1), (0.85, 0.0)}
+
+
+def test_water_at_the_level_of_let_s_go_s_sheet_keeps_it():
+    low = dict(POND, heights=[[-50 if c == '~' else 0 for c in row] for row in POND['cells']])
+    sheet, band = made_water.shapes(low, WET)
+    assert {y for (_, y, _), _, _ in sheet} == {-0.5} and max(y for (_, y, _), _, _ in band) == -0.31
+
+
+def sea(tmp_path, names):
+    """A made-up water source: materials `names` [(name, shader)], one picture each."""
+    model = dict(textures=['foam'], materials=[dict(name=n, shader=s, maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n, s in names],
+                 groups=[], meshes=[], bones=[part()])
+    settings = [dict(name=n, shader=s, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='foam', sampler={})]) for n, s in names]
+    return model, settings, folder(tmp_path / 'tex', foam=(1, 2, 3, 255))
+
+
+def made(tmp_path, monkeypatch, zone, kinds):
+    asked = []
+
+    def read_source(romfs, source, work):
+        asked.append(source)
+        return kinds[json.dumps(source, sort_keys=True)]
+    monkeypatch.setattr(make_zone, 'read_source', read_source)
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda *a: None)
+    monkeypatch.setattr(make_zone.source_, 'locate', lambda romfs, name: ('f', {'room': 'f/' + name}))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'pond.json').write_text(json.dumps(dict(zone, kind='cave')))
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['pond']
+    return json.loads((tmp_path / 'models' / 'pond.json').read_text()), asked
+
+
+def test_a_zone_says_water_only_when_every_water_cell_is_under_a_sheet_and_the_made_water_wears_its_kind_s_material(tmp_path, monkeypatch):
+    """W5 of the water design: the added places have no water of Let's Go's (BUG-18d92d0a). Seafoam's kind takes Seafoam's materials."""
+    zone = dict(POND, water_kind='poolice')
+    water = sea(tmp_path, [('sea_com2', 'FieldWaterShader01'), ('wave_com', 'FieldWaterShader02')])
+    said, asked = made(tmp_path, monkeypatch, zone, {json.dumps({'room': 'f/r020d0104_1'}, sort_keys=True): water})
+    assert said['water'] == 1 and asked == [{'room': 'f/r020d0104_1'}]
+    worn = set()
+    for row in said['pieces']:
+        j, _ = read((tmp_path / row['model']).read_bytes())
+        worn |= {m['name'] for m in j['materials']}
+    assert {'sea_com2', 'wave_com'} <= worn
+
+
+def test_a_zone_whose_water_cannot_be_made_does_not_say_water(tmp_path, monkeypatch):
+    water = sea(tmp_path, [('rock', 'FieldRockShader')])
+    said, _ = made(tmp_path, monkeypatch, POND, {json.dumps({'pack': 'area02/sea_00'}, sort_keys=True): water})
+    assert 'water' not in said
