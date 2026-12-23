@@ -46,8 +46,8 @@ pub struct Step {
     pub toward: usize,
     /// A special turn's spot (1: the middle of the other side).
     pub spot: u32,
-    /// The effect model (its handle) a particle is sent to.
-    pub model: u32,
+    /// The effect model (its handle) a particle is sent to or goes with; -1 on a follow step: that one lets it go.
+    pub model: i32,
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
@@ -904,7 +904,14 @@ impl Made {
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
                 // To a model: where that one stands at this frame (its node is not read).
-                Some("_to_model") => self.placed("model", s.model, s.at, anchor).0,
+                Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
+                // Let go by its model: it stays where it was with that one then.
+                Some("_follow_model") if s.model < 0 => {
+                    let before = self.steps.iter().take_while(|p| !std::ptr::eq(*p, s));
+                    let Some(p) = before.filter(|p| p.what == s.what && p.handle == handle && p.model >= 0 && p.on_pos != 0).last() else { continue };
+                    let (at, facing) = self.placed("model", p.model as u32, s.at, anchor);
+                    Anchor { pos: at, yaw: facing }.place(p.offset)
+                }
                 _ => continue,
             };
             let from = now.unwrap_or(to);
@@ -913,7 +920,7 @@ impl Made {
         }
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
-            let (at, facing) = self.placed("model", p.model, frame, anchor);
+            let (at, facing) = self.placed("model", p.model as u32, frame, anchor);
             return (Anchor { pos: at, yaw: facing }.place(p.offset), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
@@ -921,7 +928,7 @@ impl Made {
 
     /// The step by which the particle `handle` goes with a model at `frame`.
     fn followed(&self, kind: &str, handle: u32, frame: f32) -> Option<&Step> {
-        self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame)
+        self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -976,7 +983,7 @@ impl Made {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
         let mut scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
         if let Some(p) = self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
-            let model = self.along("model_scale", p.model, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+            let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
             scale = std::array::from_fn(|a| scale[a] * model[a]);
         }
         let mut alive = 0;
