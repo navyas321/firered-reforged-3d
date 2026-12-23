@@ -35,13 +35,13 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Kanto's towns and routes are Let's Go's own ground, houses, cliffs and trees, with FireRed's people, items and story laid on them.
 - Houses, Marts, Pokémon Centers, Gyms, gates and the League are Let's Go's own rooms.
 - Rooms and Gyms are seen from Let's Go's own camera, and nothing turns see-through any more.
-- You walk from one outdoor place into the next with no loading stop.
+- You walk from one outdoor place into the next with no loading screen.
 - The S.S. ANNE sails from Vermilion City's harbor.
 
 **You and the people**
 
 - You can play the whole story as the girl: a new game asks, and she has her own model in the field, in battle, on your TRAINER CARD and on a mount.
-- People and Pokémon blink.
+- People blink.
 
 **Battles**
 
