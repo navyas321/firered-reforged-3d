@@ -442,9 +442,26 @@ def make_bd_from(romfs, out_dir, moves=None):
         with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
             return bd.load(f.read())
 
+    table = {}
+
+    def shared_bundles():
+        return [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
+
+    def said():
+        """The grids that the game's not-stretched emitters say (bd_particles.grids), over all its battle systems, read once."""
+        if not table:
+            shared, folder = shared_bundles(), os.path.join(assets, 'Effects', 'effect', 'prefab', 'battle')
+            for name in sorted(os.listdir(folder)):
+                try:
+                    for key, ways in bd_particles.grids(held('Effects', 'effect', 'prefab', 'battle', name), shared).items():
+                        table.setdefault(key, set()).update(ways)
+                except Exception as e:                  # one system that does not read says nothing of a grid
+                    print('  grids not read:', name, type(e).__name__, e)
+            table[None] = set()
+        return table
+
     def system(stem, images):
-        shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
-        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared, images)
+        return bd_particles.read(held('Effects', 'effect', 'prefab', 'battle', stem), shared_bundles(), images, said)
 
     def model(stem):
         from . import bd_model

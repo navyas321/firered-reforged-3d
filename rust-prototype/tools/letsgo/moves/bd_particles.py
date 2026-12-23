@@ -167,19 +167,24 @@ def renderer_said(e, renderer):
         e['stretch'] = [_n(renderer.get('m_LengthScale', 1.0)), _n(renderer.get('m_VelocityScale', 0.0) * RATE)]
 
 
-def sheet_said(e, sheet, picture):
+def sheet_said(e, sheet, picture, said_by=None):
     """The grid of a particle's sheet and how its cells are played. A stretched particle's grid is counted along its length, so its
     two counts are swapped and the quad's picture turned a quarter (a reading); with the picture's size (`picture`) the swap is made
-    only where it gives square cells and the said grid does not, and a stretched one square neither way is not settled."""
+    only where it gives square cells and the said grid does not. A stretched one square neither way takes the grid that emitters
+    which are not stretched say of the same picture and cell count (`said_by`, their `{(across, down)}`; a reading that a picture has
+    one layout); said both ways or by none, it is not settled."""
     across, down = sheet['tilesX'], sheet['tilesY']
     if across * down > 1:
         swap = e.get('draw') == 'stretched'
         if picture and swap:                    # any other's grid is as said: Unity cuts the picture by the two counts
             w, h = picture
             said, turned = w * down == h * across, w * across == h * down
-            if not said and not turned:
-                e['unread'].add('sheet grid')
             swap = turned and not said
+            if not said and not turned:
+                if said_by == {(down, across)}:
+                    swap = True
+                elif said_by != {(across, down)}:
+                    e['unread'].add('sheet grid')
         if swap:
             across, down, e['quarter'] = down, across, True
     e['sheet'] = [across, down]
@@ -239,7 +244,7 @@ SHAPES = {0: 'sphere', 2: 'hemisphere', 4: 'cone', 8: 'cone', 5: 'block', 15: 'b
           6: 'mesh', 13: 'mesh', 14: 'mesh', 17: 'donut'}
 
 
-def emitter(name, t, material=None, renderer=None, picture=None):
+def emitter(name, t, material=None, renderer=None, picture=None, said=None):
     """One emitter's record of a system `t`, its `material`'s numbers, its `renderer`'s record and its picture's size."""
     start, out = t['InitialModule'], t['EmissionModule']
     life, life_random = _ends(start['startLifetime'])
@@ -331,7 +336,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     motion_said(e, t.get('VelocityModule'))
     sheet = t.get('UVModule') or {}
     if sheet.get('enabled'):
-        sheet_said(e, sheet, picture)
+        sheet_said(e, sheet, picture, said)
     if (t.get('TrailModule') or {}).get('enabled'):
         trail_said(e, t['TrailModule'])
     for module, said in MODULES:
@@ -499,7 +504,28 @@ def children(systems):
     return kept
 
 
-def read(data, shared=(), images=None):
+def grids(data, shared=()):
+    """{(a main picture's name, its cells): {(across, down)}} as the emitters of a particle bundle that are not stretched say."""
+    import bdsp_unity
+    bundles = bdsp_unity.Bundles([data, *shared])
+    worn = {}
+    for o in bundles.of_type('ParticleSystemRenderer'):
+        t = bundles.typetree(o)
+        material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
+        pointer = material and main_texture(bundles.typetree(material))
+        texture = bundles.ref(material, pointer) if pointer else None
+        if texture and t.get('m_RenderMode') != 1:
+            worn[t['m_GameObject']['m_PathID']] = texture.read().m_Name
+    out = {}
+    for o in bundles.of_type('ParticleSystem'):
+        t = bundles.typetree(o)
+        sheet, picture = t.get('UVModule') or {}, worn.get(t['m_GameObject']['m_PathID'])
+        if picture and sheet.get('enabled') and sheet['tilesX'] * sheet['tilesY'] > 1:
+            out.setdefault((picture, sheet['tilesX'] * sheet['tilesY']), set()).add((sheet['tilesX'], sheet['tilesY']))
+    return out
+
+
+def read(data, shared=(), images=None, said=None):
     """The emitters of a particle bundle's bytes (the root object that only holds the others is left out). With `images` (a dict),
     each emitter names its main picture in `texture` and `images` gets the pictures by name; `shared` are the bundles its
     materials and pictures may lie in (effect_common, fxparticle)."""
@@ -512,16 +538,18 @@ def read(data, shared=(), images=None):
         material = next((m for m in (bundles.ref(o, p) for p in t['m_Materials']) if m), None)
         if not material:
             continue
-        tree, picture, linear = bundles.typetree(material), None, False
+        tree, picture, linear, raw = bundles.typetree(material), None, False, None
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         pointer = main_texture(tree)
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
         if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
             held = texture.read()
+            raw = held.m_Name
             picture, linear = held.m_Name + '-bend', True
             images.setdefault(picture, held.image)
         elif texture:
             held = texture.read()
+            raw = held.m_Name
             suffix, image = picture_of(held.image, floats)
             more, layers = layers_of(bundles, material, tree, floats)
             if layers:
@@ -529,13 +557,15 @@ def read(data, shared=(), images=None):
             picture = held.m_Name + suffix + more
             linear = getattr(held, 'm_ColorSpace', 1) == 0      # Unity: 0 its values are linear ones
             images.setdefault(picture, image)
-        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size
+        worn[t['m_GameObject']['m_PathID']] = floats, picture, linear, renderer_mesh(bundles, o, t), t, picture and images[picture].size, raw
     out = []
     for o in bundles.of_type('ParticleSystem'):
         t = bundles.typetree(o)
         go = names.get(t['m_GameObject']['m_PathID'])
-        floats, picture, linear, mesh, renderer, size = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None))
-        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size)
+        floats, picture, linear, mesh, renderer, size, raw = worn.get(t['m_GameObject']['m_PathID'], (None, None, False, None, None, None, None))
+        sheet = t.get('UVModule') or {}
+        ways = said and renderer and renderer.get('m_RenderMode') == 1 and sheet.get('enabled') and raw and said().get((raw, sheet['tilesX'] * sheet['tilesY']))
+        made = emitter(bundles.typetree(go)['m_Name'] if go else str(o.path_id), t, floats, renderer, size, ways or None)
         if fires(made):
             if mesh:
                 made['mesh'] = mesh
