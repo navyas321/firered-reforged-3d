@@ -1,7 +1,9 @@
 """Which zones the game would refuse or choke on, found when the world is made and not when the game starts: a line at the end of every run.
 The rules are the game's own (src/world_zone.rs): `taken` leaves out a zone it cannot read, and `map_noting` draws one with a fault (a door to
 no zone is dropped, a blocked door cell is opened, a door arriving past its zone is not taken). A zone FireRed uses (it has a layers file)
-must have a walked cell, its layer's opened cells counted, and its start must be one: the first `.` cell, else the first of `shut`."""
+must have a walked cell, its layer's opened cells counted. Every zone's start (the first `.` cell, else the first of `shut`) must be
+walkable as the zone's file and its doors leave it: the game checks it before any layer applies (World::validate, "Blocked spawn"). This is
+the one copy of these rules in the repository."""
 import json
 import os
 
@@ -54,11 +56,13 @@ def _faults(zone, zones, layer):
     if layer is not None:
         for part in [layer] + list(layer.get('also') or []):
             opened |= {tuple(c) for c in part.get('open') or []}
-        walked = [(x, z) for z, r in enumerate(zone['cells']) for x, c in enumerate(r) if c == '.']
-        start = walked[0] if walked else next((tuple(c) for c in zone.get('shut', []) if _inside(zone, *c)), None)
-        if not walked and not opened or start is not None and not walked and start not in opened:
+    walked = any('.' in r for r in zone['cells'])
+    if not walked:
+        start = next((tuple(c) for c in zone.get('shut', []) if _inside(zone, *c)), None)
+        # (a door on a blocked cell is opened before the check)
+        if start not in {tuple(c) for d in zone.get('doors', []) if d['to'] in zones for c in d['cells']}:
             out.append('its start is not walkable')
-        if not walked and not opened:
+        if layer is not None and not opened:
             out.append('no walked cell')
     counts = dict.fromkeys(('door to no zone', 'door cell blocked', 'door arriving past'), 0)
     for door in zone.get('doors', []):
