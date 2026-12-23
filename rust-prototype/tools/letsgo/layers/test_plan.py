@@ -312,3 +312,19 @@ def test_a_trainer_s_row_is_walked_as_far_as_fire_red_s_trainer_sees():
     fr_walked = {(0, y) for y in range(1, 3)}
     got = checks.sight(place, zone, anchors.Anchored({"npc:7": (5, 0)}, {}, []), {}, fr_walked, {(5, 1), (5, 3)})
     assert got == [(5, 1)], "two cells, FireRed's reach; the cell walked already is left"
+
+
+def test_a_gym_s_shut_cells_are_walked_only_where_something_is_not_reached_without():
+    """Cerulean: every cell free in Let's Go's collision was walked, the pool under the diving board too; Cinnabar's quiz walls do open."""
+    import plan
+    data = {"g": {"zone": "g", "shut": [[1, 1]]}}
+    asked = []
+
+    def lay(faults):
+        def one(key, place, table, zone_id, data, firered, field):
+            asked.append("shut" in data["g"])
+            return type("Laid", (), {"faults": [] if "shut" in data["g"] else faults})()
+        return one
+
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay([])).faults == [] and asked == [False]
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay(["x cannot be reached"])).faults == [] and asked[1:] == [False, True]
