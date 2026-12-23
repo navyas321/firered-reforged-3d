@@ -370,3 +370,13 @@ def test_a_gym_leader_stands_on_let_s_go_s_leader_spot_and_no_one_stands_in_a_se
     fr = place(npcs=[npc(2, (0, 3))], tiles=[[0] * 8] * 6)
     cells = {"npc:2": (1, 3)}
     assert anchors.off_furniture(fr, cells, floor, grid, [], (3, 4), spots=spots) == ["npc:2"] and cells["npc:2"] != (1, 3)
+
+
+def test_a_new_game_starts_beside_let_s_go_s_console_as_fire_red_s_starts_beside_its_own():
+    """BUG-1e540b76: the words speak of the console and the player stood by the desk. FireRed: one cell south of the console."""
+    furniture = [{"name": "made_obj/switch_mesh_01", "cells": [[5, 2], [5, 3]]}]
+    walked = {(x, y) for x in range(1, 8) for y in range(1, 6)} - {(5, 2), (5, 3)}
+    cells = {"sign:6,5": (3, 1), "sign:1,1": (5, 3)}
+    assert anchors.console(cells, furniture, walked, (6, 6), (6, 5)) == [6, 6, 5, 4]
+    assert cells == {"sign:6,5": (5, 3), "sign:1,1": (3, 1)}, "the console's sign on the console; who held it takes its old place"
+    assert anchors.console({"sign:6,5": (3, 1)}, [], walked, (6, 6), (6, 5)) is None

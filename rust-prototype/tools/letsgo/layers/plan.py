@@ -56,6 +56,10 @@ class Plan(NamedTuple):
     no_way: list  # made places that could not be laid: no way in to order their spots from
 
 
+# FireRed's new game (import_intro.py holds it to the source): the start cell and the console's sign it stands beside, facing south
+STARTS = {"bedroom": ((6, 6), (6, 5))}
+
+
 def opened_of(place, field):
     """What opens each cell the place's on-load script shuts (walks.opened), where it has one."""
     label = "%s_OnLoad" % place.get("source")
@@ -205,6 +209,11 @@ def _lay(key, place, table, zone_id, data, firered, field):
     zone["walked"] |= {tuple(c) for c in land}
     acts.ashore(place, made.cells, data[zone_id]["cells"], zone["walked"])
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
+    if place["id"] in STARTS:
+        row = anchors.console(made.cells, data[zone_id].get("furniture", ()), zone["walked"], *STARTS[place["id"]])
+        if row:
+            made.spot_of.pop("sign:%d,%d" % STARTS[place["id"]][1], None)
+            laid.named[:] = [n for n in laid.named if n[:2] != row[:2]] + [row]
     led = anchors.leaders(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells, data[zone_id]["spots"], zone["walked"])
     made.spot_of.update(led)
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
