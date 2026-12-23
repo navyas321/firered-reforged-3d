@@ -809,7 +809,7 @@ impl Maker<'_> {
 #[allow(clippy::too_many_arguments)]
 /// The recipe applied to the game and its session with the game's own functions: what changed, a line each.
 fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: &mut Game, world: &World) -> Result<Vec<String>, String> {
-    let mut maker = Maker { session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+    let mut maker = Maker { session: &mut *session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
     if let Some(kind) = &recipe.starter {
         let var = starter::var_of(kind).ok_or_else(|| format!("{kind} is not a starter"))?;
         let actors = actors::Data::source();
@@ -866,7 +866,7 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
         game.sky = None;
     }
     // What a load does after it, so the state is the one the game would hold: the shoes by the rules, the team healed.
-    session.follow_shoes(&mut game);
+    session.follow_shoes(game);
     // And the numbers by the rules (the game does it every frame, Session::follow_rules): a fresh session holds FireRed's numbers whatever the
     // save's rules say, so the heal below would write FireRed's full PP (Growth 40, not Modern's 20) into a Modern state.
     session.follow_rules();
