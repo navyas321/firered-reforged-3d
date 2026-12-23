@@ -4,6 +4,7 @@ import os
 import json
 import math
 import struct
+import shutil
 
 import pytest
 from PIL import Image
@@ -12,6 +13,7 @@ import make_materials
 import made_buildings
 import make_zone
 import made_land
+import made_gates
 from test_door_leaves import clip as door_clip, fixed_trans, rot_track
 from test_material_anim import build, clip, track
 from test_make_materials import Table, flatbuffer
@@ -1315,3 +1317,29 @@ def test_a_zone_s_solid_heights_are_read_from_its_written_model_and_its_placed_p
     rows = [dict(model='pieces/a.glb', at=[2.5, 1.5, 0.5], turn=90, scale=[1, 1, 1])]
     assert make_zone.solid_of(str(world), zone, None, rows) == [[2, 0, 150]]
     assert make_zone.solid_of(str(world), zone, 'pieces/a.glb', []) == []      # as the zone's own model it lies at the origin, at the floor
+
+
+def test_a_market_stall_s_two_poles_carry_its_awning_cloth():
+    """Two Island's stall stood as two bare posts: FireRed draws a yellow awning from them over the two rows behind (R15: made by rule)."""
+    walls = ['      ', '      ', ' i  i ']
+    zone = dict(zone='isle', walls=walls, heights=[[20] * 6] * 3)
+    asked = []
+
+    class Rule:
+        def by_rule(self, kind, length=1):
+            asked.append((kind, length))
+            return 'pieces/%s%d.glb' % (kind, length), set(), 0, True
+
+        def part(self, *a):
+            return None
+    rows, files, taken = make_zone.goods(zone, Rule(), lambda line: None)
+    assert ('awning', 4) in asked
+    assert [r for r in rows if r['model'] == 'pieces/awning4.glb'] == [dict(model='pieces/awning4.glb', at=[3.0, 0.2, 1.75], turn=0, scale=[1, 1, 1])]
+    assert 'pieces/awning4.glb' in files and taken == {(1, 2), (4, 2)}, 'the cloth takes no cell: it hangs over walked ones'
+
+
+def test_the_awning_is_a_cloth_at_the_poles_height_with_an_edge_in_front():
+    model, _, folder_ = made_gates.own('awning', 4)
+    shutil.rmtree(folder_)
+    assert [m['name'] for m in model['materials']] == ['awning_cloth', 'awning_edge']
+    assert made_gates.parts('awning', 4) == [('awning_cloth', (-2.0, 2.0, 1.25, 1.33, -0.75, 0.75)), ('awning_edge', (-2.0, 2.0, 1.07, 1.25, 0.69, 0.75))]
