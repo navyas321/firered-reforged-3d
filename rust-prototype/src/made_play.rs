@@ -86,6 +86,7 @@ pub(super) fn draw(
     mut twos: ResMut<Assets<TwoColour>>,
     mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility), With<MadeTwo>>,
     mut models_up: Query<(Entity, &MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
+    mut pokemon: Query<&mut models::Character>,
 ) {
     if !screen.active {
         made.materials.clear();
@@ -94,6 +95,11 @@ pub(super) fn draw(
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
+        for mut ch in &mut pokemon {
+            if ch.pace != 1. {
+                ch.pace = 1.;
+            }
+        }
         for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
             c.entity(e).despawn();
         }
@@ -110,6 +116,14 @@ pub(super) fn draw(
         anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
     };
     let frame = look.t * m.rate;
+    // The pace of the two Pokemon's clips; the others keep their own.
+    let pace = m.stage(frame, anchor).speed;
+    for mut ch in &mut pokemon {
+        let wanted = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b)).map_or(1., |who| pace[who]);
+        if ch.pace != wanted {
+            ch.pace = wanted;
+        }
+    }
 
     // The camera: the game's own where the move has it, the battle's own (as it stands this frame) where it does not.
     let at = m.camera(frame);

@@ -45,6 +45,8 @@ pub struct Step {
     pub rate: f32,
     /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
     pub ease: u32,
+    /// A Pokemon's clips run this many times as fast.
+    pub speed: f32,
     /// A shake: how many swings over its frames (guessed from Let's Go's own: it gives about six frames a swing), and which
     /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
     pub dec: f32,
@@ -205,6 +207,8 @@ pub struct Stage {
     pub offset: [[f32; 3]; 2],
     pub scale: [[f32; 3]; 2],
     pub visible: [bool; 2],
+    /// How many times as fast each Pokemon's clip runs (1: its own pace; 0: it stands frozen).
+    pub speed: [f32; 2],
     /// Whether the Pokemon that are neither are seen.
     pub others: bool,
 }
@@ -441,7 +445,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], others: true };
+        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
@@ -464,6 +468,7 @@ impl Made {
                 "fade_in" => fade[3] *= 1. - k,
                 "visible" => out.visible[who] = s.visible != 0,
                 "visible_others" => out.others = s.visible != 0,
+                "motion_speed" => out.speed[who] = s.speed.max(0.),
                 "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
                 "tint" => {
                     let [r, g, b] = mixed(s.colour_from, s.colour_to);
@@ -928,6 +933,20 @@ mod tests {
         assert!((at(15.).offset[0][2] + 1.5).abs() < 1e-4 && at(15.).offset[0][1] == 0. && at(30.).offset[0] == [0.; 3]);
         assert!((at(40.).offset[1][0].abs() - 0.05).abs() < 1e-4 && at(48.).offset[1] == [0.; 3]);
         assert!((m.attack_secs() - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_move_sets_the_pace_of_a_pokemons_clip() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":10,"to":10,"do":"motion_speed","who":0,"speed":0.25},
+                {"at":20,"to":20,"do":"motion_speed","who":1,"speed":0},
+                {"at":30,"to":30,"do":"motion_speed","who":0,"speed":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.stage(0., anchor).speed, [1., 1.]);
+        assert_eq!(m.stage(20., anchor).speed, [0.25, 0.]);
+        assert_eq!(m.stage(30., anchor).speed, [1., 0.]);
     }
 
     #[test]

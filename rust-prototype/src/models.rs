@@ -77,6 +77,8 @@ pub(super) fn watch_loads(server: Res<AssetServer>, mut roots: Query<(&mut Chara
 pub(super) struct Character {
     pub key: String,
     pub ready: bool,
+    /// Its clips run this many times as fast: a move played as its game made it sets it (made_play.rs), else 1.
+    pub pace: f32,
     /// Its scene (or a file it needs) failed to load: it will never be ready (`watch_loads`).
     pub failed: bool,
     role: Role,
@@ -4120,7 +4122,7 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
-        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
+        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(root.pace * if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
@@ -4544,7 +4546,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
