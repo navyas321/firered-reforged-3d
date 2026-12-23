@@ -1375,3 +1375,56 @@ def test_a_water_material_tells_its_net_colours_crest_band_and_third_speed(tmp_p
 def test_a_wave_material_keeps_its_two_translate_pairs_and_gets_no_water_keys(tmp_path):
     lg = water(tmp_path, 'FieldWaterShader02')
     assert lg['scroll'][4:8] == [0.25, 0.0, 0.0, -0.1] and not {'net_color', 'light_color', 'fleck'} & set(lg)
+
+
+def flat_model(shader, name, triangles, alpha=255):
+    """(model, settings) of one material of `shader`: a flat triangle at each (x, z) in cells of `triangles`, its vertex alpha `alpha`."""
+    data = b''
+    for x, z in triangles:
+        for dx, dz in ((0, 0), (20, 0), (0, 20)):
+            data += struct.pack('<3f3f2f4B', x * 100 + dx - 7, -50.0, z * 100 + dz - 7, 0.0, 1.0, 0.0, 0.25, 0.75, 255, 255, 255, alpha)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
+    model = dict(textures=['brick'], materials=[dict(name=name, shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=list(range(3 * len(triangles))))], attrs=attrs, data=data)])
+    return model, [dict(name=name, shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+
+
+def area(tmp_path, monkeypatch, packs):
+    """A made-up area `a`: zones A (x 0 to 2) and B (x 2 to 4), and `packs` {name: (model, settings)} no zone names. Returns the maker's run."""
+    romfs = tmp_path / 'romfs'
+    (romfs / 'bin' / 'field' / 'param' / 'placement' / 'table').mkdir(parents=True)
+    (romfs / 'bin' / 'field' / 'param' / 'placement' / 'table' / 'ZoneNameHashTable.tbl').write_bytes(
+        bytes(8) + b''.join(struct.pack('<QH', h, len(n) + 1) + n + b'\0' for h, n in enumerate((b'za', b'zb', b'zc_1'))))
+    (romfs / 'bin' / 'archive' / 'field' / 'a').mkdir(parents=True)
+    for name in ['za_00', 'zb_00', 'zc_1_00', 'zb_2_00'] + list(packs):
+        (romfs / 'bin' / 'archive' / 'field' / 'a' / (name + '.gfpak')).write_bytes(b'')
+    models = dict({'a/zc_1_00': flat_model('FieldWaterShader01', 'own', [(0.5, 1.5)]), 'a/zb_2_00': flat_model('FieldWaterShader01', 'own', [(2.5, 1.5)]), 'a/za_00': flat_model('FieldGroundShader01', 'grass', [(0.5, 0.5)]), 'a/zb_00': flat_model('FieldGroundShader01', 'grass', [(2.5, 0.5)])},
+                  **{'a/' + name: made for name, made in packs.items()})
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (*models[source['pack']], folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    for name, x in (('A', 0), ('B', 2)):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[x, 0], width=2, height=2, source=dict(pack='a/z%s_00' % name.lower()))))
+    assert make_zone.make_world(str(romfs), str(world), str(tmp_path), log=lambda line: None) == ['A', 'B']
+
+    def worn(zone):
+        j, rows = read((world / 'models' / (zone + '.glb')).read_bytes())
+        return {j['materials'][p['material']]['name']: (rows(p['attributes']['POSITION']), rows(p['attributes']['COLOR_0']))
+                for m in j['meshes'] for p in m['primitives']}
+    return worn
+
+
+def test_an_area_s_water_pack_is_cut_to_each_zone_it_lies_over(tmp_path, monkeypatch):
+    """W4 of the water design: Let's Go's sea lies in packs no zone names, and the maker never opened them (BUG-18d92d0a)."""
+    sheet, settings = flat_model('FieldWaterShader01', 'sea', [(1.5, 1.5), (3.5, 1.5), (9.5, 1.5)], alpha=127)
+    worn = area(tmp_path, monkeypatch, {'sea_00': (sheet, settings)})
+    for zone, x in (('A', 1.5), ('B', 1.5)):      # each in its own cells: A's triangle at area x 1.5, B's at area x 3.5
+        positions, colours = worn(zone)['sea']
+        assert len(positions) == 3 and abs(min(p[0] for p in positions) - (x - 0.07)) < 1e-4, zone
+        assert {round(c[3] * 255) for c in colours} == {127}
+        assert 'own' not in worn(zone), 'a zone\'s own pack, and its further part, are no water pack'
+
+
+def test_a_pack_without_a_water_material_is_not_a_water_pack(tmp_path, monkeypatch):
+    worn = area(tmp_path, monkeypatch, {'rocks_00': flat_model('FieldGroundShader01', 'rocks', [(1.5, 1.5)])})
+    assert 'grass' in worn('A') and 'rocks' not in worn('A')

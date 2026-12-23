@@ -36,6 +36,7 @@ import made_land  # noqa: E402
 import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
+from world import source as source_  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
@@ -498,6 +499,54 @@ def read_source(romfs, source, work):
         bntx.export(sheet, out)
 
     return gfbmdl.load(data), make_materials.settings(data), out
+
+
+def water_of(romfs, area, work):
+    """The area's water packs as read_source gives them: a pack no zone names whose model wears Let's Go's water (the water design's W4)."""
+    out = []
+    for name in source_.area_packs(romfs, area):
+        model, materials, texdir = read_source(romfs, dict(pack='%s/%s' % (area, name)), work)
+        if any((m['shader'] or '').startswith('FieldWaterShader') for m in model['materials']):
+            out.append((model, materials, texdir))
+    return out
+
+
+def with_water(model, materials, texdir, waters, box):
+    """(model, materials) with every triangle of `waters` whose middle lies in `box` (x0, z0, width, height in the area's cells): sheet, band and
+    bed as the pack holds them, each with its own materials, bones and pictures (copied beside the zone's)."""
+    x0, z0, width, height = box
+    for water, settings, theirs in waters:
+        bones, kept = water['bones'], {}
+        for group in water['groups']:
+            mesh = water['meshes'][group['mesh']]
+            _, cols = gf2glb.decoded(mesh)
+            polys = []
+            for poly in mesh['polys']:
+                faces = []
+                for t in range(0, len(poly['faces']) - 2, 3):
+                    tri = poly['faces'][t:t + 3]
+                    points = [placed(bones, group['bone'], cols[0][v][:3]) for v in tri]
+                    x, z = (sum(p[i] for p in points) / 3 / UNITS for i in (0, 2))
+                    if x0 <= x < x0 + width and z0 <= z < z0 + height:
+                        faces += tri
+                if faces:
+                    polys.append(dict(poly, material=poly['material'] + len(model['materials']), faces=faces))
+            if polys:
+                kept[group['bone'], group['mesh']] = dict(mesh, polys=polys)
+        if not kept:
+            continue
+        for name in os.listdir(theirs):
+            if not os.path.exists(os.path.join(texdir, name)):
+                shutil.copyfile(os.path.join(theirs, name), os.path.join(texdir, name))
+        pictures, mats, joints = len(model['textures']), len(model['meshes']), len(model['bones'])
+        model = dict(
+            model, textures=list(model['textures']) + list(water['textures']),
+            materials=list(model['materials']) + [dict(m, maps=[(slot, at + pictures) for slot, at in m['maps']]) for m in water['materials']],
+            bones=list(model['bones']) + [dict(b, parent=b['parent'] + joints if b['parent'] >= 0 else -1) for b in water['bones']],
+            meshes=list(model['meshes']) + list(kept.values()),
+            groups=list(model['groups']) + [dict(bone=bone + joints, mesh=mats + i) for i, (bone, _) in enumerate(kept)])
+        materials = list(materials) + list(settings)
+    return model, materials
 
 
 def moving(romfs, source, glb, log, carried=False):
@@ -1650,7 +1699,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
     unknown = sorted(set(only or ()) - set(zones))
     if unknown:
         raise ValueError('no such zone: %s' % ', '.join(unknown))
-    made, pieces, dresses = [], Pieces(romfs, world, work), {}
+    made, pieces, dresses, waters = [], Pieces(romfs, world, work), {}, {}
     total, passed = len(only) if only is not None else len(zones), []
 
     def count():      # `tick(places passed, of how many)`: Setup's bar
@@ -1689,7 +1738,14 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                 if key:
                     motion = room_motion(romfs, json.loads(key))
                     own, built = built_gates(model, zones[name]['origin'])      # Let's Go's own gates: a piece each
-                    data, missing = zone_glb(own, materials, pictures, name, boxes, motion=motion)
+                    whole, wears = own, materials
+                    said_ = json.loads(key)
+                    if 'pack' in said_:      # the area's sea and rivers lie in packs of their own, over several zones: this zone's part
+                        area = said_['pack'].split('/')[0]
+                        if area not in waters:
+                            waters[area] = water_of(romfs, area, work)
+                        whole, wears = with_water(own, materials, texdir, waters[area], boxes[name])
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
