@@ -40,3 +40,12 @@ def test_a_model_on_bones_has_its_skin_and_its_one_clip():
     assert j['skins'][0]['joints'] == [1] and j['nodes'][2]['skin'] == 0 and j['scenes'][0]['nodes'] == [0, 2]
     assert [a['name'] for a in j['animations']] == ['Play']
     assert j['animations'][0]['channels'][0]['target'] == {'node': 1, 'path': 'translation'}
+
+
+def test_a_prefab_file_of_two_trees_keeps_both():
+    trs = {7: dict(parent=None, children=[]), 3: dict(parent=None, children=[4]), 4: dict(parent=3, children=[])}
+    assert bd_model.tree_order(trs) == [7, 3, 4]
+    nodes, meshes = made_up(False)
+    nodes.append(dict(name='other', parent=None, t=(0, 0, 0), **STILL))
+    j, _ = br.parse_glb(bd_model.glb(nodes, meshes))
+    assert j['scenes'][0]['nodes'] == [0, 2]

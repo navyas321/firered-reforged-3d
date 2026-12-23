@@ -9,9 +9,23 @@ import bdsp_reader as br
 CLIP = 'Play'
 
 
+def tree_order(trs):
+    """The transforms of a prefab's file, every tree of it (one holds two), a parent before its children."""
+    order = []
+
+    def walk(p):
+        order.append(p)
+        for c in trs[p]['children']:
+            walk(c)
+    for p, t in trs.items():
+        if t['parent'] is None:
+            walk(p)
+    return order
+
+
 def glb(nodes, meshes, tracks=None):
     """The .glb of a model, as bytes, from Unity's own values.
-    nodes: [{name, parent (an index or None), t, q, s}], a parent before its children, the root first.
+    nodes: [{name, parent (an index or None), t, q, s}], a parent before its children; one or more without a parent.
     meshes: [{name, node, pos, uv (Unity's, up from the bottom), tris, png (bytes or None), bones (node indices) or None, joints,
     weights, ibm (4x4 row-major, one a bone)}]: a mesh with bones hangs on them, one without stands on its node.
     tracks: None, or (times, {node: {'translation' | 'rotation' | 'scale': [value a time]}}) already in glTF's space."""
@@ -41,7 +55,7 @@ def glb(nodes, meshes, tracks=None):
             binds = [v for m in mesh['ibm'] for v in br.column_major(br.conv_mat(m))]
             g.j['accessors'].append(dict(bufferView=g.view(struct.pack('<%df' % len(binds), *binds)), componentType=5126,
                                          count=len(mesh['ibm']), type='MAT4'))
-            g.j['skins'].append(dict(joints=list(mesh['bones']), inverseBindMatrices=len(g.j['accessors']) - 1, skeleton=0))
+            g.j['skins'].append(dict(joints=list(mesh['bones']), inverseBindMatrices=len(g.j['accessors']) - 1))
             own['skin'] = len(g.j['skins']) - 1
         indices = g.acc([x for t in br.convert_triangles(mesh['tris']) for x in t], 'SCALAR', comp=5125, target=34963)
         g.j['meshes'].append(dict(name=mesh['name'], primitives=[dict(attributes=attrs, indices=indices, material=len(g.j['materials']) - 1)]))
@@ -61,7 +75,7 @@ def glb(nodes, meshes, tracks=None):
         g.j['animations'].append(dict(name=CLIP, channels=channels, samplers=samplers))
     if meshes:
         g.j['extensionsUsed'] = ['KHR_materials_unlit']
-    top = [0] + [i for i, n in enumerate(g.j['nodes']) if i >= len(nodes) and 'skin' in n]
+    top = [i for i, n in enumerate(nodes) if n['parent'] is None] + [i for i, n in enumerate(g.j['nodes']) if i >= len(nodes) and 'skin' in n]
     g.j['scenes'][0]['nodes'] = top
     return g.to_bytes()
 
@@ -75,13 +89,7 @@ def read(data, shared=()):
     bundles = bdsp_unity.Bundles([data, *shared])
     own = bdsp_unity.cab_of(next(iter(bundles.of_type('Animator'))).assets_file.name)
     trs = bdsp_unity.transforms(bundles, own)
-    order = []
-
-    def walk(p):
-        order.append(p)
-        for c in trs[p]['children']:
-            walk(c)
-    walk(next(p for p, t in trs.items() if t['parent'] is None))
+    order = tree_order(trs)
     node_of = {p: i for i, p in enumerate(order)}
     nodes = [dict(name=trs[p]['name'], parent=node_of.get(trs[p]['parent']), t=trs[p]['t'], q=trs[p]['q'], s=trs[p]['s']) for p in order]
     node_of_go = {trs[p]['go']: node_of[p] for p in order}
