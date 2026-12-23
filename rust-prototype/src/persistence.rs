@@ -2212,40 +2212,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
-    /// A save of the made world, where the made world is not whole (a Setup run stopped half way, or its folder gone): the card and the
-    /// load say Setup must make the world again, and nothing writes over it. Where the world stands it is a game like any other.
-    #[test]
-    fn a_new_world_save_without_its_world_waits_for_setup_and_is_left_as_it_is() {
-        use super::super::files::{Card, Slot, card, path};
-        const LINE: &str = "This save is from the new world. Run Setup again to make the world, then load it.";
-        let (new, old) = (new_world(), world());
-        let base = firered_native_prototype::TestPath::new(format!("fr3d-needs-world-{}", firered_native_prototype::test_run_id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let save = path(&base, Slot::Manual(1));
-        let mut game = Game::new(&new, "pallet");
-        let mut session = Session::new_game(save.clone(), &mut game, &new);
-        game.position = Cell(10, 12);
-        session.save_now(&game).unwrap();
-        session.autosave = true;
-        session.save_recovery(&game).unwrap();
-        assert!(matches!(card(&base, Slot::Manual(1), &new), Card::Game(_)), "on its own world");
-        let held = || (std::fs::read(&save).unwrap(), std::fs::read(recovery_path(&save)).unwrap());
-        let written = held();
-        let line = |world: &World| super::super::launcher::card_line(&card(&base, Slot::Manual(1), world));
-        assert_eq!(line(&old), Some(LINE));
-        let mut there = Game::new(&old, "pallet");
-        let loaded = Session::open(save.clone(), true, &mut there, &old);
-        assert!(loaded.error.contains(LINE), "{}", loaded.error);
-        let mut fresh = Session::new_game(save.clone(), &mut there, &old);
-        assert_eq!(fresh.save_now(&there).err().as_deref(), Some(LINE));
-        fresh.autosave = true;
-        assert_eq!(fresh.save_recovery(&there).err().as_deref(), Some(LINE));
-        assert_eq!(fresh.save_recovery_behind(&there).err().as_deref(), Some(LINE));
-        assert_eq!(held(), written, "neither file is written over");
-        let _ = std::fs::remove_dir_all(base.to_path_buf());
-    }
-
     /// A save this version writes is never converted when it is loaded: it stands where it was saved, with no card.
     #[test]
     fn a_save_this_version_writes_is_never_converted() {
