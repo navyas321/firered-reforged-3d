@@ -145,7 +145,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None):
     return done
 
 
-def make_bd_from(romfs, out_dir):
+def make_bd_from(romfs, out_dir, moves=BD_MOVES):
     """make_bd on Brilliant Diamond's own files under `romfs`."""
     from . import bd_particles
     assets = os.path.join(romfs, 'Data', 'StreamingAssets', 'AssetAssistant')
@@ -169,7 +169,7 @@ def make_bd_from(romfs, out_dir):
         shared = [held('Effects', name) for name in SHARED if os.path.exists(os.path.join(assets, 'Effects', name))]
         return bd_model.read(held('Effects', 'effmodel', stem), shared)
 
-    return make_bd(sequence, system, out_dir, model=model)
+    return make_bd(sequence, system, out_dir, moves, model=model)   # `moves`: others, to look at by hand
 
 
 def needed_bd(game):
