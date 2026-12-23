@@ -16,7 +16,8 @@ THE STEPS, in the order `make` calls them when the stage is switched on, and wha
 
 Going on after a stop: the maker's records, one a finished zone (goes_on, FR3D_LETSGO_GOES_ON=1). A zone that cannot be made is named as
 Setup names a stopped map and the rest are made; the run then ends with EXIT_STOPPED. No memory and no disk stop the run as for every stage.
-Memory: one source model is held at a time (187 MB at most on wave 0's six), by one worker, so there is no gate to ask."""
+Memory: one zone's models are held at a time (world/make_zone.py lets gf2glb's caches go after each), by one worker. Ahead of each step and
+after each zone the stage reads what the PC can still give and stops with a plain line when that is under NEEDS."""
 import collections
 import json
 import os
@@ -26,9 +27,22 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
+import par  # noqa: E402
 import stopped  # noqa: E402
 for folder in ('layers', 'world'):
     sys.path.append(os.path.join(HERE, folder))
+
+# What a step must be able to take before it starts. The largest single zone seen (a route or town of the real world, read on a dozen zones)
+# held 1.5 GB: that is what a PC must be able to give, and twice it is asked, for the zones not read.
+NEEDS = 3 << 30
+
+
+def room():
+    free = par.free_commit()
+    if free < NEEDS:
+        raise SystemExit('world: not enough memory to go on (about %.1f GB can still be given, %d GB is needed): '
+                         'close other programs (a browser, a game) and run Setup again' % (free / (1 << 30), NEEDS >> 30))
+
 
 REFUSED = re.compile(r'^world: (\S+) refused: (.*)$', re.S)
 
@@ -146,10 +160,13 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         raise SystemExit("The world is laid on FireRed's own maps and %s is not in %s: FireRed's part of Setup comes first." % (lacking[0], data))
     os.makedirs(world, exist_ok=True)
     say(SCREEN[0])
+    room()
     read_zones(romfs, world, say)
     say(SCREEN[1])
+    room()
     say(lay_layers(world, data))
     say(SCREEN[2])
+    room()
     add_places(world, data, say)
     say(SCREEN[3])
     refused = []
@@ -160,6 +177,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         if hit:
             refused.append(hit.group(1))
             say('STOPPED MAP %s: step world: %s' % (hit.group(1), hit.group(2)))
+        room()      # the zone's record is kept: the next run goes on after it
 
     work = os.path.join(world, '.work')
     os.makedirs(work, exist_ok=True)
@@ -168,6 +186,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     finally:
         shutil.rmtree(work, ignore_errors=True)
     say(SCREEN[4])
+    room()
     return refused + [name for name in dress_places(second, world, say) if name not in refused]
 
 
