@@ -607,7 +607,7 @@ mod tests {
 
 /// The light of a made zone's room.
 pub fn room_light(look: Look) -> Look {
-    // Let's Go's lights are white and give no strength; the split is the one that leaves a turned face its colour and a soft shadow.
+    // Ours, a first setting, not Let's Go's: its lights are white and give no strength; the split is the one that leaves a turned face its colour and a soft shadow.
     let lit = look.ambient_brightness + direct(look.light_illuminance);
     let ambient = ROOM_EVEN * lit;
     Look { ambient_brightness: ambient, light_illuminance: (lit - ambient) * std::f32::consts::PI / FACING, ..look }

@@ -6334,6 +6334,18 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The camera's own angle is one number, riding::CAMERA_PITCH: a new game's camera and the R key take it from there, so a measured
+/// angle is a change of that one line.
+#[cfg(test)]
+#[test]
+fn the_cameras_own_angle_is_written_once() {
+    for (name, source) in [("main.rs", include_str!("main.rs")), ("app-base/src/lib.rs", include_str!("../app-base/src/lib.rs"))] {
+        for line in source.lines().map(str::trim) {
+            assert!(!line.starts_with("pitch: 0.") && !line.starts_with("p.pitch = 0."), "{name}: {line}");
+        }
+    }
+}
+
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())

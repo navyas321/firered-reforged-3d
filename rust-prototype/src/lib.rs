@@ -2446,6 +2446,8 @@ impl Game {
             // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
             self.pending_script = Some((BED_SCRIPT.into(), String::new()));
             self.script_locked = true;
+        } else if m.behavior(q) == MB_PC && world.laid.as_ref().and_then(|l| l.pc_from(&self.map, q)).is_some_and(|from| from != self.position) {
+            // A made PC's sides are open floor where FireRed's are walls: it answers from its front only (FORM.md `pc`).
         } else if m.behavior(q) == MB_PC && !self.field_scripts {
             // With the story's scripts off the boxes open as before (BL-3011).
             self.pending_pc = true;

@@ -112,6 +112,15 @@ pub struct Zone {
     pub joins: Vec<Join>,
     #[serde(default)]
     pub spots: Vec<Spot>,
+    /// FireRed's other layouts of the place, by FireRed's name for each (the Trainer Tower's `doubles` and `knockout`): the same size.
+    #[serde(default)]
+    pub forms: std::collections::BTreeMap<String, Form>,
+}
+
+/// One other layout of a zone: its cells, written as the zone's own.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Form {
+    pub cells: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -315,6 +324,14 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        for (name, form) in &self.forms {
+            let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
+            if (shaped.width(), shaped.height()) != (map.width(), map.height()) {
+                return Err(format!("Zone {}: the form {name} is not of its size", self.zone));
+            }
+            map.alt_layouts.push(crate::AltLayout { name: name.clone(), id: 0, tiles: shaped.tiles, cells: shaped.cells, behaviors: shaped.behaviors,
+                terrains: shaped.terrains, encounter_types: shaped.encounter_types });
+        }
         Ok(map)
     }
 }
@@ -340,7 +357,14 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
     match on {
         None => PresentPlaces(present.to_owned()).world(keep),
         Some(folder) => {
-            let made = read(folder)?;
+            // A folder the game cannot read (no index, no zone it can take: Setup stopped half way) leaves the old places (D-1543).
+            let made = match read(folder) {
+                Ok(made) => made,
+                Err(e) => {
+                    eprintln!("the made world is not read, the old places stand: {e}");
+                    return PresentPlaces(present.to_owned()).world(keep);
+                }
+            };
             made.left.iter().for_each(|line| eprintln!("{line}"));
             let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
             let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
@@ -413,6 +437,30 @@ pub fn leaves(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], 
         let door = doors.doors.iter().find(|d| Some(&d.id) == p.door.as_ref())?;
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
         Some((at, door.cells.iter().map(|c| c.offset(offset)).collect()))
+    }).collect())
+}
+
+/// The pieces of the zone's model that are gates by themselves (FORM.md, `"gate": [[x, z], ...]`): where each stands among what
+/// `drawing` stands, with the cells it shuts.
+pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<Cell>)>, String> {
+    #[derive(Deserialize)]
+    struct Barred {
+        at: [f32; 3],
+        #[serde(default)]
+        gate: Vec<Cell>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        pieces: Vec<Barred>,
+    }
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Listed = parsed(&list)?;
+    Ok(pieces.pieces.into_iter().filter(|p| !p.gate.is_empty()).map(|p| {
+        let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
+        (at, p.gate.iter().map(|c| c.offset(offset)).collect())
     }).collect())
 }
 
@@ -754,12 +802,24 @@ mod tests {
             ("lonely", room("lonely", r#", "joins": [{"to": "good", "side": "east", "offset": [2, 0]}]"#), "both ways"),
             ("strange", file("strange", "moon", r#""..""#, ""), "no kind of zone"),
         ];
+        let mut bad = bad;
+        // Another layout of another size is its zone's fault too (the Trainer Tower's `forms`).
+        bad.push(("shifted", room("shifted", r#", "forms": {"doubles": {"cells": ["."]}}"#), "a height for every cell"));
         // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
         let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
         zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
+        let again = zones[zones.len() - 1].1.clone();
+        zones.push(("good", again));
+        // Two grids joined over one another that both hold a cell: the first listed goes, and the other's join to it with it.
+        let joined = |id: &str, to: &str, side: &str, x: i32| room(id, &format!(r#", "joins": [{{"to": "{to}", "side": "{side}", "offset": [{x}, 0]}}]"#));
+        zones.push(("over", joined("over", "under", "east", 1)));
+        zones.push(("under", joined("under", "over", "west", -1)));
         let dir = folder("bad-zones", &zones, &[]);
         let made = read(&dir).unwrap();
-        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert_eq!(made.zones.iter().map(|z| z.zone.as_str()).collect::<Vec<_>>(), ["good", "under"]);
+        for (id, cause) in [("good", "listed twice"), ("over", "both hold")] {
+            assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
+        }
         for (id, _, cause) in &bad {
             assert!(made.left.iter().any(|line| line.starts_with(&format!("zone {id} left out: ")) && line.contains(cause)), "{id} ({cause}): {:#?}", made.left);
         }
@@ -782,6 +842,15 @@ mod tests {
         for dir in [&bare, &torn] {
             assert_eq!(ids(&places(Some(dir), &present, &|_, n| n.always_there()).unwrap()), old, "{}", dir.display());
         }
+    }
+
+    /// No zone of the folder can be read (no index: Setup stopped before it): the old places stand, whole.
+    #[test]
+    fn a_world_folder_with_nothing_in_it_leaves_the_old_places() {
+        let present = crate::game_data("world.json");
+        let old = places(None, &present, &|_, n| n.always_there()).unwrap();
+        let through = places(Some(Path::new("no-such-world")), &present, &|_, n| n.always_there()).unwrap();
+        assert_eq!(through.maps.iter().map(|m| &m.id).collect::<Vec<_>>(), old.maps.iter().map(|m| &m.id).collect::<Vec<_>>());
     }
 
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.

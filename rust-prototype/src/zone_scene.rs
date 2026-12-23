@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, leaves};
+use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -84,7 +84,13 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 // The zone's own moving materials (FORM.md), for its model.
-                let model = format!("models/{zone}.glb");
+                let mut model = format!("models/{zone}.glb");
+                // A place showing another of its layouts is drawn by that layout's own model, where the maker made one.
+                let mut placed = placed;
+                if let Some(shaped) = m.layout_showing().map(|form| format!("models/{zone}@{form}.glb")).filter(|f| folder.join(f).is_file()) {
+                    placed.iter_mut().filter(|p| p.file == model).for_each(|p| p.file = shaped.clone());
+                    model = shaped;
+                }
                 let clip = std::fs::read_to_string(folder.join("models").join(format!("{zone}.anim.json"))).ok().and_then(|text| {
                     super::scene_anim::parse(&text).map_err(|e| error!("zone {zone}: its animation: {e}")).ok().map(std::sync::Arc::new)
                 });
@@ -93,6 +99,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its gates: {e}");
+                    Vec::new()
+                }).into_iter().map(|(at, cells)| (Vec3::from(at), cells)).collect();
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
@@ -100,7 +110,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), SceneRoot(scene), at));
-                    if let Some((_, cells)) = gates.iter().find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
+                    if let Some((_, cells)) = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01) {
                         root.insert(ZoneGate(cells.clone()));
                     }
                     if p.file != model && healers.iter().any(|at| Vec3::from(*at).distance(Vec3::from(p.at)) < 0.01) {
@@ -518,6 +528,86 @@ mod tests {
         assert_eq!(stood(&mut app), [true], "shut: the gate stands, once");
         set(&mut app, false);
         assert_eq!(stood(&mut app), [false], "opened: it is gone");
+    }
+
+    /// A piece of the zone's model that carries `"gate": [[x, z], ...]` is a gate by itself, with no layer: it stands while one of those
+    /// cells is shut.
+    #[test]
+    fn a_piece_that_names_its_gate_cells_stands_while_one_is_shut() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/bars.glb", "at": [3.5, 0, 4.5], "gate": [[3, 4], [4, 4]]},
+                {"model": "pieces/post.glb", "at": [8.5, 0, 4.5], "gate": []}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_gates);
+        let stood = |app: &mut App, name: &str| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains(name)))
+                .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
+        };
+        let set = |app: &mut App, shut: [bool; 2]| {
+            let mut s = app.world_mut().resource_mut::<Simulation>();
+            let map = s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+            for (x, shut) in [3, 4].into_iter().zip(shut) {
+                map.set_metatile(Cell(x, 4), 1, shut);
+            }
+        };
+        set(&mut app, [true, true]);
+        assert_eq!(stood(&mut app, "bars"), [true], "shut: it stands");
+        set(&mut app, [false, true]);
+        assert_eq!(stood(&mut app, "bars"), [true], "one cell still shut");
+        set(&mut app, [false, false]);
+        assert_eq!(stood(&mut app, "bars"), [false], "open: it is gone");
+        assert_eq!(stood(&mut app, "post"), [true], "a gate that names no cell is an ordinary piece");
+    }
+
+    /// A floor showing another of its layouts is drawn by that layout's model.
+    #[test]
+    fn a_place_in_another_layout_is_drawn_by_that_layouts_model() {
+        use crate::presentation;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            std::fs::write(world.join("models").join("pallet@doubles.glb"), b"fixture").unwrap();
+            let mut cells = pallet.cells.clone();
+            cells[0] ^= 0x0400;
+            pallet.alt_layouts.push(firered_native_prototype::AltLayout { name: "doubles".into(), id: 1, tiles: pallet.tiles.clone(), cells,
+                behaviors: pallet.behaviors.clone(), terrains: Vec::new(), encounter_types: pallet.encounter_types.clone() });
+            assert!(pallet.set_layout_named(Some("doubles")));
+        });
+        let w = app.world_mut();
+        let models: Vec<String> = w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w)
+            .filter_map(|r| r.0.path().map(|p| p.to_string())).filter(|p| p.contains("models/")).collect();
+        assert!(models.len() == 1 && models[0].contains("pallet@doubles.glb"), "{models:?}");
+    }
+
+    /// A script changes the layout while one stands on the floor: the floor is drawn again by that layout's model, and back.
+    #[test]
+    fn a_floor_is_drawn_again_when_its_layout_changes() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            std::fs::write(world.join("models").join("pallet@doubles.glb"), b"fixture").unwrap();
+            let mut cells = pallet.cells.clone();
+            cells[0] ^= 0x0400;
+            pallet.alt_layouts.push(firered_native_prototype::AltLayout { name: "doubles".into(), id: 1, tiles: pallet.tiles.clone(), cells,
+                behaviors: pallet.behaviors.clone(), terrains: Vec::new(), encounter_types: pallet.encounter_types.clone() });
+        });
+        let drawn = |app: &mut App, layout: Option<&str>| {
+            {
+                let mut s = app.world_mut().resource_mut::<Simulation>();
+                assert!(s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap().set_layout_named(layout));
+                s.dirty = true;
+            }
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w)
+                .filter_map(|r| r.0.path().map(|p| p.to_string())).filter(|p| p.contains("models/")).collect::<Vec<_>>()
+        };
+        let doubles = drawn(&mut app, Some("doubles"));
+        assert!(doubles.len() == 1 && doubles[0].contains("pallet@doubles.glb"), "{doubles:?}");
+        let first = drawn(&mut app, None);
+        assert!(first.len() == 1 && first[0].contains("pallet.glb"), "{first:?}");
     }
 
     /// D-1539: a thing on a cell that holds furniture stands on the model's top there, not inside it on the floor; what hangs well above
