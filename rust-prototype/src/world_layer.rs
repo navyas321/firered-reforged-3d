@@ -1119,6 +1119,8 @@ mod tests {
             way("beat 6 the rival's line", ("lab", inside), "lab", Some(coord.at));
         }
         way("beat 6 out again", ("lab", inside), "pallet", None);
+        // (`way` holds `missing` to the end: what is found without it is kept apart.)
+        let mut oak_missing: Vec<String> = Vec::new();
         // Oak cannot be walked around: with his two scripts' cells shut there is no way from the door to Pallet's north edge (a
         // neighbouring trigger of another script in his line leaves a gap in it).
         let pallet = world.map("pallet");
@@ -1136,7 +1138,7 @@ mod tests {
             }
         }
         if let Some(gap) = seen.iter().filter(|c| c.1 == north).min_by_key(|c| c.0) {
-            missing.push(format!("beat 4 Oak's line: walked around, out north at {gap:?}"));
+            oak_missing.push(format!("beat 4 Oak's line: walked around, out north at {gap:?}"));
         }
         // And on every cell of it he comes to stand beside the player (FireRed's own two approaches, by their offsets in field.json).
         let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
@@ -1144,7 +1146,7 @@ mod tests {
             let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
             let end = laid.walk_to(&world, "pallet", 3, approach, oak, pallet.elevation(oak), coord.at).and_then(|way| way.last().copied());
             if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
-                missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
+                oak_missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
             }
         }
         for place in ["pallet", "lab", "home", "rival_home"] {
@@ -1154,6 +1156,7 @@ mod tests {
                 }
             }
         }
+        missing.extend(oak_missing);
         assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 
