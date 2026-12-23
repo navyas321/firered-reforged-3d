@@ -399,6 +399,7 @@ def lay(files, fm, height, sea_y, pictures, rates, dst, log=print, faces=None):
 
 DECK_FILE = '%s_deck.glb'
 STONE_WORDS = ('asphalt',)
+GREEN = ('grass', 'soil')      # no deck face wears these
 TRIMS = ('tile03_01_area09', 'block01_area09')
 
 
@@ -417,6 +418,8 @@ def pictures(files, work):
     found = {}
     for f in files:
         for mat in {m.split('|')[0] for _, m, _ in world_fit.glb_triangles(f, materials=True) if m and deck_piece(m)}:
+            if any(word in mat for word in GREEN):      # a `block01_area09_grass01_com` part wears the lawn or leaves: Vermilion's deck sides were green
+                continue
             found.setdefault(mat, f)
     order = sorted(found, key=lambda m: (any(t in m for t in TRIMS), any(s in m for s in STONE_WORDS), m))
     if not order:
@@ -437,7 +440,7 @@ def pictures(files, work):
     edge = next((m for m in order if any(t in m for t in TRIMS) and take(m, 'edge')), floor)
     # design 3c, 3d: wood cells wear the planks, stone cells the pier's stone; boards along z take the planks' picture turned a quarter
     wood = next((m for m in order if not any(s in m for s in STONE_WORDS) and flat(m)), floor)
-    paved = next((m for m in order if any(s in m for s in STONE_WORDS) and flat(m)), floor)
+    paved = next((m for words in (STONE_WORDS, TRIMS) for m in order if any(s in m for s in words) and flat(m)), floor)
     png = dict(floor_deck=take(wood, 'floor'), deck_side=take(edge, 'edge'), deck_kerb=take(edge, 'edge'))
     png['floor_deck@stone'] = take(paved, 'stone')
     png['floor_deck@z'] = turned(png['floor_deck'], os.path.join(work, 'floor_z.png'))
