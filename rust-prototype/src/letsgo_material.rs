@@ -5292,6 +5292,15 @@ mod foam_order_tests {
     fn the_banks_white_band_is_drawn_after_the_water_under_it() {
         use super::{band_bias, priority_bias, KIND_WATER, KIND_WAVE};
         assert!(band_bias(KIND_WAVE) > priority_bias(&serde_json::json!({"priority": 3})), "over any sheet's own priority");
-        assert_eq!((band_bias(KIND_WATER), band_bias(0)), (0., 0.));
+        // (Changed with the gym's glass walkway: the water itself is now drawn before the other blended surfaces.)
+        assert_eq!(band_bias(0), 0.);
+    }
+
+    /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the
+    /// tiles behind its middle and painted them out (dim shapes under a pale pool). Water is drawn before every other blended surface.
+    #[test]
+    fn water_is_drawn_before_the_glass_that_stands_in_it() {
+        use super::{band_bias, KIND_WATER};
+        assert!(band_bias(KIND_WATER) <= -64., "{}", band_bias(KIND_WATER));
     }
 }
