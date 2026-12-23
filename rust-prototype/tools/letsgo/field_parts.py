@@ -158,6 +158,16 @@ def dependencies(parts, neighbours):
     return out
 
 
+def chains(deps):
+    """{part: how many parts stand in the longest chain behind it, itself counted} (deps: `dependencies`: a part waits only for earlier ones).
+    Ready parts are handed out by it, so the maps that others wait for do not start last."""
+    length = {j: 1 for j in deps}
+    for j in sorted(deps, reverse=True):
+        for d in deps[j]:
+            length[d] = max(length[d], length[j] + 1)
+    return length
+
+
 def read_json(path):
     with open(path, encoding='utf-8') as f:
         return json.load(f)
@@ -187,6 +197,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     and the memory is measured in seconds; a map reads only maps before it (R1), so the files are the same whichever part goes first. When `keep` asks (an update names its maps and holds the readers' files) the part
     that goes first is chosen among the parts to be made that read no earlier part that is made (quickest_to_make): the one `first` names, else the one with the fewest maps."""
     deps = dependencies(parts, neighbours)
+    behind = chains(deps)
     # EDGE-EARLY: a part waits for the earlier parts it reads of only until each has said its edge data is final (`<map>_edge.done` in its folder), not until it
     # ends; off with FR3D_FIELD_EDGE_EARLY=0. An update's `keep` (Cascade) is asked at that same moment: what it compares of a map still running is its
     # edge snapshot (`<map>_edge.json`, `<map>_kept.json` in the part's folder), exactly the files the maps beside it read, equal to the final ones.
@@ -409,7 +420,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 if chosen is not None:
                     pending.remove(chosen)
                     start(chosen)
-            for j in list(pending):
+            for j in sorted(pending, key=lambda k: -behind[k]):      # (stable: the table's order among equals)
                 if again & set(running):
                     break
                 if not ready_to_start(j):
