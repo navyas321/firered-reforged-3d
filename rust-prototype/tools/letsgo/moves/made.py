@@ -237,7 +237,32 @@ def needed_bd(game):
         want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
     want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
+    if wwise.program():                                 # the sound banks; their waves follow once the banks say which
+        want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
     return want
+
+
+def needed_bd_waves(game, romfs, commands=None):
+    """The wave files the moves' sound events play, to be read once `needed_bd`'s files lie under `romfs`; none without the
+    decoder. `commands(number)` gives a move's sequence (default: read from `romfs`)."""
+    sounds = wwise.of_game(os.path.join(romfs, *BD_BANKS.split('/')))
+    if not sounds:
+        return []
+    if commands is None:
+        def commands(number):
+            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
+                return bd.load(f.read())
+    there = {p.rsplit('/', 1)[-1]: p for p in game.list(BD_BANKS + '/')}
+    want = set()
+    for number in BD_MOVES:
+        try:
+            steps = bd.convert(commands(number), number)['steps']
+        except Exception:                               # the move is said and left when it is made
+            continue
+        for step in steps:
+            if step['do'] == 'sound':
+                want.update(there.get('%d.wem' % wid) for wid in sounds[0].waves(step['cue']) or ())
+    return sorted(want - {None})
 
 
 def make(waza, out_dir, manifest, moves=MOVES, sounds=None):     # `moves`: others, to look at by hand
