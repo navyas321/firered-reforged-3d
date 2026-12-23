@@ -74,3 +74,9 @@ def test_a_particle_bound_to_a_model_and_a_models_light_are_read():
 def test_a_record_without_words_on_a_particles_track_stops_it():
     made = lg.step(lg.timeline.Record(0, 58, 58, 3, 0x37, b''))
     assert made == {'at': 58, 'to': 58, 'do': 'particle_stop', 'handle': 3, 'likely': True}
+
+
+def test_a_special_turn_gives_who_turns_and_the_spot_it_turns_to():
+    params = struct.pack('<9I', 0, 1, 0, 0, 0, 1, 1, 0, 0)
+    made_step = lg.step(lg.timeline.Record(0, 0, 9, 1, 0x0a, params))
+    assert made_step == {'at': 0, 'to': 9, 'do': 'turn_special', 'who': 0, 'spot': 1, 'likely': True}

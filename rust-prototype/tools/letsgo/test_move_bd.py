@@ -63,3 +63,9 @@ def test_a_chain_attacks_windows_are_each_hits_own_part():
     move = bd.convert([define, command(5, 'HitBack', trg='1'), command(43, 'HitBack', trg='1', end=90)], 7)
     assert move['hits'] == [[0, 39], [40, 69]] and move['unread'] == []
     assert 'hits' not in bd.convert([command(5, 'HitBack', trg='1')], 7)
+
+
+def test_a_special_turns_values_are_who_and_the_spot():
+    command = {'Macro': {'Name': 'PokemonRotateSpecialPos', 'Values': [{'Name': 'pos', 'Values': ['1']}, {'Name': 'trgPoke', 'Values': ['0']}]},
+               'IsActive': True, 'StartFrame': 5, 'EndFrame': 16, 'group': 1}
+    assert bd.convert([command], 178)['steps'] == [{'at': 5, 'to': 16, 'do': 'turn_special', 'who': 0, 'spot': 1, 'likely': True}]

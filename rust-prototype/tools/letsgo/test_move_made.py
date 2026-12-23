@@ -117,6 +117,9 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         'a model not made', 'step float', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+    # A turn to a special spot is played for spot 1 alone (the other side's middle); another spot's place is not known.
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 1})), {}, {}) == []
+    assert made.lacks(move(('turn_special', {'who': 0, 'spot': 2})), {}, {}) == ['step turn_special']
 
     # Let's Go has 1 and 2, Brilliant Diamond 2, 3 and 4; 2 has a record nobody reads in Let's Go's, 4 does not read at all.
     def read(number, game):
