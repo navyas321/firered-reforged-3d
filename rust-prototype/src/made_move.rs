@@ -1146,6 +1146,26 @@ mod tests {
     }
 
     #[test]
+    fn a_particle_turned_to_a_pokemon_fires_toward_it() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}},
+                  {{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]}},{step}
+                  {{"at":90,"to":90,"do":"sound"}}]}},"files":{{"f":[{{"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        // The target stands at z -2 facing +z, the user at z 1. Turned half round the particle leaves it going -z; turned to the
+        // user afterwards, it goes +z.
+        let away = made("");
+        let to_user = made(r#"{"at":0,"to":0,"do":"particle_turn_to","handle":1,"toward":0},"#);
+        assert!(away.sprites(5., anchor)[0].pos[2] < -2.);
+        let at = to_user.sprites(5., anchor)[0].pos;
+        assert!(at[2] > -2. && at[0].abs() < 1e-4, "{at:?}");
+    }
+
+    #[test]
     fn each_hit_of_a_chain_attack_plays_its_own_window() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":30,"end":90,"hits":[[0,39],[40,69]],"steps":[
