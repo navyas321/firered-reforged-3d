@@ -1005,3 +1005,16 @@ def test_a_fire_red_building_with_no_door_is_built_and_no_roof_cell_is_left_bare
     out = make_zone.dressed(zone, dress, taken)
     hedged = {(int(row['at'][0]), int(row['at'][2])) for row in out if row['model'] == 'pieces/hedge.glb'}
     assert roof - taken - hedged == set() and (9, 3) in hedged
+
+
+def test_a_harbour_s_hall_is_no_larger_than_its_blocked_cells(tmp_path):
+    """One Island's hall stood over three walked cells: Let's Go's hall is deeper than FireRed's blocked cells there."""
+    cells = ['.' * 13] * 4 + ['....#####....', '....#####....', '.' * 13]
+    zone = dict(zone='isle', kind='town', width=13, height=7, cells=cells, doors=[dict(id='isle:door:0', cells=[[6, 3]], to='isle_harbor', dir='south')])
+
+    class Halls:
+        def building(self, source, to, *cut):
+            return 'pieces/hall.glb', set(), (-3.0, -4.0, 4.0, 1.0), 0.0, None
+    rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
+    blocked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
+    assert rows[0]['house'] == 'isle:door:0' and taken and taken <= blocked, 'no walked cell under the hall'
