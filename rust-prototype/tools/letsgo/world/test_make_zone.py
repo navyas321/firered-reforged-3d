@@ -742,6 +742,42 @@ def test_an_added_town_s_door_gets_a_let_s_go_building_of_its_kind_and_no_tree_s
     assert trees and not any(4 < x < 8 and 4 < z < 6 for x, z in trees)
 
 
+def test_an_added_route_s_door_into_a_cave_gets_let_s_go_s_cave_gate(tmp_path, monkeypatch):
+    """FireRed's cave door (no arrow) in a place Let's Go lacks: Let's Go's own cave gate, its parts alone (not the ground, not a far gate),
+    stands about the door cell as it stands about its own; an arrow warp is a way through and gets nothing."""
+    names = ('cavegate01', 'grass01_com_soil01_com', 'area02_tree2_tree_miki', 'tree001_newsha1')
+    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in names]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+
+    def shape(material, corners):
+        data = b''.join(struct.pack('<3f2f', x * 100, y * 100, z * 100, 0, 0) for x, y, z in corners)
+        return dict(polys=[dict(material=material, faces=list(range(len(corners))))], attrs=attrs, data=data)
+
+    wall = lambda x0, x1, z, y: [(x0, 0, z), (x1, 0, z), (x0, y, z), (x1, 0, z), (x1, y, z), (x0, y, z)]
+    meshes = [shape(0, wall(3.9, 7.1, 5, 2)), shape(0, wall(16, 19, 5, 2)),      # the gate at the door cell (5, 5), and another far off
+              shape(1, [(1, 0, 8), (2, 0, 8), (1, 0, 9)]), shape(2, [(9, 0, 9), (9.4, 0, 9), (9, 2, 9)]), shape(3, [(9, 2, 9), (9.4, 2, 9), (9, 3, 9)])]
+    bones = [dict(part(), name=n) for n in ('a_combldg_cave_gate01', 'b_combldg_cave_gate01', 'ground', 'miki', 'crown')]
+    model = dict(textures=['leaf'], materials=materials, bones=bones, meshes=meshes, groups=[dict(bone=i, mesh=i) for i in range(5)])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})]) for n in names]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, src, work: (model, settings, folder(tmp_path / 'tex', leaf=(40, 120, 40, 255))))
+    (tmp_path / 'zones').mkdir()
+    write = lambda name, **z: (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], **z)))
+    write('road010_1', width=20, height=12, source=dict(pack='made/up'), doors=[dict(id='road010_1:door:0', cells=[[5, 5]], to='r010d0101')])
+    write('road001', width=20, height=12, source=dict(pack='made/up'))
+    cells = ['#' * 12] * 7 + ['#..........#', '#' * 12]
+    cells[6] = '######.#####'
+    write('isle', kind='route', width=12, height=9, cells=cells,
+          doors=[dict(id='isle:door:0', cells=[[6, 6]], to='isle_cave', dir=None), dict(id='isle:door:1', cells=[[10, 7]], to='isle_cave', dir='east')])
+    write('isle_cave', kind='cave', width=1, height=1, cells=['.'])
+    assert 'isle' in make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
+    worn_by = {p['model']: tuple(box_of(tmp_path / p['model'])[1]) for p in pieces}
+    gates = [p for p in pieces if 'cavegate01' in worn_by[p['model']]]
+    assert [(p['at'], p['house']) for p in gates] == [([6.5, 0.0, 6.5], 'isle:door:0')]      # one, for the cave door alone
+    box, _ = box_of(tmp_path / gates[0]['model'])
+    assert -1.7 < box[0] < -1.5 and 1.5 < box[1] < 1.7      # this door's gate about its own cell, not the far one
+
+
 def test_a_sign_is_pallet_s_signboard_and_a_telephone_is_made_by_rule(tmp_path, monkeypatch):
     maps = [('Texture01', 0)]
     shape = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],

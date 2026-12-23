@@ -9,6 +9,7 @@
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}}
   },
   "buildings": {
+    "cave": {"from": "road010_1", "door": "r010d0101"},
     "house": {"from": "town001", "door": "t001r0101"},
     "center": {"from": "town002", "door": "t002pc01"},
     "mart": {"from": "town002", "door": "t002fs01"},
