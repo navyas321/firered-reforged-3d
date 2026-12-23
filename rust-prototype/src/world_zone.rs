@@ -191,7 +191,19 @@ pub fn coverage(made: &Made, folder: &Path) -> String {
     let used = drawn + made.left.len() - unused.len();
     let apart = if unused.is_empty() { String::new() } else { format!("; {} not used by FireRed ({})", unused.len(), unused.join(", ")) };
     let tail = if not.is_empty() { String::new() } else { format!("; not drawn: {}", not.join("; ")) };
-    format!("{drawn} of {used} zones FireRed uses are drawn from the made world{apart}{tail}")
+    // One count of what is to mend, zero at the cut: a zone not drawn, and every fault one is drawn with.
+    let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+    for _ in 0..used - drawn {
+        *kinds.entry("zone not drawn").or_default() += 1;
+    }
+    for line in &made.faults {
+        let fault = line.split_once(" drawn with a fault: ").map_or(line.as_str(), |l| l.1);
+        *kinds.entry(fault.split(", ").next().unwrap_or(fault)).or_default() += 1;
+    }
+    let total: usize = kinds.values().sum();
+    let kinds: Vec<String> = kinds.iter().map(|(kind, n)| format!("{n} {kind}")).collect();
+    let mend = if total == 0 { "; nothing to mend".to_string() } else { format!("; {total} faults to mend ({})", kinds.join(", ")) };
+    format!("{drawn} of {used} zones FireRed uses are drawn from the made world{apart}{tail}{mend}")
 }
 
 /// Reads `index.json` and every zone it lists. Each file is opened through `read_place_file`.
@@ -317,7 +329,11 @@ impl Zone {
             };
         }
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
-        for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
+        for door in &self.doors {
+            if named(&door.to).is_none() {
+                faults.extend(door.cells.first().map(|at| format!("a door to no zone is dropped, to {} at {at:?}", door.to)));
+                continue;
+            }
             for &at in &door.cells {
                 // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot. A blocked
                 // one is opened (FireRed's own door cells are blocked, and are walked into all the same).
