@@ -6816,7 +6816,7 @@ pub(super) fn rebuild(
     a: Res<Art>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut old: Query<(Entity, Option<&MapPiece>, Option<&PersonModel>, &mut Transform), (With<Geometry>, Without<LetsGoScene>, Without<super::zone_scene::Stood>)>,
-    mut last_settings: Local<Option<(bool, bool)>>,
+    mut last_settings: Local<(Option<(bool, bool)>, Option<(String, Cell)>)>,
     preferences: Res<Preferences>,
     catalog: Res<models::Catalog>,
     scenery: Res<models::Scenery>,
@@ -6829,6 +6829,12 @@ pub(super) fn rebuild(
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
+    // A door between the two grids of a place that stand apart draws the other one (world_layer.rs `about`).
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&s.game.map, s.game.position));
+    if part != last_settings.1 {
+        last_settings.1 = part;
+        s.dirty = true;
+    }
     if !s.dirty {
         return;
     }
@@ -6857,8 +6863,8 @@ pub(super) fn rebuild(
     // still in view and moves it by the step the origin takes; only maps newly in view are made. Any other
     // rebuild (a door, a setting, a new game) makes everything again, as before.
     let settings = (preferences.letsgo_scenery, preferences.source_art);
-    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && *last_settings == Some(settings);
-    *last_settings = Some(settings);
+    let crossing = !inside && shift.1 != m.id && maps.iter().any(|(id, _)| *id == shift.1) && last_settings.0 == Some(settings);
+    last_settings.0 = Some(settings);
     if let Some((_, back)) = maps.iter().find(|(id, _)| *id == shift.1) {
         shift.0 = *back;   // where the previous map now sits; camera and models carry over
     } else {
@@ -7125,7 +7131,7 @@ pub(super) fn rebuild(
         standing.entry(thing.0.clone()).or_default().push(e);
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref(), &mut standing, s.game.position);
     }
     for e in standing.into_values().flatten() {
         c.entity(e).despawn();
@@ -7181,7 +7187,7 @@ pub(super) fn rebuild(
     let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
     let people = firered_native_prototype::people_models::table();
     // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
-    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id))).unwrap_or_default();
+    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id), s.game.position)).unwrap_or_default();
     for n in &m.npcs {
         if n.invisible || stood.contains(&n.local_id) && !people.is_person(&n.graphics) {
             continue;

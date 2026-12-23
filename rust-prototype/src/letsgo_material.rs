@@ -360,6 +360,8 @@ impl LgExt {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(LgKey)]
 pub(super) struct LgExt {
+    /// Let's Go's forest shade card: it casts its shadow and is not itself drawn (`only_casts`). No flag bit is left for it.
+    caster: bool,
     #[uniform(100)]
     p: LgParams,
     #[texture(101)]
@@ -392,11 +394,12 @@ pub(super) struct LgExt {
 pub(super) struct LgKey {
     decal: bool,
     lowered: bool,
+    caster: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0 }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster }
     }
 }
 
@@ -487,6 +490,26 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 /// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
+/// make_zone's `lg.caster`: a card that only casts a shadow.
+fn caster_says(lg: &serde_json::Value) -> bool {
+    lg["caster"].as_u64() == Some(1)
+}
+
+/// A shade card's pipelines: a pass with a colour to write (the camera's) writes neither colour nor depth; the sun's shadow pass, depth
+/// alone, is left as it is, so the card's cut-out picture throws its flecks.
+fn only_casts(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    let Some(fragment) = descriptor.fragment.as_mut() else { return };
+    if fragment.targets.iter().all(Option::is_none) {
+        return;
+    }
+    for target in fragment.targets.iter_mut().flatten() {
+        target.write_mask = bevy::render::render_resource::ColorWrites::empty();
+    }
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = false;
+    }
+}
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
@@ -501,6 +524,9 @@ impl MaterialExtension for LgExt {
         // (the forward pass, the shadows and the depth prepass alike)
         if key.bind_group_data.lowered {
             descriptor.vertex.shader = LOWERED;
+        }
+        if key.bind_group_data.caster {
+            only_casts(descriptor);
         }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -1249,6 +1275,7 @@ pub(super) fn swap(
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
+                caster: caster_says(lg),
                 p: LgParams {
                     kind,
                     flags,
@@ -1519,6 +1546,7 @@ pub(super) fn pool_water(
             field.add(FieldMaterial {
                 base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
                 extension: LgExt {
+                    caster: false,
                     p: LgParams {
                         kind: KIND_WATER,
                         flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
@@ -4449,6 +4477,17 @@ mod picture_turn_tests {
         assert!(shader.contains("let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y"), "and it is what the rim is drawn at");
     }
 
+    /// `l.turn` is 1 less the half-lambert (0: facing the light). The shade tint and the highlight stepped on it as it stood, so the
+    /// tint lay on the side turned to the light (a brown wall or floor went olive) and the highlight on the side turned away.
+    #[test]
+    fn the_shade_tint_and_the_highlight_know_which_side_the_light_is_on() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        for name in ["fn shade_tinted(", "fn gleam("] {
+            let body = shader.split(name).nth(1).expect(name).split("\n}\n").next().unwrap();
+            assert!(body.contains("min(smoothstep(0.35, 0.65, 1.0 - l.turn), l.open)"), "{name} {body}");
+        }
+    }
+
     /// material-parts (b): a made material that carries Let's Go's shade tint says so (make_zone: `tint`), and the shader lays it on the
     /// shaded side of what the standard lighting draws (cliffs, rocks, ground), its hue only.
     #[test]
@@ -4560,18 +4599,19 @@ mod picture_turn_tests {
         assert!(added.contains("pbr_input.material.base_color.rgb + over.rgb * over.a"), "{block}");
     }
 
-    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is lit by its material's own light table, read by the
-    /// half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// trees-mint (seen beside Let's Go: crowns and firs far lighter and harsher): a crown is shaded by its material's own table, read by
+    /// the half-lambert, and in shade the leaf is multiplied by the material's Shadow_Color; ours lit every face turned half to the sun in full.
+    /// (Changed for the dark bush: the table is the ShadowToonTable alone. A lightToonTable is a highlight, black but at its lit end, and read
+    /// as the shade it drew a fir all in shade, near black.)
     #[test]
-    fn a_crown_is_lit_by_its_materials_own_light_table_and_shaded_by_its_shadow_colour() {
+    fn a_crown_is_shaded_by_its_materials_shadow_table_never_its_light_table() {
         let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
         let body = shader.split("fn foliage_shading(").nth(1).expect("foliage_shading").split("\n}\n").next().unwrap();
-        let (head, rest) = body.split_once("(F_T3 | F_T4)").expect("a branch for a crown with a light table");
+        let (head, rest) = body.split_once("(lg.flags & F_T3) != 0u").expect("a branch for a crown with a shadow table");
         assert!(head.rsplit('\n').next().unwrap().contains("KIND_TREE"), "a tree only, not the grass or the hedge");
         let crown = rest.split("\n    }\n").next().unwrap();
         assert!(crown.contains("1.0 - l.turn"), "read by the half-lambert, a cast shadow included: {crown}");
-        let (first, second) = (crown.find("t4_tex").expect("the light table"), crown.find("t3_tex").expect("the shadow table"));
-        assert!(first < second, "the material's light table where it has one, else its shadow table: {crown}");
+        assert!(crown.contains("t3_tex") && !crown.contains("t4_tex"), "the shadow table alone: {crown}");
         assert!(crown.contains("mix(lg.shadow.rgb, vec3<f32>(1.0), high)"), "shade is the file's Shadow_Color times the leaf: {crown}");
         assert!(crown.contains("level"), "in the scene's light: {crown}");
     }
@@ -4698,6 +4738,23 @@ mod made_rock_tests {
         let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material: the fade still thins it").0.clone();
         let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
         assert_eq!((made.base.base_color.to_linear(), made.base.reflectance, made.base.double_sided), (LinearRgba::BLACK, 0., true));
+    }
+
+    /// Viridian Forest's floor lay as bright as a lawn: Let's Go's shade card hangs over the trees and only casts, its holes the sun's flecks.
+    #[test]
+    fn a_shade_card_casts_its_shadow_and_is_not_drawn() {
+        use bevy::render::render_resource::{ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, FragmentState, RenderPipelineDescriptor, TextureFormat};
+        assert!(LgKey::from(&LgExt { caster: caster_says(&serde_json::json!({"caster": 1})), ..Default::default() }).caster);
+        assert!(!caster_says(&serde_json::json!({})));
+        let depth = DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: true, depth_compare: CompareFunction::Greater, stencil: default(), bias: default() };
+        let drawn = |colour: bool| {
+            let targets = if colour { vec![Some(ColorTargetState { format: TextureFormat::Rgba16Float, blend: None, write_mask: ColorWrites::ALL })] } else { Vec::new() };
+            let mut d = RenderPipelineDescriptor { fragment: Some(FragmentState { targets, ..Default::default() }), depth_stencil: Some(depth.clone()), ..Default::default() };
+            only_casts(&mut d);
+            (d.fragment.unwrap().targets.into_iter().flatten().map(|t| t.write_mask).collect::<Vec<_>>(), d.depth_stencil.unwrap().depth_write_enabled)
+        };
+        assert_eq!(drawn(true), (vec![ColorWrites::empty()], false), "the camera sees nothing of it");
+        assert_eq!(drawn(false), (vec![], true), "the sun's shadow pass writes its depth");
     }
 
     /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.

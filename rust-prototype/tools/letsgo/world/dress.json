@@ -359,7 +359,7 @@
       {"cells": [24, 9, 2, 1], "from": "r025r0101", "part": "desk02_1"},
       {"cells": [26, 10, 2, 3], "from": "t001r0101", "part": "bm_table03"},
       {"cells": [16, 3, 2, 3], "from": "t001r0101", "part": "bm_table03"},
-      {"cells": [25, 3, 2, 3], "from": "t001r0201", "part": "bm_shelf06"},
+      {"cells": [25, 3, 2, 3], "from": "r025r0101", "part": "pc01_"},
       {"cells": [24, 3, 1, 1], "from": "r025r0101", "part": "dustbox01"},
       {"cells": [27, 4, 1, 1], "from": "r025r0101", "part": "dustbox01"},
       {"cells": [18, 4, 1, 1], "from": "r025r0101", "part": "dustbox01"},
@@ -414,6 +414,8 @@
     "w": {"from": "road019", "material": "searock", "length": 2, "lengths": [2, 1], "variants": 3, "corner": true, "top": 0},
     "b": {"from": "town001", "material": "tree05", "length": 1, "top": 0, "line": true},
     "f": {"from": "town001", "material": "fence01", "length": 2, "top": 0, "line": true},
+    "l": {"from": "road001", "material": "cliff01", "length": 1, "top": 0},
+    "c": {"from": "r004d0101", "material": "cliff001_02_r004d01_grd004_02", "lengths": [1], "tall": 0.5, "foot": 1, "top": 0},
     "s": {"from": "town001", "material": "signboard", "length": 1, "top": 0, "line": true},
     "h": {"top": 0},
     "g": {"top": 0}

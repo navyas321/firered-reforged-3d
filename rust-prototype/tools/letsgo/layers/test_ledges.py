@@ -60,3 +60,9 @@ def test_the_ways_into_a_zone_are_its_own_doors_and_joins_not_where_its_doors_le
     """Mt. Moon B2F: the doors' arrivals (cells of the floor above) stood in as ways in, and a ledge sealed a grunt and a Star Piece away."""
     zone = {"doors": [{"cells": [[0, 3]], "arrive": [50, 50]}], "joins": [{"side": "north", "to": "other"}]}
     assert ledges.ways_in(zone, {(0, 3), (1, 0), (2, 0), (3, 1)}) == [(0, 3), (1, 0), (2, 0)]
+
+
+def test_the_cell_a_door_is_walked_into_from_is_kept_free():
+    """Route 15 (9,47): a fence lay on the cell west of the gate's door, so the door, walked into eastwards, never opened."""
+    zone = {"doors": [{"cells": [[9, 13]], "dir": "east"}, {"cells": [[4, 1], [5, 1]], "dir": "north"}, {"cells": [[7, 7]], "dir": None}]}
+    assert ledges.doorsteps(zone) == {(8, 13), (4, 2), (5, 2)}
