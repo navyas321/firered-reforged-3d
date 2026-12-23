@@ -33,6 +33,20 @@ def _name(record, size=256):
     return text.rsplit('/', 1)[-1] if text else None
 
 
+# Readings from the files alone, each OFF: what a record's words would mean, not seen in the game. A look that confirms one
+# turns it on by adding its number to CONFIRMED, and nothing else.
+#   0x56, words (1, m, 0, f, 0) on a model's track, one instant as the model appears: how the model is drawn (m 0, 5 or 15; f 0
+#     or 1). Confirmed only if the look shows nothing of it that the player lacks.
+#   0x69, words (a number 0 to 2, 0), on a model's track beside its size: how fast the model's own motion plays.
+#   0x1b, one word, 0 early in a move and 1 at its end: the others shown again.
+READINGS = {
+    0x56: lambda words, handle: dict(do='model_mode', handle=handle, mode=words[1], on=words[3]),
+    0x69: lambda words, handle: dict(do='model_speed', handle=handle, speed=_num(words[0])),
+    0x1b: lambda words, handle: dict(do='visible_others', visible=words[0]),
+}
+CONFIRMED = ()
+
+
 def step(record):
     """The step of one record, or None when it has no name."""
     base = {'at': record.start, 'to': record.end}
@@ -42,6 +56,8 @@ def step(record):
     camera = timeline.text_at(record.params)
     if camera and camera.startswith(timeline.CAMERA_DIR):
         return dict(base, do='camera_file', file=camera[len(timeline.CAMERA_DIR):])
+    if record.op in CONFIRMED:
+        return dict(base, likely=True, **READINGS[record.op](timeline.words(record.params), record.track & 0xFFFF))
     kind = form.BY_OP.get(record.op)
     if kind is None:
         return None
