@@ -4586,6 +4586,14 @@ mod tests {
         assert_eq!(LETSGO_MADE, (3_247 + 1_478 + 180) << 20);
     }
 
+    /// The moves made as their games made them are files too (their sounds, pictures and parts: about 100 MiB of Let's Go's).
+    #[test]
+    fn the_made_moves_count_on_the_drive() {
+        let without = ["import_letsgo_field.py"];
+        let with = ["import_letsgo_field.py", "import_letsgo_effects.py"];
+        assert_eq!(super::letsgo_made(&with), super::letsgo_made(&without) + (100 << 20));
+    }
+
     #[test]
     fn the_worlds_stage_counts_on_the_drive_with_what_the_rest_makes() {
         let without = ["import_letsgo_field.py"];
