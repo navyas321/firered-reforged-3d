@@ -346,7 +346,7 @@ def test_the_material_says_how_the_two_colours_and_the_picture_combine():
         e = bd_particles.emitter('made', system(CustomDataModule=custom()), {'_ColorTextureExpression': float(expression)})
         assert (e['combine'], 'colour_2' in e) == (word, second)
     assert 'combine' in bd_particles.emitter('made', system(), {'_ColorTextureExpression': 4.0})['unread']
-    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 1.0, '_DestColor': 1.0})['unread']
+    assert 'blend pair' in bd_particles.emitter('made', system(), {'_SrcColor': 3.0, '_DestColor': 10.0})['unread']  # (1, 1) is read since the design's section 8
 
 
 def test_a_mesh_particles_whole_start_turn_and_the_velocity_module_are_read():
