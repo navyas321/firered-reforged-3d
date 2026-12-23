@@ -5,7 +5,7 @@
 use crate::world_zone::Side;
 use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1157,6 +1157,8 @@ fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Ce
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
+    // Zones with no start to walk on as they are made: theirs is chosen after their layer has opened its cells.
+    let shut_as_made: HashSet<String> = world.maps.iter().filter(|m| !m.terrain_walkable(m.spawn)).map(|m| m.id.clone()).collect();
     let shared = split_shared(&mut world, &mut layers, &mut heal)?;
     let mut sizes = HashMap::new();
     let (mut own, mut stacked) = (HashMap::new(), std::collections::HashSet::new());
@@ -1198,6 +1200,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             let at = layer.cells.get(&event("sign", s.at)).copied().or_else(|| plan_cell(&known, s.at))?;
             map.in_bounds(at).then(|| crate::Sign { at, ..s.clone() })
         }).collect();
+        let shut_start = !map.terrain_walkable(map.spawn);
         // The grid, the ways and the heights are the zone's; nothing of FireRed's cells stays.
         (new.spawn, new.tiles, new.cells, new.behaviors, new.encounter_types) =
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
@@ -1224,7 +1227,11 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things_on_forms(&mut new, layer)?;
         shut_gates(&mut new, layer, place);
         // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
-        if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
+        if shut_start {
+            if let Some(line) = crate::world_zone::started(&mut new) {
+                eprintln!("{line}");
+            }
+        } else if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
             let (at, width) = (new.spawn, new.width() as i32);
             let open = (0..new.cells.len() as i32).map(|i| Cell(i % width, i / width)).filter(|c| new.terrain_walkable(*c));
             if let Some(near) = open.min_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs()) {
@@ -1309,6 +1316,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     // The TOWN MAP and FLY are FireRed's own, by place id.
     world.town_map = present.town_map.clone();
     world.laid = Some(Arc::new(laid));
+    // (a zone shut all over that no layer laid still has to start somewhere, or the check refuses the whole world)
+    world.maps.iter_mut().filter(|m| shut_as_made.contains(&m.id)).filter_map(crate::world_zone::started).for_each(|line| eprintln!("{line}"));
     world.validate()?;
     Ok(world)
 }
@@ -1827,6 +1836,21 @@ mod tests {
     fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
         let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "gates": [{"cells": [[1, 1]], "model": null, "make": "rock_barrier"}]})).unwrap();
         assert_eq!(row.gates.len(), 1);
+    }
+
+    /// A zone shut all over until its layer opens it (the Safari's meadow): its start is a cell the layer opened.
+    #[test]
+    fn a_zone_its_layer_opens_starts_on_an_opened_cell() {
+        let (_, mut layers, present) = made();
+        let mut town = zone("mt", &["##"]);
+        town.shut = vec![Cell(0, 0), Cell(1, 0)];
+        let zones = ZonePlaces(vec![town]).world(&|_, _| true).unwrap();
+        layers.truncate(1);
+        layers[0] = serde_json::from_value(json!({"zone": "mt", "firered": "town", "open": [[1, 0]]})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).expect("laid");
+        let town = world.map("town");
+        assert_eq!(town.spawn, Cell(1, 0));
+        assert!(town.terrain_walkable(town.spawn) && !town.terrain_walkable(Cell(0, 0)), "nothing but what the layer opens");
     }
 
     /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.

@@ -333,11 +333,6 @@ impl Zone {
         }
         let walked = |cells: &[u16], i: usize| cells[i] == LAND;
         let spawn = (0..cells.len()).find(|i| walked(&cells, *i)).or_else(|| self.shut.iter().find_map(|c| index(*c))).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
-        // (a zone shut all over starts on one of the cells its layer opens: that one is walkable, or no world with it could be loaded)
-        if !walked(&cells, spawn) {
-            cells[spawn] = LAND;
-            tiles[spawn / width].replace_range(spawn % width..=spawn % width, ".");
-        }
         for c in &self.grass {
             let Some(i) = index(*c) else {
                 faults.push(format!("grass outside it is not taken, {c:?}"));
@@ -457,20 +452,63 @@ impl Zone {
     }
 }
 
+/// A zone's place the world's own check would take: it starts on a walkable cell of its grid (of a zone with none, a zone shut all
+/// over until its layer opens it, the start's own cell is opened). -> what was wrong, for the log.
+pub(crate) fn started(map: &mut Map) -> Option<String> {
+    if map.terrain_walkable(map.spawn) {
+        return None;
+    }
+    let was = map.spawn;
+    let width = map.width();
+    let cell = |i: usize| Cell((i % width) as i32, (i / width) as i32);
+    let said = match (0..map.cells.len()).map(cell).find(|c| map.terrain_walkable(*c)) {
+        Some(found) => {
+            map.spawn = found;
+            format!("zone {}: its start {was:?} is not walkable, it starts at {found:?}", map.id)
+        }
+        None => {
+            let at = if map.in_bounds(was) { was } else { Cell(0, 0) };
+            let i = at.1 as usize * width + at.0 as usize;
+            map.cells[i] = LAND;
+            map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
+            map.spawn = at;
+            format!("zone {}: no cell of it is walked, its start {at:?} is opened", map.id)
+        }
+    };
+    Some(said)
+}
+
 /// The zones as a source of places. No file is opened here.
 pub struct ZonePlaces(pub Vec<Zone>);
 
 impl PlaceSource for ZonePlaces {
     fn world(&self, _keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
-        let maps = self.0.iter().map(|z| z.map(&self.0)).collect::<Result<Vec<_>, _>>()?;
+        // (one zone's fault leaves that zone out, never the world)
+        let mut maps: Vec<Map> = self.0.iter().filter_map(|z| z.map(&self.0).map_err(|e| eprintln!("zone {} left out: {e}", z.zone)).ok()).collect();
+        let sizes: std::collections::HashMap<String, (usize, usize)> = maps.iter().map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
+        for m in &mut maps {
+            m.warps.retain(|w| sizes.get(&w.map).is_some_and(|&(wide, high)| w.to.0 >= 0 && w.to.1 >= 0 && (w.to.0 as usize) < wide && (w.to.1 as usize) < high));
+            m.connections.retain(|c| sizes.contains_key(&c.map));
+        }
         let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default(), laid: None };
         let indoor: std::collections::HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
             warp.to_indoor = indoor.get(&warp.map).copied();
         }
-        world.validate()?;
+        // (a start on a shut cell is left as it is: the zone's layer may open it, so it is chosen after the layer, by `start_all`; the
+        // check is of the world as it will stand then)
+        let mut as_started = world.clone();
+        as_started.maps.iter_mut().for_each(|m| {
+            started(m);
+        });
+        as_started.validate()?;
         Ok(world)
     }
+}
+
+/// Every place of `world` starts on a walkable cell, what was wrong said in the log.
+pub(crate) fn start_all(world: &mut World) {
+    world.maps.iter_mut().filter_map(started).for_each(|line| eprintln!("{line}"));
 }
 
 /// The game's places by the setting: off (None) the present path, on the made world of that folder.
@@ -499,8 +537,16 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
             let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
             left.iter().for_each(|line| eprintln!("{line}"));
             let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
-            let zones = ZonePlaces(made.zones).world(keep)?;
+            let zones = match ZonePlaces(made.zones).world(keep) {
+                Ok(zones) => zones,
+                Err(e) => {
+                    eprintln!("the made world is not read, the old places stand: {e}");
+                    return old();
+                }
+            };
             if layers.is_empty() {
+                let mut zones = zones;
+                start_all(&mut zones);
                 return if left.is_empty() { Ok(zones) } else { old() };
             }
             let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
@@ -1388,15 +1434,39 @@ mod tests {
         assert_eq!((made.zones.len(), made.left), (1, Vec::<String>::new()));
     }
 
-    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn").
+    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn"), and nothing of it
+    /// is opened ahead of its layer.
     #[test]
     fn a_world_with_a_zone_shut_all_over_is_loaded() {
         let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
         let made = read(&folder("shut-zone-world", &[("meadow", meadow.into())], &[])).unwrap();
         let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
         let meadow = world.map("meadow");
-        assert!(meadow.terrain_walkable(meadow.spawn), "its one start is walkable");
-        assert!(!meadow.terrain_walkable(Cell(1 - meadow.spawn.0, 0)), "the rest stays shut until the layer opens it");
+        assert!(!meadow.terrain_walkable(Cell(0, 0)) && !meadow.terrain_walkable(Cell(1, 0)), "its layer opens it");
+    }
+
+    /// No fault in one zone's data ends the game at start: a zone with no walked cell (and none its layer opens) is left out, with
+    /// the ways to it, and the others are the world.
+    #[test]
+    fn a_zone_with_no_walked_cell_is_left_out_of_the_world_and_the_rest_loads() {
+        let mut to_it = zone("good", &["..", ".."]);
+        to_it.doors = vec![serde_json::from_str(r#"{"id": "d", "cells": [[0, 0]], "to": "solid", "arrive": [0, 0], "face": "north"}"#).unwrap()];
+        let world = ZonePlaces(vec![to_it, zone("solid", &["##"])]).world(&|_, _| true).expect("the world is loaded");
+        assert_eq!(world.maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert!(world.maps[0].warps.is_empty(), "no way leads to what is not there");
+    }
+
+    /// A start outside the zone's grid, or on a blocked cell of a zone that has walked ones, is moved to a walked cell.
+    #[test]
+    fn a_start_outside_the_grid_or_blocked_is_moved_to_a_walked_cell() {
+        for spawn in [Cell(9, 9), Cell(-1, 0), Cell(0, 0)] {
+            let mut map = zone("z", &["#."]).map(&[]).unwrap();
+            map.spawn = spawn;
+            assert!(started(&mut map).is_some_and(|said| said.contains("z")), "{spawn:?} is named");
+            assert_eq!(map.spawn, Cell(1, 0));
+        }
+        let mut map = zone("z", &["#."]).map(&[]).unwrap();
+        assert_eq!(started(&mut map), None);
     }
 
     #[test]
