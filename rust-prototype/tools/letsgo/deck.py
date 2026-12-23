@@ -11,30 +11,57 @@ import wet_rules
 # The side a water cell shows under a deck (general 0x1cd..0x1cf) is water and no deck cell. A tileset's row counts on every map that wears it.
 DECK_TILES = {
     'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)),      # planks
-    'secondary/vermilion_city': frozenset((0x1C1, 0x302, 0x303)) | frozenset(range(0x31B, 0x320)) | frozenset(range(0x2D4, 0x2DF))      # dock, rims, gangway
-    | frozenset(range(0x2EB, 0x2EE)) | frozenset(range(0x308, 0x30B)),      # the gangway's stone end and the planks up to it
+    'secondary/vermilion_city': (frozenset((0x1C1, 0x302, 0x303)) | frozenset(range(0x31B, 0x320)) | frozenset(range(0x2D4, 0x2DF))      # dock, rims, gangway
+    | frozenset(range(0x2EB, 0x2EE)) | frozenset(range(0x308, 0x30B))      # the gangway's stone end and the planks up to it
+    | frozenset((0x2E1, 0x2FF, 0x306, 0x307, 0x30B, 0x30C, 0x30D, 0x325)) | frozenset(range(0x315, 0x31B))      # the stone quay and jetty
+    )
+    - frozenset(range(0x2D7, 0x2DC)),      # (a harbour post's water tile and a house front: no deck)
     'secondary/lavender_town': frozenset((0x2F0, 0x2F1, 0x2F2, 0x2F3, 0x2F4, 0x2F5, 0x2FC, 0x2FD, 0x300, 0x301, 0x302, 0x304, 0x305))
-    | frozenset(range(0x310, 0x316)) | frozenset((0x343, 0x345, 0x347, 0x34A, 0x34F)),      # Route 12's platforms, the gate house's deck, its plank walks
+    | frozenset(range(0x310, 0x316)) | frozenset((0x343, 0x345, 0x347, 0x34A, 0x34F))      # Route 12's platforms, the gate house's deck, its plank walks
+    | frozenset((0x344, 0x346, 0x34B, 0x2FB, 0x303, 0x348, 0x349, 0x2F8, 0x2F9, 0x2FA)),      # the land-side half of the walks, the platforms' middle row
     'secondary/sevii_islands_123': frozenset((692, 693, 694)),
     'secondary/sevii_islands_45': frozenset((760, 761, 762)),
     'secondary/sevii_islands_67': frozenset((739, 740, 741)),
 }
+# The tilesets whose deck tiles are stone, all but the planks named here: a stone tile also paves land (`cells`).
+STONE_BUT = {'secondary/vermilion_city': frozenset(range(0x308, 0x30B))}
+SECOND = 0x280      # FireRed's first metatile of a map's second tileset
 # Walked cells with water on two sides that FireRed draws as no deck (read by eye the same way): by behaviour, sand and shallow water, a waterfall and a
 # current; by tile, necks of lawn, tall grass and sand, and in Vermilion the awning and the paved square.
 BEACH = (0x17, 0x21, 0x13, 0x50)
 LAND_TILES = {
     'primary/general': frozenset((0x8, 0x9, 0xD, 0x10, 0x11, 0xD3, 0xD4, 0xD9, 0xDC, 0xE3, 0xE4, 0x132, 0x133, 0x134)),
-    'secondary/vermilion_city': frozenset((0x2C9, 0x2CD)),
+    'secondary/vermilion_city': frozenset((0x2C9, 0x2CC, 0x2CD, 0x2CE, 0x326, 0x327)),
     'secondary/cinnabar_island': frozenset((0x285, 0x287)),
 }
 
 
 def cells(fm):
-    """The deck cells of a map, by FireRed's tiles: a set of (x, z). A blocked rim is deck; a water cell never is."""
+    """What is a deck, by FireRed's tiles: the set of (x, z) that are no water and wear a tile of the table. A blocked rim is deck; a water cell never is. A
+    stone cell is deck only when, along its row or its column, the table's cells end in water or at the map's edge on both sides: else the tile paves land."""
     ids = set().union(*(DECK_TILES.get(t, frozenset()) for t in fm.get('tilesets') or []))
+    stone = set().union(*(DECK_TILES.get(t, frozenset()) - but for t, but in STONE_BUT.items() if t in (fm.get('tilesets') or [])))
     got = fm.get('cells') or []
-    w = len(fm['tiles'][0])
-    return {(i % w, i // w) for i, c in enumerate(got) if c & 0x3FF in ids and fm['tiles'][i // w][i % w] != 'W'}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    worn = {(i % w, i // w) for i, c in enumerate(got) if c & 0x3FF in ids and fm['tiles'][i // w][i % w] != 'W'}
+
+    def water_past(x, z, dx, dz):
+        while (x, z) in worn:
+            x, z = x + dx, z + dz
+        return not (0 <= x < w and 0 <= z < h) or fm['tiles'][z][x] == 'W'
+    return {(x, z) for x, z in worn if got[z * w + x] & 0x3FF not in stone
+            or (water_past(x, z, 1, 0) and water_past(x, z, -1, 0)) or (water_past(x, z, 0, 1) and water_past(x, z, 0, -1))}
+
+
+def unnamed(fm):
+    """The metatiles of the walked cells beside a deck cell that are of the map's second tileset and in neither table: what the table may still lack."""
+    on = cells(fm)
+    named = set().union(*(table.get(t, frozenset()) for table in (DECK_TILES, LAND_TILES) for t in fm.get('tilesets') or []))
+    got = fm.get('cells') or []
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    beside = {(x + dx, z + dz) for x, z in on for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))} - on
+    return sorted({got[z * w + x] & 0x3FF for x, z in beside
+                   if 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'WX' and got[z * w + x] & 0x3FF >= SECOND and got[z * w + x] & 0x3FF not in named})
 
 
 def runs(got):
@@ -255,6 +282,8 @@ def map_step(out, mid, fm, files, grid, res, sea_y, log=print):
     import stand_in
     at = lambda x, z: grid[min(max(int((z + 0.5) * res), 0), len(grid) - 1)][min(max(int((x + 0.5) * res), 0), len(grid[0]) - 1)]
     bare, donor, material = bare_necks(fm, files, at)
+    if unnamed(fm):
+        log('%s: decks: walked cells beside a deck wear tiles the table does not name: %s' % (mid, ', '.join(hex(n) for n in unnamed(fm))))
     if not cells(fm) and not material:
         return None
     dst = os.path.join(out, DECK_FILE % mid)
