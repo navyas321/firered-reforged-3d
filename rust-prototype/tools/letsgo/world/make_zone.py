@@ -137,20 +137,21 @@ def zone_glb(model, materials, pictures, zone, boxes):
         j['accessors'].append(a)
         return len(j['accessors']) - 1
 
-    def texture(name, wraps):
+    def texture(name, wraps, linear=False):
         sampler = dict(wrapS=wraps[0], wrapT=wraps[1], magFilter=9729, minFilter=9987)
-        uri = pictures.uri(name, sampler)
+        # A picture read as numbers (a normal map) is a file of its own: the game loads one path once, with one colour use.
+        uri = pictures.uri(name, dict(sampler, linear=True) if linear else sampler)
         if uri is None:
             if name not in missing:
                 missing.append(name)
             return -1
-        if (uri, *wraps) not in textures:
+        if (uri, *wraps, linear) not in textures:
             if sampler not in j['samplers']:
                 j['samplers'].append(sampler)
             j['images'].append(dict(uri='../' + uri, mimeType=mips.MIME, name=name))      # from models/<zone>.glb
             j['textures'].append(dict(source=len(j['images']) - 1, sampler=j['samplers'].index(sampler)))
-            textures[(uri, *wraps)] = len(j['textures']) - 1
-        return textures[(uri, *wraps)]
+            textures[(uri, *wraps, linear)] = len(j['textures']) - 1
+        return textures[(uri, *wraps, linear)]
 
     def wraps_of(params):
         return tuple(WRAP.get(params.get(str(i), 0), 10497) for i in (1, 2))
@@ -184,6 +185,16 @@ def zone_glb(model, materials, pictures, zone, boxes):
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
         out = dict(name=s['name'], pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
+        normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
+        if normal and s['switches'].get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
+            at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
+            if at >= 0:
+                out['normalTexture'] = dict(index=at)
+        # A switch the material sets off (one it does not name keeps the game's way: it casts and receives).
+        if s['switches'].get('CastShadow') is False:
+            lg['no_cast'] = 1
+        if s['switches'].get('ReceiveShadow') is False:
+            lg['no_receive'] = 1
         if mask:
             out['alphaMode'] = 'MASK'
             out['alphaCutoff'] = min(lg['discard'] if lg['discard'] > 0 else 0.5, 0.6)

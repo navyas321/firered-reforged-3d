@@ -158,3 +158,14 @@ def test_a_trees_light_ramp_is_read_clamped(tmp_path):
     j, _ = draws(tmp_path, 'FieldTreeShader02', [('Texture01', 'leaf'), ('Texture02', 'colour'), ('lightToonTable', 'ramp')])
     lg = j['materials'][0]['extras']['lg']
     assert j['samplers'][j['textures'][lg['tex'][4]]['sampler']]['wrapS'] == 33071
+
+
+def test_a_normal_map_switched_on_is_the_materials_and_a_shadow_switched_off_is_said(tmp_path):
+    maps = [('Texture01', 'a'), ('NormalMap', 'n')]
+    j, _ = draws(tmp_path, 'FieldObjectShader', maps, switches={'NormalMap': True, 'CastShadow': False, 'ReceiveShadow': True})
+    m = j['materials'][0]
+    normal = j['images'][j['textures'][m['normalTexture']['index']]['source']]
+    assert normal['name'] == 'n'
+    assert m['extras']['lg']['no_cast'] == 1 and 'no_receive' not in m['extras']['lg']
+    k, _ = draws(tmp_path, 'FieldObjectShader', maps, switches={'ReceiveShadow': False})
+    assert 'normalTexture' not in k['materials'][0] and k['materials'][0]['extras']['lg']['no_receive'] == 1 and 'no_cast' not in k['materials'][0]['extras']['lg']
