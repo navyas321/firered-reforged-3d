@@ -349,3 +349,8 @@ def test_a_child_emitter_holds_its_move_where_the_player_does_not_play_it(monkey
 def test_a_trail_the_player_draws_holds_no_move():
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
     assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}}]}, {}) == []
+
+
+def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}, 'trail_part': 'EP02'}]}, {}) == ["a trail's length and width are not settled"]

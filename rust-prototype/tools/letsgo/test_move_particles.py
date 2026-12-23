@@ -489,5 +489,6 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
         body = bytearray(size)
         struct.pack_into('<I', body, at, frames)
         made = lg_particles.read(with_part(plain, tag, body))[0]
+        assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
                                  'world': True, 'dies': True, 'inherit': True}, tag
