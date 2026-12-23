@@ -233,3 +233,12 @@ def test_a_wall_thing_never_hangs_on_a_door():
     shutter = [{"name": "made_room/shutter_made", "cells": [[3, 0]]}]
     got, left = acts.lay(room({(3, 0): 0x8D}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, shutter)
     assert got and got[0]["cell"] != [3, 0] and got[0]["cell"][1] == 0 and left == [], got
+
+
+def test_a_place_cut_in_two_gives_each_half_only_its_own_cells():
+    """Route 4: the 84 grass cells of its east end were laid on the west half, before Mt. Moon's mouth (BUG-396acf7d)."""
+    place = {"tiles": [[0] * 6], "behaviors": [0x81, 0, 0, 2, 2, 0x81], "cells": [0] * 6, "walked_part": (0, 0, 3, 1)}
+    zone = {"doors": [], "grass": []}
+    assert acts.grass(place, zone, {(0, 0), (1, 0), (2, 0)}, [((0, 0), (0, 0))]) == []
+    assert [piece for _, piece in acts._pieces(place)] == [[(0, 0)]]
+    assert acts.grass(dict(place, walked_part=(3, 0, 6, 1)), zone, {(0, 0), (1, 0), (2, 0)}, [((3, 0), (0, 0))]) == [[0, 0], [1, 0]]
