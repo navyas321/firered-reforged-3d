@@ -427,6 +427,16 @@ pub fn top(folder: &Path, zone: &str, cell: Cell, floor: f32) -> Option<f32> {
     })
 }
 
+/// Whether a GLB holds a motion of its own.
+pub fn animated(file: &Path) -> bool {
+    let json = || -> Option<serde_json::Value> {
+        let glb = std::fs::read(file).ok()?;
+        let long = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+        serde_json::from_slice(glb.get(20..20 + long)?).ok()
+    };
+    json().is_some_and(|j| j["animations"].as_array().is_some_and(|a| !a.is_empty()))
+}
+
 /// The highest face of a GLB that looks up over the point `x`, `z`, not above `most`.
 fn highest(glb: &[u8], x: f32, z: f32, most: f32) -> Option<f32> {
     let word = |at: usize| glb.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);

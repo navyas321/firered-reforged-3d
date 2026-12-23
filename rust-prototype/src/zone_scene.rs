@@ -91,7 +91,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }
                     if let Some((_, cells)) = doors.iter().find(|(stand, _)| *stand == p.at) {
-                        root.insert(ZoneLeaf(cells.clone()));
+                        let motion = firered_native_prototype::world_zone::animated(&folder.join(&p.file))
+                            .then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
+                        root.insert(ZoneLeaf { cells: cells.clone(), motion }).observe(leaf_ready);
                     }
                 }
             }
@@ -116,17 +118,64 @@ pub(super) fn show_gates(s: Res<Simulation>, mut gates: Query<(&ZoneGate, &mut V
 
 /// A door's leaf as it stands in the doorway: the cells of its door, in the drawn zone's frame.
 #[derive(Component)]
-pub(super) struct ZoneLeaf(Vec<Cell>);
+pub(super) struct ZoneLeaf {
+    cells: Vec<Cell>,
+    /// The model's `open`, where Let's Go's files hold the leaf's motion.
+    motion: Option<Handle<AnimationClip>>,
+}
+
+/// A swinging leaf's model has loaded: its motion is put on the player the model came with.
+fn leaf_ready(event: On<bevy::scene::SceneInstanceReady>, leaves: Query<&ZoneLeaf>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>,
+    graphs: Option<ResMut<Assets<AnimationGraph>>>, mut c: Commands) {
+    let (Ok(ZoneLeaf { motion: Some(clip), .. }), Some(mut graphs)) = (leaves.get(event.entity), graphs) else { return };
+    for part in children.iter_descendants(event.entity).filter(|e| players.contains(*e)) {
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        c.entity(part).try_insert((AnimationGraphHandle(graphs.add(graph)), LeafNode(node)));
+    }
+}
+
+/// A swinging leaf's motion on the player its model came with.
+#[derive(Component)]
+pub(super) struct LeafNode(AnimationNodeIndex);
 
 /// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
 const AT_DOOR: f32 = 1.2;
 
-/// A door's leaf shuts the doorway until the player comes to it (the maker's piece has no bones to swing: it is taken out of the way).
-pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(&ZoneLeaf, &mut Visibility)>) {
+/// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
+/// out of the way.
+pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
+    mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
     let at = Vec2::new(s.displayed.x, s.displayed.z);
-    for (leaf, mut visibility) in &mut leaves {
-        let near = leaf.0.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
-        visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+    for (e, leaf, mut visibility) in &mut leaves {
+        let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        let Some(motion) = &leaf.motion else {
+            visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+            continue;
+        };
+        let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
+        for part in children.iter_descendants(e) {
+            if let Ok((mut player, node)) = players.get_mut(part) {
+                swing(&mut player, node.0, near, end);
+            }
+        }
+    }
+}
+
+/// Plays the motion forward to open and backward from where it stands to shut.
+fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool, end: f32) {
+    let speed = if open { 1. } else { -1. };
+    match player.animation_mut(node) {
+        None if open => {
+            player.play(node);
+        }
+        Some(a) if a.speed() != speed => {
+            // A motion that has run out stands past its end; turned round from there it would start over.
+            let at = a.seek_time().clamp(0., (end - 0.001).max(0.));
+            a.replay();
+            a.seek_to(at);
+            a.set_speed(speed);
+        }
+        _ => {}
     }
 }
 
@@ -232,6 +281,49 @@ mod tests {
         assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.)), [true, false], "before it: the leaf is out of the way, the tree stands");
         assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.)), [true, false], "in it");
         assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "gone again: shut");
+    }
+
+    /// FORM.md: where Let's Go's files hold the leaf's motion, its model has one animation, `open`: the game plays it as the player comes
+    /// to the door and back as he goes, and the leaf stays in the picture.
+    #[test]
+    fn a_leaf_with_a_motion_swings_open_and_shut() {
+        use crate::Simulation;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::create_dir_all(world.join("zones")).unwrap();
+            std::fs::create_dir_all(world.join("pieces")).unwrap();
+            let json = r#"{"asset":{"version":"2.0"},"animations":[{"name":"open"}]}  "#;
+            let json = &json[..json.len() / 4 * 4];
+            let mut glb = b"glTF".to_vec();
+            for n in [2, 20 + json.len() as u32, json.len() as u32, 0x4E4F_534A] {
+                glb.extend(n.to_le_bytes());
+            }
+            glb.extend(json.as_bytes());
+            std::fs::write(world.join("pieces").join("swing.glb"), glb).unwrap();
+            std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/swing.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, open_doors);
+        let w = app.world_mut();
+        let leaf = w.query_filtered::<Entity, With<ZoneLeaf>>().single(w).unwrap();
+        // The player and its motion are what the loaded model brings (no model loads in a test).
+        let node = AnimationNodeIndex::new(1);
+        let moving = w.spawn((AnimationPlayer::default(), LeafNode(node), ChildOf(leaf))).id();
+        let mut with_him_at = |app: &mut App, at: Vec3| {
+            app.world_mut().resource_mut::<Simulation>().displayed = at;
+            app.update();
+            let w = app.world();
+            (w.get::<AnimationPlayer>(moving).unwrap().animation(node).map(|a| a.speed()), *w.get::<Visibility>(leaf).unwrap() == Visibility::Hidden)
+        };
+        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (None, false), "four cells off: nothing has moved");
+        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 5.)), (Some(1.), false), "before it: it opens, and is seen to");
+        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 8.)), (Some(-1.), false), "gone again: it shuts");
+        assert_eq!(with_him_at(&mut app, Vec3::new(3., 0., 4.)), (Some(1.), false), "back: it opens again");
+        // Run out past its end, then turned round: it goes back from the end.
+        let mut run_out = AnimationPlayer::default();
+        run_out.play(node).set_seek_time(1.02);
+        swing(&mut run_out, node, false, 1.0);
+        let turned = run_out.animation(node).unwrap();
+        assert!(turned.speed() == -1. && turned.seek_time() < 1.0 && turned.seek_time() > 0.99, "{}", turned.seek_time());
     }
 
     /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.
