@@ -855,7 +855,10 @@ def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path
     assert lg['toon'] == 1 and lg['deep_color'] == pytest.approx([0.3, 0.25, 0.15]) and lg['shadow'][:3] == pytest.approx([0.45, 0.45, 0.45])
     assert [j['images'][j['textures'][lg['tex'][i]]['source']]['name'] for i in (3, 4)] == ['shade', 'high']
     assert [j['samplers'][j['textures'][lg['tex'][i]]['sampler']]['wrapS'] for i in (3, 4)] == [33071, 33071]
-    assert 'toon' not in card['extras']['lg']
+    # A home's wall names no ramp picture and is still Let's Go's object shading: as bright in the sun as turned from it, darkened by cast
+    # shadows only. (This asserted no `toon` before: such a wall was lit by falloff and came out greyer than Let's Go's, BUG-11729a3a.)
+    lg = card['extras']['lg']
+    assert lg['toon'] == 1 and lg['deep_color'] == [0.0, 0.0, 0.0] and lg['tex'][3:5] == [-1, -1]
 
 
 def test_a_room_copied_under_another_name_wears_the_whole_model_and_so_does_its_source(tmp_path, monkeypatch):

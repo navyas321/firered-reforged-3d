@@ -36,7 +36,7 @@ def together(piece, to, ground, pieces, taken):
     return {c: (c[0] + best[0], c[1] + best[1]) for c in piece}
 
 
-def lay(tiles, named, zone, walked, tilesets=None, when=None):
+def lay(tiles, named, zone, walked, tilesets=None, when=None, exact=False):
     """`tiles`: {FireRed cell: the shut bits scripts set there}; `named`: [[FireRed x, y, zone x, z]]; `walked`: FireRed's walked cells.
     A gate of more than one cell is laid as one, and `named` follows it: the script sets the cells the gate stands on."""
     to = {(n[0], n[1]): (n[2], n[3]) for n in named}
@@ -52,7 +52,7 @@ def lay(tiles, named, zone, walked, tilesets=None, when=None):
                 if n in changed:
                     changed.discard(n)
                     piece.append(n)
-        if len(piece) > 1:
+        if len(piece) > 1 and not exact:
             moved = together(piece, to, ground, doors, {z for c, z in to.items() if c not in piece})
             for n in named:
                 if (n[0], n[1]) in moved:
