@@ -861,6 +861,7 @@ mod tests {
     #[test]
     fn a_zone_s_file_that_fails_to_load_is_asked_for_again() {
         use bevy::asset::{AssetLoader, LoadContext, LoadState, io::Reader};
+        use bevy::reflect::TypePath;
         use bevy::ecs::system::RunSystemOnce;
         use bevy::scene::ScenePlugin;
         use std::sync::Arc;
