@@ -53,4 +53,4 @@ def test_bake_puts_the_named_points_places_on_the_follow_step(tmp_path, monkeypa
                       {'do': 'particle_follow_model', 'handle': 2, 'model': 4, 'at': 3, 'to': 3, 'point_of': 'top'},
                       {'do': 'particle_follow_model', 'handle': 3, 'model': -1, 'at': 8, 'to': 8}]}
     move_points.bake(move, str(tmp_path))
-    assert [s.get('point') for s in move['steps']] == [None, [[5, 10, 0]], None, None]
+    assert [s.get('point') for s in move['steps']] == [None, [[5, 10, 0]], [], None]

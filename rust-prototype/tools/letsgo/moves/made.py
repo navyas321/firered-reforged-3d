@@ -178,9 +178,9 @@ def lacks(move, files, models, states=None):
                 do == 'turn_special' and step.get('spot') == 1) and not (
                 do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)
-        # A model the game names a locator is a point particles go with (one flat piece, its bones at its place): nothing
-        # of it is drawn, so it need not be made. Its place is in the steps.
-        if do == 'model' and step['file'] not in models and 'locator' not in step['file']:
+        # A model the game names a locator or a null is one flat piece that carries points particles go with: nothing of it
+        # is drawn, so it need not be made. Its place is in the steps, its points' on the steps that follow them.
+        if do == 'model' and step['file'] not in models and not ('locator' in step['file'] or '_null' in step['file']):
             out.add('a model not made')
         if do == 'particle_follow_model':
             if 'model' not in step:

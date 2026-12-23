@@ -79,6 +79,6 @@ def bake(move, waza):
         if motion:
             with open(motion, 'rb') as f:
                 tracks = gfbanm.load(f.read())['bones']
-        out = path(bones, tracks, step['point_of'], model['at'], step['at'], max(model['to'], step['at']))
-        if out:
-            step['point'] = out
+        if place(bones, tracks, step['point_of'], 0) is None:             # no such point: the record stays unfollowed
+            continue
+        step['point'] = path(bones, tracks, step['point_of'], model['at'], step['at'], max(model['to'], step['at']))
