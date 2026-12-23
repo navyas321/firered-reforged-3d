@@ -2983,11 +2983,14 @@ mod tests {
     fn lets_gos_disk_figure_is_counted_from_the_parts() {
         let program = 4_294u64 << 20;
         // Nothing kept: the unpacked game and what is made are more than the two copies at the unpack.
-        assert_eq!(letsgo_peak(program, false), program + LETSGO_MADE + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 10);
+        // (2.0.0: the made world is one of the parts Setup makes, so a whole import counts it beside the rest: 10 and 6 GB before.)
+        let made = letsgo_made(&LETSGO_SCRIPTS);
+        assert!(made > LETSGO_MADE);
+        assert_eq!(letsgo_peak(program, false), program + made + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 12);
         // The unpacked game is kept: only what is made.
-        assert_eq!(letsgo_peak(program, true), LETSGO_MADE + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 6);
+        assert_eq!(letsgo_peak(program, true), made + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 8);
         // Larger program files: the unpack is the peak.
         assert_eq!(letsgo_peak(8 << 30, false), (16 << 30) + LETSGO_SPARE);
     }
