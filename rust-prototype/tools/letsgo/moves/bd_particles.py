@@ -128,7 +128,7 @@ DRAWS = {0: 'billboard', 1: 'stretched', 2: 'flat', 3: 'upright', 4: 'mesh', 5: 
 BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('subtract', None), (0, 3, 0): ('multiply', None),
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
-HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sub-emitter', 'trail')
+HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail')
 MODULES = (('SubModule', 'sub-emitter'), ('TrailModule', 'trail'), ('NoiseModule', 'noise'), ('CollisionModule', 'collision'))
 # (the start of a material number's name, the values that ask nothing, what is said of any other)
 NUMBERS = (('_TexRgbPowRef', (0, 1), 'picture power'), ('_CombinerAnim', (0,), 'combiner motion'), ('_UvScroll', (0,), 'picture scroll'),
@@ -171,7 +171,22 @@ def sheet_said(e, sheet, picture):
     cell = lambda curve: min(max(int(curve['scalar'] * (cells if curve['scalar'] <= 1 else 1)), 0), cells - 1)
     if cells < 2 or not over:
         return
-    if over['minMaxState'] == 3 or (first or {}).get('minMaxState') == 3 and over['minMaxState'] == 0:
+    mode = sheet.get('timeMode', 0)
+    if mode == 1 or sheet.get('animationType', 0) == 1:     # the cell by the particle's speed, or one row of the sheet
+        e['unread'].add('sheet time')
+        return
+    if mode == 2:                                           # by a frame rate
+        e['fps'] = _n(sheet.get('fps', 30.0))
+    if first and first['minMaxState'] == 3 and over['minMaxState'] != 0:
+        share = lambda v: _n(v if v <= 1 else v / cells)
+        e['first_random'] = sorted(share(first[k]) for k in ('minScalar', 'scalar'))
+    if over['minMaxState'] in (1, 2):
+        keys = [[at, _n(value)] for at, value in _curve(over)]
+        if keys and keys != [[0.0, 0.0], [1.0, 1.0]] and not (len(keys) == 2 and keys[0] == [0.0, 0.0] and keys[1][0] == 1.0 and keys[1][1] > 0.99):
+            e['frames_at'] = keys
+    if 'first_random' in e or 'fps' in e:
+        pass
+    elif over['minMaxState'] == 3 or (first or {}).get('minMaxState') == 3 and over['minMaxState'] == 0:
         e['play'] = 'random'
     elif over['minMaxState'] == 0:
         e['play'], e['first'] = 'held', cell(over if over['scalar'] else first or over)

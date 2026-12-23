@@ -226,7 +226,7 @@ STOOD_IN = frozenset(('damage',))
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick',
-                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied'))
+                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied')
 # Records with nothing to show.
@@ -330,6 +330,7 @@ def not_drawn(e):
     out.update('%s is not played' % key for key in ASKS if key in e and key not in DRAWN)
     if picture.get('quarter') and 'quarter' not in DRAWN:
         out.add('quarter is not played')
+    out.update('a sheet\'s %s is not played' % key for key in ('frames_at', 'first_random', 'fps') if key in picture and key not in DRAWN)
     if picture.get('play') and picture['play'] not in DRAWN:
         out.add('a sheet %s is not played' % picture['play'])
     return out
@@ -402,7 +403,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
                     linear = e.pop('linear', False)
-                    cells = {k: e.pop(k) for k in ('quarter', 'play', 'first') if k in e}
+                    cells = {k: e.pop(k) for k in ('quarter', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
                         images[name].save(os.path.join(out_dir, rel))

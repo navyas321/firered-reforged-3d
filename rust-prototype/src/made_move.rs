@@ -134,6 +134,14 @@ pub struct Picture {
     pub play: String,
     #[serde(default)]
     pub first: u32,
+    /// Brilliant Diamond: the cell as a share of the sheet over a life, when that is not one straight rise; the share each
+    /// particle starts from, between two; cells a second (frames at 30), when it goes by a rate.
+    #[serde(default)]
+    pub frames_at: Vec<[f32; 2]>,
+    #[serde(default)]
+    pub first_random: Option<[f32; 2]>,
+    #[serde(default)]
+    pub fps: f32,
     /// Its move's colours are screen values: the picture is taken as it is stored, whoever loads it first. Set as the move reads.
     #[serde(skip)]
     pub screen: bool,
@@ -1278,6 +1286,14 @@ impl Made {
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 let any = (r(8) * cells as f32) as u32 % cells;
+                let from = p.first_random.map(|[low, high]| low + (high - low) * r(8));
+                if p.fps > 0. {
+                    return ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells;
+                }
+                if !p.frames_at.is_empty() || from.is_some() {
+                    let at = if p.frames_at.is_empty() { t } else { at_keys(&p.frames_at, t, 1, 0.) };
+                    return ((from.unwrap_or(0.) + at.clamp(0., 0.9999)) * cells as f32) as u32 % cells;
+                }
                 match p.play.as_str() {
                     "held" => p.first % cells,
                     "random" => any,
