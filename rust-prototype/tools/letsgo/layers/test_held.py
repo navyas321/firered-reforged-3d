@@ -128,3 +128,12 @@ def test_firered_s_own_counter_is_talked_across_too():
     zones = {"z": zone("z", ["..."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
     assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_trigger_buried_in_its_guard_s_wide_line_is_met_at_the_line():
+    """Route 22's gate: the plan's line is two cells deep, FireRed's own cell of it is met from beside at the start."""
+    guard = {"at": [2, 0], "script": "X_EventScript_GuardTriggerLeft"}
+    maps = {"a": place("a", ["..."], coords=[guard])}
+    zones = {"z": zone("z", ["...."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"trigger:2,0": [3, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0], [3, 0]]}]}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})

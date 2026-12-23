@@ -66,7 +66,8 @@ def reach(grids, edges, seeds):
 
 
 def met(far, area, cell):
-    return anchors._met(far.get(area, {}), cell) < anchors.FAR
+    """`cell`: a cell, or the cells of a shut guard's line, met at any of them."""
+    return any(anchors._met(far.get(area, {}), c) < anchors.FAR for c in (cell if isinstance(cell, frozenset) else (cell,)))
 
 
 def fr_world(maps, gates, held):
@@ -170,6 +171,12 @@ def plan_world(maps, zones, layers, held):
         grids[name] = (walked - shut, z["ledges"])
     for (place, ident), where in cell_of.items():
         events[(place, ident)] = where
+    for layer in layers:  # a guard's trigger is met where his line is: a wide line buries the trigger's own cell
+        for line in layer.get("triggers", []):
+            cells = frozenset(tuple(c) for c in line["cells"])
+            for ident in line["events"]:
+                if (layer["firered"], ident) in events and tuple(layer["cells"][ident]) in cells and not cells <= grids[layer["zone"]][0]:
+                    events[(layer["firered"], ident)] = (layer["zone"], cells)
     for layer in layers:  # a clerk or a nurse is talked to across the counter before them (world_layer.rs `counters`)
         for n in maps.get(layer["firered"], {}).get("npcs", []):
             at = layer["cells"].get("npc:%d" % n["local_id"])
@@ -327,6 +334,8 @@ def leaks(maps, zones, layers, gates, cases=None):
             never = set()
 
             def got(far, cells):
+                if isinstance(cells, frozenset):
+                    return any(anchors._met(far, x) < anchors.FAR for x in cells)
                 return any(x in far for x in cells) if isinstance(cells, list) else anchors._met(far, cells) < anchors.FAR
 
             for a, (theirs, ours) in sorted(ways.items()):
