@@ -1868,7 +1868,8 @@ fn input(
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
-    catalog: Res<models::Catalog>,
+    // (optional: the screens' own tests run this system with no catalog)
+    catalog: Option<Res<models::Catalog>>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1915,7 +1916,7 @@ fn input(
                 *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, welcome.intro());
                 // S-3: a Story game begins with Oak's welcome, which names the player and the rival; BOY or GIRL is asked where both
                 // models are installed (Y-7). Its draw is FireRed's Random() for an empty player name.
-                welcome.open(welcome_screen::two_models(|key| catalog.has(key)), session.state.rng.next16());
+                welcome.open(welcome_screen::two_models(|key| catalog.as_ref().is_some_and(|c| c.has(key))), session.state.rng.next16());
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
