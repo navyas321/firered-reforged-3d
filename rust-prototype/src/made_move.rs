@@ -654,8 +654,17 @@ impl Made {
             let origin = |f: f32| {
                 let (mut world, facing) = self.placed("particle", s.handle, f, &anchor);
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
-                let turned = held("particle_turn").map_or(0., |p| p.rot[1].to_radians());
-                let yaw = facing + turned;
+                // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
+                // turned by its latest turn.
+                let turn = held("particle_turn");
+                let toward = held("particle_turn_to").filter(|p| turn.is_none_or(|t| p.at >= t.at));
+                let yaw = match toward {
+                    Some(p) => {
+                        let at = anchor(p.toward.min(1), 0).pos;
+                        (at[0] - world[0]).atan2(at[2] - world[2])
+                    }
+                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()),
+                };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
                     let k = (f - q.at) / (q.to - q.at).max(1.);
