@@ -88,6 +88,14 @@ def fr_world(maps, gates, held):
         grids[name] = (walked - shut, ledges)
         for e in anchors.events(place):
             events[(name, e["id"])] = (name, e["at"])
+        for n in place.get("npcs", []):  # FireRed talks across its own counter
+            if not str(n.get("graphics", "")).endswith(("_CLERK", "_NURSE")):
+                continue
+            for dx, dy in STEPS:
+                x, y = n["at"][0] + dx, n["at"][1] + dy
+                far = (x + dx, y + dy)
+                if 0 <= x < width and 0 <= y < len(place["tiles"]) and place["behaviors"][y * width + x] == anchors.COUNTER and far in grids[name][0]:
+                    events[(name, "npc:%d" % n["local_id"])] = (name, far)
         for w in place.get("warps", []):
             if INTO.get(w["map"]) and INTO[w["map"]] not in held:
                 continue

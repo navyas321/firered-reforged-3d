@@ -116,3 +116,15 @@ def test_land_the_layer_makes_in_the_sea_is_reached_by_surf_and_walked():
     layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}, "land": [[2, 0], [3, 0]]}]
     assert (2, 0) in held.plan_world(maps, zones, layers, {"surf"})[0]["z"][0]
     assert (2, 0) in held.plan_world(maps, zones, layers, set())[0]["z"][0] and (1, 0) not in held.plan_world(maps, zones, layers, set())[0]["z"][0]
+
+
+def test_firered_s_own_counter_is_talked_across_too():
+    """51 places read as reached before FireRed, which talks across its counters: its nurses and clerks were never reached."""
+    maps = {"a": place("a", [".#."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_NURSE")])}
+    maps["a"]["behaviors"][1] = 0x80
+    maps["a"]["npcs"][0]["at"] = [2, 0]
+    maps["a"]["tiles"] = [[0] * 3]
+    maps["a"]["cells"] = [0, 0x400, 0x400]
+    zones = {"z": zone("z", ["..."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
