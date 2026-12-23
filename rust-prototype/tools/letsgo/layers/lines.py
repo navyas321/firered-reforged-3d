@@ -109,6 +109,17 @@ def _shut_in_place(place, found, others, zone, plan, fr_walked, fr_entrance, zon
             plan.trees.extend(c for c in cells if c != first)
 
 
+def _before_the_door(line, parted, others, plan, walked):
+    """A line that is only the step before one door (Viridian's locked gym) is the steps before that door in the zone: a street that
+    parts the same is another place, with other doors on it. -> the cells, or None: the line is not such a one."""
+    doors = [e for e in others if e["kind"] == "warp" and all(abs(e["at"][0] - t["at"][0]) + abs(e["at"][1] - t["at"][1]) == 1 for t in line)]
+    if len(doors) != 1 or parted != {doors[0]["id"]} or doors[0]["id"] not in plan.cells:
+        return None
+    x, y = plan.cells[doors[0]["id"]]
+    taken = {plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
+    return sorted(({(x + dx, y + dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))} & walked) - taken, key=lambda c: (c[1], c[0])) or None
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]."""
     zone = dict(zone, walked=zone["walked"] | zone.get("water", set()))  # a line shuts the water beside the way too
@@ -131,7 +142,12 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         parted = _parted(stand, fr_ledges, fr_shut, tuple(fr_entrance),
                          {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut}, **{n: fr for n, (fr, _) in ways_on.items()}})
         cells = None
-        if parted:
+        before = _before_the_door(line, parted, others, plan, zone["walked"])
+        if before:
+            cells = before
+            for i, e in enumerate(line):
+                plan.cells[e["id"]] = cells[i % len(cells)]
+        elif parted:
             there = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name in parted}
             starts = checks.near(place, plan, ways_on, fr_walked, fr_shut, tuple(fr_entrance), tuple(zone_entrance), fr_ledges)
             # a line FireRed has beyond another is laid beyond it: nowhere one still walks to with the nearer one shut
