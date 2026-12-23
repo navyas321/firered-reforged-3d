@@ -438,3 +438,28 @@ def test_a_boulder_that_parts_a_thing_off_goes_on_parting_it_where_it_can_be_pus
     cells = {"npc:1": (2, 2), "npc:2": (2, 1)}
     anchors.workable(fr, cells, walked, (1, 4), (), ())
     assert cells["npc:1"] == (2, 3), "pushed east and west at the passage's mouth, and the item still behind it"
+
+
+def test_one_whose_scene_a_step_box_starts_stands_by_that_box():
+    """Pewter's gym guide stood 50 cells from his step boxes on one of Let's Go's person spots: the voice spoke and nobody was there."""
+    grid = ["############"] + ["#..........#"] * 4 + ["############"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(5, (4, 2)), npc(6, (20, 2))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}, {"at": [4, 4]}]
+    cells = {"npc:5": (1, 1), "npc:6": (1, 2), "trigger:4,3": (9, 3), "trigger:4,4": (9, 4)}
+    moved = anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ())
+    assert moved == ["npc:5"] and cells["npc:5"] == (9, 2), "one cell north of the box, as FireRed has him"
+    assert cells["npc:6"] == (1, 2), "one with no box within four cells stays on Let's Go's spot"
+    cells["npc:5"] = (8, 2)
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), ()) == [] and cells["npc:5"] == (8, 2), "one already near is left"
+
+
+def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
+    """Cerulean's rival: six cells from his boxes in FireRed, sixteen in the made world."""
+    grid = ["################"] + ["#..............#"] * 4 + ["################"]
+    walked = {(x, y) for y, row in enumerate(grid) for x, c in enumerate(row) if c == "."}
+    fr = place(npcs=[npc(8, (10, 3))], tiles=[[0] * 30] * 6)
+    fr["coords"] = [{"at": [4, 3]}]
+    cells = {"npc:8": (14, 4), "trigger:4,3": (2, 1)}
+    assert anchors.by_boxes(fr, dict(cells), walked, grid, [], (1, 4), ()) == []
+    assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)
