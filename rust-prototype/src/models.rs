@@ -3030,6 +3030,15 @@ pub(super) fn spawn_sized(c: &mut Commands, catalog: &Catalog, key: &str, role: 
     .observe(scene_ready)
     .id()
 }
+/// The player's model keys: RED's, and the girl's (people-models.json "player" and "girl").
+pub(super) const PLAYER: &str = "red";
+pub(super) const GIRL: &str = "green";
+/// The key that draws the player.
+pub(super) fn player_key(_girl: bool, _has: impl Fn(&str) -> bool) -> &'static str {
+    PLAYER
+}
+/// The field's one player model is the save's.
+pub(super) fn dress_player() {}
 pub(super) fn setup(
     mut c: Commands,
     server: Res<AssetServer>,
@@ -4947,6 +4956,45 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// 2.0.0: the player is drawn by the save's answer. The girl's model where the save is a girl's and it is installed, else RED's.
+    #[test]
+    fn the_player_is_drawn_by_the_save_s_answer() {
+        assert_eq!(super::player_key(false, |_| true), "red", "a boy's game, and every old save");
+        assert_eq!(super::player_key(true, |_| true), "green");
+        assert_eq!(super::player_key(true, |k| k == "red"), "red", "her model not installed: nothing is missing");
+        let table: serde_json::Value = serde_json::from_str(include_str!("../people-models.json")).unwrap();
+        assert_eq!((table["player"]["key"].as_str(), table["girl"]["key"].as_str(), table["girl"]["pack"].as_str()),
+            (Some(super::PLAYER), Some(super::GIRL), Some("tr0089_00_blue")), "the table Setup reads names both");
+    }
+
+    /// The field's one player model is made at start, before a save is loaded: it is made again when the game loaded or begun is a girl's.
+    #[test]
+    fn the_field_s_player_is_made_again_as_the_save_says() {
+        use super::{Catalog, Character, Role};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let held = ["red", "green"].into_iter().map(|k| (k.to_string(), super::model_from_entry(&serde_json::json!({"key": k, "file": format!("models/{k}/{k}.glb")})))).collect();
+        let catalog = Catalog(held, app.world().resource::<AssetServer>().clone());
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new_game(&world, &intro);
+        let session = crate::persistence::Session::new_game_made(&mut game, &world, 7).unwrap();
+        app.insert_resource(catalog).insert_resource(session).add_systems(Update, super::dress_player);
+        app.world_mut().spawn(Character::new("red", Role::Player));
+        let drawn = |app: &mut App| {
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            w.query::<&Character>().iter(w).map(|c| c.key.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&mut app), ["red"]);
+        app.world_mut().resource_mut::<crate::persistence::Session>().state.girl = true;
+        assert_eq!(drawn(&mut app), ["green"], "a girl's game: hers, and RED's is gone");
+        app.world_mut().resource_mut::<crate::persistence::Session>().state.girl = false;
+        assert_eq!(drawn(&mut app), ["red"], "a boy's save loaded after hers");
+    }
+
     /// ssanne-stair-block: the step before a flight wears the pixels its first tread shows, not the flight's whole picture (planks and a white
     /// rail in one).
     #[test]
