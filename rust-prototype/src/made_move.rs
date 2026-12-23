@@ -1098,6 +1098,27 @@ mod tests {
     }
 
     #[test]
+    fn a_move_hides_the_health_boxes_one_side_or_all() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":10,"to":10,"do":"gauges","visible":0},
+                {"at":20,"to":20,"do":"gauge","who":1,"visible":1},
+                {"at":30,"to":30,"do":"gauges","visible":1},
+                {"at":40,"to":40,"do":"gauge","who":0,"visible":0}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let seen = |f| {
+            let s = m.stage(f, anchor);
+            (s.boxes, s.other_boxes)
+        };
+        assert_eq!(seen(0.), ([true, true], true));
+        assert_eq!(seen(10.), ([false, false], false));
+        assert_eq!(seen(20.), ([false, true], false));
+        assert_eq!(seen(30.), ([true, true], true));
+        assert_eq!(seen(40.), ([false, true], true));
+    }
+
+    #[test]
     fn a_camera_eases_where_its_step_says_and_a_shake_swings_as_often_as_it_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
