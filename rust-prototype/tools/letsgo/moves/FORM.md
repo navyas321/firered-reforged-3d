@@ -141,6 +141,7 @@ not give, or the reader does not know in that game, is left out.
 | `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
 | `reversed` | Brilliant Diamond, with `quarter`: the cells count from the far end of the sheet (a reading) |
 | `alpha_gain` | Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression` ComboAMulA0MulA1) |
+| `alpha_cut` | Brilliant Diamond: the alpha is the particle's less twice what the picture's lacks of 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo, the order read from the names) |
 | `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
 | `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |

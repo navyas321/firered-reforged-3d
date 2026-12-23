@@ -33,7 +33,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (p.added.z > 0.5) {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
     }
-    let alpha = clamp(t.a * p.first.a, 0.0, 1.0);
+    var alpha = clamp(t.a * p.first.a, 0.0, 1.0);
+    // w: the alpha is cut texel by texel: the particle's less twice what the picture's lacks of one.
+    if (p.added.w > 0.5) {
+        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);
+    }
     // x: how it is laid on: 0 over, 1 added, 2 solid, 3 over with the colour already carrying its alpha.
     if (p.added.x > 2.5) {
         return vec4<f32>(colour * p.first.a, alpha);
@@ -55,7 +59,7 @@ pub(super) struct Particle {
     pub second: Vec4,
     /// The cell's corner and size in the picture.
     pub cell: Vec4,
-    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values.
+    /// x: 0 over, 1 added, 2 solid, 3 premultiplied; y: the combine; z above a half: screen values; w above a half: cut alpha.
     pub added: Vec4,
 }
 

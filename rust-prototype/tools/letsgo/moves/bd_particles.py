@@ -358,6 +358,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
     said = int((material or {}).get('_AlphaExpression', 0))
     if said == 1:
         e['alpha_gain'] = True
+    elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
+        e['alpha_cut'] = True
     elif said:
         e['unread'].add('alpha expression')
     if expression in (0, 1) and said != 1:
@@ -370,7 +372,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         if combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
-            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain'):    # the first alpha alone
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut'):    # the first alpha alone
                 e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
