@@ -278,6 +278,25 @@ def open_falls(fm, ground):
     return out
 
 
+def wall_falls(fm, ground, high):
+    """Falling water FireRed draws on blocked cells (a stream down a rock face): a sheet of `wet_rules.write_fall` standing on the face of each
+    column, from `ground(x, z)` of the cell south of it up `high`, the wall's height."""
+    import area_rules
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    face = {(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'X' and fm['behaviors'][z * w + x] == area_rules.MB_WATERFALL}
+    out = []
+    for x, z in sorted(face):
+        if (x, z + 1) in face or z + 1 >= h or fm['tiles'][z + 1][x] == 'X':
+            continue
+        column, up = set(), z
+        while (x, up) in face:
+            column.add((x, up))
+            up -= 1
+        y = ground(x, z + 1)
+        out.append(dict(cells=column, north=z + 0.52, south=z + 0.6, head=y + high, foot=y))
+    return out
+
+
 def raised(p, plans):
     """The plan `p` with the floor above each fall of `plans` at the fall's head (a copy); the foot is the level south of the fall."""
     top = dict(p['top'])

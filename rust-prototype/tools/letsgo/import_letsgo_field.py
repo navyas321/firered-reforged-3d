@@ -8523,10 +8523,11 @@ def make_sevii(mid, fm, models, out, log=print):
         scenes += mine
         log(f"{mid}: {'' if len(shown) == 1 else lname + ' layout: '}{len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, "
             f"{len(holes)} hole(s) (SV-6)")
-    if falls:
-        sheet = sevii_fall_sheet(out, mid, models, area, falls, work)
+    faces = cave_plan.wall_falls(fm, ground, looks['wall_height'])      # FireRed's falling water, never bare rock
+    if falls or faces:
+        sheet = sevii_fall_sheet(out, mid, models, area, falls + faces, work)      # one file a map
         scenes.append(sheet)
-        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b)")
+        log(f"{mid}: {len(falls)} waterfall(s), {', '.join('%.1f high' % f['head'] for f in falls)} (BUG-323b9b2b); {len(faces)} stream(s) down a rock face")
     if ponds:
         log(f"{mid}: {len(water)} water cell(s) in {len(ponds)} pond(s) on a bed under the water (SV-11)")
     return dict(scenes=scenes,
