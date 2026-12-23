@@ -117,6 +117,25 @@ fn ctx_for(side: usize, target: usize, heights: [f32; move_tasks::SIDES], m: Mea
     move_tasks::Ctx { attacker: side, target, heights, toward: [toward(0), toward(1), toward(2), toward(3)], ground_px: m.ground_px, view_px: m.view_px }
 }
 
+/// A made move's stage (made_move.rs) as the screen's output; `sides` the user's and the target's battlers.
+fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides: [usize; 2], heights: [f32; move_tasks::SIDES], spots: &[Vec3; 4]) -> move_tasks::Out {
+    let stage = made.stage(frame, |who, node| {
+        let b = sides[who.min(1)];
+        super::made_play::anchor_at(spots[b], b, heights[b], node)
+    });
+    let mut out = move_tasks::Out { tint: stage.tint, tint_on_backdrop: stage.on_backdrop, ..move_tasks::Out::REST };
+    if !stage.others {
+        out.pose = [move_tasks::Pose::GONE; move_tasks::SIDES];
+    }
+    // The user last: a look on itself is the user's.
+    for who in [1, 0] {
+        let visible = if stage.visible[who] { 1. } else { 0. };
+        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], visible, ..move_tasks::Pose::REST };
+        out.battler_tint[sides[who]] = stage.wash[who];
+    }
+    out
+}
+
 /// One frame of the screen tasks on the director's player: what the look shows now goes to the player's poses and screen fx (and the
 /// kinds it plays are counted when it begins); with no look everything is at rest again. A look that played to its end with its
 /// user hidden (a charge turn) holds the user gone until the engine says it is back. Returns what to put on the stage this frame.
@@ -141,6 +160,7 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         return rest_out(player);
     };
     let target_side = if look.at_self { look.side } else { look.target };
+    let m_spots = m.spots;
     let ctx = ctx_for(look.side, target_side, heights, m);
     let turn = move_tasks::turn_index(&look.move_id, look.turn);
     if last.serial != Some(look.serial) {
@@ -162,6 +182,10 @@ pub(super) fn drive(player: &mut battle_director::Player, active: bool, heights:
         if side != look.side && player.held_gone[side] {
             out.pose[side] = move_tasks::Pose::GONE;
         }
+    }
+    // A move played as its game made it does with the screen and the Pokemon what its own file says, none of FireRed's.
+    if let Some(m) = firered_native_prototype::made_move::plays(&look.move_id, look.charging) {
+        out = made_out(m, look.t * m.rate, [look.side, target_side], heights, &m_spots);
     }
     player.mon_pose = out.pose;
     // A stat change's look is stripes over its Pokemon (FireRed's own: `move_looks::stat_stripe_of`), blended as FireRed blends them.

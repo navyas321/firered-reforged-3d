@@ -1,8 +1,8 @@
 //! A move played as its own game made it (D-1522): the file Setup makes from that game (tools/letsgo/moves/made.py, the steps of
 //! moves/FORM.md and each particle emitter's record) read, and what it shows at a frame: the camera, the sprites of its particles.
 //! Plain numbers: places are metres in the world, a Pokemon's `Anchor` turns the game's own places (x, y up, z ahead) into them.
-//! What of the game's move is not shown yet: the Pokemon's own motions and hiding, the effect models, the screen's colour, tints,
-//! a picture's second colour, and child emitters.
+//! What of the game's move is not shown yet: the effect models, a picture's second colour, child emitters, and Brilliant
+//! Diamond's screen feedback and stencil.
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -32,6 +32,23 @@ pub struct Step {
     pub on: u32,
     pub relative: u32,
     pub rot: [f32; 3],
+    pub visible: u32,
+    pub colour: [f32; 3],
+    pub alpha: f32,
+    pub colour_from: [f32; 3],
+    pub colour_to: [f32; 3],
+    pub power_from: f32,
+    pub power_to: f32,
+    pub toward: usize,
+    pub offset: [f32; 3],
+    /// Per cent of the way a travel goes (0: not said, all of it).
+    pub rate: f32,
+    /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
+    pub ease: u32,
+    /// A shake: how many swings over its frames (guessed from Let's Go's own: it gives about six frames a swing), and which
+    /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
+    pub dec: f32,
+    pub axis: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -153,12 +170,46 @@ pub struct Shot {
     pub fov: f32,
 }
 
+/// What a made move does to the screen and to its two Pokemon (the user 0, the target 1) at a frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stage {
+    /// A colour over the view: behind the Pokemon, or over everything.
+    pub tint: [f32; 4],
+    pub on_backdrop: bool,
+    /// A colour on a Pokemon's model, and how much of it.
+    pub wash: [[f32; 4]; 2],
+    /// Metres from its place, in the world.
+    pub offset: [[f32; 3]; 2],
+    pub scale: [[f32; 3]; 2],
+    pub visible: [bool; 2],
+    /// Whether the Pokemon that are neither are seen.
+    pub others: bool,
+}
+
+/// How far a Pokemon's own shake carries it, metres (the game's figure has no unit we know).
+const SHAKE_M: f32 = 0.05;
+
+/// The way a shake goes, from its axis bits (none: `none`).
+fn swing(axis: u32, size: f32, none: [f32; 3]) -> [f32; 3] {
+    if axis & 7 == 0 {
+        return none.map(|v| v * size);
+    }
+    [2, 1, 4].map(|bit| if axis & bit != 0 { size } else { 0. })
+}
+
+/// 1 or -1: which side of its swing a shake that began at `at` is on.
+fn side_of(s: &Step, frame: f32) -> f32 {
+    let period = if s.dec > 0. { ((s.to - s.at) / s.dec).max(2.) } else { 4. };
+    if ((frame - s.at) * 2. / period) as u32 % 2 == 0 { 1. } else { -1. }
+}
+
 /// Between two cameras; `None` is the battle's own.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
     pub from: Option<Shot>,
     pub to: Option<Shot>,
     pub k: f32,
+    pub smooth: bool,
 }
 
 /// One particle as it is drawn.
@@ -307,7 +358,7 @@ impl Made {
 
     /// The camera at a frame: a step that takes no time is a cut.
     pub fn camera(&self, frame: f32) -> Camera {
-        let mut now = Camera { from: None, to: None, k: 1. };
+        let mut now = Camera { from: None, to: None, k: 1., smooth: false };
         for s in self.steps.iter().filter(|s| s.at <= frame) {
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov }),
@@ -323,17 +374,82 @@ impl Made {
                 _ => continue,
             };
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
-            now = Camera { from: now.to, to, k };
+            now = Camera { from: now.to, to, k, smooth: s.ease != 0 };
         }
         now
     }
 
-    /// How far the camera is shaken off its place at a frame, metres up (and down).
+    /// When the user's own attack clip starts.
+    pub fn attack_secs(&self) -> f32 {
+        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0).map_or(0., |s| s.at / self.rate)
+    }
+
+    fn shaking(&self, frame: f32) -> Option<&Step> {
+        self.steps.iter().rev().find(|s| s.what == "camera_shake" && s.at <= frame && frame < s.to)
+    }
+
+    /// The camera shake's axis bits at a frame.
+    pub fn shake_axis(&self, frame: f32) -> u32 {
+        self.shaking(frame).map_or(0, |s| s.axis)
+    }
+
+    /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
+    pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
+        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], others: true };
+        let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
+        // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
+        let share = |v: f32| if v > 1. { v / 255. } else { v };
+        for s in self.steps.iter().filter(|s| s.at <= frame) {
+            let who = s.who.min(1);
+            let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
+            let mix = |a: f32, b: f32| a + (b - a) * k;
+            let mixed = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| mix(a[i], b[i])) };
+            match s.what.as_str() {
+                "screen_colour" => {
+                    let to = [s.colour[0], s.colour[1], s.colour[2], s.alpha];
+                    let from = if back[3] > 0. { back } else { [to[0], to[1], to[2], 0.] };
+                    back = std::array::from_fn(|i| mix(from[i], to[i]));
+                }
+                "screen_colour_on" => back_on = s.visible != 0,
+                "fade_out" => {
+                    let [r, g, b] = s.colour.map(share);
+                    fade = [r, g, b, share(s.alpha) * k];
+                }
+                "fade_in" => fade[3] *= 1. - k,
+                "visible" => out.visible[who] = s.visible != 0,
+                "visible_others" => out.others = s.visible != 0,
+                "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
+                "tint" => {
+                    let [r, g, b] = mixed(s.colour_from, s.colour_to);
+                    out.wash[who] = [r, g, b, mix(s.power_from, s.power_to)];
+                }
+                "move_to" | "move_pos" => {
+                    let dest = if s.what == "move_to" { anchor(s.toward.min(1), s.node).place(s.offset) } else { anchor(who, 0).place(s.pos) };
+                    let home = anchor(who, 0).pos;
+                    let part = if s.rate > 0. { s.rate / 100. } else { 1. };
+                    // Along the ground.
+                    out.offset[who] = mixed(out.offset[who], [(dest[0] - home[0]) * part, 0., (dest[2] - home[2]) * part]);
+                }
+                "move_back" => out.offset[who] = mixed(out.offset[who], [0.; 3]),
+                "move_back_all" => out.offset = out.offset.map(|o| mixed(o, [0.; 3])),
+                _ => {}
+            }
+        }
+        for s in self.steps.iter().filter(|s| s.what == "shake" && s.at <= frame && frame < s.to) {
+            let who = s.who.min(1);
+            let side = Anchor { pos: [0.; 3], yaw: anchor(who, 0).yaw }.place([SHAKE_M / UNIT * side_of(s, frame), 0., 0.]);
+            out.offset[who] = std::array::from_fn(|i| out.offset[who][i] + side[i]);
+        }
+        (out.tint, out.on_backdrop) = if fade[3] > 0. { (fade, false) } else if back_on && back[3] > 0. { (back, true) } else { ([0.; 4], false) };
+        out
+    }
+
+    /// How far the camera is shaken off its place at a frame, metres (its way: `shake_axis`).
     pub fn shake(&self, frame: f32) -> f32 {
-        let Some(s) = self.steps.iter().rev().find(|s| s.what == "camera_shake" && s.at <= frame && frame < s.to) else { return 0. };
+        let Some(s) = self.shaking(frame) else { return 0. };
         let k = (frame - s.at) / (s.to - s.at).max(1.);
         let size = (s.srate + (s.erate - s.srate) * k) * UNIT;
-        if (frame / 2.) as u32 % 2 == 0 { size } else { -size }
+        size * side_of(s, frame)
     }
 
     /// A place or a size of a particle step's handle at a frame: each step of that kind moves it from where it stood.
@@ -363,7 +479,7 @@ impl Made {
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
                     let k = (f - q.at) / (q.to - q.at).max(1.);
                     let size = (q.srate + (q.erate - q.srate) * k) * if (f / 2.) as u32 % 2 == 0 { 1. } else { -1. };
-                    world = Anchor { pos: world, yaw }.place([size, 0., 0.]);
+                    world = Anchor { pos: world, yaw }.place(swing(q.axis, size, [1., 0., 0.]));
                 }
                 (world, yaw)
             };

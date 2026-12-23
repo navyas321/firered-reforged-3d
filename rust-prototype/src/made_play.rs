@@ -7,6 +7,12 @@ use super::{battle_director, battle_screen, battle_stage, models};
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use firered_native_prototype::made_move::{self, Anchor, Blend, Shot};
+
+/// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
+pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32) -> Anchor {
+    let ahead = battle_stage::facing(side) * Vec3::Z;
+    Anchor { pos: (spot + Vec3::Y * (height * node_height(node))).to_array(), yaw: ahead.x.atan2(ahead.z) }
+}
 use std::collections::HashMap;
 
 /// A Pokemon whose model says no height counts as this tall (metres).
@@ -67,10 +73,7 @@ pub(super) fn draw(
     });
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
-        let b = sides[who];
-        let ahead = battle_stage::facing(b) * Vec3::Z;
-        let pos = layout.battler(b) + Vec3::Y * (heights[who] * node_height(node));
-        Anchor { pos: pos.to_array(), yaw: ahead.x.atan2(ahead.z) }
+        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
     };
     let frame = look.t * m.rate;
 
@@ -89,8 +92,13 @@ pub(super) fn draw(
     };
     if at.from.is_some() || at.to.is_some() {
         let (from, to) = (pose(at.from), pose(at.to));
-        let k = at.k * at.k * (3. - 2. * at.k);
-        let shake = Vec3::Y * m.shake(frame);
+        let k = if at.smooth { at.k * at.k * (3. - 2. * at.k) } else { at.k };
+        // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
+        let size = m.shake(frame);
+        let axis = m.shake_axis(frame);
+        let ahead = (to.1 - to.0).normalize_or_zero();
+        let along = |bit: u32, way: Vec3| if axis & bit != 0 { way * size } else { Vec3::ZERO };
+        let shake = if axis & 7 == 0 { Vec3::Y * size } else { along(1, Vec3::Y) + along(2, ahead.cross(Vec3::Y).normalize_or_zero()) + along(4, ahead) };
         *camera.0 = Transform::from_translation(from.0.lerp(to.0, k) + shake).looking_at(from.1.lerp(to.1, k) + shake, Vec3::Y);
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
