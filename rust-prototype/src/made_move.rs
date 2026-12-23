@@ -960,7 +960,7 @@ impl Made {
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
                 clip,
                 light: self.light(s.handle, frame, anchor(0, 0).yaw),
-                secs: self.animated.contains(file).then(|| (frame - began) / self.rate),
+                secs: self.animated.contains(file).then(|| (frame - began) / self.rate * self.along("model_speed", s.handle, frame, |p| [p.speed; 3], [1.; 3])[0]),
             });
         }
         out
@@ -1952,6 +1952,18 @@ mod tests {
         let high = |f: f32| m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MIN, f32::max) - m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MAX, f32::min);
         // Born at 0, 10 and 20: four metres above the last one, then two.
         assert!((high(10.) - 2.).abs() < 1e-3 && (high(25.) - 4.).abs() < 1e-3, "{} {}", high(10.), high(25.));
+    }
+
+    #[test]
+    fn a_models_own_motion_plays_as_fast_as_its_step_says() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_speed","handle":19,"speed":2}]},
+              "files":{},"models":{"m":"models/m.glb"},"animated":["models/m.glb"]}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!(m.models(30., anchor)[0].secs, Some(2.));
     }
 
     /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.
