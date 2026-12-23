@@ -2865,16 +2865,21 @@ mod tests {
 
     #[test]
     fn a_made_zone_s_battle_is_fought_in_the_arena_of_its_place() {
-        let by_map: std::collections::HashMap<String, String> = [("viridian".to_string(), "btl_N_tokiwa".to_string())].into();
+        let by_map = std::collections::HashMap::new();
         let arena = |id: &str, kind: &str, surfing: bool, made: &[&str]| {
             let mut map = firered_native_prototype::Map::empty(id, vec![".".into()], firered_native_prototype::Cell(0, 0));
             (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
             made_arena(&map, surfing, &by_map, |n| made.contains(&n))
         };
-        let few = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa"];
-        let all = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa", "btl_N_sea", "btl_N_cave"];
-        assert_eq!(arena("viridian", "MAP_TYPE_TOWN", false, &few).as_deref(), Some("btl_N_tokiwa"), "the place's own");
-        assert_eq!(arena("cerulean", "MAP_TYPE_TOWN", false, &few).as_deref(), Some("btl_N_road"));
+        let few = ["btl_N_grass", "btl_N_road", "btl_N_tokiwa", "btl_N_nibi"];
+        let all = ["btl_N_grass", "btl_N_road", "btl_N_sea", "btl_N_cave", "btl_N_hanada", "btl_N_shiba"];
+        // battle.json names Viridian's and Pewter's gym halls for the towns: a town's battle is out of doors.
+        assert_eq!(arena("viridian", "MAP_TYPE_TOWN", false, &few).as_deref(), Some("btl_N_road"));
+        assert_eq!(arena("viridian_gym", "MAP_TYPE_INDOOR", false, &few).as_deref(), Some("btl_N_tokiwa"));
+        assert_eq!(arena("pewter_gym", "MAP_TYPE_INDOOR", false, &few).as_deref(), Some("btl_N_nibi"));
+        assert_eq!(arena("cerulean_gym", "MAP_TYPE_INDOOR", false, &all).as_deref(), Some("btl_N_hanada"));
+        assert_eq!(arena("cerulean_gym", "MAP_TYPE_INDOOR", false, &few), None, "not made yet: the far set");
+        assert_eq!(arena("league_bruno", "MAP_TYPE_INDOOR", false, &all).as_deref(), Some("btl_N_shiba"));
         assert_eq!(arena("route9", "MAP_TYPE_ROUTE", false, &few).as_deref(), Some("btl_N_grass"));
         assert_eq!(arena("route19", "MAP_TYPE_ROUTE", true, &all).as_deref(), Some("btl_N_sea"), "on the water");
         assert_eq!(arena("route19", "MAP_TYPE_ROUTE", true, &few).as_deref(), Some("btl_N_grass"), "the sea's is not made yet");
