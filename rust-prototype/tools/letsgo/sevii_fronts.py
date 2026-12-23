@@ -72,6 +72,41 @@ def warehouse(out, mid, block, at, ground):
     return dict(path='letsgo/%s' % os.path.basename(dst), source="made by rule (sevii_fronts.warehouse) on FireRed's own cells", sha256=sha, building=True)
 
 
+MOUTH_DARK = (0.02, 0.02, 0.02, 1.0)
+
+
+def bare_mouths(out, mid, fm, entries, no_building, ground):
+    """V10 (BUG-ba8e76dc): each cave way in under the sky that no building stands at (`no_building`, the entries' middles) and that FireRed cuts into its
+    rock (gate_opening.notch) is a black doorway: a flat dark sheet at the back of the door cell, written to <out>/<mid>_mouth_<x>_<z>.glb.
+    -> ([(opening, floor)] the rock is cleared from, the scene entries, the log lines)."""
+    import gate_opening
+    import import_letsgo_rooms as rooms
+    from import_letsgo_field import wrap_glb
+    bare = {tuple(a) for a in no_building}
+    openings, records, lines = [], [], []
+    for e in entries:
+        if e['kind'] != 'cave' or tuple(e['at']) not in bare or len(e['cells']) != 1:
+            continue
+        x, z = e['cells'][0]
+        op = gate_opening.notch(fm, (x, z))
+        if op is None:
+            continue
+        floor = round(float(ground(x, z)), 3)
+        ox, oz = (0, op['sign']) if op['axis'] == 2 else (op['sign'], 0)
+        raw = os.path.join(out, '%s_mouth_%d_%d_raw.glb' % (mid, x, z))
+        dst = os.path.join(out, '%s_mouth_%d_%d.glb' % (mid, x, z))
+        sheet = ((-0.5, 0.0, -0.01), (0.5, gate_opening.NOTCH_HIGH, 0.01)) if oz else ((-0.01, 0.0, -0.5), (0.01, gate_opening.NOTCH_HIGH, 0.5))
+        rooms._made_parts(raw, [('dark_inside', MOUTH_DARK, [sheet])], skin=False)
+        wrap_glb(raw, dst, (x - 0.49 * ox, floor, z - 0.49 * oz), 0.0, name='letsgo_root')
+        os.remove(raw)
+        with open(dst, 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        openings.append((op, floor))
+        records.append(dict(path='letsgo/%s' % os.path.basename(dst), source="made by rule (sevii_fronts.bare_mouths): FireRed's black doorway", sha256=sha, building=True))
+        lines.append(f'{mid}: entry ({x}, {z}) (cave): no gate of Let\'s Go fits here: a black doorway in the rock, on {floor:.2f}')
+    return openings, records, lines
+
+
 DOOR_TILESET, DOOR_SHUT = 'secondary/sevii_islands_67', 0x357      # the Dotted Hole's stone door, shut (opened by CUT: the script's setmetatile)
 STONE = (0.62, 0.66, 0.72, 1.0)
 STONE_SEAM = (0.36, 0.39, 0.47, 1.0)
