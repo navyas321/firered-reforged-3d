@@ -429,3 +429,10 @@ def test_a_gate_house_joins_the_two_doors_of_the_road():
     # the house's top corridor joins the first two doors; a wall row parts it from the third (Route 16's house: two corridors)
     house = {"tiles": [[0] * 3] * 3, "cells": [0, 0, 0, 0x400, 0x400, 0x400, 0, 0, 0]}
     assert held.round_ways(road, {"made_gate_1f": house, "made_house": house}) == {"warp:1,1": {"warp:2,9"}, "warp:2,9": {"warp:1,1"}}
+
+
+def test_no_wall_of_a_widened_gate_stands_where_a_door_is_walked_into_from():
+    """Route 16: a widened gate's trees stood on the cell before a house door."""
+    one = case("cut", ROOM, {"trees": [[3, 1]], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, steps={(3, 0)})
+    assert close.widen([one]) == []
+    assert (3, 0) not in {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}

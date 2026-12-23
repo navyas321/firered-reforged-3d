@@ -213,7 +213,7 @@ def widen_one(case):
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
-    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]}
+    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | set(case.get("steps", ()))
     shut_for_good = case.get("fr_shut", lambda c: None)
     if held_by_nothing:
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
