@@ -665,6 +665,16 @@ def write_piece(mdl, texdir, tris, out, centre):
     piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT, blend_rule=True)      # see-through-solid: a BlendMode 5 material is drawn as its picture is
 
 
+_PART_NAMES = {}      # (romfs, model key) -> the names of the model's parts, noted as the model is read; kept for the process (names alone, no mesh)
+
+
+def may_hold(romfs, key, words, names):
+    """False only for a model read before in this process of which no part has a candidate's name: `find_candidates` takes a part by its name alone (one of
+    `names`, or one of `words` among the name's words; `hit_tokens` only drops words from `tokens`), so such a model gives no candidate to any room."""
+    known = _PART_NAMES.get((romfs, key))
+    return known is None or any(n in names or not tokens(n).isdisjoint(words) for n in known)
+
+
 def kit_model_names(romfs):
     """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
     return set(kit_pack(romfs))
@@ -790,6 +800,8 @@ class Model:
                     _SHARED_BYTES += size
                     while _SHARED_BYTES > SHARE_CAP:
                         _SHARED_BYTES -= _SHARED.popitem(last=False)[1][1]
+        if data is None:
+            _PART_NAMES[(romfs, key)] = [b["name"] for b in self.m["bones"]]
         # The separate objects of split clusters (RC-11i rule): id -> (part's bone, its triangles, its number).
         self.objects = {}
         self.splits = {}
@@ -7503,6 +7515,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                     for place, keys in zip(("own room", "field kit", "named piece", "same kind of building", "anywhere"), places):
                         for key in keys:
                             key = kit_piece(key)[0] if place in ("field kit", "named piece") else key
+                            if not may_hold(romfs, key, words, names):
+                                continue      # read before and no part of it can be a candidate: not read again for this room
                             try:
                                 mdl = model(key)
                             except Exception as ex:
@@ -7556,6 +7570,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                         pick = None
                         if place == "named piece":
                             key, pick = kit_piece(key)      # K7: the named part is the only candidate; it counts as any other piece (it must fit)
+                        if not may_hold(romfs, key, words, list(names) + ([kit_part] if kit_part else []) + ([pick] if pick else [])):
+                            continue      # read before and no part of it can be a candidate: not read again for this room
                         try:
                             mdl = model(key)
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
