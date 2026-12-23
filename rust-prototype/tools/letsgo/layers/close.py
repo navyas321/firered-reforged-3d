@@ -187,7 +187,7 @@ def widen_one(case):
     members = sorted(sorted(g) for g in members)
     # ways FireRed never joins inside the place, whatever is held, are walled apart for good: no gate, and nobody is moved for it
     never = case.get("never", ())
-    walled = bool(never) and len(members) > 1 and all(any((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
+    walled = bool(never) and len(members) > 1 and all(all((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
     if walled and not held_by_nothing:
         held_by_nothing, now, take = True, [], None
         floor = case["floor"] | set(got[0])

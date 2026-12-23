@@ -330,8 +330,8 @@ def leaks(maps, zones, layers, gates, cases=None):
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
                 whole = {}
                 for cell in theirs:
-                    whole.update(reach({name: opened}, {}, [(name, cell)]).get(name, {}))
-                never |= {(a, b) for b, (t, _) in ways.items() if b != a and not got(whole, t)}
+                    whole.update(reach({name: opened}, {}, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
+                never |= {(a, b) for b, (t, _) in ways.items() if b != a and not any(c in whole or any((c[0] + dx, c[1] + dy) in whole for dx, dy in STEPS) for c in t)}
                 for ident in reaching:
                     if got(fr_far, targets[ident][0]):
                         reaching[ident].add(a)

@@ -336,3 +336,12 @@ def test_a_wall_out_of_doors_is_the_place_s_tree_on_land_and_rock_in_water():
     inside = {"blocked": [{"cell": [0, 0], "what": "wall"}]}
     close.own_walls(inside, {"kind": "room", "cells": ["..."]})
     assert inside["blocked"][0]["what"] == "wall"
+
+
+def test_one_pair_firered_never_joins_does_not_wall_two_sides():
+    """Pewter: a door cell read as never joined made walls of the guide's line, and Route 3 was shut for good."""
+    one = case("cut", floor("......."), {"trees": [[5, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0), "the east join": (4, 0)}, {})
+    one["connected"] = {"warp:0,0": {"warp:0,0"}, "warp:6,0": {"warp:6,0", "the east join"}, "the east join": {"warp:6,0", "the east join"}}
+    one["never"] = {("warp:0,0", "the east join"), ("the east join", "warp:0,0")}
+    close.widen([one])
+    assert not one["layer"].get("blocked")
