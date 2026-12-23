@@ -44,5 +44,7 @@ def test_switched_on_the_table_holds_the_world_group_with_its_rows(tmp_path):
     assert order['groups'].count('letsgo_world') == 1
     (group,) = [g for g in json.loads(join_recipes.join(str(into)))['recipes'] if g['group'] == 'letsgo_world']
     assert group['stages'] == ['import_letsgo_world.py'] and group['adds'] and group['without']
-    assert sorted(r['id'] for r in group['rows']) == ['w0-pallet-six-zones', 'w1-whole-world']
+    # A later change of made files adds its own row (FORM.md "Recipe rows"): the two of the switch are among them, no id twice.
+    ids = [r['id'] for r in group['rows']]
+    assert {'w0-pallet-six-zones', 'w1-whole-world'} <= set(ids) and len(ids) == len(set(ids))
     assert [r['areas'] for r in group['rows'] if r['id'] == 'w1-whole-world'] == ['all']
