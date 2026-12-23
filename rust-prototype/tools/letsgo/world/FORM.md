@@ -14,6 +14,7 @@ All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `as
 | `models/<zone>.glb` | world maker | the zone's model |
 | `models/<zone>.anim.json` | world maker | if the zone's source moves its materials: the game's scene animation file (`scene_anim.rs`: `frames`, `fps`, `materials`), naming only materials `models/<zone>.glb` wears |
 | `models/<zone>.json` | world maker | if the maker places shared pieces or has tops to say: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}], "tops": [[x, z, h]]}`. `tops` (absent when none): each shut cell the model has a flat face over, 0.1 to 1.5 cells above its floor, with the highest one's height in hundredths of a cell: where a FireRed thing on furniture stands |
+| `models/<zone>.json`, a piece with `"gate": [[x, z], ...]` | world maker | a gate that is a thing of the zone: the piece stands while one of those cells is shut and is not drawn when all are open; no layer row is needed. A gate built into `models/<zone>.glb` cannot be opened: it is made a piece |
 | `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 
 JSON, UTF-8. A reader of these files passes over keys it does not know.
@@ -74,6 +75,7 @@ the piece's model has one node per moving leaf, named as the file's bone and sta
 a sliding door, translation), which the game plays. A placed object with motion files a step (the Center's `pc_machine`: `l`, `r`, `s`) has its
 moving nodes the same way and one animation a file, named by the file's suffix (`start` and `end` for a gym's gate). A room's own motion file
 that turns or shifts a joint is carried the same way by `models/<zone>.glb`, as the animation `loop`.
+While the player is on a cell of the door or beside it the game plays `open`, and plays it back when he goes; a leaf with no animation is taken out of the way instead.
 The door's cells are walked or water cells inside the grid; one on water is a way taken while surfing (D-1543: Seafoam's lowest floor). With a `dir` it takes one who walks that way ON a door cell (a mat at a
 room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked or water cell of the zone `to`, and `face` the
 way one faces on arriving. A mat and a step-on spot are all the kinds there are; a warp pad is a door too.
@@ -120,6 +122,7 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `triggers` | `[{"events": [ids of one line of trigger cells], "cells": [[x, z], ...]}]`: the line fires on any of these cells |
 | `walks` | `[{"actor": local id or 255 (the player), "movement": the movement list's offset in field.json, "kind", "steps": ["up", ...], "ends": [{"from": [x, z], "to": [x, z]}]}]` |
 | `walks[].beside` | `[dx, dz]`, on a walk of somebody who comes to the player: end it on the player's cell plus this, whatever cell of the line he stands on (the written `ends` are for the line's first cells) |
+| `shown` | `{"npc:<local id>": [x, y, z]}`: where a thing is drawn, a point of the zone, when its cell's middle is not the place (else a thing on a cell with furniture stands at that cell's `tops` height); it is reached from its cell all the same |
 | `named` | `[[FireRed x, y, zone x, z], ...]`: the other cells the place's scripts name (set an object's place, a door to open, a tile to change) |
 | `stands` | `[[x, z], ...]`: a small stand the maker makes there by rule, under what the layer puts on it; the cell is blocked |
 | `faces` | `{"npc:N": "north" / "south" / "west" / "east"}`: a trainer who is turned this way whatever his spot's `facing` says (Let's Go's own would meet a wall where FireRed's sees); the loader applies it over the spot |

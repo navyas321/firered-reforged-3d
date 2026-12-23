@@ -736,9 +736,10 @@ fn main() {
     // QA: --map <id> starts on any imported map (its spawn cell).
     let start_map = args.iter().position(|a| a == "--map").and_then(|i| args.get(i + 1)).cloned();
     // With the zones on, a game that names no map starts where the made world says (its index).
-    let zone_start = zones.as_deref().and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
+    // Where the old places stand instead of the made world (no zone has heights), it starts nowhere of its own.
+    let zone_start = zones.as_deref().filter(|_| world.maps.iter().any(|m| !m.heights.is_empty())).and_then(|folder| firered_native_prototype::world_zone::read(folder).ok()).map(|made| {
         let (zone, cell) = made.start;
-        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_of(&zone).to_owned()), cell)
+        (world.laid.as_ref().map_or(zone.clone(), |laid| laid.place_at(&zone, cell).to_owned()), cell)
     });
     let mut game = Game::new(
         &world,
@@ -1423,6 +1424,8 @@ fn main() {
         .add_systems(Startup, models::setup)
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
+        .add_systems(PostUpdate, zone_scene::open_doors.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, battle_screen::setup)
         .add_systems(Startup, battle_stage::setup)
         .add_systems(Startup, battle_director::setup)
@@ -1604,6 +1607,9 @@ fn main() {
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
+        .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
+        .init_resource::<zone_scene::ZoneSun>()
+        .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
@@ -2381,7 +2387,7 @@ fn input(
         }
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
-            p.pitch = 0.42;
+            p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.

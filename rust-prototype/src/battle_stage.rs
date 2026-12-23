@@ -2780,6 +2780,50 @@ pub(super) fn hud_style(
 
 #[cfg(test)]
 mod tests {
+    /// Beat 6 on the made lab: the rival's battle stands on the lab's own floor, from whichever cell of his line RED is stopped on. It runs
+    /// where FR3D_WORLD_ZONES names a made world with layers.
+    #[test]
+    fn the_made_labs_floor_takes_the_rivals_battle() {
+        use firered_native_prototype::{Cell, world_zone};
+        let Some(folder) = world_zone::setting(std::env::var_os(world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", world_zone::SETTING);
+            return;
+        };
+        let world = world_zone::places(Some(&folder), &firered_native_prototype::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let lab = world.map("lab");
+        assert!(lab.indoor, "a room's battle");
+        let mut actors = firered_native_prototype::actors::Data::source();
+        laid.lay_actors(&mut actors);
+        let line: Vec<Cell> = actors.maps["lab"].coords.iter().map(|c| c.at).collect();
+        assert!(!line.is_empty(), "the rival's line");
+        let walkable = |x: i32, z: i32| lab.terrain_walkable(Cell(x, z));
+        let solid = |_: f32, _: f32| false;
+        let height = |x: f32, z: f32| world_zone::height_at(lab, x, z).unwrap_or(0.);
+        let ground = super::super::battle_strip::Ground { walkable: &walkable, solid: &solid, height: &height };
+        let mut wrong: Vec<String> = Vec::new();
+        for at in line {
+            let red = Vec3::new(at.0 as f32, height(at.0 as f32, at.1 as f32), at.1 as f32);
+            // the rival stops him from the north
+            let place = super::super::battle_strip::room_place(red, Layout::red_local(false), Vec2::new(0., -1.), false, &ground, (lab.width() as i32, lab.height() as i32));
+            let frame = match place {
+                super::super::battle_strip::RoomPlace::Fits(f) | super::super::battle_strip::RoomPlace::Recentred(f) => f,
+                super::super::battle_strip::RoomPlace::Far => {
+                    wrong.push(format!("{at:?}: no room for the row, the far set is shown"));
+                    continue;
+                }
+            };
+            for local in SINGLE_SPOTS.into_iter().chain(SINGLE_PEOPLE) {
+                let p = frame.world(local);
+                let cell = Cell(p.x.round() as i32, p.z.round() as i32);
+                if !lab.terrain_walkable(cell) || (height(p.x, p.z) - red.y).abs() > 0.25 {
+                    wrong.push(format!("{at:?}: a place of the row on {cell:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
 
