@@ -7,6 +7,9 @@
 use super::persistence::Session;
 use bevy::prelude::Local as Local_;
 use bevy::prelude::*;
+use bevy::asset::uuid_handle;
+use bevy::render::render_resource::AsBindGroup;
+use bevy::shader::{Shader, ShaderRef};
 use firered_native_prototype::quest_log_continue::Place;
 use firered_native_prototype::quest_log_more::{NamesMore, Pocket};
 use firered_native_prototype::quest_log_recap::Button;
@@ -263,7 +266,15 @@ fn strips(header: &str, say: &str) -> Vec<Strip> {
 pub(super) struct RecapFrame;
 
 /// Draws the strips while the recap is on, afresh when its header or sentence changes, and takes them down at its end.
-pub(super) fn draw(mut commands: Commands, session: Res<Session>, fonts: Option<Res<super::ui_tokens::Fonts>>, up: Query<Entity, With<RecapFrame>>, mut shown: Local_<(String, String)>) {
+pub(super) fn draw(
+    mut commands: Commands,
+    session: Res<Session>,
+    fonts: Option<Res<super::ui_tokens::Fonts>>,
+    scene: Option<Res<super::display::SceneTarget>>,
+    mut materials: ResMut<Assets<GrayMaterial>>,
+    up: Query<Entity, With<RecapFrame>>,
+    mut shown: Local_<(String, String)>,
+) {
     let local = &session.recap.local;
     let now = if session.recap.active() { (local.header.clone(), local.say.clone()) } else { Default::default() };
     if *shown == now {
@@ -273,7 +284,17 @@ pub(super) fn draw(mut commands: Commands, session: Res<Session>, fonts: Option<
     for e in &up {
         commands.entity(e).despawn();
     }
-    for strip in strips(&now.0, &now.1) {
+    let strips = strips(&now.0, &now.1);
+    if let (Some(scene), false) = (scene, strips.is_empty()) {
+        commands.spawn((
+            RecapFrame,
+            // over the scene's picture (-100), under the darkness (-98) and every HUD node
+            GlobalZIndex(-99),
+            MaterialNode(materials.add(GrayMaterial { scene: scene.0.clone() })),
+            Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100), ..default() },
+        ));
+    }
+    for strip in strips {
         commands
             .spawn((
                 RecapFrame,
@@ -300,7 +321,39 @@ pub(super) fn draw(mut commands: Commands, session: Res<Session>, fonts: Option<
 }
 
 /// The recap's picture is grey (overworld.c QL_TINT_GRAYSCALE, palette.c TintPalette_GrayScale: 0.3 red, 0.59 green, 0.11 blue of the shown colour).
-pub(crate) const GRAY_WGSL: &str = "";
+pub(crate) const GRAY_WGSL: &str = r#"
+#import bevy_ui::ui_vertex_output::UiVertexOutput
+
+@group(1) @binding(0) var scene: texture_2d<f32>;
+@group(1) @binding(1) var scene_sampler: sampler;
+
+@fragment
+fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
+    // the weights are the GBA's, on the colour as shown: the sample is linear
+    let shown = pow(textureSample(scene, scene_sampler, in.uv).rgb, vec3<f32>(1.0 / 2.2));
+    let grey = dot(shown, vec3<f32>(0.3, 0.59, 0.11));
+    return vec4<f32>(vec3<f32>(pow(grey, 2.2)), 1.0);
+}
+"#;
+const GRAY_SHADER: Handle<Shader> = uuid_handle!("7d3f1a9c-2e64-4b0d-9c55-1f8a6b3e4d20");
+
+/// The scene's picture drawn again in grey.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct GrayMaterial {
+    #[texture(0)]
+    #[sampler(1)]
+    scene: Handle<Image>,
+}
+
+impl UiMaterial for GrayMaterial {
+    fn fragment_shader() -> ShaderRef {
+        GRAY_SHADER.into()
+    }
+}
+
+pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
+    let _ = shaders.insert(GRAY_SHADER.id(), Shader::from_wgsl(GRAY_WGSL, "recap_gray.wgsl"));
+}
 
 /// The game's names for the quest log's sentences (FireRed's own spellings where the game has them).
 struct GameNames<'a> {
