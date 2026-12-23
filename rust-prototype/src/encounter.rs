@@ -500,6 +500,30 @@ impl Data {
             .expect("Imported encounter data")
     }
 
+    /// The Safari meadow's own wild list (D-1507; reports/safari-tower-1223.md): no rare kind and none of the water's, the Center's
+    /// levels, its rate; LeafGreen's M and F swapped as its Safari's.
+    pub fn add_safari_meadow(&mut self) {
+        let slot = |species: &str, level: u8| {
+            let lg = match species {
+                "Nidoran_M" => Some("Nidoran_F"),
+                "Nidoran_F" => Some("Nidoran_M"),
+                "Nidorino" => Some("Nidorina"),
+                "Nidorina" => Some("Nidorino"),
+                _ => None,
+            };
+            let mut slot = serde_json::json!({"species": species, "min_level": level, "max_level": level});
+            if let Some(lg) = lg {
+                slot["lg"] = serde_json::json!({"species": lg, "min_level": level, "max_level": level});
+            }
+            slot
+        };
+        let slots: Vec<_> = [("Nidoran_M", 22), ("Exeggcute", 24), ("Rhyhorn", 25), ("Doduo", 26), ("Venonat", 22), ("Paras", 22),
+            ("Nidoran_F", 22), ("Exeggcute", 25), ("Nidorino", 31), ("Nidorina", 31), ("Venonat", 22), ("Paras", 23)]
+            .into_iter().map(|(species, level)| slot(species, level)).collect();
+        let list = serde_json::from_value(serde_json::json!({"land": {"rate": 21, "slots": slots}})).expect("the meadow's list");
+        self.encounters.insert("safari_meadow".to_owned(), list);
+    }
+
     /// Regular land branch of TryStandardWildEncounter/StandardWildEncounter.
     /// Main Random() and the private encounter RNG are intentionally separate.
     /// Roamers, Unown generation and map-header overrides remain unsupported.
@@ -1339,5 +1363,19 @@ pub(crate) mod tests {
         let (zap, scratch) = (core.id("MOVE_ZAP_CANNON").unwrap(), core.id("MOVE_SCRATCH").unwrap());
         assert!(moves("DEOXYS").contains(&[40, zap]));
         assert_eq!(moves("DUGTRIO").iter().filter(|m| m[1] == scratch).count(), 1);
+    }
+
+    /// D-1507: the meadow's list, FireRed's Safari levels and rate, none of its rare or water kinds.
+    #[test]
+    fn the_safari_meadow_has_its_own_wild_list() {
+        let mut data = Data::source();
+        let before = data.encounters.len();
+        data.add_safari_meadow();
+        assert_eq!(data.encounters.len(), before + 1);
+        let list = data.encounters["safari_meadow"].chosen(0);
+        let land = list.land.as_ref().expect("a land list");
+        assert_eq!((land.rate, land.slots.len(), list.water.is_none()), (21, 12, true));
+        let names: Vec<&str> = land.slots.iter().map(|s| s.species.as_str()).collect();
+        assert!(["Scyther", "Pinsir", "Chansey", "Kangaskhan", "Tauros", "Dratini"].iter().all(|r| !names.contains(r)), "{names:?}");
     }
 }

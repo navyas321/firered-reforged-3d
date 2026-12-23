@@ -6,6 +6,7 @@ import sys
 from typing import NamedTuple
 
 import acts
+import boulders
 import alias
 import anchors
 import centre
@@ -39,6 +40,7 @@ class Place(NamedTuple):
     acts: list = []  # furniture that answers by its cell's behaviour: [{"cell", "behavior"}]
     acts_left: list = []  # pieces no cell was found for
     gates: list = []  # what a script opens or shuts: [{"cells", "model", "spot", "at", "turn"}]
+    shown: dict = {}  # things drawn on a point of their furniture: {event: [x, y, z]}
 
 
 class Plan(NamedTuple):
@@ -47,6 +49,12 @@ class Plan(NamedTuple):
     hand_rows: int
     not_made: list  # aliased places whose zone (or the zone they are entered from) is not made yet
     no_way: list  # made places that could not be laid: no way in to order their spots from
+
+
+def opened_of(place, field):
+    """What opens each cell the place's on-load script shuts (walks.opened), where it has one."""
+    label = "%s_OnLoad" % place.get("source")
+    return walks.opened(field, label, zone_form.fr_grid(place)[0]) if field and label in field["labels"] else {}
 
 
 def _door_faults(zones):
@@ -153,6 +161,14 @@ def _lay(key, place, table, zone_id, data, firered, field):
         made.cells[ident] = cell
         made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
+    hand = {r.get("event") for r in file["rows"]}
+    served = anchors.across_counters(dict(place, npcs=[n for n in place.get("npcs", []) if "npc:%d" % n["local_id"] not in hand]), made.cells,
+                                     data[zone_id]["spots"], set(anchors.distances(zone["walked"], tuple(zone_from), zone.get("ledges"))), data[zone_id]["cells"], data[zone_id].get("furniture", ()))
+    for ident in served:
+        spot = next((s["id"] for s in data[zone_id]["spots"] if s["kind"] == "person" and tuple(s["cell"]) == made.cells[ident]), None)
+        made.spot_of.pop(ident, None)
+        if spot:
+            made.spot_of[ident] = spot
     arrivals = {}
     for w in place.get("warps", []):
         there = [data[z] for z in table.zones_of.get(w["map"], ()) if z in data]
@@ -176,8 +192,20 @@ def _lay(key, place, table, zone_id, data, firered, field):
     if part:  # the zone's other place has its own half
         ground = ["".join(c if part[0] <= x < part[2] and part[1] <= z < part[3] else " " for x, c in enumerate(row)) for z, row in enumerate(ground)]
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
+    shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()))
+    for cell in sorted(made.cells[i] for i in shown if made.cells[i] in zone["walked"]):  # the furniture's end: shut as the table it was
+        blocked.append((cell, "what the thing lies on"))
+        zone["walked"] -= {cell}
+    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field)
+    for ident, cell in set_on.items():
+        if ident.startswith("trigger"):  # a floor switch: its event goes with it
+            made.cells[ident] = cell
+            for line in triggers:
+                if ident in line["events"]:
+                    line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
+    faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, *answers, gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets")))
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes, answers[1], gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), shown)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -224,6 +252,8 @@ def write(got, folder):
             made["acts"] = p.acts
         if p.gates:
             made["gates"] = p.gates
+        if p.shown:
+            made["shown"] = p.shown
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

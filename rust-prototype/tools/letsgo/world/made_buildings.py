@@ -6,7 +6,8 @@ import gf2glb
 
 WIDE = 10.0      # cells: a mesh wider than this is many buildings', or the trees', never one house's part
 LAND = ('grass', 'cliff', 'road0', 'soil')      # a mesh wearing only these is the town's ground
-KINDS = (('center', r'pokemon_?center'), ('mart', r'_mart'), ('hall', r'gym|trainer_tower|hall'))
+KINDS = (('center', r'_center$|pokemon_?center'), ('mart', r'_mart$'), ('hall', r'gym|trainer_tower|hall'))
+SIZES, DOORS = (1, 0.9, 0.8, 0.7, 0.6), (-0.5, 0.0, 0.25, 0.5)      # tried in turn: the house's size; where its door stands from the door cell's middle
 
 
 def kind_of(to, dest):
@@ -60,7 +61,42 @@ def cut(model, placed, door, ground=0.0):
     return dict(model, meshes=meshes, groups=groups), (round(box[0] - door[0], 4), round(box[1] - door[1], 4), round(box[2] - door[0], 4), round(box[3] - door[1], 4))
 
 
+def gate(model, placed, door, ground=0.0):
+    """`cut`'s answer for Let's Go's cave gate at `door`: the parts named `cave_gate` that reach within 3 cells of the door's column."""
+    px = door[0] + 0.5
+    chosen = []
+    for group in model['groups']:
+        if 'cave_gate' not in model['bones'][group['bone']]['name']:
+            continue
+        _, cols = gf2glb.decoded(model['meshes'][group['mesh']])
+        points = [placed(group['bone'], v[:3]) for v in cols[0]]
+        if min(p[0] for p in points) - 3 <= px <= max(p[0] for p in points) + 3:
+            chosen.append((group, points))
+    if not chosen:
+        return None
+    every = [p for _, points in chosen for p in points]
+    covers = (min(p[0] for p in every) - door[0], min(p[2] for p in every) - door[1], max(p[0] for p in every) - door[0], max(p[2] for p in every) - door[1])
+    return dict(model, groups=[group for group, _ in chosen]), tuple(round(v, 4) for v in covers)
+
+
 def covered(at, covers):
     """The cells whose middle the building at door cell `at` covers."""
     x0, z0, x1, z1 = (covers[0] + at[0], covers[1] + at[1], covers[2] + at[0], covers[3] + at[1])
     return {(x, z) for x in range(int(x0) - 1, int(x1) + 2) for z in range(int(z0) - 1, int(z1) + 2) if x0 < x + 0.5 < x1 and z0 < z + 0.5 < z1}
+
+
+def fit(cells, door, covers, leaf_z, taken):
+    """(size, how far south of the door cell's middle) of the building at FireRed's `door` cell, so that it stands on no walked cell (any cell
+    of `cells` that is not '#', the door's own aside) and on none `taken`; where none is free, the one on the fewest. `leaf_z`: its door, from
+    its middle. The first tried is Let's Go's own: the facade at the door cell's near edge, one stands before it."""
+    best = None
+    for size in SIZES:
+        for at in DOORS:
+            south = round(at - leaf_z * size, 4)
+            stands = covered((door[0], door[1] + south), [v * size for v in covers])
+            on = sum(1 for x, z in stands if (x, z) != door and ((x, z) in taken or 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '#'))
+            if best is None or on < best[0]:
+                best = on, size, south
+            if not on:
+                return size, south
+    return best[1], best[2]

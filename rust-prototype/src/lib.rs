@@ -1041,6 +1041,10 @@ impl Map {
     pub fn inside_building(&self) -> bool {
         !self.outdoors() && self.map_type != "MAP_TYPE_UNDERGROUND"
     }
+    /// A made zone's door that lies on water (D-1543): its behaviour is a door's, its height still the water's, so one on it surfs on.
+    pub fn water_door(&self, p: Cell) -> bool {
+        !self.heights.is_empty() && self.in_bounds(p) && warp_tile(self.behavior(p)) && self.elevation(p) == 1
+    }
     /// Water the cell holds that a rod may be cast on (FireRed: the metatile's terrain is water, MetatileAtCoordsIsWaterTile,
     /// and it is not the waterfall). An import with no terrains reads the surfable behaviours. SURF reads the same.
     pub fn water(&self, p: Cell) -> bool {
@@ -2442,6 +2446,8 @@ impl Game {
             // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
             self.pending_script = Some((BED_SCRIPT.into(), String::new()));
             self.script_locked = true;
+        } else if m.behavior(q) == MB_PC && world.laid.as_ref().and_then(|l| l.pc_from(&self.map, q)).is_some_and(|from| from != self.position) {
+            // A made PC's sides are open floor where FireRed's are walls: it answers from its front only (FORM.md `pc`).
         } else if m.behavior(q) == MB_PC && !self.field_scripts {
             // With the story's scripts off the boxes open as before (BL-3011).
             self.pending_pc = true;

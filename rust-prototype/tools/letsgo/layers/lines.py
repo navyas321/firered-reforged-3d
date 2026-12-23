@@ -113,14 +113,22 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         if parted:
             there = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name in parted}
             starts = checks.near(place, plan, ways_on, fr_walked, fr_shut, tuple(fr_entrance), tuple(zone_entrance), fr_ledges)
+            # what FireRed still walks to with the line shut stays walked to here; only where no run of cells does that is it let go
+            kept = {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut and e["id"] not in parted},
+                    **{n: fr for n, (fr, _) in ways_on.items() if n not in parted}}
+            keep = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name, at in kept.items()
+                    if _meets(fr_walked - fr_shut, fr_ledges, tuple(fr_entrance), {name: at})}
+            # who was set on the near side does not drag the line across the way in: then the ways beyond it alone are parted
+            ways_beyond = {n: c for n, c in there.items() if n in ways_on or n.startswith("warp:")}
+            asked = [(there, keep)] + ([(ways_beyond, keep)] if ways_beyond else []) + [(there, {})]
             if zone.get("water"):  # on foot first: what only SURF would pass is shut by water cells after the line
                 land = zone["walked"] - zone["water"]
                 doors = {plan.cells[e["id"]] for e in others if e["kind"] == "warp" and e["id"] in plan.cells}
                 mine = [plan.cells[e["id"]] for e in line]
                 by_it = sorted(_runs(land), key=lambda r: min(abs(a - x) + abs(b - y) for a, b in r for x, y in mine))  # by where Let's Go's own step stands
-                for shut in ways + by_it:
+                for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + by_it]:
                     dry = [s for s in starts if s in land and s not in shut]
-                    if any(_parted(land, zone.get("ledges"), shut, s, there) == parted for s in dry) and not any(_meets(land - shut, zone.get("ledges"), s, there) for s in dry):
+                    if any(_parted(land, zone.get("ledges"), shut, s, {**keeps, **shuts}) == set(shuts) for s in dry) and not any(_meets(land - shut, zone.get("ledges"), s, shuts) for s in dry):
                         far = [x for x in zone["walked"] - shut for c in there.values() for a, b in (c if isinstance(c, frozenset) else [c]) if abs(x[0] - a) + abs(x[1] - b) <= 1]
                         wet = cut.narrowest(zone["walked"] - shut, [s for s in starts if s not in shut], far, doors | land)
                         if wet:
@@ -128,9 +136,9 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
                             for i, e in enumerate(line):
                                 plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
                             break
-            for shut in ways + _runs(zone["walked"]) if cells is None else ():
-                if _parted(zone["walked"], zone.get("ledges"), shut, tuple(zone_entrance), there) == parted and not any(
-                        _meets(zone["walked"] - shut, zone.get("ledges"), s, there) for s in starts if s not in shut):
+            for shut, shuts, keeps in [(s, a, k) for a, k in asked for s in ways + _runs(zone["walked"])] if cells is None else ():
+                if _parted(zone["walked"], zone.get("ledges"), shut, tuple(zone_entrance), {**keeps, **shuts}) == set(shuts) and not any(
+                        _meets(zone["walked"] - shut, zone.get("ledges"), s, shuts) for s in starts if s not in shut):
                     cells = sorted(shut, key=lambda c: (c[1], c[0]))
                     break
         if cells is None and parted:  # no straight run does it: the fewest cells that part them from every near way in

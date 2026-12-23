@@ -1,13 +1,24 @@
 """Setup's stage for the made world (group letsgo_world, installer/recipes/letsgo_world): the reader, then the layers, then the maker.
 
-    python import_letsgo_world.py <Let's Go's files (romfs)> <assets/letsgo>
+    python import_letsgo_world.py <Let's Go's files (romfs)> <assets/letsgo> [<Brilliant Diamond's files (romfs)>]
 
 Writes <assets/letsgo>/world (world/FORM.md). The layers lay FireRed on the zones, so they read FireRed's own data folder beside `assets`
 (world.json, field.json). NOT YET IN SETUP: it runs once it stands in import_all.STAGES and its group in _order.json.
 
+THE STEPS, in the order `make` calls them when the stage is switched on, and what each needs:
+  1. reader  (world/read.py make, every zone of all_zones): Let's Go's files (argv 1). Writes <world>/zones and index.json.
+  2. layers  (layers/lay.py lay): those zones, and FireRed's world.json and field.json from the data folder beside `assets`. Writes <world>/layers.
+  3. added   (layers/added/make.py write): world.json, field.json and step 1's zones. The places FireRed has and Let's Go lacks.
+  4. maker   (world/make_zone.py make_world): Let's Go's files, the zones and layers. Writes models, pieces and pictures. What it takes from
+             another zone (dress.json: road001, r010d0101, t001r0101, gogo_park01, road010_1, town001, town002; made_furniture.FROM) is read
+             from that zone's file in <world>/zones, so step 1 reads the whole world.
+  5. dress   (world/sinnoh_dress.py make): Brilliant Diamond's unpacked files (argv 3); without them the added places keep step 4's look.
+
 Going on after a stop: the maker's records, one a finished zone (goes_on, FR3D_LETSGO_GOES_ON=1). A zone that cannot be made is named as
 Setup names a stopped map and the rest are made; the run then ends with EXIT_STOPPED. No memory and no disk stop the run as for every stage.
 Memory: one source model is held at a time (187 MB at most on wave 0's six), by one worker, so there is no gate to ask."""
+import collections
+import json
 import os
 import re
 import shutil
@@ -37,17 +48,110 @@ def maker(romfs, world, work, log):
     make_zone.make_world(romfs, world, work, log=log)
 
 
-def make(romfs, out, say=print, steps=(reader, layers, maker)):
-    """The world under `out`/world. Returns the zones that could not be made."""
-    read_zones, lay_layers, make_models = steps
+# FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
+# the city's edge as routes 5, 7 and 8 show it past their gate houses: no warp, nobody on it, and no walk reaches it (the gates stand between,
+# and their far doors open into Saffron itself, which Let's Go has)
+NO_PLACE = ('saffron_connection',)
+
+
+def added(world, data, say):
+    """The places FireRed has and Let's Go lacks (layers/added/make.py `write`), a room Let's Go has a twin of as a copy of that room."""
+    import alias
+    import wall_kinds
+    from added import copy, make as maker_of_added
+    with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
+        game = json.load(f)
+    with open(os.path.join(data, 'field.json'), encoding='utf-8') as f:
+        field = json.load(f)
+    maps, table, zones = {m['id']: m for m in game['maps']}, alias.read(), {}
+    for name in table.files:
+        path = os.path.join(world, 'zones', name + '.json')
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                zones[name] = json.load(f)
+    lacking = [name for name in maps if name not in table.zone_of and not name.endswith('_center_2f') and name not in NO_PLACE]
+    known = {name: maps[name] for name in table.zone_of if name in maps}
+    rooms = {}
+    for name in lacking:
+        source = copy.source_of(maps[name], known, table.zones_of, zones)
+        if source and not name.endswith('_elevator'):
+            rooms[name] = zones[source]
+    heals = {r['map']: (r['x'], r['y']) for r in game.get('respawns', [])}
+    faults = maker_of_added.write(world, [maps[name] for name in lacking], {'floor': 'ground', 'light': 'room'}, field, rooms, heals)
+    for name in lacking:      # what FireRed draws on each blocked cell of an open-air place: the maker's edges
+        path = os.path.join(world, 'zones', name + '.json')
+        if name in rooms or not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as f:
+            zone = json.load(f)
+        if zone['kind'] in ('town', 'route'):
+            zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(zone, f)
+    say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
+    for name, found in faults.items():
+        say('world: %s: %s' % (name, found[0]))
+
+
+def dress(second, world, say):
+    """The added places' second dress from Brilliant Diamond's unpacked files `second` (world/sinnoh_dress.py). Returns the places that failed."""
+    if not second:
+        say('world: no Brilliant Diamond files given: the added places keep Let\'s Go\'s floor and walls')
+        return []
+    import sinnoh_dress
+    opened = {}
+
+    def open_bundle(bundle):
+        import bdsp_unity
+        files = bdsp_unity.Bundles([os.path.join(second, 'Data', 'StreamingAssets', 'AssetAssistant', 'Environments', *bundle.split('/'))])
+        return files, collections.Counter(bdsp_unity.cab_of(o.assets_file.name) for o in files.of_type('Transform')).most_common(1)[0][0]
+
+    def scene(bundle):
+        if bundle not in opened:
+            opened[bundle] = sinnoh_dress.read_bundle(open_bundle)(bundle)
+        return opened[bundle]
+
+    refused = []
+    for file in sorted(os.listdir(os.path.join(world, 'zones')) if os.path.isdir(os.path.join(world, 'zones')) else []):
+        name = os.path.splitext(file)[0]
+        try:
+            with open(os.path.join(world, 'zones', file), encoding='utf-8') as f:
+                if json.load(f).get('source'):
+                    continue
+            sinnoh_dress.make(world, name, scene, say)
+        except Exception as e:
+            if stopped.not_the_maps(e):
+                raise
+            refused.append(name)
+            say('STOPPED MAP %s: step world dress: %s: %s' % (name, type(e).__name__, e))
+    return refused
+
+
+# what a player reads on Setup's screen while the world is made: one line as each step starts, in the steps' order
+SCREEN = ("Reading the world from your Let's Go",
+          "Putting FireRed's people, doors and events into it",
+          "Building the places FireRed has and Let's Go lacks",
+          "Making the models and pictures of every place",
+          "Dressing the added places from your Brilliant Diamond")
+
+
+def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None):
+    """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
+    be made."""
+    read_zones, lay_layers, add_places, make_models, dress_places = steps
     world = os.path.join(out, 'world')
     data = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(out))), 'data')
     lacking = [f for f in ('world.json', 'field.json') if not os.path.isfile(os.path.join(data, f))]
     if lacking:
         raise SystemExit("The world is laid on FireRed's own maps and %s is not in %s: FireRed's part of Setup comes first." % (lacking[0], data))
     os.makedirs(world, exist_ok=True)
+    say(SCREEN[0])
     read_zones(romfs, world, say)
+    say(SCREEN[1])
     say(lay_layers(world, data))
+    say(SCREEN[2])
+    add_places(world, data, say)
+    say(SCREEN[3])
     refused = []
 
     def log(line):
@@ -63,10 +167,11 @@ def make(romfs, out, say=print, steps=(reader, layers, maker)):
         make_models(romfs, world, work, log)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return refused
+    say(SCREEN[4])
+    return refused + [name for name in dress_places(second, world, say) if name not in refused]
 
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
-    sys.exit(stopped.EXIT_STOPPED if make(sys.argv[1], sys.argv[2], say=lambda line: print(line, flush=True)) else 0)
+    sys.exit(stopped.EXIT_STOPPED if make(sys.argv[1], sys.argv[2], say=lambda line: print(line, flush=True), second=(sys.argv + [None])[3]) else 0)

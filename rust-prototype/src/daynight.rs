@@ -604,3 +604,29 @@ mod tests {
         assert!(dusk[0] < noon[0] && dusk[0] > night[0], "between at dusk: {dusk:?}");
     }
 }
+
+/// The light of a made zone's room.
+pub fn room_light(look: Look) -> Look {
+    // Ours, a first setting, not Let's Go's: its lights are white and give no strength; the split is the one that leaves a turned face its colour and a soft shadow.
+    let lit = look.ambient_brightness + direct(look.light_illuminance);
+    let ambient = ROOM_EVEN * lit;
+    Look { ambient_brightness: ambient, light_illuminance: (lit - ambient) * std::f32::consts::PI / FACING, ..look }
+}
+
+/// How much of a made room's light reaches a face whatever way it is turned.
+const ROOM_EVEN: f32 = 0.72;
+
+#[cfg(test)]
+mod room_light_tests {
+    use super::*;
+
+    /// BUG-11729a3a: Let's Go's rooms are bright and even, with a small soft shadow; ours had nearly black side walls. Most of a made
+    /// room's light reaches every face, and a floor is as bright as it was.
+    #[test]
+    fn a_made_rooms_light_is_even_and_as_bright() {
+        let (before, room) = (indoors(), room_light(indoors()));
+        assert!((model_brightness(&room) - model_brightness(&before)).abs() < 0.01, "a floor keeps its brightness");
+        let away = room.ambient_brightness / (room.ambient_brightness + direct(room.light_illuminance));
+        assert!((0.65..0.8).contains(&away), "a face turned from the lamp keeps most of it, and a shadow still shows: {away}");
+    }
+}

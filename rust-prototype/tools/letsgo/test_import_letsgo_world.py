@@ -29,14 +29,21 @@ def fakes(ran, lines=()):
         ran.append(('make', os.path.isdir(work)))
         for line in lines:
             log(line)
-    return read, lay, make
+
+    def add(world, data, say):
+        ran.append(('added', os.path.basename(data)))
+
+    def dress(second, world, say):
+        ran.append(('dress', second))
+        return []
+    return read, lay, add, make, dress
 
 
 def test_the_reader_then_the_layers_then_the_maker_and_no_work_folder_left(tmp_path):
     ran, said = [], []
     out = game(tmp_path)
     assert stage.make('romfs', out, say=said.append, steps=fakes(ran, ['world: a made (3 files, 0 objects placed)'])) == []
-    assert ran == [('read', 'world'), ('lay', 'data'), ('make', True)] and not os.path.exists(os.path.join(out, 'world', '.work'))
+    assert ran == [('read', 'world'), ('lay', 'data'), ('added', 'data'), ('make', True), ('dress', None)] and not os.path.exists(os.path.join(out, 'world', '.work'))
     assert not [line for line in said if line.startswith('STOPPED')]
 
 
@@ -68,3 +75,45 @@ def test_no_memory_stops_the_run_and_is_no_zone_s_fault(tmp_path, monkeypatch):
     with pytest.raises(MemoryError):
         make_zone.make_world('romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
     assert make_zone.goes_on.read_model(str(tmp_path), 'a') is None      # no record of it: the next run makes it
+
+
+def test_the_stage_makes_firered_s_added_places_and_then_their_second_dress(tmp_path, monkeypatch):
+    """The two steps run for real on a made-up game: a chamber Let's Go lacks and an upper floor of a Center (which gets nothing)."""
+    out = game(tmp_path)
+    cells = [0x3400 if y == 0 or x == 0 else 0x3000 for y in range(5) for x in range(6)]
+    place = dict(id='tanoby_ruins_monean_chamber', indoor=True, map_type='MAP_TYPE_UNDERGROUND', tiles=['a' * 6] * 5, cells=cells, behaviors=[0] * 30,
+                 terrains=[0] * 30, encounter_types=[0] * 30, connections=[], npcs=[], signs=[], hidden_items=[], coords=[],
+                 warps=[dict(at=[2, 4], map='made_town', to=[1, 1])])
+    upstairs = dict(place, id='made_center_2f')
+    (tmp_path / 'data' / 'world.json').write_text(json.dumps(dict(maps=[place, upstairs], respawns=[])))
+    (tmp_path / 'data' / 'field.json').write_text(json.dumps(dict(bytes=[], labels={}, handlers=[])))
+    dressed = []
+    monkeypatch.syspath_prepend(os.path.join(os.path.dirname(stage.__file__), 'world'))
+    import sinnoh_dress
+    monkeypatch.setattr(sinnoh_dress, 'make', lambda world, name, scene, log=print: dressed.append((name, sinnoh_dress.set_of(world, name)['set'])))
+
+    def read(romfs, world, say):
+        with open(os.path.join(world, 'index.json'), 'w') as f:
+            json.dump(dict(format=1, zones=[], areas={}), f)
+
+    steps = (read, lambda world, data: 'laid', stage.added, lambda romfs, world, work, log: None, stage.dress)
+    assert stage.make('romfs', out, say=lambda line: None, steps=steps, second='made/up') == []
+    world = os.path.join(out, 'world')
+    assert sorted(os.listdir(os.path.join(world, 'zones'))) == ['tanoby_ruins_monean_chamber.json']
+    assert dressed == [('tanoby_ruins_monean_chamber', 'ruin_room')]
+
+
+def test_without_brilliant_diamond_s_files_the_second_dress_is_said_to_be_left_out(tmp_path):
+    said = []
+    assert stage.dress(None, str(tmp_path), said.append) == []
+    assert 'Brilliant Diamond' in said[0]
+
+
+def test_setup_s_screen_reads_one_plain_line_before_each_step(tmp_path):
+    ran, said = [], []
+    stage.make('romfs', game(tmp_path), say=lambda line: (said.append(line), ran.append(('said', line))), steps=fakes(ran))
+    lines = [line for line in said if line in stage.SCREEN]
+    assert lines == list(stage.SCREEN) and len(lines) == 5
+    # each stands before its step
+    order = [e[1] if e[0] == 'said' else e[0] for e in ran if e[0] != 'said' or e[1] in stage.SCREEN]
+    assert order == [x for pair in zip(stage.SCREEN, ('read', 'lay', 'added', 'make', 'dress')) for x in pair]

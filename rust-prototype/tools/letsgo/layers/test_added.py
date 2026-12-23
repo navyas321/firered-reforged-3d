@@ -160,6 +160,18 @@ def test_what_a_script_opens_in_a_made_place_is_a_gate_with_a_thing_to_see():
     assert "gates" not in make.layer(PLACE, make.zone(PLACE, {"floor": "f", "light": "l"}))
 
 
+def test_a_way_a_script_opens_later_has_its_door_shut_by_a_gate():
+    """The Dotted Hole, Mt. Ember's Ruby Path: the cell is rock until a script sets the door's tile."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 0)), ("end",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_hole", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert z["cells"][2][3] == "." and [d["to"] for d in z["doors"]] == ["made_town", "made_hole"]
+    assert [g["cells"] for g in make.layer(fr, z, field)["gates"]] == [[[3, 2]]]
+
+
 def test_a_made_place_s_furniture_answers_on_its_own_cells():
     behaviors = list(BEHAVIORS)
     behaviors[3] = 0x81
@@ -174,3 +186,8 @@ def test_a_place_one_wakes_in_has_a_heal_spot_where_firered_wakes(tmp_path):
     (spot,) = [s for s in zone["spots"] if s["kind"] == "heal"]
     assert spot == {"id": "made_house:heal:0", "kind": "heal", "cell": [2, 3], "at": [2.5, 0.0, 3.5], "facing": "north"}
     assert not [s for s in make.zone(PLACE, {"floor": "f", "light": "l"})["spots"] if s["kind"] == "heal"]
+
+
+def test_a_made_place_s_trainer_who_looks_at_a_wall_is_turned():
+    fr = dict(PLACE, npcs=[{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY", "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "3"}])
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["faces"]["npc:1"] in ("east", "south")
