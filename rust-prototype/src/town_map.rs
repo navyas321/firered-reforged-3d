@@ -738,6 +738,18 @@ mod tests {
         assert!(seen.iter().any(|(t, s)| t == "MAP_TYPE_INDOOR" && !s) && seen.iter().any(|(t, _)| t == "MAP_TYPE_UNDERGROUND"), "{seen:?}");
     }
 
+    #[test]
+    fn on_a_made_zone_the_town_map_shows_firered_s_own_position() {
+        // The zone's grid is not FireRed's (wider, another origin, two zones under each other): scaled by it, the head stood in the wrong cell.
+        let (world, _) = real();
+        let by = Cell(40, 7);
+        let made = crate::made_grids::laid(&world, &["route4"], by);
+        for x in [2, 50, 100] {
+            let plain = player_icon(&world, "route4", (x, 9), None, None).unwrap();
+            assert_eq!(player_icon(&made, "route4", (x + by.0, 9 + by.1), None, None).unwrap(), plain, "x {x}");
+        }
+    }
+
     /// Routes whose boxes are several cells, on the real data, worked by hand from region_map.c 3157-3170 (divisor = map size / box size, the
     /// position divided by it, plus the box's corner):
     /// Route 4: box (8, 3), 6 by 1 cells, layout 108 by 20. x divisor 108 / 6 = 18, y divisor 20 / 1 = 20.
