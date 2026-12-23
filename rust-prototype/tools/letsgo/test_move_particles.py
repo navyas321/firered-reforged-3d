@@ -567,15 +567,17 @@ def test_a_dissolve_keeps_its_first_picture_whole():
 
 
 def test_the_alpha_expression_says_whether_the_second_alpha_joins():
-    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and three that are not drawn."""
+    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and the three others."""
     colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
     of = lambda n, expression=2: bd_particles.emitter('made', system(CustomDataModule=colours),
                                                       {'_AlphaExpression': float(n), '_ColorTextureExpression': float(expression)})
     assert 'alpha_gain' not in of(0) and 'unread' not in of(0)
     assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
     assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
-    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 are still held)
-    assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (3, 4))
+    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 were held until the player
+    # learned to wear a picture away (`alpha_erode`): they are read now, and only a number past the shader's five is held)
+    assert all('unread' not in of(n) and of(n)['alpha_erode'] in (1, 4) for n in (3, 4))
+    assert of(5)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression')
 
 
 def test_a_particle_that_lives_for_ever_is_read():
