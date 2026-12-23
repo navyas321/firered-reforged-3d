@@ -755,29 +755,24 @@ def block_from(cells, start):
     return found
 
 
-def stood_on(group, uri, covers, lift, heights):
-    """(the row, its size, the cells under it) of the building `uri` set in the box of `group`'s cells that holds it largest (every cell of the
-    box one of the group's), shrunk to lie within it. `covers`: what it covers about its door cell's corner (made_buildings.cut)."""
-    wide, deep = covers[2] - covers[0], covers[3] - covers[1]
-    boxes = []
-    for a, b in group:
-        right = max(c[0] for c in group) + 1
-        for c in range(b, max(c[1] for c in group) + 1):
-            run = 0
-            while (a + run, c) in group:
-                run += 1
-            right = min(right, a + run)
-            if right == a:
-                break
-            boxes.append((min(1.0, (right - a) / wide, (c + 1 - b) / deep), (right - a) * (c + 1 - b), c + 1, a, b, right))
-    size, _, z1, x0, z0, x1 = max(boxes)
-    size = round(size, 4)
-    # the piece's own middle is its door cell's middle and `covers` counts from that cell's corner: set what it covers in the box's middle
-    x = (x0 + x1) / 2 - size * ((covers[0] + covers[2]) / 2 - 0.5)
-    z = (z0 + z1) / 2 - size * ((covers[1] + covers[3]) / 2 - 0.5)
-    height = heights[z1 - 1][x0] / UNITS if heights else 0.0
-    row = dict(model=uri, at=[round(x, 4), round(height + lift * size, 4), round(z, 4)], turn=0, scale=[size, size, size])
-    return row, size, made_buildings.covered((x - size / 2, z - size / 2), [v * size for v in covers])
+def free_place(cells, covers, want, taken, from_z=None):
+    """((x, z) of the door cell of a building of Let's Go's full size, the cells under it, how many of them are walked): the place near the
+    cells `want` with no walked cell under it (water and blocked cells are free), then none `taken`, then the most of `want`; `from_z`: no cell
+    under it is north of that row. A building is never shrunk under Let's Go's own to fit."""
+    walked = lambda c: 0 <= c[1] < len(cells) and 0 <= c[0] < len(cells[c[1]]) and cells[c[1]][c[0]] not in '# ~'
+    mx, mz = (sum(c[i] for c in want) / len(want) for i in (0, 1))
+    wide, deep = int(covers[2] - covers[0]) + 1, int(covers[3] - covers[1]) + 1
+    best = None
+    for x in (n / 2 for n in range(2 * (int(mx) - wide), 2 * (int(mx) + wide) + 1)):      # half cells: it needs no cell of its own
+        for z in (n / 2 for n in range(2 * (int(mz) - deep), 2 * (int(mz) + deep) + 5)):
+            under = made_buildings.covered((x, z), covers)
+            if not under or from_z is not None and min(c[1] for c in under) < from_z:
+                continue
+            score = (sum(map(walked, under)), len(under & taken), -len(under & want),
+                     abs(x + (covers[0] + covers[2]) / 2 - 0.5 - mx) + abs(z + (covers[1] + covers[3]) / 2 - 0.5 - mz))
+            if best is None or score < best[0]:
+                best = score, (x, z), under
+    return best[1], best[2], best[0][0]
 
 
 def buildings(zone, zones, pieces, log=print):
@@ -809,9 +804,10 @@ def buildings(zone, zones, pieces, log=print):
             log('world: %s: no %s is cut from %s: the door %s stands in the trees' % (zone['zone'], kind, table[kind]['from'], door['id']))
             continue
         uri, pictures, covers, lift, leaf = found
-        if foot:      # FireRed draws the hall from behind: no door leaf, and it stands within its blocked cells
-            row, size, under = stood_on(foot, uri, covers, lift, heights)
-            rows.append(dict(row, house=door['id']))
+        if foot:      # FireRed draws the hall from behind: no door leaf, and it stands south of its door, over the water as FireRed's roof does
+            (at_x, at_z), under, _ = free_place(zone.get('cells', []), covers, foot, cells, from_z=z + 1)
+            height = heights[max(c[1] for c in foot)][x] / UNITS if heights else 0.0
+            rows.append(dict(model=uri, at=[at_x + 0.5, round(height + lift, 4), at_z + 0.5], turn=0, scale=[1, 1, 1], house=door['id']))
             files |= {uri, *pictures}
             cells |= under
             continue
@@ -846,11 +842,13 @@ def buildings(zone, zones, pieces, log=print):
         if not found:
             continue
         uri, pictures, covers, lift, _ = found
-        row, size, under = stood_on(group, uri, covers, lift, heights)
-        rows.append(row)
+        (at_x, at_z), under, on_walked = free_place(zone.get('cells', []), covers, group, cells)
+        if on_walked:      # no free ground for it: dressed() hedges FireRed's cells
+            continue
+        height = heights[zs[-1]][xs[0]] / UNITS if heights else 0.0
+        rows.append(dict(model=uri, at=[at_x + 0.5, round(height + lift, 4), at_z + 0.5], turn=0, scale=[1, 1, 1]))
         files |= {uri, *pictures}
-        walked = {(a, b) for b, line in enumerate(zone.get('cells', [])) for a, c in enumerate(line) if c not in '# '}
-        cells |= under - walked
+        cells |= under
     return rows, files, cells
 
 
