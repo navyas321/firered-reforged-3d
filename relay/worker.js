@@ -8,8 +8,8 @@ const HOUR = 3600;
 const DAY = 86400;
 
 export const LIMITS = {
-  body: 5 * 1024 * 1024, // the whole request
-  picture: 3 * 1024 * 1024, // decoded
+  body: 1024 * 1024, // the whole request: the largest report and picture are well under it
+  picture: 400 * 1024, // decoded; the free store is small and so is the free processor time
   report: 20000, // letters
   line: 80,
   version: 32,
@@ -17,7 +17,8 @@ export const LIMITS = {
   place: 80,
   perAddressHour: 5,
   perDay: 200,
-  pictureKept: 180 * DAY,
+  pictureKept: 30 * DAY,
+  githubWait: 8000, // the game waits 15 s: a slow success must not make it send again
 };
 
 class Refusal extends Error {
@@ -46,7 +47,9 @@ async function readCapped(request) {
 function field(data, name, { max, empty = true }) {
   const value = data[name];
   if (typeof value !== 'string' || (!empty && value.trim() === '')) throw new Refusal(400, `not a report: ${name}`);
-  if (length(value) > max) throw new Refusal(name === 'report' ? 413 : 400, `${name} is too long`);
+  const status = name === 'report' ? 413 : 400;
+  if (value.length > 2 * max) throw new Refusal(status, `${name} is too long`); // no letter is more than two units: not counted
+  if (length(value) > max) throw new Refusal(status, `${name} is too long`);
   return value;
 }
 
@@ -57,8 +60,8 @@ function picture(value) {
   if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Refusal(400, 'not a report: picture');
   const bytes = Buffer.from(value, 'base64');
   if (bytes.length > LIMITS.picture) throw new Refusal(413, 'the picture is too large');
-  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { bytes, text: value, type: 'image/png', end: 'png' };
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { bytes, text: value, type: 'image/jpeg', end: 'jpg' };
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { bytes, type: 'image/png', end: 'png' };
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { bytes, type: 'image/jpeg', end: 'jpg' };
   throw new Refusal(400, 'not a report: the picture is no PNG or JPEG');
 }
 
@@ -111,23 +114,39 @@ export function issue(r, pictureUrl) {
   return { title: `${r.kind}: ${plain(r.place) || 'no place'}`, body: `${body}\n`, labels: ['bug', 'from-the-game'] };
 }
 
-async function hex(secret, text) {
+// data: text, or bytes
+async function hex(secret, data) {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return Buffer.from(await crypto.subtle.sign('HMAC', key, enc.encode(text))).toString('hex');
+  return Buffer.from(await crypto.subtle.sign('HMAC', key, typeof data === 'string' ? enc.encode(data) : data)).toString('hex');
+}
+
+// Whom the hourly limit counts: an IPv6 sender holds a whole /64, so its first four groups; an IPv4 one (also written as IPv6) itself.
+function sender(address) {
+  if (!address.includes(':')) return address;
+  if (address.includes('.')) return address.slice(address.lastIndexOf(':') + 1);
+  const [head, tail = ''] = address.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = address.includes('::') ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  return groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, '')).join(':');
 }
 
 async function file(request, env) {
   if (!env.GITHUB_TOKEN || !env.REPORTS) throw new Refusal(503, 'off');
+  // A web page cannot send this: its browser names it in Origin, and a JSON content type makes it ask first (which gets a 404 here).
+  const media = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (request.headers.has('origin') || media !== 'application/json') throw new Refusal(400, 'not a report');
   const r = check(await readCapped(request));
   const kv = env.REPORTS;
-  const same = 'same:' + (await hex(env.GITHUB_TOKEN, JSON.stringify([r.kind, r.line, r.version, r.build, r.place, r.report, r.picture?.text ?? null])));
+  const pictured = r.picture ? await hex(env.GITHUB_TOKEN, r.picture.bytes) : null;
+  const same = 'same:' + (await hex(env.GITHUB_TOKEN, JSON.stringify([r.kind, r.line, r.version, r.build, r.place, r.report, pictured])));
   const before = await kv.get(same, 'json');
   if (before) return json(201, before);
 
   // KV counts are not exact (two requests at the same instant read the same number): they hold back a flood, they are no lock.
   const now = new Date().toISOString();
-  const who = `ip:${await hex(env.GITHUB_TOKEN, request.headers.get('cf-connecting-ip') ?? 'none')}:${now.slice(0, 13)}`;
+  const who = `ip:${await hex(env.GITHUB_TOKEN, sender(request.headers.get('cf-connecting-ip') ?? 'none'))}:${now.slice(0, 13)}`;
   const day = `day:${now.slice(0, 10)}`;
   const [mine, all] = await Promise.all([kv.get(who), kv.get(day)]);
   if (Number(mine) >= LIMITS.perAddressHour || Number(all) >= LIMITS.perDay) throw new Refusal(429, 'too many');
@@ -137,7 +156,11 @@ async function file(request, env) {
   let name = null;
   if (r.picture) {
     name = `${Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('hex')}.${r.picture.end}`;
-    await kv.put(`pic:${name}`, r.picture.bytes, { expirationTtl: LIMITS.pictureKept, metadata: { type: r.picture.type } });
+    try {
+      await kv.put(`pic:${name}`, r.picture.bytes, { expirationTtl: LIMITS.pictureKept, metadata: { type: r.picture.type } });
+    } catch {
+      name = null; // a full store: the report is worth more than its picture
+    }
   }
   let made;
   try {
@@ -151,7 +174,7 @@ async function file(request, env) {
         'X-GitHub-Api-Version': '2022-11-28',
       },
       body: JSON.stringify(issue(r, name && `${new URL(request.url).origin}/p/${name}`)),
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(LIMITS.githubWait),
     });
     const got = res.status === 201 ? await res.json() : null;
     if (Number.isInteger(got?.number) && typeof got.html_url === 'string') made = { number: got.number, url: got.html_url };

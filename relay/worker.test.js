@@ -99,7 +99,7 @@ test('what is not a report answers 400 and opens nothing', async () => {
 test('too large answers 413', async () => {
   for (const body of [
     good({ report: 'x'.repeat(20001) }),
-    good({ picture: Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024)]).toString('base64') }),
+    good({ picture: Buffer.concat([PNG, Buffer.alloc(400 * 1024)]).toString('base64') }),
     'x'.repeat(LIMITS.body + 1),
   ]) {
     const { env, gh } = setup();
@@ -194,6 +194,75 @@ test('a store that fails answers, and says nothing of itself', async () => {
   const got = await send(env, good());
   assert.equal(got.status, 503);
   assert.equal(gh.calls.length, 0);
+});
+
+test('a picture is at most 400 KB, kept 30 days', async () => {
+  const { env } = setup();
+  const full = Buffer.concat([PNG, Buffer.alloc(400 * 1024 - PNG.length)]);
+  assert.equal((await send(env, good({ picture: full.toString('base64') }))).status, 201);
+  const [kept] = [...env.REPORTS.held].filter(([k]) => k.startsWith('pic:'));
+  assert.equal(kept[1].options.expirationTtl, 30 * 86400);
+});
+
+test('a picture the store does not take leaves the issue without it', async () => {
+  const { env, gh } = setup();
+  const put = env.REPORTS.put;
+  env.REPORTS.put = async (k, ...rest) => { if (k.startsWith('pic:')) throw new Error('full'); return put(k, ...rest); };
+  assert.equal((await send(env, good({ picture: PNG.toString('base64') }))).status, 201);
+  assert.ok(!gh.calls[0].body.body.includes('![picture]'));
+});
+
+test('a field far over its limit is refused by its length, before its letters are counted', async (t) => {
+  for (const [name, status] of [['line', 400], ['place', 400], ['report', 413]]) {
+    const { env } = setup();
+    assert.equal((await send(env, good({ [name]: 'x'.repeat(2 * LIMITS[name] + 1) }))).status, status, name);
+  }
+  const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('./worker.js', import.meta.url), 'utf8'));
+  assert.ok(source.indexOf('value.length > 2 * max') > 0 && source.indexOf('value.length > 2 * max') < source.indexOf('length(value) > max'));
+});
+
+test('the double check hashes the picture\'s bytes', async () => {
+  const { env, gh } = setup();
+  // the same bytes written two ways in base64 (the unused bits of the last letter) are the same report
+  const one = await send(env, good({ picture: Buffer.concat([PNG, Buffer.from([1, 2])]).toString('base64') }));
+  const written = Buffer.concat([PNG, Buffer.from([1, 2])]).toString('base64');
+  assert.ok(written.endsWith('='), written);
+  const at = written.indexOf('=') - 1;
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const other = written.slice(0, at) + abc[abc.indexOf(written[at]) + 1] + written.slice(at + 1);
+  assert.deepEqual(Buffer.from(other, 'base64'), Buffer.from(written, 'base64'));
+  assert.deepEqual(await send(env, good({ picture: other })), one);
+  assert.equal(gh.calls.length, 1);
+});
+
+test('an IPv6 sender is counted by the first four groups', async () => {
+  const { env } = setup();
+  const ips = ['2001:db8:1:2::1', '2001:db8:1:2:aaaa::', '2001:0db8:0001:0002:1:2:3:4', '2001:db8:1:2:0:0:0:9', '2001:DB8:1:2::7'];
+  for (const [i, ip] of ips.entries()) assert.equal((await send(env, good({ line: `n${i}` }), ip)).status, 201, ip);
+  assert.equal((await send(env, good({ line: 'n5' }), '2001:db8:1:2:ffff::1')).status, 429);
+  assert.equal((await send(env, good({ line: 'n5' }), '2001:db8:1:3::1')).status, 201);
+  for (let i = 0; i < 6; i++) assert.equal((await send(env, good({ line: `m${i}` }), `::ffff:198.51.100.${i}`)).status, 201, 'a v4 sender keeps its own count');
+});
+
+test('no web page can file: an Origin header, or no JSON content type, is refused', async () => {
+  const post = (env, headers) => worker.fetch(new Request('https://relay.test/report', { method: 'POST', headers, body: JSON.stringify(good()) }), env);
+  for (const headers of [
+    { 'content-type': 'application/json', origin: 'https://evil.test' }, { 'content-type': 'application/json', origin: 'null' },
+    { 'content-type': 'text/plain' }, { 'content-type': 'application/x-www-form-urlencoded' }, { 'content-type': 'application/jsonx' },
+  ]) {
+    const { env, gh } = setup();
+    assert.equal((await post(env, headers)).status, 400, JSON.stringify(headers));
+    assert.equal(gh.calls.length, 0);
+  }
+  const { env } = setup();
+  assert.equal((await post(env, { 'content-type': 'Application/JSON; charset=utf-8' })).status, 201);
+});
+
+test('GitHub is given 8 seconds, less than the game waits', async (t) => {
+  const seen = t.mock.method(AbortSignal, 'timeout');
+  const { env } = setup();
+  await send(env, good());
+  assert.deepEqual(seen.mock.calls.map((c) => c.arguments[0]), [8000]);
 });
 
 test('nothing is written to the console', async (t) => {
