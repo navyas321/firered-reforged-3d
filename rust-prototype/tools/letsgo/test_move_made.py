@@ -95,3 +95,12 @@ def test_every_move_is_given_to_one_game_or_keeps_ours_and_lets_gos_comes_first(
     assert sorted(lg_list + bd_list + ours) == list(numbers)
     # The test moves stand where the rule puts them.
     assert not set(made.MOVES) & set(made.BD_MOVES)
+
+
+def test_a_listed_move_with_an_unread_record_is_made_of_what_reads_and_names_the_rest(tmp_path):
+    # The rule today: the moves on Setup's list are made with their gaps, to be judged as they are; any other move keeps our look whole.
+    command = {'Macro': {'Name': 'SomethingNobodyReads', 'Values': []}, 'IsActive': True, 'StartFrame': 4, 'EndFrame': 9, 'group': 1}
+    assert made.make_bd(lambda number: [command], None, str(tmp_path), moves=(5,)) == [5]
+    out = json.load(open(tmp_path / 'made' / '5.json'))
+    assert out['move']['unread'] == [{'code': 'SomethingNobodyReads', 'count': 1, 'frames': [4]}] and out['move']['steps'] == []
+    assert not (tmp_path / 'made' / '6.json').exists()
