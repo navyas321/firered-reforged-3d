@@ -2680,6 +2680,9 @@ mod tests {
     /// battle-ground-white: what wears a picture chained at run time is bound a second time, once, when the picture work has stood still.
     #[test]
     fn a_picture_chained_at_run_time_is_bound_once_more_when_the_work_stands_still() {
+        use super::{Again, AGAIN_FRAMES};
+        use bevy::prelude::{Handle, Image};
+        use std::collections::HashSet;
         let picture = Handle::<Image>::default().id();
         let mut again = Again::default();
         assert!(again.step([picture], true).is_empty(), "work is left");
