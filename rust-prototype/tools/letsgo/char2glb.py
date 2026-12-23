@@ -103,6 +103,35 @@ def is_floor_pool(mat):
     return (mat.get('name') or '') == 'Yuka' and (mat.get('shader') or '').startswith('PokeDefault')
 
 
+def srgb_byte(v):
+    """A linear share (0..1) as an sRGB picture stores it."""
+    v = min(max(v, 0.0), 1.0)
+    return round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055))
+
+
+def shade_table(g, m, mat, texdir):
+    """(shaded side's picture, band picture) of an effect model's part shaded by a table of its own (`ShadowToonTable`), or None.
+    The table is a ramp by how squarely a face meets the light (white: lit, black: shade, where `Shadow_Color` multiplies the part's
+    colour: the reading already used for tree crowns). The player's character shading reads bands the other way round (red lit,
+    green shade, at how far the face is turned from the light), and takes the shaded colour from a picture."""
+    from PIL import Image
+    name = tex_name(m, mat, 'ShadowToonTable')
+    path = name and os.path.join(texdir, name + '.png')
+    if not (mat['shader'] or '').startswith('Fx') or not path or not os.path.exists(path):
+        return None
+    with Image.open(path) as img:
+        ramp = img.convert('L').transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    bands = Image.merge('RGB', [ramp, ramp.point(lambda v: 255 - v), Image.new('L', ramp.size, 0)])
+    colours = mat['colors']
+    shaded = tuple(srgb_byte(a * b) for a, b in zip(colours.get('ConstantColor01', (1, 1, 1)), colours.get('Shadow_Color', (1, 1, 1))))
+    out = []
+    for stem, picture in (('%s-bands' % name, bands), ('shaded-%02x%02x%02x' % shaded, Image.new('RGB', (4, 4), shaded))):
+        made = os.path.join(texdir, stem + '.png')
+        picture.save(made)
+        out.append(g.image(made))
+    return out[1], out[0]
+
+
 def char_extras(g, m, mat, texdir, base_tex):
     """Let's Go character / Pokemon shading for src/letsgo_material.rs (None = skip the primitive)."""
     shader = mat['shader'] or ''
@@ -136,8 +165,14 @@ def char_extras(g, m, mat, texdir, base_tex):
         # The layer baked into the colour picture is baked into its shadow picture too (eye_shade_layered): the shaded side shows the eye whole.
         path = os.path.join(texdir, SHADE_OF[base_tex] + '.png')
         shade = g.wrapped(g.image(path), mat.get('wraps', {}).get('ColSdw0Tex'))
-    return dict(kind=KIND_CHAR, shader=shader, tex=[base, shade, tex('AmbientTex'), tex('LightTblTex'), -1, -1], cloud=-1,
-                discard=0.0, blend5=False, side_uv=0, rim=[0.55, 1.0, 0.35], shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
+    light, rim = tex('LightTblTex'), [0.55, 1.0, 0.35]
+    table = shade_table(g, m, mat, texdir) if base < 0 else None
+    if table:
+        shade, light = table
+        if not mat['switches'].get('FresnelEnable'):
+            rim = [0.0, 0.0, 0.0]        # the Pokemon's edge light is not this part's: it switches none on
+    return dict(kind=KIND_CHAR, shader=shader, tex=[base, shade, tex('AmbientTex'), light, -1, -1], cloud=-1,
+                discard=0.0, blend5=False, side_uv=0, rim=rim, shadow=list(c.get('ShadowColor', (0.5, 0.5, 0.5))),
                 rim_color=list(c.get('RimColor', (1, 1, 1))), base_color=[1, 1, 1],
                 deep_color=list(c.get('DeepShadowColor', (0.49, 0.52, 0.7))), scroll=[0] * 8)
 
