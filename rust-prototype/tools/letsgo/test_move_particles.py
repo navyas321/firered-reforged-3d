@@ -206,3 +206,8 @@ def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_burst
     assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e
     still = lg_particles.emitter('made', block(floats=[(0x800, 3.0), (0x824, 4.0)]))
     assert still['count'] == 3.0 and 'per_unit' not in still
+
+
+def test_lets_gos_follow_byte_says_all_none_or_the_place():
+    # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
+    assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]
