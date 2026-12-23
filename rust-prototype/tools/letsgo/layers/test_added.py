@@ -205,3 +205,19 @@ def test_an_added_zone_says_fire_red_s_second_tileset_for_the_maker_s_wall():
     place = dict(PLACE, source="Made", tilesets=["primary/building", "secondary/pokemon_center"])
     assert make.zone(place, {"floor": "ground", "light": "room"})["tileset"] == "pokemon_center"
     assert "tileset" not in make.zone(dict(place, tilesets=[]), {"floor": "ground", "light": "room"})
+
+
+def test_a_town_s_and_a_route_s_path_tiles_are_path_floor():
+    """FireRed's sand and dirt path tiles (looked at, by tileset and number) on walked ground of an open-air place."""
+    cells = list(CELLS)
+    cells[1 * W + 1] = 0x3000 | 0x0DC      # sand path, the general tileset
+    cells[1 * W + 2] = 0x3000 | 0x0D9      # dirt path
+    cells[1 * W + 3] = 0x3000 | (640 + 0x11A)      # the Sevii tileset's own
+    cells[1 * W + 4] = 0x3000 | 0x008      # grass
+    cells[0] = 0x3400 | 0x0DC      # blocked: no floor at all
+    place = dict(PLACE, map_type="MAP_TYPE_ROUTE", cells=cells, tilesets=["primary/general", "secondary/sevii_islands_123"])
+    z = make.zone(place, {"floor": "a_grass", "light": "day"})
+    assert z["floor"][1] == " pppff" and z["floor"][0] == " " * W and z["floor_kinds"] == {"f": "a_grass", "p": "path"}
+    # indoors the same numbers are a room's tiles
+    room = make.zone(dict(PLACE, cells=cells, tilesets=["primary/general", "secondary/sevii_islands_123"]), {"floor": "woodenfloor", "light": "room"})
+    assert room["floor_kinds"] == {"f": "woodenfloor"} and "p" not in "".join(room["floor"])
