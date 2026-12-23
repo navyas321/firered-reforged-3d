@@ -1050,7 +1050,7 @@ def usual_lowest(groups, bones, bind, ibm, skin_list, clip):
 
 
 def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, flip_v=True, size_rule=None, walk_floor_pct=None,
-            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None):
+            stand=False, battle_clips=None, shiny=False, max_raise_m=0.10, files=None, shiny_out=None, measured=None):
     """stand: a person or a thing (the people's import, PM-2): the model is raised or lowered so its usual lowest point in
     its standing clip (Idle; the bind pose for a thing with no clip) is on the floor, when it is more than
     STAND_TOLERANCE_M off it (D-318). Not used for a Pokemon (MR-8), whose floor is set by the height rules below."""
@@ -1060,8 +1060,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     body) to the height to draw; overrides target_height (decision D-33).
     walk_floor_pct: optional percentile for the walk's lowest point instead of the single lowest vertex,
     for a kind on the override list (D-38: Grimer hides its slime drips under the floor while walking).
-    max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more)."""
+    max_raise_m: the most a kind that usually stands below the floor is raised onto it (10 cm; a kind on the importer's list more).
+    shiny_out: also write the shiny model there, from this one call (the pack read, its pictures unpacked and the model measured once);
+    a failure in it is returned as `shiny_error`, the plain model standing. measured: what the plain model's measuring gave ({shape, scale,
+    lift}), for the call that writes the shiny one: taken when the shiny model is of the same shape, else it is measured itself."""
     global CURRENT_PACK, CURRENT_EYE_STEPS, CURRENT_SLIDE, CURRENT_FLIP_V
+    given = dict(scale=scale, texdir=texdir, clips=clips, target_height=target_height, flip_v=flip_v, size_rule=size_rule,
+                 walk_floor_pct=walk_floor_pct, stand=stand, battle_clips=battle_clips, max_raise_m=max_raise_m)
     CURRENT_PACK = os.path.basename(pack)[:-6]
     # files: the pack's files when the caller has read them already (a kind's three conversions read its pack once); read here otherwise
     files = gfpak.read(pack) if files is None else files
@@ -1132,6 +1137,9 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     def kept(grp):
         return bones[grp['bone']]['name'] not in hidden
     mesh_nodes = []
+    # What the size and the floor are measured from: the skeleton, the meshes and each material's name and shader (not its pictures or colours).
+    shape = (m['bones'], m['groups'], m['meshes'], [(x.get('name'), x.get('shader')) for x in m['materials']])
+    known = measured if measured is not None and measured['shape'] == shape else None
     # EY-10: a Pokemon's left and right eye pair shows one frame, mirrored (a Pokemon-only rule, MR-8).
     pair_rests, pair_report = eye_pair_rests(m, texdir, flip_v) if is_pokemon_model(m) else ({}, [])
     for grp in m['groups']:
@@ -1236,11 +1244,13 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     check_m = []
     portrait = None
     envelope = None
-    if clips.get('Idle') is not None:
+    if known is None and clips.get('Idle') is not None:
         a = clips['Idle'][0]
         idle_s = round(max(1, a['frames'] - 1) / float(a['fps']), 4)
         portrait = portrait_moment(m, bones, bind, a)
-    if target_height or size_rule:
+    if known is not None:
+        scale, lift = known['scale'], known['lift']      # measured when the plain model was written
+    elif target_height or size_rule:
         # One height measure everywhere (D-34): the whole Pokemon (every PokeDefault mesh, not a flame,
         # gas or other effect; the largest mesh alone is not always the body) posed at every frame of
         # its Idle clip, and the median of those heights. The bind pose can be far off (Bulbasaur's vines
@@ -1364,7 +1374,7 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
                 if every:
                     shapes.append(np.vstack(every))
             envelope = turn_envelope(shapes, scale, lift)
-    if stand and not (target_height or size_rule):
+    if known is None and stand and not (target_height or size_rule):
         # D-318: a person or a thing stands its usual lowest point on the floor (the game stands its origin there).
         drawn_groups = []
         for grp in m['groups']:
@@ -1440,12 +1450,20 @@ def convert(pack, out, scale=0.01, texdir=None, clips=None, target_height=None, 
     for k in ('textures', 'images'):
         if not g.j[k]: del g.j[k]
     g.save(out)
+    shiny_error = None
+    if shiny_out:
+        try:
+            convert(pack, shiny_out, files=files, shiny=True, measured=dict(shape=shape, scale=scale, lift=lift), **given)
+        except MemoryError:      # the whole kind is made again alone, never left without its shiny model
+            raise
+        except Exception as e:
+            shiny_error = e
     speeds = {k: round(v[1] * scale, 3) for k, v in clips.items()}
     info_scale = scale
     return dict(throw_release=release, bones=len(bones), meshes=len(g.j['meshes']), clips=list(clips), native_speed=speeds, scale=round(info_scale, 5),
                 native_m=native_m, height=target_height, idle_s=idle_s, lift_m=round(lift, 4), float_m=float_m,
                 check_m=check_m, hidden=sorted(hidden), unraised_m=unraised, walk_low_m=walk_low,
-                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, ride_top_m=ride_top, portrait=portrait, envelope=envelope, eye_pairs=pair_report)
+                walk_touch_m=walk_touch, field_low_m=field_low, ride_low_m=ride_low, ride_top_m=ride_top, portrait=portrait, envelope=envelope, eye_pairs=pair_report, shiny_error=shiny_error)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
