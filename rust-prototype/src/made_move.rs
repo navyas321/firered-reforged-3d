@@ -1297,6 +1297,25 @@ mod tests {
         assert!(turning[0] > plain[0] + 0.5 && turning[2] > plain[2] + 0.5, "{plain:?} {turning:?}");
     }
 
+    /// A particle system sent to an effect model stands where that model stands at that frame, and stays there.
+    #[test]
+    fn a_particle_sent_to_a_model_stands_where_the_model_does() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+                {"at":10,"to":10,"do":"particle_to_model","handle":1,"model":19},
+                {"at":20,"to":20,"do":"model_move","handle":19,"pos":[900,0,0],"relative":0}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{"m":"m.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.sprites(f, anchor)[0].pos;
+        assert!((at(5.)[2] - 1.).abs() < 1e-4, "at the user first");
+        assert!((at(15.)[2] + 2.).abs() < 1e-4 && (at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
+    }
+
     #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {

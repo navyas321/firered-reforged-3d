@@ -85,3 +85,9 @@ def test_a_special_turn_gives_who_turns_and_the_spot_it_turns_to():
 def test_record_0x47_turns_a_particles_auto_turn_on():
     made_step = lg.step(lg.timeline.Record(0, 66, 66, 2, 0x47, struct.pack('<I', 1)))
     assert made_step == {'at': 66, 'to': 66, 'do': 'particle_auto_turn', 'handle': 2, 'on': 1, 'likely': True}
+
+
+def test_a_particle_to_a_model_names_the_models_group():
+    params = struct.pack('<I', 19) + b'locator'.ljust(36, b'\0')
+    made_step = lg.step(lg.timeline.Record(0, 11, 11, 0x14, 0x3c, params))
+    assert made_step == {'at': 11, 'to': 11, 'do': 'particle_to_model', 'handle': 0x14, 'model': 19, 'likely': True}
