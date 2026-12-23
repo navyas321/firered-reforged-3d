@@ -189,3 +189,13 @@ def test_where_no_cells_near_the_gate_part_the_ways_they_are_parted_farther_off(
     one = case("cut", road, {"trees": [[40, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:79,0": (79, 0)}, {})
     assert close.widen([one]) == []
     assert not close._flood(road - {tuple(c) for c in one["layer"]["trees"]}, {(0, 0)}) & {(79, 0)}
+
+
+def test_a_pad_inside_the_zone_is_a_way_the_gate_has_to_shut_too():
+    """Silph Co: two rooms no floor joins, and a pad from one into the other."""
+    floor_ = {(x, 0) for x in range(10) if x not in (4, 5)}
+    one = case("cardkey", floor_, {"gates": [{"cells": [[2, 0]], "model": None, "make": "barrier"}], "cells": {}}, {"warp:0,0": (0, 0), "warp:9,0": (9, 0)}, {},
+               gate="cardkey", pads=[((3, 0), (6, 0))])
+    assert close.widen([one]) == []
+    shut = {tuple(c) for g in one["layer"]["gates"] for c in g["cells"]}
+    assert not close._flood(floor_ - shut, {(0, 0)}, [((3, 0), (6, 0))]) & {(9, 0)}

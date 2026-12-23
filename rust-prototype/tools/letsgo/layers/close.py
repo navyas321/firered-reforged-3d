@@ -9,7 +9,7 @@ import anchors
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
 
 
-def cut(floor, sources, sinks, allowed):
+def cut(floor, sources, sinks, allowed, pads=()):
     """The smallest set of `allowed` cells of `floor` without which no walk leads from a source to a sink: set() where none does already,
     None where no set of allowed cells parts them. A max flow; `allowed` may weigh its cells, the lightest set is taken."""
     sources, sinks = sources & floor, sinks & floor
@@ -27,6 +27,9 @@ def cut(floor, sources, sinks, allowed):
         for dx, dy in STEPS:
             if (x + dx, y + dy) in floor:
                 edge(("out", (x, y)), ("in", (x + dx, y + dy)), big)
+    for a, b in pads:  # a pad inside the zone: from its cell to where it sets one down
+        if a in floor and b in floor:
+            edge(("out", a), ("in", b), big)
     for c in sources:
         edge("s", ("in", c), big)
     for c in sinks:
@@ -107,14 +110,14 @@ def stands_on(place, layer):
     return shut
 
 
-def _flood(floor, sources):
+def _flood(floor, sources, pads=()):
     reached, todo = set(sources & floor), deque(sources & floor)
     while todo:
         x, y = todo.popleft()
-        for dx, dy in STEPS:
-            if (x + dx, y + dy) in floor and (x + dx, y + dy) not in reached:
-                reached.add((x + dx, y + dy))
-                todo.append((x + dx, y + dy))
+        for to in [(x + dx, y + dy) for dx, dy in STEPS] + [b for a, b in pads if a == (x, y)]:
+            if to in floor and to not in reached:
+                reached.add(to)
+                todo.append(to)
     return reached
 
 
@@ -149,12 +152,13 @@ def widen_one(case):
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
     left, more = [], set()
+    pads = case.get("pads", ())
     for i, mine in enumerate(cells):
         others = apart[i] - mine
-        got = cut(floor - more, mine, others, weight)
+        got = cut(floor - more, mine, others, weight, pads)
         if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
             far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay}
-            got = cut(floor - more, mine, others, far)
+            got = cut(floor - more, mine, others, far, pads)
         if got is None:
             left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
@@ -163,7 +167,7 @@ def widen_one(case):
                 continue
             own_side = mine | ({tuple(layer["cells"][ident])} & floor)
             x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
-            kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1})
+            kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
             if kept is not None:
                 mine, got = own_side, kept
         for ident, reaching in sorted(case["things"].items()):  # what FireRed keeps from this side and Let's Go already has beyond the gap
@@ -171,7 +175,7 @@ def widen_one(case):
                 continue
             x, y = layer["cells"][ident]
             beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
-            wider = cut(floor - more, mine, beyond, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1})
+            wider = cut(floor - more, mine, beyond, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
             if wider is not None:
                 others, got = beyond, wider
         more |= got
@@ -193,7 +197,7 @@ def widen_one(case):
         if what:  # FireRed has it there for good: it stands so, whatever the gate does
             layer.setdefault("blocked", []).append({"cell": list(c), "what": what})
     open_floor = floor - more
-    regions = [_flood(open_floor, c) for c in cells]
+    regions = [_flood(open_floor, c, pads) for c in cells]
     pocket = open_floor - set().union(*regions) if regions else open_floor
     walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
