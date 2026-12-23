@@ -69,6 +69,16 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
+    /// The nurse's script waits on her machine (FLDEFF_POKECENTER_HEAL).
+    pub(super) fn healing(&self) -> bool {
+        matches!(self.waiting, Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_heal(&mut self, on: bool) {
+        self.waiting = on.then_some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
+    }
+
     /// A trade's chooser took the boxed Pokemon at (box, place).
     pub(super) fn set_trade_from(&mut self, b: usize, i: usize) {
         self.trade_from = Some((b, i));

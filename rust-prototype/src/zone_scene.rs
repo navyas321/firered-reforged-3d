@@ -159,6 +159,12 @@ pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut s
     *read = zone;
 }
 
+/// The healing machine's steps on the player its model came with.
+#[derive(Component)]
+pub(super) struct MachineNodes(Vec<AnimationNodeIndex>);
+
+pub(super) fn play_machines() {}
+
 /// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
 const AT_DOOR: f32 = 1.2;
 
@@ -406,6 +412,29 @@ mod tests {
         let heights: Vec<f32> = w.query::<(&presentation::NpcPart, &Transform)>().iter(w).filter(|(p, _)| p.id == 1).map(|(_, t)| t.translation.y).collect();
         assert_eq!(heights.len(), 1, "the ball is drawn once");
         assert!((heights[0] - (0.49 + 0.25)).abs() < 0.01, "on the table: {}", heights[0]);
+    }
+
+    /// The nurse's heal plays the machine's steps (`l`, `r`, `s`) once each time; nothing else moves them.
+    #[test]
+    fn the_nurses_heal_plays_the_machines_steps() {
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        app.add_systems(PostUpdate, play_machines);
+        let nodes: Vec<AnimationNodeIndex> = (1..4).map(AnimationNodeIndex::new).collect();
+        let machine = app.world_mut().spawn((AnimationPlayer::default(), MachineNodes(nodes.clone()))).id();
+        let mut playing = |app: &mut App, heals: bool| {
+            app.world_mut().resource_mut::<crate::field_screen::Field>().wait_for_heal(heals);
+            app.update();
+            let p = app.world().get::<AnimationPlayer>(machine).unwrap();
+            nodes.iter().filter_map(|&n| p.animation(n)).map(|a| a.seek_time()).collect::<Vec<_>>()
+        };
+        assert_eq!(playing(&mut app, false), [0f32; 0], "no heal: nothing");
+        assert_eq!(playing(&mut app, true), [0., 0., 0.], "the heal: all three");
+        for &n in &nodes {
+            app.world_mut().get_mut::<AnimationPlayer>(machine).unwrap().animation_mut(n).unwrap().set_seek_time(0.5);
+        }
+        assert_eq!(playing(&mut app, true), [0.5, 0.5, 0.5], "while it lasts they run on");
+        playing(&mut app, false);
+        assert_eq!(playing(&mut app, true), [0., 0., 0.], "a second heal starts them over");
     }
 
     /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.
