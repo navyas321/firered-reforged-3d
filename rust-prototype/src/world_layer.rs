@@ -1300,7 +1300,7 @@ mod tests {
     fn the_things_the_maker_stands_are_blocked_the_pc_answers_and_a_made_door_leads_on() {
         let (zones, mut layers, present) = made();
         layers[0].stands = vec![Cell(1, 1)];
-        layers[0].pc = Some(Pc { cell: Cell(3, 1) });
+        layers[0].pc = Some(Pc { cell: Cell(3, 1), from: None });
         layers[0].doors_made = vec![DoorMade { cell: Cell(0, 2), event: "warp:9,0".into(), to: None }];
         let mut present = present;
         present.maps[0].warps[0].map = "house".into();
