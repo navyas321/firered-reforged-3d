@@ -2769,6 +2769,19 @@ mod tests {
         assert!((of(r#","alpha_gain":true"#) - 0.8).abs() < 1e-6);
     }
 
+    /// The fade by how a surface faces the eye: an emitter's two numbers are read where the maker gives them (it gives none while the
+    /// reading is switched off), and its mesh can then be given the normals the fade is taken from.
+    #[test]
+    fn a_mesh_that_fades_by_how_it_faces_the_eye_has_its_numbers_and_its_normals() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1]{more}}}"#)).files["f"][0].fade_face;
+        assert_eq!((of(""), of(r#","fade_face":[0.25,0.75]"#)), (None, Some([0.25, 0.75])));
+        // Two triangles of one floor, and a point no triangle holds.
+        let mesh = MeshData { pos: vec![[0., 0., 0.], [1., 0., 0.], [0., 0., -1.], [1., 0., -1.], [5., 5., 5.]], uv: vec![[0., 0.]; 5], tris: vec![0, 1, 2, 2, 1, 3] };
+        let normals = mesh_normals(&mesh);
+        assert!(normals[..4].iter().all(|n| *n == [0., 1., 0.]), "{normals:?}");
+        assert_eq!((normals.len(), normals[4]), (5, [0., 0., 1.]));
+    }
+
     /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
     #[test]
     fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
