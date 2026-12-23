@@ -235,7 +235,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Pallet Town: OAK's lab does not look like the lab in Let's Go: the starters' table, the floor and the machines are other things, much of the furniture is missing, the bookcase is a blank grey slab and a picture hangs clear of the wall.
 - Maps: In one of Fuchsia City's zoo pens a square blocky head sits in the pond.
 - Maps: Seen from Route 5, the tall building far off in Saffron City is a blank grey block.
-- Maps: The Pokémon Centers do not look like the ones in Let's Go: the walls, floor, nurse's screen, table and seats are other pieces, and the lamps, posters and flowers are missing.
+- Maps: The Pokémon Centers do not look like the ones in Let's Go: red boards hide the orange wall, the nurse's big screen is an empty frame, a ball lamp is missing and the other hangs off the counter, the healing machine sits in the counter top, and the room is darker.
 - Maps: Many rooms lack furniture and wall details that Let's Go has, or show plainer ones, and some things in rooms are plain blocks (the Celadon Hotel's screen, the S.S. ANNE's kitchen counters).
 - Maps: Many signs outdoors are a plain board or another town's sign.
 - Maps: Some mountainsides are rows of single rocks with gaps, and some routes lie in flat steps.
