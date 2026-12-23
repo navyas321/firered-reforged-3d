@@ -208,7 +208,8 @@ pub fn keep(game: &mut Game, world: &World, data: &Data, state: &State, fit: &dy
     if game.motion.is_some() {
         return;
     }
-    let wet = surfable_behavior(world.map(&game.map).behavior(game.position));
+    let here = world.map(&game.map);
+    let wet = surfable_behavior(here.behavior(game.position)) || here.water_door(game.position);
     // GetAdjustedInitialTransitionFlags' first cases: in cruise mode (FLAG_SYS_CRUISE_MODE, SYS_FLAGS + 0x2) on a map whose type is not MAP_TYPE_INDOOR (overworld.c 880: the map's type, not the drawn-indoor flag the scenery option flips) he is on foot;
     // on the Seafoam Islands' B3F and B4F surfable water (MetatileBehavior_IsSurfableInSeafoamIslands, overworld.c 898-908) he comes in on
     // foot, and only a fall onto it puts him on the water (FallWarpEffect_7 (field_effect.c 1283-1287, run by FieldCB_FallWarpExit, 1155): field_screen.rs).

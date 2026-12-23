@@ -238,7 +238,8 @@ impl Zone {
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
         for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
             for &at in &door.cells {
-                let i = index(at).filter(|i| walked(*i)).ok_or_else(|| format!("Zone {}: a door on a cell that is not walked, {at:?}", self.zone))?;
+                // A door's cells are walked or water (D-1543): one on water is taken surfing, its height stopping one on foot.
+                let i = index(at).filter(|i| walked(*i) || cells[*i] == WATER).ok_or_else(|| format!("Zone {}: a door on a cell that is neither walked nor water, {at:?}", self.zone))?;
                 behaviors[i] = door.dir.map_or(DOOR_ANY_STEP, arrow);
                 warps.push(Warp { at, map: door.to.clone(), to: door.arrive, source_index: warps.len(), to_indoor: None });
                 faces.push(door.face.step());
