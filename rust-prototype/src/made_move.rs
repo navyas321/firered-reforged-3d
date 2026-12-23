@@ -1252,6 +1252,21 @@ mod tests {
         assert!((turned.abs() - std::f32::consts::PI).abs() < 1e-4, "{turned}");
     }
 
+    /// A turn to the special spot 1 is a turn to the other side, the user's and the target's alike; another spot is not known.
+    #[test]
+    fn a_special_turn_to_spot_one_faces_the_other_side() {
+        let aside = |who: usize, _: u32| {
+            if who == 0 { Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI } } else { Anchor { pos: [3., 1., -2.], yaw: 0. } }
+        };
+        let turn = |who: u32, spot: u32| {
+            let text = format!(r#"{{"format":1,"move":{{"rate":30,"end":90,"steps":[{{"at":0,"to":0,"do":"turn_special","who":{who},"spot":{spot}}}]}},"files":{{}}}}"#);
+            Made::parse(&text).expect("the made-up move reads").stage(30., aside).turn[who as usize][1]
+        };
+        assert!((turn(0, 1) + std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert!((turn(1, 1) + std::f32::consts::FRAC_PI_4).abs() < 1e-5);
+        assert!(turn(0, 2).abs() < 1e-5);
+    }
+
     #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {
