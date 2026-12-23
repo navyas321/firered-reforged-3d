@@ -48,8 +48,15 @@ def bodies(parts, origin):
         made.setdefault(find(i), {'name': name, 'faces': []})['faces'].append(t)
     for body in made.values():
         xs, ys, zs = ([p[i] for t in body['faces'] for p in t] for i in range(3))
-        body.update(box=(min(xs), min(zs), max(xs), max(zs)), bottom=min(ys), top=max(ys))
+        body.update(box=(min(xs), min(zs), max(xs), max(zs)), bottom=min(ys), top=max(ys),
+                    spans=[(min(a[0], b[0], c[0]) - SAME / 2, max(a[0], b[0], c[0]) + SAME / 2, min(a[2], b[2], c[2]) - SAME / 2,
+                            max(a[2], b[2], c[2]) + SAME / 2, (a, b, c)) for a, b, c in body['faces']])
     return list(made.values())
+
+
+def heights_at(body, x, z):
+    """The heights of `body`'s faces straight over or under (x, z); a face is asked only where its own ground holds the point."""
+    return [h for h in (height_under(t, x, z) for x0, x1, z0, z1, t in body['spans'] if x0 <= x <= x1 and z0 <= z <= z1) if h is not None]
 
 
 def stand_points(parts, origin, heights=None):
@@ -71,7 +78,7 @@ def stand_points(parts, origin, heights=None):
         box = b['box']
         if not (box[0] <= x <= box[2] and box[1] <= z <= box[3]):
             return []
-        return [h for h in (height_under(t, x, z) for t in b['faces']) if h is not None and top - UNDER - 1e-6 <= h <= top + 1e-6]
+        return [h for h in heights_at(b, x, z) if top - UNDER - 1e-6 <= h <= top + 1e-6]
 
     found = []
     for body in every:
@@ -103,7 +110,7 @@ def stand_points(parts, origin, heights=None):
         for b in kept:
             x, z = middle(b)
             near = [o for o in every if o['box'][0] - SAME <= x <= o['box'][2] + SAME and o['box'][1] - SAME <= z <= o['box'][3] + SAME]
-            tops = [h for o in near for h in [height_under(t, x, z) for t in o['faces']] if h is not None and h <= b['reach'] + 1e-6]
+            tops = [h for o in near for h in heights_at(o, x, z) if h <= b['reach'] + 1e-6]
             out.setdefault(holder['name'], []).append([round(x, 2), round(max(tops), 2), round(z, 2)])
     for name, points in out.items():      # along the holder's longer side
         along = 0 if max(p[0] for p in points) - min(p[0] for p in points) >= max(p[2] for p in points) - min(p[2] for p in points) else 2
