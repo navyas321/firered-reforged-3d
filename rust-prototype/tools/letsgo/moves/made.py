@@ -52,6 +52,18 @@ def models_of(move, held):
     return out
 
 
+def states_of(models, held):
+    """{name a `model` step gives: the motions its .glb holds, in its order} for the models of `models` that hold more than one."""
+    clips = {m['file']: m['clips'] for m in held.values() if m.get('clips')}
+    return {name: clips[file] for name, file in models.items() if file in clips}
+
+
+def has_state(step, steps, states):
+    """Whether a `model_state` step names a motion its model holds."""
+    model = next((m for m in steps if m['do'] == 'model' and m.get('handle') == step.get('handle')), None)
+    return step['do'] == 'model_state' and bool(model) and step.get('state') in (states or {}).get(model['file'], ())
+
+
 def animated_of(models, held):
     """The .glb files of `models` (models_of's) that carry an animation of their own."""
     moving = {m['file'] for m in held.values() if m.get('animation')}
@@ -145,7 +157,7 @@ def own_clip(step, steps):
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 
-def lacks(move, files, models):
+def lacks(move, files, models, states=None):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
@@ -154,7 +166,7 @@ def lacks(move, files, models):
         if do == 'sound':
             if not step.get('waves'):
                 out.add('a sound not made')
-        elif do in ('model_clip', 'model_state') and own_clip(step, move['steps']):
+        elif do in ('model_clip', 'model_state') and (own_clip(step, move['steps']) or has_state(step, move['steps'], states)):
             pass
         elif do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
                 do == 'turn_special' and step.get('spot') == 1) and not (
@@ -179,7 +191,7 @@ def lacks(move, files, models):
 
 def whole_list(numbers, lets_go_has, diamond_has, read):
     """(Let's Go's, Brilliant Diamond's) moves Setup's list takes once it is widened: each game's own (`split`) that are whole.
-    `read(number, game)` gives (move, files, models), game 'lgpe' or 'bdsp'; one that does not read keeps our look."""
+    `read(number, game)` gives (move, files, models) and, of a model with more motions than one, `states_of`'s; game 'lgpe' or 'bdsp'; one that does not read keeps our look."""
     lists = split(numbers, lets_go_has, diamond_has)
     out = []
     for game, own in zip(('lgpe', 'bdsp'), lists):
@@ -388,13 +400,14 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made = merge(move, records, manifest['particles'])
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
+            made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
-        if gated and lacks(made['move'], made['files'], made['models']):
+        if gated and lacks(made['move'], made['files'], made['models'], made['states']):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:

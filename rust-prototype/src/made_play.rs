@@ -33,7 +33,9 @@ pub(super) struct MadeTwo;
 pub(super) struct MadeModel {
     handle: u32,
     file: String,
-    /// Its own animation, where it has one, and where that stands (seconds).
+    /// The motion that plays (0: its own).
+    motion: usize,
+    /// That motion's animation, where the model has one, and where that stands (seconds).
     clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
     secs: f32,
 }
@@ -43,14 +45,15 @@ pub(super) fn pose(
     mut c: Commands,
     models_up: Query<(Entity, &MadeModel)>,
     children: Query<&Children>,
-    mut players: Query<(&mut AnimationPlayer, Has<AnimationGraphHandle>)>,
+    mut players: Query<(&mut AnimationPlayer, Option<&AnimationGraphHandle>)>,
 ) {
     for (root, model) in &models_up {
         let Some((graph, node)) = &model.clip else { continue };
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
-            if !worn {
+            if worn.is_none_or(|w| w.0 != *graph) {
                 c.entity(part).try_insert(AnimationGraphHandle(graph.clone()));
+                player.stop_all();
             }
             // Past its end it holds its last pose.
             let active = player.play(*node);
@@ -188,21 +191,27 @@ pub(super) fn draw(
             c.entity(e).despawn();
         }
     }
+    // The animation of a model's motion, held at the moment `pose` seeks to.
+    let mut motion = |file: &str, clip: usize| {
+        let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
+        (graphs.add(graph), node)
+    };
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
             Some((_, mut was, mut transform)) => {
                 was.secs = s.secs.unwrap_or(0.);
+                if was.motion != s.clip && was.clip.is_some() {
+                    was.motion = s.clip;
+                    was.clip = Some(motion(&s.file, s.clip));
+                }
                 *transform = place;
             }
             None => {
                 let path = format!("letsgo_effects/{}", s.file);
-                let clip = s.secs.map(|_| {
-                    let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(0).from_asset(path.clone())));
-                    (graphs.add(graph), node)
-                });
+                let clip = s.secs.map(|_| motion(&s.file, s.clip));
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
-                c.spawn((MadeModel { handle: s.handle, file: s.file, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place));
+                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place));
             }
         }
     }

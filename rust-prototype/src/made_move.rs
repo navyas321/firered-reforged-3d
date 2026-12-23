@@ -57,6 +57,8 @@ pub struct Step {
     pub ease: u32,
     /// A Pokemon's clips run this many times as fast.
     pub speed: f32,
+    /// The motion a model is asked for (`model_state`), by name.
+    pub state: String,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
     /// The radial blur's takes (`blur`).
@@ -206,6 +208,9 @@ struct File {
     /// Those of them that have an animation of their own.
     #[serde(default)]
     animated: Vec<String>,
+    /// The motions, in the .glb's order, of each model that holds more than its own.
+    #[serde(default)]
+    states: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +223,7 @@ pub struct Made {
     pub files: HashMap<String, Vec<Emitter>>,
     pub models: HashMap<String, String>,
     animated: Vec<String>,
+    states: HashMap<String, Vec<String>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -229,7 +235,8 @@ pub struct Model {
     /// Radians about x, y and z, turned y first, then x, then z (guessed: the order is not read).
     pub rot: [f32; 3],
     pub scale: [f32; 3],
-    /// Where its own animation stands, in seconds since its step began; `None`: it has none.
+    /// The motion of its .glb that plays (0: its own), and where that stands, in seconds since it began; `None`: it has none.
+    pub clip: usize,
     pub secs: Option<f32>,
 }
 
@@ -490,7 +497,7 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated })
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -790,6 +797,15 @@ impl Made {
             if held("model_visible").is_some_and(|p| p.visible == 0) {
                 continue;
             }
+            // The motion it was last asked for, by name: one of the .glb's, or the model's own name for its own.
+            let (mut clip, mut began) = (0, s.at);
+            let own = s.file.rsplit('/').next().and_then(|n| n.split('.').next()).unwrap_or_default();
+            for p in self.steps.iter().filter(|p| p.what == "model_state" && p.handle == s.handle && p.at <= frame) {
+                let named = self.states.get(&s.file).and_then(|list| list.iter().position(|n| *n == p.state));
+                if let Some(index) = named.or_else(|| (p.state == own).then_some(0)) {
+                    (clip, began) = (index, p.at);
+                }
+            }
             let (pos, yaw) = self.placed("model", s.handle, frame, &anchor);
             // A turn that is relative adds to the one before it.
             let mut turn = [0.; 3];
@@ -807,7 +823,8 @@ impl Made {
                 pos,
                 rot: [x, yaw + y, z],
                 scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
-                secs: self.animated.contains(file).then(|| (frame - s.at) / self.rate),
+                clip,
+                secs: self.animated.contains(file).then(|| (frame - began) / self.rate),
             });
         }
         out
@@ -1639,6 +1656,25 @@ mod tests {
         let at = |f: f32| m.stage(f, anchor);
         assert_eq!((at(12.).tint, at(12.).on_backdrop), ([0., 0., 0., 1.], true));
         assert_eq!(at(35.).tint[3], 0.);
+    }
+
+    /// A model asked for another of its motions by name plays it from that frame; a name it does not hold changes nothing.
+    #[test]
+    fn a_model_plays_the_motion_the_move_names() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"model","handle":3,"file":"made/hand.gfbmdl"},
+                {"at":15,"to":15,"do":"model_state","handle":3,"state":"hand_open"},
+                {"at":30,"to":30,"do":"model_state","handle":3,"state":"hand_none"},
+                {"at":45,"to":45,"do":"model_state","handle":3,"state":"hand"}]},
+              "files":{},"models":{"made/hand.gfbmdl":"models/hand.glb"},"animated":["models/hand.glb"],
+              "states":{"made/hand.gfbmdl":["Play","hand_open"]}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.models(f, anchor).remove(0);
+        assert_eq!((at(3.).clip, at(3.).secs), (0, Some(0.1)));
+        assert_eq!((at(36.).clip, at(36.).secs), (1, Some(0.7)));
+        assert_eq!((at(48.).clip, at(48.).secs), (0, Some(0.1)));
     }
 
     /// The user asked for an attack's clip by its number (30 to 42) attacks then; an attack step, where there is one, says when.

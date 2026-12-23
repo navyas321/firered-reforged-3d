@@ -69,7 +69,7 @@ A reader passes over keys and kinds it does not know.
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model |
 | `model_light` | handle, `dir` | the direction a model is lit from |
-| `model_state`, `model_clip` | handle, file or state or index | which animation it plays |
+| `model_state`, `model_clip` | handle, file or state or index | which animation it plays; a state is a motion named after the model, held in its .glb (`states`: model to motions, in the .glb's order) |
 | `cry` | who | the Pokemon's voice, its cry (Let's Go's 0x74, likely) |
 | `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |

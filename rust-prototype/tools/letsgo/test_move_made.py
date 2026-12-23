@@ -232,3 +232,13 @@ def test_a_pokemon_let_off_the_ground_is_moved_in_height_and_leaves_nothing_out(
 def test_the_radial_blur_and_the_backdrops_switch_leave_nothing_out():
     steps = [{'do': 'blur_on', 'at': 1, 'to': 1, 'visible': 1}, {'do': 'blur', 'at': 2, 'to': 4}, {'do': 'background', 'at': 5, 'to': 5, 'visible': 0}]
     assert made.lacks({'steps': steps, 'unread': []}, {}, {}) == []
+
+
+def test_a_model_asked_for_a_state_it_has_is_whole():
+    steps = [{'do': 'model', 'at': 1, 'to': 50, 'handle': 3, 'file': 'x/made.gfbmdl'},
+             {'do': 'model_state', 'at': 9, 'to': 9, 'handle': 3, 'state': 'made_open'}]
+    move, models = {'steps': steps, 'unread': []}, {'x/made.gfbmdl': 'models/made.glb'}
+    assert made.lacks(move, {}, models, {'x/made.gfbmdl': ['Play', 'made_open']}) == []
+    assert made.lacks(move, {}, models, {'x/made.gfbmdl': ['Play', 'made_shut']}) == ['step model_state']
+    held = {'made': {'file': 'models/made.glb', 'complete': True, 'clips': ['Play', 'made_open']}}
+    assert made.states_of(models, held) == {'x/made.gfbmdl': ['Play', 'made_open']}
