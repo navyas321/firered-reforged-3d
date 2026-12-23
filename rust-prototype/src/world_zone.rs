@@ -83,6 +83,12 @@ pub struct Spot {
     pub id: String,
     pub kind: String,
     pub cell: Cell,
+    /// A mover's way: 0 north, 1 south, 2 west, 3 east, 4 stops.
+    #[serde(default)]
+    pub way: u8,
+    /// A mover's kind: 0 a floor's arrow, 1 a water current, 2 ice.
+    #[serde(default, rename = "type")]
+    pub floor: u8,
 }
 
 /// One zone as `zones/<zone>.json` holds it (what the game reads of it).
@@ -464,6 +470,33 @@ mod tests {
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
+    }
+
+    /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one
+    /// who steps on it its way until a stop tile, ice carries him on the way he stepped, and a current's numbers are not yet known.
+    #[test]
+    fn a_zone_s_moving_floors_carry_the_player() {
+        let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, way, floor };
+        let after = |spots: Vec<Spot>, from: Cell, step: Cell| {
+            let mut floor = zone("floor", &["......."; 7]);
+            floor.spots = spots;
+            let world = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+            let mut game = Game::new(&world, "floor");
+            (game.position, game.previous) = (from, ("floor".into(), from));
+            walk(&mut game, &world, step);
+            game.position
+        };
+        let middle = Cell(3, 3);
+        for (way, carried) in [(0, NORTH), (1, SOUTH), (2, WEST), (3, EAST)] {
+            // Stepped onto from the side, across the way the arrow points.
+            let step = if carried.0 == 0 { EAST } else { SOUTH };
+            let from = Cell(middle.0 - step.0, middle.1 - step.1);
+            let stop = middle.offset(carried).offset(carried);
+            assert_eq!(after(vec![mover(middle, way, 0), mover(stop, 4, 0)], from, step), stop, "way {way}");
+        }
+        let ice = [2, 3, 4].map(|x| mover(Cell(x, 3), 0, 2)).to_vec();
+        assert_eq!(after(ice, Cell(1, 3), EAST), Cell(5, 3), "put down on the first cell past the ice");
+        assert_eq!(after(vec![mover(middle, 0, 1)], Cell(2, 3), EAST), middle, "a current is no floor to be carried by");
     }
 
     #[test]
