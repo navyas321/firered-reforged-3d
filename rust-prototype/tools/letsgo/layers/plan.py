@@ -238,7 +238,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     fr_pairs = [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
     drops, _ = fr_drops.lay(ledges, fr_pairs, zone["walked"], zone["ledges"], tuple(zone_from),
                                  list(made.cells.values()) + [tuple(d["cell"]) for d in doors_made],
-                                 [tuple(d["arrive"]) for d in data[zone_id].get("doors", []) if d.get("arrive")] + [tuple(c) for j in data[zone_id].get("joins", []) for c in j.get("cells", [])])
+                                 fr_drops.ways_in(data[zone_id], zone["walked"]))
     blocked += [(c, "fence") for c in sorted(drops)]  # seen as a low fence one hops: the maker has no ledge piece, and nothing shuts unseen
     zone["walked"] -= set(drops)
     walls = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#" and (part is None or inside((x, z)))} - {c for c, _ in blocked} - set(stands) - set(made.trees)
