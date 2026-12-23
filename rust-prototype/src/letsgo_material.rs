@@ -956,6 +956,7 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
             KIND_TREE => [1, 3, 4].into_iter().filter_map(slot).collect(),
             KIND_CHAR => slot(3).into_iter().collect(),
             _ if own_shading(lg) > 1.5 => [3, 4].into_iter().filter_map(slot).collect(),
+            _ if glint_slot(lg).is_some() => glint_slot(lg).and_then(slot).into_iter().collect(),
             _ => Vec::new(),
         };
         for t in ramps {
@@ -1148,6 +1149,9 @@ pub(super) fn swap(
         lg_images.shown.extend(tex.iter().flatten().chain(cloud.iter()).map(|t| t.id()));
         if own_shading(lg) > 1.5 {
             lg_images.clamp.extend([&tex[3], &tex[4]].into_iter().flatten().map(|t| t.id()));      // the two ramps are read clamped
+        }
+        if let Some(at) = glint_slot(lg) {
+            lg_images.clamp.extend(tex[at].iter().map(|t| t.id()));
         }
         if kind == KIND_TREE || kind == KIND_CHAR {
             for t in [&tex[1], &tex[3], &tex[4]].into_iter().flatten().filter(|_| kind == KIND_TREE).chain(tex[3].iter().filter(|_| kind == KIND_CHAR)) {
@@ -1649,6 +1653,11 @@ fn edge_says(lg: &serde_json::Value) -> f32 {
 /// 2.0.0: what `base.w` says, which no kind reads otherwise: 2 the shadow ramp is flat white (make_zone: `flat`), 1 it is not.
 fn flat_says(lg: &serde_json::Value) -> f32 {
     if lg["flat"].as_u64() == Some(1) { 2. } else { 1. }
+}
+
+/// 2.0.0: the slot of a flat-ramp rock's or cliff's light ramp (make_zone puts it in 2, which no cliff's shading reads otherwise).
+fn glint_slot(lg: &serde_json::Value) -> Option<usize> {
+    (lg["flat"].as_u64() == Some(1) && lg["kind"].as_u64() == Some(2)).then_some(2)
 }
 
 /// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's

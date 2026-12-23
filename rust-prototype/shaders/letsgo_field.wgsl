@@ -462,11 +462,17 @@ fn gleam(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // Let's Go's shading where the material's shadow ramp is flat white (ground, cliffs, rocks: make_zone `flat`): no face is shaded by its
 // direction; the picture stands as bright as the scene's sun-lit white, and only a cast shadow takes it toward the shadow colour. As
-// object_shading with a flat ramp; the light ramp these name is not drawn here.
+// object_shading with a flat ramp. A rock or a cliff that names a light ramp has it in slot 2 and its light colour in `deep` (black where
+// there is none), added where the ramp says: on faces turned almost straight at the light.
 fn flat_shading(pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
     let l = char_light(pbr_input);
-    return col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open) * (l.full / lg.light_ref);
+    var high = 0.0;
+    if (lg.kind == KIND_CLIFF && (lg.flags & F_T2) != 0u) {
+        high = srgb_encode(textureSampleLevel(t2_tex, t2_smp, vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5), 0.0).rgb).r;
+    }
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), l.open);
+    return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
 }
 
 // Let's Go character shading (BL-2946): see the top of this file.
