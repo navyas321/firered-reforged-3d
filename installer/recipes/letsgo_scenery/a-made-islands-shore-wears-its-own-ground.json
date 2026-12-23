@@ -1,8 +1,6 @@
 {
   "id": "a-made-islands-shore-wears-its-own-ground",
   "areas": [
-    "berry_forest",
-    "birth_island_exterior",
     "bond_bridge",
     "cape_brink",
     "five_island",
@@ -15,20 +13,13 @@
     "one_island",
     "outcast_island",
     "resort_gorgeous",
-    "ruin_valley",
-    "sevault_canyon",
-    "sevault_canyon_entrance",
-    "seven_island",
     "seven_island_trainer_tower",
-    "six_island",
     "tanoby_ruins",
     "three_isle_port",
     "treasure_beach",
-    "two_island",
-    "water_labyrinth",
-    "water_path"
+    "two_island"
   ],
-  "changes": "On the islands made by rule, the face under the water's edge took the cliff's dark rock under sand and lawn alike, a black line along Treasure Beach's sand. It now wears the ground over it: sand under sand.",
+  "changes": "On the islands made by rule, the face under the water's edge took the cliff's dark rock under sand too, a black line along Treasure Beach's sand. Sand now stands on a sand face.",
   "gains": "no dark rock strip under a sand beach",
   "at": "1.4.1"
 }
