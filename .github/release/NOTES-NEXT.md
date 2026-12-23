@@ -272,8 +272,3 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Bill's sea cottage the two plan sheets that lie on the floor are missing.
 - Maps: In the Vermilion Pokémon Fan Club a row of pot plants stands where two fish tanks should be.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL like a PREMIER BALL) unless Setup has your Brilliant Diamond files.
-
-### What's coming
-
-- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or built from simple pieces, and Let's Go's own buildings where another place's stand in.
-
