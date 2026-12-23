@@ -57,9 +57,39 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 
 use firered_native_prototype::Cell;
 
+/// A door's leaf shuts the doorway until the player comes to it.
+pub(super) fn open_doors() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
+    /// game takes it out of the doorway while the player is at the door.
+    #[test]
+    fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::create_dir_all(world.join("zones")).unwrap();
+            std::fs::write(world.join("zones").join("pallet.json"), r#"{"doors": [{"id": "pallet:door:0", "cells": [[3, 4]]}]}"#).unwrap();
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/leaf.glb", "at": [3.5, 0, 4.0], "door": "pallet:door:0"}, {"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, open_doors);
+        let mut hidden_with_him_at = |app: &mut App, at: Vec3| {
+            app.world_mut().resource_mut::<Simulation>().displayed = at;
+            app.update();
+            let w = app.world_mut();
+            let mut out: Vec<(String, bool)> = w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter_map(|(r, v)| Some((r.0.path()?.to_string(), *v == Visibility::Hidden)))
+                .filter(|(path, _)| path.contains("pieces/")).collect();
+            out.sort();
+            out.into_iter().map(|(_, hidden)| hidden).collect::<Vec<_>>()
+        };
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "four cells off: the door is shut");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 5.)), [true, false], "before it: the leaf is out of the way, the tree stands");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 4.)), [true, false], "in it");
+        assert_eq!(hidden_with_him_at(&mut app, Vec3::new(3., 0., 8.)), [false, false], "gone again: shut");
+    }
 
     /// #1798's tests of the drawing passed while the game drew FireRed's blocks: they asked the helpers for names and places, and no
     /// system ran. A test of the drawing runs the game's own systems together, over frames in which the field asks for a redraw.
