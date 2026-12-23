@@ -103,3 +103,30 @@ def test_an_arena_lists_its_far_ring_where_lets_go_has_one(tmp_path, monkeypatch
     listed = json.loads((tmp_path / 'out' / 'battle' / 'battle.json').read_text())
     assert listed['btl_N_grass']['far'] == 'letsgo/battle/btl_F_grass.glb' and done.count('btl_F_grass') == 1
     assert 'far' not in listed['btl_N_road'] and 'btl_F_grass' not in listed
+
+
+def test_a_picture_on_the_second_coordinates_is_laid_by_them(tmp_path):
+    # The arenas' grass banks: their material draws its picture by the second set (side_uv 1); by the first it stood as tall stripes.
+    for side, read in ((1, 2), (0, 1)):
+        glb = tmp_path / ('bank%d.glb' % side)
+        floor_glb(glb, 'FieldObjectShader')
+        data = glb.read_bytes()
+        j, binary = read_glb(data)
+        j['materials'][0]['extras']['lg']['side_uv'] = side
+        write_glb(glb, j, binary)
+        battle_floor.own_coordinates(str(glb))
+        j, after = read_glb(glb.read_bytes())
+        assert j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'] == read
+        assert after == binary
+
+
+def read_glb(data):
+    n = struct.unpack('<I', data[12:16])[0]
+    return json.loads(data[20:20 + n]), data[28 + n:]
+
+
+def write_glb(path, j, binary):
+    text = json.dumps(j).encode()
+    text += b' ' * (-len(text) % 4)
+    path.write_bytes(struct.pack('<III', 0x46546C67, 2, 28 + len(text) + len(binary))
+                     + struct.pack('<II', len(text), 0x4E4F534A) + text + struct.pack('<II', len(binary), 0x004E4942) + binary)
