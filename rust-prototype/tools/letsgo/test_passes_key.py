@@ -1,0 +1,124 @@
+"""passes-own-key: a change in the passes after the maps runs the passes again over the maps kept from before them, and makes no map again."""
+import json
+import os
+import shutil
+
+import goes_on
+import import_letsgo_field as field
+import map_keys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAPS = ['one', 'one_two']      # one's name heads the other's: each file has one owner
+ON_THE_GAME = {m: {} for m in MAPS}
+
+
+def read(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def write(path, data):
+    with open(path, 'wb') as f:
+        f.write(data)
+
+
+def edit(folder, module, function_line, statement):
+    """A line put into a function of the copy, as its first statement."""
+    path = os.path.join(folder, module + '.py')
+    text = read(path).decode('utf-8').replace('\r\n', '\n')
+    at = text.index(function_line)
+    end = text.index('\n', at) + 1
+    write(path, (text[:end] + '    %s\n' % statement + text[end:]).encode('utf-8'))
+
+
+def made_folder(tmp_path):
+    out = str(tmp_path / 'out')
+    os.makedirs(out)
+    manifest = {}
+    for m in MAPS:
+        write(os.path.join(out, m + '_ground.glb'), b'parts ' + m.encode())
+        write(os.path.join(out, m + '_height.json'), b'{}')
+        manifest[m] = {'walls': []}
+    with open(os.path.join(out, 'scenery.json'), 'w') as f:
+        json.dump(manifest, f)
+    return out
+
+
+def passes(out, mids):
+    """What the passes do to the files of the maps they run over."""
+    with open(os.path.join(out, 'scenery.json')) as f:
+        manifest = json.load(f)
+    for m in mids:
+        write(os.path.join(out, m + '_ground.glb'), read(os.path.join(out, m + '_ground.glb')) + b' passed')
+        write(os.path.join(out, m + '_wall.glb'), b'walls')
+        manifest[m] = {'walls': [1]}
+    with open(os.path.join(out, 'scenery.json'), 'w') as f:
+        json.dump(manifest, f)
+
+
+def test_a_map_is_put_back_as_it_was_before_the_passes(tmp_path):
+    out = made_folder(tmp_path)
+    goes_on.snapshot(out)
+    passes(out, MAPS)
+    goes_on.keep_before(out, MAPS)
+    goes_on.drop_snapshot(out)
+    assert goes_on.put_before(out, ['one']) == ['one']
+    assert read(os.path.join(out, 'one_ground.glb')) == b'parts one' and not os.path.exists(os.path.join(out, 'one_wall.glb'))
+    assert read(os.path.join(out, 'one_two_ground.glb')) == b'parts one_two passed' and os.path.exists(os.path.join(out, 'one_two_wall.glb'))
+    with open(os.path.join(out, 'scenery.json')) as f:
+        assert json.load(f) == {'one': {'walls': []}, 'one_two': {'walls': [1]}}
+
+
+def test_a_copy_that_is_not_whole_puts_nothing_back(tmp_path):
+    out = made_folder(tmp_path)
+    goes_on.snapshot(out)
+    passes(out, MAPS)
+    goes_on.keep_before(out, ['one'])
+    write(os.path.join(out, goes_on.BEFORE, 'one', 'files', 'one_ground.glb'), b'p')
+    assert goes_on.put_before(out, MAPS) == []
+    assert read(os.path.join(out, 'one_ground.glb')) == b'parts one passed'
+
+
+def test_a_pass_change_runs_the_passes_again_and_a_make_change_makes_the_maps_again(tmp_path, monkeypatch, capsys):
+    copy = str(tmp_path / 'letsgo')
+    shutil.copytree(HERE, copy, ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc'))
+    out = made_folder(tmp_path)
+    real_pass = map_keys.pass_digest
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    monkeypatch.delenv('FR3D_LETSGO_KEYED_MAPS', raising=False)
+    monkeypatch.setattr(field, 'MAPS', {m: {} for m in MAPS})
+    monkeypatch.setattr(field, 'plan', lambda: {m: [] for m in MAPS})
+    monkeypatch.setattr(field, 'field_order', lambda named: (list(MAPS), None))
+    monkeypatch.setattr(field, 'map_sources', lambda mid, rows, maps: 'sources of ' + mid)
+    monkeypatch.setattr(field, 'key_globals', lambda romfs, o: (map_keys.global_digest(copy), 'reach'))
+    monkeypatch.setattr(map_keys, 'pass_digest', lambda folder=copy: real_pass(copy))
+    for name in ('map_key', 'entry'):      # the functions a map ran are read in the copy
+        real = getattr(map_keys, name)
+        monkeypatch.setattr(map_keys, name, lambda sources, refs, folder=None, *rest, _real=real, **kw: _real(sources, refs, copy, *rest, **kw))
+
+    def made():
+        for m in MAPS:
+            map_keys.write_fragment(out, m, map_keys.entry('sources of ' + m, ['import_letsgo_field:import_map'], reach='reach'))
+        field.keep_made(out, 'romfs')
+
+    def run_to_the_end(mids):
+        passes(out, field.passes_over(out, mids))
+        field.finish_keys(out, 'romfs', ON_THE_GAME, mids)
+
+    made()
+    run_to_the_end(MAPS)
+    assert field.keyed_plan(out, 'romfs', [], ON_THE_GAME) == []
+    assert map_keys.unpassed(out)['maps'] == [], 'nothing changed: no passes'
+
+    edit(copy, 'import_letsgo_field', 'def write_walls(', '_a_pass_changed = 1')
+    capsys.readouterr()
+    assert field.keyed_plan(out, 'romfs', [], ON_THE_GAME) == [], 'a pass changed and a map is made again'
+    assert 'field key: 2 maps keep their make, the passes run again' in capsys.readouterr().out
+    assert read(os.path.join(out, 'one_ground.glb')) == b'parts one'
+    assert sorted(map_keys.unpassed(out)['maps']) == MAPS
+    run_to_the_end([])
+    assert read(os.path.join(out, 'one_ground.glb')) == b'parts one passed'
+    assert field.keyed_plan(out, 'romfs', [], ON_THE_GAME) == [] and map_keys.unpassed(out)['maps'] == []
+
+    edit(copy, 'import_letsgo_field', 'def import_map(', '_the_make_changed = 1')
+    assert sorted(field.keyed_plan(out, 'romfs', [], ON_THE_GAME)) == MAPS
