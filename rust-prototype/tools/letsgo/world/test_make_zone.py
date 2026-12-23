@@ -1058,6 +1058,22 @@ def test_a_ledge_s_hop_wears_let_s_go_s_ledge_and_no_fence(tmp_path, monkeypatch
     assert got == [('fence', 7.5, 0), ('lip', 3.5, 0), ('lip', 5.5, 90)], got
 
 
+def test_a_cave_s_hop_on_flat_ground_wears_let_s_go_s_cave_lip(tmp_path, monkeypatch):
+    """BUG-4e661329 in a cave: a hop on flat ground kept our fence there. It wears Let's Go's own low rock lip (Mt. Moon's), turned to the low side."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0)
+    town = dict(floor={}, wall='pieces/tree.glb', edges=dict(f=edge('fence', 2), l=edge('lip', 1), c=edge('rocklip', 1)))
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (town, set()))
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(blocked=[dict(cell=[1, 2], what='fence')], acts=[dict(cell=[1, 2], behavior=0x39)])))
+    pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+    zone = dict(zone='z', kind='cave', source=dict(pack='made/up'), cells=['.' * 9] * 5, heights=[[0] * 9 for _ in range(5)])
+    made, _ = make_zone.make_things(make_zone.asked_of(str(tmp_path), 'z'), zone, None, None, None, pieces, str(tmp_path), lambda line: None)
+    assert [(r['model'], r['turn'] % 360) for r in made] == [('pieces/rocklip.glb', 270)], made
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        lip = json.load(f)['edges']['c']
+    assert lip['from'] == 'r004d0101' and lip['material'].startswith('cliff001') and lip['tall'] <= 0.5
+
+
 def test_a_harbour_s_hall_stands_in_fire_red_s_blocked_cells_south_of_its_door(tmp_path):
     """The Sevii harbours are walked into going south: FireRed's red roof over the water is a building. It was left out as a way through."""
     cells = ['~~~~~...~~~~~'] * 4 + ['~~~~.###.~~~~', '~~~~#####~~~~', '~~~~#####~~~~', '~~~~~~~~~~~~~']

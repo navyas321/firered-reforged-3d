@@ -2067,7 +2067,7 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             way, turn = hop
             if steps_down(zone, (x, z), way):
                 continue
-            lip = outdoor and dress('town').get('edges', {}).get('l', {})
+            lip = (outdoor or zone.get('kind') == 'cave') and dress('town').get('edges', {}).get('l' if outdoor else 'c', {})
             if lip and lip.get('model'):
                 out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
                 continue
