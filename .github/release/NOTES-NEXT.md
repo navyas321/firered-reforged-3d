@@ -43,7 +43,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - The game needs far less memory to start: rooms, pictures and move effects are loaded only when needed, and each file is read into no more than it needs.
 - Outdoor places run faster.
 - Walking onto a new map pauses less.
-- SEND IT opens the report page with everything already filled in: you only press Submit.
+- SEND IT opens the report page with everything already filled in: you only press Submit. If no browser opens, it says so, and says where the report is saved and where to find the page's address.
 - Outdoors, small things far from you cast no shadow until you come near.
 
 **Battles**
