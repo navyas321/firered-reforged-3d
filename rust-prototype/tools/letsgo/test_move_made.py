@@ -1,6 +1,9 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
 import json
 import os
+import struct
+
+import lg_particle
 
 from moves import made
 
@@ -139,6 +142,19 @@ def test_only_a_whole_move_goes_on_the_widened_list():
         'a model not made', 'step camera_twist', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
+    # A model the game names a locator is a point for particles to go with: nothing of it is drawn, so none has to be made.
+    assert made.lacks(move(('model', {'file': 'made_locator.gfbmdl'})), {}, {}) == []
+    assert made.lacks(move(('model', {'file': 'made_null_move.gfbmdl'})), {}, {}) == []
+    assert made.lacks(move(('model', {'file': 'made_ball.gfbmdl'})), {}, {}) == ['a model not made']
+    # A particle that goes with a model passes only when its record's model is known and, where it names a point of the
+    # model, that point's place is in the step.
+    follow = lambda **more: move(('particle_follow_model', dict(handle=1, **more)))
+    assert made.lacks(follow(model=4), {}, {}) == []
+    assert made.lacks(follow(), {}, {}) == ["a follower's model is not read"]
+    assert made.lacks(follow(model=4, point_of='tip'), {}, {}) == ["a follower's point on its model is not followed"]
+    assert made.lacks(follow(model=4, point_of='tip', point=[]), {}, {}) == []
+    assert made.lacks(follow(model=-1), {}, {}) == []
+    assert made.lacks(move(('particle', {'file': 'd'})), {'d': [{'shape': 'donut', 'tube': 25.0}]}, {}) == []
     # A move's own sound counts only once its wave is made.
     assert made.lacks(move(('sound', {})), {}, {}) == ['a sound not made']
     # The user's clip by an attack's number is its attack clip, where no other step starts that one.
@@ -255,3 +271,58 @@ def test_the_particles_tint_leaves_nothing_out():
 
 def test_a_pokemons_shadow_taken_away_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'shadow_visible', 'at': 1, 'to': 1, 'who': 0, 'visible': 0}], 'unread': []}, {}, {}) == []
+
+
+def test_an_unshaded_effect_models_material_keeps_its_rim_light(tmp_path):
+    def material(name, shader='FxMade', switches=None, values=None, **colors):
+        return {'name': name, 'shader': shader, 'switches': switches or {}, 'values': values or {}, 'colors': colors}
+
+    rimmed = material('glowing', switches={'FresnelEnable': True}, values={'FresnelPowerCol': 3.0, 'FresnelStrengthCol': 2.0},
+                      FresnelColor=(0.5, 1.0, 0.0), Shadow_Color=(1.0, 1.0, 1.0))
+    plain = material('plain', switches={'FresnelEnable': False}, FresnelColor=(0.5, 1.0, 0.0))
+    inner = material('inner', switches={'FresnelEnable': True}, values={'Def0_OneMin1_FreCol': 1}, FresnelColor=(0.25, 0.0, 0.0))
+    shaded = material('shaded', Shadow_Color=(0.5, 0.5, 0.5))           # darkens on its far side: it stays lit
+    body = material('body', shader='PokeMade')
+    assert made.look_of([rimmed, plain, inner, shaded, body]) == {
+        'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0},
+        'plain': {'rim': [0.0, 0.0, 0.0], 'power': 1.0},
+        'inner': {'rim': [0.25, 0.0, 0.0], 'power': 1.0, 'inner': True}}
+    held = {'made': {'file': 'models/made.glb', 'source': 'made/made.gfbmdl'}, 'lit': {'file': 'models/lit.glb', 'source': 'lit/lit.gfbmdl'}}
+    read = {'made/made.gfbmdl': [rimmed], 'lit/lit.gfbmdl': [shaded]}
+    assert made.looks_of({'made.gfbmdl': 'models/made.glb', 'lit.gfbmdl': 'models/lit.glb'}, held, read.__getitem__) == {
+        'models/made.glb': {'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0}}}
+
+
+def test_a_models_own_animation_settings_named_as_it_is_made_leave_nothing_out():
+    model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    settings = lambda at, name: {'do': 'model_config', 'at': at, 'to': at, 'handle': 3, 'file': 'anm/%s.gfbanmcfg' % name}
+    left = lambda step: made.lacks({'steps': [model, step], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
+    assert left(settings(2, 'made_hand')) == []
+    assert left(settings(5, 'made_hand')) == ['step model_config']     # set again later: it may start the motion over
+    assert left(settings(2, 'made_other')) == ['step model_config']
+
+
+def test_a_models_own_motion_started_later_is_what_the_player_does():
+    model = {'do': 'model', 'at': 2, 'to': 9, 'handle': 3, 'file': 'x/made_hand.gfbmdl'}
+    state = {'do': 'model_state', 'at': 5, 'to': 5, 'handle': 3, 'state': 'made_hand'}
+    settings = {'do': 'model_config', 'at': 5, 'to': 5, 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+    left = lambda *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
+    assert left(state) == [] and left(state, settings) == []
+    assert left(dict(state, state='made_other'), settings) == ['step model_config', 'step model_state']
+
+
+def test_a_picture_that_lies_in_another_particle_file_is_given_to_its_emitter():
+    slot = lambda k, name: {'slot': k, 'picture': name, 'across': 2, 'down': 1, 'frames': 2}
+    own = {'emitters': [{'name': 'all here', 'slots': [slot(0, 'a')]},
+                        {'name': 'first elsewhere', 'slots': [slot(1, 'b')], 'unnamed': [(0, 7)]},
+                        {'name': 'held nowhere', 'slots': [], 'unnamed': [(0, 9)]}]}
+    again = {'emitters': [own['emitters'][0], {'name': 'first elsewhere', 'slots': [slot(0, 'far'), slot(1, 'b')]}, own['emitters'][2]]}
+    assert made.borrowed(own, again, lambda s: s['picture'] + '-stem') == {
+        (1, 'first elsewhere'): {'file': 'pictures/far-stem.png', 'across': 2, 'down': 1, 'frames': 2}}
+
+
+def test_a_slot_whose_picture_the_file_does_not_name_is_said():
+    block = bytearray(0xac0)
+    struct.pack_into('<Q', block, lg_particle.SLOT_ID, 7)
+    struct.pack_into('<Q', block, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 8)
+    assert lg_particle.unnamed(bytes(block), {8: 'here'}) == [(0, 7)]
