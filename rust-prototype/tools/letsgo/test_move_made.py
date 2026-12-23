@@ -351,6 +351,10 @@ def test_a_trail_the_player_draws_holds_no_move():
     assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}}]}, {}) == []
 
 
-def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled():
+def test_a_lets_go_trail_part_holds_its_move_until_its_form_is_settled(monkeypatch):
+    # Settled since the length was read as the float it is (the game's own emitter names say trail); the hold is shown with the switch off.
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
-    assert made.lacks(move, {'a.ptcl': [{'trail': {'life': 0.5}, 'trail_part': 'EP02'}]}, {}) == ["a trail's length and width are not settled"]
+    of = {'a.ptcl': [{'trail': {'life': 0.5}, 'trail_part': 'EP02'}]}
+    assert made.lacks(move, of, {}) == [], 'as shipped it plays'
+    monkeypatch.setattr(made, 'TRAIL_PARTS_SETTLED', False)
+    assert made.lacks(move, of, {}) == ["a trail's length and width are not settled"]
