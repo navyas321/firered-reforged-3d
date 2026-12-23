@@ -54,8 +54,20 @@ fn map_type(fly_slot: Option<usize>, item: bool) -> town_map::MapType {
     }
 }
 
+/// The player's icon on the town map.
+fn icon_picture(girl: bool) -> &'static str {
+    if girl { "battle/town_map_player_leaf.png" } else { "battle/town_map_player_red.png" }
+}
+
 #[cfg(test)]
 mod tests {
+    /// region_map.c sPlayerIcon_Red and sPlayerIcon_Leaf: the icon on the town map is the save's player's.
+    #[test]
+    fn the_town_map_s_icon_is_the_save_s_player() {
+        assert_eq!(super::icon_picture(false), "battle/town_map_player_red.png");
+        assert_eq!(super::icon_picture(true), "battle/town_map_player_leaf.png");
+    }
+
     use super::*;
     use town_map::MapType;
 
@@ -393,7 +405,7 @@ pub(super) fn draw(
                             {
                                 let (hx, hy) = nav.icon;
                                 let (left, top) = at(hx, hy);
-                                p.spawn((ImageNode::new(server.load("battle/town_map_player_red.png")), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
+                                p.spawn((ImageNode::new(server.load(icon_picture(session.state.girl))), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
                             }
                         }
                         let (left, top) = at(cx, cy);

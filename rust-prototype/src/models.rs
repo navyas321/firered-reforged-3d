@@ -419,6 +419,13 @@ impl Catalog {
             None => game.mount.and_then(|m| self.land_mount(m.species).map(|r| (m.species, r))),
         }
     }
+    /// A mount's `lift` is made with RED's own raise (mount_in): the one who rides sits by their own.
+    pub(super) fn lift_of(&self, lift: f32, rider: &str) -> f32 {
+        match (self.entry(PLAYER), self.entry(rider)) {
+            (Some(red), Some(own)) => lift + red.lift_m - own.lift_m,
+            _ => lift,
+        }
+    }
     /// The lengths in seconds of the kind's RideIdle and RideWalk clips (0 where it has none).
     pub(super) fn ride_seconds(&self, key: &str) -> [f32; 2] {
         self.entry(key).map_or([0.; 2], |m| m.ride_s)
@@ -3063,6 +3070,28 @@ pub(super) fn spawn_sized(c: &mut Commands, catalog: &Catalog, key: &str, role: 
     .observe(scene_ready)
     .id()
 }
+/// The player's model keys: RED's, and the girl's (people-models.json "player" and "girl").
+pub(super) const PLAYER: &str = "red";
+pub(super) const GIRL: &str = "green";
+/// The key that draws the player: the girl's where the save is a girl's and her model is installed, else RED's.
+pub(super) fn player_key(girl: bool, has: impl Fn(&str) -> bool) -> &'static str {
+    if girl && has(GIRL) { GIRL } else { PLAYER }
+}
+/// The field's one player model is the save's: it is made at start as RED's, before a save is loaded, and made again here when the game
+/// loaded or begun says otherwise. (A model preview keeps the model it was asked for.)
+pub(super) fn dress_player(mut c: Commands, catalog: Option<Res<Catalog>>, session: Option<Res<super::persistence::Session>>, players: Query<(Entity, &Character)>) {
+    let (Some(catalog), Some(session)) = (catalog, session) else { return };
+    for (e, drawn) in &players {
+        if !matches!(drawn.role, Role::Player) || drawn.key != PLAYER && drawn.key != GIRL {
+            continue;
+        }
+        let want = player_key(session.state.girl, |k| catalog.has(k));
+        if drawn.key != want {
+            c.entity(e).despawn();
+            spawn(&mut c, &catalog, want, Role::Player, Vec3::ZERO);
+        }
+    }
+}
 pub(super) fn setup(
     mut c: Commands,
     server: Res<AssetServer>,
@@ -3571,7 +3600,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer, gltfs, session): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>, Res<Assets<bevy::gltf::Gltf>>, Option<Res<super::persistence::Session>>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -3609,7 +3638,7 @@ pub(super) fn update(
     // The player's own trainer on the stage: RED, or in the old man's lesson the old man (never RED).
     let own_trainer: Option<&str> = match &battle.demo {
         Some(lesson) => lesson.man,
-        None => Some("red").filter(|_| p.red_model),
+        None => Some(player_key(session.as_ref().is_some_and(|s| s.state.girl), |k| catalog.has(k))).filter(|_| p.red_model),
     };
     for (entity, mut root, mut transform, mut visibility, thing) in &mut roots {
         if shift.is_changed() && matches!(root.role, Role::Player) {
@@ -4025,7 +4054,7 @@ pub(super) fn update(
         if matches!(root.role, Role::Player) {
             match firered_native_prototype::riding::rider_shown(true, battle.active).then(|| catalog.carrier(&s.game)).flatten() {
                 Some((species, r)) => {
-                    let (lift, native) = (r.lift, r.speed);
+                    let (lift, native) = (catalog.lift_of(r.lift, &root.key), r.speed);
                     let walking = root.motion != 0;
                     root.ride = Some((format!("Ride{:04}{}", species, if walking { "Walk" } else { "Idle" }), None));
                     root.ride_rate = if walking { (pace.map_or(1., |v| v * game_speed) / native.max(0.1)).clamp(0.3, 4.) } else { 1. };
@@ -4995,6 +5024,57 @@ mod crossing_tests {
 
 #[cfg(test)]
 mod tests {
+    /// 2.0.0: the player is drawn by the save's answer. The girl's model where the save is a girl's and it is installed, else RED's.
+    #[test]
+    fn the_player_is_drawn_by_the_save_s_answer() {
+        assert_eq!(super::player_key(false, |_| true), "red", "a boy's game, and every old save");
+        assert_eq!(super::player_key(true, |_| true), "green");
+        assert_eq!(super::player_key(true, |k| k == "red"), "red", "her model not installed: nothing is missing");
+        let table: serde_json::Value = serde_json::from_str(include_str!("../people-models.json")).unwrap();
+        assert_eq!((table["player"]["key"].as_str(), table["girl"]["key"].as_str(), table["girl"]["pack"].as_str()),
+            (Some(super::PLAYER), Some(super::GIRL), Some("tr0089_00_blue")), "the table Setup reads names both");
+    }
+
+    /// Both players' motions are made in the mount's root space, and each model has its own raise off the floor.
+    #[test]
+    fn her_ride_sits_by_her_own_raise() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let held = [("red", 0.75), ("green", 0.5)].into_iter().map(|(k, lift)| (k.to_string(), super::model_from_entry(&serde_json::json!({"key": k, "file": format!("models/{k}/{k}.glb"), "lift_m": lift})))).collect();
+        let catalog = super::Catalog(held, app.world().resource::<AssetServer>().clone());
+        assert_eq!(catalog.lift_of(1., "red"), 1.);
+        assert_eq!(catalog.lift_of(1., "green"), 1.25, "her raise in the place of his");
+    }
+
+    /// The field's one player model is made at start, before a save is loaded: it is made again when the game loaded or begun is a girl's.
+    #[test]
+    fn the_field_s_player_is_made_again_as_the_save_says() {
+        use super::{Catalog, Character, Role};
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
+        let held = ["red", "green"].into_iter().map(|k| (k.to_string(), super::model_from_entry(&serde_json::json!({"key": k, "file": format!("models/{k}/{k}.glb")})))).collect();
+        let catalog = Catalog(held, app.world().resource::<AssetServer>().clone());
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new_game(&world, &intro);
+        let session = crate::persistence::Session::new_game_made(&mut game, &world, 7).unwrap();
+        app.insert_resource(catalog).insert_resource(session).add_systems(Update, super::dress_player);
+        app.world_mut().spawn(Character::new("red", Role::Player));
+        let drawn = |app: &mut App| {
+            app.update();
+            app.update();
+            let w = app.world_mut();
+            w.query::<&Character>().iter(w).map(|c| c.key.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(drawn(&mut app), ["red"]);
+        app.world_mut().resource_mut::<crate::persistence::Session>().state.girl = true;
+        assert_eq!(drawn(&mut app), ["green"], "a girl's game: hers, and RED's is gone");
+        app.world_mut().resource_mut::<crate::persistence::Session>().state.girl = false;
+        assert_eq!(drawn(&mut app), ["red"], "a boy's save loaded after hers");
+    }
+
     /// ssanne-stair-block: the step before a flight wears the pixels its first tread shows, not the flight's whole picture (planks and a white
     /// rail in one).
     #[test]
