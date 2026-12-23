@@ -2161,6 +2161,46 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
+    /// A save of the new world met by a game on the old maps (the made world is gone or switched off): the save says what it needs, is
+    /// never loaded, nothing older is loaded in its place, and no autosave is written over it. A game on the new world loads it.
+    #[test]
+    fn a_new_world_save_on_the_old_maps_says_it_needs_the_new_maps_and_is_kept() {
+        use super::super::files::{Card, Slot, card};
+        const NEEDS: &str = "This save needs the new maps. Run Setup again. The save is not changed.";
+        let (old, new) = (world(), new_world());
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-needs-maps-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let (base, save) = (dir.to_path_buf(), dir.join("native-state.json"));
+        // From before the new world, then played on it: the file kept beside it is the older one.
+        let mut game = Game::new(&old, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &old);
+        session.actor_initialized = true;
+        session.save_now(&game).unwrap();
+        let mut game = Game::new(&new, "pallet");
+        let mut session = Session::open(save.clone(), true, &mut game, &new);
+        session.save_now(&game).unwrap();
+        session.active = true;
+        session.autosave = true;
+        session.save_recovery(&game).unwrap();
+        assert!(matches!(card(&base, Slot::Manual(1), &new), Card::Game(_)), "{:?}", card(&base, Slot::Manual(1), &new));
+        assert!(matches!(card(&base, Slot::Autosave, &new), Card::Game(_)));
+        let auto = recovery_path(&save);
+        let kept = (std::fs::read(&save).unwrap(), std::fs::read(&auto).unwrap());
+        let line = super::super::launcher::card_line(&card(&base, Slot::Manual(1), &old)).unwrap_or_default();
+        assert!(line.contains("new maps"), "{line}");
+        let mut back = Game::new(&old, "pallet");
+        let mut opened = Session::open(save.clone(), true, &mut back, &old);
+        assert_eq!(opened.error, NEEDS);
+        assert!(opened.loaded_from.is_none() && opened.notice.is_none());
+        opened.active = true;
+        opened.autosave = true;
+        opened.save_recovery(&back).unwrap();
+        opened.save_recovery_behind(&back).unwrap();
+        finish_writing(&auto).unwrap();
+        assert!((std::fs::read(&save).unwrap(), std::fs::read(&auto).unwrap()) == kept, "both saves as they were");
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
     #[test]
     fn with_no_heal_place_a_save_from_before_the_new_world_wakes_at_home() {
         let new = new_world();
