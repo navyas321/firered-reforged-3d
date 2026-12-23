@@ -25,6 +25,17 @@ def rows(theirs):
     return out
 
 
+def ways_in(zone, walked):
+    """The zone's cells one comes in by: its own doors' (never their `arrive`, a cell of the other zone) and the walked edge of each join."""
+    sides = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    out = {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}
+    for join in zone.get("joins", []):
+        dx, dz = sides[join["side"]]
+        far = max((x * dx + z * dz for x, z in walked), default=None)
+        out |= {c for c in walked if c[0] * dx + c[1] * dz == far}
+    return sorted(out)
+
+
 def _back(ledges):
     """The same ground walked backwards: each ledge jumped the other way."""
     out = anchors.Ledges({c: (-w[0], -w[1]) for c, w in ledges.items()})
