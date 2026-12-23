@@ -60,7 +60,7 @@ pub(super) const BEATS: &[Beat] = &[
     // and the B1F's sliding ice; the 1F's parts are joined by the thin ice and the ladders: `Act::ThinIce` at (8, 3) (stepped twice: cracks, then breaks) drops him to the B1F's upper part, `Go` walks to its ladder (12, 3) up to 1F's east pocket, `ThinIce` at (16, 9) drops him to B1F (16, 9), the one landing whose slide (route.rs `spin`) reaches the ladder (15, 16), and `Go` takes the slide and the ladder; `Take` the ball. The back room is above the entrance's waterfall: its door is the ladder at the
     // pond's west end (9, 7), joined to the 1F's pocket (2, 8) that holds the back room's door (3, 6). So the order is: HM07 (over the ice), WATERFALL up the fall, then by sea to the back
     // (BUG-e63c5df0: the sailing walk went north through the fall without the move and the current pushed it back south, 60000 frames).
-    Beat { name: "The Icefall Cave's HM07 taken over the ice, its waterfall climbed to the pond", reached: |w| said(w, "used waterfall"), acts: &[Act::Sail("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (8, 3), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (16, 9), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", None), Act::Take("ItemHM07"), Act::Waterfall("icefall_cave_entrance")] },
+    Beat { name: "The Icefall Cave's HM07 taken over the ice, its waterfall climbed to the pond", reached: |w| said(w, "used waterfall"), acts: &[Act::Sail("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (8, 3), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (16, 9), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", Some((15, 16))), Act::Take("ItemHM07"), Act::Waterfall("icefall_cave_entrance")] },
     Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
     // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. From the pond the way goes by the ladder and the 1F on foot (Sail walks too). The Rockets are no sight trainers and stand hidden until the scene: its triggers are the cells (11..13, 18) (coord events, VAR_MAP_SCENE_ICEFALL_CAVE_BACK 0), so the beat walks up the room to (12, 17), where the scene fights them (BUG-fabf2efb, round 98: Spar found nobody and the run stood at the door).
     reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Sail("icefall_cave_back", None), Act::Go("icefall_cave_back", Some((12, 17)))] },
@@ -285,7 +285,7 @@ mod tests {
     fn the_icefall_cave_s_hm07_is_taken_over_the_thin_ice_and_the_slide() {
         use firered_native_prototype::{Cell, route::{At, route, step}, specials_rest::{ICE_COORDS, ICEFALL_1F, IceStep, ice_step}};
         let beat = BEATS.iter().find(|b| b.name.starts_with("The Icefall Cave's HM07 taken over the ice")).expect("the beat");
-        assert!(matches!(beat.acts, [Act::Sail("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (8, 3), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (16, 9), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", None), Act::Take("ItemHM07"), Act::Waterfall("icefall_cave_entrance")]));
+        assert!(matches!(beat.acts, [Act::Sail("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (8, 3), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", None), Act::ThinIce("icefall_cave_1f", (16, 9), "icefall_cave_b1f"), Act::Go("icefall_cave_1f", Some((15, 16))), Act::Take("ItemHM07"), Act::Waterfall("icefall_cave_entrance")]));
         assert!(ICE_COORDS.contains(&(8, 3)) && ICE_COORDS.contains(&(16, 9)));
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let at = |map: &str, c: Cell| At { map: map.into(), cell: c, elevation: world.map(map).elevation(c) };
@@ -311,6 +311,7 @@ mod tests {
         // B1F from the landing (16, 9): the slide and the ladder up to 1F, and from there the ball's side.
         let fall = at("icefall_cave_b1f", Cell(16, 9));
         assert!(route(&world, &fall, "icefall_cave_b1f", Some(Cell(15, 16))).is_some(), "the slide to the ladder (15, 16)");
+        assert!(route(&world, &fall, "icefall_cave_1f", Some(Cell(15, 16))).is_some(), "the walk up to the 1F by that ladder");
         assert!([Cell(11, 16), Cell(13, 16), Cell(12, 15), Cell(12, 17)].iter().any(|c| route(&world, &at("icefall_cave_1f", Cell(15, 16)), "icefall_cave_1f", Some(*c)).is_some()), "a cell beside the ball from the ladder");
     }
 }
