@@ -73,7 +73,14 @@ def _holders(case):
     if case.get("gate") == kind and layer.get("gates"):
         now = [tuple(c) for g in layer["gates"] for c in g["cells"]]
         more_of = {k: v for k, v in layer["gates"][0].items() if k in ("opens", "make", "shut")}
-        return now, lambda more: layer["gates"].append(dict({"cells": [list(c) for c in more], "model": None, "make": "barrier"}, **more_of))
+
+        def add(more):  # a door leaf only where walls stand beside it: in the open the gate's new cells are a barrier
+            made = {}
+            for c in more:
+                made.setdefault(more_of.get("make", "barrier") if in_a_gap(c, case["floor"]) else "barrier", []).append(list(c))
+            layer["gates"].extend(dict(dict({"model": None}, **more_of), cells=cells, make=make) for make, cells in sorted(made.items()))
+
+        return now, add
     lines = sorted(case["lines"] & set(layer["cells"]))
     if lines:
         mine = [line for line in layer.get("triggers", []) if set(line["events"]) & case["lines"]]

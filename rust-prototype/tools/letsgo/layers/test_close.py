@@ -436,3 +436,16 @@ def test_no_wall_of_a_widened_gate_stands_where_a_door_is_walked_into_from():
     one = case("cut", ROOM, {"trees": [[3, 1]], "cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, steps={(3, 0)})
     assert close.widen([one]) == []
     assert (3, 0) not in {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+
+
+def test_a_door_gate_widened_onto_open_floor_is_a_barrier_there_not_a_door_leaf():
+    """Silph Co. 5F (31,7): a card door's leaf stood with floor on every side."""
+    layer = {"gates": [{"cells": [[3, 0]], "model": None, "make": "shutter"}], "cells": {}}
+    one = case("cardkey", ROOM, layer, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
+    room = floor(".......", ".......", ".......", ".......", ".......")
+    one["floor"] = room
+    one["ways"] = {"warp:0,2": {(0, 2)}, "warp:6,2": {(6, 2)}}
+    one["connected"] = {w: {w} for w in one["ways"]}
+    assert close.widen([one]) == []
+    made = {tuple(c): g["make"] for g in layer["gates"][1:] for c in g["cells"]}
+    assert made and all(make == "barrier" or close.in_a_gap(c, room) for c, make in made.items()), made
