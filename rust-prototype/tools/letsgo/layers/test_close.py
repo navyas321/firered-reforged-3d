@@ -148,3 +148,13 @@ def test_a_way_reached_one_way_only_does_not_stop_the_others_being_parted():
     one = case("cut", floor("....."), {"trees": [[2, 0]], "cells": {}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0), "warp:4,0": (4, 0)}, {},
                connected={"warp:0,0": {"warp:0,0"}, "warp:1,0": {"warp:1,0", "warp:0,0"}, "warp:4,0": {"warp:4,0"}})
     assert close.widen([one]) == []
+
+
+def test_the_cut_leaves_on_each_side_what_firered_reaches_from_it():
+    """A narrow spot by the entrance is the fewest cells; the people FireRed reaches from that entrance would be shut in behind it."""
+    room = floor("#......",
+                 ".......",
+                 "#......")
+    one = case("cut", room, {"trees": [[5, 1]], "cells": {"npc:2": [3, 0]}}, {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}, {"npc:2": ["warp:0,1"]})
+    assert close.widen([one]) == []
+    assert sorted(map(tuple, one["layer"]["trees"])) == [(5, 0), (5, 1), (5, 2)] and one["layer"]["cells"]["npc:2"] == [3, 0]

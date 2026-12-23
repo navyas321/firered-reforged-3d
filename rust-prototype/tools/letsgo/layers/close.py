@@ -151,6 +151,13 @@ def widen_one(case):
         if got is None:
             left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
+        for ident, reaching in sorted(case["things"].items()):  # what FireRed reaches from this side stays on it
+            if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+                continue
+            own_side = mine | ({tuple(layer["cells"][ident])} & floor)
+            kept = cut(floor - more, own_side, others, weight)
+            if kept is not None:
+                mine, got = own_side, kept
         for ident, reaching in sorted(case["things"].items()):  # what FireRed keeps from this side and Let's Go already has beyond the gap
             if set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
                 continue
