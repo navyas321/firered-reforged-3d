@@ -247,6 +247,23 @@ fn a_gate_a_script_opens_on_a_made_up_zone_is_shut_again_on_entering() {
     assert!(!open(&app), "shut again on entering");
 }
 
+/// A gate that opens by beaten trainers (the Rocket Hideout's barrier, GRUNT_12: trainer 362) on a made zone: the map's own OnLoad shuts it
+/// on the zone's cells while he stands, and leaves it walked once he is beaten.
+#[test]
+fn a_barrier_on_a_made_zone_is_shut_until_its_trainer_is_beaten() {
+    let (mut app, id) = rig_on("rocket_hideout_b1f");
+    made_world(&mut app, firered_native_prototype::made_grids::laid(world(), &[&id], Cell(0, 0)));
+    enter_again(&mut app);
+    let walked = |app: &App| {
+        let m = app.world().resource::<Simulation>().world.map(&id);
+        [(20, 19), (21, 19), (20, 20), (21, 20)].map(|(x, y)| m.terrain_walkable(Cell(x, y)))
+    };
+    assert_eq!(walked(&app), [false; 4], "shut while the grunt stands");
+    set_flag(&mut app, 0x500 + 362);
+    enter_again(&mut app);
+    assert_eq!(walked(&app), [true; 4], "open once he is beaten");
+}
+
 fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);
