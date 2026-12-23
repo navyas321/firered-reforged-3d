@@ -78,7 +78,11 @@ def test_a_person_who_holds_a_way_stands_in_its_narrowest_cell():
     one = case("flute", room, {"cells": {"npc:1": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1"])
     assert close.widen([one]) == [] and one["layer"]["cells"]["npc:1"] in ([3, 1], [4, 1])
     wide = case("flute", ROOM, {"cells": {"npc:1": [2, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, people=["npc:1"])
-    assert close.widen([wide]) == [("town", "flute", "a gap of 2 cells and 1 to stand in it")]
+    assert close.widen([wide]) == []  # Route 12: he holds one cell, FireRed's way being one wide; a wall stands on the others
+    stood = [tuple(wide["layer"]["cells"]["npc:1"])]
+    shut = [tuple(b["cell"]) for b in wide["layer"]["blocked"]]
+    assert len(shut) == 1 and not close._flood(ROOM - set(shut) - set(stood), {(0, 0)}) & {(6, 0)}
+    assert close._flood(ROOM - set(shut), {(0, 0)}) & {(6, 0)}, "with him gone the way is open"
 
 
 def test_what_firered_has_on_a_cell_stands_there_for_good_and_open_ground_widens_the_gate():

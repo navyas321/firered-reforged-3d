@@ -58,6 +58,7 @@ def cut(floor, sources, sinks, allowed, pads=()):
             return None
 
 
+WALLED = 6  # the most cells of a gap a wall may take beside those who hold it
 NEAR = 24  # cells round what shuts there now that a widened gate may reach
 
 
@@ -132,7 +133,8 @@ def widen_one(case):
     held_by_nothing = not got  # then only what FireRed has for good can part the ways
     now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
-    floor = case["floor"] - set(now)
+    # who only holds may move: his cell is ground until the parting says where he stands
+    floor = case["floor"] - set(now) if take else case["floor"] | set(now)
     # one side: the ways FireRed gets between, either way round (a ledge, a door cell no walk starts from) or by way of a third
     members = [{way} for way in sorted(ways)]
     for way in sorted(ways):
@@ -185,10 +187,14 @@ def widen_one(case):
     if take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         gaps = sorted(c for c, what in stood.items() if not what)
-        if len(gaps) > len(case["people"]):
+        if len(gaps) > len(case["people"]) + WALLED:
             return left + ["a gap of %d cells and %d to stand in it" % (len(gaps), len(case["people"]))]
+        was = [tuple(layer["cells"][i]) for i in case["people"]]
+        gaps.sort(key=lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in was))  # they stand nearest where they stood
         for ident, cell in zip(case["people"], gaps):
             layer["cells"][ident] = list(cell)
+        # the rest of the gap is shut for good: FireRed's way is as wide as those who hold it, and stays open when they leave
+        stood = {c: what or ("wall" if c in gaps[len(case["people"]):] else None) for c, what in stood.items()}
     else:
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         if any(not what for what in stood.values()):
