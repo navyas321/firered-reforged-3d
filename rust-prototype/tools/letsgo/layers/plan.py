@@ -1,0 +1,79 @@
+"""The layers' step over the aliased places: read each zone and its FireRed place, anchor, check, count. Run:
+python plan.py <the made world's folder (data/lg-world)> <world.json>"""
+import json
+import os
+import sys
+from typing import NamedTuple
+
+import alias
+import anchors
+import checks
+import zone_form
+
+
+class Place(NamedTuple):
+    zone: str
+    events: list
+    anchored: anchors.Anchored
+    faults: list
+
+
+class Plan(NamedTuple):
+    places: dict  # FireRed place -> Place
+    doors: list  # faults of the zones' doors
+    hand_rows: int
+
+
+def _door_faults(zones):
+    """A door's two ends: it arrives on a walked cell of its zone, and that zone has a door back. A door out of the zones read is left alone."""
+    faults = []
+    for data in zones.values():
+        for door in data["doors"]:
+            to = zones.get(door["to"])
+            if to is None:
+                continue
+            x, z = door["arrive"]
+            if not (0 <= z < len(to["cells"]) and 0 <= x < len(to["cells"][z]) and to["cells"][z][x] == "."):
+                faults.append("%s arrives on a cell of %s that is not walked" % (door["id"], door["to"]))
+            if not any(d["to"] == data["zone"] for d in to["doors"]):
+                faults.append("%s leads to %s, which has no door back" % (door["id"], door["to"]))
+    return faults
+
+
+def run(folder, firered, rows=alias.ROWS):
+    """`firered`: FireRed place id -> its map of world.json."""
+    table = alias.read(rows)
+    data = {}
+    for zone in table.files:
+        with open(os.path.join(folder, "zones", zone + ".json"), encoding="utf-8") as f:
+            data[zone] = json.load(f)
+    places = {}
+    for name, zone_id in table.zone_of.items():
+        place, zone, file = firered[name], zone_form.zone(data[zone_id]), table.files[zone_id]
+        walked, ledges = zone_form.fr_grid(place)
+        fr_from = zone_form.fr_entrance(place, file["from"], walked)
+        zone_from = zone_form.entrance(zone, table.zone_of[file["from"]])
+        if fr_from is None or zone_from is None:
+            raise ValueError("%s: no way from %s on %s" % (name, file["from"], "FireRed's side" if fr_from is None else zone_id))
+        made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zone_of, ledges)
+        faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges)
+        places[name] = Place(zone_id, anchors.events(place), made, faults)
+    return Plan(places, _door_faults(data), alias.hand_rows(table))
+
+
+def report(got):
+    lines = []
+    for name, p in got.places.items():
+        on_spot = len(p.anchored.spot_of)
+        lines.append("%s (%s): %d events, %d on a spot, %d by rule, %d unplaced, %d faults" % (
+            name, p.zone, len(p.events), on_spot, len(p.anchored.cells) - on_spot, len(p.anchored.unplaced), len(p.faults)))
+        lines += ["  " + fault for fault in p.faults]
+    lines += ["door: " + fault for fault in got.doors]
+    lines.append("hand rows: %d (over 10 is a stop point)" % got.hand_rows)
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    with open(sys.argv[2], encoding="utf-8") as f:
+        maps = json.load(f)["maps"]
+    print(report(run(sys.argv[1], {m["id"]: m for m in maps})))

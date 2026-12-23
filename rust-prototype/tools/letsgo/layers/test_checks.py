@@ -37,10 +37,10 @@ def test_a_tree_that_shut_the_way_in_firered_shuts_it_on_the_zone():
 
 def test_a_trigger_line_stands_across_the_way_it_stood_across():
     fr = place(npcs=[npc(1, (6, 1))], coords=[{"at": [3, 3], "type": "trigger"}])
-    z = zone([spot("14:0", "trigger", (3, 3), size=[2, 1])], walked={c for c in room() if c[1] != 3 or c[0] in (3, 4)})
+    z = zone([spot("14:0", "trigger", (3, 3), cells=[(3, 3), (4, 3)])], walked={c for c in room() if c[1] != 3 or c[0] in (3, 4)})
     plan = made({"npc:1": (6, 1), "trigger:3,3": (3, 3)}, spot_of={"trigger:3,3": "14:0"})
     assert run(fr, z, plan, fr_walked=wall(3)) == [], "the step box is two cells wide and fills the gap"
-    z["spots"][0]["size"] = [1, 1]
+    z["spots"][0]["cells"] = [(3, 3)]
     assert run(fr, z, plan, fr_walked=wall(3)) == ["trigger:3,3 does not shut the way to npc:1"]
 
 

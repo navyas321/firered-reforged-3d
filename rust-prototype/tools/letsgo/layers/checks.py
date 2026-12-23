@@ -18,21 +18,21 @@ def _lines(found):
 
 def _covers(event, zone, plan):
     """The zone's cells an event fills: its cell, or the whole of its step box."""
-    x, y = plan.cells[event["id"]]
-    size = next((s.get("size") for s in zone["spots"] if s["id"] == plan.spot_of.get(event["id"])), None) or [1, 1]
-    return {(x + dx, y + dy) for dx in range(size[0]) for dy in range(size[1])}
+    box = next((s.get("cells") for s in zone["spots"] if s["id"] == plan.spot_of.get(event["id"])), None)
+    return set(box or [plan.cells[event["id"]]])
 
 
-def _reaches(walked, shut, start, cell):
-    return anchors._met(anchors.distances(walked - shut, start), cell) < anchors.FAR
+def _reaches(walked, ledges, shut, start, cell):
+    return anchors._met(anchors.distances(walked - shut, start, ledges), cell) < anchors.FAR
 
 
-def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance):
+def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
     found = anchors.events(place)
     walked, there, here = zone["walked"], tuple(zone_entrance), tuple(fr_entrance)
+    ledges = zone.get("ledges")
     faults = ["%s has no cell" % ident for ident in plan.unplaced]
     placed = [e for e in found if e["id"] in plan.cells]
-    reached = [e for e in placed if _reaches(walked, set(), there, plan.cells[e["id"]])]
+    reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
     faults += ["%s at %s cannot be reached from the entrance" % (e["id"], plan.cells[e["id"]]) for e in placed if e not in reached]
     for line in _lines(found):
         if not all(e["id"] in plan.cells for e in line):
@@ -42,8 +42,8 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance):
         for other in reached:
             if other["kind"] in BLOCKS + ("trigger",) or other["at"] in fr_shut:
                 continue
-            if _reaches(fr_walked, set(), here, other["at"]) and not _reaches(fr_walked, fr_shut, here, other["at"]):
-                if _reaches(walked, shut, there, plan.cells[other["id"]]):
+            if _reaches(fr_walked, fr_ledges, set(), here, other["at"]) and not _reaches(fr_walked, fr_ledges, fr_shut, here, other["at"]):
+                if _reaches(walked, ledges, shut, there, plan.cells[other["id"]]):
                     faults.append("%s does not shut the way to %s" % (min(e["id"] for e in line), other["id"]))
     for n in place.get("npcs", []):
         ident = "npc:%d" % n["local_id"]

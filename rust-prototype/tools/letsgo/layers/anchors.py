@@ -34,14 +34,16 @@ def events(place):
     return out
 
 
-def distances(walked, start):
-    """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto."""
+def distances(walked, start, ledges=None):
+    """Steps walked from `start` (itself walked or not: a door's mat, an edge) to every walked cell it opens onto. A ledge is jumped its one way."""
     far = {start: 0}
     queue = deque([start])
     while queue:
         x, y = queue.popleft()
         for dx, dy in STEPS:
             cell = (x + dx, y + dy)
+            if ledges and ledges.get(cell) == (dx, dy):
+                cell = (cell[0] + dx, cell[1] + dy)
             if cell in walked and cell not in far:
                 far[cell] = far[(x, y)] + 1
                 queue.append(cell)
@@ -70,7 +72,7 @@ def _free(walked, taken, want):
     return min(walked - taken, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]), default=None)
 
 
-def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None):
+def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=None, fr_ledges=None):
     """`zone`: {"walked": set of cells, "spots": [{id, kind, cell, to}]}. `alias`: FireRed place -> zone. `rows`: {"event", "spot"} or {"event", "cell"}."""
     all_events = events(place)
     spots = {s["id"]: dict(s, cell=tuple(s["cell"])) for s in zone["spots"]}
@@ -85,7 +87,8 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         else:
             cells[ident] = tuple(row["cell"])
     used = set(spot_of.values())
-    here, there = distances(fr_walked, tuple(fr_entrance)), distances(zone["walked"], tuple(zone_entrance))
+    here = distances(fr_walked, tuple(fr_entrance), fr_ledges)
+    there = distances(zone["walked"], tuple(zone_entrance), zone.get("ledges"))
 
     def met(e):
         return (_met(here, e["at"]), e["at"][1], e["at"][0])

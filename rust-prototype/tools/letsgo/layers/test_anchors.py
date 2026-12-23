@@ -77,3 +77,10 @@ def test_with_no_landmark_an_event_is_left_for_a_hand_row():
     fr = place(npcs=[npc(1, (2, 2))])
     made = anchors.anchor(fr, zone([]), fr_entrance=(2, 7), zone_entrance=(5, 7), fr_walked=room())
     assert made.cells == {} and made.unplaced == ["npc:1"]
+
+
+def test_a_ledge_is_walked_one_way():
+    walked = {(0, 0), (0, 2), (0, 3)}
+    ledges = {(0, 1): (0, 1)}
+    assert anchors.distances(walked, (0, 0), ledges)[(0, 3)] == 2
+    assert (0, 0) not in anchors.distances(walked, (0, 3), ledges)
