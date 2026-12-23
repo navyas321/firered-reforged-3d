@@ -250,7 +250,7 @@ def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scale
     assert bd_particles.multiplied({}) == []
 
 
-def primitive_file(points, uvs, indices):
+def primitive_file(points, uvs, indices, uv=(0x0512, '2e')):
     """A made-up FRES of one model of one mesh, holding only what the reader asks: its vertex list, its mesh, its buffers."""
     base, rlt = 0x400, 0x300
     b = bytearray(base)
@@ -265,7 +265,7 @@ def primitive_file(points, uvs, indices):
     struct.pack_into('<Q', b, 0x140 + 0x10, 0x1a0)                              # attributes
     struct.pack_into('<QQ', b, 0x140 + 0x38, 0x1d0, 0x1e0)                      # buffer sizes, strides
     struct.pack_into('<IBBHI', b, 0x140 + 0x50, 8, 2, 1, 0, len(points))        # the buffer's place, past the indices
-    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', 0x0512, 12))):
+    for k, (name, form, at) in enumerate(((b'_p0', 0x0518, 0), (b'_u0', uv[0], 12))):
         text = 0x280 + 8 * k
         struct.pack_into('<H', b, text, len(name))
         b[text + 2:text + 2 + len(name)] = name
@@ -277,7 +277,7 @@ def primitive_file(points, uvs, indices):
     struct.pack_into('<IIII', b, 0x200 + 0x20, 0, 3, 1, len(indices))           # face buffer, triangles, two bytes, how many
     struct.pack_into('<QIIII', b, rlt + 0x10 + 24, 0, base, 0, 0, 0)            # the second section: the buffers
     faces = struct.pack('<%dH' % len(indices), *indices).ljust(8, b'\0')
-    verts = b''.join(struct.pack('<3f2e', *p, *u) for p, u in zip(points, uvs))
+    verts = b''.join(struct.pack('<3f' + uv[1], *p, *u).ljust(16, b'\0') for p, u in zip(points, uvs))
     return bytes(b) + faces + verts
 
 
@@ -288,6 +288,16 @@ def test_an_emitters_primitive_is_read_and_flattened_as_its_size_says():
                     'tris': [0, 1, 2]}
     assert lg_particles.flattened(mesh, [2.0, 2.0, 0.2])['pos'][1] == [0.0, 100.0, 5.0]
     assert lg_particles.primitives(b'FRES    ' + bytes(20)) == []
+
+
+def test_a_meshs_picture_places_held_as_whole_numbers_are_read():
+    # Tail Whip's, Sand Attack's, String Shot's and Confusion's meshes hold them as shares of a whole number. Not read, every point
+    # took the picture's corner: the whole mesh wore one dot of its picture.
+    points = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 0.0)]
+    for form, stored, full in ((0x0109, '2B', 255), (0x0209, '2b', 127), (0x0112, '2H', 65535), (0x0212, '2h', 32767)):
+        data = primitive_file(points, [(0, 0), (full, 0), (0, full)], [0, 1, 2], uv=(form, stored))
+        mesh, = lg_particles.primitives(data)
+        assert mesh['uv'] == [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], hex(form)
 
 
 def one_colour(r, g, b, a=1.0):

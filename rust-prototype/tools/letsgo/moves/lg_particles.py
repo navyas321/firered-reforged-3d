@@ -154,7 +154,9 @@ def path_of(held):
 # one of the game's particle files the numbers there are the ones the file's primitive table (`G3NT`) lists, or none.
 PRIMITIVE = 0x8c8
 _PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
-_PICTURE = {0x0517: '<2f', 0x0512: '<2e'}
+# A picture place's format, and what its number for a whole picture is: floats as they stand, else shares of a whole number.
+_PICTURE = {0x0517: ('<2f', 1), 0x0512: ('<2e', 1), 0x0109: ('<2B', 255), 0x0209: ('<2b', 127), 0x0112: ('<2H', 65535),
+            0x0212: ('<2h', 32767)}
 
 
 def _model_mesh(d, model, base):
@@ -185,7 +187,8 @@ def _model_mesh(d, model, base):
     uv = [[0.0, 0.0] for _ in range(count)]
     if b'_u0' in found and found[b'_u0'][0] in _PICTURE:
         form, first, stride = found[b'_u0']
-        uv = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PICTURE[form], d, first + stride * i)] for i in range(count)]
+        stored, full = _PICTURE[form]
+        uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
     return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
 
