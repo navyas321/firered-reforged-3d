@@ -271,8 +271,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
 LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
 
 
-def needed(laid, zone):
-    """The fewest of the zone's `shut` cells that bring every person, trigger, warp and door of a lay within walking of the zone's doors."""
+def _from_doors(zone):
+    """-> the zone's shut cells, its floor, and of every cell one can come to from its doors: how many shut cells that takes, and the way."""
     shut = {tuple(c) for c in zone.get("shut", ())}
     grid = zone.get("cells", ())
     ledge = {(x, z): LEDGE[c] for z, row in enumerate(grid) for x, c in enumerate(row) if c in LEDGE}  # walked its one way
@@ -294,6 +294,14 @@ def needed(laid, zone):
             if (c in floor or c in shut) and cost[at] + step < cost.get(c, len(shut) + 1):
                 cost[c], back[c] = cost[at] + step, at
                 queue.append(c) if step else queue.appendleft(c)
+    return shut, floor, cost, back
+
+
+def needed(laid, zone):
+    """The fewest of the zone's `shut` cells that bring every person, trigger, warp and door of a lay within walking of the zone's doors."""
+    shut, floor, cost, back = _from_doors(zone)
+    around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS]
+    doors = [tuple(c) for d in zone.get("doors", []) for c in d["cells"]]
     things = [tuple(c) for i, c in getattr(laid.anchored, "cells", {}).items() if i.startswith(("npc:", "trigger:", "warp:"))]
     out = set()
     for thing in things + doors + [tuple(d["cell"]) for d in laid.doors_made]:
@@ -311,6 +319,10 @@ def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=No
     FireRed person, trigger, warp or door standing on or behind them (Cinnabar's quiz walls); never the whole room."""
     lay = lay or _lay
     zone = data[zone_id]
+    if zone.get("shut") and zone.get("doors") and not zone.get("joins"):  # floor no door ever leads to is nobody's standing ground
+        come = _from_doors(zone)[2]
+        zone = dict(zone, cells=["".join("#" if c == "." and (x, z) not in come else c for x, c in enumerate(row)) for z, row in enumerate(zone["cells"])])
+        data = dict(data, **{zone_id: zone})
     got = lay(key, place, table, zone_id, data, firered, field)
     if not zone.get("shut") or not isinstance(got, Place):
         return got

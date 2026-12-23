@@ -368,3 +368,19 @@ def test_a_ledge_of_a_gym_s_own_is_walked_its_one_way_only():
     zone = {"cells": ["#####", "#...#", "#^###", "#...#", "##.##"], "shut": [[3, 2]], "doors": [{"cells": [[2, 4]]}]}
     assert plan.needed(made, zone) == [], "up the ledge he is reached"
     assert plan.needed(made, dict(zone, cells=[row.replace("^", "v") for row in zone["cells"]])) == [(3, 2)], "a ledge jumped down is no way up"
+
+
+def test_nobody_of_a_gym_s_stands_on_floor_no_one_can_come_to():
+    """Celadon Gym: a trainer stood on a cell ringed by ledges leading away: never met, never beaten."""
+    import anchors
+    import plan
+    zone = {"zone": "g", "cells": ["#####", "#.###", "#####", "#...#", "##.##"], "shut": [[3, 2]], "doors": [{"cells": [[2, 4]]}], "joins": []}
+    seen = []
+
+    def lay(key, place, table, zone_id, data, firered, field):
+        seen.append(data["g"]["cells"][1])
+        empty = {name: [] for name in plan.Place._fields if name not in plan.Place._field_defaults}
+        return plan.Place(**dict(empty, anchored=anchors.Anchored({}, {}, []), opened=data["g"].get("shut", [])))
+
+    plan.opened_where_needed("p", {}, None, "g", {"g": zone}, {}, None, lay)
+    assert set(seen) == {"#####"}
