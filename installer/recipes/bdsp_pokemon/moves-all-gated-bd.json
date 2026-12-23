@@ -1,0 +1,7 @@
+{
+  "id": "moves-all-gated-bd",
+  "areas": ["moves"],
+  "changes": "Setup makes every Brilliant Diamond move the game can play whole as Brilliant Diamond made it, with its own sounds",
+  "gains": "moves only Brilliant Diamond has shown and heard as there; the others keep the look and sounds they had",
+  "at": "2.0.0"
+}

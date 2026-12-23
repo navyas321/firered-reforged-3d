@@ -232,6 +232,7 @@ def test_setups_list_is_the_three_until_the_one_setting_widens_it_to_every_move_
 
 def test_brilliant_diamonds_list_is_its_own_moves_once_widened(tmp_path, monkeypatch):
     names = ['ew001', 'ew005', 'ew005_turn', 'ew172', 'readme']
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'three')                  # the list of three, still there to fall back to
     assert made.bd_numbers(names, lets_go={1}) == made.BD_MOVES
     monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
     assert made.bd_numbers(names, lets_go={1}) == (5, 172)

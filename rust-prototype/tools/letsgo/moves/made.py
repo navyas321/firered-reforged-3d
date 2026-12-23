@@ -241,7 +241,7 @@ NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable'
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
 # (`lacks`), written by that rule and by no list (the player plays whatever made file is there). It stays 'three' until the three
 # read well.
-SETUP_MOVES = 'three'
+SETUP_MOVES = 'gated'
 
 
 def bd_numbers(names, lets_go):
