@@ -193,13 +193,17 @@ pub struct View {
 }
 const OUT_OF_DOORS: View = View { pitch: CAMERA_PITCH_OUT, boom: CAMERA_BOOM_OUT, fov: CAMERA_FOV_MADE };
 const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM, fov: CAMERA_FOV_MADE };
+/// Rocket Hideout's and Silph Co.'s floors, measured from five of Let's Go's own pictures of them (floor grid and wall uprights: 48
+/// degrees, within 2; 9 cells, within 1; the usual lens).
+const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE };
 /// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (gyms and
 /// the forest measure as out of doors; the caves' reading is weak and has no row yet).
-const PLACES: &[(&str, View)] = &[("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE })];
+const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
     let kind = if made? { IN_A_ROOM } else { OUT_OF_DOORS };
-    Some(PLACES.iter().find(|(id, _)| *id == place).map_or(kind, |(_, view)| *view))
+    // (an id that ends in `_` stands for every place of that building)
+    Some(PLACES.iter().find(|(id, _)| *id == place || id.ends_with('_') && place.starts_with(id)).map_or(kind, |(_, view)| *view))
 }
 /// The angle the camera looks down at, the player's own being `pitch`; `view`: None on the old maps.
 pub fn camera_pitch(pitch: f32, view: Option<View>) -> f32 {

@@ -6479,15 +6479,15 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
 /// How steep the one angle of a room may be.
 const ROOM_PITCH_MOST: f32 = 55. * std::f32::consts::PI / 180.;
 
-/// The one angle of a made room, the same wherever he stands in it: the least, from Let's Go's own upward, at which the line from the
-/// camera to RED's middle is clear from every cell he can stand on (`cells`, with each floor's height; `west` and `east` the floor's
-/// ends, as the camera is held between them), at most ROOM_PITCH_MOST. The distance stays Let's Go's, so he keeps his size.
-/// `triangles`: what stands in the room, in the drawn frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
-pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, _view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
-    use firered_native_prototype::riding::{camera_boom, camera_fov, view_of, CAMERA_BOOM, CAMERA_PITCH_ROOM, CAMERA_TARGET};
-    let view = view_of("", Some(true));
-    let boom = camera_boom(CAMERA_BOOM, view);
-    let half = boom * (camera_fov(view) / 2.).tan() * 16. / 9.;
+/// The one angle of a made room, the same wherever he stands in it: its place's own (`view`, Let's Go's camera there), raised only as
+/// far as the line from the camera to RED's middle needs to be clear from every cell he can stand on (`cells`, with each floor's
+/// height; `west` and `east` the floor's ends, as the camera is held between them), at most ROOM_PITCH_MOST. A cell no angle up to
+/// that sees raises nothing. The distance stays the place's, so he keeps his size. `triangles`: what stands in the room, in the drawn
+/// frame (a thin wall is as thin as it is). -> (pitch, the cells still hidden).
+pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], west: i32, east: i32, view: firered_native_prototype::riding::View) -> (f32, Vec<Cell>) {
+    use firered_native_prototype::riding::CAMERA_TARGET;
+    let boom = view.boom;
+    let half = boom * (view.fov / 2.).tan() * 16. / 9.;
     // What stands over each square of the floor.
     let mut over: std::collections::HashMap<Cell, Vec<usize>> = Default::default();
     for (i, t) in triangles.iter().enumerate() {
@@ -6507,15 +6507,16 @@ pub(super) fn room_pitch(triangles: &[[[f32; 3]; 3]], cells: &[(Cell, f32)], wes
         let deep = eye.z.ceil() as i32;
         (near..=far).all(|x| (cell.1..=deep).all(|z| over.get(&Cell(x, z)).is_none_or(|list| list.iter().all(|&i| !crosses(body, eye, triangles[i].map(Vec3::from_array))))))
     };
-    let steps = ((ROOM_PITCH_MOST - CAMERA_PITCH_ROOM).to_degrees().ceil()) as usize;
-    let at = |step: usize| (CAMERA_PITCH_ROOM + (step as f32).to_radians()).min(ROOM_PITCH_MOST);
+    let most = ROOM_PITCH_MOST.max(view.pitch);
+    let steps = ((most - view.pitch).to_degrees().ceil()) as usize;
+    let at = |step: usize| (view.pitch + (step as f32).to_radians()).min(most);
     let mut step = 0;
     // (raising the angle for one cell may hide another, under something hanging: until none asks for more)
     loop {
         let before = step;
         for &cell in cells {
             if !seen(cell, at(step)) {
-                step = (step + 1..=steps).find(|&s| seen(cell, at(s))).unwrap_or(steps);
+                step = (step + 1..=steps).find(|&s| seen(cell, at(s))).unwrap_or(step);
             }
         }
         if step == before || step == steps {
@@ -7298,7 +7299,7 @@ pub(super) fn animate(
     let row = firered_native_prototype::riding::view_of(&s.game.map, made);
     // A made room has one angle of its own, from what stands in it (`room_pitch`): the player's own turn of the pitch stays on top.
     let room = solid.as_deref().filter(|_| made == Some(true)).and_then(|solid| solid.room);
-    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.map_or(0., |room| room - firered_native_prototype::riding::CAMERA_PITCH_ROOM);
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch + room.zip(row).map_or(0., |(room, row)| room - row.pitch);
     let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
