@@ -21,6 +21,13 @@
   },
   "places": {"altering_cave": "cave_moon", "three_island_dunsparce_tunnel": "cave_diglett", "mt_ember_ruby_path_1f": "mountain", "mt_ember_ruby_path_b1f": "mountain", "mt_ember_ruby_path_b2f": "mountain", "mt_ember_ruby_path_b3f": "mountain", "mt_ember_ruby_path_b4f": "mountain", "mt_ember_ruby_path_b5f": "mountain", "mt_ember_ruby_path_b1f_stairs": "mountain", "mt_ember_ruby_path_b2f_stairs": "mountain", "mt_ember_summit_path_1f": "mountain", "mt_ember_summit_path_2f": "mountain", "mt_ember_summit_path_3f": "mountain", "mt_ember_summit": "mountain", "navel_rock_base": "cave_cerulean", "pattern_bush": "forest", "berry_forest": "forest", "mt_ember_exterior": "mountain", "icefall_cave_back": "cave_seafoam", "icefall_cave_entrance": "cave_seafoam", "icefall_cave_1f": "cave_seafoam", "icefall_cave_b1f": "cave_seafoam", "rocket_warehouse": "room_hideout"},
   "furnished": {
+    "icefall_cave_1f": [
+      {"cells": [5, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
+      {"cells": [5, 10, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
+      {"cells": [14, 9, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]}],
+    "icefall_cave_b1f": [
+      {"cells": [21, 3, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]},
+      {"cells": [21, 5, 1, 1], "rule": "ice_spike", "of": ["r020d0101", "cliff002_01_r020d01_grd001"]}],
     "safari_center_rest_house": [
       {"cells": [0, 1, 1, 1], "from": "r025r0101", "part": "plant01"},
       {"cells": [1, 1, 1, 1], "from": "r025r0101", "part": "plant01"},
