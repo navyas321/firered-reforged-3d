@@ -29,6 +29,7 @@ from PIL import Image, ImageChops
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
+import made_gates  # noqa: E402
 import make_materials  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
@@ -38,7 +39,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 12
+MADE = 15
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -640,6 +641,37 @@ def built_gates(model, origin):
     return rest, gates
 
 
+def dressed(zone, dress):
+    """(FORM.md, "Added zones") The pieces of a place Let's Go lacks: a floor piece in every cell that is not '#' or water, its floor kind's,
+    and a wall piece in every '#' cell beside one by a side. `dress`: {"floor": {floor kind: piece}, "wall": piece}."""
+    cells, out = zone.get('cells', []), []
+    open_ = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~'}
+    wet = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
+    height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+    for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
+        kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
+        model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
+        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+    for z, row in enumerate(cells):
+        for x, c in enumerate(row):
+            if c == '#' and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                out.append(dict(model=dress['wall'], at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+    return out
+
+
+def plain_dress(world):
+    """(the dress made by rule, its files): a flat floor tile and a wall block of one cell in colours of ours, until a kind's dress names Let's Go's."""
+    uris, files = {}, set()
+    for kind in ('dress_floor', 'dress_wall'):
+        shape, settings, folder = made_gates.own(kind, 1)
+        data, _ = zone_glb(shape, settings, Pictures(world, folder), 'piece', {'piece': (0, 0, 1, 1)})
+        shutil.rmtree(folder, ignore_errors=True)
+        uris[kind] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uris[kind]), data)
+        files |= {uris[kind], *worn(data)}
+    return dict(floor={'ground': uris['dress_floor']}, wall=uris['dress_wall']), files
+
+
 def footprint(model):
     """The widest of a model's ground extents, in cells."""
     points = [c for _, corners, _ in triangles(model, (0, 0)) for c in corners]
@@ -647,7 +679,7 @@ def footprint(model):
 
 
 # What stands for a gate the layers name no model for (their `make`): a Let's Go gate piece; a shutter is the hideout's or Silph's own card door.
-# Let's Go has no piece we know for a counter's flap, an electric beam, a gym's barrier or a nameless one: the Mansion-like Silph door stands in.
+# Let's Go has no piece for a counter, an electric beam, a gym's barrier or a nameless gate: made by rule (made_gates).
 GATE_PIECES = {'mansion_gate': 't009r02_door01', 'league_door': 't010champ_door01', 'rock_barrier': 'kairiki_wall'}
 
 
@@ -668,12 +700,37 @@ def runs(cells):
     return out + [([c], 0) for c in sorted(left, key=lambda c: (c[1], c[0]))]
 
 
+def made_gate(gate, zone, model, materials, pictures, world):
+    """(the pieces, their files) of a gate made by rule (made_gates), each straight run of its cells its own length."""
+    out, files = [], set()
+    for run, turn in runs(gate.get('cells', [])):
+        worn_ = made_gates.worn_of(model, gate['make'], triangles)
+        if worn_:
+            index, uv = worn_
+            blocks = [(index, block, uv) for _, block in made_gates.parts(gate['make'], len(run))]
+            shape, settings, pics = made_gates.built(gate['make'], blocks, model['textures'], model['materials']), materials, pictures
+        else:
+            shape, settings, folder = made_gates.own(gate['make'], len(run))
+            pics = Pictures(world, folder)
+        data, _ = zone_glb(shape, settings, pics, 'piece', {'piece': (0, 0, 1, 1)})
+        if not worn_:
+            shutil.rmtree(folder, ignore_errors=True)
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uri), data)
+        x = sum(c[0] for c in run) / len(run) + 0.5
+        z = sum(c[1] for c in run) / len(run) + 0.5
+        floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[1, 1, 1], gate=[list(c) for c in run]))
+        files |= {uri, *worn(data)}
+    return out, files
+
+
 def gate_pieces(gate, zone, pieces, log):
     """(the pieces of one gate, their files): a piece for each straight run of its cells, as wide as the run, naming the cells it shuts."""
     name = GATE_PIECES.get(gate.get('make'))
     if name is None:
         shutter = gate.get('make') == 'shutter' and zone.get('zone', '').startswith('t007')
-        name = 't007r08_door02' if shutter else 't011r04_door02' if gate.get('make') == 'shutter' else 't011r04_door01'
+        name = 't007r08_door02' if shutter else 't011r04_door02'
     made = pieces.piece(name + '.gfbmdl', None, opens=True)
     if made is None:
         log('world: no model %s for the gate at %s' % (name, gate.get('cells')))
@@ -696,7 +753,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
                 continue
-            made_, used_ = gate_pieces(cell, zone, pieces, log)
+            made_, used_ = (made_gate(cell, zone, model, materials, pictures, world) if cell.get('make') in made_gates.KINDS
+                            else gate_pieces(cell, zone, pieces, log))
             out += made_
             files.update(used_)
             continue
@@ -836,6 +894,13 @@ def make_world(romfs, world, work, log=print):
                                              pictures if key else None, pieces, world, log)
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
+                if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
+                    dress, worn_dress = plain_dress(world)
+                    for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
+                        of_form = dressed(dict(zone, cells=other['cells']), dress) + placed_
+                        write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())
+                        files.add('models/%s@%s.json' % (name, form))
+                    placed_, used = dressed(zone, dress) + placed_, used | worn_dress
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())

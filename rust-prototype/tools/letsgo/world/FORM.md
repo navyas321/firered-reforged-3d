@@ -135,7 +135,8 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 
 For a gate with `make` the maker adds to `models/<zone>.json` one piece for each straight run of its cells: a Let's Go gate piece as wide as the run, turned 90 for a run down a column, with `gate`: the cells it shuts. The game shows it while one of those cells is shut. A spot's piece a `gates` row names carries `gate` too, and
 Let's Go's own gates built into an area's model (its shutters, the League's gate) are taken out of `models/<zone>.glb` as pieces of their own, each with the
-cells it stands on as `gate`. A gym gate's clip `start` moves its leaves apart: it opens (`end` draws them across each other).
+cells it stands on as `gate`. A gate Let's Go has no piece for (`electric_beam`, `gym_barrier`, `barrier`, `counter`) is made by rule, as FireRed draws it (`made_gates.py`).
+A gym gate's clip `start` moves its leaves apart: it opens (`end` draws them across each other).
 
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
 when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` by the path finder.
@@ -164,14 +165,15 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
 | `spots` of kind `heal` | on a place FireRed wakes one in that is no copy of a Let's Go room (One Island's Center): the cell of the game's `respawns`, facing north |
-| `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the model for it is the maker's (`models/<zone>@<name>.glb`) |
+| `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the pieces for it are the maker's (`models/<zone>@<name>.json`) |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.
 
-### The dress of one added place (what the maker must do; `make_zone.dressed`, not written)
+### The dress of one added place (`make_zone.dressed`; until a kind names Let's Go's pieces, a flat floor tile and wall block made by rule, `plain_dress`)
 1. In: `zones/<zone>.json` (no `source`) and the dress of its kind: `{"floor": {floor kind: piece uri}, "wall": piece uri}`, each piece one cell wide, cut once from a Let's Go zone.
 2. Out: `models/<zone>.json` `pieces`, the same rows a spot's model makes (`model`, `at`, `turn`, `scale`). The place has no model of its own: no `.glb`.
 3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height.
 4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
 5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
+6. A zone with `forms` has, for each, `models/<zone>@<form>.json`: the same pieces laid on that form's cells; the game draws it while the floor script has set that layout.
 To check in the game's code (seat of the game): that a zone with no `models/<zone>.glb` is drawn from its pieces.
