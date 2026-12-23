@@ -94,8 +94,7 @@ fn arrow_at(want: firered_native_prototype::Cell, angle: f32, diagonal: bool) ->
 /// Whether `a` holds its press back this frame: the player is still turning or stepping, and the game drops an A pressed then. A line or a
 /// script holding the keys (`locked`) is what the press is for.
 fn press_waits(game: &firered_native_prototype::Game, locked: bool) -> bool {
-    let _ = (game, locked);
-    false
+    !locked && game.busy()
 }
 
 /// One frame of `face <dir>`.
@@ -271,6 +270,10 @@ pub(super) fn run(
             }
         }
         "a" => {
+            if t == 1 && press_waits(&s.game, s.game.dialogue.is_some() || s.game.script_locked || field.active() || battle.active) {
+                bot.current = Some((line, 0));
+                return;
+            }
             if t == 1 { keys.press(KeyCode::Space); }
             if t > 10 { done(&mut bot); }
         }
