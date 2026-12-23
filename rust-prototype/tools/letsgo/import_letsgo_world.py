@@ -61,7 +61,7 @@ def layers(world, data):
 
 def maker(romfs, world, work, log, only=None):
     import make_zone
-    make_zone.make_world(romfs, world, work, log=log, only=only)
+    make_zone.make_world(romfs, world, work, log=log, only=only, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
 
 
 # FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
@@ -145,12 +145,12 @@ def dress(second, world, say, only=None):
     return refused
 
 
-# what a player reads on Setup's screen while the world is made: one line as each step starts, in the steps' order
-SCREEN = ("Reading the world from your Let's Go",
-          "Putting FireRed's people, doors and events into it",
-          "Building the places FireRed has and Let's Go lacks",
-          "Making the models and pictures of every place",
-          "Dressing the added places from your Brilliant Diamond")
+# what a player reads on Setup's screen while the world is made: one line as each step starts (install.rs reads "world: step " and "world: place "), in the steps' order
+SCREEN = ("world: step 1 of 5: Reading the world from your Let's Go",
+          "world: step 2 of 5: Putting FireRed's people, doors and events into it",
+          "world: step 3 of 5: Building the places FireRed has and Let's Go lacks",
+          "world: step 4 of 5: Making the models and pictures of every place",
+          "world: step 5 of 5: Dressing the added places from your Brilliant Diamond")
 
 
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):

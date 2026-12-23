@@ -1451,7 +1451,7 @@ def forget_kept(world, name):
             os.remove(os.path.join(models, file))
 
 
-def make_world(romfs, world, work, log=print, only=None):
+def make_world(romfs, world, work, log=print, only=None, tick=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
@@ -1467,6 +1467,12 @@ def make_world(romfs, world, work, log=print, only=None):
     if unknown:
         raise ValueError('no such zone: %s' % ', '.join(unknown))
     made, pieces, dresses = [], Pieces(romfs, world, work), {}
+    total, passed = len(only) if only is not None else len(zones), []
+
+    def count():      # `tick(places passed, of how many)`: Setup's bar
+        passed.append(None)
+        if tick:
+            tick(len(passed), total)
     for key, boxes in sources.items():
         left = []
         for name in boxes:
@@ -1475,6 +1481,8 @@ def make_world(romfs, world, work, log=print, only=None):
             record = goes_on.read_model(world, name) if goes_on.on() else None
             if not record or record[0] != held[name]:
                 left.append(name)
+            else:
+                count()
         if not left:
             continue
         try:
@@ -1487,6 +1495,7 @@ def make_world(romfs, world, work, log=print, only=None):
             for name in left:
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
                 bare(world, name, zones[name], log)
+                count()
             continue
         for name in left:
             try:
@@ -1562,6 +1571,7 @@ def make_world(romfs, world, work, log=print, only=None):
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
                 if not os.path.isfile(os.path.join(world, 'models', name + '.glb')):
                     bare(world, name, zones[name], log)
+            count()
     return made
 
 

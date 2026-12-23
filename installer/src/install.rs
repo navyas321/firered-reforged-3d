@@ -1481,6 +1481,7 @@ fn stop_cause(lines: &[String]) -> Option<String> {
             || t.starts_with("== ")
             || t.starts_with("field: ")
             || t.starts_with("field memory: ")
+            || is_world_progress(t)
             || (t.starts_with("pokemon ") && t.contains('/'))
             || is_count(t)
     };
@@ -1553,7 +1554,7 @@ fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
         return format!("The disk filled up while Setup was building the {building}. Free some space and run Setup again.").replace("the Let's Go.", "Let's Go.");
     }
     match area {
-        Some(area) => format!("{base} It stopped while building the {area}."),
+        Some(area) => format!("{base} It stopped while building the {area}.").replace("the the ", "the "),
         None => base.to_string(),
     }
 }
@@ -1627,6 +1628,14 @@ struct ToolOutput {
     bdsp: String,
     /// The last line saying where the Brilliant Diamond importer is outside its variants: its game files opened, the balls.
     bdsp_phase: String,
+    /// The world stage's last "world: step <k> of <n>: <words>" line, and its last "world: place <n> of <N>" one.
+    world_step: String,
+    world_place: String,
+}
+
+/// Whether a line says where the world stage is.
+fn is_world_progress(line: &str) -> bool {
+    line.starts_with("world: step ") || line.starts_with("world: place ")
 }
 
 /// Whether a line is one of the Brilliant Diamond importer's progress lines.
@@ -1637,7 +1646,7 @@ fn is_bdsp_progress(line: &str) -> bool {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_time_line(&line) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_world_progress(&line) || is_time_line(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -1662,6 +1671,11 @@ impl ToolOutput {
         if line.starts_with("pokemon ") && line.contains('/') {
             self.pokemon = line.clone();
         }
+        if line.starts_with("world: step ") {
+            self.world_step = line.clone();
+        } else if line.starts_with("world: place ") {
+            self.world_place = line.clone();
+        }
         if line.starts_with("bdsp: variant ") {
             self.bdsp = line.clone();
         } else if is_bdsp_progress(&line) {
@@ -1682,7 +1696,7 @@ impl ToolOutput {
             text += "\n";
             text += &self.pokemon;
         }
-        for line in [&self.bdsp_phase, &self.bdsp] {
+        for line in [&self.world_step, &self.world_place, &self.bdsp_phase, &self.bdsp] {
             if !line.is_empty() {
                 text += "\n";
                 text += line;
@@ -2271,13 +2285,17 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             if let Some((i, name)) = letsgo_stage(seen, scripts) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind. The scenery stage
                 // prints "field: <area> (n of N)" per map, then the same for its water and walls passes.
+                let world = world_progress(seen).filter(|_| name == WORLD_STAGE);
                 let (text, fraction) = match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), scenery_progress(seen).filter(|_| name == FIELD_STAGE)) {
                     (Some((n, of)), _) => (
                         format!("Building Let's Go models: Pokémon {n} of {of} ({i} of {total})"),
                         (i as f32 - 1.0 + n as f32 / of as f32) / total as f32,
                     ),
                     (None, Some(p)) => (format!("Building Let's Go models: {} ({i} of {total})", p.words()), (i as f32 - 1.0 + p.fraction()) / total as f32),
-                    (None, None) => (format!("Building Let's Go models: {name} ({i} of {total})"), (i - 1) as f32 / total as f32),
+                    (None, None) => match world {
+                        Some((done, words)) => (format!("Building Let's Go models: {name}, {words} ({i} of {total})"), (i as f32 - 1.0 + done) / total as f32),
+                        None => (format!("Building Let's Go models: {name} ({i} of {total})"), (i - 1) as f32 / total as f32),
+                    },
                 };
                 high = high.max(fraction);
                 cx.activity(&text, Some(high));
@@ -2488,6 +2506,21 @@ fn bdsp_bar(output: &str) -> Option<(String, f32)> {
     }
 }
 
+/// How far the world stage is, of its own part of the bar, and the words for it: the making of the places (step 4, by far the longest) counted
+/// by place, every other step by its name. Making is nearly the whole stage, so it fills the bar to 95% and the dressing the rest.
+fn world_progress(output: &str) -> Option<(f32, String)> {
+    let step = output.lines().rev().find_map(|l| l.strip_prefix("world: step "))?;
+    let (number, words) = step.split_once(": ")?;
+    let k: u32 = number.split(' ').next()?.parse().ok()?;
+    let place = output.lines().rev().find_map(|l| l.strip_prefix("world: place ")).and_then(|l| l.split_once(" of "));
+    let counts = place.and_then(|(n, of)| Some((n.parse::<u32>().ok()?, of.trim().parse::<u32>().ok()?))).filter(|(_, of)| *of > 0);
+    Some(match (k, counts) {
+        (4, Some((n, of))) => (0.95 * n as f32 / of as f32, format!("place {n} of {of}")),
+        (5.., _) => (0.95, words.to_string()),
+        _ => (0.0, words.to_string()),
+    })
+}
+
 /// How far the Pokémon importer is: the last "pokemon <n>/<total> <key>: ..." line it printed.
 fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
     let last = output.lines().rev().find(|l| l.starts_with("pokemon ") && l.contains('/'))?;
@@ -2577,6 +2610,7 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
 pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
+const WORLD_STAGE: &str = "the world";
 
 /// The Let's Go import stage the output has reached among the scripts this run makes (`running`, in their order):
 /// (1-based index among them, plain name). The stages that need nothing of each other run at once (0.17.2): import_all.py prints
@@ -4442,6 +4476,29 @@ mod tests {
         assert!(unwound.is_err());
         assert!(!work.exists(), "the work folder was left behind");
         assert!(!note.exists(), "its note was left behind");
+    }
+
+    #[test]
+    fn the_world_stage_says_its_step_and_its_places_and_neither_is_taken_for_a_stop() {
+        let mut out = ToolOutput::default();
+        out.push("== import_letsgo_world.py".to_string());
+        assert_eq!(world_progress(&out.progress_text()), None);
+        out.push("world: step 1 of 5: Reading the world from your Let's Go".to_string());
+        assert_eq!(world_progress(&out.progress_text()), Some((0.0, "Reading the world from your Let's Go".to_string())));
+        out.push("world: step 4 of 5: Making the models and pictures of every place".to_string());
+        out.push("world: place 83 of 415".to_string());
+        out.push("world: town001 made (3 files, 2 objects placed)".to_string());
+        let (fraction, words) = world_progress(&out.progress_text()).unwrap();
+        assert_eq!(words, "place 83 of 415");
+        assert!((fraction - 0.95 * 83.0 / 415.0).abs() < 1e-6, "{fraction}");
+        out.push("world: step 5 of 5: Dressing the added places from your Brilliant Diamond".to_string());
+        assert_eq!(world_progress(&out.progress_text()), Some((0.95, "Dressing the added places from your Brilliant Diamond".to_string())));
+        let lines: Vec<String> = ["== import_letsgo_world.py", "world: the PC ran out of memory to go on (about 1.0 GB can still be given, 3 GB is needed)", "world: place 2 of 415", "world: step 4 of 5: x"]
+            .iter().map(|l| l.to_string()).collect();
+        let cause = stop_cause(&lines).unwrap();
+        assert!(cause.contains("ran out of memory"), "{cause}");
+        let stop = Stop { cause: Some("world: no".into()), script: Some("import_letsgo_world.py".into()), stages: "== import_letsgo_world.py".into() };
+        assert!(!letsgo_stop_message(Some(&stop), &LETSGO_SCRIPTS).contains("the the"));
     }
 
     #[test]
