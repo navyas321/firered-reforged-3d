@@ -579,7 +579,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             lg['flat'] = 1      # the ramp darkens no face (letsgo_field.wgsl, flat_shading)
         shine = next((m for m in s['maps'] if m['slot'] in ('HighlightMap', 'HightlightMap') and m['picture']), None)
         light = s['colors'].get('lightColor')
-        if shine and light and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
+        # With the highlight from the light's direction on, its colour lies where the light catches (no light ramp: nowhere to say).
+        if shine and light and not switches.get('LightDir_Hilight') and lg['kind'] in (gf2glb.KIND_PLAIN, gf2glb.KIND_CLIFF):      # slot 3 of a cliff or a rock, 5 of the rest (letsgo_field.wgsl, gleam)
             at = texture(shine['picture'], wraps_of(shine['sampler']))
             if at >= 0:
                 lg['tex'][3 if lg['kind'] == gf2glb.KIND_CLIFF else 5] = at
@@ -589,6 +590,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
             pbr['baseColorTexture'] = dict(index=base)
         elif 'Base_Color2' in s['colors']:      # lift the deep base colour towards the bright in-game surface tone (gf2glb)
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
+        # A still material that moves its first picture along the width (a screen is one column of a blue-to-orange picture): Let's Go
+        # takes the move from the coordinate. Whole turns come back to the same place. A reading; the height is left alone (not read).
+        moved = values.get('Tex01_Translate_U', 0.0) % 1.0
+        if base >= 0 and shader.startswith('FieldObjectShader') and min(moved, 1.0 - moved) > 1e-3:
+            pbr['baseColorTexture']['extensions'] = {'KHR_texture_transform': {'offset': [-round(moved, 6), 0.0]}}
+            j['extensionsUsed'] = ['KHR_texture_transform']
         # a baked card picture is already turned: the material says so by name, as the importer's does (letsgo_material `baked_upside_down`)
         name = '%s|%s' % (s['name'], first) if cards.get(index) and first == cards[index][0] else s['name']
         out = dict(name=name, pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),

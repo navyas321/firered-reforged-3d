@@ -1013,7 +1013,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
         let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
         let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
-        let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
+        // A made object's rim lies between the file's two edges (RimLight_Min, RimLight_Max); outside them it adds nothing.
+        var edge_of = pow(1.0 - ndv, 3.0);
+        if (lg.kind == 0u && lg.rim.y > lg.rim.x && (lg.flags & (F_FOLIAGE | F_LEAVES | F_CARD)) == 0u) {
+            edge_of = smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv);
+        }
+        let rim = lg.rim_color.rgb * edge_of * strength;
         var lit = out.color.rgb;
         var edge = rim;
         // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour

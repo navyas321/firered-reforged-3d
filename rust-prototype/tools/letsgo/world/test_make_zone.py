@@ -2081,7 +2081,7 @@ def test_a_still_picture_that_is_moved_along_its_width_is_written_moved(tmp_path
         return j.get('extensionsUsed', []), j['materials'][0]['pbrMetallicRoughness']['baseColorTexture'].get('extensions')
     used, moved = said_of('FieldObjectShader', 0.0625)
     assert used == ['KHR_texture_transform'] and moved == {'KHR_texture_transform': {'offset': [-0.0625, 0.0]}}
-    for shader, by in (('FieldObjectShader', 0.0), ('FieldObjectShader', 2.0), ('FieldGroundShader01', 0.0625)):
+    for shader, by in (('FieldObjectShader', 0.0), ('FieldObjectShader', 2.0), ('FieldDefaultShader', 0.0625)):
         assert said_of(shader, by) == ([], None), (shader, by)
 
 
