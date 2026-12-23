@@ -160,6 +160,8 @@ pub struct Emitter {
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
     pub shape: String,
     pub arc: f32,
+    /// A donut: units from its ring to the skin of its tube.
+    pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
     /// the edge that is empty, and how the whole shape is turned (radians about x, y and z).
     pub angle: f32,
@@ -383,6 +385,15 @@ fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
         "line" => ([side(r[2]), 0., 0.], any),
         _ => (times(any, r[2].cbrt()), any),
     }
+}
+
+/// Where in a donut's tube a particle is born (`tube` as a share of the ring's radius), and the way it flies: out of the tube.
+fn donut(arc: f32, tube: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let round = r[1] * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let (up, out) = (r[0] * std::f32::consts::TAU).sin_cos();
+    let way = [round.sin() * out, up, round.cos() * out];
+    let k = tube * r[2].sqrt();
+    ([round.sin() + way[0] * k, up * k, round.cos() + way[2] * k], way)
 }
 
 /// Where in a cone's mouth a particle is born, in shares of the radius, and the way it flies: further from the middle leans
@@ -1000,7 +1011,7 @@ impl Made {
             let t = age / life;
             // Where it is born and the way out of the emitter, the same all its life.
             let own = [r(1), r(2), r(3), r(10)];
-            let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else { birth(&e.shape, e.arc, own) };
+            let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
             // Where on the shape, and its speed out of it, turn with the shape.
             let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
             let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
