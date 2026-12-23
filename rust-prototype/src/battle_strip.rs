@@ -668,13 +668,16 @@ mod tests {
         assert_eq!(largest_free_rect(14, 14, &free), Some((1, 1, 8, 4)), "the made room's largest rectangle");
         let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (14, 14));
         let RoomPlace::Recentred(frame) = place else { panic!("the far set, with room for the row at x 10..11") };
-        for z in [REACH_FRONT, 0., REACH_BACK] {
+        // (`fits_pass` samples the row every half metre from its front: its last sample is 0.3 short of REACH_BACK)
+        for z in [REACH_FRONT, 0., REACH_BACK - 0.5] {
             let p = frame.world(Vec3::new(0., 0., z));
             assert!(free(p.x.round() as i32, p.z.round() as i32) && p.x > 9., "{p:?} is not on the long stretch");
         }
     }
 
-    /// A big room that holds no row anywhere is answered at once: the search beyond the largest rectangle runs when a battle starts.
+    /// The search's cost, by rule: the spots are the half-metre points of the rectangle searched (about 4 a cell), each tried 4 ways, at 3
+    /// sizes, in 2 passes: 96 rows a cell, each up to some 150 asks of the ground. Over a whole 40 by 40 room that is past 150,000 rows.
+    /// The bound: the whole room is first counted once (W by H asks), and only a spot whose inner footprint is free is tried.
     #[test]
     fn a_big_room_with_no_place_for_the_row_is_answered_without_trying_every_turn() {
         let asked = std::cell::Cell::new(0usize);
@@ -683,9 +686,10 @@ mod tests {
             (1..=8).contains(&x) && (1..=3).contains(&z)
         };
         let ground_free = open(&free, &|_, _| false, &|_, _| 0.);
-        let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (60, 60));
+        let place = room_place(Vec3::new(4., 0., 2.), Vec3::new(-0.3, 0., 3.9), Vec2::new(0., -1.), false, &ground_free, (40, 40));
         assert_eq!(place, RoomPlace::Far);
-        assert!(asked.get() < 30_000, "the ground was asked {} times", asked.get());
+        // the two counts of the room (1,600 each) and the rows of the 8 by 3 rectangle alone
+        assert!(asked.get() < 15_000, "the ground was asked {} times", asked.get());
     }
 
     fn open<'a>(walkable: &'a dyn Fn(i32, i32) -> bool, solid: &'a dyn Fn(f32, f32) -> bool, height: &'a dyn Fn(f32, f32) -> f32) -> Ground<'a> {

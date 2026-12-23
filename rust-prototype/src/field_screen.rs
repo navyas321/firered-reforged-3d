@@ -110,27 +110,26 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
     (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
-/// The speaker a line names itself ("OAK: Be patient, BLUE."), which goes before D-569's "the last person the script moved or turned": the
-/// person of the map by that name, as their talk names them; a name nobody on the map has takes the place of another person's. A box with
-/// no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
+/// The speaker a line names itself ("OAK: Be patient, BLUE."), which goes before D-569's "the last person the script moved or turned": one
+/// person, one name, so the box reads what the line says, on every map, and the other lines of his scene read the same (the map's PROF OAK
+/// is the line's OAK). A box with no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
 fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
-    let Some((said, _)) = page.split_once(": ") else { return rule.to_string() };
+    let as_lines = |name: &str| if name.eq_ignore_ascii_case("prof oak") { "OAK".to_string() } else { name.to_string() };
+    let Some((said, _)) = page.split_once(": ") else { return as_lines(rule) };
     let rival = said.eq_ignore_ascii_case(&names[1]);
     let capitals = said.len() <= 16 && said.chars().any(char::is_alphabetic) && said.chars().all(|c| c.is_uppercase() || " .'\u{2019}".contains(c));
     if !rival && !capitals {
-        return rule.to_string();
+        return as_lines(rule);
     }
     let words = |name: &str| name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
     let line = words(said);
-    let there = map.npcs.iter().filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics))
-        .find(|n| { let person = words(&n.name); !line.is_empty() && line.iter().all(|w| person.contains(w)) });
-    match there {
-        Some(n) => n.name.clone(),
-        None if rule.is_empty() => String::new(),
-        // As the names over the box are written: "OAK" is "Oak"; the rival's own name stays as the player wrote it.
-        None if rival => names[1].clone(),
-        None => line.iter().map(|w| w.chars().enumerate().map(|(i, c)| if i == 0 { c.to_uppercase().to_string() } else { c.to_string() }).collect::<String>()).collect::<Vec<_>>().join(" "),
+    let there = || map.npcs.iter().filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics))
+        .any(|n| { let person = words(&n.name); !line.is_empty() && line.iter().all(|w| person.contains(w)) });
+    if rule.is_empty() && !there() {
+        return String::new();
     }
+    // The rival's own name stays as the player wrote it.
+    if rival { names[1].clone() } else { said.to_string() }
 }
 
 #[derive(Resource)]
@@ -12521,10 +12520,11 @@ mod script_music_tests {
             }
         }
         let patient = said.iter().find(|(_, page)| page.contains("Be patient")).unwrap_or_else(|| panic!("Oak's answer was not said: {said:?} {}", app.world().resource::<Session>().error));
-        assert_eq!(patient.0, "Prof Oak", "{said:?}");
+        // one person, one name (the checker: the box read OAK outside and PROF OAK in the lab): the line's own
+        assert_eq!(patient.0, "OAK", "{said:?}");
         for (who, page) in &said {
             if page.starts_with("OAK: ") {
-                assert_eq!(who, "Prof Oak", "{page}");
+                assert_eq!(who, "OAK", "{page}");
             }
         }
     }
@@ -12535,11 +12535,14 @@ mod script_music_tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let lab = world.map("lab");
         let names = ["Red".to_string(), "Gary".to_string()];
-        assert_eq!(line_speaker("OAK: Be patient, Gary.", lab, &names, "Blue"), "Prof Oak");
+        for map in [lab, world.map("pallet")] {
+            assert_eq!(line_speaker("OAK: Be patient, Gary.", map, &names, "Blue"), "OAK", "outside and in the lab");
+            assert_eq!(line_speaker("Well, well.", map, &names, "PROF OAK"), "OAK", "his other lines the same");
+        }
         assert_eq!(line_speaker("Gary: Gramps!\nI'm fed up.", lab, &names, "Prof Oak"), "Gary");
-        assert_eq!(line_speaker("BILL: Hi!", lab, &names, "Blue"), "Bill", "a name nobody there has, in another's place");
+        assert_eq!(line_speaker("BILL: Hi!", lab, &names, "Blue"), "BILL", "a name nobody there has, in another's place");
         assert_eq!(line_speaker("TRAINER TIPS: Press START.", lab, &names, ""), "", "a sign has no speaker");
-        assert_eq!(line_speaker("Choose one.", lab, &names, "Prof Oak"), "Prof Oak", "a line naming nobody keeps the script's");
+        assert_eq!(line_speaker("Choose one.", lab, &names, "Blue"), "Blue", "a line naming nobody keeps the script's");
     }
 
     /// The scripts' music and fades through the real update (BL-3335 STUBS "the scripts' music and fades"): Pewter's singing
