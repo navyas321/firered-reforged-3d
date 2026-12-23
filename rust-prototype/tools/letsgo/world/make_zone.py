@@ -26,6 +26,7 @@ import char2glb  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbanm  # noqa: E402
 import gfbmdl  # noqa: E402
+import numpy as np
 from PIL import Image, ImageChops
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
@@ -100,6 +101,16 @@ def placed(bones, bone, p, direction=False):
             p = (p[0] + t[0], p[1] + t[1], p[2] + t[2])
         bone = b['parent']
     return tuple(p)
+
+
+def stood_all(bones, bone, vertices, direction=False):
+    """[placed(bones, bone, v[:3], direction)] for a list of vertices, at once: the same arithmetic on columns of numbers, so the same
+    numbers to the last bit."""
+    if not len(vertices):
+        return []
+    columns = np.array([v[:3] for v in vertices], np.float64)
+    x, y, z = placed(bones, bone, (columns[:, 0], columns[:, 1], columns[:, 2]), direction)
+    return list(zip(x.tolist(), y.tolist(), z.tolist()))
 
 
 # (world folder, a source picture's bytes, its sampler) -> the file written for them: the places of one area wear the same pictures, and
@@ -399,9 +410,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
         bones = model['bones']
-        area = [placed(bones, group['bone'], v[:3]) for v in cols[0]]      # Let's Go units, the area's own frame
+        area = stood_all(bones, group['bone'], cols[0])      # Let's Go units, the area's own frame
         pos = [(x / UNITS - ox, y / UNITS, z / UNITS - oz) for x, y, z in area]
-        normals = [placed(bones, group['bone'], v[:3], direction=True) for v in cols[1]] if 1 in cols else [(0.0, 1.0, 0.0)] * n
+        normals = stood_all(bones, group['bone'], cols[1], direction=True) if 1 in cols else [(0.0, 1.0, 0.0)] * n
         colours = [tuple(c / 255.0 for c in v[:4]) for v in cols[7]] if 7 in cols else None
         tree = {v for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith('FieldTreeShader') for v in p['faces']}
         if tree:      # BUG-557b7d3c: the crown keeps the file's own normals (they already point out from it); only its colours are looked at
@@ -1021,17 +1032,12 @@ def triangles(model, origin):
         _, cols = gf2glb.decoded(mesh)
         if 0 not in cols or 3 not in cols:
             continue
-        stood = {}      # each vertex once: many triangles share it
+        # each vertex once, a mesh at a time: many triangles share it
+        at = [(x / UNITS - ox, y / UNITS, z / UNITS - oz) for x, y, z in stood_all(model['bones'], group['bone'], cols[0])]
         for poly in mesh['polys']:
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
-                corners = []
-                for v in f[t:t + 3]:
-                    at = stood.get(v)
-                    if at is None:
-                        p = placed(model['bones'], group['bone'], cols[0][v][:3])
-                        at = stood[v] = (p[0] / UNITS - ox, p[1] / UNITS, p[2] / UNITS - oz)
-                    corners.append(at)
+                corners = [at[v] for v in f[t:t + 3]]
                 yield (poly['material'], corners, [cols[3][v][:2] for v in f[t:t + 3]])
 
 
