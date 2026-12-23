@@ -1517,3 +1517,38 @@ def test_a_building_whose_door_is_shut_until_later_has_its_door_where_fire_red_s
     rows, files, _ = make_zone.buildings(zone, {'isle': zone}, Houses(), warps=[[2, 2], [9, 3]])
     assert [r['model'] for r in rows] == ['pieces/house.glb', 'pieces/leaf.glb'] and 'pieces/leaf.glb' in files
     assert rows[1]['at'][0] == 2.5 and 2.0 <= rows[1]['at'][2] <= 3.5 and 'door' not in rows[1]
+
+
+def test_a_cliff_keeps_its_second_ground_its_blend_and_its_edge_band(tmp_path):
+    """A cliff's top is two grounds mixed by BlendTex, as the lawn is; BorderTex is a fringe laid along its edge by the third coordinates. Both
+    were carried and nothing read them: the top's material says `mix` 1 and the fringe is a layer of its own."""
+    data = b''
+    # three vertices a face: a top face without the fringe (u2 -0.05), a side face with it
+    corners = [((100, 0, 100), (0, 1, 0), -0.05, 0.85), ((200, 0, 100), (0, 1, 0), -0.05, 0.85), ((100, 0, 200), (0, 1, 0), -0.05, 0.85),
+               ((100, 0, 300), (0, 0, 1), 3.0, 0.8), ((200, 0, 300), (0, 0, 1), 4.0, 0.8), ((100, -100, 300), (0, 0, 1), 3.0, 0.75)]
+    for p, n, u, v in corners:
+        data += struct.pack('<3f3f2f2f2f', *p, *n, 0.5, 0.5, 0.25, 0.25, u, v)
+    attrs = [dict(type=t, fmt=0, count=c) for t, c in ((0, 3), (1, 3), (3, 2), (4, 2), (5, 2))]
+    slots = ('CliffTex01', 'GroundTex01', 'GroundTex02', 'BlendTex', 'BorderTex')
+    pictures = ('rock', 'grass', 'grass2', 'blots', 'fringe')
+    model = dict(textures=list(pictures), materials=[dict(name='cliff01', shader='FieldCliffShader01', maps=list(zip(slots, range(5))), switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name='cliff01', shader='FieldCliffShader01', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot=s, picture=p, sampler={}) for s, p in zip(slots, pictures)])]
+    tex = folder(tmp_path / 'tex', **{p: (90, 140, 40 * i, 255) for i, p in enumerate(pictures)})
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    made = [(p, j['materials'][p['material']]) for p in j['meshes'][0]['primitives']]
+    assert len(made) == 3, [m['name'] for _, m in made]
+    edge = next(x for x in made if x[1]['extras']['lg'].get('edge') == 1)
+    top = next(x for x in made if x[1]['extras']['lg'].get('mix') == 1 and x is not edge)
+    side = next(x for x in made if x is not edge and x is not top)
+    assert 'mix' not in side[1]['extras']['lg']
+    for m, slot, picture in ((top, 1, 'grass2'), (top, 4, 'blots'), (edge, 5, 'fringe')):
+        assert j['images'][j['textures'][m[1]['extras']['lg']['tex'][slot]]['source']]['name'] == picture, slot
+    prim, material = edge
+    # the fringe alone, over its own face, unseen until the shader reads it (the base alpha 0), its picture's coordinates counted from the bottom
+    assert len(rows(prim['indices'])) == 3 and material['alphaMode'] == 'BLEND' and material['pbrMetallicRoughness']['baseColorFactor'][3] == 0
+    assert material['extras']['lg']['side_uv'] == 0 and material['extras']['lg']['no_cast'] == 1
+    assert rows(prim['attributes']['TEXCOORD_1'])[0] == pytest.approx((3.0, 0.2))
+    lifted = [p[2] for p in rows(prim['attributes']['POSITION'])]
+    assert min(lifted) > max(p[2] for p in rows(side[0]['attributes']['POSITION'])) - 1e-6

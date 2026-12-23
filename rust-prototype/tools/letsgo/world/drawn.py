@@ -24,7 +24,7 @@ MAPS = {
     **_each('Texture03 ShadowToonTable lightToonTable', NOT, 'bound for trees, not sampled: shade by the two ramps; places need them too'),
     **_each('GrassTex02 GroundTex02 GrassBlendTex', PART, 'laid over the first grass and soil by the blend picture, read at the place in the world at our own scale'),
     **_each('BlendTex', PART, 'its alpha opens the soil layer (make_zone: soil_mask); its colour tint not'),
-    **_each('BorderTex', NOT, 'bound for cliffs, not sampled: the cliff\'s edge band'),
+    **_each('BorderTex', NOT, 'made as a layer of its own (extras.lg `edge`); seen when the shader reads it'),
     **_each('TextureMap02 green_blend', NOT, 'bound for grass, not sampled: the second layer and its blend'),
     **_each('HighlightMap HightlightMap Hilight light_line green_hikari', NOT, 'no slot: highlight picture; grass\'s scrolling light line'),
     **_each('EmissionMap', NOT, 'emissive texture of the made glTF, with EmissionColor and Emissive_Intensity'),
