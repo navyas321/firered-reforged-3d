@@ -67,6 +67,8 @@ pub struct Gate {
     /// The zone object's model name; none where no object stands there (the gate is part of the zone's model, or has no look yet).
     #[serde(default)]
     pub model: Option<String>,
+    /// Where the model stands; a gate with none has no place (the maker stands what its `make` names).
+    #[serde(default)]
     pub at: [f32; 3],
     #[serde(default)]
     pub turn: f32,
