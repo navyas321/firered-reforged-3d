@@ -174,6 +174,8 @@ def rows(b, record, number):
             out.append(None)
             continue
         here['strings'] = _strings(b, row)
+        # A row's version mark (field 10 of its transform): a condition's hash, of which spots.EEVEE_ONLY is the other game's.
+        here['mark'] = struct.unpack_from('<Q', b, place[10])[0] if 10 in place else None
         here['size'], here['turn'] = None, 0.0
         if number == 26:                                    # a moving floor: which way it carries (0 none) and its sort
             here['way'] = flat.u32(b, holder[7]) if 7 in holder else 0
