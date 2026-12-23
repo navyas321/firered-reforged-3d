@@ -507,7 +507,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .collect();
     let lg_read = sources_of(&mut cx, "Let's Go", &lg_paths);
     let lg_sources = lg_read.clone().unwrap_or_default();
-    let lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    let mut lg_groups = plan.letsgo.as_ref().filter(|_| lg_read.is_ok()).map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
     // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, and the Let's Go import carries the ones the game has over
     // either way (keep_bdsp_models, #823), so they are not made again because Let's Go's are (review of D-1291, proposal 8). Their size is Let's Go's
     // rule on their own height (bdsp_import make_variant, drawn_height) and their stride is Let's Go's measure (stride_speed): when Let's Go's Pokémon
@@ -521,6 +521,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .collect();
     let bd_read = sources_of(&mut cx, "Brilliant Diamond", &bd_paths);
     let bd_sources = bd_read.clone().unwrap_or_default();
+    let world_bd = plan.bdsp.as_ref().filter(|_| bd_read.is_ok());
+    if plan.letsgo.is_some() && lg_read.is_ok() {
+        lg_groups = with_undressed_world_of(&crate::notes::recipes(), &plan.dir, lg_groups, world_bd.is_some());
+    }
     let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
     let mut bd_remade = false;
     let mut bd_row_refreshed = false;
@@ -566,7 +570,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         }
         let nothing = lg_groups.is_empty();
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
-        let result = if nothing { lg_read.clone().map(|_| String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
+        let result = if nothing { lg_read.clone().map(|_| String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run, world_bd)) };
         if let Ok(added) = &result {
             let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
@@ -588,6 +592,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             _ if nothing => ALREADY_ADDED.to_string(),
             Ok(added) if !added.is_empty() => format!("Let's Go models, scenery and battle arenas are ready. {added}"),
             _ => "Let's Go models, scenery and battle arenas are ready.".to_string(),
+        };
+        let ok = if world_bd.is_none() && lg_groups.iter().any(|g| g.group == "letsgo_world") {
+            format!("{ok} The places added to the world keep Let's Go's look, as no Brilliant Diamond files were given.")
+        } else {
+            ok
         };
         let ok = if cx.stopped.is_empty() || result.is_err() {
             ok
@@ -963,6 +972,12 @@ fn letsgo_program(lg: &LetsGo) -> u64 {
     lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size)
 }
 
+/// What the models take, the made world among them where its stage is one of Setup's (2.01 GB; an update makes it again over the work copy of the
+/// game's own, which is that one folder).
+fn letsgo_made(scripts: &[&str]) -> u64 {
+    LETSGO_MADE + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
+}
+
 /// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
 /// game is as large (4,282 MiB kept from 4,294 MiB of files). `kept`: the unpacked game of the last run is there already and is reused.
 ///   - at the unpack: the copies of the program files and the unpacked game beside them;
@@ -971,7 +986,7 @@ fn letsgo_program(lg: &LetsGo) -> u64 {
 /// for its own room (`replace_dir_with`).
 fn letsgo_peak(program: u64, kept: bool) -> u64 {
     let (unpacking, unpacked) = if kept { (0, 0) } else { (2 * program, program) };
-    unpacking.max(unpacked + LETSGO_MADE) + LETSGO_SPARE
+    unpacking.max(unpacked + letsgo_made(&LETSGO_SCRIPTS)) + LETSGO_SPARE
 }
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
@@ -2120,7 +2135,7 @@ fn hex(bytes: &[u8]) -> String {
 /// makes the same files either way: the scenery scripts read only the game's files and their own unpacked textures,
 /// the rooms read only the room models, the people list the trees and props already there, and the Pokémon read
 /// only their own packs.
-fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside) -> Result<String, String> {
+fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe], beside: &mut BdBeside, bd: Option<&Bdsp>) -> Result<String, String> {
     let mut added = String::new();
     let plan = letsgo_plan(groups);
     let scripts = &plan.scripts;
@@ -2128,7 +2143,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     let made = |group: &str| groups.iter().any(|g| g.group == group);
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
     // Pokémon into models.
-    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms"), made("letsgo_people") || made("letsgo_pokemon"));
+    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms") || made("letsgo_world"), made("letsgo_people") || made("letsgo_pokemon"));
     // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
     let cache = crate::romfs_cache::Cache::new(dir);
     let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
@@ -2278,6 +2293,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
+        bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
         // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
         let mut high = 0.0f32;
@@ -2345,7 +2361,7 @@ fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &
 
 /// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
 fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
-    if name == "rooms" { rooms } else { scenery }
+    if name == "world" { false } else if name == "rooms" { rooms } else { scenery }
 }
 
 /// The people alone are made (no scenery, no rooms): their script reads the kit's pieces from `assets/letsgo` and nothing else there, and nothing of
@@ -2383,8 +2399,7 @@ fn copy_what_stays(from: &Path, to: &Path, scenery: bool, rooms: bool) -> std::i
 fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
     let Ok(entries) = std::fs::read_dir(letsgo) else { return Ok(()) };
     for entry in entries.flatten() {
-        let is_rooms = entry.file_name() == "rooms";
-        if (is_rooms && rooms) || (!is_rooms && scenery) {
+        if made_anew(&entry.file_name(), scenery, rooms) {
             let path = entry.path();
             if path.is_dir() { std::fs::remove_dir_all(&path)? } else { std::fs::remove_file(&path)? }
         }
@@ -2542,6 +2557,35 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
 ];
+
+const WORLD_SCRIPT: &str = "import_letsgo_world.py";
+
+/// Brilliant Diamond's game file, its update and the keys file, as the player gave them.
+type BdFiles<'a> = (&'a Path, Option<&'a Path>, &'a Path);
+
+/// The world stage dresses the added places from the player's Brilliant Diamond: it is handed the files by name in the environment and reads them
+/// where they are (only the rooms it asks for), since Setup's Brilliant Diamond part runs after and keeps nothing unpacked. A variable of the
+/// player's own environment hands it nothing.
+fn bd_for_world(cmd: &mut std::process::Command, bd: Option<BdFiles>, scripts: &[&str]) {
+    for name in ["FR3D_BD_GAME", "FR3D_BD_UPDATE", "FR3D_BD_KEYS"] {
+        cmd.env_remove(name);
+    }
+    let Some((game, update, keys)) = bd.filter(|_| scripts.contains(&WORLD_SCRIPT)) else { return };
+    cmd.env("FR3D_BD_GAME", game).env("FR3D_BD_KEYS", keys);
+    if let Some(update) = update {
+        cmd.env("FR3D_BD_UPDATE", update);
+    }
+}
+
+/// A whole world made without Brilliant Diamond's files (no `dressed` mark) is made again once the player has added them: its records leave
+/// every place that did not change.
+fn with_undressed_world_of(table: &[crate::notes::Recipe], dir: &Path, mut groups: Vec<crate::notes::Recipe>, has_bd: bool) -> Vec<crate::notes::Recipe> {
+    let world = dir.join("assets/letsgo/world");
+    if has_bd && world.join("whole").is_file() && !world.join("dressed").is_file() && !groups.iter().any(|g| g.group == "letsgo_world") {
+        groups.extend(table.iter().find(|r| r.group == "letsgo_world").cloned());
+    }
+    groups
+}
 
 /// The command that runs the importer's scripts over the unpacked game.
 fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, plan: &LetsGoPlan) -> std::process::Command {
@@ -4476,6 +4520,60 @@ mod tests {
         assert!(unwound.is_err());
         assert!(!work.exists(), "the work folder was left behind");
         assert!(!note.exists(), "its note was left behind");
+    }
+
+    #[test]
+    fn the_worlds_stage_counts_on_the_drive_with_what_the_rest_makes() {
+        let without = ["import_letsgo_field.py"];
+        let with = ["import_letsgo_field.py", "import_letsgo_world.py"];
+        assert_eq!(super::letsgo_made(&with), super::letsgo_made(&without) + (2_060 << 20));
+    }
+
+    #[test]
+    fn the_made_world_stays_when_scenery_and_rooms_are_made_again() {
+        let dir = crate::testdir::TestDir::new("world-setup");
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        for file in ["world/whole", "scenery.json", "rooms/rooms.json"] {
+            std::fs::create_dir_all(from.join(file).parent().unwrap()).unwrap();
+            std::fs::write(from.join(file), "x").unwrap();
+        }
+        super::copy_what_stays(&from, &to, true, true).unwrap();
+        assert!(to.join("world/whole").is_file() && !to.join("scenery.json").exists() && !to.join("rooms").exists());
+        super::clear_made(&from, true, true).unwrap();
+        assert!(from.join("world/whole").is_file() && !from.join("scenery.json").exists() && !from.join("rooms").exists());
+    }
+
+    #[test]
+    fn the_world_stage_alone_is_handed_the_brilliant_diamond_files() {
+        let bd = (std::path::Path::new("bd.nsp"), None, std::path::Path::new("prod.keys"));
+        let handed = |bd: Option<BdFiles>, scripts: &[&str]| {
+            let mut cmd = std::process::Command::new("x");
+            super::bd_for_world(&mut cmd, bd, scripts);
+            cmd.get_envs().filter_map(|(k, v)| v.map(|v| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))).collect::<Vec<_>>()
+        };
+        let world = ["import_letsgo_world.py"];
+        assert_eq!(handed(Some(bd), &world), ["FR3D_BD_GAME=bd.nsp", "FR3D_BD_KEYS=prod.keys"]);
+        assert!(handed(Some(bd), &["import_letsgo_field.py"]).is_empty());
+        assert!(handed(None, &world).is_empty());
+    }
+
+    #[test]
+    fn a_world_made_without_brilliant_diamond_is_made_again_once_it_is_added() {
+        let dir = crate::testdir::TestDir::new("world-undressed");
+        let world = dir.path().join("assets/letsgo/world");
+        std::fs::create_dir_all(&world).unwrap();
+        let mut row = crate::notes::recipes().remove(0);
+        row.group = "letsgo_world".into();
+        let names = |has_bd: bool, groups: &[crate::notes::Recipe]| {
+            super::with_undressed_world_of(std::slice::from_ref(&row), dir.path(), groups.to_vec(), has_bd).into_iter().map(|g| g.group).collect::<Vec<_>>()
+        };
+        assert!(names(true, &[]).is_empty(), "no whole world: nothing to dress");
+        std::fs::write(world.join("whole"), "").unwrap();
+        assert_eq!(names(true, &[]), ["letsgo_world"]);
+        assert!(names(false, &[]).is_empty());
+        assert_eq!(names(true, std::slice::from_ref(&row)), ["letsgo_world"]);
+        std::fs::write(world.join("dressed"), "").unwrap();
+        assert!(names(true, &[]).is_empty());
     }
 
     #[test]

@@ -109,17 +109,58 @@ def added(world, data, say):
         say('world: %s: %s' % (name, found[0]))
 
 
+ENVIRONMENTS = 'Data/StreamingAssets/AssetAssistant/Environments'
+
+
+def bd_files(second, work, say):
+    """Brilliant Diamond's rooms for the dress: a function from a bundle's name to its file, or None without them. `second`: the unpacked files.
+    Else the player's own game file, where Setup hands it (FR3D_BD_GAME, FR3D_BD_UPDATE, FR3D_BD_KEYS: Setup unpacks nothing for the world): only
+    the bundles the dress asks for are written, under `work`."""
+    if second:
+        return lambda bundle: os.path.join(second, *ENVIRONMENTS.split('/'), *bundle.split('/'))
+    game_file, keys = os.environ.get('FR3D_BD_GAME'), os.environ.get('FR3D_BD_KEYS')
+    if not (game_file and keys):
+        return None
+    import bdsp_nsp
+    try:
+        game = bdsp_nsp.open_game(game_file, keys, update_nsp=os.environ.get('FR3D_BD_UPDATE') or None)
+    except (bdsp_nsp.NspError, OSError) as e:
+        say('world: your Brilliant Diamond files could not be read (%s)' % type(e).__name__)
+        return None
+
+    def fetch(bundle):
+        path = ENVIRONMENTS + '/' + bundle
+        game.materialize([path], work)
+        return os.path.join(work, *path.split('/'))
+    return fetch
+
+
 def dress(second, world, say, only=None):
-    """The added places' second dress from Brilliant Diamond's unpacked files `second` (world/sinnoh_dress.py). Returns the places that failed."""
-    if not second:
+    """The added places' second dress from Brilliant Diamond (world/sinnoh_dress.py). `<world>/dressed` says it was done (Setup makes the world
+    again for a player who adds Brilliant Diamond later). Returns the places that failed."""
+    mark, work = os.path.join(world, 'dressed'), os.path.join(world, '.bd')
+    if os.path.exists(mark):
+        os.remove(mark)
+    fetch = bd_files(second, work, say)
+    if not fetch:
         say('world: no Brilliant Diamond files given: the added places keep Let\'s Go\'s floor and walls')
         return []
+    try:
+        refused = dress_zones(fetch, world, say, only)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    with open(mark, 'w') as f:
+        f.write('')
+    return refused
+
+
+def dress_zones(fetch, world, say, only):
     import sinnoh_dress
     opened = {}
 
     def open_bundle(bundle):
         import bdsp_unity
-        files = bdsp_unity.Bundles([os.path.join(second, 'Data', 'StreamingAssets', 'AssetAssistant', 'Environments', *bundle.split('/'))])
+        files = bdsp_unity.Bundles([fetch(bundle)])
         return files, collections.Counter(bdsp_unity.cab_of(o.assets_file.name) for o in files.of_type('Transform')).most_common(1)[0][0]
 
     def scene(bundle):
@@ -151,6 +192,7 @@ SCREEN = ("world: step 1 of 5: Reading the world from your Let's Go",
           "world: step 3 of 5: Building the places FireRed has and Let's Go lacks",
           "world: step 4 of 5: Making the models and pictures of every place",
           "world: step 5 of 5: Dressing the added places from your Brilliant Diamond")
+UNDRESSED = "world: step 5 of 5: The added places keep Let's Go's look (no Brilliant Diamond files)"
 
 
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
@@ -163,6 +205,10 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     if lacking:
         raise SystemExit("The world is laid on FireRed's own maps and %s is not in %s: FireRed's part of Setup comes first." % (lacking[0], data))
     os.makedirs(world, exist_ok=True)
+    # The game reads the world only with this mark: a run that stops half way leaves the old maps (world_zone::folder).
+    mark = os.path.join(world, 'whole')
+    if os.path.exists(mark):
+        os.remove(mark)
     say(SCREEN[0])
     room()
     read_zones(romfs, world, say)
@@ -189,9 +235,12 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
         make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    say(SCREEN[4])
+    say(SCREEN[4] if second or os.environ.get('FR3D_BD_GAME') else UNDRESSED)
     room()
-    return refused + [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+    refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+    with open(mark, 'w') as f:
+        f.write('')
+    return refused
 
 
 def arguments(argv):
