@@ -231,6 +231,9 @@ ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
+# Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
+# tail, line and stripe; which of their words is the length is a reading and no word is known for the width or the colours.
+TRAIL_PARTS_SETTLED = False
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
@@ -316,6 +319,8 @@ def lacks(move, files, models, states=None):
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
+            if 'trail_part' in e and not TRAIL_PARTS_SETTLED:
+                out.add('a trail\'s length and width are not settled')
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:
         out.add('none of its effects are in the game')

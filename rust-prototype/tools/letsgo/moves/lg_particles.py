@@ -110,6 +110,7 @@ def trail(e, tag, body):
     if frames:
         e['trail'] = {'life': round(min(frames / max(e['life'], 1), 1.0), 4), 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]],
                       'alpha': [[0.0, 1.0]], 'world': True, 'dies': True, 'inherit': True}
+        e['trail_part'] = tag
 
 
 def child(e, block, parent, life):
