@@ -2140,7 +2140,13 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
                 if needed && have.is_dir() && !(went_on && folder == "letsgo") {
                     // What is emptied just below is not copied first: a whole remake copied all the scenery to delete it (46 s of an update).
                     let (scenery, rooms) = if folder == "letsgo" { (clear_scenery, clear_rooms) } else { (false, false) };
-                    let copied = if scenery || rooms { copy_what_stays(&have, &assets.join(folder), scenery, rooms) } else { system::copy_dir(&have, &assets.join(folder)).map(|_| ()) };
+                    let copied = if folder == "letsgo" && !writes_letsgo {
+                        copy_kit_alone(&have, &assets.join(folder))
+                    } else if scenery || rooms {
+                        copy_what_stays(&have, &assets.join(folder), scenery, rooms)
+                    } else {
+                        system::copy_dir(&have, &assets.join(folder)).map(|_| ())
+                    };
                     copied.map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
                 }
             }
@@ -2228,6 +2234,17 @@ fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &
 /// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
 fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
     if name == "rooms" { rooms } else { scenery }
+}
+
+/// The people alone are made (no scenery, no rooms): their script reads the kit's pieces from `assets/letsgo` and nothing else there, and nothing of
+/// that folder goes back into the game, so the kit alone is copied, not gigabytes of maps and rooms.
+fn copy_kit_alone(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    let kit = from.join("kit");
+    if kit.is_dir() {
+        system::copy_dir(&kit, &to.join("kit"))?;
+    }
+    Ok(())
 }
 
 /// The copy of the game's `assets/letsgo` the scripts run over, without what `clear_made` would empty again.
@@ -4288,6 +4305,22 @@ mod tests {
             out.push(l.to_string());
         }
         assert_eq!(out.fresh, want);
+    }
+
+    #[test]
+    fn the_people_alone_get_the_kit_and_nothing_else_of_the_scenery() {
+        let root = std::env::temp_dir().join(format!("fr3d-copy-kit-alone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = root.join("from");
+        std::fs::create_dir_all(from.join("rooms")).unwrap();
+        std::fs::create_dir_all(from.join("kit")).unwrap();
+        for f in ["rooms/a.glb", "kit/b.glb", "pallet_ground.glb"] {
+            std::fs::write(from.join(f), b"x").unwrap();
+        }
+        let to = root.join("to");
+        super::copy_kit_alone(&from, &to).unwrap();
+        assert_eq!(["rooms/a.glb", "kit/b.glb", "pallet_ground.glb"].map(|f| to.join(f).is_file()), [false, true, false]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
