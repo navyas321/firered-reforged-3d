@@ -825,6 +825,27 @@ mod tests {
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
     }
 
+    /// FORM.md's `water`: a zone whose model holds its water gets neither sheet nor shore ring from the game.
+    #[test]
+    fn a_zone_that_holds_its_water_gets_no_sheet_from_the_game() {
+        use crate::presentation::{OuterFoam, OuterWater};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "water": 1}"#).unwrap();
+        });
+        let w = app.world_mut();
+        assert_eq!((w.query::<&OuterWater>().iter(w).count(), w.query::<&OuterFoam>().iter(w).count()), (0, 0));
+    }
+
+    #[test]
+    fn a_zone_without_the_key_keeps_the_game_s_sheet() {
+        use crate::presentation::OuterWater;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": []}"#).unwrap();
+        });
+        let w = app.world_mut();
+        assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed");
+    }
+
     /// FORM.md's `sea` of `models/<zone>.json`: the sides that end in water with nothing past them; the game carries its water sheet
     /// on there, and over the corner where two of them meet.
     #[test]
