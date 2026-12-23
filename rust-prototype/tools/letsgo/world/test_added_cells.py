@@ -1,0 +1,63 @@
+"""The cell table of an added place (added_cells.py): FireRed's own cells, made up here, to the zone file's floor, heights and walls."""
+import added_cells
+
+GRASS, SAND, STAIRS, ICE, THIN, LADDER, PIT, DROP_SOUTH = 0x02, 0x21, 0x2A, 0x23, 0x26, 0x61, 0x66, 0x3B
+
+
+def place(tiles, behaviours, metatiles=None, elevations=None, tilesets=('primary/general', 'secondary/sevii_islands_123')):
+    w = len(tiles[0])
+    words = [(metatiles or {}).get((i % w, i // w), 1) | ((elevations or {}).get((i % w, i // w), 3) << 12) for i in range(w * len(tiles))]
+    return {'id': 'made_up', 'tiles': list(tiles), 'behaviors': [behaviours.get((i % w, i // w), 0) for i in range(w * len(tiles))],
+            'cells': words, 'tilesets': list(tilesets)}
+
+
+def zone(rows, kind='route'):
+    return {'zone': 'made_up', 'kind': kind, 'cells': list(rows), 'width': len(rows[0]), 'height': len(rows), 'spots': []}
+
+
+def kind_of(table, x, z):
+    return table['floor_kinds'].get(table['floor'][z][x])
+
+
+def test_a_sand_behaviour_is_sand_and_a_ledge_drops_one_step():
+    # north: grass, tall grass, sand, a ladder; a ledge across, broken by rock stairs; south: ice, thin ice, a pit
+    rows = ['.....', 'vv.vv', '.....', '....#', '~~~~~']
+    fm = place(['     ', '     ', '     ', '    X', 'WWWWW'],
+               {(1, 0): GRASS, (2, 0): SAND, (3, 0): LADDER, (2, 1): STAIRS, **{(x, 1): DROP_SOUTH for x in (0, 1, 3, 4)},
+                (0, 2): ICE, (1, 2): THIN, (2, 2): PIT}, metatiles={(3, 2): 692})
+    got = added_cells.table(fm, zone(rows))
+    assert [kind_of(got, x, 0) for x in range(5)] == ['grass', 'tallgrass', 'sand', 'ladder', 'grass']
+    assert [kind_of(got, x, 2) for x in range(5)] == ['ice', 'thin_ice', 'pit', 'plank', 'grass']
+    assert kind_of(got, 2, 1) == 'stairs' and got['floor'][3][4] == ' '
+    north, south = got['heights'][0][0], got['heights'][2][0]
+    assert got['heights'][0] == [north] * 5 and got['heights'][2] == [south] * 5
+    assert north - south == 50      # one step
+    assert got['heights'][1][2] == (north + south) // 2      # the stairs climb between them
+    assert got['heights'][1][0] == north      # a ledge's cell is the high ground's, its drop on its low side
+    assert south > 0 and got['heights'][4] == [0] * 5      # land lies one bank over its water
+    assert got['heights'][3][4] == south      # a shut cell takes the walked level beside it, never a hole
+
+
+def test_stairs_with_no_ledge_climb_a_whole_step_and_a_path_stays_a_path():
+    rows = ['##.##', '##.##', '##.##']
+    fm = place(['XX XX'] * 3, {(2, 1): STAIRS})
+    got = added_cells.table(fm, dict(zone(rows, 'cave'), floor=['  f  ', '  f  ', '  p  '], floor_kinds={'f': 'ground', 'p': 'path'}))
+    assert [row[2] for row in got['heights']] == [100, 50, 0]
+    assert [kind_of(got, 2, z) for z in range(3)] == ['cave', 'stairs', 'path']
+    assert got['walls'] == ['rr rr'] * 3
+    assert [row[0] for row in got['heights']] == [100, 50, 0]      # rock beside the way takes its level
+
+
+def test_ledges_that_ask_for_a_level_above_itself_raise_nothing():
+    rows = ['...', 'v.^', '...']
+    fm = place(['   '] * 3, {(0, 1): DROP_SOUTH, (2, 1): 0x3A}, elevations={(1, 1): 4, **{(x, 2): 5 for x in range(3)}})
+    got = added_cells.table(fm, zone(rows))
+    assert len(got['heights']) == 3 and 'walls' not in got
+
+
+def test_a_zone_takes_its_table_and_its_people_stand_on_it():
+    fm = place(['  '] * 3, {(0, 1): DROP_SOUTH, (1, 1): DROP_SOUTH})
+    born = dict(zone(['..', 'vv', '..']), spots=[{'id': 'made_up:person:0', 'cell': [1, 0], 'at': [1.5, 0.0, 0.5]}])
+    got = added_cells.applied(fm, born)
+    assert got['heights'] == [[50, 50], [50, 50], [0, 0]] and got['cells'] == born['cells']
+    assert got['spots'][0]['at'] == [1.5, 0.5, 0.5] and born['spots'][0]['at'] == [1.5, 0.0, 0.5]

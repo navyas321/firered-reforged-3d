@@ -80,6 +80,7 @@ def added(world, data, say):
     import alias
     import wall_kinds
     from added import copy, make as maker_of_added
+    from world import added_cells
     from world.read import light_keys
     with open(os.path.join(data, 'world.json'), encoding='utf-8') as f:
         game = json.load(f)
@@ -111,6 +112,8 @@ def added(world, data, say):
         zone.update(light_keys(zone['kind'], sets))
         if name not in rooms and zone['kind'] in ('town', 'route'):
             zone['walls'] = wall_kinds.of(maps[name], zone['cells'])
+        if name not in rooms:      # its ground's kind, its heights and a cave's walls, by FireRed's own cells (world/added_cells.py)
+            zone = added_cells.applied(maps[name], zone)
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(zone, f)
     say('world: %d places Let\'s Go lacks made (%d of them copies of its rooms), %d with a fault' % (len(lacking), len(rooms), len(faults)))
