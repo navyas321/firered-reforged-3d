@@ -1,6 +1,7 @@
 //! 2.0.0, the game's side of the world (design 2.0.0 sections 4 and 7; the files: tools/letsgo/world/FORM.md): the made zones read and given
 //! to the game through the ONE way a place's grid, heights, doors and joins reach it. Both sources fill the same [`World`]: the present one
 //! reads world.json, the other the world's zones. The setting is off by default, and off is the present path unchanged.
+use crate::world_layer;
 use crate::{Cell, Connection, EAST, Map, NORTH, Npc, SOUTH, WEST, Warp, World, read_place_file};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -264,7 +265,7 @@ pub struct ZonePlaces(pub Vec<Zone>);
 impl PlaceSource for ZonePlaces {
     fn world(&self, _keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
         let maps = self.0.iter().map(|z| z.map(&self.0)).collect::<Result<Vec<_>, _>>()?;
-        let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default() };
+        let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default(), laid: None };
         let indoor: std::collections::HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
             warp.to_indoor = indoor.get(&warp.map).copied();
@@ -278,7 +279,17 @@ impl PlaceSource for ZonePlaces {
 pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
     match on {
         None => PresentPlaces(present.to_owned()).world(keep),
-        Some(folder) => ZonePlaces(read(folder)?.zones).world(keep),
+        Some(folder) => {
+            let made = read(folder)?;
+            let heal = made.zones.iter().filter_map(|z| z.spots.iter().find(|s| s.kind == "heal").map(|s| (z.zone.clone(), s.cell))).collect();
+            let off = std::env::var_os(world_layer::SETTING).is_some_and(|v| v == "0");
+            let layers = if off { Vec::new() } else { world_layer::read(folder)? };
+            let zones = ZonePlaces(made.zones).world(keep)?;
+            if layers.is_empty() {
+                return Ok(zones);
+            }
+            world_layer::lay(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal)
+        }
     }
 }
 

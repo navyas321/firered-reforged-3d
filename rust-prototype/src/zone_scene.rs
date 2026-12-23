@@ -57,7 +57,9 @@ pub(super) fn draw(
     }
     let Some((folder, name)) = &zones.0 else { return };
     for (zone, offset) in shown {
-        match drawing(folder, &zone, offset) {
+        // A laid zone goes by FireRed's id in the game; its files by its own name.
+        let made = s.world.laid.as_ref().and_then(|l| l.zone_of(&zone)).unwrap_or(&zone);
+        match drawing(folder, made, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 for p in placed {

@@ -47,7 +47,7 @@ fn removed(object: &Object, state: &mut State) {
         state.events.flag_set(object.flag);
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Coord {
     pub at: Cell,
     pub elevation: u8,
