@@ -1,0 +1,183 @@
+"""(FORM.md, "Added zones") The cell table of a place Let's Go lacks: what FireRed's own cells say its ground is, how high each cell lies and what
+a shut cell is, for the zone file's own keys (`floor`, `floor_kinds`, `heights`, `walls`). Pure: a FireRed place as the world stage holds it, and its zone file.
+The rules are those the 1.x importer used to read the same cells, copied here as data and small functions; nothing of it is called."""
+
+MB_TALL_GRASS, MB_MOUNTAIN_TOP, MB_SHALLOW_WATER, MB_SAND, MB_ICE, MB_THIN_ICE, MB_ROCK_STAIRS = 0x02, 0x0C, 0x17, 0x21, 0x23, 0x26, 0x2A
+MB_LADDER, MB_FALL_WARP = 0x61, 0x66
+BY_BEHAVIOUR = {MB_TALL_GRASS: 'tallgrass', MB_SHALLOW_WATER: 'sand', MB_SAND: 'sand', MB_MOUNTAIN_TOP: 'rock', MB_ROCK_STAIRS: 'stairs',
+                MB_ICE: 'ice', MB_THIN_ICE: 'thin_ice', MB_LADDER: 'ladder', MB_FALL_WARP: 'pit'}
+BLOCKED_SIDE = {0x30: (1, 0), 0x31: (-1, 0), 0x32: (0, -1), 0x33: (0, 1)}      # a behaviour that lets nobody cross that side of its cell
+# FireRed's metatiles by tileset: the Sevii piers' planks, the sand it draws with no sand behaviour, a mountain's bare rock.
+PLANKS = {'primary/general': frozenset((0x1BD, 0x1BE, 0x1BF, 0x1C5, 0x1C6, 0x1C7)), 'secondary/sevii_islands_123': frozenset((692, 693, 694)),
+          'secondary/sevii_islands_45': frozenset((760, 761, 762)), 'secondary/sevii_islands_67': frozenset((739, 740, 741))}
+SAND_TILES = {'primary/general': frozenset((0xD9,))}
+BARE_ROCK = {'secondary/sevii_islands_123': frozenset((0x334, 0x335, 0x336, 0x337, 0x33C, 0x33D, 0x33E, 0x33F, 0x351, 0x353, 0x355, 0x357, 0x359,
+                                                       0x35B, 0x35C, 0x35D, 0x35E, 0x36B, 0x36C, 0x370, 0x371, 0x372))}
+METATILE = 0x3FF
+# the ground of a place where no rule names another
+PLAIN = {'town': 'grass', 'route': 'grass', 'cave': 'cave'}
+LETTERS = {'grass': 'g', 'tallgrass': 't', 'sand': 's', 'path': 'p', 'rock': 'r', 'stairs': 'x', 'plank': 'k', 'ice': 'i', 'thin_ice': 'n',
+           'cave': 'c', 'ground': 'f', 'ladder': 'l', 'pit': 'o'}
+DROPS = {'>': (1, 0), '<': (-1, 0), '^': (0, -1), 'v': (0, 1)}      # a ledge's letter in `cells` -> the way down
+LEDGE_CLIMB, LEDGE_STEP = 25, 50      # in hundredths of a cell: a ledge's high side stands this far over its low one, else it is set the step over it
+FLIGHT_CLIMB, FLIGHT_STEP = 50, 100      # the same for the head of a flight of rock stairs
+BANK = 31      # how far the land of a place with water lies over it: made_water's SINK and the band's rise
+SIDES = ((0, -1), (1, 0), (0, 1), (-1, 0))
+
+
+def _ground(place, zone, x, z):
+    """The kind of ground on a walked cell: its behaviour first, then its metatile, else a path the zone already names, else the place's own."""
+    at = z * zone['width'] + x
+    kind = BY_BEHAVIOUR.get(place['behaviors'][at])
+    if kind:
+        return kind
+    metatile = place['cells'][at] & METATILE
+    for name, table in (('plank', PLANKS), ('sand', SAND_TILES), ('rock', BARE_ROCK)):
+        if any(metatile in table.get(tileset, ()) for tileset in place.get('tilesets') or ()):
+            return name
+    old = zone.get('floor')
+    if old and zone.get('floor_kinds', {}).get(old[z][x]) == 'path':
+        return 'path'
+    return PLAIN.get(zone.get('kind'), 'ground')
+
+
+def _around(cell):
+    return ((cell[0] + dx, cell[1] + dz) for dx, dz in SIDES)
+
+
+def _levels(place, width, cells):
+    """{cell: level}: `cells` (walked, no ledge and no stairs) joined side by side at one elevation across no one-way edge; a cell of elevation
+    0 or 15 (FireRed's any) joins whichever it touches."""
+    behaviours = place['behaviors']
+    elevation = lambda c: place['cells'][c[1] * width + c[0]] >> 12
+    shut = lambda c: BLOCKED_SIDE.get(behaviours[c[1] * width + c[0]])
+    out, count = {}, 0
+    for first in sorted(cells, key=lambda c: (elevation(c) in (0, 15), c[1], c[0])):
+        if first in out:
+            continue
+        own, stack = elevation(first), [first]
+        out[first] = count
+        while stack:
+            a = stack.pop()
+            for c in _around(a):
+                d = c[0] - a[0], c[1] - a[1]
+                if c in cells and c not in out and elevation(c) in (own, 0, 15) and shut(a) != d and shut(c) != (-d[0], -d[1]):
+                    out[c] = count
+                    stack.append(c)
+        count += 1
+    return out
+
+
+def _flights(stairs):
+    """[(x, northmost z, southmost z)]: each run of stair cells in a column; a flight climbs north."""
+    out = []
+    for x, z in sorted(stairs):
+        if (x, z - 1) not in stairs:
+            end = z
+            while (x, end + 1) in stairs:
+                end += 1
+            out.append((x, z, end))
+    return out
+
+
+def _raised(asked):
+    """{level: its height over the lowest}: each (low, high, climb, step) sets the high one `step` over the low one where it does not already
+    stand `climb` over it. An asking that would put a level above itself is left out."""
+    above, kept = {}, []
+    for low, high, climb, step in asked:
+        seen, stack = set(), [high]
+        while stack:
+            a = stack.pop()
+            if a not in seen:
+                seen.add(a)
+                stack += above.get(a, ())
+        if low not in seen:
+            above.setdefault(low, []).append(high)
+            kept.append((low, high, climb, step))
+    heights, moved = {}, True
+    while moved:
+        moved = False
+        for low, high, climb, step in sorted(kept):      # a ledge and stairs on the same two levels: the step is the ledge's
+            if heights.get(high, 0) - heights.get(low, 0) < climb:
+                heights[high] = heights.get(low, 0) + step
+                moved = True
+    return heights
+
+
+def _walked_heights(place, zone, walked, ledges, stairs):
+    """{walked cell: height in hundredths, 0 the lowest land}."""
+    level = _levels(place, zone['width'], walked - set(ledges) - stairs)
+    asked = []
+    for x, z0, z1 in _flights(stairs):
+        low, high = level.get((x, z1 + 1)), level.get((x, z0 - 1))
+        if low is not None and high is not None and low != high:
+            asked.append((low, high, FLIGHT_CLIMB, FLIGHT_STEP))
+    for (x, z), (dx, dz) in sorted(ledges.items()):
+        low, high = level.get((x + dx, z + dz)), level.get((x - dx, z - dz))
+        if low is not None and high is not None and low != high:
+            asked.append((low, high, LEDGE_CLIMB, LEDGE_STEP))
+    raised = _raised(asked)
+    out = {c: raised.get(n, 0) for c, n in level.items()}
+    for x, z0, z1 in _flights(stairs):
+        low, high = out.get((x, z1 + 1)), out.get((x, z0 - 1))
+        south = low if low is not None else (high - FLIGHT_STEP if high is not None else 0)
+        north = high if high is not None else south + FLIGHT_STEP
+        for z in range(z0, z1 + 1):      # the cell's middle on the slope
+            out[(x, z)] = round(south + (north - south) * (z1 - z + 0.5) / (z1 - z0 + 1))
+    for (x, z), (dx, dz) in sorted(ledges.items()):
+        out[(x, z)] = out.get((x - dx, z - dz), out.get((x + dx, z + dz), 0))
+    return out
+
+
+def _bodies(wet):
+    left = set(wet)
+    while left:
+        body = [left.pop()]
+        for a in body:
+            for c in _around(a):
+                if c in left:
+                    left.remove(c)
+                    body.append(c)
+        yield body
+
+
+def table(place, zone):
+    """The zone file's keys for an added place: `floor`, `floor_kinds`, `heights` (a shut cell takes the highest walked level nearest it, so
+    that a mass of rock between two levels takes the higher) and, for a cave, `walls` (a town's and a route's are written with the zone)."""
+    width, height, rows = zone['width'], zone['height'], zone['cells']
+    every = [(x, z) for z in range(height) for x in range(width)]
+    wet = {(x, z) for x, z in every if rows[z][x] == '~'}
+    walked = {(x, z) for x, z in every if rows[z][x] not in '#~ '}
+    ledges = {(x, z): DROPS[rows[z][x]] for x, z in walked if rows[z][x] in DROPS}
+    kinds = {c: _ground(place, zone, *c) for c in walked}
+    stairs = {c for c in walked if kinds[c] == 'stairs' and c not in ledges}
+    heights = _walked_heights(place, zone, walked, ledges, stairs)
+    if wet:
+        heights = {c: h + BANK for c, h in heights.items()}
+        for body in _bodies(wet):
+            shore = [heights[n] for c in body for n in _around(c) if n in heights and n not in wet]
+            heights.update({c: max(min(shore) - BANK, 0) if shore else 0 for c in body})
+    ring = set(heights)
+    while ring:      # outwards, a ring at a time
+        found = {}
+        for a in ring:
+            for c in _around(a):
+                if 0 <= c[0] < width and 0 <= c[1] < height and c not in heights:
+                    found[c] = max(found.get(c, 0), heights[a])
+        heights.update(found)
+        ring = set(found)
+    plain = PLAIN.get(zone.get('kind'), 'ground')
+    letters = [[' ' if rows[z][x] == '#' else LETTERS[kinds.get((x, z), plain)] for x in range(width)] for z in range(height)]
+    used = {c for row in letters for c in row} - {' '}
+    out = {'floor': [''.join(row) for row in letters], 'floor_kinds': {letter: kind for kind, letter in LETTERS.items() if letter in used},
+           'heights': [[heights.get((x, z), 0) for x in range(width)] for z in range(height)]}
+    if zone.get('kind') == 'cave' and not zone.get('walls'):
+        out['walls'] = [''.join('r' if c == '#' else ' ' for c in row) for row in rows]
+    return out
+
+
+def applied(place, zone):
+    """`zone` with its table: the keys of `table`, and its spots standing at their cell's height."""
+    got = dict(zone, **table(place, zone))
+    got['spots'] = [dict(s, at=[s['at'][0], got['heights'][s['cell'][1]][s['cell'][0]] / 100, s['at'][2]]) for s in zone.get('spots', [])]
+    return got
