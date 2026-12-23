@@ -1334,6 +1334,18 @@ mod tests {
         assert_eq!(secs(r#"{"at":60,"to":60,"do":"motion","who":1,"motion":31},{"at":60,"to":60,"do":"motion","who":0,"motion":8}"#), 0.);
     }
 
+    /// Every Pokemon hidden or shown at once: the two of the move and the others.
+    #[test]
+    fn all_the_pokemon_are_hidden_and_shown_at_once() {
+        let m = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[{"at":10,"to":10,"do":"visible_all","visible":0},{"at":20,"to":20,"do":"visible_all","visible":1}]},"files":{}}"#)
+            .expect("the made-up move reads");
+        let at = |f: f32| {
+            let stage = m.stage(f, anchor);
+            (stage.visible, stage.others)
+        };
+        assert_eq!((at(5.), at(15.), at(25.)), (([true; 2], true), ([false; 2], false), ([true; 2], true)));
+    }
+
     #[test]
     fn a_particle_turned_to_a_pokemon_fires_toward_it() {
         let made = |step: &str| {
