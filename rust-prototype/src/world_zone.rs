@@ -412,19 +412,13 @@ pub fn target(zones: &[Zone], id: &str) -> Option<(String, Cell)> {
     zones.iter().find_map(|z| z.spots.iter().find(|s| s.id == id).map(|s| (z.zone.clone(), s.cell)))
 }
 
-/// How far above a cell's floor a face may lie and still be the top of what stands there, in tiles (a shelf or a lamp over a table is not).
-pub const FURNITURE_MOST: f32 = 1.2;
-
-/// The top of what the zone's model holds at the middle of `cell`: the highest face there that looks up, no more than `FURNITURE_MOST`
-/// above `floor`. None where the model cannot be read or holds nothing there. The maker writes the model in the zone's own frame, no
-/// node moved. Each cell is read once.
-pub fn top(folder: &Path, zone: &str, cell: Cell, floor: f32) -> Option<f32> {
-    static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(PathBuf, i32, i32), Option<f32>>>> = std::sync::OnceLock::new();
-    let file = folder.join(format!("models/{zone}.glb"));
-    let mut seen = SEEN.get_or_init(Default::default).lock().expect("the tops read");
-    *seen.entry((file.clone(), cell.0, cell.1)).or_insert_with(|| {
-        highest(&std::fs::read(&file).ok()?, cell.0 as f32 + 0.5, cell.1 as f32 + 0.5, floor + FURNITURE_MOST)
-    })
+/// The top of what stands in the shut cell `cell`, in tiles: `tops` of `models/<zone>.json`, the one the maker writes. None where the
+/// zone says none for it.
+pub fn top(folder: &Path, zone: &str, cell: Cell) -> Option<f32> {
+    let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let said = json["tops"].as_array()?.iter().find(|t| t[0].as_i64() == Some(cell.0.into()) && t[1].as_i64() == Some(cell.1.into()))?;
+    Some(said[2].as_f64()? as f32 / 100.)
 }
 
 /// FORM.md's `toward.shadow` of `zones/<zone>.json`: the way the zone's light travels.
@@ -444,76 +438,6 @@ pub fn animated(file: &Path) -> bool {
     json().is_some_and(|j| j["animations"].as_array().is_some_and(|a| !a.is_empty()))
 }
 
-/// The highest face of a GLB that looks up over the point `x`, `z`, not above `most`.
-fn highest(glb: &[u8], x: f32, z: f32, most: f32) -> Option<f32> {
-    let word = |at: usize| glb.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-    let long = word(12)?;
-    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + long)?).ok()?;
-    let bin = glb.get(28 + long..)?;
-    // An accessor's bytes: where each of its elements starts, and its component type.
-    let read = |index: &serde_json::Value, wide: usize| -> Option<(Vec<usize>, u64)> {
-        let accessor = &json["accessors"][index.as_u64()? as usize];
-        let view = &json["bufferViews"][accessor["bufferView"].as_u64()? as usize];
-        let kind = accessor["componentType"].as_u64()?;
-        let size = match kind {
-            5121 => 1,
-            5123 => 2,
-            _ => 4,
-        };
-        let start = (view["byteOffset"].as_u64().unwrap_or(0) + accessor["byteOffset"].as_u64().unwrap_or(0)) as usize;
-        let stride = view["byteStride"].as_u64().map_or(size * wide, |s| s as usize);
-        Some(((0..accessor["count"].as_u64()? as usize).map(|i| start + i * stride).collect(), kind))
-    };
-    let mut best: Option<f32> = None;
-    for primitive in json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten()) {
-        let (starts, _) = read(&primitive["attributes"]["POSITION"], 3)?;
-        let float = |at: usize| word(28 + long + at).map(|n| f32::from_bits(n as u32));
-        let points = starts.iter().map(|&at| Some([float(at)?, float(at + 4)?, float(at + 8)?])).collect::<Option<Vec<_>>>()?;
-        let order: Vec<usize> = match read(&primitive["indices"], 1) {
-            Some((starts, kind)) => starts.iter().map(|&at| match kind {
-                5121 => bin.get(at).map(|&b| b as usize),
-                5123 => bin.get(at..at + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize),
-                _ => word(28 + long + at),
-            }).collect::<Option<_>>()?,
-            None => (0..points.len()).collect(),
-        };
-        for face in order.chunks_exact(3) {
-            let (a, b, c) = (points.get(face[0])?, points.get(face[1])?, points.get(face[2])?);
-            // twice the face's area seen from above, signed: positive for a face that looks up
-            let area = (b[0] - c[0]) * (a[2] - c[2]) + (c[2] - b[2]) * (a[0] - c[0]);
-            if area <= 1e-9 {
-                continue;
-            }
-            let l1 = ((b[0] - c[0]) * (z - c[2]) + (c[2] - b[2]) * (x - c[0])) / area;
-            let l2 = ((c[0] - a[0]) * (z - c[2]) + (a[2] - c[2]) * (x - c[0])) / area;
-            let l3 = 1. - l1 - l2;
-            if l1 < -1e-5 || l2 < -1e-5 || l3 < -1e-5 {
-                continue;
-            }
-            let y = l1 * a[1] + l2 * b[1] + l3 * c[1];
-            if y <= most && best.is_none_or(|h| y > h) {
-                best = Some(y);
-            }
-        }
-    }
-    best
-}
-
-/// The floor under the point `x`, `z` of a zone, in tiles: the heights stand at the cells' centres (the game's whole numbers), straight
-/// between them, and past the edge the edge's own. None for a place with no heights of its own (world.json's).
-pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
-    if map.heights.is_empty() {
-        return None;
-    }
-    let (w, h) = (map.width(), map.height());
-    let (x, z) = (x.clamp(0., (w - 1) as f32), z.clamp(0., (h - 1) as f32));
-    let (x0, z0) = (x.floor() as usize, z.floor() as usize);
-    let (x1, z1) = ((x0 + 1).min(w - 1), (z0 + 1).min(h - 1));
-    let (fx, fz) = (x - x0 as f32, z - z0 as f32);
-    let at = |x: usize, z: usize| map.heights[z * w + x];
-    let row = |z: usize| at(x0, z) * (1. - fx) + at(x1, z) * fx;
-    Some(row(z0) * (1. - fz) + row(z1) * fz)
-}
 
 #[cfg(test)]
 mod tests {

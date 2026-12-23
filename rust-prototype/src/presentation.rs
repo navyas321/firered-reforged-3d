@@ -7006,7 +7006,7 @@ pub(super) fn rebuild(
                 } else if !m.terrain_walkable(n.at) {
                     let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
                     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
-                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell, ground));
+                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell));
                     rest = top.map_or(rest, |t| t - ground);
                 }
             }
