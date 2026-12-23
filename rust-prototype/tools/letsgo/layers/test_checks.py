@@ -48,7 +48,9 @@ def test_a_trigger_line_stands_across_the_way_it_stood_across():
 def test_a_trainer_with_a_blocked_cell_before_him_sees_nobody():
     fr = place(npcs=[dict(npc(1, (2, 2), trainer=True), movement="MOVEMENT_TYPE_FACE_UP", trainer_sight="3")])
     assert run(fr, zone([]), made({"npc:1": (2, 5)})) == []
-    assert run(fr, zone([], walked=room() - {(2, 4)}), made({"npc:1": (2, 5)})) == ["npc:1 sees no walked cell"]
+    assert run(fr, zone([], walked=room() - {(2, 4)}), made({"npc:1": (2, 5)})) == [], "turned to a walked side"
+    shut = room() - {(2, 4), (2, 6), (1, 5), (3, 5)}
+    assert "npc:1 sees no walked cell" in run(fr, zone([], walked=shut), made({"npc:1": (2, 5)})), "no side at all: named"
 
 
 def test_a_laid_lines_cells_are_what_shuts_the_way():
@@ -154,3 +156,93 @@ def test_an_arrow_floors_five_numbers():
 def test_a_currents_numbers_are_read_as_the_arrows_not_confirmed_by_that_picture():
     spots = [{"kind": "mover", "cell": [way, 0], "way": way, "type": 1} for way in range(5)]
     assert {c[0]: m[0] for c, m in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}
+
+
+def test_a_way_in_from_any_side_reaches_what_a_ledge_cuts_off_from_the_first():
+    """Route 15: one ledge runs the whole width; the ground above is come to by the other end's join, then one jumps down."""
+    walked = {(x, y) for x in range(8) for y in range(8) if y != 3}
+    ledges = {(x, 3): (0, 1) for x in range(8)}  # jumped southwards only
+    fr = place(npcs=[npc(1, (6, 1))])
+    z = dict(zone([], walked=walked), ledges=ledges, width=8, height=8, joins=[])
+    assert checks.check(fr, z, made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == ["npc:1 at (6, 1) cannot be reached from the entrance"]
+    z["joins"] = [{"to": "made_next", "side": "east", "offset": [8, 0]}]
+    assert checks.check(fr, z, made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == []
+
+
+def test_a_way_in_by_a_door_of_the_zone_reaches_its_part_too():
+    two = {c for c in room() if c[0] != 3}
+    fr = place(npcs=[npc(1, (6, 1))])
+    door = spot("z:door:0", "warp", (6, 7), cells=[(6, 7)], to="made_house", arrive=(1, 1))
+    assert checks.check(fr, zone([door], walked=two), made({"npc:1": (6, 1)}), room(), (0, 7), (0, 7)) == []
+
+
+def test_an_actor_nobody_talks_to_needs_no_way_up():
+    """Trainer Tower's attendant, Ho-Oh on the summit: no script of its own, moved only by the place's scenes."""
+    two = {c for c in room() if c[0] != 3}
+    fr = place(npcs=[dict(npc(1, (6, 1)), script="0x0")])
+    assert run(fr, zone([], walked=two), made({"npc:1": (6, 1)}), fr_walked=two) == []
+
+
+def test_a_line_that_shut_a_way_to_the_next_map_must_shut_the_join():
+    fr = place(coords=[{"at": [3, 3], "type": "trigger"}], connections=[{"direction": "right", "offset": 0, "map": "made_next"}])
+    fr_walked = {c for c in room() if c[0] != 3 or c[1] == 3}
+    z = zone([], walked=fr_walked, width=8, height=8, joins=[{"to": "made002", "side": "east", "offset": [8, 0]}])
+    assert checks.check(fr, z, made({"trigger:3,3": (0, 0)}), fr_walked, (0, 7), (0, 7)) == ["trigger:3,3 does not shut the way to the east join"]
+    assert checks.check(fr, z, made({"trigger:3,3": (3, 3)}), fr_walked, (0, 7), (0, 7)) == []
+
+
+def test_a_person_standing_at_a_lines_end_closes_it():
+    """Pewter's guide stands in the fourth cell of the way east; the trigger cells are the other three."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 0))], coords=[{"at": [3, y], "type": "trigger"} for y in (1, 2)])
+    fr_walked = {c for c in room() if c[0] != 3 or c[1] in (0, 1, 2)}
+    z = zone([], walked=fr_walked)
+    plan = made({"npc:1": (6, 1), "npc:2": (0, 0), "trigger:3,1": (0, 1), "trigger:3,2": (0, 2)})
+    assert checks.check(fr, z, plan, fr_walked, (0, 7), (0, 7)) == ["trigger:3,1 does not shut the way to npc:1"]
+
+
+def test_a_line_must_shut_from_every_way_in_on_the_near_side():
+    """Pewter again: parting the entrance from the east join is nothing if the south join still walks there."""
+    fr_walked = {c for c in room() if c[0] != 5 or c[1] == 1}
+    fr = place(coords=[{"at": [5, 1], "type": "trigger"}], connections=[{"direction": "right", "offset": 0, "map": "made_next"}, {"direction": "down", "offset": 0, "map": "made_south"}])
+    z = zone([], walked=room() - {(7, 0), (7, 1)}, width=8, height=8, joins=[{"to": "a", "side": "east", "offset": [8, 0]}, {"to": "b", "side": "south", "offset": [0, 8]}])
+    box = [(x, 2) for x in range(8)]  # parts the north from the south, so it parts (0, 0) from the south join's part only
+    laid = [{"events": ["trigger:5,1"], "cells": box}]
+    got = checks.check(fr, z, made({"trigger:5,1": (0, 2)}), fr_walked, (0, 0), (0, 0), triggers=laid)
+    assert got == ["trigger:5,1 does not shut the way to the east join"]
+
+
+def test_a_person_who_stands_at_the_zones_line_too_closes_it_there():
+    """The Rocket Warehouse: the ADMIN beside the switch's line stands there on the zone as well."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 0))], coords=[{"at": [3, y], "type": "trigger"} for y in (1, 2)])
+    fr_walked = {c for c in room() if c[0] != 3 or c[1] in (0, 1, 2)}
+    plan = made({"npc:1": (6, 1), "npc:2": (3, 0), "trigger:3,1": (3, 1), "trigger:3,2": (3, 2)})
+    assert checks.check(fr, zone([], walked=fr_walked), plan, fr_walked, (0, 7), (0, 7)) == []
+
+
+def test_a_way_firered_walks_to_may_not_lie_on_water_and_one_it_surfs_to_may():
+    width = 8
+    dry, wet = [0] * (width * width), [0] * (width * width)
+    wet[2 * width + 2] = 2
+    plan = made({"warp:2,2": (5, 5)})
+    water = dict(zone([]), water={(5, 5)})
+    water["walked"] = water["walked"] - {(5, 5)}
+    warps = [{"at": [2, 2], "map": "made_x"}]
+    fault = "warp:2,2 is walked to in FireRed and its way here is on water"
+    assert run(dict(place(), warps=warps, terrains=dry, tiles=["a" * width] * width), water, plan) == [fault]
+    assert run(dict(place(), warps=warps, terrains=wet, tiles=["a" * width] * width), water, plan) == []
+
+
+def test_a_trainer_sees_as_many_walked_cells_as_in_firered_or_is_turned_to_a_run():
+    """Silph's and Mt. Moon's trainers looked one cell into a wall and never challenged."""
+    walked = room() - {(2, 5)}  # south: one cell, then a wall
+    z = zone([spot("s", "trainer", (2, 3), facing=(0, 1))], walked=walked)
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="3")])
+    got = checks.faces(fr, z, made({"npc:1": (2, 3)}, spot_of={"npc:1": "s"}), room())
+    assert got and got["npc:1"] != "south", "FireRed's sees three cells: one is not enough"
+
+
+def test_a_trainer_whose_every_side_is_a_wall_in_firered_still_faces_a_walked_cell():
+    walked = room() - {(2, 4)}
+    z = zone([], walked=walked)
+    fr = place(npcs=[dict(npc(1, (2, 3), trainer=True), movement="MOVEMENT_TYPE_FACE_DOWN", trainer_sight="3")])
+    assert checks.faces(fr, z, made({"npc:1": (2, 3)}), room() - {(2, 4)})["npc:1"] != "south"

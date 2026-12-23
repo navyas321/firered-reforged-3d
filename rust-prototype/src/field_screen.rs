@@ -69,6 +69,16 @@ fn button_wait(waiting: Option<&Host>) -> bool {
 use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
+    /// The nurse's script waits on her machine (FLDEFF_POKECENTER_HEAL).
+    pub(super) fn healing(&self) -> bool {
+        matches!(self.waiting, Some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn wait_for_heal(&mut self, on: bool) {
+        self.waiting = on.then_some(Host::WaitFieldEffect(FLDEFF_POKECENTER_HEAL));
+    }
+
     /// A trade's chooser took the boxed Pokemon at (box, place).
     pub(super) fn set_trade_from(&mut self, b: usize, i: usize) {
         self.trade_from = Some((b, i));
@@ -471,6 +481,9 @@ impl Field {
     pub fn on(mut self, world: &firered_native_prototype::World) -> Self {
         if let Some(laid) = &world.laid {
             laid.lay_actors(&mut self.actor_data);
+            if laid.holds("safari_meadow") {
+                self.encounter_data.add_safari_meadow();
+            }
         }
         self
     }
@@ -2356,11 +2369,19 @@ fn day_care_hand_over(
 /// B_OUTCOME_RAN 4, B_OUTCOME_CAUGHT 7; 0 while no battle has ended.
 /// A script's warp (`warp`, and the warp `setwarp` set up once its script is over: FireRed's WarpIntoMap): the map by FireRed's group and number, the
 /// tile, and the map's entry scripts that follow as with any warp.
+/// The cell a script names as `x`, `y` on `map`: FireRed's, so on a laid zone the zone's (world_layer.rs "FireRed cell to plan cell").
+fn on_zone(world: &firered_native_prototype::World, map: &str, x: u16, y: u16) -> firered_native_prototype::Cell {
+    let at = firered_native_prototype::Cell(i32::from(x), i32::from(y));
+    world.laid.as_ref().map_or(at, |laid| laid.exact(map, at))
+}
+
 fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut Session, number: [u8; 2], x: u16, y: u16) -> Result<(), String> {
     let target_map = field.actor_data.map_id(number)?.to_string();
     field.league_light = None;
+    let at = firered_native_prototype::Cell(x as i32, y as i32);
+    let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.cell(simulation.world.map(&target_map), at));
     // The one move function (BL-2935): tile, facing, height and free movement together.
-    simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    simulation.place(&target_map, at, Some(firered_native_prototype::Cell(0, -1)));
     // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
     field.warps_seen = simulation.game.warps;
     simulation.went_through = true;
@@ -4132,8 +4153,7 @@ pub(super) fn step_events(
             // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
             {
                 let here = simulation.game.map.clone();
-                let source = simulation.world.map(&here).source.clone();
-                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                match firered_native_prototype::specials_rest::ice_step_in(&simulation.world, &here, simulation.game.position, &mut session.state) {
                     Ok(step) => {
                         use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
                         if let Some(hook) = ice_hook(step) {
@@ -4261,7 +4281,8 @@ pub(super) fn step_events(
             }
             // SafariZoneTakeStep (safari_zone.c 42-53; field_control_avatar.c 676, after the poison and the egg): in the Safari Zone
             // game each step counts down, and at 0 SafariZone_EventScript_TimesUp runs (the PA, then the way back to the gate).
-            if session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
+            let counted = simulation.world.laid.as_ref().is_none_or(|laid| laid.counts_steps(&simulation.game.map));
+            if counted && session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
                 let (left, up) = firered_native_prototype::safari::take_step(session.state.safari_steps);
                 session.state.safari_steps = left;
                 if up {
@@ -5384,7 +5405,14 @@ pub(super) fn update(
                                 return Err("Turn on MAP SCENES in OPTION (ADVANCED)".into());
                             }
                         } else {
-                            field.actors.apply(id, address, &simulation.game);
+                            // On a laid zone a walk that leaves FireRed's cells goes to its end on the zone instead (world_layer.rs).
+                            let way = simulation.world.laid.as_ref().zip(field.actors.stands(id, &simulation.game)).and_then(|(laid, from)| {
+                                laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, simulation.game.position)
+                            });
+                            match way {
+                                Some(way) => field.actors.apply_way(id, way, &simulation.game),
+                                None => field.actors.apply(id, address, &simulation.game),
+                            }
                         }
                     }
                     Host::WaitMovement { id, map } => {
@@ -5419,6 +5447,12 @@ pub(super) fn update(
                         } else {
                             // The object commands, each as FireRed does it (Actors::command): a person's template
                             // and its place on screen are two things.
+                            // A cell a script names is FireRed's: on a laid zone it is the zone's (world_layer.rs).
+                            let mut values = values;
+                            if let (true, Some(laid)) = (command.starts_with("setobjectxy"), &simulation.world.laid) {
+                                let to = laid.cell(simulation.world.map(&simulation.game.map), firered_native_prototype::Cell(values[0] as i16 as i32, values[1] as i16 as i32));
+                                (values[0], values[1]) = (to.0 as u16, to.1 as u16);
+                            }
                             if !field.actors.command(&mut session.state, &command, id, &values)? {
                                 return Err("Unsupported actor operation".into());
                             }
@@ -5627,8 +5661,8 @@ pub(super) fn update(
                     // The Sea Cottage's teleporter doors slide (field_door.c: SE_SLIDING_DOOR as it opens, 20 frames): the script's
                     // waitdooranim follows at once, so the wait is made here. Every other door is the field's own, as before.
                     Host::Door { open, x, y } => {
+                        let cell = on_zone(&simulation.world, &simulation.game.map, x, y);
                         let here = simulation.world.map(&simulation.game.map);
-                        let cell = firered_native_prototype::Cell(i32::from(x), i32::from(y));
                         if let Some(frames) = field.teleporter.door(open, cell, here) {
                             if open {
                                 sound.sounds.effect("SE_SLIDING_DOOR");
@@ -5654,8 +5688,10 @@ pub(super) fn update(
                     }
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
+                        // On a laid zone the cell is the zone's; only whether it blocks tells there (it has no metatiles).
+                        let cell = on_zone(&simulation.world, &here, x, y);
                         if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                            m.set_metatile(firered_native_prototype::Cell(i32::from(x), i32::from(y)), metatile, impassable);
+                            m.set_metatile(cell, metatile, impassable);
                             simulation.dirty = true;
                         }
                     }
@@ -5699,7 +5735,9 @@ pub(super) fn update(
                         return Ok(());
                     }
                     Host::PlayerXy { x, y } => {
+                        // The script compares with FireRed's cells.
                         let at = simulation.game.position;
+                        let at = simulation.world.laid.as_ref().map_or(at, |laid| laid.firered_cell(&simulation.game.map, at));
                         session.state.events.var_set(x, at.0 as u16)?;
                         session.state.events.var_set(y, at.1 as u16)?;
                     }
@@ -5791,12 +5829,14 @@ pub(super) fn update(
                     // setdynamicwarp: where the lift's doors lead now (the map by FireRed's group and number, as `warp` has it).
                     Host::DynamicWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.dynamic_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                        let cell = on_zone(&simulation.world, &target_map, x, y);
+                        simulation.game.dynamic_warp = Some((target_map, cell));
                     }
                     // setescapewarp: where the ESCAPE ROPE and DIG lead from here on (the map by FireRed's group and number, as `warp` has it).
                     Host::EscapeWarp { map: number, x, y } => {
                         let target_map = field.actor_data.map_id(number)?.to_string();
-                        simulation.game.escape_warp = Some((target_map, firered_native_prototype::Cell(x as i32, y as i32)));
+                        let cell = on_zone(&simulation.world, &target_map, x, y);
+                        simulation.game.escape_warp = Some((target_map, cell));
                     }
                     Host::FixedWarp { hole, map } => {
                         if hole {
@@ -5808,7 +5848,7 @@ pub(super) fn update(
                     // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
                     Host::HoleWarp { map } => {
                         let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
-                        let at = simulation.game.position;
+                        let at = simulation.world.falls_from(&simulation.game.map, simulation.game.position);
                         let facing = simulation.game.facing;
                         warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
                         // FieldCB_FallWarpExit: he falls out of the ceiling into the map below.
@@ -6894,8 +6934,9 @@ pub(super) fn update(
                         // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
                         "SetIcefallCaveCrackedIceMetatiles" => {
                             let here = simulation.game.map.clone();
+                            let cells = firered_native_prototype::specials_rest::cracked_ice_in(&simulation.world, &here, &session.state);
                             if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                for cell in cells {
                                     m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
                                 }
                                 simulation.dirty = true;
@@ -8744,6 +8785,29 @@ pub(crate) mod trainer_battle_tests {
     /// S-5 (TRAINERS-who-see-you.md T-b, trainer_see.c): a trainer in Viridian Forest that sees the player shows the
     /// "!" for 60 frames, then walks the tiles between at walking pace (16 frames a tile) to the one beside the
     /// player, facing it, and only then its own script starts. A player out of its line, or past its sight, is not seen.
+    /// A trainer's line is cut at the first shut cell, on a made zone's cells as on FireRed's: seen before it, not on it or past it.
+    #[test]
+    fn a_shut_cell_cuts_a_trainers_line() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (i, sight) = field.actors.actors.iter().enumerate()
+            .filter(|(_, a)| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 3)
+            .map(|(i, a)| (i, a.object.trainer_sight as i32))
+            .next()
+            .expect("a trainer with sight 3 or more in the forest");
+        let (at, facing) = (field.actors.actors[i].at, field.actors.actors[i].facing);
+        let ahead = |d: i32| firered_native_prototype::Cell(at.0 + facing.0 * d, at.1 + facing.1 * d);
+        let shut = ahead(2);
+        let map = world.maps.iter_mut().find(|m| m.id == "viridian_forest").unwrap();
+        let k = shut.1 as usize * map.width() + shut.0 as usize;
+        map.cells[k] |= 0x0400; // the grid's blocked bits
+        let seen = |d: i32| first_seeing(&field.actors, &field.data, &world, "viridian_forest", ahead(d), &session.state).map(|x| x.0) == Some(i);
+        assert_eq!((seen(1), seen(3), seen(sight)), (true, false, false));
+    }
+
     #[test]
     fn a_trainer_who_sees_the_player_shows_the_mark_and_walks_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -12483,6 +12547,37 @@ mod songs_reach_the_music_tests {
     use super::*;
     use crate::music::{Music, MAP_SONGS};
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
+
+    /// D-1507: no step of the Safari game is counted where the layer says `steps: false` (the meadow); every other map counts down from 600.
+    #[test]
+    fn no_safari_step_is_counted_where_the_layer_says_so() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let dir = songs("safari-steps", &[]);
+        let layer = serde_json::from_str(r#"{"zone": "mm", "firered": "safari_zone_center", "steps": false}"#).unwrap();
+        let mut laid = world.clone();
+        laid.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
+        let left_after_a_step = |world: &firered_native_prototype::World, place: &str| {
+            let map = world.map(place);
+            let at = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)))
+                .find(|c| map.terrain_walkable(*c) && map.terrain_walkable(Cell(c.0 + 1, c.1)) && map.encounter_type(*c) == 0 && map.encounter_type(Cell(c.0 + 1, c.1)) == 0)
+                .expect("two plain cells side by side");
+            let mut app = app(world, place, at, firered_native_prototype::EAST, &dir, &[], false);
+            app.world_mut().resource_mut::<Preferences>().wild_encounters = false;
+            app.update();
+            {
+                let mut session = app.world_mut().resource_mut::<Session>();
+                session.state.events.flag_set(firered_native_prototype::safari::SAFARI_MODE_FLAG);
+                session.state.safari_steps = firered_native_prototype::safari::START_STEPS;
+            }
+            app.world_mut().resource_mut::<Simulation>().game.position = Cell(at.0 + 1, at.1);
+            app.update();
+            app.world().resource::<Session>().state.safari_steps
+        };
+        let start = firered_native_prototype::safari::START_STEPS;
+        assert_eq!(left_after_a_step(&laid, "safari_zone_center"), start, "the layer says no step here");
+        assert_eq!(left_after_a_step(&laid, "safari_zone_east"), start - 1, "counted on a map the layer says nothing of");
+        assert_eq!(left_after_a_step(&world, "safari_zone_center"), start - 1, "and counted with no layer");
+    }
 
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
     fn songs(tag: &str, skip: &[&str]) -> firered_native_prototype::TestPath {

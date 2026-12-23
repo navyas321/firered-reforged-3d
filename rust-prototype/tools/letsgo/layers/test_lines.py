@@ -71,3 +71,87 @@ def test_a_line_shuts_the_water_beside_the_way_too():
     z = zone([], walked=wall({4}), water={(5, 3)})
     plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (4, 3), "trigger:3,3": (4, 3), "trigger:4,3": (4, 3)}, {}, [])
     assert set(lines.lay(fr, z, plan, wall({2, 3, 4}), (0, 7), (0, 7))[0]["cells"]) == {(4, 3), (5, 3)}
+
+
+def test_a_line_that_shuts_a_way_to_the_next_map_shuts_the_join():
+    """Pewter's guide: nothing of FireRed's stands beyond his line but the way east to Route 3."""
+    fr = place(coords=[{"at": [5, y], "type": "trigger"} for y in (3, 4)], connections=[{"direction": "right", "offset": 0, "map": "made_next"}])
+    fr_walked = {c for c in room() if c[0] != 5 or c[1] in (3, 4)}
+    walked = {c for c in room() if c[0] != 6 or c[1] in (1, 2)}
+    z = zone([spot("s:0", "trigger", (1, 6), cells=[(1, 6), (2, 6)])], walked=walked, width=8, height=8, joins=[{"to": "made002", "side": "east", "offset": [8, 0]}])
+    plan = anchors.Anchored({"trigger:5,3": (1, 6), "trigger:5,4": (2, 6)}, {}, [])
+    assert lines.lay(fr, z, plan, fr_walked, (0, 7), (0, 7)) == [{"events": ["trigger:5,3", "trigger:5,4"], "cells": [(6, 1), (6, 2)]}]
+
+
+def test_where_no_straight_run_parts_them_from_every_way_in_the_narrowest_cut_does():
+    """Two ways lead east, from different sides of the hall: no one straight run holds both, so the fewest cells that do are the line."""
+    fr = place(coords=[{"at": [5, y], "type": "trigger"} for y in (3, 4)], connections=[{"direction": "right", "offset": 0, "map": "e"}])
+    fr_walked = {c for c in room() if c[0] != 5 or c[1] in (3, 4)}
+    hall = {(x, y) for x in range(4) for y in range(5)}
+    walked = hall | {(x, 1) for x in range(4, 8)} | {(0, 5)} | {(x, 6) for x in range(8)}
+    z = zone([], walked=walked, width=8, height=8, joins=[{"to": "a", "side": "east", "offset": [8, 0]}])
+    plan = anchors.Anchored({"trigger:5,3": (1, 1), "trigger:5,4": (2, 1)}, {}, [])
+    got = lines.lay(fr, z, plan, fr_walked, (0, 0), (2, 2))[0]["cells"]
+    d = anchors.distances(walked - set(got), (2, 2))
+    assert (7, 1) not in d and (7, 6) not in d and len(got) == 2, got
+
+
+def test_a_river_beside_the_way_is_shut_by_water_cells_after_the_line_on_foot(monkeypatch):
+    """Cerulean: the line across the bridge's way is the one on foot; the river past it takes its own cells, after those."""
+    fr = place(coords=[{"at": [3, 3], "type": "trigger"}], npcs=[npc(1, (6, 1))])
+    fr_walked = wall({3})
+    water = {(1, y) for y in range(8)}
+    walked = {c for c in room() if c[0] > 1 and (c[1] != 3 or c[0] in (5, 6))}
+    z = zone([], walked=walked, water=water, width=8, height=8)
+    plan = anchors.Anchored({"npc:1": (6, 1), "trigger:3,3": (3, 6)}, {}, [])
+    monkeypatch.setattr(lines, "_runs", lambda walked: [{(5, 3), (6, 3)}])  # the one straight run of the case; no run holds the river too
+    got = lines.lay(fr, z, plan, fr_walked, (3, 7), (3, 7))[0]["cells"]
+    assert got[:2] == [(5, 3), (6, 3)] and set(got[2:]) <= water and got[2:], got
+    assert plan.cells["trigger:3,3"] == (5, 3)
+
+
+def test_an_actor_nobody_talks_to_is_not_what_a_line_stands_before():
+    """Cerulean's rival comes on in the scene: where he waits says nothing about where the line lies."""
+    fr = place(npcs=[npc(1, (6, 1)), dict(npc(2, (1, 1)), script="0x0")], coords=[{"at": [3, 3], "type": "trigger"}])
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6), "trigger:3,3": (1, 5)}, {}, [])
+    got = lines.lay(fr, zone([], walked=wall({5})), plan, wall({3}), (0, 7), (0, 7))
+    assert got[0]["cells"] == [(5, 3)]
+
+
+def test_two_triggers_whose_cells_touch_but_run_on_other_things_stay_two():
+    """Pallet: the sign lady's trigger lies beside Oak's line and is none of it."""
+    fr = place(coords=[{"at": [2, 3], "type": "trigger", "var": "OAK", "var_value": "0"}, {"at": [3, 3], "type": "trigger", "var": "OAK", "var_value": "0"},
+                       {"at": [3, 4], "type": "trigger", "var": "LADY", "var_value": "1"}])
+    plan = anchors.Anchored({"trigger:2,3": (1, 1), "trigger:3,3": (2, 1), "trigger:3,4": (2, 2)}, {}, [])
+    got = lines.lay(fr, zone([], walked=room()), plan, room(), (0, 7), (0, 7))
+    assert sorted(g["events"] for g in got) == [["trigger:2,3", "trigger:3,3"], ["trigger:3,4"]]
+
+
+def test_a_join_is_shut_by_its_own_border_cells_so_a_narrow_way_out_takes_a_narrow_line():
+    """Pallet's north way: two cells wide at the border; the line is those, not a row across the town."""
+    fr = place(coords=[{"at": [x, 1], "type": "trigger"} for x in (3, 4)], connections=[{"direction": "up", "offset": 0, "map": "made_next"}])
+    fr_walked = {c for c in room() if c[1] > 1 or c[0] in (3, 4)}
+    walked = {c for c in room() if c[1] > 0 or c[0] in (5, 6)}
+    z = zone([], walked=walked, width=8, height=8, joins=[{"to": "a", "side": "north", "offset": [0, -8]}])
+    plan = anchors.Anchored({"trigger:3,1": (5, 2), "trigger:4,1": (6, 2)}, {}, [])
+    assert lines.lay(fr, z, plan, fr_walked, (0, 7), (0, 7))[0]["cells"] == [(5, 0), (6, 0)]
+    assert plan.cells["trigger:3,1"] == (5, 0) and plan.cells["trigger:4,1"] == (6, 0)
+
+
+def test_a_line_never_cuts_off_what_firered_still_walks_to():
+    """Pewter's guide was laid across the town's way in: one cell parted the way beyond him, and everything else with it."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (6, 5))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3, 4)])
+    walked = wall({4, 5}) - {(x, 6) for x in range(1, 8)}
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (6, 5), "trigger:2,3": (1, 4), "trigger:3,3": (2, 4), "trigger:4,3": (3, 4)}, {}, [])
+    got = lines.lay(fr, zone([], walked=walked), plan, wall({2, 3, 4}), (0, 7), (0, 7))
+    assert got[0]["cells"] == [(4, 3), (5, 3)]
+
+
+def test_a_person_set_on_the_near_side_does_not_drag_the_line_across_the_way_in():
+    """Pewter's aide, anchored far west: the line parts the ways beyond it and is not moved to shut him off too."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (6, 5))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3, 4)],
+               warps=[{"at": [7, 1], "map": "made_next", "to": [0, 0]}])
+    walked = wall({4, 5}) - {(x, 6) for x in range(1, 8)}
+    plan = anchors.Anchored({"npc:1": (0, 4), "npc:2": (6, 5), "warp:7,1": (7, 1), "trigger:2,3": (1, 4), "trigger:3,3": (2, 4), "trigger:4,3": (3, 4)}, {}, [])
+    got = lines.lay(fr, zone([], walked=walked), plan, wall({2, 3, 4}), (0, 7), (0, 7))
+    assert got[0]["cells"] == [(4, 3), (5, 3)]

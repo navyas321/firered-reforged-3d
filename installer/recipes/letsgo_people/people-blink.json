@@ -1,0 +1,7 @@
+{
+  "id": "people-blink",
+  "areas": "all",
+  "changes": "People blink, as Pokemon do",
+  "gains": "people who blink",
+  "at": "2.0.0"
+}

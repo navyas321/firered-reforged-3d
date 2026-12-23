@@ -334,7 +334,7 @@ impl Preferences {
             diagonal: !ini.contains("diagonal_movement=0"),
             third_person: !ini.contains("third_person=0"),
             captured: true,
-            pitch: 0.42,
+            pitch: firered_native_prototype::riding::CAMERA_PITCH,
             orbit: !ini.contains("camera_rotation=0"),
             smooth: !ini.contains("smooth_movement=0"),
             angle: 0.,

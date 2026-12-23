@@ -13,7 +13,8 @@ All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `as
 | `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
 | `models/<zone>.glb` | world maker | the zone's model |
 | `models/<zone>.anim.json` | world maker | if the zone's source moves its materials: the game's scene animation file (`scene_anim.rs`: `frames`, `fps`, `materials`), naming only materials `models/<zone>.glb` wears |
-| `models/<zone>.json` | world maker | if the maker places shared pieces: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}]}` |
+| `models/<zone>.json` | world maker | if the maker places shared pieces or has tops to say: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}], "tops": [[x, z, h]]}`. `tops` (absent when none): each shut cell the model has a flat face over, 0.1 to 1.5 cells above its floor, with the highest one's height in hundredths of a cell: where a FireRed thing on furniture stands |
+| `models/<zone>.json`, a piece with `"gate": [[x, z], ...]` | world maker | a gate that is a thing of the zone: the piece stands while one of those cells is shut and is not drawn when all are open; no layer row is needed. A gate built into `models/<zone>.glb` cannot be opened: it is made a piece |
 | `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 
 JSON, UTF-8. A reader of these files passes over keys it does not know.
@@ -47,12 +48,15 @@ walk of the world alone begins (the bedroom).
 | `floor_kinds` | `{"<character>": "<kind>"}`: Let's Go's floor kinds used here (`ground`, `grass`, `sand`, `woodenfloor`, `carpet`, ...) |
 | `floor` | `height` strings of `width` characters, keys of `floor_kinds`; a blank where no floor lies |
 | `heights` | `height` lists of `width` whole numbers: the floor's height at the cell's centre, in hundredths of a cell (0 where no floor) |
+| `walls` | only an added town or route: `height` strings, what FireRed draws on each blocked cell, from its metatile lists (`layers/wall_kinds.py`): `t` tree, `b` bush, `f` fence, `s` sign, `r` stone, `h` a building's front, `w` rocky shore or a rock in water, `g` a path's sand edge, `?` none of these; a blank where the cell is not blocked. The maker stands `dress.json`'s `edges` for the letters it has them for |
 | `grass` | cells of tall grass, where wild Pokemon appear |
 | `doors` | see below |
 | `joins` | see below |
 | `spots` | see below |
 | `shut` | gyms only, and only when there are any: `[x, z]` cells free in the collision that are not come to (written `#` in `cells`): behind walls Let's Go's story may open (Cinnabar's quiz); a layer says which of them are ground |
+| `furniture` | rooms with a model of their own only: `[{"name": ..., "cells": [[x, z], ...], "at": [x, y, z]}]`, the model's named parts (the hashes left out), the cells their faces lie over and the middle of the part at its top; the layers lay FireRed's answering furniture by it |
 | `light` | a name in `lights.json` |
+| `toward` | that set's directions as numbers: `{"directed": [[x, y, z], x4], "shadow": [x, y, z]}`, the way each light travels |
 | `model` | `"models/<zone>.glb"`, from the folder above |
 | `source` | what the maker reads for the look: `{"pack": "<area>/<model>"}` or `{"room": "<folder>/<model>"}`; absent for an added zone |
 
@@ -66,8 +70,15 @@ walk of the world alone begins (the bedroom).
 
 **A door**: `{"id": "<zone>:door:<n>", "cells": [[x, z], ...], "dir": <direction or null>, "to": "<zone>", "arrive": [x, z],
 "face": <direction>}`.
-The door's cells are walked cells inside the grid. With a `dir` it takes one who walks that way ON a door cell (a mat at a
-room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked cell of the zone `to`, and `face` the
+A door with a leaf (Let's Go's own swinging or sliding panel) also carries `leaf`: `{"model": name, "at": [x, y, z], "turn": t}`; the maker
+stands it as a piece of `models/<zone>.json` that carries `"door": "<the door's id>"`. Where Let's Go's files hold the leaf's motion,
+the piece's model has one node per moving leaf, named as the file's bone and standing at its joint, and one animation, `open` (rotation and, for
+a sliding door, translation), which the game plays. A placed object with motion files a step (the Center's `pc_machine`: `l`, `r`, `s`) has its
+moving nodes the same way and one animation a file, named by the file's suffix (`start` and `end` for a gym's gate). A room's own motion file
+that turns or shifts a joint is carried the same way by `models/<zone>.glb`, as the animation `loop`.
+While the player is on a cell of the door or beside it the game plays `open`, and plays it back when he goes; a leaf with no animation is taken out of the way instead.
+The door's cells are walked or water cells inside the grid; one on water is a way taken while surfing (D-1543: Seafoam's lowest floor). With a `dir` it takes one who walks that way ON a door cell (a mat at a
+room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked or water cell of the zone `to`, and `face` the
 way one faces on arriving. A mat and a step-on spot are all the kinds there are; a warp pad is a door too.
 
 **A join** (a neighbour met by an edge, same area only): `{"to": "<zone>", "side": <direction>, "offset": [dx, dz]}`.
@@ -87,6 +98,8 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
 | `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
 | `plant` | flowers and grass tufts, look only | `model` |
+
+Of two things Let's Go puts in one spot for its two versions (the bedroom's dolls) a zone holds the Pikachu game's alone (D-1542): a row marked for the Eevee game is left out.
 
 A `plant` that is a patch of tall grass also carries `cells`, every cell the patch covers: its one model is a clump of one cell, and the maker
 stands it on each. `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
@@ -109,14 +122,27 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `unplaced` | event ids nothing placed |
 | `triggers` | `[{"events": [ids of one line of trigger cells], "cells": [[x, z], ...]}]`: the line fires on any of these cells |
 | `walks` | `[{"actor": local id or 255 (the player), "movement": the movement list's offset in field.json, "kind", "steps": ["up", ...], "ends": [{"from": [x, z], "to": [x, z]}]}]` |
+| `walks[].beside` | `[dx, dz]`, on a walk of somebody who comes to the player: end it on the player's cell plus this, whatever cell of the line he stands on (the written `ends` are for the line's first cells) |
+| `shown` | `{"npc:<local id>": [x, y, z]}`: where a thing is drawn, a point of the zone, when its cell's middle is not the place (else a thing on a cell with furniture stands at that cell's `tops` height); it is reached from its cell all the same |
 | `named` | `[[FireRed x, y, zone x, z], ...]`: the other cells the place's scripts name (set an object's place, a door to open, a tile to change) |
-| `stands` | `[[x, z], ...]`: a small stand the maker makes there by rule, under what the layer puts on it; the cell is blocked |
+| `stands` | `[[x, z], ...]`, sorted by x then z (the order says nothing else): a small stand the maker makes there by rule, under what the layer puts on it; the cell is blocked. The game does not read it |
 | `faces` | `{"npc:N": "north" / "south" / "west" / "east"}`: a trainer who is turned this way whatever his spot's `facing` says (Let's Go's own would meet a wall where FireRed's sees); the loader applies it over the spot |
 | `doors_made` | `[{"cell": [x, z], "to": FireRed place, "event": "warp:x,y"}]`: FireRed ways Let's Go has no door for (a lift, a room it lacks, the way back of a one-way door): the maker stands a door on the cell (in the wall north of it), the game takes FireRed's warp there |
 | `trees` | `[[x, z], ...]`: more cut trees than FireRed has, across a way its one tree shut and Let's Go leaves wider: the maker stands `iaigiri_tree` on each, and CUT on the tree beside them takes them all |
 | `open` | `[[x, z], ...]`, only where the zone lists `shut`: those cells, ground with the layer on (FireRed's story opens what stands before them) |
-| `blocked` | `[{"cell": [x, z], "what": model}]`, only where a row shuts cells: a way FireRed shuts with one thing and Let's Go leaves wider. The cell is blocked and the maker stands `what` on it (nothing blocks unseen); extra cut trees are under `trees` instead |
+| `blocked` | `[{"cell": [x, z], "what": name}]`: cells shut for good with a thing seen on them, never a gate. `what` is `tree`, `fence`, `rock`, `bush` or `wall` (what FireRed has on the cell it stands for, or a block row's word), `what the thing lies on` (the furniture's end under a thing), or a row's model name. The maker stands it; extra cut trees are under `trees` instead |
+| `gates` | `[{"cells": [[x, z], ...], "model": name, "spot": id, "at": [x, y, z], "turn": t}]`: what a script opens or shuts (its set-tile commands change the walking of those cells); it stands while a cell of it is shut. `model` is the zone's own object spot's model name (the maker knows its `pieces/<hash>.glb`); `null` when no object spot stands within 2 cells, and then `"make"` names what the maker stands on each cell while it is shut: `rock_barrier`, `counter`, `electric_beam`, `shutter`, `gym_barrier`, `mansion_gate`, `league_door`, `barrier`. `opens`, where the on-load script says (a list, one entry per distinct condition of its cells): `{"flag": id, "set": bool}`, `{"var": id, "op": "==" / "!=" / "<" / "<=" / ">" / ">=", "value": n}` (true when open) or `{"trainers": [ids]}` (open when they are beaten) |
+| `steps` | `false` on the Safari's first field alone (GO Park's meadow, place `safari_meadow`, D-1507): no step of the Safari Game is counted on it |
+| `land` | `[[x, z], ...]`: FireRed land with something on it (grass, a person, a sign, an item) where the zone has sea: walked ground, whatever the zone's `~` says there, reached by surfing to it. The maker makes the ground, the game walks it |
+| `grass` | `[[x, z], ...]`, only where the zone lists no `grass` and FireRed has tall grass: walked cells that are tall grass, one per FireRed grass cell while walked cells last. The game takes them as it takes the zone's own (wild Pokemon), the maker draws the grass clump on each |
+| `acts` | `[{"cell": [x, z], "behavior": n}]`: FireRed furniture that answers by its cell's behaviour (bookshelf, Mart shelf, TV, trash can, ...; `metatile_scripts.rs`): A facing `cell` runs what behaviour `n` runs there, when no person, sign or hidden item answers first (FireRed's own order and facing rule). A hole FireRed drops through is one too: `behavior` 102 (`MB_FALL_WARP`) on the cell its warp is laid on. Where the zone has no piece of the kind on the cell, the maker stands one: a Let's Go room's named part, Pallet's signboard for a sign, a wall phone made by rule for a telephone (`made_furniture`) |
+| `dress2` | `{"set": name, "grade": "A" / "B" / "C" / "B slide, C rest"}`, only on the added places that have a second dress from Sinnoh's pieces (`layers/dress2.py`); a dress maker writes `models/<zone>.sinnoh.glb` beside the zone's model and changes neither zone nor layer |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
+
+For a gate with `make` the maker adds to `models/<zone>.json` one piece for each straight run of its cells: a Let's Go gate piece as wide as the run, turned 90 for a run down a column, with `gate`: the cells it shuts. The game shows it while one of those cells is shut. A spot's piece a `gates` row names carries `gate` too, and
+Let's Go's own gates built into an area's model (its shutters, the League's gate) are taken out of `models/<zone>.glb` as pieces of their own, each with the
+cells it stands on as `gate`. A gate Let's Go has no piece for (`electric_beam`, `gym_barrier`, `barrier`, `counter`) is made by rule, as FireRed draws it (`made_gates.py`).
+A gym gate's clip `start` moves its leaves apart: it opens (`end` draws them across each other).
 
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
 when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` by the path finder.
@@ -144,5 +170,17 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
 | `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
+| `spots` of kind `heal` | on a place FireRed wakes one in that is no copy of a Let's Go room (One Island's Center): the cell of the game's `respawns`, facing north |
+| `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the pieces for it are the maker's (`models/<zone>@<name>.json`) |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.
+
+### The dress of one added place (`make_zone.dressed`; until a kind names Let's Go's pieces, a flat floor tile and wall block made by rule, `plain_dress`)
+1. In: `zones/<zone>.json` (no `source`) and the dress of its kind: `{"floor": {floor kind: piece uri}, "wall": piece uri}`, each piece one cell wide, cut once from a Let's Go zone.
+2. Out: `models/<zone>.json` `pieces`, the same rows a spot's model makes (`model`, `at`, `turn`, `scale`). The place has no model of its own: no `.glb`.
+3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height.
+4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
+5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
+6. A zone with `forms` has, for each, `models/<zone>@<form>.json`: the same pieces laid on that form's cells; the game draws it while the floor script has set that layout.
+7. Which of Let's Go's pieces a kind wears is `dress.json`: a cave (Rock Tunnel's floor and rock wall), a room (Pallet's house floor and wall), a route and a town (Route 1's grass and one of its trees), the Safari (the park's grass and one of its trees). A kind with `tree` puts in each wall cell of step 3, in place of the block, one tree: the first trunk of that material in the zone's merged forest with the crown about it, shrunk to 1.5 cells and set on the ground (`one_tree`). In a town or a route, each door that leads into a room (entered from the south) has a building of its kind, cut whole from a Let's Go town (`buildings` of dress.json: Pallet's house; Pewter's Center, Mart and gym, the gym's for any hall), its door leaf with it, no tree stands in the cells it covers (`made_buildings`). Where Let's Go's building would stand on a walked cell or a way (`fit`), its door moves to the far edge of FireRed's door cell, and then it shrinks (down to 0.6), until it stands on none.
+To check in the game's code (seat of the game): that a zone with no `models/<zone>.glb` is drawn from its pieces.

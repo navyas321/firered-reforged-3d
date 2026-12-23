@@ -701,7 +701,8 @@ pub(super) fn setup(
         bevy::render::view::Hdr,
         Transform::default(),
     ));
-    c.spawn((Camera2d, IsDefaultUiCamera));
+    // Order 1: the feedback's composing camera (feedback.rs) stands between the scene's (-1) and this one.
+    c.spawn((Camera2d, Camera { order: 1, ..default() }, IsDefaultUiCamera));
     c.spawn((
         ImageNode::new(image),
         GlobalZIndex(-100),
@@ -2369,6 +2370,13 @@ fn pond_water_donor(map: &str) -> &str {
         "berry_forest" | "safari_zone_center" | "safari_zone_east" | "safari_zone_north" | "safari_zone_west" => "route22",
         other => other,
     }
+}
+/// 2.0.0: the water a zone's ponds wear: the map's own (or its donor's) where the install has the sheet, else the sea of Route 20 (the places FireRed has and the old
+/// import made no water for: the Sevii Islands' routes and towns).
+fn zone_water_donor<'a>(map: &'a str, scenes: &HashMap<String, Vec<String>>) -> &'a str {
+    let donor = pond_water_donor(map);
+    let made = scenes.get(donor).into_iter().flatten().any(|f| super::letsgo_material::water_file(f).is_some_and(|(m, _)| m == donor));
+    if made { donor } else { "route20" }
 }
 /// berry-pond-flat-2: the water of an outdoor map the importer made no ground for (Berry Forest: no height file, so no pond and no sea of its own): its water cells in
 /// bodies (4-joined), each one sheet level with the kit's ground blocks' top. Drawn cell by cell as thin blocks they were a flat dark square with the grid of the
@@ -6334,6 +6342,33 @@ pub(super) fn pair_turn(angle: f32, red: [f32; 2], trainer: [f32; 2]) -> f32 {
     }
     0.
 }
+/// The camera's own angle is one number, riding::CAMERA_PITCH: a new game's camera and the R key take it from there, so a measured
+/// angle is a change of that one line.
+#[cfg(test)]
+#[test]
+fn the_cameras_own_angle_is_written_once() {
+    for (name, source) in [("main.rs", include_str!("main.rs")), ("app-base/src/lib.rs", include_str!("../app-base/src/lib.rs"))] {
+        for line in source.lines().map(str::trim) {
+            assert!(!line.starts_with("pitch: 0.") && !line.starts_with("p.pitch = 0."), "{name}: {line}");
+        }
+    }
+}
+
+/// design-fade: a made zone's camera looks 33 degrees down, and the player's own turn is kept; the old maps keep their angle.
+#[cfg(test)]
+#[test]
+fn a_made_zone_s_camera_looks_33_degrees_down() {
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_BOOM_MADE, CAMERA_FOV, CAMERA_FOV_MADE, CAMERA_PITCH, CAMERA_PITCH_MADE, camera_boom, camera_fov, camera_pitch};
+    // The three numbers of a made zone's camera (Let's Go's, as measured; until then ours but for the pitch).
+    assert_eq!((CAMERA_PITCH_MADE, CAMERA_BOOM_MADE, CAMERA_FOV_MADE), (0.576, 4.6, CAMERA_FOV));
+    assert_eq!((camera_boom(CAMERA_BOOM, true), camera_fov(true)), (CAMERA_BOOM_MADE, CAMERA_FOV_MADE));
+    assert_eq!((camera_boom(CAMERA_BOOM, false), camera_fov(false)), (CAMERA_BOOM, CAMERA_FOV), "the old maps keep ours");
+    for turn in [0., 0.1] {
+        assert!((camera_pitch(CAMERA_PITCH + turn, true) - (0.576 + turn)).abs() < 1e-5);
+        assert!((camera_pitch(CAMERA_PITCH + turn, false) - (0.42 + turn)).abs() < 1e-5);
+    }
+}
+
 /// The way from the player to the camera at the angle `angle` and the pitch `pitch`.
 pub(super) fn boom_direction(angle: f32, pitch: f32) -> Vec3 {
     Vec3::new(angle.sin() * pitch.cos(), pitch.sin(), angle.cos() * pitch.cos())
@@ -6552,7 +6587,7 @@ pub(super) fn keep_scenes(
             held.kept.clone()
         };
         held.keep(&now, &also, &scenery.scenes, &load);
-        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load);
+        hold_donor_water(&mut c, &mut donor_water, now.iter().chain(&also), &scenery.scenes, &load, &|id| !s.world.map(id).heights.is_empty());
         held.for_map = s.game.map.clone();
         *last_at = None;
     }
@@ -6587,11 +6622,12 @@ pub(super) fn keep_scenes(
 }
 /// berry-pond-flat-2: the made water files (sheet, bed and foam) of the donor maps the ponds of `maps` wear (`pond_water_donor`), as `(file)` in order, none twice. A donor
 /// the install has no such file for (missing, or never imported) gives none: its ponds keep the plain colour.
-fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
+fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, zone: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in maps {
-        let donor = pond_water_donor(id);
-        if donor == id.as_str() {
+        let made_zone = zone(id);
+        let donor = if made_zone { zone_water_donor(id, scenes) } else { pond_water_donor(id) };
+        if donor == id.as_str() && !made_zone {
             continue;
         }
         for file in scenes.get(donor).into_iter().flatten() {
@@ -6605,14 +6641,14 @@ fn donor_water_files<'a>(maps: impl IntoIterator<Item = &'a String>, scenes: &Ha
 }
 #[cfg(test)]
 pub(super) fn donor_water_files_for_test(maps: &[String], scenes: &HashMap<String, Vec<String>>) -> Vec<String> {
-    donor_water_files(maps, scenes)
+    donor_water_files(maps, scenes, &|_| false)
 }
 /// berry-pond-flat-2: holds the donor's made water files while a pond that wears them is drawn. A donor's files are scenes of ITS map, which are asked for only
 /// while that map is in view (Berry Forest, the Safari Zone and the cave floors never have Route 22's or Seafoam's), so the pond's look would never arrive. Each file
 /// is held as a hidden scene: `swap` gives its sheet the field material and `record_made_water` notes it (`MadeWater`), which `outer_water_look` gives the
 /// pond. Until it has loaded, and when it never does, the pond keeps the plain colour. A file no longer wanted is let go with its entity.
-fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-    let wanted = donor_water_files(maps, scenes);
+fn hold_donor_water<'a>(c: &mut Commands, held: &mut HashMap<String, Entity>, maps: impl IntoIterator<Item = &'a String>, scenes: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>, zone: &dyn Fn(&str) -> bool) {
+    let wanted = donor_water_files(maps, scenes, zone);
     held.retain(|file, entity| {
         let keep = wanted.contains(file);
         if !keep {
@@ -6655,7 +6691,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
+    (field, session, residency, zones, server): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6670,12 +6706,15 @@ pub(super) fn rebuild(
     }
     // The map's scene files are asked for by `keep_scenes` (after the input that sets the map); a rebuild before they are asked for would draw the
     // map without its trees and houses and clear `dirty`, so nothing would draw them later. It stays dirty until they are (not for a map with none).
-    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
+    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && s.world.map(&s.game.map).heights.is_empty() && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
         return;
     }
     s.dirty = false;
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
+    // A made zone (world_zone.rs) is drawn from its own files (zone_scene::spawn): nothing below builds anything from its cells.
+    // Its people and the player stand in it as on any map.
+    let zone = !m.heights.is_empty();
     // Outdoor maps stream in with their connected neighbours so walking between them has no
     // loading zone; only the current map carries NPCs and gameplay. Let's Go scenery replaces
     // the cosmetic blocks; tiles, props and NPCs stay authoritative.
@@ -6693,6 +6732,8 @@ pub(super) fn rebuild(
     }
     shift.1 = m.id.clone();
     let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
+    // The maps whose ground and scenery are built here.
+    let built: &[(String, Vec3)] = if zone { &[] } else { &maps };
     let mut drawn: Vec<u64> = Vec::new();
     // The terrain `build_ahead` made for maps now coming into view stays (and is not made again below); what it made for a map that
     // did not come into view, or did not finish, goes, with the rest that is not kept.
@@ -6767,7 +6808,7 @@ pub(super) fn rebuild(
     // (held-map-set: `keep_scenes` let go of its files the same frame, so its meshes and pictures go with its last entity).
     let mut kept = Vec::new();
     for (e, scene, mut transform, mut visibility, unsettled) in &mut scenes {
-        let place = maps.iter().find(|(id, _)| *id == scene.0);
+        let place = built.iter().find(|(id, _)| *id == scene.0);
         match place {
             // SV-10: and a scene made for another layout than the one the map shows (the Dunsparce Tunnel's dug-out tunnel) goes.
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1)
@@ -6787,7 +6828,7 @@ pub(super) fn rebuild(
     let mut sp = super::stutter_smoke::RebuildSpans { map: m.id.clone(), crossing, ..default() };
     DEFER.with(|d| d.set(crossing));
     let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
-    for (id, o) in &maps {
+    for (id, o) in built {
         let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
@@ -6851,6 +6892,7 @@ pub(super) fn rebuild(
     let mut specs = Vec::new();
     match fill_ahead {
         Some((_, made)) => specs = made,
+        None if zone => {}
         None if !inside => spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs),
         // an indoor harbour (the S.S. Anne's dock) has no border fill; its sea is the one sheet's too
         None => {
@@ -6871,7 +6913,7 @@ pub(super) fn rebuild(
     sp.scenery += t_border;
     sp.scenes_queued = made_scenes;
     sp.scenery += sp.scene_queue;
-    timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
+    if !zone { timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat; a cell an
@@ -6911,7 +6953,23 @@ pub(super) fn rebuild(
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
-    });
+    }); }
+    if zone {
+        for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
+            ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
+            let ponds = super::zone_scene::water(s.world.map(&id));
+            let donor = zone_water_donor(&id, &scenery.scenes);
+            spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
+            for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
+                c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
+                         OuterFoam { map: donor.to_string() }, Transform::from_translation(origin())));
+            }
+        }
+        ORIGIN.with(|v| v.set(Vec3::ZERO));
+    }
+    if let (true, Some(zones)) = (zone, &zones) {
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref());
+    }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
@@ -6979,8 +7037,22 @@ pub(super) fn rebuild(
             let seat = seat.and_then(|(piece, _)| room.as_ref()?.0.pieces.get(&piece.kind)).map(|art| art.size.x);
             let drawn = under.map_or(n.at, |(_, cell)| cell);
             let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
-            let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
+            let mut shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+            // D-1539: on a made zone a thing whose cell holds furniture stands on the model's top there; a layer's `shown` point says
+            // where that rule cannot place it.
+            let mut rest = rest;
+            if zone {
+                let laid = s.world.laid.as_deref();
+                if let Some([x, y, z]) = laid.and_then(|l| l.shown(&m.id, n.local_id)) {
+                    (shift, rest) = (Vec2::new(x - 0.5 - n.at.0 as f32, z - 0.5 - n.at.1 as f32), y - ground);
+                } else if !m.terrain_walkable(n.at) {
+                    let (made, cell) = laid.map_or((m.id.as_str(), n.at), |l| l.file_at(&m.id, n.at));
+                    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+                    let top = folder.and_then(|f| firered_native_prototype::world_zone::top(f, made, cell));
+                    rest = top.map_or(rest, |t| t - ground);
+                }
+            }
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::new(shift.x, ground, shift.y), rest, room.as_ref().map(|(_, p)| p), n.is_doll(), seat, shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -7058,7 +7130,9 @@ pub(super) fn animate(
     // further down (flight.rs, FL-7).
     let (sky_boom, sky_pitch) = firered_native_prototype::flight::camera_extra(&s.game);
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
-    let pitch = p.pitch + sky_pitch;
+    let made = !s.world.map(&s.game.map).heights.is_empty();
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, made) + sky_pitch;
+    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, made);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -7222,7 +7296,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: 60_f32.to_radians(),
+            fov: firered_native_prototype::riding::camera_fov(made),
             near: 0.05,
             ..default()
         });
@@ -7230,7 +7304,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            60_f32.to_radians(),
+            firered_native_prototype::riding::camera_fov(made),
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));
@@ -7458,13 +7532,28 @@ mod tests {
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // The foam file is held too since a pond without made ground has a foam ring that wears the donor's foam material: without the file the ring never gets its look.
         let want = ["letsgo/route22_bed.glb".to_string(), "letsgo/route22_foam.glb".to_string(), "letsgo/route22_water.glb".to_string()];
-        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes), want);
-        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes), want, "none twice");
-        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes).is_empty(), "a map with made water of its own asks for none");
-        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
-        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new()).is_empty());
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &scenes, &|_| false), want);
+        assert_eq!(donor_water_files(&ids(&["safari_zone_east", "berry_forest", "safari_zone_west"]), &scenes, &|_| false), want, "none twice");
+        assert!(donor_water_files(&ids(&["route17", "route22"]), &scenes, &|_| false).is_empty(), "a map with made water of its own asks for none");
+        assert!(donor_water_files(&ids(&["seafoam_islands_b4f"]), &scenes, &|_| false).is_empty(), "a donor whose files the install lacks: the pond keeps the plain colour");
+        assert!(donor_water_files(&ids(&["berry_forest"]), &HashMap::new(), &|_| false).is_empty());
         let no_foam = HashMap::from([("route22".to_string(), ids(&["letsgo/route22_water.glb", "letsgo/route22_bed.glb"]))]);
-        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
+        assert_eq!(donor_water_files(&ids(&["berry_forest"]), &no_foam, &|_| false), ids(&["letsgo/route22_bed.glb", "letsgo/route22_water.glb"]), "a donor with no foam file asks for none");
+    }
+
+    /// 2.0.0 BUG-14d435ba: a zone's scene spawns none of its map's old files, so a pond of it must hold its OWN made water too, or it keeps the plain tint for good.
+    #[test]
+    fn a_zone_s_pond_holds_its_own_made_water_since_its_scene_spawns_none() {
+        let own = |f: &str| format!("letsgo/pallet_{f}.glb");
+        let scenes = HashMap::from([("pallet".to_string(), vec![own("0"), own("water"), own("bed"), own("foam")])]);
+        let ids = ["pallet".to_string()];
+        assert_eq!(donor_water_files(&ids, &scenes, &|m| m == "pallet"), [own("bed"), own("foam"), own("water")]);
+        assert!(donor_water_files(&ids, &scenes, &|_| false).is_empty(), "a map drawn by its own scenery asks for none of its own");
+        // Water the old import made no sheet for (Four Island): the sea of Route 20, or the zone's pond keeps the plain tint.
+        let sea = HashMap::from([("route20".to_string(), vec!["letsgo/route20_water.glb".to_string(), "letsgo/route20_bed.glb".to_string()])]);
+        let island = ["four_island".to_string()];
+        assert_eq!(donor_water_files(&island, &sea, &|_| true), ["letsgo/route20_bed.glb", "letsgo/route20_water.glb"]);
+        assert!(donor_water_files(&island, &sea, &|_| false).is_empty());
     }
 
     /// berry-pond-flat-2: Berry Forest (no made ground, so no pond of its own) draws its water as sheets, one a body, not a block a cell; a map with ground or a room draws none here.

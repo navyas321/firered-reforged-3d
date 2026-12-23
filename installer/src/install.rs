@@ -531,7 +531,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         && !lg_groups.is_empty()
         && plan.bdsp.is_some()
         && !bd_groups.is_empty()
-        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import;
+        && bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).import
+        && !moves_only(bd_step(bd_groups.first().and_then(|g| g.areas.clone()), false).kinds.as_deref());
     let mut bd_beside_run = BdBeside::Off;
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
     let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
@@ -608,13 +609,15 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: {} is written on the models already made; no game file opened, no model made again", names(&bd_groups))
         } else if nothing {
             format!("Brilliant Diamond: {} changes nothing already made; noted, no model made again", names(&bd_groups))
+        } else if moves_only(kinds.as_deref()) {
+            format!("Brilliant Diamond: making {}: its moves alone, no Pokemon made again", names(&bd_groups))
         } else if let Some(k) = &kinds {
             format!("Brilliant Diamond: making {} for the kinds {}", names(&bd_groups), k.join(", "))
         } else {
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
-        bd_remade = !nothing;
-        if !nothing {
+        bd_remade = !nothing && !moves_only(kinds.as_deref());
+        if bd_remade {
             crate::goes_on::bd_begin(&plan.dir, &format!("{bd_sources:?}"));
         }
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
@@ -622,7 +625,10 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
         if result.is_ok() {
-            crate::goes_on::bd_end(&plan.dir);
+            // (A run for the moves alone leaves a stopped models run's records where they are.)
+            if !moves_only(kinds.as_deref()) {
+                crate::goes_on::bd_end(&plan.dir);
+            }
             let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
             if let Err(e) = crate::notes::write(&plan.dir, &made) {
                 cx.log(&format!("import note not written: {e}"));
@@ -778,9 +784,18 @@ pub struct BdStep {
 
 fn bd_step(areas: Option<Vec<String>>, no_group: bool) -> BdStep {
     let refresh = areas.as_ref().is_some_and(|a| a.iter().any(|x| x == crate::notes::REFRESH_AREAS));
-    let kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    let mut kinds = areas.map(|a| a.into_iter().filter(|x| x != crate::notes::REFRESH_AREAS).collect::<Vec<_>>());
+    // "moves" stands in the list only when nothing else is to be made: a run for kinds makes the moves too.
+    if let Some(k) = kinds.as_mut().filter(|k| k.len() > 1) {
+        k.retain(|x| x != crate::notes::MOVES_AREAS);
+    }
     let import = !no_group && !kinds.as_ref().is_some_and(|k| k.is_empty());
     BdStep { kinds, import, refresh }
+}
+
+/// Whether the kinds `bd_step` gives say the moves alone.
+fn moves_only(kinds: Option<&[String]>) -> bool {
+    kinds.is_some_and(|k| k.len() == 1 && k[0] == crate::notes::MOVES_AREAS)
 }
 
 /// `bdsp_import.py --refresh-numbers`: the drawn size and the stride of each Brilliant Diamond model measured again on its own file, with Let's Go's
@@ -853,11 +868,19 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
 /// hactool); only then is the large share of free disk asked for. The keys are given by path to the importer, never logged or written.
 fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
-    let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
+    let moves_alone = moves_only(kinds);
+    let sources = |cmd: &mut std::process::Command| {
+        bd_sources(cmd, bd, &bdwork);
+        if moves_alone {
+            cmd.arg("--moves");
+        }
+    };
     // What both ways of making the models take: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
     let kinds_args = |cmd: &mut std::process::Command| {
         cmd.env("FR3D_LETSGO_GOES_ON", "1");
-        if let Some(kinds) = kinds {
+        if moves_alone {
+            cmd.arg("--moves");
+        } else if let Some(kinds) = kinds {
             cmd.arg(format!("--kinds={}", kinds.join(",")));
             cmd.arg("--no-balls");
         }
@@ -884,7 +907,7 @@ fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Opt
     };
     let result = match first {
         Ok(_) => {
-            cx.activity("Building Brilliant Diamond's Pokémon", Some(0.25));
+            cx.activity(if moves_alone { "Making Brilliant Diamond's moves" } else { "Building Brilliant Diamond's Pokémon" }, Some(0.25));
             let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
             kinds_args(&mut cmd);
             cmd.arg(bdwork.join("romfs")).arg(dir.join("assets"));
@@ -1853,7 +1876,9 @@ fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     cmd.args(["-u", "-X", "utf8", "-B"]).arg(repo(work).join("rust-prototype").join(script))
         .current_dir(repo(work).join("rust-prototype"))
         .env("PYTHONUTF8", "1")
-        .env("PYTHONDONTWRITEBYTECODE", "1");
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        // The moves' own sounds (tools/letsgo/moves/wwise.py): made only where the decoder lies.
+        .env("FR3D_VGMSTREAM", work.join("importer/vgmstream/vgmstream-cli.exe"));
     cmd
 }
 
@@ -2278,6 +2303,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         }
         // The move effects' pictures and models: their own folder, read from the RomFS alone.
         if made("letsgo_effects") {
+            // Brilliant Diamond's moves live in the same folder and no Let's Go script makes them.
+            keep_bdsp_moves(&dir.join("assets/letsgo_effects"), &assets.join("letsgo_effects")).map_err(|e| cx_err("reading what the game already has", &e))?;
             replace_dir(&assets.join("letsgo_effects"), &dir.join("assets/letsgo_effects"))?;
         }
         // The item pictures (D-592): their own folder, read from the RomFS alone (with the view the game draws the balls in).
@@ -2383,6 +2410,32 @@ fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
     Ok(kept)
 }
 
+/// Copies the moves Brilliant Diamond made (made/<n>.json that name it, with its `bd-` pictures, models and sounds) from the game's effects folder
+/// `old` into the work copy `new` that replaces it. Returns how many moves were kept.
+fn keep_bdsp_moves(old: &Path, new: &Path) -> Result<usize, String> {
+    let copy = |from: &Path, rel: &Path| -> Result<(), String> {
+        let to = new.join(rel);
+        std::fs::create_dir_all(to.parent().unwrap_or(new)).and_then(|()| std::fs::copy(from, &to)).map(|_| ()).map_err(|e| format!("{}: {e}", from.display()))
+    };
+    let entries = |folder: &str| std::fs::read_dir(old.join(folder)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect::<Vec<_>>();
+    let mut kept = 0;
+    for path in entries("made") {
+        let Some(name) = path.file_name() else { continue };
+        let by_bd = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).is_some_and(|v| v["move"]["game"] == "bdsp");
+        if by_bd && !new.join("made").join(name).exists() {
+            copy(&path, &Path::new("made").join(name))?;
+            kept += 1;
+        }
+    }
+    for folder in ["made/pictures", "made/models", "made/sounds"] {
+        for path in entries(folder) {
+            let Some(name) = path.file_name().filter(|n| n.to_string_lossy().starts_with("bd-")) else { continue };
+            copy(&path, &Path::new(folder).join(name))?;
+        }
+    }
+    Ok(kept)
+}
+
 /// The importer's count from its finished output: its last "pokemon: <n> of <m> Pokemon added ..." line, in plain
 /// words; empty when it printed none. The importer prints other "pokemon: ..." lines after the count (its fine-tune
 /// rows): 0.10.1's Setup took the last of those for the count and ended its Let's Go part with "... are ready.
@@ -2453,7 +2506,7 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_spawns.py", "wild Pokémon spawn numbers"),
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
-    ("import_letsgo_effects.py", "move effects"),
+    ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
 ];
 
@@ -2742,6 +2795,33 @@ fn payload_top_names(archive: &mut payload::Archive) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lets_gos_effects_made_again_keep_brilliant_diamonds_made_moves() {
+        let dir = std::env::temp_dir().join(format!("fr3d-bdmoves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (old, new) = (dir.join("old"), dir.join("new"));
+        let put = |root: &std::path::Path, name: &str, text: &str| {
+            std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), text).unwrap();
+        };
+        put(&old, "made/172.json", r#"{"move":{"game":"bdsp"}}"#);
+        put(&old, "made/26.json", r#"{"move":{"game":"lgpe"}}"#);
+        put(&old, "made/pictures/bd-flame.png", "p");
+        put(&old, "made/pictures/smoke.png", "old");
+        put(&old, "made/models/bd-wheel.glb", "m");
+        put(&old, "made/sounds/bd-7.wav", "s");
+        put(&old, "made/sounds/lg-7.wav", "old");
+        put(&new, "made/53.json", "new");
+        assert_eq!(super::keep_bdsp_moves(&old, &new), Ok(1));
+        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/sounds/bd-7.wav", "made/53.json"] {
+            assert!(new.join(kept).is_file(), "{kept}");
+        }
+        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists() && !new.join("made/sounds/lg-7.wav").exists(), "what Let's Go made is made again, not carried");
+        // No folder yet (the first effects import): nothing to keep.
+        assert_eq!(super::keep_bdsp_moves(&dir.join("none"), &new), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 0.4.0 release review, finding 8: the importer prints its count as its very last line and
     /// exits; the count must still reach the result and the import note. A real helper process prints
     /// a stage line, then the count, then ends at once.
@@ -2883,6 +2963,22 @@ mod tests {
         let log = std::fs::read_to_string(&log_path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         (commands, result, log)
+    }
+
+    /// A row that names "moves" runs the stage for the moves alone: every helper is told so, and none is given a kind.
+    #[test]
+    fn a_moves_only_run_tells_the_reader_and_the_importer() {
+        let (commands, result, _) = run_bd_stage("moves-only", Some(40 << 30), Some(vec!["moves".into()]), |_, _, _| Ok(vec![]));
+        assert!(result.is_ok() && commands.len() == 2, "{commands:?}");
+        assert!(commands.iter().all(|c| c.split(' ').any(|a| a == "--moves") && !c.contains("--kinds")), "{commands:?}");
+    }
+
+    /// The moves' own sounds: every helper is told where Setup's decoder lies (a helper that finds none there makes no sounds).
+    #[test]
+    fn every_helper_is_told_where_the_sound_decoder_lies() {
+        let cmd = super::python_cmd(Path::new("made-up"), "tools/letsgo/bdsp_import.py");
+        let told = cmd.get_envs().find(|(k, _)| *k == "FR3D_VGMSTREAM").and_then(|(_, v)| v);
+        assert_eq!(told.map(PathBuf::from), Some(Path::new("made-up").join("importer/vgmstream/vgmstream-cli.exe")));
     }
 
     /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
@@ -3448,6 +3544,11 @@ mod tests {
         assert!(s.refresh && !s.import && s.kinds == Some(vec![]), "the refresh alone: no kind made again, the importer never runs");
         let s = super::bd_step(w(&["282", "351", "numbers"]), false);
         assert!(s.refresh && s.import && s.kinds == w(&["282", "351"]), "kinds beside it are made, then the refresh");
+        // Moves alone: the importer runs for them and no kind; with kinds or numbers beside them the kinds' run makes the moves anyway.
+        let s = super::bd_step(w(&["moves"]), false);
+        assert_eq!((s.kinds, s.import, s.refresh), (w(&["moves"]), true, false));
+        let s = super::bd_step(w(&["282", "moves"]), false);
+        assert_eq!(s.kinds, w(&["282"]));
         let s = super::bd_step(w(&["282"]), false);
         assert!(!s.refresh && s.import);
         let s = super::bd_step(Some(vec![]), false);
@@ -3611,7 +3712,7 @@ mod tests {
         assert_eq!(letsgo_stage(&after, all), Some((6, "people")), "the scenery has ended: of the people and the move effects, still running, the people come first");
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n", all), Some((7, "Pokémon")));
         assert_eq!(letsgo_stage("== import_letsgo_rooms.py r o\n", all), Some((3, "rooms")));
-        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects")));
+        assert_eq!(letsgo_stage("== import_letsgo_effects.py r o\n", all), Some((8, "move effects and sounds")));
         // The last stage's own "took" line is still that stage.
         assert_eq!(letsgo_stage("== import_letsgo_pokemon.py r\n== import_letsgo_pokemon.py took 150 s\n", all), Some((7, "Pokémon")));
         // D-424: when only some groups are made, a stage is counted among the scripts that run.

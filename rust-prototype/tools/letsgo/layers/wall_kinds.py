@@ -1,0 +1,71 @@
+"""What FireRed draws on each blocked cell of a place Let's Go lacks, for the maker (the zone's `walls`, world/FORM.md), from FireRed's own lists
+of its metatiles by kind (world.json): 't' tree, 'b' round bush or hedge, 'f' fence, 's' sign, 'r' stone (rock, cliff, wall), 'h' a building's
+front, 'w' a rock in water, or in none of these and beside it (the rocky shore), 'g' sand a path ends in, '?' in none."""
+
+LISTS = (('t', 'tree_metatiles'), ('b', 'bush_metatiles'), ('f', 'fence_metatiles'), ('s', 'sign_metatiles'), ('r', 'stone_metatiles'))
+METATILE = 0x3FF      # of a cell's word; the rest is collision and elevation
+# in no list, told by what the tile does: a signpost, a warp's door (a building's front, 'h'), a rock in water
+BEHAVES = {0x84: 's', 0x69: 'h', 0x10: 'w', 0x11: 'w', 0x12: 'w', 0x15: 'w'}
+# in no list and doing nothing: looked at in FireRed's own tiles, by the second tileset and the number
+LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_123', 0x2f1): 'h',
+             # the Sevii houses' walls, windows and roofs; a ruin's stonework; a sand path's grassy edge ('g': ground alone)
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x28e, 0x296, 0x29e, 0x2ad, 0x2ae, 0x2af)},
+             ('secondary/sevii_islands_67', 0x2e9): 'h', ('secondary/sevii_islands_67', 0x2d9): 'r', ('primary/general', 0xdb): 'g', ('primary/general', 0xdd): 'g',
+             # a Center's front wall; a harbour's roof; small and great trees; a boulder ('w': low rocks); a ruin's stone front
+             **{('primary/general', m): 'h' for m in (0x60, 0x61, 0x186)}, ('secondary/sevii_islands_45', 0x2cc): 'h',
+             ('primary/general', 0x23): 't', ('secondary/fuchsia_city', 0x30b): 't', ('secondary/sevii_islands_45', 0x309): 'w',
+             ('secondary/sevii_islands_67', 0x2e0): 'r', ('secondary/sevii_islands_67', 0x2e2): 'r',
+             # the Sevii houses' walls and roofs; a Center's and a rest house's wall; a path's sand; a rock edge
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x289, 0x299, 0x29b, 0x29c, 0x29d)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x286, 0x287, 0x29f)}, **{('secondary/sevii_islands_67', m): 'h' for m in (0x289, 0x299)},
+             ('primary/general', 0x19f): 'h', ('secondary/fuchsia_city', 0x2cd): 'h', ('primary/general', 0xd4): 'g', ('primary/general', 0x207): 'r',
+             # a Center's and a Mart's roofs and walls; the other Sevii houses; a path's sand; a fence post
+             **{('primary/general', m): 'h' for m in (0x33, 0x41, 0x48, 0x49, 0x4a, 0x63)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x28a, 0x28b, 0x28c, 0x28d, 0x291, 0x295, 0x29b, 0x29c)},
+             ('primary/general', 0xdc): 'g', ('primary/general', 0xf8): 'f',
+             # more roofs and walls (Center, Mart, rest house, Sevii houses, a stall's awning); path sand; fence posts; cliff corners; trees
+             **{('primary/general', m): 'h' for m in (0x4b, 0x30, 0x31, 0x58, 0x187, 0x50, 0x197)},
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x2f1, 0x2fe, 0x28a, 0x28d, 0x295, 0x2e2, 0x291)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x2a7, 0x28f, 0x2a6, 0x2a5, 0x2a9)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x29d,)},
+             **{('secondary/fuchsia_city', m): 'h' for m in (0x2c4, 0x2c6, 0x2cc, 0x2ce)},
+             **{('primary/general', m): 'g' for m in (0xe4, 0x1e6)},
+             **{('primary/general', m): 'f' for m in (0xe8, 0xeb)},
+             **{('secondary/sevii_islands_123', m): 'f' for m in (0x327,)},
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x31d, 0x31f)},
+             **{('secondary/sevii_islands_45', m): 'r' for m in (0x307, 0x281)},
+             **{('primary/general', m): 't' for m in (0x1b,)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
+             # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
+             **{('secondary/fuchsia_city', m): 'h' for m in (0x2c7, 0x2d1, 0x2d3, 0x2d7)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x34b, 0x31b, 0x2c3)},
+             **{('primary/general', m): 'h' for m in (0x3b, 0x18f)},
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x2bf, 0x2c6, 0x2cb, 0x2cd, 0x315, 0x33c, 0x33e, 0x32e, 0x367)},
+             **{('primary/general', m): 'r' for m in (0x133,)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x31f, 0x383, 0x38b, 0x2b0, 0x2b2, 0x283, 0x284, 0x285, 0x289, 0x28a, 0x28d, 0x295, 0x299, 0x29a, 0x29d, 0x2e9, 0x2ea, 0x2ed)},
+             **{('secondary/sevii_islands_123', m): 'f' for m in (0x32a,)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x311,)},
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x284, 0x30b, 0x2c3, 0x2a8, 0x2a9, 0x2aa, 0x2ab, 0x2b0, 0x2b3, 0x2b8, 0x2ba, 0x2bb, 0x2f0, 0x2f2, 0x28b, 0x28c, 0x2fd, 0x2ff, 0x310, 0x313, 0x30d, 0x30e, 0x30f)},
+             **{('secondary/sevii_islands_45', m): 'r' for m in (0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9)},
+             **{('secondary/sevii_islands_45', m): 'w' for m in (0x30a,)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)}}
+
+
+def of(place, cells):
+    """Rows of letters like the zone's `cells`, ' ' where the cell is not blocked."""
+    width, out = len(cells[0]), []
+    for y, row in enumerate(cells):
+        line = ''
+        for x, c in enumerate(row):
+            if c != '#':
+                line += ' '
+                continue
+            mid = place['cells'][y * width + x] & METATILE
+            behaviors, tilesets = place.get('behaviors') or (), place.get('tilesets') or ()
+            kind = next((k for k, key in LISTS if mid in (place.get(key) or ())), None) \
+                or (BEHAVES.get(behaviors[y * width + x]) if behaviors else None) or next((LOOKED_AT[t, mid] for t in tilesets if (t, mid) in LOOKED_AT), None)
+            wet = any(0 <= y + b < len(cells) and 0 <= x + a < width and cells[y + b][x + a] == '~' for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+            line += kind or ('w' if wet else '?')
+        out.append(line)
+    return out

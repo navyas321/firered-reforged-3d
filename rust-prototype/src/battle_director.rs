@@ -206,6 +206,8 @@ pub(super) enum Ask {
     EffectAt(u16, i32),
     /// A move's sound already sounding slides to a pan (SE12PanpotControl).
     PanOf(u16, i32),
+    /// A made move's own wave, by its file.
+    Wave(String),
 }
 
 /// GetHPBarLevel's HP_BAR_RED (battle_interface.c): not full, and 1 to 9 of the bar's 48 pixels.
@@ -1444,6 +1446,12 @@ pub(super) struct Player {
     /// FireRed's screen tasks as our own (ML-7, L4): each Pokemon's pose (its own movement, shake, leaving), the window's tint, the
     /// camera's and the ground's shake and the backdrop, set by move_screen.rs every frame and exactly at rest outside a look.
     pub mon_pose: [firered_native_prototype::move_tasks::Pose; 4],
+    /// The health boxes a made move has put out of sight, set by move_screen.rs like `mon_pose`.
+    pub boxes_hidden: [bool; 4],
+    /// The clip a made move last asked of each battler (a count that goes up with each asking; hurt, else wait), and whose hurt the
+    /// move itself shows, so the battle's own hurt clip and blink stand down.
+    pub made_clip: [(u32, bool); 4],
+    pub made_hurt: [bool; 4],
     pub screen_fx: ScreenFx,
     /// A side whose charge turn took it off the stage stays gone until its release turn's look has played (or the battle,
     /// a faint or a switch ends it): never left hidden otherwise.
@@ -1456,6 +1464,8 @@ pub(super) struct Player {
     pub tasks_not_ours: u32,
     /// The view the battle had when the look began: one rule gives it back whatever ends the look (its end, a cut, the battle's end).
     look_view: Option<Option<View>>,
+    /// The attack clip of a move played as its game made it, waiting for its frame: the look's serial, its seconds, the act.
+    attack_later: Option<(u32, f32, Act)>,
     pub taken: u32,
     /// A hit landed (the camera shakes), counting up.
     pub shake_serial: u32,
@@ -1928,9 +1938,17 @@ impl Player {
                 let own = firered_native_prototype::move_looks::is_stat_look(&move_id)
                     || firered_native_prototype::move_looks::is_status_look(&move_id)
                     || (move_id == "MOVE_ABSORB" && matches!(class, AttackClass::Status));
-                if !own {
-                    self.apply(Beat::Act(Act::Attack { side, class, at_self, move_id: move_id.clone() }));
-                }
+                // A made move says when its user's clip starts (made_move.rs); every other look starts it at once.
+                let attack = (!own).then(|| Act::Attack { side, class, at_self, move_id: move_id.clone() });
+                let attack_secs = firered_native_prototype::made_move::plays(&move_id, charging).map_or(0., |m| m.attack_secs(turn));
+                let late = match attack {
+                    Some(act) if attack_secs > 0. => Some(act),
+                    Some(act) => {
+                        self.apply(Beat::Act(act));
+                        None
+                    }
+                    None => None,
+                };
                 let row = firered_native_prototype::move_looks::looks().row_for(&move_id, charging);
                 // The camera is the row's (ML-5): a look on the user alone keeps the view the attack had on its side; one that
                 // travels to or lands on the target uses the view that holds both.
@@ -1940,13 +1958,15 @@ impl Player {
                 self.look_serial = self.look_serial.wrapping_add(1);
                 // The effect leaves the attacker only when the attacker's own clip lets the move go (never at the move's start).
                 let release = self.model_kind(side).and_then(|k| self.attack_release.get(&k).copied()).map_or(0., |r| if matches!(class, AttackClass::Physical) { r[0] } else { r[1] });
+                // A move played as its game made it (made_move.rs) has its own times from the first frame on.
+                let made = firered_native_prototype::made_move::plays(&move_id, charging).filter(|_| !own);
                 let delay = match row.as_ref().and_then(|r| r.launch_secs()) {
                     // No clip plays for a look of its own: nothing to wait for.
-                    _ if own => 0.,
+                    _ if own || made.is_some() => 0.,
                     Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
                     _ => 0.,
                 };
-                self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay);
+                self.start_move_cues(made, &move_id, turn, side, if at_self { side } else { target }, delay);
                 use firered_native_prototype::big_moments::{self, Scenes};
                 // PLAIN (MO-26) plays the look at its own length: the step's wind-up and aftermath are taken out again.
                 let plain = self.battle_scenes == Scenes::Plain;
@@ -1957,9 +1977,11 @@ impl Player {
                 let fire_red = firered_native_prototype::move_tasks::turn_secs(&move_id, firered_native_prototype::move_tasks::turn_index(&move_id, turn));
                 let length = row_length.max(fire_red).min(firered_native_prototype::move_looks::MAX_LOOK_SECS);
                 let hit_secs = row.as_ref().map_or(0., |r| if plain && !charging { r.plain_hit_secs() } else { r.hit_secs() }).min(length);
+                // A move played as its game made it is as long as its game's and lands where it does.
+                let (length, row_length, hit_secs) = made.map_or((length, row_length, hit_secs), |m| (m.secs(turn), m.secs(turn), m.hit_secs(turn).min(m.secs(turn))));
                 // FULL: the big moment's staging (the hold at the hit, the three shots, the mark) is kept for the look's serial.
                 self.big = None;
-                if self.battle_scenes == Scenes::Full && !own {
+                if self.battle_scenes == Scenes::Full && !own && made.is_none() {
                     if let Some(r) = row.as_ref() {
                         let mv = big_moments::big(&move_id).cloned();
                         let cut = r.cuts.first().copied();
@@ -1969,6 +1991,7 @@ impl Player {
                     }
                 }
                 self.look = Some(Look { serial: self.look_serial, side, target, move_id, at_self, charging, turn, t: 0., length, row_length, hit_secs, delay });
+                self.attack_later = late.map(|act| (self.look_serial, attack_secs, act));
             }
             // A critical hit or the hit that ends the battle (MO-22): the hold, a push in on the target and a ring of dust (FULL only).
             Beat::Moment(kind) => {
@@ -2106,6 +2129,38 @@ impl Player {
             }
         }
     }
+    /// The look's sounds: a made move that brings its own plays them and none of ours; every other move plays ours.
+    fn start_move_cues(&mut self, made: Option<&firered_native_prototype::made_move::Made>, move_id: &str, turn: u8, side: usize, target: usize, delay: f32) {
+        match made.and_then(|m| m.own_sounds(turn).map(|theirs| (m, theirs))) {
+            Some((m, theirs)) => {
+                self.start_own_cues(theirs, delay);
+                // The voice the move asks for beside them; our own cues carry their own cries.
+                for (at, who) in m.cries(turn) {
+                    let of = [side, target][who];
+                    let Some(species) = self.boxes[of].as_ref().map(|b| b.species.clone()) else { continue };
+                    let ask = Ask::Cry { species, mode: CryMode::Normal, pan: side_pan(of) };
+                    self.look_cues += 1;
+                    if at + delay <= 0. {
+                        self.sounds.push(ask);
+                    } else {
+                        self.later.push((delay + at, ask));
+                    }
+                }
+            }
+            None => self.start_cues(move_id, turn, side, target, delay),
+        }
+    }
+    /// A made move's own waves, each at its time from the look's start, as `start_cues` asks ours.
+    fn start_own_cues(&mut self, waves: Vec<(f32, String)>, delay: f32) {
+        self.look_cues = waves.len();
+        for (at, path) in waves {
+            if at + delay <= 0. {
+                self.sounds.push(Ask::Wave(path));
+            } else {
+                self.later.push((delay + at, Ask::Wave(path)));
+            }
+        }
+    }
     /// A sound at a moment inside a beat: asked once, when the beat's clock reaches `at` seconds (a moment equal to
     /// the beat's own length is asked as the beat ends there).
     fn at(&mut self, before: f32, at: f32, ask: Ask) {
@@ -2154,6 +2209,14 @@ impl Player {
             }
             if l.t >= l.length {
                 self.look = None;
+            }
+        }
+        // A made move's attack clip, at the frame its file gives; a look that was cut takes it with it.
+        if let Some((serial, secs, act)) = self.attack_later.take() {
+            match self.look.as_ref().filter(|l| l.serial == serial).map(|l| l.delay <= 0. && l.t >= secs) {
+                Some(true) => self.apply(Beat::Act(act)),
+                Some(false) => self.attack_later = Some((serial, secs, act)),
+                None => {}
             }
         }
         // MO-21, MO-22: the look's hit is reached: the hold begins and the hit's marks go on the ground, once.
@@ -3141,6 +3204,7 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
         Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
         Ask::EffectAt(number, pan) => sounds.effect_number_at(number, pan),
         Ask::PanOf(number, pan) => sounds.set_effect_pan(number, pan),
+        Ask::Wave(path) => sounds.wave(&path),
     }
     Ok(())
 }
@@ -3911,6 +3975,33 @@ fainted!".into(), id: None },
         }
         assert_eq!(seen, Some((1, "STAT_DOWN_ATK".to_string())));
         assert_eq!(p.act_serial, acts, "no attack clip for a stat change");
+    }
+
+    /// A move that brings its own sounds plays each at its step's time and none of ours; a move with no made file, and a made move
+    /// whose sounds were not all made, play ours whole.
+    #[test]
+    fn a_moves_own_sounds_stand_in_ours_place_only_when_all_are_made() {
+        let made = |second: &str| {
+            firered_native_prototype::made_move::Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":60,"end":60,"steps":[{{"at":0,"to":0,"do":"sound","cue":"a","waves":["a"]}},{{"at":30,"to":30,"do":"sound","cue":"b"{second}}}]}},"files":{{}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        let cues = |m: Option<&firered_native_prototype::made_move::Made>| {
+            let mut p = player_with_boxes();
+            p.sounds.clear();
+            p.later.clear();
+            p.start_move_cues(m, "MOVE_EMBER", 0, 0, 1, 0.);
+            (p.look_cues, p.sounds, p.later)
+        };
+        let theirs = cues(Some(&made(r#","waves":["b"]"#)));
+        assert_eq!(theirs, (2, vec![Ask::Wave("a".into())], vec![(0.5, Ask::Wave("b".into()))]));
+        let ours = cues(None);
+        assert!(ours.0 == 3 && ours.2.iter().all(|(_, a)| !matches!(a, Ask::Wave(_))), "{ours:?}");
+        assert_eq!(cues(Some(&made(""))), ours);
+        // The move's voice: the user's own cry at its step's time, beside the move's own waves and not beside ours.
+        let voiced = cues(Some(&made(r#","waves":["b"]},{"at":6,"to":6,"do":"cry""#)));
+        assert!(voiced.0 == 3 && voiced.2.iter().any(|(at, a)| (at - 0.1).abs() < 1e-5 && matches!(a, Ask::Cry { species, .. } if species == "charmander")), "{voiced:?}");
     }
 
     /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who

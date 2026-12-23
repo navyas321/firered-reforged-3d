@@ -8,6 +8,7 @@ import lg_timeline as timeline
 from . import form
 
 TEXT = {0x36: 256, 0x4d: 256, 0x67: 256}
+STATE = 0x6a            # the name of the animation a model is in: its own where it has one
 
 
 def _int(w):
@@ -48,7 +49,11 @@ def step(record):
         base.update(do=kind.do, handle=record.track & 0xFFFF)
     else:
         base.update(do=kind.do)
-    if record.op in TEXT:
+    if record.op == STATE:
+        name = _name(record, 64)
+        if name:
+            base['state'] = name
+    elif record.op in TEXT:
         name = _name(record)
         if name is None:
             return None
@@ -62,16 +67,28 @@ def step(record):
     return base
 
 
+CHAIN = 0xbc
+
+
 def read(data, number):
     """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read."""
     _, last, records = timeline.parse(data)
-    steps, unread = [], []
+    steps, unread, hits = [], [], []
     for record in records:
         if record.op in (timeline.LABEL, 0x00):
+            continue
+        if record.op == CHAIN:
+            # Six (first frame, last frame) pairs, one a hit; an end of 0 is no hit. A reading: Brilliant Diamond's same moves
+            # have SpecialChainAttakDefine there, with such pairs.
+            words = timeline.words(record.params)
+            hits = [[words[i], words[i + 1]] for i in range(0, len(words) - 1, 2) if words[i + 1] > 0]
             continue
         made = step(record)
         if made is None:
             unread.append(('0x%02x' % record.op, record.start))
         else:
             steps.append(made)
-    return form.move(number, 'letsgo', last, steps, unread)
+    move = form.move(number, 'letsgo', last, steps, unread)
+    if hits:
+        move['hits'] = hits
+    return move

@@ -24,7 +24,7 @@
 use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::letsgo_material::FieldMaterial;
-use super::{battle_director, battle_screen, battle_stage, models};
+use super::{battle_director, battle_screen, battle_stage, made_play, models};
 use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
 
@@ -122,8 +122,19 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         }
         return;
     }
-    let Some(rows) = move_looks::dress() else { return };
     let playing = director.player.look.as_ref().map(|l| l.move_id.as_str());
+    // A move made as its game made it: its own pictures and models, so none is still loading when its step comes.
+    for id in screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing) {
+        let Some(made) = firered_native_prototype::made_move::plays(id, false) else { continue };
+        let (pictures, models) = made.files_drawn();
+        for picture in pictures {
+            made_play::image_of(&mut kit, &server, picture);
+        }
+        for file in models {
+            scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));
+        }
+    }
+    let Some(rows) = move_looks::dress() else { return };
     let moves = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
     let (pictures, models) = firered_native_prototype::letsgo_dress::needed_of(rows, moves);
     for worn in pictures {
@@ -183,7 +194,7 @@ pub(super) fn models_on_look(
     mut live: Query<(Entity, &LookModel, &mut Transform, &mut Visibility)>,
     mut last: Local<[f32; 4]>,
 ) {
-    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0. && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none());
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging)).filter(|r| !r.models.is_empty());
     let (Some(look), Some(row)) = (look, row) else {
         for (e, ..) in &live {
@@ -259,7 +270,7 @@ pub(super) fn tint_look_models(
     if models.is_empty() {
         return;
     }
-    let row = director.player.look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
+    let row = director.player.look.as_ref().filter(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none()).and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let Some(row) = row else { return };
     for (root, model) in &models {
         let Some(tint) = row.models.get(model.index).and_then(|m| m.tint) else { continue };
@@ -514,7 +525,7 @@ pub(super) fn body(
     roots: Query<&models::Character>,
     mut last: Local<[f32; 4]>,
 ) {
-    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0. && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none());
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
         if director.player.body != [Vec3::ZERO; 4] {
@@ -764,7 +775,7 @@ pub(super) fn draw(
     let dense_on = dense.on();
     // `--battle-looks-kit-off` (the hidden run's control: the same frames with no piece drawn at all).
     let kit_off = *off.get_or_insert_with(|| std::env::args().any(|a| a == "--battle-looks-kit-off"));
-    let look = director.player.look.clone().filter(|l| screen.active && !kit_off && l.delay <= 0.);
+    let look = director.player.look.clone().filter(|l| screen.active && !kit_off && l.delay <= 0. && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none());
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     stats.spawned = false;
     stats.drawn = 0;

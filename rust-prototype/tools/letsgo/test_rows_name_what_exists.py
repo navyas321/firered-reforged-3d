@@ -42,7 +42,7 @@ def faults(rows, rooms, maps):
                 out.append(f"{row['id']}: {a} is no room")
             elif group == 'letsgo_scenery' and a not in maps and a not in STAGES:
                 out.append(f"{row['id']}: {a} is no map and no stage")
-            elif group == 'bdsp_pokemon' and a != 'numbers' and not a.isdigit():
+            elif group == 'bdsp_pokemon' and a not in ('numbers', 'moves') and not a.isdigit():
                 out.append(f"{row['id']}: {a} is no national number")
     return out
 

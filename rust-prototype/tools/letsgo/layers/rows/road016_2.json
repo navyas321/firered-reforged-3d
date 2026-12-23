@@ -1,7 +1,4 @@
 {"zone": "road016_2", "firered": "route16", "cut": true, "rows": [
-  {"event": "warp:27,6", "cell": [3, 14], "why": "FireRed's north passage of the gate, behind the tree: Let's Go has one door"},
   {"event": "npc:8", "cell": [10, 13], "why": "behind the tree in FireRed"},
-  {"event": "npc:9", "cell": [11, 13], "why": "behind the tree in FireRed"},
-  {"event": "npc:7", "cell": [10, 16], "why": "Let's Go's Route 16 is one open field where FireRed's HM house is behind one tree: a line of cut trees across it, taken together by CUT"},
-  {"block": [[3, 16], [4, 16], [5, 16], [6, 16], [7, 16], [8, 16], [9, 16], [11, 16], [12, 16], [13, 16], [14, 16], [15, 16], [16, 16], [17, 16]], "what": "iaigiri_tree", "with": "npc:7", "why": "Let's Go's Route 16 is one open field where FireRed's HM house is behind one tree: a line of cut trees across it, taken together by CUT"}
+  {"event": "npc:9", "cell": [11, 13], "why": "behind the tree in FireRed"}
 ]}

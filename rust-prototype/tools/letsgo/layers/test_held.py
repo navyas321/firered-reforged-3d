@@ -1,0 +1,118 @@
+import held
+
+
+def place(name, rows, npcs=(), warps=(), coords=(), terrains=None):
+    """A made-up FireRed place: '.' walked, '#' shut, '~' water."""
+    width = len(rows[0])
+    flat = "".join(rows)
+    return {"id": name, "tiles": [[0] * width for _ in rows], "cells": [0x400 if c == "#" else 0 for c in flat], "behaviors": [0] * len(flat),
+            "terrains": [2 if c == "~" else 0 for c in flat], "npcs": list(npcs), "warps": list(warps), "coords": list(coords), "signs": []}
+
+
+def thing(i, x, z, graphics="OBJ_EVENT_GFX_BOY"):
+    return {"local_id": i, "at": [x, z], "graphics": graphics}
+
+
+def zone(name, rows):
+    return {"zone": name, "width": len(rows[0]), "cells": rows, "spots": [], "doors": [], "joins": []}
+
+
+def run(maps, zones, layers, start):
+    fr = lambda h: held.fr_world(maps, {}, h)
+    plan = lambda h: held.plan_world(maps, zones, layers, h)
+    return held.walk(fr, plan, lambda i, h, events: [start[i]])
+
+
+def test_a_way_round_a_cut_tree_is_earlier_than_firered():
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0], "npc:2": [4, 0]}}]
+    earlier, later = run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))])
+    cut = [n for n, (_, adds) in enumerate(held.STAGES) if "cut" in adds][0]
+    assert earlier[("a", "npc:2")] == (0, cut) and not later
+
+
+def test_a_plan_that_needs_surf_for_a_dry_way_is_later():
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", [".~#."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [3, 0]}}]
+    earlier, later = run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))])
+    assert later == {("a", "npc:1"): (0, None)} and not earlier
+
+
+def test_a_guard_line_shuts_the_way_until_the_tea_in_both():
+    guard = {"at": [1, 0], "script": "X_EventScript_GuardTriggerLeft"}
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)], coords=[guard])}
+    zones = {"z": zone("z", ["..."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0], "trigger:1,0": [1, 0]}, "triggers": [{"events": ["trigger:1,0"], "cells": [[1, 0]]}]}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_doors_of_the_zone_and_joins_lead_on():
+    maps = {"a": place("a", ["..."], warps=[{"at": [2, 0], "map": "b", "to": [0, 0]}]), "b": place("b", ["..."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", ["..."]), "y": zone("y", ["..."])}
+    zones["z"]["doors"] = [{"id": "d", "cells": [[2, 0]], "to": "y", "arrive": [0, 0]}]
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:2,0": [2, 0]}}, {"zone": "y", "firered": "b", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+    zones["z"]["doors"] = []
+    zones["z"]["joins"] = [{"to": "y", "side": "east", "offset": [3, 0]}]
+    zones["y"]["joins"] = [{"to": "z", "side": "west", "offset": [-3, 0]}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_gate_the_plan_goes_round_is_named_by_its_place():
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 4, 0)],
+                       warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}
+    zones["z"]["cells"] = [".....", "#####"]
+    assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_who_stands_beside_a_shut_line_closes_the_way_with_it():
+    guide = {"at": [1, 0], "script": "X_EventScript_GymGuideTriggerTop"}
+    maps = {"a": place("a", ["...", "#.."], npcs=[thing(1, 1, 1), thing(2, 2, 0)], coords=[guide])}
+    far = held.fr_world(maps, {}, set())[0]["a"][0]
+    assert (1, 1) not in far and (1, 0) not in far
+
+
+def test_a_warp_only_a_script_takes_leads_on_in_both():
+    shut = dict(place("a", [".."], warps=[{"at": [1, 0], "map": "b", "to": [0, 0]}]), behaviors=[0, 0], tiles=[[0, 0]])
+    maps = {"a": shut, "b": place("b", ["."], npcs=[thing(1, 0, 0)], warps=[{"at": [0, 0], "map": "a", "to": [1, 0]}])}
+    zones = {"z": zone("z", [".."]), "y": zone("y", ["."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:1,0": [1, 0]}}, {"zone": "y", "firered": "b", "cells": {"warp:0,0": [0, 0], "npc:1": [0, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_made_lift_with_no_way_out_of_its_own_is_still_ridden_into():
+    """FireRed's lifts leave by a warp set as they ride: the made zone has no warp event, and the cell named is its own."""
+    lift = "silph_co_elevator"
+    maps = {"a": place("a", ["..."], warps=[{"at": [2, 0], "map": lift, "to": [1, 0]}]), lift: place(lift, ["..."], npcs=[thing(1, 0, 0)])}
+    zones = {"z": zone("z", ["..."]), lift: zone(lift, ["..."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:2,0": [2, 0]}, "doors_made": [{"cell": [2, 0], "to": lift, "event": "warp:2,0"}]},
+              {"zone": lift, "firered": lift, "cells": {"npc:1": [0, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_clerk_behind_a_counter_is_reached_across_it():
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CLERK")])}
+    zones = {"z": zone("z", [".#."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_rock_or_tree_reached_from_its_other_side_is_no_leak_in_itself():
+    maps = {"a": place("a", ["......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0, "OBJ_EVENT_GFX_CUT_TREE")], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", ["......", "......"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [3, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}
+
+
+def test_land_the_layer_makes_in_the_sea_is_reached_by_surf_and_walked():
+    """FireRed: a man on an islet. The plan's zone is all sea and the layer names the land."""
+    maps = {"a": place("a", ["~~.."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", [".~~~"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}, "land": [[2, 0], [3, 0]]}]
+    assert (2, 0) in held.plan_world(maps, zones, layers, {"surf"})[0]["z"][0]
+    assert (2, 0) in held.plan_world(maps, zones, layers, set())[0]["z"][0] and (1, 0) not in held.plan_world(maps, zones, layers, set())[0]["z"][0]

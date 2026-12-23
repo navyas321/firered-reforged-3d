@@ -90,9 +90,11 @@ pub struct Out {
     /// The stage ground's shake, metres.
     pub ground: [f32; 3],
     pub backdrop: Option<Backdrop>,
+    /// Which battlers' health boxes are not seen.
+    pub boxes_hidden: [bool; SIDES],
 }
 impl Out {
-    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None };
+    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None, boxes_hidden: [false; SIDES] };
 }
 
 /// Who plays and where: the two sides' heights (metres), the unit direction from each side's Pokemon to the other, and the stage's

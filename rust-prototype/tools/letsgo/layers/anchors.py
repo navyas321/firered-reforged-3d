@@ -1,6 +1,7 @@
 """FireRed's events on a zone's spots (design 2.0.0, section 4, "Anchors"): every FireRed cell an event stands on gets a cell of the zone.
 The rule, in turn: a hand row of the zone's rows file; a spot of the event's own kind, in the order met walking from the place's entrance (a door: the door to
 the same place); what is left over stands as it stood by the nearest anchored event; what that does not place is left for a hand row."""
+import re
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -37,7 +38,8 @@ def events(place):
             if key == "warps" and str(e.get("map")).endswith("_center_2f"):  # the upper floors are left out of the game (the owner, 12-23)
                 continue
             if key != "coords" or e.get("type", "trigger") == "trigger":
-                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"))
+                more = {"on": (e.get("var"), e.get("var_value"))} if key == "coords" else {}  # what a trigger runs on
+                add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"), **more)
     # FireRed takes a player only from a warp tile (lib.rs warp_tile): a warp with no such tile at its door is only arrived at.
     if "behaviors" in place and "tiles" in place:
         width = len(place["tiles"][0])
@@ -231,3 +233,119 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         else:
             unplaced.append(row["event"])
     return Anchored(cells, spot_of, unplaced)
+
+
+THINGS = ("TOWN_MAP", "ITEM_BALL", "POKEDEX")  # the graphics of what lies, not stands: on furniture where FireRed has it so
+
+
+def _furniture(cells):
+    """The zone's free-standing shut cells: a block of `#` that touches neither the grid's edge nor what is outside (a table, not a wall)."""
+    shut = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == "#"}
+    out, todo = set(), set(shut)
+    while todo:
+        piece, edge = [todo.pop()], False
+        for x, z in piece:
+            for dx, dz in STEPS:
+                n = (x + dx, z + dz)
+                edge |= not (0 <= n[1] < len(cells) and 0 <= n[0] < len(cells[n[1]])) or cells[n[1]][n[0]] == " "
+                if n in todo:
+                    todo.discard(n)
+                    piece.append(n)
+        if not edge:
+            out |= set(piece)
+    return out
+
+
+def on_furniture(place, at, fr_walked, cells, kept=()):
+    """{event: cell}: the things FireRed has on furniture that were anchored to the floor, each on the zone's nearest free furniture cell
+    that can be stood beside. `at`: the anchored cells; `kept`: events a hand row placed."""
+    floor = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == "."}
+    free = [c for c in _furniture(cells) if any((c[0] + dx, c[1] + dz) in floor for dx, dz in STEPS)]
+    out = {}
+    for n in place.get("npcs", []):
+        ident, fr = "npc:%d" % n["local_id"], tuple(n["at"])
+        here = at.get(ident)
+        if ident in kept or here not in floor or fr in fr_walked or not str(n.get("graphics", "")).endswith(THINGS):
+            continue
+        taken = set(at.values()) | set(out.values())
+        near = sorted((c for c in free if c not in taken), key=lambda c: (abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+        if near:
+            out[ident] = near[0]
+    return out
+
+
+COUNTER = 0x80  # MB_COUNTER: the person behind it is talked to across it
+SIDE_STEPS = {"south": (0, 1), "north": (0, -1), "east": (1, 0), "west": (-1, 0)}
+COUNTERS = ("counter", "showcase", "acecase")  # words of Let's Go's part names that are one
+
+
+def across_counters(place, cells, spots, walked, grid, furniture):
+    """One FireRed puts behind a counter stands behind Let's Go's: on a cell with the counter before him and a walked cell past it, where
+    the press reaches him. Its own person spot there first, then FireRed's way of facing, then nearest where he was anchored. Moves the
+    anchor in `cells`. `grid`: the zone's rows; `furniture`: its named parts. -> {event: the side he faces}."""
+    if "behaviors" not in place:
+        return {}
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    counter = {tuple(c) for f in furniture if any(w in f["name"].lower() for w in COUNTERS) for c in f["cells"]}
+    own = {tuple(s["cell"]) for s in spots if s["kind"] == "person"}
+
+    def at(c):
+        return grid[c[1]][c[0]] if 0 <= c[1] < len(grid) and 0 <= c[0] < len(grid[c[1]]) else " "
+
+    def serves(c, side):
+        dx, dy = SIDE_STEPS[side]
+        front = (c[0] + dx, c[1] + dy)
+        return at(c) != " " and at(front) == "#" and (c[0] + 2 * dx, c[1] + 2 * dy) in walked and (front in counter or c in own)
+
+    out = {}
+    for n in place.get("npcs", []):
+        ident, (x, y) = "npc:%d" % n["local_id"], n["at"]
+        if not str(n.get("graphics", "OBJ_EVENT_GFX_CLERK")).endswith(("_CLERK", "_NURSE")):
+            continue  # the game reaches across a counter for these alone
+        ways = [s for s, (dx, dy) in SIDE_STEPS.items() if 0 <= x + dx < width and 0 <= y + dy < height and place["behaviors"][(y + dy) * width + x + dx] == COUNTER]
+        here = cells.get(ident)
+        if not ways or here is None:
+            continue
+        taken = {c for i, c in cells.items() if i != ident}
+        found = [((c, s), (c not in own, c in counter, s not in ways, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0]))
+                 for c in ((x2, y2) for y2 in range(len(grid)) for x2 in range(len(grid[y2]))) if c not in taken for s in SIDE_STEPS if serves(c, s)]
+        if found:
+            best = next(((here, s) for s in ways + list(SIDE_STEPS) if serves(here, s)), None) or min(found, key=lambda f: f[1])[0]
+            cells[ident], out[ident] = best
+    return out
+
+
+LIE = 1.2  # cells above the floor: the highest thing something is laid on
+
+
+def on_points(place, cells, furniture):
+    """Things FireRed sets in a row on one piece of furniture go onto that piece's own stand points, in the row's order, as many as it has:
+    the points are its parts of one name (`ball_DUP`, `ball_DUP1`), each no more than two cells. They are still pressed from their own
+    cells. -> {event: [x, y, z] of the zone, where it is drawn}."""
+    things = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(THINGS)}
+    points = {}
+    for f in furniture:
+        if "at" in f and len(f["cells"]) <= 2 and f["at"][1] <= LIE:
+            found = points.setdefault(re.sub(r"(_DUP\d*|_\d+)+$", "", f["name"].split("/")[-1]), [])
+            if all(abs(o["at"][0] - f["at"][0]) + abs(o["at"][2] - f["at"][2]) >= 0.3 for o in found):
+                found.append(f)
+    out = {}
+    for x, y in sorted(things, key=lambda c: (c[1], c[0])):
+        if (x - 1, y) in things:
+            continue
+        row = []
+        while (x, y) in things:
+            row.append(things[(x, y)])
+            x += 1
+        row = [i for i in row if i in cells]
+        if len(row) < 2:
+            continue
+
+        def near(f):
+            return min(abs(f["at"][0] - 0.5 - cells[i][0]) + abs(f["at"][2] - 0.5 - cells[i][1]) for i in row) <= 1
+
+        fits = [sorted(found, key=lambda f: (f["at"][0], f["at"][2])) for found in points.values() if len(found) > 1 and all(near(f) for f in found)]
+        if fits:
+            best = max(fits, key=len)
+            out.update({ident: list(f["at"]) for ident, f in zip(sorted(row, key=lambda i: cells[i]), best)})
+    return out

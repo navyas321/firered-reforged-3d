@@ -200,6 +200,7 @@ const F_T5: u32 = 32u;
 const F_LOWERED: u32 = 64u;
 // 2.0.0: a made world's water in its material's own two colours (letsgo_material::own_water).
 const F_OWN_WATER: u32 = 128u;
+const WATER_FLECK: f32 = 0.25;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -248,6 +249,7 @@ struct CharLight {
     turn: f32,
     facing: f32,
     full: vec3<f32>,
+    open: f32, // how much of the light no cast shadow takes (1 all of it)
 }
 
 fn char_light(pbr_input: PbrInput) -> CharLight {
@@ -260,6 +262,7 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
     var turn = 0.0;
     var facing = 0.0;
     var weight = 0.0;
+    var open = 0.0;
     var full = view_bindings::lights.ambient_color.rgb;
     let n = view_bindings::lights.n_directional_lights;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
@@ -274,12 +277,14 @@ fn char_light(pbr_input: PbrInput) -> CharLight {
         facing += w * half;
         turn += w * (1.0 - mix(min(half, SHADOW_SIDE), half, shadow));
         weight += w;
+        open += w * shadow;
         full += (*light).color.rgb / PI;
     }
     var out: CharLight;
     out.turn = select(0.5, turn / weight, weight > 0.0);
     out.facing = select(0.5, facing / weight, weight > 0.0);
     out.full = full * view_bindings::view.exposure;
+    out.open = select(1.0, open / weight, weight > 0.0);
     return out;
 }
 
@@ -403,6 +408,25 @@ fn dark_keep(flags: u32, col: vec3<f32>) -> f32 {
     return smoothstep(0.03, 0.12, dot(col, LUMA));
 }
 
+// 2.0.0: Let's Go's object shading (FieldObjectShader, make_zone `toon`): the picture as bright as the scene's sun-lit white, taken toward the
+// material's shadow colour where its shadow ramp (slot 3, read by how much the face is turned to the light) or a cast shadow says, plus its light
+// colour where its light ramp (slot 4) says. No falloff and no dark side.
+fn object_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
+    let col = pbr_input.material.base_color.rgb;
+    let l = char_light(pbr_input);
+    let h = clamp(1.0 - l.turn, 0.002, 0.998);
+    var lit = 1.0;
+    var high = 0.0;
+    if ((lg.flags & F_T3) != 0u) {
+        lit = srgb_encode(textureSampleLevel(t3_tex, t3_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
+    }
+    if ((lg.flags & F_T4) != 0u) {
+        high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, vec2<f32>(h, 0.5), 0.0).rgb).r;
+    }
+    let base = col * mix(lg.shadow.rgb, vec3<f32>(1.0), min(lit, l.open));
+    return (base + col * lg.deep.rgb * high * l.open) * (l.full / lg.light_ref);
+}
+
 // Let's Go character shading (BL-2946): see the top of this file.
 fn char_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     let col = pbr_input.material.base_color.rgb;
@@ -502,6 +526,12 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
         let pool_shallow = vec3<f32>(0.34, 0.80, 0.88);
         col = mix(pool_deep, pool_shallow, 0.35 + 0.65 * lift) * mix(0.88, 1.12, bands);
         alpha = 0.72;
+    }
+    // 2.0.0, a made world's water: its fleck picture (slot 2, WaterLightTex01) laid over it, drifting against the first wave; only its brightest
+    // spots show, and like the bands they fade out far from the eye.
+    if ((lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u) {
+        let fleck = textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t).r;
+        col = col + vec3<f32>(WATER_FLECK) * smoothstep(0.6, 1.0, fleck) * calm;
     }
     (*pbr_input).material.base_color = vec4<f32>(col, alpha);
     if ((lg.flags & F_T4) != 0u) {
@@ -611,6 +641,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(in.world_normal);
         pbr_input.world_normal = normalize(in.world_normal);
     }
+#ifdef VERTEX_UVS_B
+    // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
+    if (lg.kind == 1u && lg.rim.w > 0.5) {
+        pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;
+    }
+#endif
     if ((lg.flags & F_SOIL) != 0u) {
         var n = 0.5;
         if ((lg.flags & F_T4) != 0u) {
@@ -768,6 +804,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
     } else if (toon) {
         out.color = vec4<f32>(char_shading(in, pbr_input), pbr_input.material.base_color.a);
+    } else if (lg.kind == 0u && lg.rim.w > 1.5) {
+        out.color = vec4<f32>(object_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else if ((lg.flags & F_FOLIAGE) != 0u) {
         out.color = vec4<f32>(foliage_shading(in, pbr_input), pbr_input.material.base_color.a);
     } else {

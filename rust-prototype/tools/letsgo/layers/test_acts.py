@@ -1,0 +1,138 @@
+"""FireRed's furniture that answers by its cell's behaviour, given a cell of Let's Go's room (D-1540). All places made up."""
+import acts
+
+W = 7
+
+
+def room(marks):
+    """A FireRed room: a wall along the north, and `marks` {cell: behaviour} on it."""
+    cells = [0x3400 if i < W else 0x3000 for i in range(W * 5)]
+    behaviors = [0] * (W * 5)
+    for (x, y), b in marks.items():
+        behaviors[y * W + x] = b
+    return {"id": "made_room", "tiles": ["a" * W] * 5, "cells": cells, "behaviors": behaviors, "npcs": [], "signs": [], "coords": [], "warps": [{"at": [3, 4], "map": "made_town"}]}
+
+
+GRID = ["#######", "#.....#", "#.....#", "#.....#", "###.###"]
+FLOOR = {(x, y) for x in range(W) for y in range(1, 5)}
+
+
+def lay(marks, spots=(), taken=None, grid=GRID):
+    place = room(marks)
+    return acts.lay(place, grid, list(spots), {}, taken or {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None)
+
+
+def test_among_the_cells_of_its_kind_let_s_go_s_answer_spot_is_first_and_a_long_piece_answers_along_its_length():
+    shelf = [{"name": "made/bm_shelf01", "cells": [[1, 0], [3, 0], [4, 0]]}]
+    got, left = acts.lay(room({(1, 0): 0x81, (2, 0): 0x81}), GRID, [{"id": "z:a:0", "kind": "a", "cell": [4, 0]}], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, shelf)
+    assert got == [{"cell": [4, 0], "behavior": 0x81}, {"cell": [3, 0], "behavior": 0x81}] and left == []
+
+
+def test_with_no_piece_of_its_kind_it_stands_on_the_wall_where_it_stood_in_firered():
+    got, left = lay({(5, 0): 0x9a})
+    assert got == [{"cell": [5, 0], "behavior": 0x9a}] and left == []
+
+
+def test_a_cell_that_holds_something_is_not_taken_and_a_room_with_no_wall_names_what_it_could_not_place():
+    got, _ = lay({(5, 0): 0x9a}, taken={"warp:3,4": (3, 4), "sign:5,0": (5, 0)})
+    assert got[0]["cell"] != [5, 0]
+    got, left = lay({(5, 0): 0x9a}, grid=["......." for _ in range(5)])
+    assert got == [] and left == [{"behavior": 0x9a, "from": [5, 0]}]
+
+
+def test_the_television_answers_one_who_faces_north_so_its_cell_has_floor_south_of_it():
+    grid = ["#######", "#...#.#", "#...###", "#.....#", "###.###"]
+    got, _ = lay({(5, 0): 0x86}, grid=grid)
+    x, z = got[0]["cell"]
+    assert grid[z + 1][x] == "."
+
+
+def test_a_center_s_made_pc_is_not_named_twice():
+    place = room({(5, 0): 0x83})
+    assert acts.lay(place, GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), {"cell": [5, 0]}) == ([], [])
+
+
+def test_a_piece_of_its_kind_takes_it_before_any_nearer_wall():
+    """Let's Go's television stands at the other end of the room from FireRed's: it is the one that answers."""
+    furniture = [{"name": "made/bm_tv01/tv01_01", "cells": [[1, 0]]}, {"name": "made/bm_dustbox01", "cells": [[2, 0]]}]
+    got, left = acts.lay(room({(5, 0): 0x86}), GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got == [{"cell": [1, 0], "behavior": 0x86}] and left == []
+
+
+def test_what_finds_no_piece_of_its_kind_keeps_off_the_furniture_of_another():
+    furniture = [{"name": "made/bm_tv01", "cells": [[5, 0]]}]
+    got, _ = acts.lay(room({(5, 0): 0x9a}), GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert got[0]["cell"] != [5, 0]
+    got, _ = acts.lay(room({(5, 0): 0x9a, (1, 0): 0x86}), GRID, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
+    assert {"cell": [5, 0], "behavior": 0x86} in got
+
+
+def test_a_placed_thing_of_the_zone_s_rows_is_a_piece_too():
+    spots = [{"id": "z:object:0", "kind": "object", "model": "pc_machine.gfbmdl", "cell": [1, 0]}]
+    got, _ = acts.lay(room({(5, 0): 0x97}), GRID, spots, {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None)
+    assert got == [{"cell": [1, 0], "behavior": 0x97}]
+    assert acts.of_kind(0x97, spots, ()) == {(1, 0)} and acts.of_kind(0x9a, spots, ()) == set()
+
+
+def test_a_hole_firered_drops_through_is_a_hole_on_the_cell_its_warp_is_laid_on():
+    """Pokemon Mansion 3F: three holes share one way down; a door's warp is no hole."""
+    place = room({(1, 1): 0x66, (2, 1): 0x66, (4, 1): 0x66})
+    place["warps"] = [{"at": [x, y], "map": "made_below"} for x, y in ((1, 1), (2, 1), (4, 1), (3, 4))]
+    cells = {"warp:1,1": (5, 2), "warp:2,1": (5, 2), "warp:4,1": (2, 3), "warp:3,4": (3, 4)}
+    assert acts.falls(place, cells) == [{"cell": [5, 2], "behavior": 0x66}, {"cell": [2, 3], "behavior": 0x66}]
+
+
+def test_tall_grass_is_laid_by_cell_where_let_s_go_s_zone_has_none():
+    """Route 21 north: every one of FireRed's grass cells gets a walked cell beside where it lay from the nearest anchored thing."""
+    place = room({(1, 1): 0x02, (2, 1): 0x02})
+    walked = {(x, y) for x in range(2, 7) for y in range(2, 5)}
+    pairs = [((3, 4), (4, 4))]
+    assert acts.grass(place, {"grass": []}, walked, pairs) == [[2, 2], [3, 2]]
+    assert acts.grass(place, {"grass": [[5, 5]]}, walked, pairs) == []
+    assert len(acts.grass(place, {}, {(2, 2), (6, 4)}, pairs)) == 2, "none is dropped while a walked cell is left"
+
+
+def sea(marks, npcs=(), width=8, height=6):
+    """A FireRed sea with `marks` {cell: behaviour} of land in it."""
+    n = width * height
+    cells = [(x % width, x // width) for x in range(n)]
+    return {"id": "made_sea", "tiles": ["a" * width] * height, "cells": [0x3000] * n, "behaviors": [marks.get(c, 0) for c in cells],
+            "terrains": [(1 if marks[c] == 0x02 else 0) if c in marks else 2 for c in cells], "npcs": list(npcs), "signs": [], "coords": [], "warps": []}
+
+
+def test_firered_land_with_something_on_it_that_falls_on_the_sea_is_laid_as_land():
+    """Route 21 north: Let's Go's half is all sea. The islet keeps FireRed's shape round where its trainer stands."""
+    place = sea({(1, 1): 0x02, (2, 1): 0x02, (1, 2): 0}, [{"local_id": 1, "at": [1, 2]}])
+    rows = ["~" * 8] * 6
+    land, grass = acts.land(place, rows, {"npc:1": (5, 3)})
+    assert sorted(land) == [[5, 2], [5, 3], [6, 2]] and sorted(grass) == [[5, 2], [6, 2]]
+
+
+def test_an_islet_nothing_places_stands_as_far_along_the_zone_as_firered_has_it():
+    place = sea({(4, 3): 0x02})
+    assert acts.land(place, ["~" * 16] * 12, {}) == ([[8, 6]], [[8, 6]])
+    assert acts.land(place, ["~" * 8] * 6, {}, part=[0, 0, 4, 6]) == ([[2, 3]], [[2, 3]])
+
+
+def test_no_land_is_made_of_ground_bare_land_or_the_shore():
+    """Nothing on it: no islet. On Let's Go's ground already: none either."""
+    bare = sea({(1, 1): 0})
+    assert acts.land(bare, ["~" * 8] * 6, {}) == ([], [])
+    place = sea({(1, 1): 0x02})
+    assert acts.land(place, ["." * 8] * 6, {}) == ([], [])
+
+
+def test_an_islet_that_would_reach_past_the_zone_is_brought_inside_it_whole():
+    """Route 21 north: 14 of its 36 grass cells fell off the zone's edge. Every one is laid."""
+    place = sea({(0, 1): 0x02, (1, 1): 0x02, (2, 1): 0x02}, [{"local_id": 1, "at": [2, 1]}])
+    land, grass = acts.land(place, ["~" * 8] * 6, {"npc:1": (0, 3)})
+    assert sorted(grass) == [[0, 3], [1, 3], [2, 3]] == sorted(land)
+
+
+def test_a_thing_firered_has_on_dry_land_never_stands_on_water():
+    """Route 12: a fisher anchored onto the sea beside his pier goes to the nearest free walked cell; a swimmer stays."""
+    place = sea({(1, 1): 0, (2, 1): 0}, [{"local_id": 1, "at": [1, 1]}, {"local_id": 2, "at": [5, 5]}, {"local_id": 3, "at": [2, 1]}])
+    rows = ["~" * 8] * 5 + [".." + "~" * 6]
+    cells = {"npc:1": (4, 4), "npc:2": (6, 5), "npc:3": (1, 5)}
+    acts.ashore(place, cells, rows, {(0, 5), (1, 5)})
+    assert cells == {"npc:1": (0, 5), "npc:2": (6, 5), "npc:3": (1, 5)}

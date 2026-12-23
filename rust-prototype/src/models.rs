@@ -77,6 +77,11 @@ pub(super) fn watch_loads(server: Res<AssetServer>, mut roots: Query<(&mut Chara
 pub(super) struct Character {
     pub key: String,
     pub ready: bool,
+    /// Its clips run this many times as fast: a move played as its game made it sets it (made_play.rs), else 1.
+    pub pace: f32,
+    /// Radians it leans about its own x axis, and whether it is kept out of sight (a trainer): a made move's, like `pace`.
+    pub lean: f32,
+    pub veiled: bool,
     /// Its scene (or a file it needs) failed to load: it will never be ready (`watch_loads`).
     pub failed: bool,
     role: Role,
@@ -105,6 +110,8 @@ pub(super) struct Character {
     bows_seen: u32,
     /// When the hit that blinks this Pokemon began (the game's seconds), for the 32 frames of FireRed's blink.
     hit_at: Option<f32>,
+    /// The last clip asking of a made move that was taken up (`Player::made_clip`).
+    clip_seen: u32,
     /// The ride sheet's motion (R5): a `Ride...` clip of the model by name, held at a moment (seconds) or playing, in place of
     /// the usual clips while it is set.
     ride: Option<(String, Option<f32>)>,
@@ -1259,6 +1266,27 @@ impl Scenery {
         if !enabled { return 0. }
         self.stood_at(map, x, z) + self.level(map) + self.heights.get(map).map_or(0., |h| h.at(x, z))
     }
+    /// The import's per-map drawing is of world.json's maps. In a made world (one with a zone) what it has for a map that is not there, or
+    /// that is a zone now, is dropped: a zone is drawn from its own files (zone_scene.rs) and stands on its own heights.
+    fn keep_to(&mut self, world: &firered_native_prototype::World) {
+        if world.maps.iter().all(|m| m.heights.is_empty()) {
+            return;
+        }
+        let firered: std::collections::HashSet<&str> = world.maps.iter().filter(|m| m.heights.is_empty()).map(|m| m.id.as_str()).collect();
+        let kept = |id: &str| firered.contains(id);
+        self.scenes.retain(|id, _| kept(id));
+        self.heights.retain(|id, _| kept(id));
+        self.own_ground.retain(|id| kept(id));
+        self.overlay.retain(|id| kept(id));
+        self.caves.retain(|id| kept(id));
+        self.doors.retain(|id, _| kept(id));
+        self.no_building.retain(|id, _| kept(id));
+        self.signs.retain(|id, _| kept(id));
+        self.blocks.retain(|id, _| kept(id));
+        self.sea_edges.retain(|id, _| kept(id));
+        self.sea_reach.retain(|id, _| kept(id));
+        self.door_panels.retain(|id, _| kept(id));
+    }
     /// C32 (map-seam-lines): the ground of a map the game draws (`own_ground`) meets every neighbour's ground at their shared edge, sample for
     /// sample, and the drawn grid and the ground stood on are one grid. Once the levels and ramps are in, each such map takes its level into its
     /// grid (`Heights::lift`) and is corrected by the harmonic correction of its edges (D-741, `Heights::harmonic`): an edge sample a neighbour
@@ -2352,16 +2380,14 @@ pub(super) fn indoor_flags_to_set(world: &firered_native_prototype::World, scene
         .filter(|(i, indoor)| world.maps[*i].indoor != *indoor)
         .collect()
 }
-/// Fills the base heights once the world is there (S2a).
-pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
-    if scenery.bases_done {
-        return;
-    }
+/// The levels, ramps and edges of the drawn scenery, fitted to the world once it is there.
+fn fit_scenery(scenery: &mut Scenery, world: &firered_native_prototype::World) {
+    scenery.keep_to(world);
     let fit = {
         let caves = &scenery.caves;
         let heights = &scenery.heights;
         // A map carries a ramp only where nothing is built on it (no building footprint, no cave); the towns and the gates stay flat.
-        fit_levels(&s.world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
+        fit_levels(world, heights, &|id| heights[id].buildings.is_empty() && !caves.contains(id))
     };
     scenery.bases = fit.levels;
     for (id, slope) in &fit.slopes {
@@ -2370,10 +2396,17 @@ pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>
         }
     }
     scenery.slopes = fit.slopes;
-    scenery.fit_edges(&s.world);
+    scenery.fit_edges(world);
+}
+/// Fills the base heights once the world is there (S2a).
+pub(super) fn fill_bases(s: Res<super::Simulation>, mut scenery: ResMut<Scenery>, rooms: Res<RoomArt>) {
+    if scenery.bases_done {
+        return;
+    }
+    fit_scenery(&mut scenery, &s.world);
     // FA-8: the pieces one stands on in the built rooms.
     let mut built = 0;
-    for m in s.world.maps.iter().filter(|m| m.indoor) {
+    for m in s.world.maps.iter().filter(|m| m.indoor && m.heights.is_empty()) {
         let Some(stands) = rooms.stands_of(m) else { continue };
         built += 1;
         if !stands.is_empty() {
@@ -3849,7 +3882,7 @@ pub(super) fn update(
                         root.action = Some((clip, now + ATTACK_LIMIT_SECS));
                         root.acting = true;
                     }
-                    Some(battle_director::Act::Hit { side }) if *side == i => {
+                    Some(battle_director::Act::Hit { side }) if *side == i && !director.player.made_hurt[i] => {
                         root.action = Some((4, now + HURT_SECS));
                         root.acting = true;
                         root.hit_at = Some(now);
@@ -3859,6 +3892,18 @@ pub(super) fn update(
                         root.acting = true;
                     }
                     _ => {}
+                }
+                // A made move's own clips, each as its step comes (made_move.rs).
+                let (asked, hurt) = director.player.made_clip[i];
+                if directed && asked != root.clip_seen {
+                    root.clip_seen = asked;
+                    if hurt {
+                        root.action = Some((4, now + HURT_SECS));
+                        root.acting = true;
+                    } else if root.action.is_some_and(|(m, _)| m == 4) {
+                        root.action = None;
+                        root.acting = false;
+                    }
                 }
                 if directed && director.player.gone[i] && !root.acting {
                     root.action = None;
@@ -3878,7 +3923,7 @@ pub(super) fn update(
                     transform.translation = layout.battler(i) + if directed { director.player.body[i] + director.player.slide[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
                     // The target's answer to a hit (MO-8): its turn and lean on top of the screen tasks' own.
                     let answer = if directed { director.player.answer[i] } else { firered_native_prototype::move_tasks::Pose::REST };
-                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll);
+                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll) * Quat::from_rotation_x(root.lean);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
@@ -3959,7 +4004,7 @@ pub(super) fn update(
         if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
             root.hit_at = None;
         }
-        *visibility = if enabled && root.ready && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
+        *visibility = if enabled && root.ready && !root.veiled && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -4149,7 +4194,7 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
-        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
+        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(root.pace * if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
@@ -4573,7 +4618,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, clip_seen: 0, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4597,6 +4642,9 @@ impl Character {
         matches!(self.role, Role::Npc(_) | Role::Follower | Role::Mount) && self.load() == Load::Pending
     }
     /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
+    pub(super) fn is_trainer(&self) -> bool {
+        matches!(self.role, Role::Trainer(_))
+    }
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
             Role::Battle(i) => Some(i),
@@ -6673,6 +6721,40 @@ mod tests {
     /// (a flat kit map), so the ring Pallet Town - Route 21 - Cinnabar - Route 19 - Fuchsia - roads - Pewter City - Route 1 - Pallet Town
     /// has a misfit of 6 that no level can take. Before 0.17.1 the levels were spread through a tree of borders and the border where the
     /// two ends met (Route 3 and Pewter City) kept all of it.
+    /// A made world holds its zones only, some under a FireRed place's id: the import's per-map drawing is of FireRed's maps, so none of it
+    /// is fitted to, or kept for, a map the world does not hold or holds as a zone. The game failed to start on the first of those.
+    #[test]
+    fn a_made_world_takes_nothing_of_the_drawing_of_fireds_maps() {
+        use super::Scenery;
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = Scenery::default();
+        for id in ["pallet", "route1", "berry_forest"] {
+            scenery.heights.insert(id.to_string(), made_heights(&world, id, &|_, _| 1.));
+            scenery.own_ground.insert(id.to_string());
+            scenery.scenes.insert(id.to_string(), vec![format!("{id}.glb")]);
+        }
+        // "pallet" is a zone now (it has heights of its own), "berry_forest" is not there, "route1" stands as it did.
+        world.maps.retain(|m| m.id == "pallet" || m.id == "route1");
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        pallet.connections.clear();
+        world.maps.iter_mut().find(|m| m.id == "route1").unwrap().connections.clear();
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!(scenery.own_ground.iter().collect::<Vec<_>>(), ["route1"]);
+        assert_eq!(scenery.heights.keys().collect::<Vec<_>>(), ["route1"]);
+        assert_eq!(scenery.scenes.keys().collect::<Vec<_>>(), ["route1"]);
+    }
+    /// The same scenery on a world with no zone is left as the import made it.
+    #[test]
+    fn a_world_without_zones_keeps_the_whole_drawing() {
+        use super::Scenery;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut scenery = Scenery::default();
+        scenery.heights.insert("pallet".to_string(), made_heights(&world, "pallet", &|_, _| 1.));
+        scenery.scenes.insert("a map the world does not list".to_string(), vec!["a.glb".to_string()]);
+        super::fit_scenery(&mut scenery, &world);
+        assert_eq!((scenery.heights.len(), scenery.scenes.len()), (1, 1));
+    }
     #[test]
     fn the_ground_of_every_two_maps_meets_at_one_height_at_every_border() {
         use super::Scenery;

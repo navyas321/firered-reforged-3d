@@ -18,6 +18,7 @@ fn sound_words(r: &firered_native_prototype::sound::Request) -> String {
         Request::Effect(n) => name(n),
         Request::Fanfare(n) => format!("fanfare {}", name(n)),
         Request::Stop(n) => format!("stop {}", name(n)),
+        Request::Wave(path) => format!("wave {}", std::path::Path::new(path).file_name().map_or_else(Default::default, |f| f.to_string_lossy())),
         Request::Cry { species, mode, pan } => format!("cry {species} {mode:?} pan {pan}"),
     }
 }
