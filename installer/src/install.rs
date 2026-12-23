@@ -784,7 +784,6 @@ type BdRunner<'a> = dyn FnMut(&mut Ctx, &mut std::process::Command) -> Result<Ve
 
 /// The arguments that name Brilliant Diamond's files and the work folder, for the reading and for the unpack alike. The keys go by path only.
 fn bd_sources(cmd: &mut std::process::Command, bd: &Bdsp, bdwork: &Path) {
-    cmd.env("FR3D_LETSGO_GOES_ON", "1");      // the importer records each kind that is whole and takes it up (goes_on.py)
     let path_arg = |cmd: &mut std::process::Command, name: &str, path: &Path| {
         let mut a = std::ffi::OsString::from(format!("--{name}="));
         a.push(path);
@@ -830,7 +829,9 @@ fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&
 fn import_bdsp_with(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx, kinds: Option<&[String]>, free: Option<u64>, run: &mut BdRunner, beside: Option<&mut BdBeside>) -> Result<(), String> {
     let bdwork = work.join("bdsp");
     let sources = |cmd: &mut std::process::Command| bd_sources(cmd, bd, &bdwork);
+    // What both ways of making the models take: the importer also records each model that is whole and takes up a stopped run's (goes_on.py, D-1454).
     let kinds_args = |cmd: &mut std::process::Command| {
+        cmd.env("FR3D_LETSGO_GOES_ON", "1");
         if let Some(kinds) = kinds {
             cmd.arg(format!("--kinds={}", kinds.join(",")));
             cmd.arg("--no-balls");
@@ -1529,6 +1530,14 @@ fn with_minutes(line: &str) -> String {
     }
 }
 
+/// D-1466: the lines besides the progress ones that say where a run's time and memory went: the step clocks, the slowest rooms,
+/// the gates' timing, the memory shares and a unit made again after it ran out of memory.
+fn is_time_line(line: &str) -> bool {
+    ["field clock: ", "models clock: ", "rooms slowest: ", "memory share: "].iter().any(|p| line.starts_with(p))
+        || line.contains(" timing: ")
+        || line.ends_with(" ran out of memory: made again alone")
+}
+
 /// The start of the line an importer says for each map (or room) whose own rule stopped while the others were made, and the exit code it then ends with.
 const STOPPED_MAP: &str = "STOPPED MAP ";
 const EXIT_STOPPED: i32 = 3;
@@ -1579,7 +1588,7 @@ fn is_bdsp_progress(line: &str) -> bool {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || line.starts_with("field clock: ") || line.starts_with("rooms slowest: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) || is_bdsp_progress(&line) || is_time_line(&line) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
@@ -2147,8 +2156,6 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
-            let clear_scenery = clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts);
-            let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
             for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
                 if needed && have.is_dir() && !(went_on && folder == "letsgo") {
@@ -2169,7 +2176,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
             if !went_on {
-                clear_made(&assets.join("letsgo"), clear_scenery, clear_rooms)
+                clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
                     .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
             }
         }
@@ -2290,7 +2297,8 @@ fn copy_what_stays(from: &Path, to: &Path, scenery: bool, rooms: bool) -> std::i
 fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> {
     let Ok(entries) = std::fs::read_dir(letsgo) else { return Ok(()) };
     for entry in entries.flatten() {
-        if made_anew(&entry.file_name(), scenery, rooms) {
+        let is_rooms = entry.file_name() == "rooms";
+        if (is_rooms && rooms) || (!is_rooms && scenery) {
             let path = entry.path();
             if path.is_dir() { std::fs::remove_dir_all(&path)? } else { std::fs::remove_file(&path)? }
         }
@@ -2834,6 +2842,29 @@ mod tests {
         let log = std::fs::read_to_string(&log_path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         (commands, result, log)
+    }
+
+    /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
+    #[test]
+    fn the_models_runs_are_told_to_go_on_from_a_stop() {
+        for reader_fails in [false, true] {
+            let dir = crate::testdir::TestDir::new(&format!("bd-goes-on-{reader_fails}"));
+            let keys = dir.path().join("prod.keys");
+            std::fs::write(&keys, "header_key = 00\n").unwrap();
+            let bd = bd_for_test(&keys);
+            let cancel = AtomicBool::new(false);
+            let mut told: Vec<bool> = Vec::new();
+            let mut run = |_: &mut Ctx, cmd: &mut std::process::Command| {
+                told.push(cmd.get_envs().any(|(k, v)| k == "FR3D_LETSGO_GOES_ON" && v.is_some_and(|v| v == "1")));
+                if reader_fails && told.len() == 1 {
+                    return Err("helper exit code 1".into());
+                }
+                Ok(vec![])
+            };
+            let result = with_cx(&cancel, |cx| import_bdsp_with(&bd, &dir.path().join("game"), &dir.path().join("work"), cx, None, Some(40 << 30), &mut run, None));
+            assert_eq!(result, Ok(()));
+            assert_eq!(told, [false, true], "the models' run, after the reading or instead of it");
+        }
     }
 
     /// The reader works: the stage asks for the small share, runs the read-in-place step and then the importer on the folder it wrote; no copy, no
@@ -4332,6 +4363,12 @@ mod tests {
             printed.push(format!("== import_letsgo_{script}.py took 90 s"));
         }
         printed.push("rooms slowest: step CeladonCity_Gym: find plant: 150.0 s".to_string());
+        printed.push("rooms slowest:  1. CeladonCity_Gym 842.9 s, peak 1.38 GB, 4 piece(s)".to_string());
+        printed.push("rooms timing: 252 units, 3.1 at once on average, held 2 s for a free worker, 0 s by the memory gate".to_string());
+        printed.push("field timing: parts 90 s".to_string());
+        printed.push("memory share: free 20.1 GB, field 13.0 GB, rooms 4.0 GB".to_string());
+        printed.push("models clock: Brilliant Diamond began".to_string());
+        printed.push("wet:route23 ran out of memory: made again alone".to_string());
         for l in &printed {
             out.push(l.clone());
             out.push("rooms: a line of no step".to_string());
@@ -4345,16 +4382,6 @@ mod tests {
         assert!(logged.contains(&"== import_letsgo_pokemon.py took 90 s (1.5 min)".to_string()));
         assert!(logged.contains(&"rooms slowest: step CeladonCity_Gym: find plant: 150.0 s (2.5 min)".to_string()));
         assert!(logged.contains(&"field clock: walls began 11:00:00.0".to_string()), "a start says no minutes");
-    }
-
-    #[test]
-    fn the_step_clocks_lines_and_the_slowest_rooms_reach_the_setup_log_as_they_come() {
-        let mut out = ToolOutput::default();
-        let want = ["field clock: water: borders began 11:25:12.1", "field clock: walls ended 11:57:35.0, 230.3 s", "rooms slowest:  1. CeladonCity_Gym 842.9 s, peak 1.38 GB, 4 piece(s)"];
-        for l in want.iter().chain(&["rooms: PalletTown_PlayersHouse_1F (1 of 252)", "field clocks"]) {
-            out.push(l.to_string());
-        }
-        assert_eq!(out.fresh, want);
     }
 
     #[test]
