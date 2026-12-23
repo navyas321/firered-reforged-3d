@@ -1670,7 +1670,8 @@ def dressed(zone, dress, taken=(), busy=(), ground=True):
             out.append(dict(model=uri, at=[x, round(h + lift * up, 4), z], turn=turn, scale=[scale, up, 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
-            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            deep = 'wall_scale' in dress and walls and walls[z][x] == 't'      # a wood: a tree on every cell of it, not only its edge
+            if c == '#' and (x, z) not in worn_as and (x, z) not in taken and (deep or any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
                                 turn=0, scale=[size, size, size], dress=True))
@@ -2200,6 +2201,43 @@ def material_of(model, prefix):
     return max(counts, key=counts.get) if counts else None
 
 
+def kind_ground(romfs, world, work, entry, table):
+    """[(donor, {role: (material, rows, repeat)})] of the ground kinds Let's Go lays itself (sand, plank, mountain rock, ice): the material under
+    the kind's own donor's cells of that floor kind, else dress.json `ground_from`'s. Ice with no sheet of its own (the same material as the
+    cave's floor) is made from the rock's picture and named in a line."""
+    out, stairs = [], None
+    for kind, asked in table.get('ground_from', {}).items():
+        sheet, found = asked.get('sheet'), None
+        for name in (entry['from'], asked['from']):
+            source = edge_source(romfs, world, work, dict(asked, **{'from': name}))
+            if not source:
+                continue
+            model, settings, texdir = source[:3]
+            with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
+                zone = json.load(f)
+            found = made_land.under_cells(triangles(model, zone['origin']), zone, kind) if zone.get('floor') else None
+            if found is not None and sheet and model['materials'][found]['name'] == entry.get('floor'):      # that is the plain floor
+                found = None
+            if found is None and name == asked['from']:
+                found = material_of(model, asked['material'])
+                if found is not None and sheet:
+                    made, made_settings, folder_ = made_land.ice_sheet(settings[found], texdir, print)
+                    donor = (made, made_settings, Pictures(world, folder_))
+                    out.append((donor, {role: (0, None, 1.0) for role in ('ice', 'thin_ice')}))
+                    let_go(source)
+                    break
+            if found is None:
+                let_go(source)
+                continue
+            said = made_land.sample(model, lambda m, wanted=model['materials'][found]['name']: m['name'] == wanted)
+            donor, material, repeat = worn_of(world, model, settings, texdir, found)
+            worn_ = material, said and said[1], repeat
+            out.append((donor, {role: worn_ for role in ((kind, 'thin_ice') if sheet else (kind,))}))
+            let_go(source)
+            break
+    return out
+
+
 def ground_wear(romfs, world, work, entry, table):
     """[(donor, {role: (material, rows, repeat)})] of a kind's made ground: the floor's and the path's from the kind's own zone, the walls,
     lids and shores from the zone its rock (else the rows of `edges`) is cut from."""
@@ -2225,9 +2263,9 @@ def ground_wear(romfs, world, work, entry, table):
         found = material_of(model, asked['material'])
         if found is not None:
             donor, material, repeat = worn_of(world, model, settings, texdir, found)
-            out.append((donor, {role: (material, None, repeat) for role in ('wall', 'lid', 'shore')}))
+            out.append((donor, {role: (material, None, repeat) for role in ('wall', 'lid', 'shore', 'stairs')}))
         let_go(source)
-    return out
+    return out + kind_ground(romfs, world, work, entry, table)
 
 
 def room_wear(romfs, world, work, asked):
@@ -2256,16 +2294,19 @@ def ground_of_place(world, zone, dress):
     placed_, files = [], set()
     tops = {'r': 1.0, **{letter: edge['top'] for letter, edge in dress.get('edges', {}).items() if edge.get('top')}}
     shapes = made_ground.faces(zone, tops) if dress.get('ground') else {}
+    chosen = {}      # role -> (donor, how it is worn): a later row of the dress says more than an earlier one
     for donor, wear in dress.get('ground') or ():
-        floor = wear.get('ground')
-        worn_by = {role: wear.get(role) or (floor if floor and role not in ('wall', 'lid', 'shore') else None) for role in shapes}
-        if 'path' in worn_by and not wear.get('path') and not floor:
-            worn_by['path'] = None
-        part = {role: quads for role, quads in shapes.items() if worn_by[role]}
-        if part:
-            piece, theirs = made_piece(world, made_ground.model_of(part, worn_by, donor[0]), donor, zone)
-            placed_.append(piece)
-            files |= theirs
+        chosen.update({role: (donor, worn_) for role, worn_ in wear.items()})
+    plain = chosen.get('ground')
+    by_donor = {}
+    for role in shapes:
+        found = chosen.get(role) or (plain if role not in ('wall', 'lid', 'shore') else None)      # a kind with no row of its own wears the floor
+        if found:
+            by_donor.setdefault(id(found[0]), (found[0], {}))[1][role] = found[1]
+    for donor, wear in by_donor.values():
+        piece, theirs = made_piece(world, made_ground.model_of({role: shapes[role] for role in wear}, wear, donor[0]), donor, zone)
+        placed_.append(piece)
+        files |= theirs
     return placed_, files
 
 
@@ -2653,6 +2694,8 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             out += [dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land]
             files.update(theirs)
     laid = [cell for what, cell in asked if what == 'grass']
+    if not zone.get('source'):      # a place Let's Go lacks: its own tall grass, where FireRed rolls land encounters
+        laid += [cell for cell in zone.get('grass', []) if cell not in laid]
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
         model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
         made = pieces.piece(model, opens=True)
