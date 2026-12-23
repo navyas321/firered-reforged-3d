@@ -718,7 +718,7 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
 }
 
 /// The zone's pieces that a script makes appear (`shown`): where each stands, as `drawing` places it, and when it is shown.
-pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<When>)>, String> {
+pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<(String, [f32; 3], Vec<When>)>, String> {
     let list = folder.join("models").join(format!("{zone}.json"));
     if !list.is_file() {
         return Ok(Vec::new());
@@ -726,7 +726,7 @@ pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
     let pieces: Pieces = parsed(&list)?;
     Ok(pieces.shown.into_iter().map(|p| {
         let at = placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]);
-        (at, p.shown_when.into_iter().map(|w| When { cell: w.cell.map(|c| c.offset(offset)), ..w }).collect())
+        (p.model, at, p.shown_when.into_iter().map(|w| When { cell: w.cell.map(|c| c.offset(offset)), ..w }).collect())
     }).collect())
 }
 
