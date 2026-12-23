@@ -97,12 +97,39 @@ def stands_on(place, layer):
     return shut
 
 
+def _stand_in(case):
+    """A way only people hold (a Snorlax, a guard): they move into its narrowest cells, where FireRed's own things shut the rest."""
+    layer, who = case["layer"], case["people"]
+    was = [tuple(layer["cells"][i]) for i in who]
+    floor = case["floor"] | set(was)
+    keep = case["sources"] | case["sinks"] | case["kept"] | {tuple(c) for i, c in layer["cells"].items() if i not in who}
+    weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in was) for c in floor - keep
+              if any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in was)}
+    more = cut(floor, case["sources"] | case["kept"], case["sinks"], weight)
+    if not more:
+        return more is not None
+    stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
+    gaps = sorted(c for c, what in stood.items() if not what)
+    if len(gaps) > len(who):
+        return False
+    for ident, cell in zip(who, gaps):
+        layer["cells"][ident] = list(cell)
+    for c, what in sorted(stood.items()):
+        if what:
+            layer.setdefault("blocked", []).append({"cell": list(c), "what": what})
+    return True
+
+
 def widen(cases):
     """`cases`: {"place", "kind", "layer", "floor", "sources", "sinks", "kept", "lines" (the trigger events that shut for the kind),
     "gate" (the kind the place's gates open by)}. Widens each layer in place. -> [(place, kind)] left open."""
     left = []
     for case in cases:
         got = _holders(case["layer"], case["kind"], case.get("lines", ()), case.get("gate"))
+        if not got and case.get("people"):
+            if not _stand_in(case):
+                left.append((case["place"], case["kind"]))
+            continue
         if not got:
             left.append((case["place"], case["kind"]))
             continue
