@@ -490,3 +490,32 @@ mod tests {
         assert!(lowered.contains(&format!("others: array<vec4<f32>, {OTHERS_MOST}>")) && lowered.contains(&format!("i < {OTHERS_MOST}u")), "both shaders look at as many as the Rust list holds");
     }
 }
+
+/// A made zone is one model: what hides RED on it gives way inside one round window about him.
+pub const WINDOW_RADIUS: f32 = 1.5;
+
+/// How far the fade thins the point `p` of a made zone, 0 to 1, as the camera at `eye` sees RED's `head`.
+pub fn window(eye: [f32; 3], head: [f32; 3], p: [f32; 3]) -> f32 {
+    let _ = (eye, head, p);
+    0.
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    /// BUG-5b16e644: a building of one model faded in a ragged half. Everything of it that lies over RED in the picture gives way alike,
+    /// however far before him it stands; what is beside the window, behind him or the ground under him stays whole.
+    #[test]
+    fn a_made_zone_gives_way_in_one_even_round_window_about_the_player() {
+        let (eye, head) = ([0., 9., 9.], [0., 1.15, 0.]);
+        // A point on the screen `aside` tiles from his head, `part` of the way from the eye to him.
+        let at = |part: f32, aside: f32| [aside * part, 9. + (1.15 - 9.) * part, 9. - 9. * part];
+        for part in [0.35, 0.6, 0.85] {
+            assert_eq!((window(eye, head, at(part, 0.)), window(eye, head, at(part, 1.2))), (1., 1.), "inside the window, {part} of the way");
+            assert_eq!(window(eye, head, at(part, 1.6)), 0., "outside it, {part} of the way");
+        }
+        assert_eq!(window(eye, head, at(1.2, 0.)), 0., "behind him");
+        assert_eq!(window(eye, head, [0., 0.05, 1.]), 0., "the ground before his feet");
+    }
+}
