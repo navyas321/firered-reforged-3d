@@ -1,0 +1,198 @@
+"""The second dress: models/<zone>.sinnoh.glb of Brilliant Diamond's pieces for a place whose layer says `dress2` (layers/dress2.py). It reads the
+zone and writes neither zone nor layer nor Let's Go's model. Made so far: the sets `turnback` (the fifteen Lost Cave places, grade B: its floor and wall on the plan's shape) and `ruin_room`
+(the Tanoby chambers: one Sinnoh ruin room whole,
+as the shell round FireRed's walked cells; where its floor is smaller than them, as FireRed's chambers are, its floor and wall pictures on the plan's
+own shape). Not wired into Setup."""
+import json
+import math
+import os
+import shutil
+import struct
+import tempfile
+
+import made_gates
+import make_zone
+
+# a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
+SETS = {'ruin_room': 'prefab_map/d07r0103', 'turnback': 'prefab_map/d17r0102'}
+PICTURE = ('_MainTex', '_LayerTex')      # a material's picture; Sinnoh's floors and walls bind only their second layer's
+
+
+def pictured(material):
+    return next((material['pictures'][slot] for slot in PICTURE if slot in material['pictures']), None) if material else None
+# seam rule 2: nothing built for a body (a stair, a door); water, light cards and shadows are ours
+ROLES = (('floor', ('floor', 'ground')), ('wall', ('wall', 'cliff')), ('rock', ('rock',)), ('column', ('piller', 'pillar')), ('thing', ('statue', 'partition')))
+NOT_TAKEN = ('stair', 'water', 'gradlight', 'blackfloor', 'landing', 'entrance', 'wallhole', 'landmark', 'shadow')
+
+
+def role_of(name):
+    """'floor', 'wall', 'rock', 'column' or 'thing' of a piece by its object's name; None for what is not taken."""
+    word = name.lower()
+    if any(w in word for w in NOT_TAKEN):
+        return None
+    return next((role for role, words in ROLES if any(w in word for w in words)), None)
+
+
+def stood(surface, world):
+    """(positions, normals) of a mesh's surfaces (x mirrored, bdsp_place.surfaces) where `world` (Unity's axes) stands it, x mirrored."""
+    def turned(v, w):
+        u = (-v[0], v[1], v[2])
+        r = [sum(world[i][k] * u[k] for k in range(3)) + w * world[i][3] for i in range(3)]
+        return (-r[0], r[1], r[2])
+    normals = [turned(n, 0) for n in surface['normals']]
+    return ([turned(p, 1) for p in surface['positions']],
+            [tuple(c / (math.sqrt(sum(a * a for a in n)) or 1.0) for c in n) for n in normals])
+
+
+def box(points):
+    return [min(p[i] for p in points) for i in range(3)], [max(p[i] for p in points) for i in range(3)]
+
+
+def built(zone, pieces, mesh_of, log):
+    """[(material, positions, normals, uvs, triangles)] of the dress in the zone's cells; ValueError where the room cannot hold the plan."""
+    walked = [(x, z) for z, row in enumerate(zone['cells']) for x, c in enumerate(row) if c not in '# ~']
+    stands = []      # (piece, role, surface, positions, normals)
+    for p in pieces:
+        role = role_of(p['name'])
+        if role:
+            surface = mesh_of(p['mesh'])
+            stands.append((p, role, surface, *stood(surface, p['world'])))
+    floor = [q for _, role, _, positions, _ in stands if role == 'floor' for q in positions]
+    if not floor or not walked:
+        raise ValueError('no floor piece or no walked cell')
+    low, high = box(floor)
+    want = [min(x for x, _ in walked), min(z for _, z in walked)], [max(x for x, _ in walked) + 1, max(z for _, z in walked) + 1]
+    if want[1][0] - want[0][0] > high[0] - low[0] + 0.01 or want[1][1] - want[0][1] > high[2] - low[2] + 0.01:
+        raise NoRoom('the room\'s floor (%.1f x %.1f) does not fit the plan\'s walked cells (%d x %d): grade B'
+                         % (high[0] - low[0], high[2] - low[2], want[1][0] - want[0][0], want[1][1] - want[0][1]))
+    move = [(want[0][0] + want[1][0] - low[0] - high[0]) / 2, -high[1], (want[0][1] + want[1][1] - low[2] - high[2]) / 2]
+    out = []
+    for p, role, surface, positions, normals in stands:
+        positions = [tuple(q[i] + move[i] for i in range(3)) for q in positions]
+        if role in ('rock', 'column', 'thing'):
+            (x0, _, z0), (x1, _, z1) = box(positions)
+            if any(x0 < x + 0.5 < x1 and z0 < z + 0.5 < z1 for x, z in walked):
+                log('world: %s: the piece %s would stand on a walked cell: left out' % (zone['zone'], p['name']))
+                continue
+        for material, triangles in zip(p['materials'], surface['triangles']):
+            if triangles and pictured(material) is not None:
+                out.append((material, positions, normals, surface['uvs'], triangles))
+    return out
+
+
+class NoRoom(ValueError):
+    """The room cannot hold the plan's walked cells: the place is grade B."""
+
+
+def repeat_of(surface, positions, triangles):
+    """How often the picture goes over one cell on these triangles (the middle of their ratios), 1 where none says."""
+    said = []
+    for a, b, c in triangles:
+        e, f = ([positions[v][i] - positions[a][i] for i in range(3)] for v in (b, c))
+        area = math.sqrt((e[1] * f[2] - e[2] * f[1]) ** 2 + (e[2] * f[0] - e[0] * f[2]) ** 2 + (e[0] * f[1] - e[1] * f[0]) ** 2)
+        (p, q), (r, s), (t, u) = (surface['uvs'][v] for v in (a, b, c))
+        picture = abs((r - p) * (u - q) - (t - p) * (s - q))
+        if area > 1e-9 and picture > 1e-9:
+            said.append(math.sqrt(picture / area))
+    return sorted(said)[len(said) // 2] if said else 1.0
+
+
+def tiled(zone, pieces, mesh_of):
+    """Grade B: the plan's own shape in the set's floor and wall pictures, a tile on every dry open cell and a block on every '#' cell beside one.
+    [(material, positions, normals, uvs, triangles)]; ValueError where the set has no floor or no wall picture."""
+    worn = {}
+    for p in pieces:
+        role = role_of(p['name'])
+        if role in ('floor', 'wall') and role not in worn:
+            surface = mesh_of(p['mesh'])
+            positions, _ = stood(surface, p['world'])
+            for material, triangles in zip(p['materials'], surface['triangles']):
+                if triangles and pictured(material) is not None:
+                    worn[role] = material, repeat_of(surface, positions, triangles)
+                    break
+    for role in ('floor', 'wall'):
+        if role not in worn:
+            raise ValueError('no %s piece with a picture' % role)
+    cells = zone['cells']
+    open_ = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c not in '# ~']
+    near = set(open_) | {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '~'}
+    walls = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
+             if c == '#' and any((x + dx, z + dz) in near for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+    out = []
+    for role, where, low, high in (('floor', open_, -0.02, 0.0), ('wall', walls, 0.0, 1.2)):
+        material, repeat = worn[role]
+        positions, normals, uvs, triangles = [], [], [], []
+        for x, z in where:
+            for normal, corners in made_gates.faces(x, x + 1, low, high, z, z + 1):
+                at = len(positions)
+                positions += corners
+                normals += [normal] * 4
+                uvs += [(repeat * u, repeat * v) for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
+                triangles += [(at, at + 1, at + 2), (at, at + 2, at + 3)]
+        out.append((material, positions, normals, uvs, triangles))
+    return out
+
+
+def as_model(drawn, picture_of, folder):
+    """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
+    names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
+    of = {m['name']: pictured(m) for m, *_ in drawn}
+    for name in names:
+        picture_of(of[name]).save(os.path.join(folder, name + '.png'))
+    materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={}) for i, n in enumerate(names)]
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
+    meshes = []
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    for material, positions, normals, uvs, triangles in drawn:
+        data = bytearray()
+        for p, n, uv in zip(positions, normals, uvs):
+            data += struct.pack('<8f', *[c * make_zone.UNITS for c in p], *n, *uv)
+        meshes.append(dict(polys=[dict(material=names.index(material['name']), faces=[v for t in triangles for v in t])], attrs=attrs, data=bytes(data)))
+    model = dict(textures=names, materials=materials, bones=[made_gates.BONE], meshes=meshes, groups=[dict(bone=0, mesh=i) for i in range(len(meshes))])
+    return model, settings
+
+
+def read_bundle(open_bundle):
+    """The `scene` of make() from the game's files: `open_bundle(bundle)` -> (bdsp_unity.Bundles, its cab)."""
+    import bdsp_place
+
+    def scene(bundle):
+        B, cab = open_bundle(bundle)
+        return (bdsp_place.pieces(B, cab), lambda mesh: bdsp_place.read_mesh(B, cab, mesh), lambda picture: B.idx[(cab, picture)].read().image)
+    return scene
+
+
+def make(world, name, scene, log=print):
+    """models/<name>.sinnoh.glb; False where the zone has no set made here or the set cannot dress it (said why).
+    `scene(bundle)` -> (bdsp_place.pieces, mesh id -> surfaces, picture id -> PIL image)."""
+    layer = os.path.join(world, 'layers', name + '.json')
+    if not os.path.isfile(layer):
+        return False
+    with open(layer, encoding='utf-8') as f:
+        asked = json.load(f).get('dress2') or {}
+    bundle = SETS.get(asked.get('set'))
+    if not bundle:
+        return False
+    with open(os.path.join(world, 'zones', name + '.json'), encoding='utf-8') as f:
+        zone = json.load(f)
+    pieces, mesh_of, picture_of = scene(bundle)
+    try:
+        if asked.get('grade', '').startswith('B'):      # the set's floor and wall on FireRed's own shape, never the room whole
+            drawn = tiled(zone, pieces, mesh_of)
+        else:
+            try:
+                drawn = built(zone, pieces, mesh_of, log)
+            except NoRoom as e:
+                log('world: %s: the Sinnoh dress: %s' % (name, e))
+                drawn = tiled(zone, pieces, mesh_of)
+    except ValueError as e:
+        log('world: %s: the Sinnoh dress: %s' % (name, e))
+        return False
+    folder = tempfile.mkdtemp()
+    try:
+        model, settings = as_model(drawn, picture_of, folder)
+        data, _ = make_zone.zone_glb(model, settings, make_zone.Pictures(world, folder), 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
+        make_zone.write(os.path.join(world, 'models', name + '.sinnoh.glb'), data)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return True

@@ -136,3 +136,22 @@ def test_a_join_is_shut_by_its_own_border_cells_so_a_narrow_way_out_takes_a_narr
     plan = anchors.Anchored({"trigger:3,1": (5, 2), "trigger:4,1": (6, 2)}, {}, [])
     assert lines.lay(fr, z, plan, fr_walked, (0, 7), (0, 7))[0]["cells"] == [(5, 0), (6, 0)]
     assert plan.cells["trigger:3,1"] == (5, 0) and plan.cells["trigger:4,1"] == (6, 0)
+
+
+def test_a_line_never_cuts_off_what_firered_still_walks_to():
+    """Pewter's guide was laid across the town's way in: one cell parted the way beyond him, and everything else with it."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (6, 5))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3, 4)])
+    walked = wall({4, 5}) - {(x, 6) for x in range(1, 8)}
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (6, 5), "trigger:2,3": (1, 4), "trigger:3,3": (2, 4), "trigger:4,3": (3, 4)}, {}, [])
+    got = lines.lay(fr, zone([], walked=walked), plan, wall({2, 3, 4}), (0, 7), (0, 7))
+    assert got[0]["cells"] == [(4, 3), (5, 3)]
+
+
+def test_a_person_set_on_the_near_side_does_not_drag_the_line_across_the_way_in():
+    """Pewter's aide, anchored far west: the line parts the ways beyond it and is not moved to shut him off too."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (6, 5))], coords=[{"at": [x, 3], "type": "trigger"} for x in (2, 3, 4)],
+               warps=[{"at": [7, 1], "map": "made_next", "to": [0, 0]}])
+    walked = wall({4, 5}) - {(x, 6) for x in range(1, 8)}
+    plan = anchors.Anchored({"npc:1": (0, 4), "npc:2": (6, 5), "warp:7,1": (7, 1), "trigger:2,3": (1, 4), "trigger:3,3": (2, 4), "trigger:4,3": (3, 4)}, {}, [])
+    got = lines.lay(fr, zone([], walked=walked), plan, wall({2, 3, 4}), (0, 7), (0, 7))
+    assert got[0]["cells"] == [(4, 3), (5, 3)]

@@ -11,7 +11,11 @@ What the maker must read, and where (measured on the game's own files, 12-23; bd
                       Water (Delphis/Map/Water) is ours, not taken; a mirror picture is not taken.
   the light           not in the bundle (no lightmap, light or particles): our light for the place's kind.
   a mesh              `read_mesh`: positions, normals, UVs and one list of triangles a material, mirrored into our axes.
-Still to read, with the maker: the pictures' pixels; which piece is floor, wall or rock in each kit."""
+  the pictures        Texture2D through UnityPy's `.image` (only _MainTex is taken).
+  which piece is what its object's name says it (`P_D_004_Floor_..`, `.._Wall_..`, `.._Cliff_..`, `.._Rock_..`, `.._Piller_..`; read in d07r0103,
+                      d16r0101, d20r0101, ugspace36): world/sinnoh_dress.py `role_of`. Flat Rock plates in the Underground are floor tiles:
+                      that kit's rule is still to be made, and so are the whole-room wall meshes of Stark and the temple on a plan of another shape.
+The maker: world/sinnoh_dress.py, so far the ruin room of the Tanoby chambers."""
 import bdsp_reader as br
 import bdsp_unity as bu
 

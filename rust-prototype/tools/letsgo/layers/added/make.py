@@ -41,10 +41,10 @@ def _cells(place):
     return ["".join(cell(y * width + x) for x in range(width)) for y in range(len(place["tiles"]))]
 
 
-def _doors(place, name):
+def _doors(place, name, opened=()):
     warps = {"warp:%d,%d" % tuple(w["at"]): w for w in place.get("warps", [])}
     out = []
-    events = [e for e in anchors.events(place) if e["kind"] == "warp" and not e.get("arrival")]
+    events = [e for e in anchors.events(place) if e["kind"] == "warp" and (not e.get("arrival") or e["at"] in opened)]
     for n, door in enumerate(anchors._doors(events)):
         cells = sorted((e["at"] for e in door), key=lambda c: (c[1], c[0]))
         first = warps["warp:%d,%d" % cells[0]]
@@ -95,9 +95,20 @@ def size(place):
     return len(place["tiles"][0]), len(place["tiles"])
 
 
-def zone(place, dress, sizes=None, inside=()):
-    """`sizes`: FireRed place -> (width, height), for the joins; `inside`: place -> (cell, face) where its copied room takes one in."""
+def opened(place, field):
+    """The cells of ways FireRed's scripts open later (the Dotted Hole, the Ruby Path): a warp with no warp tile until a script sets one there."""
+    later = {e["at"] for e in anchors.events(place) if e["kind"] == "warp" and e.get("arrival")}
+    if not later or not field:
+        return set()
+    return {cell for cell, bits in walks.read(place, field).tiles.items() if cell in later and 0 in bits}
+
+
+def zone(place, dress, sizes=None, inside=(), opened=()):
+    """`sizes`: FireRed place -> (width, height), for the joins; `inside`: place -> (cell, face) where its copied room takes one in; `opened`: ways a script opens later, walked and
+    shut by the layer's gate."""
     name, cells = place["id"], _cells(place)
+    for x, y in opened:
+        cells[y] = cells[y][:x] + "." + cells[y][x + 1:]
     width, height = len(cells[0]), len(cells)
     grass = [[x, y] for y in range(height) for x in range(width) if place["behaviors"][y * width + x] == TALL_GRASS]
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}
@@ -105,7 +116,7 @@ def zone(place, dress, sizes=None, inside=()):
     return {**({"forms": forms} if forms else {}), "format": 1, "zone": name, "area": name, "kind": KINDS.get(place.get("map_type"), "room"), "origin": [0, 0],
             "width": width, "height": height, "cells": cells, "floor_kinds": {"f": dress["floor"]},
             "floor": ["".join(" " if c == "#" else "f" for c in row) for row in cells], "heights": [[0] * width for _ in range(height)],
-            "grass": grass, "doors": [dict(d, arrive=list(inside[d["to"]][0]), face=inside[d["to"]][1]) if d["to"] in dict(inside) else d for d in _doors(place, name)], "joins": _joins(place, width, height, sizes or {}), "spots": _spots(place, name), "light": dress["light"],
+            "grass": grass, "doors": [dict(d, arrive=list(inside[d["to"]][0]), face=inside[d["to"]][1]) if d["to"] in dict(inside) else d for d in _doors(place, name, opened)], "joins": _joins(place, width, height, sizes or {}), "spots": _spots(place, name), "light": dress["light"],
             "model": "models/%s.glb" % name}
 
 
@@ -195,7 +206,7 @@ def write(folder, places, dress, field=None, rooms=(), heals=()):
         if place["id"] in rooms:
             made, laid, wrong = copy.lay(rooms[place["id"]], place, written, field or {})
         else:
-            made = zone(place, dress, sizes, inside)
+            made = zone(place, dress, sizes, inside, opened(place, field))
             if place["id"] in heals:
                 x, y = heals[place["id"]]
                 made["spots"].append({"id": "%s:heal:0" % place["id"], "kind": "heal", "cell": [x, y], "at": [x + 0.5, 0.0, y + 0.5], "facing": "north"})
