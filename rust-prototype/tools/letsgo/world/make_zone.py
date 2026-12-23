@@ -41,10 +41,11 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 22
+MADE = 24
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
+OBJECT_SHADERS = ('FieldObjectShader', 'FieldObjectShader_room', 'FieldDefaultShader')
 # A vertex attribute's kind in the source, and its name and width in the made file.
 ATTRIBUTES = {3: ('TEXCOORD_0', 2), 4: ('TEXCOORD_1', 2), 5: ('_UV2', 2), 6: ('_UV3', 2)}
 
@@ -236,6 +237,13 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             pbr['baseColorFactor'] = [min(1.0, 0.35 + 0.6 * v) for v in s['colors']['Base_Color2']] + [1.0]
         out = dict(name=s['name'], pbrMetallicRoughness=pbr, doubleSided=gf2glb.two_sided(source, mask),
                    extras=dict(lg=lg, lg_world=dict(s, maps=maps)))
+        ramps = {m_['slot']: m_ for m_ in s['maps'] if m_['slot'] in ('ShadowToonTable', 'lightToonTable') and m_['picture']}
+        if shader in OBJECT_SHADERS and ramps:      # Let's Go's own object shading (letsgo_material: `toon`): slot 3 the shadow ramp, 4 the light ramp
+            for at, slot in ((3, 'ShadowToonTable'), (4, 'lightToonTable')):
+                if slot in ramps:
+                    lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
+            lit = s['colors'].get('lightColor') if switches.get('LightDir_Hilight') else None
+            lg.update(toon=1, deep_color=list(lit[:3]) if lit else [0.0, 0.0, 0.0])
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
@@ -290,6 +298,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 colours = [(1.0, 1.0, 1.0, 1.0) if v in ramp or (v in tree and c[3] < 0.02 and max(c[:3]) < 0.02) else c for v, c in enumerate(colours)]
         jointed = bool(motion) and 11 in cols
         stands = lambda joint: (lambda x, y, z: (x / UNITS - ox, y / UNITS, z / UNITS - oz))(*placed(bones, joint, (0, 0, 0)))
+        # Let's Go lays a ground's grass over its soil by the alpha of BlendTex, read by the third coordinates (UV_tex02 = 2) counted from the
+        # picture's bottom: its holes are the brown patches and the paths. The soil layer carries them (the game: letsgo_material::soil_mask).
+        opened_by = lambda index: 5 in cols and any(m_[0] == 'BlendTex' for m_ in model['materials'][index]['maps']) and model['materials'][index]['values'].get('UV_tex02') == 2
         # (source material, first picture, soil layer, joint) -> the corners of its triangles
         prims = {}
         for poly in mesh['polys']:
@@ -330,10 +341,17 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             if card(index) and first == card(index)[0]:
                 attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
             mid_ = material(index, first)
+            if soil and opened_by(index):
+                attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
             if soil:
                 if (mid_, 'soil') not in made:
                     layer = dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_soil', alphaMode='BLEND')
                     layer.pop('alphaCutoff', None)
+                    if opened_by(index):
+                        lg = layer['extras']['lg']
+                        mask_at = next(m_['texture'] for m_ in layer['extras']['lg_world']['maps'] if m_['slot'] == 'BlendTex')
+                        if mask_at >= 0:
+                            layer['extras'] = dict(layer['extras'], lg=dict(lg, soil_mask=1, tex=list(lg['tex'][:5]) + [mask_at]))
                     made[mid_, 'soil'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'soil']
