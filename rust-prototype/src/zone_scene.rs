@@ -33,6 +33,11 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
+/// A zone's water cells by their height.
+pub(super) fn water(_m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i32)>)> {
+    Vec::new()
+}
+
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map) {
@@ -134,7 +139,7 @@ mod tests {
         let w = app.world_mut();
         let models = w.query_filtered::<&SceneRoot, With<presentation::Geometry>>().iter(w).filter(|r| r.0.path().is_some_and(|p| p.to_string().contains("pallet.glb"))).count();
         assert_eq!(models, 1, "the zone's model stands, once");
-        let blocks = w.query_filtered::<(), (With<presentation::Geometry>, With<Mesh3d>, Without<PlayerPart>, Without<presentation::NpcPart>)>().iter(w).count();
+        let blocks = w.query_filtered::<(), (With<presentation::Geometry>, With<Mesh3d>, Without<PlayerPart>, Without<presentation::NpcPart>, Without<presentation::OuterWater>)>().iter(w).count();
         assert_eq!(blocks, 0, "nothing is built from FireRed's cells on a zone");
         assert!(w.query::<&PlayerPart>().iter(w).next().is_some(), "the player stands in it");
     }
@@ -149,6 +154,26 @@ mod tests {
         let w = app.world_mut();
         let standing: Vec<String> = w.query::<&SceneRoot>().iter(w).filter_map(|r| r.0.path().map(|p| p.to_string())).collect();
         assert_eq!(standing, ["world/models/pallet.glb"]);
+    }
+
+    /// The made models hold no water surface: the game lays one over a zone's water cells, at the height one surfs on there.
+    #[test]
+    fn a_zone_s_water_has_a_sheet_at_the_height_one_surfs_on() {
+        use crate::presentation::OuterWater;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut pallet = world.map("pallet").clone();
+        let width = pallet.width();
+        let wet: Vec<usize> = (0..pallet.height()).flat_map(|z| pallet.tiles[z].bytes().enumerate().filter(|(_, c)| *c == b'W').map(move |(x, _)| z * width + x)).collect();
+        pallet.heights = vec![0.; width * pallet.height()];
+        for &i in &wet {
+            pallet.heights[i] = -0.5;
+        }
+        let sheets = water(&pallet);
+        assert!(!wet.is_empty() && sheets.len() == 1, "one height, one sheet");
+        assert_eq!((sheets[0].0, sheets[0].1.len()), (-0.5, wet.len()));
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let w = app.world_mut();
+        assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
     }
 
     #[test]
