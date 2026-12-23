@@ -185,14 +185,19 @@ def under_cells(triangles_, zone, kind):
     return max(area, key=area.get) if area else None
 
 
+def iced(picture):
+    """`picture` mixed pale: the look of an ice sheet of our making."""
+    picture = picture.convert('RGB')
+    return Image.blend(picture, Image.new('RGB', picture.size, ICE_PALE), ICE_SHARE)
+
+
 def ice_sheet(settings, texdir, log):
     """(model materials, settings, a texture folder) of an ice sheet of our making, for where Let's Go's files hold none: the picture of the
     rock `settings` (a material's settings, its pictures in `texdir`) mixed pale."""
     picture = next(m['picture'] for m in settings['maps'] if os.path.isfile(os.path.join(texdir, m['picture'] + '.png')))
     folder = tempfile.mkdtemp()
     with Image.open(os.path.join(texdir, picture + '.png')) as rock:
-        rock = rock.convert('RGB')
-        Image.blend(rock, Image.new('RGB', rock.size, ICE_PALE), ICE_SHARE).save(os.path.join(folder, 'ice_made.png'))
+        iced(rock).save(os.path.join(folder, 'ice_made.png'))
     model = dict(textures=['ice_made'], materials=[dict(name='ice_made', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})])
     made = [dict(name='ice_made', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='ice_made', sampler={})])]
     log("world: an ice sheet is made from Let's Go's rock picture %s (its files hold no sheet of their own)" % picture)

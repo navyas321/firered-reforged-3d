@@ -14,6 +14,7 @@ import tempfile
 import made_buildings
 import made_gates
 import made_ground
+import made_land
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
@@ -142,8 +143,13 @@ def tiled(zone, pieces, mesh_of):
         flat = len({p[1] for p in quad}) == 1
         ways = [(0, 0)] if flat else [(-0.2, 0), (0.2, 0)] if quad[0][0] == quad[1][0] else [(0, -0.2), (0, 0.2)]
         return any((math.floor(x + dx), math.floor(z + dz)) in drawn for dx, dz in ways)
-    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore')]), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
-        material, repeat = worn[role]
+    ice = [r for r in ('ice', 'thin_ice') if r in shapes]      # no set has a sheet of its own: the floor's picture, made one (as_model)
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore', *ice)]), ('ice', ice), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
+        if not roles:
+            continue
+        material, repeat = worn['floor' if role == 'ice' else role]
+        if role == 'ice':
+            material = dict(material, name='ice_made', iced=True)
         positions, normals, uvs, triangles = [], [], [], []
         for quad in (q for r in roles for q in shapes[r] if beside(q)):
             u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
@@ -163,9 +169,10 @@ def tiled(zone, pieces, mesh_of):
 def as_model(drawn, picture_of, folder):
     """(model, settings) as gfbmdl.load and make_materials.settings give them, of `built`'s surfaces; its pictures written into `folder`."""
     names = list(dict.fromkeys(m['name'] for m, *_ in drawn))
-    of = {m['name']: pictured(m) for m, *_ in drawn}
+    of = {m['name']: m for m, *_ in drawn}
     for name in names:
-        picture_of(of[name]).save(os.path.join(folder, name + '.png'))
+        picture = picture_of(pictured(of[name]))
+        (made_land.iced(picture) if of[name].get('iced') else picture).save(os.path.join(folder, name + '.png'))
     materials = [dict(name=n, shader='FieldObjectShader', maps=[('Texture01', i)], switches={}, values={}, colors={}) for i, n in enumerate(names)]
     settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture=n, sampler={})]) for n in names]
     meshes = []
