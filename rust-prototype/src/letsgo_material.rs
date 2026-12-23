@@ -9,7 +9,7 @@
 use super::*;
 use bevy::math::Affine2;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::{AsBindGroup, DepthBiasState, ShaderType, TextureFormat};
 use bevy::shader::ShaderRef;
@@ -613,7 +613,7 @@ impl GlbTextures {
             match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
                 Some(info) => {
                     held += 1;
-                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, own: info.own, ..default() });
+                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, own: info.own, wraps: info.wraps, ..default() });
                 }
                 None if self.infos.failed.contains_key(&f) => {}
                 None => {
@@ -731,6 +731,8 @@ struct HeldFile {
     registered: bool,
     /// Textures whose load failed: over, not waited for (ssanne-deck-pictures), named once on stderr.
     lost: HashSet<usize>,
+    /// The wrap each of those is read with (`ask_picture`).
+    wraps: HashMap<usize, [u64; 2]>,
 }
 
 /// A file whose textures are all taken and held: what its Let's Go materials name is registered as seen (its ramps as clamped), the
@@ -810,9 +812,20 @@ fn texture_asset(file: &str, own: &HashMap<usize, String>, i: usize) -> bevy::as
         .unwrap_or_else(|| GltfAssetLabel::Texture(i).from_asset(file.to_owned()))
 }
 
-/// Asks for texture `i` of `file` where the game asks for it itself.
-fn ask_picture(server: &AssetServer, file: &str, own: &HashMap<usize, String>, _wraps: &HashMap<usize, [u64; 2]>, i: usize) -> Handle<Image> {
-    crate::models::load_glb(server, texture_asset(file, own, i))
+/// Asks for texture `i` of `file` where the game asks for it itself. A picture beside the file is read with the file's own wrap:
+/// Bevy's loader keeps such a picture only while a material of the file holds it, so one that only `extras` names is read here, and
+/// read without its wrap it would be clamped.
+fn ask_picture(server: &AssetServer, file: &str, own: &HashMap<usize, String>, wraps: &HashMap<usize, [u64; 2]>, i: usize) -> Handle<Image> {
+    let path = texture_asset(file, own, i);
+    let Some(wrap) = wraps.get(&i).copied() else { return crate::models::load_glb(server, path) };
+    server.load_with_settings(path, move |settings: &mut ImageLoaderSettings| {
+        let mode = |gl: u64| match gl {
+            33071 => ImageAddressMode::ClampToEdge,
+            33648 => ImageAddressMode::MirrorRepeat,
+            _ => ImageAddressMode::Repeat,
+        };
+        settings.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: mode(wrap[0]), address_mode_v: mode(wrap[1]), ..ImageSamplerDescriptor::linear() });
+    })
 }
 
 /// Whether the load of a texture has failed (the file's read landed without it, or the label is not in the file).
@@ -968,6 +981,9 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
         let uri = texture["source"].as_u64().and_then(|s| v["images"][s as usize]["uri"].as_str());
         if let Some(uri) = uri.filter(|u| !u.starts_with("data:")) {
             info.own.insert(i, uri.to_owned());
+            // (glTF's default is repeat, both ways)
+            let sampler = texture["sampler"].as_u64().map(|s| &v["samplers"][s as usize]);
+            info.wraps.insert(i, ["wrapS", "wrapT"].map(|way| sampler.and_then(|s| s[way].as_u64()).unwrap_or(10497)));
         }
     }
     for m in v["materials"].as_array().into_iter().flatten() {
@@ -1166,7 +1182,7 @@ pub(super) fn swap(
         let key = path.to_string();
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
-        let own = file.as_ref().map(|f| f.own.clone()).unwrap_or_default();
+        let (own, wraps) = file.as_ref().map(|f| (f.own.clone(), f.wraps.clone())).unwrap_or_default();
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([if sky { lg["cloud"].as_i64().unwrap_or(-1) } else { -1 }]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
@@ -1178,7 +1194,7 @@ pub(super) fn swap(
         let mut got: Vec<Option<Handle<Image>>> = wanted.iter().zip(found).map(|(&i, t)| match t? {
             Tex::Held(h) => Some(h),
             Tex::Gone => None,
-            _ => Some(crate::models::load_glb(&server, texture_asset(&key, &own, i as usize))),
+            _ => Some(ask_picture(&server, &key, &own, &wraps, i as usize)),
         }).collect();
         let cloud = got.pop().flatten();
         let tex = got;
