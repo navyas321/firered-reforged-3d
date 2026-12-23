@@ -472,3 +472,81 @@ def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_wh
     rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
     assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
     assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]
+
+
+def test_a_gate_the_layers_name_no_model_for_is_stood_by_its_kind_along_its_cells():
+    """A script's set-tile wall: one Let's Go gate piece for each straight run of its cells, as wide as the run, saying whose cells it shuts."""
+    class Pieces:
+        wide = {('t009r02_door01.gfbmdl', None): 2.0, ('t007r08_door02.gfbmdl', None): 1.6, ('t011r04_door02.gfbmdl', None): 1.6}
+
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/%s.glb' % name.replace('.gfbmdl', ''), set(), []
+
+    asked = [('gate', dict(cells=[[2, 5], [3, 5], [4, 5]], model=None, make='mansion_gate')),
+             ('gate', dict(cells=[[7, 1], [7, 2]], model=None, make='shutter'))]
+    rows, files = make_zone.make_things(asked, dict(zone='t007r0801', area='t007r08'), None, None, None, Pieces(), 'w', None)
+    assert [(r['model'], r['at'], r['turn'], r['gate']) for r in rows] == [
+        ('pieces/t009r02_door01.glb', [3.5, 0.0, 5.5], 0, [[2, 5], [3, 5], [4, 5]]),
+        ('pieces/t007r08_door02.glb', [7.5, 0.0, 2.0], 90, [[7, 1], [7, 2]])]
+    assert [r['scale'] for r in rows] == [[1.5, 1, 1], [1.25, 1, 1]]
+    assert files == {'pieces/t009r02_door01.glb', 'pieces/t007r08_door02.glb'}
+    two, _ = make_zone.make_things([('gate', dict(cells=[[1, 1], [2, 1], [5, 1]], make='shutter', model=None))], dict(zone='t011r0405'), None, None, None, Pieces(), 'w', None)
+    assert [r['gate'] for r in two] == [[[1, 1], [2, 1]], [[5, 1]]] and two[0]['model'] == 'pieces/t011r04_door02.glb'
+
+
+def test_the_layers_gates_without_a_model_are_asked_for(tmp_path):
+    (tmp_path / 'layers').mkdir()
+    gates = [dict(cells=[[1, 1]], model=None, make='shutter'), dict(cells=[[2, 2]], model='x.gfbmdl')]
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(gates=gates)))
+    assert make_zone.asked_of(str(tmp_path), 'z') == [('gate', gates[0]), ('gate', gates[1])]
+    assert make_zone.make_things([('gate', gates[1])], {}, None, None, None, None, 'w', None) == ([], set())
+
+
+def test_let_s_go_s_own_shutters_are_taken_out_of_the_zone_s_model_one_gate_each():
+    """A shutter built into the area's model could not be hidden: each is a model of its own that names the cells it shuts; its floor strip stays."""
+    materials = [dict(name=n) for n in ('wall01', 'shutter01_hide_wall', 'shutter01_hide_floor')]
+    model = dict(materials=materials, groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[])
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    spots_ = [(100, 100), (500, 500), (900, 500), (100, 100)]      # the wall, two shutters four cells apart, the floor strip
+    data = b''.join(struct.pack('<3f2f', x + dx, 0, z, 0, 0) for x, z in spots_ for dx in (0, 90, 45))
+    polys = [dict(material=m, faces=[3 * k, 3 * k + 1, 3 * k + 2]) for k, m in enumerate((0, 1, 1, 2))]
+    model['meshes'] = [dict(polys=polys, attrs=attrs, data=data)]
+    rest, gates = make_zone.built_gates(model, (0, 0))
+    assert [p['material'] for p in rest['meshes'][0]['polys']] == [0, 2]
+    assert [cells for _, cells in gates] == [[[5, 5]], [[9, 5]]]
+    assert [p['faces'] for p in gates[0][0]['meshes'][0]['polys']] == [[3, 4, 5]]
+    assert len(model['meshes'][0]['polys']) == 4, 'the read model is not changed: zones share it'
+
+
+def test_a_spot_a_gate_row_names_says_the_cells_it_shuts():
+    class Pieces:
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/a.glb', set(), []
+
+    zone = dict(spots=[dict(id='z:object:0', model='d.gfbmdl', at=[1, 0, 2])])
+    rows, _ = make_zone.place(zone, Pieces(), None, shut={'z:object:0': [[1, 2]]})
+    assert rows[0]['gate'] == [[1, 2]]
+
+
+def test_a_zone_with_a_shutter_and_the_layers_gates_is_made_to_its_end(tmp_path, monkeypatch):
+    materials = ['wall', 'shutter01_hide']
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    data = b''.join(struct.pack('<3f2f', x, 0, z, 0, 0) for x, z in ((100, 100), (200, 100), (100, 200), (250, 250), (290, 250), (250, 290)))
+    model = dict(textures=['wood'], materials=[dict(name=n, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={}) for n in materials],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2]), dict(material=1, faces=[3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name=n, shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})]) for n in materials]
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, tex))
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (dict(model, materials=model['materials'][:1], meshes=[dict(model['meshes'][0], polys=model['meshes'][0]['polys'][:1])]), settings), tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'layers').mkdir()
+    (world / 'zones' / 't007r0801.json').write_text(json.dumps(dict(zone='t007r0801', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'),
+                                                                   spots=[dict(id='t007r0801:object:0', kind='object', at=[1, 0, 1], model='door.gfbmdl')])))
+    (world / 'layers' / 't007r0801.json').write_text(json.dumps(dict(gates=[dict(cells=[[4, 4]], model=None, make='mansion_gate'),
+                                                                           dict(cells=[[1, 1]], model='door.gfbmdl', spot='t007r0801:object:0')])))
+    said = []
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['t007r0801'], said
+    j, _ = read((world / 'models' / 't007r0801.glb').read_bytes())
+    assert [m['name'] for m in j['materials']] == ['wall']
+    assert sorted(p['gate'] for p in json.loads((world / 'models' / 't007r0801.json').read_text())['pieces']) == [[[1, 1]], [[2, 2]], [[4, 4]]]

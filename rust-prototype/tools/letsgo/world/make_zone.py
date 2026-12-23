@@ -12,6 +12,7 @@ past a wall and none is drawn twice.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -37,7 +38,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 9
+MADE = 12
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -591,7 +592,52 @@ def asked_of(world, zone):
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
     doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
-    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc
+    gates = [('gate', g) for g in layer.get('gates', [])]
+    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates
+
+
+# Let's Go's own gates built into an area's model (the hideout's, the Mansion's, Silph's shutters, the League's gate): their floor strips are floor.
+BUILT_GATE = re.compile(r'^(?!.*(floor|shadow)).*(shutter|^gate\d)')
+
+
+def built_gates(model, origin):
+    """(the model without Let's Go's own gates, [(a model of one gate alone, the zone cells it shuts)]). A gate built into the area's model
+    could not be hidden, so each is a piece; triangles that touch or nearly touch are one gate. The model given is not changed."""
+    ox, oz = origin
+    found = []      # [x0, x1, z0, z1, {(mesh, poly): [face corners]}]
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        names = [model['materials'][p['material']]['name'] for p in mesh['polys']]
+        if not any(BUILT_GATE.search(n) for n in names):
+            continue
+        _, cols = gf2glb.decoded(mesh)
+        for k, poly in enumerate(mesh['polys']):
+            if not BUILT_GATE.search(names[k]):
+                continue
+            for t in range(0, len(poly['faces']) - 2, 3):
+                face = poly['faces'][t:t + 3]
+                at = [placed(model['bones'], group['bone'], cols[0][v][:3]) for v in face]
+                box = [min(p[0] for p in at) / UNITS - ox, max(p[0] for p in at) / UNITS - ox, min(p[2] for p in at) / UNITS - oz, max(p[2] for p in at) / UNITS - oz]
+                faces = {(group['mesh'], k): list(face)}
+                for o in [o for o in found if o[0] - 0.3 <= box[1] and box[0] - 0.3 <= o[1] and o[2] - 0.3 <= box[3] and box[2] - 0.3 <= o[3]]:
+                    found.remove(o)
+                    box = [min(box[0], o[0]), max(box[1], o[1]), min(box[2], o[2]), max(box[3], o[3])]
+                    for key, corners in o[4].items():
+                        faces[key] = corners + faces.get(key, [])
+                found.append(box + [faces])
+
+    def only(keep):
+        meshes = [dict(mesh, polys=[dict(p, faces=keep(i, k, p)) for k, p in enumerate(mesh['polys']) if keep(i, k, p)]) for i, mesh in enumerate(model['meshes'])]
+        return dict(model, meshes=meshes)
+
+    def cells(box):
+        x0, x1, z0, z1 = box[:4]
+        span = lambda a, b: range(math.floor(a + 0.05), math.floor(b - 0.05) + 1) if b - a > 0.1 else [math.floor((a + b) / 2)]
+        return [[x, z] for z in span(z0, z1) for x in span(x0, x1)]
+
+    rest = only(lambda i, k, p: None if BUILT_GATE.search(model['materials'][p['material']]['name']) else p['faces'])
+    gates = [(only(lambda i, k, p, f=faces: f.get((i, k))), cells(box)) for *box, faces in sorted(found, key=lambda o: (o[2], o[0]))]
+    return rest, gates
 
 
 def footprint(model):
@@ -600,10 +646,60 @@ def footprint(model):
     return max(max(p[i] for p in points) - min(p[i] for p in points) for i in (0, 2)) if points else 0.0
 
 
+# What stands for a gate the layers name no model for (their `make`): a Let's Go gate piece; a shutter is the hideout's or Silph's own card door.
+# Let's Go has no piece we know for a counter's flap, an electric beam, a gym's barrier or a nameless one: the Mansion-like Silph door stands in.
+GATE_PIECES = {'mansion_gate': 't009r02_door01', 'league_door': 't010champ_door01', 'rock_barrier': 'kairiki_wall'}
+
+
+def runs(cells):
+    """[(cells of one straight run, turned)]: rows of cells side by side first (turn 0), what is left in columns (turn 90)."""
+    left = {tuple(c) for c in cells}
+    out = []
+    for step, turn in (((1, 0), 0), ((0, 1), 90)):
+        for c in sorted(left, key=lambda c: (c[1], c[0])):
+            if c not in left:
+                continue
+            run = [c]
+            while (run[-1][0] + step[0], run[-1][1] + step[1]) in left:
+                run.append((run[-1][0] + step[0], run[-1][1] + step[1]))
+            if len(run) > 1:
+                out.append((run, turn))
+                left.difference_update(run)
+    return out + [([c], 0) for c in sorted(left, key=lambda c: (c[1], c[0]))]
+
+
+def gate_pieces(gate, zone, pieces, log):
+    """(the pieces of one gate, their files): a piece for each straight run of its cells, as wide as the run, naming the cells it shuts."""
+    name = GATE_PIECES.get(gate.get('make'))
+    if name is None:
+        shutter = gate.get('make') == 'shutter' and zone.get('zone', '').startswith('t007')
+        name = 't007r08_door02' if shutter else 't011r04_door02' if gate.get('make') == 'shutter' else 't011r04_door01'
+    made = pieces.piece(name + '.gfbmdl', None, opens=True)
+    if made is None:
+        log('world: no model %s for the gate at %s' % (name, gate.get('cells')))
+        return [], set()
+    uri, used, _ = made
+    wide = pieces.wide.get((name + '.gfbmdl', None))
+    out = []
+    for run, turn in runs(gate.get('cells', [])):
+        x = sum(c[0] for c in run) / len(run) + 0.5
+        z = sum(c[1] for c in run) / len(run) + 0.5
+        floor = zone['heights'][run[0][1]][run[0][0]] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x, floor, z], turn=turn, scale=[round(len(run) / wide, 4) if wide else 1, 1, 1], gate=[list(c) for c in run]))
+    return out, {uri, *used}
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
     for what, cell in asked:
+        if what == 'gate':
+            if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
+                continue
+            made_, used_ = gate_pieces(cell, zone, pieces, log)
+            out += made_
+            files.update(used_)
+            continue
         x, z = cell
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
         scale = 1
@@ -635,7 +731,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     return out, files
 
 
-def place(zone, pieces, log):
+def place(zone, pieces, log, shut=None):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
     for spot in zone.get('spots', []):
@@ -654,7 +750,8 @@ def place(zone, pieces, log):
             cells = [tuple(c) for c in spot['cells'] if (spot['model'], *c) not in stood]
             stood.update((spot['model'], *c) for c in cells)
             at = [[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5] for x, z in cells]
-        out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])) for a in at]
+        gate = (shut or {}).get(spot.get('id'))
+        out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1]), **({'gate': gate} if gate else {})) for a in at]
     for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)
@@ -712,20 +809,34 @@ def make_world(romfs, world, work, log=print):
         for name in left:
             try:
                 files = set()
+                own, built = model if key else None, []
                 if key:
                     motion = room_motion(romfs, json.loads(key))
-                    data, missing = zone_glb(model, materials, pictures, name, boxes, motion=motion)
+                    own, built = built_gates(model, zones[name]['origin'])      # Let's Go's own gates: a piece each
+                    data, missing = zone_glb(own, materials, pictures, name, boxes, motion=motion)
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
                     if missing:
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
-                placed_, used = place(zones[name], pieces, log)
+                shut = {g['spot']: g['cells'] for what, g in asked[name] if what == 'gate' and g.get('model') and g.get('spot')}
+                placed_, used = place(zones[name], pieces, log, shut=shut)
+                for gate, cells in built:
+                    zone = zones[name]
+                    middle = [zone['origin'][i] + sum(c[i] for c in cells) / len(cells) + 0.5 for i in (0, 1)]
+                    if owner(boxes, *middle) != name:      # of a source several zones share, the gate is its own zone's
+                        continue
+                    box = (*zone['origin'], zone['width'], zone['height'])
+                    data, _ = zone_glb(gate, materials, pictures, 'piece', {'piece': box})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(world, uri), data)
+                    placed_.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1], gate=cells))
+                    used |= {uri, *worn(data)}
                 things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
                                              pictures if key else None, pieces, world, log)
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
-                tops = stand.tops(triangles(model, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
+                tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)

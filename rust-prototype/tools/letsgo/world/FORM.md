@@ -133,6 +133,10 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `dress2` | `{"set": name, "grade": "A" / "B" / "C" / "B slide, C rest"}`, only on the added places that have a second dress from Sinnoh's pieces (`layers/dress2.py`); a dress maker writes `models/<zone>.sinnoh.glb` beside the zone's model and changes neither zone nor layer |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
+For a gate with `make` the maker adds to `models/<zone>.json` one piece for each straight run of its cells: a Let's Go gate piece as wide as the run, turned 90 for a run down a column, with `gate`: the cells it shuts. The game shows it while one of those cells is shut. A spot's piece a `gates` row names carries `gate` too, and
+Let's Go's own gates built into an area's model (its shutters, the League's gate) are taken out of `models/<zone>.glb` as pieces of their own, each with the
+cells it stands on as `gate`. A gym gate's clip `start` moves its leaves apart: it opens (`end` draws them across each other).
+
 **A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
 when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` by the path finder.
 **FireRed cell to plan cell**: the event's cell (`cells`), else `named`, else the nearest of those two by FireRed distance, moved
