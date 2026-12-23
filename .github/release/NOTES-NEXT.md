@@ -31,7 +31,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Setup**
 
 - When a piece of the water, border or wall steps runs out of memory, Setup makes it again on its own.
-- When memory runs out while Setup makes something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
+- When memory runs out while Setup makes a Pokémon or a person from Let's Go, a move effect, something for a room, a Poké Ball or an animation, it makes it again, or stops and says so; it no longer ends as finished with that piece missing.
 - After a long time without updating, Setup says so in one short line instead of listing every change.
 - When memory or a full disk stops Setup, it says that and what to do.
 - Setup asks for the disk space it really uses: about 10 GB for a first install with Let's Go, 6 GB when the unpacked game is kept.
@@ -45,6 +45,13 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Walking onto a new map pauses less.
 - SEND IT opens the report page with everything already filled in: you only press Submit.
 - Outdoors, small things far from you cast no shadow until you come near.
+
+**Battles**
+
+- Moves show in their own colour, such as VINE WHIP's whips and PAY DAY's coins; Setup makes the move effects again for this.
+- Moves with two cuts, such as CROSS POISON, draw them crossing.
+- A move's hit stays on screen longer, so you can see it.
+- When a move darkens the scene, the ground darkens with it, with no straight edge.
 
 **Maps: ledges and banks**
 
