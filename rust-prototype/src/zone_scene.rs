@@ -503,6 +503,39 @@ mod tests {
         assert_eq!(stood(&mut app), [false], "opened: it is gone");
     }
 
+    /// A piece of the zone's model that carries `"gate": [[x, z], ...]` is a gate by itself, with no layer: it stands while one of those
+    /// cells is shut.
+    #[test]
+    fn a_piece_that_names_its_gate_cells_stands_while_one_is_shut() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/bars.glb", "at": [3.5, 0, 4.5], "gate": [[3, 4], [4, 4]]},
+                {"model": "pieces/post.glb", "at": [8.5, 0, 4.5], "gate": []}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_gates);
+        let stood = |app: &mut App, name: &str| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains(name)))
+                .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
+        };
+        let set = |app: &mut App, shut: [bool; 2]| {
+            let mut s = app.world_mut().resource_mut::<Simulation>();
+            let map = s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+            for (x, shut) in [3, 4].into_iter().zip(shut) {
+                map.set_metatile(Cell(x, 4), 1, shut);
+            }
+        };
+        set(&mut app, [true, true]);
+        assert_eq!(stood(&mut app, "bars"), [true], "shut: it stands");
+        set(&mut app, [false, true]);
+        assert_eq!(stood(&mut app, "bars"), [true], "one cell still shut");
+        set(&mut app, [false, false]);
+        assert_eq!(stood(&mut app, "bars"), [false], "open: it is gone");
+        assert_eq!(stood(&mut app, "post"), [true], "a gate that names no cell is an ordinary piece");
+    }
+
     /// D-1539: a thing on a cell that holds furniture stands on the model's top there, not inside it on the floor; what hangs well above
     /// (a shelf, a lamp) is not the top.
     #[test]
