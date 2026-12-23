@@ -536,14 +536,44 @@ pub struct Heard {
 
 impl Heard {
     /// How loud it is (0 to 1) for one at (`x`, `z`), in the zone's own cells as the game counts them.
-    pub fn gain(&self, _x: f32, _z: f32) -> f32 {
-        0.
+    pub fn gain(&self, x: f32, z: f32) -> f32 {
+        let beyond = |p: f32, at: f32, half: f32| ((p - CELL_SHIFT - at).abs() - half).max(0.);
+        let away = beyond(x, self.at[0], self.half[0]).hypot(beyond(z, self.at[2], self.half[2]));
+        let after = self.curve.iter().position(|p| p[0] >= away);
+        let heard = match after {
+            Some(0) => self.curve[0][1],
+            Some(i) => {
+                let (a, b) = (self.curve[i - 1], self.curve[i]);
+                a[1] + (b[1] - a[1]) * (away - a[0]) / (b[0] - a[0])
+            }
+            None => self.curve.last().map_or(0., |p| p[1]),
+        };
+        heard * self.volume
     }
 }
 
 /// The sounds of `zones/<zone>.json` that have a wave.
-pub fn sounds(_folder: &Path, _zone: &str) -> Vec<Heard> {
-    Vec::new()
+pub fn sounds(folder: &Path, zone: &str) -> Vec<Heard> {
+    #[derive(Deserialize)]
+    struct Point {
+        event: String,
+        at: [f32; 3],
+        #[serde(default)]
+        half: [f32; 3],
+    }
+    #[derive(Deserialize)]
+    struct Wave {
+        file: String,
+        volume: f32,
+        curve: Vec<[f32; 2]>,
+    }
+    let read = |path: PathBuf| -> Option<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok() };
+    let points: Vec<Point> = read(folder.join("zones").join(format!("{zone}.json"))).and_then(|j| serde_json::from_value(j["sounds"].clone()).ok()).unwrap_or_default();
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let waves: std::collections::HashMap<String, Wave> = read(folder.join("sounds.json")).and_then(|j| serde_json::from_value(j["sounds"].clone()).ok()).unwrap_or_default();
+    points.into_iter().filter_map(|p| waves.get(&p.event).map(|w| Heard { at: p.at, half: p.half, wave: folder.join(&w.file), volume: w.volume, curve: w.curve.clone() })).collect()
 }
 
 /// Where the zone's healing machines stand (its spots that name Let's Go's `pc_machine`), as their pieces stand.
