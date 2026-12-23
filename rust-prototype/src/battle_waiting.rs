@@ -182,6 +182,13 @@ pub fn at(clip: &Clip, frame: f32) -> Pose {
     Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov }
 }
 
+/// A catch's view at `frame` of its clip: the clip stands on the spot the ball lands on (`ground`), turned about so its camera
+/// is on the side `toward` points to from the ball.
+pub fn at_ball(clip: &Clip, frame: f32, ground: [f32; 3], toward: [f32; 3]) -> Pose {
+    let _ = (ground, toward);
+    at(clip, frame)
+}
+
 /// The clip that starts a battle.
 const FIRST: &str = "w_f_default";
 
@@ -438,6 +445,19 @@ mod tests {
         arena.position = vec![[0., 1., 9.]];
         let (clips, ok) = fitted(&[arena], &both, safe);
         assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
+    }
+
+    #[test]
+    fn a_catchs_camera_stands_on_the_balls_spot_on_the_side_of_the_players_camera() {
+        // Made up: 1.4 m in front of the spot and 0.2 up, looking back at it.
+        let clip = &parse_views(r#"{"format":1,"clips":[],"views":[{"name":"catch_rock1","fps":60,"avoid":[],"fov":0.5,"position":[[0,0.2,1.4],[0,0.2,1.0]],"rotation":[[0,0,0,1],[0,0,0,1]]}]}"#)[0];
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5);
+        let pose = at_ball(clip, 0., [3., 1., 5.], [0., 0., 2.]);
+        assert!(near(pose.eye, [3., 1.2, 6.4]) && near(pose.forward, [0., 0., -1.]) && pose.fov == 0.5, "{pose:?}");
+        // The player's camera off to +x: the clip is turned a quarter about the spot (the height of `toward` does not count).
+        let pose = at_ball(clip, 0., [3., 1., 5.], [4., 9., 0.]);
+        assert!(near(pose.eye, [4.4, 1.2, 5.]) && near(pose.forward, [-1., 0., 0.]), "{pose:?}");
+        assert!((at_ball(clip, 1., [3., 1., 5.], [0., 0., 1.]).eye[2] - 6.).abs() < 1e-5);
     }
 
     #[test]

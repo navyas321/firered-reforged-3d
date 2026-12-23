@@ -13,6 +13,11 @@ CAMERAS = ('bin', 'battle', 'waza', 'camera')
 # and the three others taken here differ from it in how high and far the camera stands.
 VIEWS = [('out_ours_' + s, 410, s) for s in ('SS', 'SM', 'MM', 'L')] + [('out_theirs', 420, None), ('out_ours_2', 450, None),
                                                                        ('out_theirs_2', 460, None), ('legend', 330, None)]
+# A catch's cameras are the catching screen's own (app/capture/game/motion/cam), one for each beat of the ball: its fall, its three
+# shakes and the click. Their places are told from the spot the ball lands on (a reading: they look at a ball's height there).
+CAPTURE = ('bin', 'archive', 'capture', 'capture_game.gfpak')
+CATCHES = [('catch_fall', 'cap_cam_01_fall'), ('catch_rock1', 'cap_cam_02_yure01'), ('catch_rock2', 'cap_cam_03_yure02'),
+           ('catch_rock3', 'cap_cam_04_yure03'), ('catch_click', 'cap_cam_05_success')]
 LEGEND_ANCHOR, FEET = 2, 0      # the point of the one it is told from: the legendaries' clip looks at its middle
 NODES = {15: 0.4}               # how far above the feet a `camera_to` node stands, metres (a reading)
 
@@ -73,6 +78,11 @@ def view(name, shape, event, camera):
 def views(event, camera):
     """The made views, `event(number)` giving an event's camera."""
     return [view(name, shape, event(number), camera) for name, number, shape in VIEWS]
+
+
+def capture(read):
+    """The catch's views, `read(stem)` giving a clip of the catching screen; one that does not read is left out and said."""
+    return []
 
 
 def lowest(steps):
