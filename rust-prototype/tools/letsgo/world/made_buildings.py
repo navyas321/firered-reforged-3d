@@ -6,7 +6,8 @@ import gf2glb
 
 WIDE = 10.0      # cells: a mesh wider than this is many buildings', or the trees', never one house's part
 LAND = ('grass', 'cliff', 'road0', 'soil')      # a mesh wearing only these is the town's ground
-KINDS = (('center', r'pokemon_?center'), ('mart', r'_mart'), ('hall', r'gym|trainer_tower|hall'))
+KINDS = (('center', r'_center$|pokemon_?center'), ('mart', r'_mart$'), ('hall', r'gym|trainer_tower|hall'))
+SIZES, DOORS = (1, 0.9, 0.8, 0.7, 0.6), (-0.5, 0.0, 0.25, 0.5)      # tried in turn: the house's size; where its door stands from the door cell's middle
 
 
 def kind_of(to, dest):
@@ -64,3 +65,20 @@ def covered(at, covers):
     """The cells whose middle the building at door cell `at` covers."""
     x0, z0, x1, z1 = (covers[0] + at[0], covers[1] + at[1], covers[2] + at[0], covers[3] + at[1])
     return {(x, z) for x in range(int(x0) - 1, int(x1) + 2) for z in range(int(z0) - 1, int(z1) + 2) if x0 < x + 0.5 < x1 and z0 < z + 0.5 < z1}
+
+
+def fit(cells, door, covers, leaf_z, taken):
+    """(size, how far south of the door cell's middle) of the building at FireRed's `door` cell, so that it stands on no walked cell (any cell
+    of `cells` that is not '#', the door's own aside) and on none `taken`; where none is free, the one on the fewest. `leaf_z`: its door, from
+    its middle. The first tried is Let's Go's own: the facade at the door cell's near edge, one stands before it."""
+    best = None
+    for size in SIZES:
+        for at in DOORS:
+            south = round(at - leaf_z * size, 4)
+            stands = covered((door[0], door[1] + south), [v * size for v in covers])
+            on = sum(1 for x, z in stands if (x, z) != door and ((x, z) in taken or 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] != '#'))
+            if best is None or on < best[0]:
+                best = on, size, south
+            if not on:
+                return size, south
+    return best[1], best[2]
