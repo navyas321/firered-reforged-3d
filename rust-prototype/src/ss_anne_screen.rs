@@ -58,13 +58,26 @@ pub(super) fn update(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut placed: Query<(&mut Transform, &mut Visibility), With<ShipPart>>,
     mut berthed: Query<(Entity, &super::presentation::LetsGoScene, &mut Transform), Without<ShipPart>>,
+    mut zone_ships: Query<(&super::zone_scene::ZoneShip, &mut Transform, &mut Visibility), (Without<ShipPart>, Without<super::presentation::LetsGoScene>)>,
+    session: Res<super::persistence::Session>,
+    preferences: Res<super::Preferences>,
     mut applied: Local<std::collections::HashMap<Entity, (f32, f32)>>,
 ) {
     // The ship is there while its object is: on the harbour's map, with its hide flag clear.
     // The berth's ship is there while her scene is (rebuild takes it away with her hide flag, or with the scenery off): the camera's boom
     // is cut short by her hull only then.
     let berth_scene = scenery.berths.get(HARBOUR).map(|b| b.scene);
-    let present = berthed.iter().any(|(_, scene, _)| scene.0 == HARBOUR && Some(scene.1) == berth_scene);
+    let mut present = berthed.iter().any(|(_, scene, _)| scene.0 == HARBOUR && Some(scene.1) == berth_scene);
+    // The made harbour's ship: she slides with the departure, and is gone for good once her object's hide flag is set.
+    let gone = preferences.actor_scenes && preferences.field_scripts
+        && field.actor_data.maps.get(HARBOUR).is_some_and(|m| m.objects.iter().any(|o| o.graphics == PICTURE && o.flag != 0 && session.state.events.flag_get(o.flag)));
+    let slid = scenery.berths.get(HARBOUR).filter(|_| field.departure.begun()).map_or(0., |b| field.departure.boat_offset() as f32 / TILE as f32 * b.length / LENGTH);
+    for (ship, mut t, mut visibility) in &mut zone_ships {
+        let shown = !gone || field.departure.active();
+        t.translation.x = ship.0 + slid;
+        *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        present |= shown;
+    }
     scenery.hull_gone.store(!present, std::sync::atomic::Ordering::Relaxed);
     let boat = (s.game.map == HARBOUR).then(|| field.actors.actors.iter().find(|a| a.present && a.object.graphics == PICTURE)).flatten();
     let Some(boat) = boat else {
