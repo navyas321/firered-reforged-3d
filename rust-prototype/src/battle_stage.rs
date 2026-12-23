@@ -148,6 +148,8 @@ pub(super) struct Stages {
     files: HashMap<String, String>,
     by_map: HashMap<String, String>,
     sky: Option<String>,
+    /// {arena: its far ring's file} (battle.json `far`): firs, hills and forest round the arena.
+    far: HashMap<String, String>,
     /// Let's Go's waiting clips of the arena (`battle/waiting.json`); none where Setup made none.
     waiting: Vec<battle_waiting::Clip>,
     /// Its send-out and entrance tracks (the same file).
@@ -276,14 +278,19 @@ fn read_stages(manifest: &serde_json::Value) -> Stages {
         for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
             stages.by_map.insert(m.to_owned(), name.clone());
         }
+        if let Some(far) = entry["far"].as_str() {
+            stages.far.insert(name.clone(), far.to_owned());
+        }
         stages.files.insert(name.clone(), file.to_owned());
     }
     stages
 }
 
-/// The scenes of an arena's battle: the arena and, under an open sky only, the sky (never a sky in a room or under the ground).
+/// The scenes of an arena's battle: the arena and, under an open sky only, its far ring and the sky (neither in a room or under the ground).
 fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterator<Item = &'a String> {
-    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter().chain(stages.sky.iter().filter(move |_| set == FarSet::Outdoor))
+    let outdoor = set == FarSet::Outdoor;
+    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter()
+        .chain(stages.far.get(name).into_iter().chain(stages.sky.iter()).filter(move |_| outdoor))
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
@@ -3060,6 +3067,10 @@ mod tests {
     /// A made gym or cave is fought in its arena with no sky over it.
     #[test]
     fn only_an_arena_under_the_open_sky_has_the_sky() {
+        let ringed = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_grass": { "path": "grass.glb", "far": "ring.glb" } }));
+        let of = |set| stage_scenes(&ringed, "btl_N_grass", set).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(of(FarSet::Outdoor), ["grass.glb", "ring.glb", "sky.glb"], "the arena's far ring stands where its sky does");
+        assert_eq!(of(FarSet::Cave), ["grass.glb"]);
         let stages = read_stages(&serde_json::json!({ "btl_sky": { "path": "sky.glb" }, "btl_N_cave": { "path": "cave.glb" } }));
         let of = |set| stage_scenes(&stages, "btl_N_cave", set).map(String::as_str).collect::<Vec<_>>();
         assert_eq!(of(FarSet::Outdoor), ["cave.glb", "sky.glb"]);
