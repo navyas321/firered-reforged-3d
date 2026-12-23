@@ -186,7 +186,10 @@ pub fn in_range(player: Cell, at: Cell) -> bool {
 }
 
 /// The trainers of `seen` that stand on the player's ground: two grids of one place that stand apart are not one screen.
-pub fn on_ground(seen: Vec<Seen>, _world: &crate::World, _map: &str, _player: Cell) -> Vec<Seen> {
+pub fn on_ground(mut seen: Vec<Seen>, world: &crate::World, map: &str, player: Cell) -> Vec<Seen> {
+    if let Some(laid) = world.laid.as_deref() {
+        seen.retain(|s| laid.one_ground(map, player, s.at));
+    }
     seen
 }
 
