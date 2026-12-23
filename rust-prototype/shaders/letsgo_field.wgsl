@@ -895,7 +895,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var edge = rim;
         // trees-glare-mint: a crown's rim is the leaf's own colour times the material's rim colour, as every other rim here. A conifer's rim colour
         // is far over 1 (green 6.9): added alone it painted the firs a pale mint. Trees and hedges; the encounter grass keeps its rim.
-        if ((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) {
+        // The same for a made world's plants (their leaves under Let's Go's object shading) and for the grass cards, whose rim colour is a teal.
+        let plant = ((lg.flags & F_LEAVES) != 0u && lg.kind == 0u && lg.rim.w > 1.5) || (lg.flags & F_CARD) != 0u;
+        if (((lg.flags & F_FOLIAGE) != 0u && (lg.flags & F_GRASS) == 0u) || plant) {
             edge = rim * pbr_input.material.base_color.rgb;
         }
         if (lg.kind == KIND_CHAR && (lg.flags & F_CLASSIC_COLOUR) != 0u) {
