@@ -1212,6 +1212,55 @@ def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tm
     assert dress['floor']['ground'] != dress['floor']['path'] and dress['floor']['path'] in files
 
 
+def test_a_hung_thing_is_made_once_and_not_at_all_where_the_room_has_its_own():
+    """BUG-893e1a13: FireRed's two-cell town map was made twice side by side, and beside the room's own picture of the map."""
+    from world import made_furniture
+    two = [{"cell": [1, 0], "behavior": 0x85}, {"cell": [2, 0], "behavior": 0x85}]
+    assert made_furniture.lacking(two, {}) == [((1, 0), 0x85)]
+    own = {"furniture": [{"name": "made_obj/bm_picture01", "cells": [[5, 0]]}]}
+    assert made_furniture.lacking([{"cell": [2, 1], "behavior": 0x94}], own) == []
+    assert made_furniture.lacking([{"cell": [1, 0], "behavior": 0x81}, {"cell": [2, 0], "behavior": 0x81}], {}) == [((1, 0), 0x81), ((2, 0), 0x81)]
+
+
+def test_a_small_thing_lies_on_the_holder_under_it_or_on_the_floor():
+    """BUG-1a24b07d: never at a height with nothing under it."""
+    from world import made_furniture
+    zone = {"furniture": [{"name": "made_obj/bm_desk01", "cells": [[3, 2]]}]}
+    assert made_furniture.lift(0x9B, (3, 2), zone, 0.8) == 0      # the desk holds it at the height it has in its own room
+    assert made_furniture.lift(0x9B, (5, 2), zone, 0.8) == -0.8   # nothing under it: down to the floor
+    assert made_furniture.lift(0x85, (5, 2), zone, 1.4) == 0      # a hung thing stays on its wall
+    assert made_furniture.lacking([{"cell": [3, 2], "behavior": 0x9B}], {"furniture": [{"name": "made/cup01", "cells": [[5, 0]]}]}) == []
+
+
+def test_firered_s_computer_is_let_s_go_s_computer_not_the_room_s_whole_object_set():
+    """BUG-af651ff9: a word that begins every part of a room cut the whole set, shrunk to a black square in the floor."""
+    class Fake:
+        wide, low = {make_zone.THINGS['pc']: 2.0}, {}
+
+        def piece(self, name, parts=None):
+            return 'pieces/pc.glb', [], 0
+
+        def part(self, zone, word):
+            raise AssertionError('cut from a room: %s %s' % (zone, word))
+
+    zone = {'zone': 'made', 'cells': ['###', '#.#', '...']}
+    out, _ = make_zone.make_things([('act', {'cell': [1, 0], 'behavior': 0x83})], zone, None, None, None, Fake(), 'nowhere', print)
+    assert [(p['model'], p['scale'][0], p['at'][2]) for p in out] == [('pieces/pc.glb', 0.5, 0.5)]
+
+
+def test_a_door_stands_in_a_wall_never_alone_on_open_ground():
+    """BUG-2a3e0a32: a cabin's door stood by itself on the ship's pier and hid the player. The way is walked onto as before."""
+    class Fake:
+        wide, low = {make_zone.THINGS['door']: 1.0}, {}
+
+        def piece(self, name, parts=None):
+            return 'pieces/door.glb', [], 0
+
+    zone = {'zone': 'made', 'cells': ['#.#', '#..', '...']}
+    out, _ = make_zone.make_things([('door', [0, 1]), ('door', [1, 1])], zone, None, None, None, Fake(), 'nowhere', print)
+    assert [p['at'][0] for p in out] == [0.5]
+
+
 def test_a_ground_s_second_picture_and_blend_picture_are_marked_to_be_laid(tmp_path):
     """Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex."""
     data = b''

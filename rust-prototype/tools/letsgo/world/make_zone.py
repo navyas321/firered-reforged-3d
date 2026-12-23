@@ -22,16 +22,19 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bntx  # noqa: E402
+import char2glb  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbanm  # noqa: E402
 import gfbmdl  # noqa: E402
 from PIL import Image, ImageChops
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
+import import_letsgo_pokemon  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
 import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
+import made_helpers  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import skirt  # noqa: E402
@@ -645,6 +648,7 @@ class Pieces:
     def __init__(self, romfs, world, work):
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
+        self.low = {}       # a part's piece: how high its foot is in the room it is cut from
 
     def by_rule(self, kind, length=1):
         """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
@@ -681,6 +685,7 @@ class Pieces:
                     uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
                     write(os.path.join(self.world, uri), data)
                     self.made[key] = uri, worn(data), footprint(cut), low[1] > 0.5
+                    self.low[uri] = low[1]
         return self.made[key]
 
     def building(self, zone, to, cut=made_buildings.cut):
@@ -738,12 +743,33 @@ class Pieces:
                     self.made[key] = uri, worn(data), -low
         return self.made[key]
 
+    def pokemon(self, name):
+        """A placed Pokemon as piece() gives one: the model the game's own import makes of it, its pictures inside it, still in its wait (made_helpers);
+        None where the files hold no such pack."""
+        pack = os.path.join(self.romfs, 'bin', 'archive', 'pokemon', name + '.gfpak')
+        if not os.path.isfile(pack):
+            return None
+        files = gfpak.read(pack)
+        clips = import_letsgo_pokemon.clips_for(pack, files=files)
+        folder = tempfile.mkdtemp(dir=self.work)
+        out = os.path.join(folder, name + '.glb')
+        char2glb.convert(pack, out, clips={'Idle': clips['Idle']}, size_rule=import_letsgo_pokemon.drawn_height, texdir=folder, files=files)
+        with open(out, 'rb') as f:
+            data = made_helpers.still(f.read())
+        shutil.rmtree(folder, ignore_errors=True)
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(self.world, uri), data)
+        return uri, worn(data), []
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
         them (a door's leaf, a machine)."""
         key = (name, parts, opens) if parts or opens else name
         if key in self.made:
+            return self.made[key]
+        if re.fullmatch(r'pm\d{4}_\d\d', name):      # a placed Pokemon (a Center's Chansey)
+            self.made[key] = self.pokemon(name)
             return self.made[key]
         if self.source is None:      # read when the first zone places something
             get, texdir = read_placed(self.romfs, self.work)
@@ -775,7 +801,7 @@ def write(path, data):
 def worn(data):
     """The pictures a made model names, as paths in the world folder."""
     n = struct.unpack_from('<I', data, 12)[0]
-    return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
+    return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', []) if 'uri' in i]      # one inside the model is no file
 
 
 def triangles(model, origin):
@@ -1521,15 +1547,21 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
-            made = behavior in made_furniture.FROM and pieces.part(*made_furniture.FROM[behavior])
+            source = made_furniture.FROM.get(behavior)
+            if source in THINGS:
+                stood = pieces.piece(*THINGS[source])
+                made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
+            else:
+                made = source and pieces.part(*source)
         if not made:
             log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
             continue
         uri, used, wide, hung = made
         (dx, dz), turn = ((0, 0), 0) if behavior in made_furniture.IN_THE_FLOOR else made_furniture.open_side(zone.get('cells', []), x, z)
-        edge = 0.5 if hung else 0.0      # what hangs stands at its wall's face, not inside the wall
+        edge = 0.5 if hung and behavior not in made_furniture.acts.SMALL else 0.0      # what hangs stands at its wall's face, not inside the wall
         scale = min(1, round(1 / wide, 4)) if wide else 1
         floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        floor = round(floor + made_furniture.lift(behavior, (x, z), zone, pieces.low.get(uri, 0) * scale), 4)
         out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, z + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
         files.update([uri], used)
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
@@ -1587,6 +1619,9 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
             write(os.path.join(world, uri), data)
             used = worn(data)
         else:
+            rows = zone.get('cells', [])
+            if what == 'door' and 0 < z <= len(rows) - 1 and rows[z - 1][x] in '.~':      # no wall to stand in: the way is walked onto, unmarked
+                continue
             name, parts = THINGS[what]
             made = pieces.piece(name, parts)
             if made is None:

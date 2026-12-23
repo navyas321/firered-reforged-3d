@@ -101,6 +101,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `a` | answers to A: a sign, a shelf, a can | |
 | `step` | a box that fires when stepped into | `cells`: every cell it covers |
 | `heal` | where one wakes after a heal | `facing` |
+| `helper` | a Pokemon Let's Go itself places to help (a Center's Chansey): scenery on a shut cell, says nothing | `model` (`pm0113_00`), `turn`, `scale` |
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
 | `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
 | `plant` | flowers and grass tufts, look only | `model` |
@@ -144,6 +145,7 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `land` | `[[x, z], ...]`: FireRed land with something on it (grass, a person, a sign, an item) where the zone has sea: walked ground, whatever the zone's `~` says there, reached by surfing to it. The maker makes the ground, the game walks it |
 | `grass` | `[[x, z], ...]`, only where the zone lists no `grass` and FireRed has tall grass: walked cells that are tall grass, one per FireRed grass cell while walked cells last. The game takes them as it takes the zone's own (wild Pokemon), the maker draws the grass clump on each |
 | `currents` | `[[x, z, way]]`, way `"north"`, `"south"`, `"east"`, `"west"` or `"waterfall"`: the water cells FireRed forces a surfer on (MB_*_CURRENT, MB_WATERFALL). The cell answers as FireRed's cell of that behaviour (0x52, 0x53, 0x50, 0x51, 0x13). The zone's first form only: a place's form with its currents stopped has none |
+| `currents_stopped` | as `currents`: those FireRed's `current_stopped` layout keeps (Seafoam's B3F and B4F), for the place's stopped form |
 | `acts` | `[{"cell": [x, z], "behavior": n}]`: FireRed furniture that answers by its cell's behaviour (bookshelf, Mart shelf, TV, trash can, ...; `metatile_scripts.rs`): A facing `cell` runs what behaviour `n` runs there, when no person, sign or hidden item answers first (FireRed's own order and facing rule). A hole FireRed drops through is one too: `behavior` 102 (`MB_FALL_WARP`) on the cell its warp is laid on. Where the zone has no piece of the kind on the cell, the maker stands one: a Let's Go room's named part, Pallet's signboard for a sign, a wall phone made by rule for a telephone (`made_furniture`) |
 | `dress2` | `{"set": name, "grade": "A" / "B" / "C" / "B slide, C rest"}`, only on the added places that have a second dress from Sinnoh's pieces (`layers/dress2.py`); a dress maker writes `models/<zone>.sinnoh.glb` beside the zone's model and changes neither zone nor layer |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
