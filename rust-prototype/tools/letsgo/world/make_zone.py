@@ -1567,18 +1567,28 @@ def one_tree(model, trunk, crown):
     for n, f in enumerate(trunks):
         for p in f[4]:
             at.setdefault(near(p), []).append(n)
-    start = min(range(len(trunks)), key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0]))
-    seen, todo = {start}, [start]
-    while todo:
-        for p in trunks[todo.pop()][4]:
-            for n in at[near(p)]:
-                if n not in seen:
-                    seen.add(n)
-                    todo.append(n)
-    one = [trunks[n] for n in seen]
-    points = [p for f in one for p in f[4]]
-    mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
-    one += [f for f in faces if f[3] == index.get(crown) and all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+    crowns = [f for f in faces if f[3] == index.get(crown)]
+    first, left = None, set(range(len(trunks)))
+    for start in sorted(left, key=lambda n: (trunks[n][4][0][2], trunks[n][4][0][0])):      # trunk by trunk, until one wears the crown
+        if start not in left:
+            continue
+        seen, todo = {start}, [start]
+        while todo:
+            for p in trunks[todo.pop()][4]:
+                for n in at[near(p)]:
+                    if n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+        left -= seen
+        one = [trunks[n] for n in seen]
+        points = [p for f in one for p in f[4]]
+        mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
+        worn_ = [f for f in crowns if all(math.hypot(p[0] - mx, p[2] - mz) <= TREE_REACH for p in f[4])]
+        first = first or (one + worn_, mx, mz)
+        if worn_:
+            first = (one + worn_, mx, mz)
+            break
+    one, mx, mz = first
     if trunk == crown:      # one material (Viridian Forest's canopy, loose clusters at many heights): one cluster, of the commonest shape
         one = commonest_cluster(trunks)
     kept = {}
