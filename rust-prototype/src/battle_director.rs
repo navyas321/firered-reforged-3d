@@ -1925,7 +1925,25 @@ impl Player {
             self.shot = Some(Shot { weights, mods, amount, side, target, swing: 0. });
         }
     }
+    /// What the beat tells the camera's answer (`answered`).
+    fn tell(&mut self, beat: &Beat) {
+        use firered_native_prototype::battle_camera::Cue;
+        let foe = |side: usize| side & 1 == 1;
+        let cue = match beat {
+            Beat::MoveLook { side, plays: true, .. } => Cue::Acts { foe: foe(*side) },
+            // (a Pokemon that is away is not shown being hit: `apply`)
+            Beat::Act(Act::Hit { side }) if !self.held_gone[*side] => Cue::Hit { foe: foe(*side) },
+            Beat::Act(Act::Faint { .. }) => Cue::Falls,
+            Beat::Recall(side, _) => Cue::Switch { foe: foe(*side) },
+            Beat::Click => Cue::Caught,
+            Beat::Choose => Cue::Menu,
+            _ => return,
+        };
+        self.answered.push(cue);
+    }
+
     fn apply(&mut self, beat: Beat) {
+        self.tell(&beat);
         match beat {
             // ML-5: the look begins: the attacker's clip (what Act::Attack asks of the stage), the move's own sounds and the look's
             // own clock, which runs on whatever beat is playing (the engine's hit starts at its hit frame, not at the look's end).
@@ -2242,6 +2260,9 @@ impl Player {
                 match self.queue.pop_front() {
                     Some(b) if b.instant() => self.apply(b),
                     next => {
+                        if let Some(b) = &next {
+                            self.tell(b);
+                        }
                         self.current = next;
                         break;
                     }
