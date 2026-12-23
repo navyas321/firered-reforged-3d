@@ -151,6 +151,8 @@ struct FadeData {
 const F_T0: u32 = 1u;
 const F_T1: u32 = 2u;
 const F_T3: u32 = 8u;
+// A cliff's face mesh that wears the side picture (letsgo_material.rs side_picture_bit).
+const F_SIDE_UV1: u32 = 1024u;
 const F_ON: u32 = 256u;
 const F_LETSGO_CHAR: u32 = 4096u;
 const F_LOOK_ALBEDO: u32 = 8192u;
@@ -696,6 +698,16 @@ fn fire(in: VertexOutput) -> vec4<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+#ifdef VERTEX_UVS_B
+    // A cliff's own picture lies on the second coordinates on every face of it (Let's Go's Tex01_UV), the sloping ones too.
+    if ((lg.flags & F_SIDE_UV1) != 0u) {
+        var side = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y)).rgb;
+#ifdef VERTEX_COLORS
+        side = side * in.color.rgb;
+#endif
+        pbr_input.material.base_color = vec4<f32>(side, pbr_input.material.base_color.a);
+    }
+#endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).
     // Lit by its own normal on both faces it takes the ground's light, as the ground under it does.
     if ((lg.flags & F_CARD) != 0u) {

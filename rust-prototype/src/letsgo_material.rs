@@ -972,6 +972,11 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
 pub(super) fn wants_side_uv(lg: &serde_json::Value, material_name: Option<&str>) -> bool {
     lg["side_uv"].as_u64() == Some(1) && material_name.is_some_and(|n| n.starts_with("cliff"))
 }
+/// The bit of a mesh whose own picture is its material's side picture (slot 2): the importer and the maker part a cliff's faces by the picture
+/// they wear, so all of this mesh reads the side coordinates, whatever the slope.
+pub(super) fn side_picture_bit(lg: &serde_json::Value, material_name: Option<&str>, base: Option<&Handle<Image>>, side: Option<&Handle<Image>>) -> u32 {
+    if wants_side_uv(lg, material_name) && side.is_some() && base == side { F_SIDE_UV1 } else { 0 }
+}
 /// A face is a side when its normal is closer to the horizontal than to the vertical (|ny| < SIDE_NORMAL_Y).
 const SIDE_NORMAL_Y: f32 = 0.6;
 /// The picture coordinates of a cliff mesh with the side set read on its side faces: `uv1` as (u1, 1 - v1) for each vertex that only side faces use; a vertex
@@ -1156,7 +1161,7 @@ pub(super) fn swap(
         if p.letsgo_shading { flags |= F_ON; }
         let blend5 = lg["blend5"].as_bool().unwrap_or(false) && matches!(kind, KIND_BLEND2 | KIND_WATER | KIND_WAVE | KIND_FIRE);
         if blend5 { flags |= F_BLEND5; }
-        if lg["side_uv"].as_u64() == Some(1) { flags |= F_SIDE_UV1; }
+        flags |= side_picture_bit(lg, material_name.map(|n| n.0.as_str()), base.base_color_texture.as_ref(), tex[2].as_ref());
         if cloud.is_some() { flags |= F_CLOUD; }
         if kind == KIND_CHAR && shading.letsgo { flags |= F_LETSGO_CHAR; }
         if kind == KIND_CHAR && shading.classic_colour { flags |= F_CLASSIC_COLOUR; }
