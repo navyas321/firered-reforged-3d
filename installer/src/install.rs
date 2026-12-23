@@ -566,7 +566,11 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         }
         let nothing = lg_groups.is_empty();
         cx.mark(&if nothing { "Let's Go: already made from these files by this version; nothing to make".to_string() } else { format!("Let's Go: making {}", names(&lg_groups)) });
-        let result = if nothing { lg_read.clone().map(|_| String::new()) } else { tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, &mut cx, &lg_groups, &mut bd_beside_run)) };
+        let result = if nothing {
+            lg_read.clone().map(|_| String::new())
+        } else {
+            models_clock(&mut cx, "Let's Go", |cx| tools.clone().and_then(|_| import_letsgo(lg, &plan.dir, &work, cx, &lg_groups, &mut bd_beside_run)))
+        };
         if let Ok(added) = &result {
             let old = crate::notes::read(&plan.dir);
             let made: Vec<_> = lg_groups
@@ -614,7 +618,13 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
             format!("Brilliant Diamond: making {}", names(&bd_groups))
         });
         bd_remade = !nothing;
+        // What ran beside has said its own start and end.
+        let alone = !nothing && matches!(bd_beside_run, BdBeside::Off | BdBeside::Waiting { .. });
+        let began = alone.then(|| models_began(&mut cx, "Brilliant Diamond"));
         let result = if nothing { bd_read.clone().map(|_| ()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx, kinds.as_deref(), &mut bd_beside_run)) };
+        if let Some(began) = began {
+            models_ended(&mut cx, "Brilliant Diamond", began);
+        }
         // A row written on the models already made (their numbers measured again): no game file is opened, no model is made again.
         let result = result.and_then(|_| if row_refresh { tools.clone().and_then(|_| refresh_bdsp_numbers(&plan.dir, &work, &mut cx)) } else { Ok(()) });
         bd_row_refreshed = row_refresh && result.is_ok();
@@ -1300,9 +1310,9 @@ impl Drop for Tool {
     }
 }
 
-/// `run_tool_with` with a second helper beside it (Brilliant Diamond's reading, started and read by `BdBeside`): looked at on every round of the main
-/// helper's loop, by the same thread, so nothing waits on anything. A cancel ends both. The main helper's failure ends the second (it is read again by
-/// its own part). The second is left running when the main one ends well: its own part takes it up (`BdBeside::finish`).
+/// `run_tool_with` with a second helper beside it (Brilliant Diamond's import, started and read by `BdBeside`): looked at on every round of the main
+/// helper's loop, by the same thread, so nothing waits on anything. A cancel ends both. The second runs on whatever becomes of the main one: its own
+/// part takes it up (`BdBeside::finish`).
 fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str), beside: &mut BdBeside) -> Result<Vec<String>, String> {
     cx.stop = None;
     cx.stopped.clear();
@@ -1338,7 +1348,7 @@ fn run_tool_beside(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bo
 }
 
 /// Brilliant Diamond's whole import beside the Let's Go importer (bd-models-beside): the reading of its game files (`bdsp_import.py --read-in-place`)
-/// and then every model, into the work folder's `bdsp-made`, never into the game's assets or a folder Let's Go replaces. Its part takes it up when
+/// and then every model, into `.setup-cache/bdsp-made` in the install (`bd_made_dir`), never into the game's assets or a folder Let's Go replaces. Its part takes it up when
 /// Let's Go's has ended: what was made is moved into the game (`--take-made`). One thread (Setup's) owns both helpers: it looks at this one on every
 /// round of the Let's Go helper's loop and ends it on a stop; neither helper waits for the other, and a Let's Go import that fails leaves this one
 /// running. It starts only once the importer has begun its first stage and only with room on the disk for both. The two share their memory claims
@@ -1348,10 +1358,27 @@ enum BdBeside {
     Off,
     /// To start when the importer has begun, if `room` bytes are free by then.
     Waiting { read: std::process::Command, build: std::process::Command, room: u64, work: PathBuf },
-    Reading { tool: Tool, build: std::process::Command, work: PathBuf },
-    Building { tool: Tool, work: PathBuf },
+    Reading { tool: Tool, build: std::process::Command, work: PathBuf, began: std::time::Instant },
+    Building { tool: Tool, work: PathBuf, began: std::time::Instant },
     /// Ended: Ok, or the failure with what the helper printed last; `built` is false when it was the reading that failed.
     Done { built: bool, end: Result<(), ToolFailed>, work: PathBuf },
+}
+
+/// The setup log's lines for one side's models, its start and its end in minutes (D-1466).
+fn models_began(cx: &mut Ctx, who: &str) -> std::time::Instant {
+    cx.mark(&format!("models clock: {who} began"));
+    std::time::Instant::now()
+}
+
+fn models_ended(cx: &mut Ctx, who: &str, began: std::time::Instant) {
+    cx.mark(&format!("models clock: {who} ended, {:.1} min", began.elapsed().as_secs_f32() / 60.0));
+}
+
+fn models_clock<T>(cx: &mut Ctx, who: &str, f: impl FnOnce(&mut Ctx) -> T) -> T {
+    let began = models_began(cx, who);
+    let out = f(cx);
+    models_ended(cx, who, began);
+    out
 }
 
 /// The file that says Let's Go's import is running, and the folder of the two importers' memory claims (par.py BESIDE_ENV, CLAIMS_ENV).
@@ -1392,7 +1419,8 @@ impl BdBeside {
         }
         cx.mark("Brilliant Diamond: reading its game files and making its models, beside Let's Go's import");
         if let Ok(tool) = Tool::start(&mut read, cx, true) {
-            *self = BdBeside::Reading { tool, build, work };
+            let began = models_began(cx, "Brilliant Diamond");
+            *self = BdBeside::Reading { tool, build, work, began };
         }
     }
 
@@ -1407,16 +1435,23 @@ impl BdBeside {
         };
         let Some(status) = status else { return Ok(()) };
         match std::mem::replace(self, BdBeside::Off) {
-            BdBeside::Reading { tool, mut build, work } => match tool.end(cx, status) {
+            BdBeside::Reading { tool, mut build, work, began } => match tool.end(cx, status) {
                 // A models' run that cannot start leaves it all to the part.
                 Ok(_) => {
                     if let Ok(tool) = Tool::start(&mut build, cx, true) {
-                        *self = BdBeside::Building { tool, work };
+                        *self = BdBeside::Building { tool, work, began };
                     }
                 }
-                Err(failed) => *self = BdBeside::Done { built: false, end: Err(failed), work },
+                Err(failed) => {
+                    models_ended(cx, "Brilliant Diamond", began);
+                    *self = BdBeside::Done { built: false, end: Err(failed), work };
+                }
             },
-            BdBeside::Building { tool, work } => *self = BdBeside::Done { built: true, end: tool.end(cx, status).map(|_| ()), work },
+            BdBeside::Building { tool, work, began } => {
+                let end = tool.end(cx, status).map(|_| ());
+                models_ended(cx, "Brilliant Diamond", began);
+                *self = BdBeside::Done { built: true, end, work };
+            }
             other => *self = other,
         }
         Ok(())
@@ -4052,6 +4087,27 @@ mod tests {
 
     fn here(dir: &crate::testdir::TestDir) -> String {
         dir.path().to_string_lossy().replace('\'', "''")
+    }
+
+    /// The setup log says when each side's models began and ended, in minutes: what a real run is judged by (D-1466).
+    #[test]
+    fn the_log_says_when_each_sides_models_began_and_ended() {
+        let dir = crate::testdir::TestDir::new("beside-clock");
+        let log = dir.path().join("setup-log.txt");
+        let main = "[Console]::Out.WriteLine('== import_letsgo_field.py'); Start-Sleep -Seconds 2";
+        let cancel = AtomicBool::new(false);
+        let st: Shared = Default::default();
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&log).unwrap()), began: std::time::Instant::now(), stop: None, stopped: Vec::new() };
+        let mut beside = waiting(&dir, "exit 0", "exit 0", 0);
+        let made = models_clock(&mut cx, "Let's Go", |cx| run_tool_beside(&mut ps(main), cx, false, |_, _| {}, &mut beside));
+        assert!(made.is_ok(), "{made:?}");
+        assert_eq!(beside.finish(&mut cx), Some((true, Ok(()))));
+        drop(cx);
+        let log = std::fs::read_to_string(&log).unwrap();
+        for line in ["models clock: Let's Go began", "models clock: Let's Go ended, 0.0 min", "models clock: Brilliant Diamond began", "models clock: Brilliant Diamond ended, 0."] {
+            assert_eq!(log.matches(line).count(), 1, "{line}: {log}");
+        }
     }
 
     /// The models' run has begun while the importer still runs (the importer ends only once it has), and the part takes it up.
