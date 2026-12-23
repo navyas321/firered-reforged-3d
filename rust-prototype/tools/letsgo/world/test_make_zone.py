@@ -464,3 +464,11 @@ def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_
     name = j['images'][j['textures'][base]['source']]['name']
     assert name == 'pane__66ccff__glass'
     assert Image.open(os.path.join(tex, name + '.png')).getpixel((0, 0)) == (122, 224, 255, 255)
+
+
+@pytest.mark.xfail(strict=True, reason='the dress of added places (FORM.md, "Added zones") is not written')
+def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_where_it_ends():
+    zone = dict(zone='house', width=3, height=3, cells=['###', '#.#', '###'], floor_kinds={'f': 'ground'}, floor=['...', '.f.', '...'])
+    rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
+    assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
+    assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]

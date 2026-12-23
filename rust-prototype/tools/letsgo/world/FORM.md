@@ -158,3 +158,11 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the model for it is the maker's (`models/<zone>@<name>.glb`) |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.
+
+### The dress of one added place (what the maker must do; `make_zone.dressed`, not written)
+1. In: `zones/<zone>.json` (no `source`) and the dress of its kind: `{"floor": {floor kind: piece uri}, "wall": piece uri}`, each piece one cell wide, cut once from a Let's Go zone.
+2. Out: `models/<zone>.json` `pieces`, the same rows a spot's model makes (`model`, `at`, `turn`, `scale`). The place has no model of its own: no `.glb`.
+3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height.
+4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
+5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
+To check in the game's code (seat of the game): that a zone with no `models/<zone>.glb` is drawn from its pieces.
