@@ -2182,7 +2182,9 @@ impl Game {
             self.fell = here.behavior(self.position) == MB_FALL_WARP;
             self.escalator = matches!(here.behavior(self.position), 0x6A | 0x6B);      // MB_UP_ESCALATOR, MB_DOWN_ESCALATOR
             // DoWarp's PlaySE(SE_EXIT): a mat, a cave's mouth, a ladder, a stairs.
-            if warp_plays_exit(here.behavior(self.position)) {
+            if here.warp_doors.contains(&self.position) {
+                self.step_sounds.push("door");
+            } else if warp_plays_exit(here.behavior(self.position)) {
                 self.step_sounds.push("exit");
             }
             // A warp to a tile of the same map is a pad (the Saffron Gym's, Silph Co.'s): FireRed sets him on the tile (SetUpWarpExitTask moves him only

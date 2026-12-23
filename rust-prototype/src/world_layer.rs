@@ -862,6 +862,54 @@ fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
     }
 }
 
+/// FireRed's door (MB_WARP_DOOR).
+fn door_in(place: &Map, at: Cell) -> bool {
+    place.behavior(at) == crate::door_anim::MB_WARP_DOOR
+}
+
+/// FireRed meets a wild Pokemon on every cell of a cave's or a tower's floor, by the cell's own behaviour (MB_CAVE and its kin): a laid
+/// place whose FireRed place does meets them on every walked cell that has none of its own and is no way out.
+fn floors_meet(map: &mut Map, place: &Map) {
+    let mut cells = place.behaviors.iter().zip(&place.encounter_types);
+    let Some(floor) = cells.find(|(b, e)| matches!(**b, 0x08 | 0x0B | 0x0C) && **e == 1).map(|(b, _)| *b) else { return };
+    let width = map.width();
+    let meet = |map: &mut Map| {
+        for i in 0..map.cells.len() {
+            let at = Cell((i % width) as i32, (i / width) as i32);
+            if !map.terrain_walkable(at) || map.encounter_types[i] != 0 || map.warps.iter().any(|w| w.at == at) {
+                continue;
+            }
+            map.encounter_types[i] = 1;
+            if map.behaviors[i] == 0 {
+                map.behaviors[i] = floor;
+            }
+        }
+    };
+    meet(map);
+    let mut forms = std::mem::take(&mut map.alt_layouts);
+    for alt in &mut forms {
+        let swap = |map: &mut Map, alt: &mut crate::AltLayout| {
+            std::mem::swap(&mut map.tiles, &mut alt.tiles);
+            std::mem::swap(&mut map.cells, &mut alt.cells);
+            std::mem::swap(&mut map.behaviors, &mut alt.behaviors);
+            std::mem::swap(&mut map.encounter_types, &mut alt.encounter_types);
+        };
+        swap(map, alt);
+        meet(map);
+        swap(map, alt);
+    }
+    map.alt_layouts = forms;
+}
+
+/// Where FLY and TELEPORT set one down on the laid place `town`: where the way out of its Center does, else FireRed's own cell laid.
+fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Cell) -> Option<Cell> {
+    let map = world.maps.iter().find(|m| m.id == town)?;
+    let center = center.and_then(|c| world.maps.iter().find(|m| m.id == c));
+    let out = center.and_then(|c| c.warps.iter().find(|w| w.map == town)).map(|w| w.to);
+    let cell = out.unwrap_or_else(|| laid.cell(map, at));
+    map.in_bounds(cell).then_some(cell)
+}
+
 /// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
@@ -919,6 +967,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
         counters(&mut new);
+        floors_meet(&mut new, place);
+        new.warp_doors = new.warps.iter().filter(|w| place.warps.iter().any(|f| f.map == w.map && door_in(place, f.at))).map(|w| w.at).collect();
         let turned = place.npcs.iter().map(|n| n.local_id).chain(layer.faces.keys().filter_map(|k| k.strip_prefix("npc:")?.parse().ok())).filter_map(|id| {
             let event = format!("npc:{id}");
             let forced = layer.faces.get(&event).map(|s| (*s, true));
@@ -938,10 +988,10 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         for door in &layer.doors_made {
             let warp = cell_of(&door.event).and_then(|at| place.warps.iter().find(|w| w.at == at)).ok_or_else(|| format!("Layer {}: no warp {}", layer.zone, door.event))?;
             let Some(to) = world.maps.iter().find(|m| m.id == warp.map) else { continue };
-            made.push((layer.firered.clone(), door.cell, warp.map.clone(), laid.cell(to, warp.to)));
+            made.push((layer.firered.clone(), door.cell, warp.map.clone(), laid.cell(to, warp.to), door_in(place, warp.at)));
         }
     }
-    for (place, at, to, cell) in made {
+    for (place, at, to, cell, is_door) in made {
         let Some(map) = world.maps.iter_mut().find(|m| m.id == place) else { continue };
         let width = map.width();
         if !map.terrain_walkable(at) {
@@ -950,12 +1000,21 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         map.behaviors[at.1 as usize * width + at.0 as usize] = 0x64; // MB_NORTH_ARROW_WARP: the door is in the wall north of the cell
         map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
         map.door_faces.push(crate::SOUTH);
+        if is_door {
+            map.warp_doors.push(at);
+        }
     }
     old_ways(&mut world, &laid, present, &old);
     through_own_places(&mut world, &laid, present)?;
     // Where one wakes after a heal: the laid zone's heal spot. A heal place that is not laid has none.
     world.respawns = present.respawns.iter().map(|r| {
         let mut r = r.clone();
+        if let Some(town) = r.fly_map.clone().filter(|m| !old.contains(m)) {
+            match fly_spot(&world, &laid, r.map.as_deref(), &town, Cell(r.fly_x, r.fly_y)) {
+                Some(cell) => (r.fly_x, r.fly_y) = (cell.0, cell.1),
+                None => (r.fly_map, r.fly_x, r.fly_y) = (None, 0, 0),
+            }
+        }
         if r.map.as_ref().is_some_and(|m| old.contains(m)) {
             return r;
         }
@@ -964,7 +1023,6 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             Some(cell) => (r.x, r.y) = (cell.0, cell.1),
             None => r.map = None,
         }
-        (r.fly_map, r.fly_x, r.fly_y) = (None, 0, 0);
         r
     }).collect();
     let indoor: HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
