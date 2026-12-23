@@ -32,6 +32,7 @@ from import_letsgo_kit import leaf_bone  # noqa: E402
 import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
+import made_land  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
 import material_anim  # noqa: E402
@@ -42,7 +43,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 34
+MADE = 35
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -683,7 +684,7 @@ THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cu
 
 def asked_of(world, zone):
     """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}), `pc` ({cell, from}
-    or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}) and `grass` (cells) rows."""
+    or null), `gates`, and of the zone's every place (`also`) its `acts`, `blocked` ({cell, what}), `grass` (cells) and `land` (cells of water to be made ground) rows."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
         return []
@@ -697,6 +698,7 @@ def asked_of(world, zone):
     lain = [('stand', b['cell']) for b in shut if b['what'] == LIES_ON]      # the table a thing lies on: made as a stand is
     shut = [('blocked', b) for b in shut if b['what'] != LIES_ON]
     grass = [('grass', c) for each in [layer] + layer.get('also', []) for c in each.get('grass', [])]
+    grass += [('land', c) for each in [layer] + layer.get('also', []) for c in each.get('land', [])]
     return grass + [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers + lain + shut
 
 
@@ -1186,6 +1188,20 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     blocked, theirs = made_blocked([row for what, row in asked if what == 'blocked'], zone, pieces, log)
     out += blocked
     files.update(theirs)
+    land = [tuple(cell) for what, cell in asked if what == 'land']
+    if land:      # FireRed's land where Let's Go's zone is sea (R15): the zone's own ground and sand; with no ground of its own, a floor piece a cell
+        top = made_land.level(zone)
+        islet = model and made_land.islet(model, land, zone)
+        if islet:
+            data, _ = zone_glb(islet, materials, pictures, 'piece', {'piece': (0, 0, zone['width'], zone['height'])})
+            uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(world, uri), data)
+            out.append(dict(model=uri, at=[0, 0, 0], turn=0, scale=[1, 1, 1]))
+            files.update([uri], worn(data))
+        else:
+            dress, theirs = kind_dress(pieces.romfs, world, pieces.work, 'town') or plain_dress(world)
+            out += [dict(model=dress['floor']['ground'], at=[x + 0.5, top, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z in land]
+            files.update(theirs)
     laid = [cell for what, cell in asked if what == 'grass']
     if laid:      # FireRed's tall grass the zone has none of: Let's Go's own clump, the zone's kind where it has grass elsewhere
         model = next((s['model'] for s in zone.get('spots', []) if s.get('cells') and s.get('model')), TALL_GRASS)
@@ -1193,10 +1209,11 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
         if not made:
             log('world: %s: no model %s for the laid grass' % (zone.get('zone'), model))
         for x, z in laid if made else []:
-            out.append(dict(model=made[0], at=[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5], turn=0, scale=[1, 1, 1]))
+            floor = made_land.level(zone) if (x, z) in land else zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+            out.append(dict(model=made[0], at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1]))
             files.update([made[0], *made[1]])
     for what, cell in asked:
-        if what in ('act', 'blocked', 'grass'):
+        if what in ('act', 'blocked', 'grass', 'land'):
             continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
