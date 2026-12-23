@@ -3,6 +3,7 @@ tied to the nearest anchor and laid from that anchor's cell on the zone. Also th
 from typing import NamedTuple
 
 import anchors
+import zone_form
 
 PLAYER, LAST_TALKED = 0xFF, 0x800F
 NEAR = 6  # an end further than this from every anchor is a hand row
@@ -193,13 +194,24 @@ def _after(start, moved):
 CAMERA = 127  # the actor that is the screen itself: it pans from where it is, no start to lay
 
 
+def _walks(start, steps, walked):
+    for way in steps:
+        start = _after(start, [way])
+        if start not in walked:
+            return False
+    return True
+
+
 def lay(found, place, zone, plan, rows=()):
     """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
     events, walked, faults = anchors.events(place), zone["walked"], []
+    fr_walked = zone_form.fr_grid(place)[0]
     out = []
     for walk in found.walks:
         ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
         pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"]] or walk["ends"]
+        if pairs is walk["ends"]:  # the script walks through no wall: a start its steps cannot be walked from is not one it plays from
+            pairs = [(s, e) for s, e in pairs if _walks(s, walk["steps"], fr_walked)] or pairs
         if walk["steps"] and not pairs and walk["actor"] != CAMERA:
             faults.append(label + " has no start: a hand row")
         for start, end in pairs:
@@ -208,6 +220,8 @@ def lay(found, place, zone, plan, rows=()):
                 b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
             else:
                 b = _laid(end, events, plan, walked)
+            if b is None and a is not None and walk["kind"] == "straight":  # he walks off: the steps, from where he is laid
+                b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
             if b is not None and b not in walked:
                 b = anchors._free(walked, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
             if a is None or b is None:

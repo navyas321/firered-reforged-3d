@@ -34,3 +34,22 @@ def test_a_line_that_parts_nothing_stays_where_it_was_anchored():
     z = zone([])
     plan = anchors.Anchored({"npc:1": (6, 1), "trigger:2,3": (2, 3), "trigger:3,3": (3, 3), "trigger:4,3": (4, 3)}, {}, [])
     assert lines.lay(FR, z, plan, room(), (0, 7), (0, 7)) == [{"events": ["trigger:2,3", "trigger:3,3", "trigger:4,3"], "cells": [(2, 3), (3, 3), (4, 3)]}]
+
+
+def test_a_tree_goes_to_the_narrow_place_that_parts_what_it_parted():
+    """Wave 2's real routes: the tree on Let's Go's own tree spot shut nothing; FireRed's shut the way to one behind it."""
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    z = zone([spot("t:0", "cut_tree", (1, 6))], walked=wall({5}))
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6)}, {"npc:2": "t:0"}, [])
+    lines.lay(fr, z, plan, wall({3}), (0, 7), (0, 7))
+    assert plan.cells["npc:2"] == (5, 3) and "npc:2" not in plan.spot_of
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (1, 6)}, {"npc:2": "t:0"}, [])
+    lines.lay(fr, zone([], walked=wall({4, 5})), plan, wall({3}), (0, 7), (0, 7))
+    assert plan.cells["npc:2"] == (1, 6), "no one cell shuts a way two wide: left, and the check says it"
+
+
+def test_a_tree_that_shuts_the_same_way_where_it_is_stays():
+    fr = place(npcs=[npc(1, (6, 1)), npc(2, (3, 3), graphics="OBJ_EVENT_GFX_CUT_TREE")])
+    plan = anchors.Anchored({"npc:1": (6, 1), "npc:2": (5, 3)}, {"npc:2": "t:0"}, [])
+    lines.lay(fr, zone([spot("t:0", "cut_tree", (5, 3))], walked=wall({5})), plan, wall({3}), (0, 7), (0, 7))
+    assert plan.cells["npc:2"] == (5, 3) and plan.spot_of == {"npc:2": "t:0"}

@@ -34,10 +34,37 @@ def _runs(walked):
     return sorted(out, key=lambda r: (len(r), min(r)))
 
 
+def _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges):
+    """A cut tree or a boulder shuts what it shut in FireRed: the same anchored things apart with it, joined without it. Where
+    Let's Go's own spot does not, it goes to the nearest one walked cell that does; none: it stays, and the check says so."""
+    for block in (e for e in found if e["kind"] in checks.BLOCKS and e["id"] in plan.cells):
+        parted = _parted(fr_walked, fr_ledges, {block["at"]}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
+        there = {e["id"]: plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
+        here = plan.cells[block["id"]]
+
+        def parts(cell):
+            return _parted(zone["walked"], zone.get("ledges"), {cell}, tuple(zone_entrance), there) == parted
+
+        if not parted or parts(here):
+            continue
+        doors = [tuple(zone_entrance)] + [plan.cells[e["id"]] for e in found if e["kind"] == "warp" and e["id"] in plan.cells]
+        taken = set(plan.cells.values()) | set(doors) | {(x + dx, y + dy) for x, y in doors for dx, dy in anchors.STEPS}  # never on a doorstep
+        def narrow(c):  # the way's own narrow place first, then the nearest
+            open_sides = sum((c[0] + dx, c[1] + dy) in zone["walked"] for dx, dy in anchors.STEPS)
+            return (open_sides, abs(c[0] - here[0]) + abs(c[1] - here[1]), c[1], c[0])
+
+        near = sorted(zone["walked"] - taken, key=narrow)
+        cell = next((c for c in near if parts(c)), None)
+        if cell:
+            plan.cells[block["id"]] = cell
+            plan.spot_of.pop(block["id"], None)
+
+
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]."""
     found = anchors.events(place)
     others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS]
+    _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)
     ways = _ways([s for s in zone["spots"] if s["kind"] == "trigger"])
     out = []
     for line in (line for line in checks._lines(found) if line[0]["kind"] == "trigger"):
