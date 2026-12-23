@@ -647,7 +647,7 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
     }
     if needs_tools {
         cx.activity("Cleaning up", None);
-        let _ = std::fs::remove_dir_all(&work);
+        clear_work(&work);
     }
     if !work.exists() {
         let _ = std::fs::remove_file(work_note());
@@ -675,6 +675,13 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
             false
         }
     }
+}
+
+/// The work folder's removal at the end of a run. A part that failed or was cancelled leaves what its importers made whole, so that goes into the
+/// install first (D-1426); after a run that ended well `goes_on::end` has taken the marker away and nothing is kept.
+fn clear_work(work: &Path) {
+    crate::goes_on::keep(work);
+    let _ = std::fs::remove_dir_all(work);
 }
 
 /// Large temporary files go where there is room: the temp folder, else next to the install.
@@ -4419,6 +4426,33 @@ mod tests {
             assert_eq!(have(&to), left, "scenery {scenery}, rooms {rooms}");
         }
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// D-1426: a part that ends with an error, or a cancel, goes on to the run's own cleanup: what was made whole must outlive it.
+    #[test]
+    fn a_part_that_fails_or_a_cancel_keeps_what_was_made_and_the_next_run_takes_it() {
+        let t = crate::testdir::TestDir::new("fail-keeps");
+        let (install, work) = (t.path().join("install"), t.path().join("work"));
+        std::fs::create_dir_all(install.join(crate::romfs_cache::FOLDER)).unwrap();
+        let scenery = ["importer", "repo", "rust-prototype", "assets", "letsgo"].iter().fold(work.clone(), |p, s| p.join(s));
+        let stamp = crate::goes_on::stamp("game", &["a.py"], None, None);
+        let made = || {
+            std::fs::create_dir_all(scenery.join("rooms/.made")).unwrap();
+            std::fs::write(scenery.join("pallet_0.glb"), b"whole map").unwrap();
+            std::fs::write(scenery.join("rooms/.made/bedroom.json"), b"{}").unwrap();
+            crate::goes_on::begin(&work, &install, &stamp);
+        };
+        made();
+        super::clear_work(&work);
+        assert!(!work.exists());
+        let next = t.path().join("next");
+        assert!(crate::goes_on::take(&install, &stamp, &next), "the work of a run that failed is gone");
+        assert_eq!(std::fs::read(next.join("letsgo/pallet_0.glb")).unwrap(), b"whole map");
+        // A run that ended well: nothing is kept.
+        made();
+        crate::goes_on::end(&work, &install);
+        super::clear_work(&work);
+        assert!(!work.exists() && !crate::goes_on::take(&install, &stamp, &t.path().join("after")));
     }
 
     #[test]
