@@ -147,3 +147,10 @@ Let's Go's pairs are (112,113), (110,111), (20,21), (10,13), (22,23); records of
 look z 13, fov 7, look x 5, node 4, ease 3, to 2; it stands nearer in 26, farther in 12, as far in 13; lower in 11, higher in 6;
 it is never mirrored as a rule (same side of x in all 51). No field of a record says which plays: the choice is the game's code's.
 The player takes the lower.
+
+What the files do say: (20,21) is mirrored (angles and places with their signs turned; one particle file of 21 is the 20 one's
+name with `_Reverse`), and moves hold 20/21 beside 110 to 113, so the side is the pair (20,21) and the hundreds are not the side.
+Reading, off until `'side'` is in `lg.CONFIRMED`: 20 plays when the player's side uses the move, 21 when the foe's does (`user` 0
+and 1 on the steps, in place of `variant`). (110,111) stand mostly on whom the user is (`who` 0), (112,113) mostly on the
+target (`who` 1), and neither mirrors: a thing of the Pokemon shown (its size is the likeliest) that no field of the record names
+and whose direction the files do not settle: the second stands nearer about twice as often as farther, not always.

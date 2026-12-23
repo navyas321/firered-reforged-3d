@@ -31,6 +31,8 @@ pub struct Step {
     pub file: String,
     pub scale: Option<[f32; 3]>,
     pub variant: u32,
+    /// The one side of the user this step plays for (0 the player's, 1 the foe's); none: both.
+    pub user: Option<u32>,
     pub srate: f32,
     pub erate: f32,
     pub on: u32,
@@ -269,6 +271,8 @@ pub struct Made {
     animated: Vec<String>,
     states: HashMap<String, Vec<String>>,
     looks: HashMap<String, HashMap<String, Look>>,
+    /// The move as a foe plays it, where a step of it is for one side.
+    foe: Option<Box<Made>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -554,6 +558,20 @@ fn births(e: &Emitter, start: f32, frame: f32, last: f32) -> Vec<(u32, f32)> {
 
 impl Made {
     pub fn parse(text: &str) -> Result<Made, String> {
+        let mut made = Made::parse_for(text, 0)?;
+        let foe = Made::parse_for(text, 1)?;
+        if foe.steps.iter().chain(&made.steps).any(|s| s.user.is_some()) {
+            made.foe = Some(Box::new(foe));
+        }
+        Ok(made)
+    }
+
+    /// The move as the battler who uses it plays it (FireRed's numbers: odd ones are the foe's).
+    pub fn seen_by(&self, user: usize) -> &Made {
+        self.foe.as_deref().filter(|_| user & 1 == 1).unwrap_or(self)
+    }
+
+    fn parse_for(text: &str, user: u32) -> Result<Made, String> {
         let file: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if file.format != 1 {
             return Err(format!("format {}", file.format));
@@ -569,7 +587,8 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks })
+        steps.retain(|s| s.user.is_none_or(|u| u == user));
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks, foe: None })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -1191,6 +1210,21 @@ pub fn plays(move_id: &str, charging: bool) -> Option<&'static Made> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_said_for_one_side_plays_only_when_that_side_uses_the_move() {
+        let made = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":100,"steps":[
+                {"at":0,"to":90,"do":"particle","handle":1,"file":"plain.ptcl","user":0},
+                {"at":0,"to":90,"do":"particle","handle":1,"file":"mirrored.ptcl","user":1},
+                {"at":0,"to":90,"do":"particle","handle":2,"file":"both.ptcl"}]}}"#,
+        )
+        .unwrap();
+        let files = |m: &Made| m.steps.iter().map(|s| s.file.clone()).collect::<Vec<_>>();
+        assert_eq!(files(made.seen_by(0)), ["plain.ptcl", "both.ptcl"]);
+        assert_eq!(files(made.seen_by(3)), ["mirrored.ptcl", "both.ptcl"]);
+        assert_eq!(files(made.seen_by(2)), files(&made));
+    }
 
     fn made() -> Made {
         Made::parse(

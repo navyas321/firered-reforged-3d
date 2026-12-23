@@ -182,7 +182,7 @@ pub(super) fn draw(
         made.meshes.clear();
     }
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
-    let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
+    let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
         for mut ch in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {

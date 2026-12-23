@@ -129,3 +129,14 @@ def test_a_reading_from_the_files_alone_reads_nothing_until_its_number_is_confir
         {'at': 20, 'to': 20, 'do': 'model_mode', 'handle': 5, 'mode': 15, 'on': 1, 'likely': True},
         {'at': 20, 'to': 20, 'do': 'model_speed', 'handle': 5, 'speed': 0.9, 'likely': True},
         {'at': 170, 'to': 170, 'do': 'visible_others', 'visible': 1, 'likely': True}]
+
+
+def test_a_move_that_says_two_things_by_the_side_gives_each_side_its_own_once_that_is_confirmed(monkeypatch):
+    particle = dict(op=0x36, words=(0, 0, 2, 6, 0))
+    data = timeline(record(49, 84, 0x14000C, text='data:/bin/battle/waza/particle/ew999/ew999_horn.ptcl', **particle),
+                    record(49, 84, 0x15000C, text='data:/bin/battle/waza/particle/ew999/ew999_horn_Reverse.ptcl', **particle),
+                    record(90, 99, 0x15000D, text='data:/bin/battle/waza/particle/ew999/ew999_lone.ptcl', **particle))
+    said = lambda: [(s['file'][6:-5], s.get('variant'), s.get('user')) for s in lg.read(data, 999)['steps']]
+    assert said() == [('horn', 20, None), ('horn_Reverse', 21, None), ('lone', 21, None)]
+    monkeypatch.setattr(lg, 'CONFIRMED', ('side',))
+    assert said() == [('horn', None, 0), ('horn_Reverse', None, 1), ('lone', 21, None)]
