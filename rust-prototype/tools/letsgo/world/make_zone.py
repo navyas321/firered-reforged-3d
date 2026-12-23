@@ -891,20 +891,29 @@ def dressed(zone, dress, taken=()):
     return out
 
 
+# A market stall's goods (`walls`): the letter -> Let's Go's own thing that looks like FireRed's tile (a room zone, its part), one object on the
+# floor about a cell wide; Let's Go has no thin post, so the awning's pole is made by rule (made_gates).
+GOODS = {'m': ('t005r0101', 'box01_1'), 'o': ('t004r0101', 'pot_01'), 'n': ('r005r0101', 'plant01_bowl01'), 'i': ('by rule', 'stall_pole')}
+
+
 def goods(zone, pieces, log):
-    """(pieces, files, cells taken) for a market stall's goods (`walls` 'm'): Let's Go's own Mart display case on each cell (R15). Without the
+    """(pieces, files, cells taken) for a market stall's goods: GOODS' thing on each cell, shrunk to the cell where wider (R15). Without the
     part the cells stay to dressed()'s wall block."""
-    cells = [(x, z) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == 'm']
-    made = cells and pieces.part(*made_furniture.FROM[0x82])
-    if not made:
-        if cells:
-            log('world: %s: no display case for the stall\'s goods' % zone.get('zone'))
-        return [], set(), set()
-    uri, used, wide, _ = made
-    scale = min(1, round(1 / wide, 4)) if wide else 1
+    out, files, taken = [], set(), set()
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
-    out = [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
-    return out, {uri, *used}, set(cells)
+    for letter, asked in GOODS.items():
+        cells = [(x, z) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == letter]
+        made = cells and (pieces.by_rule(asked[1]) if asked[0] == 'by rule' else pieces.part(*asked))
+        if not made:
+            if cells:
+                log('world: %s: no %s of %s for the stall\'s goods' % (zone.get('zone'), asked[1], asked[0]))
+            continue
+        uri, used, wide, _ = made
+        scale = min(1, round(1 / wide, 4)) if wide else 1
+        out += [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
+        files |= {uri, *used}
+        taken |= set(cells)
+    return out, files, taken
 
 
 def plain_dress(world):

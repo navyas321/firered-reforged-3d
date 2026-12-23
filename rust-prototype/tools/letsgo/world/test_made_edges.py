@@ -150,5 +150,6 @@ def test_the_last_houses_shops_pillars_and_cliff_feet_are_named_and_a_stall_s_go
     assert wall_kinds.of(place('secondary/sevii_islands_45', 0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9), ['######']) == ['rrrrrr']
     assert wall_kinds.of(place('secondary/sevii_islands_45', 0x30a), ['#']) == ['w']
     assert wall_kinds.of(place('secondary/sevii_islands_67', 0x310, 0x313), ['##']) == ['tt']
-    # the stall's goods were '?' until the order to stand them as a stall (R15: nothing of FireRed's is dropped): a letter of their own
-    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x2a0, 0x2ab, 0x2b3, 0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc), ['########']) == ['mmmmmmmm']
+    # the stall's goods were '?' until the order to stand them as a stall (R15), each tile the thing that looks like it: crate 'm', pot 'o',
+    # flower tub 'n', pole 'i'
+    assert wall_kinds.of(place('secondary/sevii_islands_123', 0x2a0, 0x2ab, 0x2b3, 0x2b8, 0x2b9, 0x2ba, 0x2bb, 0x2bc), ['########']) == ['mmmioino']
