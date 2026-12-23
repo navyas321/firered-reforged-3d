@@ -104,8 +104,23 @@ fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
 /// person of the map by that name, as their talk names them; a name nobody on the map has takes the place of another person's. A box with
 /// no speaker (a sign, the game's own line) stays without one unless the line's name is a person's there.
 fn line_speaker(page: &str, map: &firered_native_prototype::Map, names: &[String; 2], rule: &str) -> String {
-    let _ = (page, map, names);
-    rule.to_string()
+    let Some((said, _)) = page.split_once(": ") else { return rule.to_string() };
+    let rival = said.eq_ignore_ascii_case(&names[1]);
+    let capitals = said.len() <= 16 && said.chars().any(char::is_alphabetic) && said.chars().all(|c| c.is_uppercase() || " .'\u{2019}".contains(c));
+    if !rival && !capitals {
+        return rule.to_string();
+    }
+    let words = |name: &str| name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect::<Vec<_>>();
+    let line = words(said);
+    let there = map.npcs.iter().filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics))
+        .find(|n| { let person = words(&n.name); !line.is_empty() && line.iter().all(|w| person.contains(w)) });
+    match there {
+        Some(n) => n.name.clone(),
+        None if rule.is_empty() => String::new(),
+        // As the names over the box are written: "OAK" is "Oak"; the rival's own name stays as the player wrote it.
+        None if rival => names[1].clone(),
+        None => line.iter().map(|w| w.chars().enumerate().map(|(i, c)| if i == 0 { c.to_uppercase().to_string() } else { c.to_string() }).collect::<String>()).collect::<Vec<_>>().join(" "),
+    }
 }
 
 #[derive(Resource)]
