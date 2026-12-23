@@ -1,4 +1,4 @@
-"""Let's Go's sound points (placement list 21: the fountains of three towns and one gym), as a zone file writes them (`sounds`), and their
+"""Let's Go's sound points (placement list 21: the fountains of Cerulean, Celadon and Silph Co's lobby, and a box in the Vermilion gym), as a zone file writes them (`sounds`), and their
 waves and how far they carry as world/sounds.json and world/sounds/<wave>.wav.
 
 A point names the event that starts it and the one that stops it (System_Common.bnk). The sound is heard at the point, or anywhere in its
@@ -14,13 +14,15 @@ LIST = 21
 BANK = 'bin/sound/NX64/wwise/bank/System_Common.bnk'
 ATTENUATION = 14
 VOLUME = 0                  # the id of a sound's own volume among its values, in dB
+# Events no file says what they are: left silent until one does (the box in the Vermilion gym). The fountains' stand at the fountains.
+NOT_PLAYED = frozenset((0x6c281bff,))
 
 
 def placed(rows, origin):
     """The `sounds` of a zone from the rows of its list 21 (source.rows)."""
     out = []
     for row in rows:
-        if not row or 'sound' not in row:
+        if not row or 'sound' not in row or row['sound']['event'] in NOT_PLAYED:
             continue
         x, y, z = row['at']
         said = {'event': '%08x' % row['sound']['event'], 'at': [round(x / CELL - origin[0], 3), round(y / CELL, 3), round(z / CELL - origin[1], 3)]}
@@ -102,7 +104,7 @@ def make(romfs, world, log=print):
     from moves import wwise
     exe, bank = wwise.program(), os.path.join(romfs, *BANK.split('/'))
     if not exe or not os.path.isfile(bank):
-        log('world: no %s: the fountains and the gym are silent' % ('decoder for the sounds' if not exe else 'sound bank'))
+        log('world: no %s: the fountains are silent' % ('decoder for the sounds' if not exe else 'sound bank'))
         return
     with open(bank, 'rb') as f:
         banks = wwise.Banks([f.read()])

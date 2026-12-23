@@ -66,7 +66,7 @@ def maker(romfs, world, work, log, only=None):
     from world import made_effects
     made_effects.make(romfs, world, log=log)      # Let's Go's cave drips, mists, fires and jet, for every zone that places one
     from world import made_sounds
-    made_sounds.make(romfs, world, log=log)       # the fountains' and the gym's own sounds
+    made_sounds.make(romfs, world, log=log)       # the fountains' own sounds
 
 
 # FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
