@@ -640,6 +640,11 @@ fn under_water(glb: &[u8]) -> Option<std::collections::HashSet<Cell>> {
     Some(wet)
 }
 
+/// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
+pub fn solid_tops(_folder: &Path, _placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
+    Default::default()
+}
+
 /// Whether a GLB holds a motion of its own.
 pub fn animated(file: &Path) -> bool {
     let json = || -> Option<serde_json::Value> {
@@ -671,17 +676,15 @@ pub fn height_at(map: &Map, x: f32, z: f32) -> Option<f32> {
 mod tests {
     use super::*;
 
-    /// BUG-14ec6ab9: where the made model has its own water, FireRed's sheet is not drawn over it.
-    #[test]
-    fn a_model_s_own_water_says_which_cells_are_wet() {
-        // Two quads a cell each: Let's Go's water on (1, 0), plain ground on (0, 0).
-        let points: [[f32; 3]; 8] = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]];
-        let order: [u16; 6] = [0, 1, 2, 0, 2, 3];
+    /// Two quads of four points each, one a material, the second's node moved by `moved` ({} leaves it).
+    fn made_glb(points: &[[f32; 3]; 8], kinds: [u64; 2], moved: serde_json::Value) -> std::path::PathBuf {
         let mut bin: Vec<u8> = points.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         bin.extend(order.iter().flat_map(|v| v.to_le_bytes()));
         let prim = |from: usize, material: usize| serde_json::json!({"attributes": {"POSITION": from}, "indices": 2, "material": material});
-        let json = serde_json::json!({"meshes": [{"primitives": [prim(0, 0), prim(1, 1)]}], "nodes": [{"mesh": 0}],
-            "materials": [{"extras": {"lg": {"kind": 5}}}, {"extras": {"lg": {"kind": 0}}}],
+        let mut second = serde_json::json!({"mesh": 1});
+        second.as_object_mut().unwrap().extend(moved.as_object().unwrap().clone());
+        let json = serde_json::json!({"meshes": [{"primitives": [prim(0, 0)]}, {"primitives": [prim(1, 1)]}], "nodes": [{"mesh": 0}, second],
+            "materials": [{"extras": {"lg": {"kind": kinds[0]}}}, {"extras": {"lg": {"kind": kinds[1]}}}],
             "accessors": [{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"}, {"bufferView": 0, "byteOffset": 48, "componentType": 5126, "count": 4, "type": "VEC3"},
                 {"bufferView": 1, "componentType": 5123, "count": 6, "type": "SCALAR"}],
             "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 96}, {"buffer": 0, "byteOffset": 96, "byteLength": 12}]});
@@ -697,8 +700,32 @@ mod tests {
         glb.extend(u32::to_le_bytes(bin.len() as u32));
         glb.extend(u32::to_le_bytes(0x004E_4942));
         glb.extend(&bin);
-        let file = std::env::temp_dir().join(format!("fr3d-wet-{}.glb", std::process::id()));
+        let file = std::env::temp_dir().join(format!("fr3d-glb-{}.glb", crate::test_run_id()));
         std::fs::write(&file, glb).unwrap();
+        file
+    }
+
+    /// BUG-e16e9cc9: the highest solid point over each cell, from what is drawn: ground, and what stands on a moved node; water is not solid.
+    #[test]
+    fn a_zone_s_pieces_say_how_high_they_are_solid() {
+        // Ground over cells (0, 0) to (1, 1); a crown's quad written at height 0 over (1, 0), its node moved 5 up; water 9 up.
+        let points: [[f32; 3]; 8] = [[-0.5, 0., -0.5], [1.5, 0., -0.5], [1.5, 0., 1.5], [-0.5, 0., 1.5], [0.6, 0., -0.4], [1.4, 0., -0.4], [1.4, 0., 0.4], [0.6, 0., 0.4]];
+        let file = made_glb(&points, [0, 3], serde_json::json!({"translation": [0, 5, 0]}));
+        let folder = file.parent().unwrap();
+        let name = file.file_name().unwrap().to_str().unwrap().to_owned();
+        let stood = Placed { file: name, at: [2., 1., 0.], turn: 0., scale: [1.; 3] };
+        let tops = solid_tops(folder, std::slice::from_ref(&stood));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!((tops.get(&Cell(2, 0)), tops.get(&Cell(3, 0)), tops.get(&Cell(3, 1))), (Some(&1.), Some(&6.), Some(&1.)));
+    }
+
+    /// BUG-14ec6ab9: where the made model has its own water, FireRed's sheet is not drawn over it.
+    #[test]
+    fn a_model_s_own_water_says_which_cells_are_wet() {
+        // Two quads a cell each: Let's Go's water on (1, 0), plain ground on (0, 0).
+        let points: [[f32; 3]; 8] = [[1., 0., 0.], [2., 0., 0.], [2., 0., 1.], [1., 0., 1.], [0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]];
+        let order: [u16; 6] = [0, 1, 2, 0, 2, 3];
+        let file = made_glb(&points, [5, 0], serde_json::json!({}));
         let wet = wet_cells(&file);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(wet, [Cell(1, 0)].into());

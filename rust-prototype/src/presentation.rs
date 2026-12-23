@@ -6448,6 +6448,12 @@ pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, sce
     (lifted, boom.max(MIN_BOOM))
 }
 
+/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
+/// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
+pub(super) fn out_of_solid(_tops: &std::collections::HashMap<Cell, f32>, _target: Vec3, _angle: f32, pitch: f32, _boom: f32) -> f32 {
+    pitch
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -11477,5 +11483,26 @@ mod sway_seen_tests {
         let mut want = vec![seen, loading];
         want.sort();
         assert_eq!(swayed, want);
+    }
+}
+
+#[cfg(test)]
+mod solid_camera_tests {
+    use super::*;
+
+    /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
+    #[test]
+    fn the_camera_rises_out_of_a_solid_thing_and_is_not_moved_by_one_that_only_hides_him() {
+        let target = Vec3::new(5., 1.15, 5.);
+        let (pitch, boom) = (0.55, 10.5);
+        let eye = |pitch: f32| target + boom_direction(0., pitch) * boom;
+        let under = Cell(eye(pitch).x.round() as i32, eye(pitch).z.round() as i32);
+        let crown: std::collections::HashMap<Cell, f32> = (-1..=1).map(|d| (Cell(under.0, under.1 + d), eye(pitch).y + 0.5)).collect();
+        let raised = out_of_solid(&crown, target, 0., pitch, boom);
+        assert!(raised > pitch, "the angle is raised: {raised}");
+        let at = eye(raised);
+        assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
+        let cliff = [(Cell(5, 8), 4.)].into();
+        assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
     }
 }
