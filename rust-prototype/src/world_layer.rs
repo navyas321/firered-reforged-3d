@@ -2,7 +2,7 @@
 //! `layers/<zone>.json` takes FireRed's place id: its grid, heights, doors and joins stay the zone's, and FireRed's place gives its
 //! people, signs, hidden items, scripts, music and weather, each moved to the zone's cell the layer names. FireRed's warps are dropped:
 //! the zone's doors are the warps. The world alone is what stands with no layer.
-use crate::{Cell, Map, World, actors};
+use crate::{Cell, EAST, Map, NORTH, SOUTH, WEST, World, actors, route};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,6 +17,25 @@ pub struct Trigger {
     pub cells: Vec<Cell>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub struct WalkEnd {
+    pub from: Cell,
+    pub to: Cell,
+}
+
+/// One scripted walk of FireRed's, with its ends on the zone (FORM.md "A walk").
+#[derive(Clone, Debug, Deserialize)]
+pub struct Walk {
+    pub actor: u16,
+    /// The movement list's offset in field.json: the address `applymovement` names.
+    pub movement: u32,
+    pub kind: String,
+    #[serde(default)]
+    pub steps: Vec<String>,
+    #[serde(default)]
+    pub ends: Vec<WalkEnd>,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -29,6 +48,8 @@ pub struct Layer {
     /// `[FireRed x, y, zone x, z]`.
     #[serde(default)]
     pub named: Vec<[i32; 4]>,
+    #[serde(default)]
+    pub walks: Vec<Walk>,
 }
 
 /// What a laid world keeps of its layers (`World::laid`).
@@ -94,6 +115,36 @@ impl Laid {
     pub fn cell(&self, map: &Map, at: Cell) -> Cell {
         let Some(found) = self.known.get(&map.id).and_then(|k| plan_cell(k, at)) else { return at };
         walked_near(map, found).unwrap_or(found)
+    }
+
+    /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
+    /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
+    pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
+        let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
+        if walk.kind == "still" {
+            return None;
+        }
+        let map = world.map(place);
+        if walk.kind == "short" {
+            let mut at = from;
+            let free = walk.steps.iter().all(|s| {
+                let step = match s.as_str() {
+                    "up" => NORTH,
+                    "down" => SOUTH,
+                    "left" => WEST,
+                    "right" => EAST,
+                    _ => return false,
+                };
+                at = at.offset(step);
+                map.terrain_walkable(at)
+            });
+            if free {
+                return None;
+            }
+        }
+        let end = walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?;
+        let at = route::At { map: place.to_owned(), cell: from, elevation };
+        route::route(world, &at, place, Some(end.to))
     }
 
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
@@ -301,6 +352,57 @@ mod tests {
         let (zones, mut layers, present) = made();
         layers[1].firered = "town".into();
         assert!(lay(zones, layers, &present, &HashMap::new()).unwrap_err().contains("two zones"));
+    }
+
+    #[test]
+    fn a_scripted_walk_goes_to_its_end_on_the_zone() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 10, "kind": "still", "steps": [], "ends": []},
+            {"actor": 1, "movement": 20, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [0, 3]}]},
+            {"actor": 1, "movement": 30, "kind": "turn", "steps": ["up", "left"], "ends": [{"from": [0, 1], "to": [2, 3]}, {"from": [3, 3], "to": [3, 1]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let walk = |movement: u32, from: Cell| laid.walk(&world, "town", 1, movement, from, 3);
+        assert_eq!(walk(10, Cell(0, 1)), None, "a list with no step plays as it is");
+        assert_eq!(walk(20, Cell(0, 1)), None, "a short one whose cells are free");
+        let around = walk(20, Cell(4, 1)).unwrap();
+        assert_eq!(around.iter().fold(Cell(4, 1), |at, d| at.offset(*d)), Cell(0, 3), "its step would leave the zone: walked to the end instead");
+        let turn = walk(30, Cell(3, 3)).unwrap();
+        assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
+        assert_eq!(turn.len(), 2);
+        assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
+    /// Route 1's north end. It runs where FR3D_WORLD_ZONES names a made world that holds layers, and says so where none is named.
+    #[test]
+    fn the_made_world_with_the_layer_on_is_walked_to_route_1() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let made = crate::world_zone::read(&folder).unwrap();
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let (room, bed) = (laid.place_of(&made.start.0).to_owned(), made.start.1);
+        let map = world.map("route1");
+        let north = (0..map.height() as i32).find(|y| (0..map.width() as i32).any(|x| map.terrain_walkable(Cell(x, *y)))).unwrap();
+        let at = route::At { map: room.clone(), cell: bed, elevation: world.map(&room).elevation(bed) };
+        assert!((0..map.width() as i32).any(|x| route::route(&world, &at, "route1", Some(Cell(x, north))).is_some()), "no way from {room} {bed:?} to route1");
+        let mut actors = actors::Data::source();
+        laid.lay_actors(&mut actors);
+        for place in ["pallet", "route1", "home", "bedroom", "rival_home", "lab"] {
+            let zone = world.map(place);
+            for object in &actors.maps[place].objects {
+                assert!(zone.in_bounds(object.at), "{place}: person {} stands past the zone, at {:?}", object.local_id, object.at);
+            }
+            for coord in &actors.maps[place].coords {
+                assert!(zone.terrain_walkable(coord.at), "{place}: the trigger of {} is on a cell nobody walks, {:?}", coord.script, coord.at);
+            }
+        }
     }
 
     #[test]
