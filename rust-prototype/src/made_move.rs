@@ -51,6 +51,8 @@ pub struct Step {
     pub ease: u32,
     /// A Pokemon's clips run this many times as fast.
     pub speed: f32,
+    /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
+    pub waves: Vec<String>,
     /// A shake: how many swings over its frames (guessed from Let's Go's own: it gives about six frames a swing), and which
     /// way (bits: 1 up and down, 2 sideways, 4 along; guessed).
     pub dec: f32,
@@ -521,6 +523,20 @@ impl Made {
         now
     }
 
+    /// The move's own sounds in hit `turn`'s look, as (seconds in, wave file); None unless it has some and every one is made
+    /// (our own cues play then).
+    pub fn own_sounds(&self, turn: u8) -> Option<Vec<(f32, String)>> {
+        let (from, to) = self.span(turn);
+        let mut out = Vec::new();
+        for s in self.steps.iter().filter(|s| s.what == "sound" && s.at >= from && s.at <= to) {
+            if s.waves.is_empty() {
+                return None;
+            }
+            out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone())));
+        }
+        Some(out).filter(|o| !o.is_empty())
+    }
+
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
@@ -788,7 +804,10 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
         let path = assets.join(format!("letsgo_effects/made/{number}.json"));
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
-            Ok(made) => {
+            Ok(mut made) => {
+                for wave in made.steps.iter_mut().flat_map(|s| s.waves.iter_mut()) {
+                    *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                }
                 out.insert(name, made);
             }
             Err(e) => eprintln!("{}: not read: {e}", path.display()),

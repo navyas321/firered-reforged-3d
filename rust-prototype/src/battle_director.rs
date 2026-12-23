@@ -206,6 +206,8 @@ pub(super) enum Ask {
     EffectAt(u16, i32),
     /// A move's sound already sounding slides to a pan (SE12PanpotControl).
     PanOf(u16, i32),
+    /// A made move's own wave, by its file.
+    Wave(String),
 }
 
 /// GetHPBarLevel's HP_BAR_RED (battle_interface.c): not full, and 1 to 9 of the bar's 48 pixels.
@@ -1964,7 +1966,11 @@ impl Player {
                     Some(launch) if release > launch => (release - launch).min(MAX_LAUNCH_WAIT_SECS),
                     _ => 0.,
                 };
-                self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay);
+                // A made move that brings its own sounds plays them, and none of ours.
+                match made.and_then(|m| m.own_sounds(turn)) {
+                    Some(theirs) => self.start_own_cues(theirs, delay),
+                    None => self.start_cues(&move_id, turn, side, if at_self { side } else { target }, delay),
+                }
                 use firered_native_prototype::big_moments::{self, Scenes};
                 // PLAIN (MO-26) plays the look at its own length: the step's wind-up and aftermath are taken out again.
                 let plain = self.battle_scenes == Scenes::Plain;
@@ -2124,6 +2130,17 @@ impl Player {
                 self.sounds.push(ask);
             } else {
                 self.later.push((delay + t.frame as f32 / firered_native_prototype::move_sounds::FRAMES_PER_SEC, ask));
+            }
+        }
+    }
+    /// A made move's own waves, each at its time from the look's start, as `start_cues` asks ours.
+    fn start_own_cues(&mut self, waves: Vec<(f32, String)>, delay: f32) {
+        self.look_cues = waves.len();
+        for (at, path) in waves {
+            if at + delay <= 0. {
+                self.sounds.push(Ask::Wave(path));
+            } else {
+                self.later.push((delay + at, Ask::Wave(path)));
             }
         }
     }
@@ -3170,6 +3187,7 @@ pub(super) fn play(sounds: &mut firered_native_prototype::sound::Sounds, data: &
         Ask::Cry { species, mode, pan } => sounds.cry(cry_species(data, &species)?, mode, pan),
         Ask::EffectAt(number, pan) => sounds.effect_number_at(number, pan),
         Ask::PanOf(number, pan) => sounds.set_effect_pan(number, pan),
+        Ask::Wave(path) => sounds.wave(&path),
     }
     Ok(())
 }

@@ -521,6 +521,8 @@ pub enum Request {
     Cry { species: u16, mode: CryMode, pan: i32 },
     /// m4aSongNumStop: an effect stopped.
     Stop(u16),
+    /// A made move's own wave, by its file.
+    Wave(String),
 }
 
 /// Hooks asked for by code that has no sound player at hand (a refusal decided deep inside a screen's own logic): they
@@ -566,6 +568,8 @@ pub struct FanfareWait {
 /// The sound player's logic, on the game's own clock.
 pub struct Sounds {
     bank: Bank,
+    /// Made moves' own waves already read, by path.
+    waves: HashMap<String, Option<Arc<Clip>>>,
     mixer: Mixer,
     /// Sixtieths of a second not yet stepped (`advance`).
     carry: f64,
@@ -602,6 +606,7 @@ impl Sounds {
     pub fn new(dir: Option<PathBuf>) -> Self {
         Self {
             bank: Bank::new(dir),
+            waves: HashMap::new(),
             mixer: Mixer::new(),
             carry: 0.0,
             frames60: 0,
@@ -681,6 +686,21 @@ impl Sounds {
             // The installed sounds are Setup's rendering: one without a file is a gap in it, said once, never a silence nobody hears.
             eprintln!("sound: {} ({number}) is asked for but not in the installed set", song_name(number).unwrap_or("?"));
         }
+    }
+    /// A made move's own wave (made_move.rs), from its file, at the effects' volume. One that does not read is silence.
+    pub fn wave(&mut self, path: &str) {
+        self.note(Request::Wave(path.to_string()));
+        let Some(clip) = self.waves.entry(path.to_string()).or_insert_with(|| std::fs::read(path).ok().and_then(|b| Clip::from_wav(&b)).map(Arc::new)).clone() else {
+            return;
+        };
+        if clip.rate > 0 {
+            let frames = (clip.frames() as u64 * u64::from(FRAMES_PER_SECOND)).div_ceil(u64::from(clip.rate)) as u32;
+            self.effect_left = self.effect_left.max(frames);
+        }
+        // Keys past FireRed's song numbers, one a file.
+        let key = path.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193)) | 0x8000_0000;
+        let gain = volume_gain(self.sound_volume);
+        self.mixer.play(Play { key, kind: Kind::Effect, clip, gain, pan: 0, semitones: 0.0, chorus: None, hold: None, release: 0, reverse: false });
     }
     /// The effects asked for whose file is not in the installed set, each once (empty when no set is installed at all).
     pub fn missing_sounds(&self) -> &std::collections::BTreeSet<u16> {
@@ -857,6 +877,7 @@ impl Sounds {
                 Request::Effect(n) => self.effect_number(n),
                 Request::Fanfare(n) => self.fanfare(n),
                 Request::Cry { species, mode, pan } => self.cry(species, mode, pan),
+                Request::Wave(path) => self.wave(&path),
                 Request::Stop(n) => {
                     self.note(Request::Stop(n));
                     self.mixer.stop_key(u32::from(n));
