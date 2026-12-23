@@ -382,6 +382,7 @@ pub(super) fn node_facts(
     nodes: &TourNodes,
     parents: &Query<&ChildOf>,
     owners: &Query<&presentation::LetsGoScene>,
+    _zones: &Query<&super::zone_scene::ZonePiece>,
     drawn: &HashSet<String>,
     camera_layers: &bevy::camera::visibility::RenderLayers,
     mesh_assets: &Assets<Mesh>,
@@ -437,7 +438,7 @@ pub(super) fn tour_counts(
     mut out: ResMut<SceneryLoaded>,
     nodes: TourNodes,
     parents: Query<&ChildOf>,
-    owners: Query<&presentation::LetsGoScene>,
+    (owners, zones): (Query<&presentation::LetsGoScene>, Query<&super::zone_scene::ZonePiece>),
     cameras: Query<(&Camera, Option<&bevy::camera::visibility::RenderLayers>), With<Camera3d>>,
     (mesh_assets, standard, field, images, server): (Res<Assets<Mesh>>, Res<Assets<StandardMaterial>>, Option<Res<Assets<letsgo_material::FieldMaterial>>>, Res<Assets<Image>>, Res<AssetServer>),
     gpu: Option<Res<super::cpu_copies::GpuMissing>>,
@@ -449,7 +450,7 @@ pub(super) fn tour_counts(
     let drawn: HashSet<String> = if s.world.map(&map).indoor { std::iter::once(map).collect() } else { presentation::in_view(&s.world, &map).0.into_iter().map(|(id, _)| id).collect() };
     let layers = cameras.iter().find(|(c, _)| c.is_active).and_then(|(_, l)| l.cloned()).unwrap_or_default();
     let missing: HashSet<AssetId<Mesh>> = gpu.as_ref().map(|g| g.0.lock().map(|s| s.clone()).unwrap_or_default()).unwrap_or_default();
-    let facts = node_facts(&nodes, &parents, &owners, &drawn, &layers, &mesh_assets, &standard, field.as_deref(), &images, &server, &|id| off_gpu(id, &missing, &mesh_assets));
+    let facts = node_facts(&nodes, &parents, &owners, &zones, &drawn, &layers, &mesh_assets, &standard, field.as_deref(), &images, &server, &|id| off_gpu(id, &missing, &mesh_assets));
     out.tour = tally(&facts, format!("{layers:?}"));
 }
 
@@ -1259,26 +1260,29 @@ mod tests {
         node(&mut app, hidden_root, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::HIDDEN); // child of a hidden parent
         node(&mut app, shown, &mesh, &m_ok, Visibility::Hidden, InheritedVisibility::HIDDEN); // own flag hidden: not counted here
         node(&mut app, other_map, &mesh, &m_dropped, Visibility::Inherited, InheritedVisibility::VISIBLE); // another map: not counted
+        // A made zone's model and pieces are the place's scenery too: the line counted none of their meshes (BUG-7a1f75ef).
+        let zone = app.world_mut().spawn((super::super::zone_scene::ZonePiece(presentation::map_tag("pallet")), Visibility::Inherited, InheritedVisibility::VISIBLE)).id();
+        node(&mut app, zone, &mesh, &m_ok, Visibility::Inherited, InheritedVisibility::VISIBLE);
         let drawn: HashSet<String> = ["pallet".to_string()].into_iter().collect();
         let counts = app
             .world_mut()
-            .run_system_once(move |nodes: TourNodes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>, mesh_assets: Res<Assets<Mesh>>, standard: Res<Assets<StandardMaterial>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
-                tally(&node_facts(&nodes, &p, &o, &drawn, &RenderLayers::default(), &mesh_assets, &standard, None, &images, &server, &|_| false), "Layer0".into())
+            .run_system_once(move |nodes: TourNodes, p: Query<&ChildOf>, o: Query<&presentation::LetsGoScene>, z: Query<&super::super::zone_scene::ZonePiece>, mesh_assets: Res<Assets<Mesh>>, standard: Res<Assets<StandardMaterial>>, images: Res<Assets<Image>>, server: Res<AssetServer>| {
+                tally(&node_facts(&nodes, &p, &o, &z, &drawn, &RenderLayers::default(), &mesh_assets, &standard, None, &images, &server, &|_| false), "Layer0".into())
             })
             .unwrap();
         // The hidden root has no Mesh3d; the parent of the sixth node is the hidden_root, whose own flag is Hidden but the NODE's own flag is Inherited.
-        assert_eq!(counts.nodes, 6, "{counts:?}");
+        assert_eq!(counts.nodes, 7, "{counts:?}");
         assert_eq!(counts.meshes_missing, 1, "{counts:?}");
         assert_eq!(counts.materials_missing, 1, "{counts:?}");
         assert_eq!(counts.pictures_missing, 1, "a node with a dropped picture handle counts as missing: {counts:?}");
         assert_eq!(counts.pictures_loading, 1, "{counts:?}");
         assert_eq!(counts.pictures_failed, 0, "{counts:?}");
         assert_eq!(counts.hidden_by_parent, 1, "a child of a hidden parent counts as hidden by parent: {counts:?}");
-        assert_eq!(counts.not_in_view, 5, "the five shown nodes the view does not see: {counts:?}");
+        assert_eq!(counts.not_in_view, 6, "the six shown nodes the view does not see: {counts:?}");
         assert_eq!(counts.other_layers, 0, "{counts:?}");
         assert_eq!(
             tour_line("viridian-02", &counts),
-            "tour-log: viridian-02 meshes missing 1, meshes not on the GPU 0, materials missing 1, pictures missing 1 loading 1 failed 0, hidden by parent 1, not in view 5 (nodes 6, camera layers Layer0, nodes on other layers 0)"
+            "tour-log: viridian-02 meshes missing 1, meshes not on the GPU 0, materials missing 1, pictures missing 1 loading 1 failed 0, hidden by parent 1, not in view 6 (nodes 7, camera layers Layer0, nodes on other layers 0)"
         );
     }
 
