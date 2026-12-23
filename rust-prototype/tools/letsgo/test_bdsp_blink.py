@@ -95,3 +95,7 @@ def test_a_baked_eye_s_material_runs_to_its_end_holding_both_cells(monkeypatch):
     u, v = uvs[0]
     at = lambda v_: img.getpixel((0, int(v_ * img.size[1])))[0]
     assert du == 0.0 and at(v) == 0 and at(v + dv) == 120      # the open cell's colour, the shut one's two rows of the sheet away
+
+
+def test_an_eye_resting_on_the_shut_cell_is_given_no_key_so_no_blink_opens_it():
+    assert bu.material_blink(ANIM, Eye(7, CELLS), {'ColorUVTranslate': (0.0, 0.5)}) is None
