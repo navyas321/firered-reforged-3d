@@ -62,3 +62,9 @@ def test_a_sea_zone_is_come_into_over_its_water():
     """Route 21: the north end is water only; walked cells alone gave no edge there."""
     z = {"walked": {(2, 9)}, "water": {(1, 0), (2, 0), (3, 0)}, "spots": [], "joins": [{"to": "made_town", "side": "north"}]}
     assert zone_form.entrance(z, "made_town") == (2, 0)
+
+
+def test_a_movers_five_numbers_north_south_west_east_and_stop():
+    """Seen in Let's Go's own picture of Viridian's gym (D-1536): 0 north, 1 south, 2 west, 3 east, 4 stop."""
+    spots = [{"kind": "mover", "cell": [n, 0], "way": n, "type": 0} for n in range(5)]
+    assert {cell[0]: way for cell, (way, _) in zone_form.movers(spots).movers.items()} == {0: (0, -1), 1: (0, 1), 2: (-1, 0), 3: (1, 0), 4: None}
