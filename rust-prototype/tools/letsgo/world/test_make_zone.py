@@ -1156,6 +1156,21 @@ def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
         assert kind in table['made'] and entry['from'] == entry['rock']['from'] == own and entry['rock']['faces'] == [0, 90, 270]
 
 
+def test_the_maker_counts_every_place_it_passes_kept_ones_too(tmp_path, monkeypatch):
+    """Setup's bar moves by places: each place is counted once, one a stopped or earlier run made included."""
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    for name in ('a', 'b'):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], width=1, height=1, cells=['.'])))
+    counted = []
+    run = lambda: make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None, tick=lambda done, of: counted.append((done, of)))
+    run()
+    assert counted == [(1, 2), (2, 2)]
+    del counted[:]
+    run()
+    assert counted == [(1, 2), (2, 2)], 'the kept ones are counted'
+
+
 def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tmp_path, monkeypatch):
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
