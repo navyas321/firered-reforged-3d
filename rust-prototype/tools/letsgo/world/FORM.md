@@ -157,6 +157,7 @@ An added zone is `zones/<zone>.json` in exactly the form above, its model under 
 | `joins` | FireRed's connections: `offset` from FireRed's own connection offset |
 | `spots` | one for each FireRed event, on the event's own cell (`person`, `trainer`, `item`, `a`, `step`, `object`) and a `mover` for each current, spin or ice cell (ice: `type` 2, `way` 0 and unused; one slides on the way one stepped and is put down on the first cell past the ice) |
 | `source` | absent |
+| `spots` of kind `heal` | on a place FireRed wakes one in that is no copy of a Let's Go room (One Island's Center): the cell of the game's `respawns`, facing north |
 | `forms` | only where FireRed gives the place other layouts (the Trainer Tower floors' `doubles` and `knockout`, Seafoam's stopped current, the dug-out tunnel): `{"<FireRed layout name>": {"cells": [...]}}`, same size; the game walks that grid while the story has that layout on, and the model for it is the maker's (`models/<zone>@<name>.glb`) |
 
 A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house) is a copy of that zone's file under the FireRed name: the same keys, only `zone`, `area` and the doors' `to` and `arrive` differ.

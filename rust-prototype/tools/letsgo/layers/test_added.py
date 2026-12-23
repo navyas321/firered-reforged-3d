@@ -1,4 +1,6 @@
 """The maker of added zones, first piece: a place Let's Go lacks, made of FireRed's own cells in the form of any zone."""
+import json
+
 import anchors
 import zone_form
 from added import make
@@ -163,3 +165,12 @@ def test_a_made_place_s_furniture_answers_on_its_own_cells():
     behaviors[3] = 0x81
     fr = dict(PLACE, behaviors=behaviors)
     assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"] == [{"cell": [3, 0], "behavior": 0x81}]
+
+
+def test_a_place_one_wakes_in_has_a_heal_spot_where_firered_wakes(tmp_path):
+    (tmp_path / "index.json").write_text('{"format": 1, "zones": [], "areas": {}}', encoding="utf-8")
+    make.write(str(tmp_path), [PLACE], {"floor": "f", "light": "l"}, heals={"made_house": (2, 3)})
+    zone = json.loads((tmp_path / "zones" / "made_house.json").read_text(encoding="utf-8"))
+    (spot,) = [s for s in zone["spots"] if s["kind"] == "heal"]
+    assert spot == {"id": "made_house:heal:0", "kind": "heal", "cell": [2, 3], "at": [2.5, 0.0, 3.5], "facing": "north"}
+    assert not [s for s in make.zone(PLACE, {"floor": "f", "light": "l"})["spots"] if s["kind"] == "heal"]
