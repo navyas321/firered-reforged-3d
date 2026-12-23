@@ -16,8 +16,11 @@ pub const CANCELLED: &str = "Cancelled.";
 pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to add.";
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
 pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py", "import_sound.py", "import_item_icons.py"];
-/// Room the unpacked Let's Go game needs besides the two program files copied out of the NSPs.
-const LETSGO_UNPACKED: u64 = 6 << 30;
+/// What Let's Go's import makes, on the drive at once: the scenery and rooms (3,247 MiB) and the models (1,478 MiB) of a 1.3.3 install. An update
+/// holds the same in the work folder, as a copy of what the game has.
+const LETSGO_MADE: u64 = (3_247 + 1_478) << 20;
+/// Over the parts: what is made grows a little with a version, and Windows keeps writing beside Setup.
+const LETSGO_SPARE: u64 = 1 << 30;
 
 #[derive(Clone, Debug)]
 pub struct LetsGo {
@@ -264,7 +267,7 @@ fn start_job(mut plan: Plan, remember: bool, repaint: impl Fn() + Send + 'static
         let mut s = st.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Err(panic) = outcome {
             let detail = panic_text(&*panic);
-            let message = format!("Setup stopped unexpectedly. Run it again; what happened is in {}.", trail_path().display());
+            let message = UNEXPECTED_STOP.to_string();
             let mut stopped = false;
             for p in s.parts.iter_mut() {
                 match p.state {
@@ -887,8 +890,32 @@ fn arg_hactool(cmd: &mut std::process::Command, work: &Path) {
     cmd.arg(a);
 }
 
+/// The disk refusal. `kept`: the unpacked files of the last run are there and are reused, so nothing is unpacked and the line says so.
+fn letsgo_space_message(kept: bool, need: u64) -> String {
+    let gb = need.div_ceil(1 << 30);
+    if kept {
+        return format!("There isn't enough free disk space. Let's Go needs about {gb} GB while its models are made; free up some space and try again.");
+    }
+    format!("There isn't enough free disk space. Unpacking Let's Go needs about {gb} GB while it unpacks; free up some space and try again.")
+}
+
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
-    lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size) + LETSGO_UNPACKED
+    letsgo_peak(letsgo_program(lg), false)
+}
+
+fn letsgo_program(lg: &LetsGo) -> u64 {
+    lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size)
+}
+
+/// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
+/// game is as large (4,282 MiB kept from 4,294 MiB of files). `kept`: the unpacked game of the last run is there already and is reused.
+///   - at the unpack: the copies of the program files and the unpacked game beside them;
+///   - while the models are made: the unpacked game (then kept in the install, moved, not copied) and what is made.
+/// What is made then goes into the game by a rename on the same drive (`move_into_place`); to another drive it is copied, and that copy asks
+/// for its own room (`replace_dir_with`).
+fn letsgo_peak(program: u64, kept: bool) -> u64 {
+    let (unpacking, unpacked) = if kept { (0, 0) } else { (2 * program, program) };
+    unpacking.max(unpacked + LETSGO_MADE) + LETSGO_SPARE
 }
 
 /// `existing`: the folder already held files (an update, a repair, or a kept save). Its copy step
@@ -1451,13 +1478,25 @@ fn hide_paths(line: &str) -> String {
     out
 }
 
+const UNEXPECTED_STOP: &str = "Setup stopped unexpectedly. Run Setup again; what happened is written in its log.";
+
 /// The player's message when the Let's Go importer stopped: the sentence it always was, and the area the stage that failed builds, in plain words
 /// ("It stopped while building the rooms."). The stage is the one import_all.py names as failed (some run at the same time); when it names none, the
 /// stage that began and did not end; the sentence alone when no stage began.
 fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
     let base = "Setup couldn't build the Let's Go models from your game files.";
     let named = stop.and_then(|s| s.script.as_deref()).and_then(|script| STAGES.iter().find(|(file, _)| *file == script)).map(|(_, area)| *area);
-    match named.or_else(|| stop.and_then(|s| letsgo_stage_of(&s.stages, scripts, false)).map(|(_, area)| area)) {
+    let area = named.or_else(|| stop.and_then(|s| letsgo_stage_of(&s.stages, scripts, false)).map(|(_, area)| area));
+    // A stop for memory or a full disk is no fault of the player's files: it says what it was and what to do.
+    let cause = stop.and_then(|s| s.cause.as_deref()).unwrap_or_default();
+    let building = area.unwrap_or("Let's Go");
+    if cause.starts_with("MemoryError") || cause.contains("ran out of memory") {
+        return format!("Setup ran out of memory while building the {building}. Close other programs and run Setup again.").replace("the Let's Go.", "Let's Go.");
+    }
+    if cause.contains("No space left on device") || cause.contains("[Errno 28]") || cause.contains("[WinError 112]") {
+        return format!("The disk filled up while Setup was building the {building}. Free some space and run Setup again.").replace("the Let's Go.", "Let's Go.");
+    }
+    match area {
         Some(area) => format!("{base} It stopped while building the {area}."),
         None => base.to_string(),
     }
@@ -1783,6 +1822,11 @@ fn tree_bytes(dir: &Path) -> std::io::Result<u64> {
     Ok(sum)
 }
 
+/// A file's own name, for a line the player reads (never the folders around it).
+fn file_name(path: &Path) -> std::borrow::Cow<'_, str> {
+    path.file_name().map_or_else(|| "a file".into(), |n| n.to_string_lossy())
+}
+
 /// `from` copied into `to`, file by file; a copy that fails says WHICH file (the one in `to`) and why.
 fn copy_tree(from: &Path, to: &Path, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -1792,7 +1836,7 @@ fn copy_tree(from: &Path, to: &Path, copy_file: &dyn Fn(&Path, &Path) -> std::io
         if entry.file_type().map_err(|e| format!("{}: {e}", entry.path().display()))?.is_dir() {
             copy_tree(&entry.path(), &dest, copy_file)?;
         } else {
-            copy_file(&entry.path(), &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+            copy_file(&entry.path(), &dest).map_err(|e| format!("{}: {e}", file_name(&dest)))?;
         }
     }
     Ok(())
@@ -1809,10 +1853,10 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
     }
     let (new, old) = (beside(to, ".new"), beside(to, ".old"));
     clear_earlier(to, &new, &old)?;
-    let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
+    let need = tree_bytes(from).map_err(|e| format!("Setup couldn't read what it had made ({e}). Run Setup again."))?;
     if let Some(free) = free.filter(|free| *free < need) {
         return Err(format!(
-            "There isn't enough free disk space to copy the imported files: they need about {} MB and {} MB are free on the game's drive. Your earlier files are still in place; free up some space and try again.",
+            "Not enough disk space to copy the imported files: they need about {} MB and {} MB are free. Your earlier files are still in place.",
             need.div_ceil(1 << 20),
             free / (1 << 20)
         ));
@@ -1823,9 +1867,9 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
         Err(e) => Err(format!("{}: {e}", new.display())),
     });
     if let Err(e) = copied {
-        let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The half copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+        let left = std::fs::remove_dir_all(&new).err().map(|_| " Setup deletes the half copy at the next run.").unwrap_or_default();
         return Err(format!(
-            "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again.{left}"
+            "Copying failed ({e}). Your earlier files are still in place; close programs using the game, check free space and try again.{left}"
         ));
     }
     swap_in(&new, to, &old)
@@ -1833,13 +1877,13 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
 
 fn clear_earlier(to: &Path, new: &Path, old: &Path) -> Result<(), String> {
     if new.exists() {
-        std::fs::remove_dir_all(new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
+        std::fs::remove_dir_all(new).map_err(|e| format!("Setup couldn't clear an earlier half copy ({e}). Close any program using the game and try again."))?;
     }
     if old.exists() {
         if to.exists() {
-            std::fs::remove_dir_all(old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
+            std::fs::remove_dir_all(old).map_err(|e| format!("Setup couldn't clear an earlier old copy ({e}). Close any program using the game and try again."))?;
         } else {
-            std::fs::rename(old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+            std::fs::rename(old, to).map_err(|e| format!("Setup couldn't put your earlier files back ({e}). Close any program using the game and try again."))?;
         }
     }
     Ok(())
@@ -1850,15 +1894,15 @@ fn swap_in(new: &Path, to: &Path, old: &Path) -> Result<(), String> {
     let had = to.exists();
     if had {
         if let Err(e) = std::fs::rename(to, old) {
-            let left = std::fs::remove_dir_all(new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
-            return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.{left}", to.display()));
+            let left = std::fs::remove_dir_all(new).err().map(|_| " Setup deletes the new copy at the next run.").unwrap_or_default();
+            return Err(format!("Setup couldn't put the new files in ({e}). Your earlier files are still in place; close programs using the game and try again.{left}"));
         }
     }
     if let Err(e) = std::fs::rename(new, to) {
         let back = if had { std::fs::rename(old, to).err() } else { None };
         return Err(match back {
-            None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
-            Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
+            None => format!("Setup couldn't put the new files in ({e}). {}try again.", if had { "Your earlier files are still in place; " } else { "" }),
+            Some(r) => format!("Setup couldn't put the new files in ({e}) or your earlier ones back ({r}). The next run of Setup puts them back."),
         });
     }
     // The new files are in place: the import worked. The old copy is deleted last and only when there was one (a first install has none to
@@ -1994,17 +2038,20 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
     // Pokémon into models.
     let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms"), made("letsgo_people") || made("letsgo_pokemon"));
-    let need = letsgo_space(lg);
+    // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
+    let cache = crate::romfs_cache::Cache::new(dir);
+    let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
+    let fingerprint = crate::romfs_cache::fingerprint(&sources).ok();
+    let kept = fingerprint.as_deref().and_then(|f| cache.lookup(f));
+    // With the unpacked game already there, the program copies and a second unpacked game are not asked for.
+    let need = letsgo_peak(letsgo_program(lg), kept.is_some());
     // The reading of Brilliant Diamond's files beside this import needs its own room as well: both are asked for at once, and short of both it is not
     // started (no new refusal: the part reads after, with its own check, as it always did).
     if system::free_space(work).is_some_and(|free| free < need + BDSP_READ_IN_PLACE) {
         beside.end();
     }
     if system::free_space(work).is_some_and(|free| free < need) {
-        return Err(format!(
-            "There isn't enough free disk space. Unpacking Let's Go needs about {} GB while it unpacks; free up some space and try again.",
-            need.div_ceil(1 << 30)
-        ));
+        return Err(letsgo_space_message(kept.is_some(), need));
     }
     let lgdir = work.join("letsgo");
     // hactool turns the paths it is given into UTF-16 assuming UTF-8, but Windows hands it the
@@ -2015,11 +2062,6 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     let base_nca = lgdir.join("game.nca");
     let update_nca = lgdir.join("update.nca");
     let work_romfs = lgdir.join("romfs");
-    // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
-    let cache = crate::romfs_cache::Cache::new(dir);
-    let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
-    let fingerprint = crate::romfs_cache::fingerprint(&sources).ok();
-    let kept = fingerprint.as_deref().and_then(|f| cache.lookup(f));
     let result = (|| {
       let romfs = if let Some(kept) = kept {
         cx.mark("Let's Go: unpacked files kept from the last run are the same: reused");
@@ -2127,7 +2169,14 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
                 cx.activity(&text, Some(high));
             }
         }, beside)
-        .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), scripts) })?;
+        .map_err(|e| {
+            if e == CANCELLED {
+                return e;
+            }
+            // What the next run goes on from: nothing of this part but the unpacked game, when it is kept.
+            let again = if fingerprint.as_deref().and_then(|f| cache.lookup(f)).is_some() { " The next run starts over, without unpacking." } else { "" };
+            format!("{}{again}", letsgo_stop_message(cx.stop.as_ref(), scripts))
+        })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
         cx.mark("Let's Go: copying what was made into the game's folder");
@@ -2587,6 +2636,55 @@ mod tests {
     }
 
     use super::*;
+
+    /// A stop for memory or a full disk says so (before: "couldn't build the Let's Go models from your game files", as if the files were bad), and no
+    /// stop or disk message runs past two lines of the window.
+    #[test]
+    fn a_stop_says_why_in_two_lines() {
+        let stop = |cause: &str| Stop { stages: "== import_letsgo_rooms.py".into(), script: Some("import_letsgo_rooms.py".into()), cause: Some(cause.into()) };
+        let memory = letsgo_stop_message(Some(&stop("MemoryError: rooms: PalletTown ran out of memory: close other programs (a browser, a game) and run Setup again")), &[]);
+        assert_eq!(memory, "Setup ran out of memory while building the rooms. Close other programs and run Setup again.");
+        let disk = letsgo_stop_message(Some(&stop("OSError: [Errno 28] No space left on device")), &[]);
+        assert_eq!(disk, "The disk filled up while Setup was building the rooms. Free some space and run Setup again.");
+        let mut all = vec![memory, disk, UNEXPECTED_STOP.to_string(), quiet_line(999), letsgo_space_message(true, 99 << 30), letsgo_space_message(false, 99 << 30)];
+        for (file, _) in STAGES {
+            let s = Stop { stages: format!("== {file}"), script: Some(file.into()), cause: None };
+            all.push(format!("{} The next run starts over, without unpacking.", letsgo_stop_message(Some(&s), &[])));
+        }
+        let guard = crate::testdir::TestDir::new("copy-text");
+        let (from, to) = (guard.path().join("made"), guard.path().join("game/assets/letsgo"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("pallet_town_things.glb"), b"glb").unwrap();
+        all.push(replace_dir_with(&from, &to, Some(1), &|a, b| std::fs::copy(a, b)).unwrap_err());
+        let failed = replace_dir_with(&from, &to, None, &|_, _| Err(std::io::Error::other("in use by another program"))).unwrap_err();
+        assert!(failed.contains("pallet_town_things.glb") && !failed.contains("copy-text"), "the file's own name, no folder: {failed}");
+        all.push(failed);
+        let longest = all.iter().max_by_key(|m| m.chars().count()).unwrap();
+        assert!(longest.chars().count() <= 170, "{} letters: {longest}", longest.chars().count());
+    }
+
+    /// An update that reuses the kept unpacked game unpacks nothing: its disk refusal does not say it does.
+    #[test]
+    fn a_reused_unpack_is_not_called_an_unpack_by_the_disk_refusal() {
+        assert!(letsgo_space_message(false, 11 << 30).contains("needs about 11 GB while it unpacks"));
+        let kept = letsgo_space_message(true, 11 << 30);
+        assert!(kept.contains("needs about 11 GB") && !kept.contains("unpack"), "{kept}");
+    }
+
+    /// The figure is the sum of the parts on the drive at the worst moment, for the real files' 4,294 MiB of program: a first install, a run that
+    /// reuses the kept unpacked game, and files so large that the unpack itself is the worst moment.
+    #[test]
+    fn lets_gos_disk_figure_is_counted_from_the_parts() {
+        let program = 4_294u64 << 20;
+        // Nothing kept: the unpacked game and what is made are more than the two copies at the unpack.
+        assert_eq!(letsgo_peak(program, false), program + LETSGO_MADE + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 10);
+        // The unpacked game is kept: only what is made.
+        assert_eq!(letsgo_peak(program, true), LETSGO_MADE + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 6);
+        // Larger program files: the unpack is the peak.
+        assert_eq!(letsgo_peak(8 << 30, false), (16 << 30) + LETSGO_SPARE);
+    }
 
     /// The free-disk check asks for what the stage holds at its peak: the copies of the program files and the unpacked game beside them
     /// (12.4 GB for the real files), never only the copies.
