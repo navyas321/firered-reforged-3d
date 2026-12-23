@@ -217,6 +217,10 @@ pub struct Stage {
     pub offset: [[f32; 3]; 2],
     pub scale: [[f32; 3]; 2],
     pub visible: [bool; 2],
+    /// Each Pokemon's turn from the way it faces, radians about x (lean), y and z.
+    pub turn: [[f32; 3]; 2],
+    /// Whether the trainers are seen.
+    pub trainers: bool,
     /// How many times as fast each Pokemon's clip runs (1: its own pace; 0: it stands frozen).
     pub speed: [f32; 2],
     /// Whether the Pokemon that are neither are seen.
@@ -481,7 +485,7 @@ impl Made {
 
     /// The screen and the two Pokemon at a frame. `anchor` as in `sprites`.
     pub fn stage(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Stage {
-        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], others: true };
+        let mut out = Stage { tint: [0.; 4], on_backdrop: false, wash: [[0.; 4]; 2], offset: [[0.; 3]; 2], scale: [[1.; 3]; 2], visible: [true; 2], speed: [1.; 2], turn: [[0.; 3]; 2], trainers: true, others: true };
         let (mut back, mut back_on, mut fade) = ([0.; 4], true, [0.; 4]);
         // A colour given in parts of 255 (Brilliant Diamond's fades) or of 1.
         let share = |v: f32| if v > 1. { v / 255. } else { v };
@@ -505,6 +509,13 @@ impl Made {
                 "visible" => out.visible[who] = s.visible != 0,
                 "visible_others" => out.others = s.visible != 0,
                 "motion_speed" => out.speed[who] = s.speed.max(0.),
+                "trainers" => out.trainers = s.visible != 0,
+                // Degrees in the file; a relative turn goes on from where it stands. Which way each angle goes is not read.
+                "turn" => {
+                    let to = s.rot.map(f32::to_radians);
+                    let to = if s.relative != 0 { std::array::from_fn(|i| out.turn[who][i] + to[i]) } else { to };
+                    out.turn[who] = mixed(out.turn[who], to);
+                }
                 "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
                 "tint" => {
                     let [r, g, b] = mixed(s.colour_from, s.colour_to);
@@ -1065,6 +1076,25 @@ mod tests {
         assert_eq!(at(20.), [0., 2., -1.5]);
         // The field's middle is z -0.5 and the user faces -z.
         assert!(at(30.).iter().zip([0., 1., -1.5]).all(|(a, b)| (a - b).abs() < 1e-5), "{:?}", at(30.));
+    }
+
+    #[test]
+    fn a_move_turns_a_pokemon_and_hides_the_trainers() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":0,"to":10,"do":"turn","who":0,"rot":[0,90,0]},
+                {"at":20,"to":20,"do":"turn","who":0,"rot":[0,90,10],"relative":1},
+                {"at":25,"to":25,"do":"trainers","visible":0},
+                {"at":30,"to":30,"do":"turn","who":0,"rot":[0,0,0]},
+                {"at":40,"to":40,"do":"trainers","visible":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |got: [f32; 3], degrees: [f32; 3]| assert!(got.iter().zip(degrees).all(|(a, b)| (a - b.to_radians()).abs() < 1e-5), "{got:?}");
+        near(m.stage(5., anchor).turn[0], [0., 45., 0.]);
+        near(m.stage(20., anchor).turn[0], [0., 180., 10.]);
+        near(m.stage(20., anchor).turn[1], [0., 0., 0.]);
+        near(m.stage(35., anchor).turn[0], [0., 0., 0.]);
+        assert!(m.stage(20., anchor).trainers && !m.stage(30., anchor).trainers && m.stage(40., anchor).trainers);
     }
 
     #[test]

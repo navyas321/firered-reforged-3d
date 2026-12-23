@@ -130,7 +130,8 @@ fn made_out(made: &firered_native_prototype::made_move::Made, frame: f32, sides:
     // The user last: a look on itself is the user's.
     for who in [1, 0] {
         let visible = if stage.visible[who] { 1. } else { 0. };
-        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], visible, ..move_tasks::Pose::REST };
+        let [_, yaw, roll] = stage.turn[who];
+        out.pose[sides[who]] = move_tasks::Pose { offset: stage.offset[who], scale: stage.scale[who], yaw, roll, visible };
         out.battler_tint[sides[who]] = stage.wash[who];
     }
     out

@@ -79,6 +79,9 @@ pub(super) struct Character {
     pub ready: bool,
     /// Its clips run this many times as fast: a move played as its game made it sets it (made_play.rs), else 1.
     pub pace: f32,
+    /// Radians it leans about its own x axis, and whether it is kept out of sight (a trainer): a made move's, like `pace`.
+    pub lean: f32,
+    pub veiled: bool,
     /// Its scene (or a file it needs) failed to load: it will never be ready (`watch_loads`).
     pub failed: bool,
     role: Role,
@@ -3851,7 +3854,7 @@ pub(super) fn update(
                     transform.translation = layout.battler(i) + if directed { director.player.body[i] + director.player.slide[i] + layout.frame.dir(Vec3::Z * director.player.lunge[i]) } else { Vec3::ZERO } + Vec3::from(pose.offset);
                     // The target's answer to a hit (MO-8): its turn and lean on top of the screen tasks' own.
                     let answer = if directed { director.player.answer[i] } else { firered_native_prototype::move_tasks::Pose::REST };
-                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll);
+                    transform.rotation = battle_stage::facing(i) * Quat::from_rotation_y(pose.yaw + answer.yaw) * Quat::from_rotation_z(pose.roll + answer.roll) * Quat::from_rotation_x(root.lean);
                     // Inside the ball during a catch (W3), it shrinks away.
                     let inside = if directed { director.player.inside[i] } else { 0. };
                     let gone: f32 = if directed && director.player.gone[i] { 0. } else { 1. };
@@ -3932,7 +3935,7 @@ pub(super) fn update(
         if root.hit_at.is_some_and(|at| ((now - at).max(0.) * 60. * game_speed) as u32 >= battle_director::HIT_BLINK_FRAMES) {
             root.hit_at = None;
         }
-        *visibility = if enabled && root.ready && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
+        *visibility = if enabled && root.ready && !root.veiled && !held.contains(entity) && !blinking { Visibility::Inherited } else { Visibility::Hidden };
         let distance = root.previous.map_or(0., |at| {
             let delta = transform.translation - at;
             Vec2::new(delta.x, delta.z).length()
@@ -4546,7 +4549,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, pace: 1., failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
+        Character { key: key.into(), ready: false, pace: 1., lean: 0., veiled: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, seated: false, hit_at: None, asleep: matches!(role, Role::Npc(_)) && firered_native_prototype::people_models::lies_asleep(key) }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {
@@ -4570,6 +4573,9 @@ impl Character {
         matches!(self.role, Role::Npc(_) | Role::Follower | Role::Mount) && self.load() == Load::Pending
     }
     /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
+    pub(super) fn is_trainer(&self) -> bool {
+        matches!(self.role, Role::Trainer(_))
+    }
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
             Role::Battle(i) => Some(i),

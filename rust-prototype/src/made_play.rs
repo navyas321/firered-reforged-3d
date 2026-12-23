@@ -122,8 +122,8 @@ pub(super) fn draw(
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
         for mut ch in &mut pokemon {
-            if ch.pace != 1. {
-                ch.pace = 1.;
+            if ch.pace != 1. || ch.lean != 0. || ch.veiled {
+                (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
             }
         }
         for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
@@ -142,12 +142,13 @@ pub(super) fn draw(
         anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
     };
     let frame = look.t * m.rate;
-    // The pace of the two Pokemon's clips; the others keep their own.
-    let pace = m.stage(frame, anchor).speed;
+    // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
+    let stage = m.stage(frame, anchor);
     for mut ch in &mut pokemon {
-        let wanted = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b)).map_or(1., |who| pace[who]);
-        if ch.pace != wanted {
-            ch.pace = wanted;
+        let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
+        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.is_trainer() && !stage.trainers);
+        if (ch.pace, ch.lean, ch.veiled) != wanted {
+            (ch.pace, ch.lean, ch.veiled) = wanted;
         }
     }
 
