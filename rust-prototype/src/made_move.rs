@@ -1071,11 +1071,19 @@ impl Made {
 
     fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
-        let mut scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
-        if let Some(p) = self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
-            let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
-            scale = std::array::from_fn(|a| scale[a] * model[a]);
-        }
+        // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
+        // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
+        let scale_at = |when: f32| {
+            let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+            match self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
+                Some(p) => {
+                    let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+                    std::array::from_fn(|a| own[a] * model[a])
+                }
+                None => own,
+            }
+        };
+        let now = scale_at(frame);
         let mut alive = 0;
         let mut fired = births(e, s.at + e.delay, frame, last);
         fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0));
@@ -1088,6 +1096,7 @@ impl Made {
             }
             alive += 1;
             let t = age / life;
+            let scale: [f32; 3] = if follows { now } else { scale_at(born) };
             // Where it is born and the way out of the emitter, the same all its life.
             let own = [r(1), r(2), r(3), r(10)];
             let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
@@ -1944,6 +1953,21 @@ mod tests {
         )
         .expect("the made-up move reads");
         assert_eq!((m.files["f"][0].bend, m.files["f"][1].bend), (Some([0.2, 0.1]), None));
+    }
+
+    #[test]
+    fn a_particle_left_where_it_was_born_keeps_the_size_its_emitter_had_then() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_scale","handle":1,"scale":[1,1,1]},
+                {"at":0,"to":20,"do":"particle_scale","handle":1,"scale":[3,3,3]}]},
+              "files":{"f":[{"count":1,"life":60,"duration":1,"size":[100,100,100]},
+                            {"count":1,"life":60,"duration":1,"size":[100,100,100],"follows":true}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let size: Vec<f32> = m.sprites(20., anchor).iter().map(|p| p.size[0]).collect();
+        assert_eq!(size, vec![1., 3.]);
     }
 
     #[test]
