@@ -2537,11 +2537,13 @@ def test_a_door_two_cells_deep_is_one_door():
     assert [(p["at"][0], p["at"][2], sorted(map(tuple, p["gate"]))) for p in got] == [(3.5, 4.0, sorted(map(tuple, gate["cells"])))]
 
 
-def test_let_s_go_s_forest_shade_card_is_not_drawn(tmp_path):
-    """Viridian Forest's floor was a pale grey sheet: its shade card (white, at the trees' height) was drawn as it stands."""
+def test_let_s_go_s_forest_shade_card_only_casts_its_shadow(tmp_path):
+    """Viridian Forest's floor was a pale grey sheet with its shade card drawn as it stands, and as bright as a lawn with it left out: the card
+    hangs at the trees' height to shade the floor in flecks, so it is written as a cut-out that only casts (the game: letsgo_material::only_casts)."""
     (tmp_path / 'wood').mkdir()
     j, _ = draws(tmp_path / 'wood', 'FieldForestShadowShader', [('Texture01', 'shadow01_forest')])
-    assert not j.get('materials') and not any(m['primitives'] for m in j.get('meshes', []))
+    assert [m['extras']['lg'].get('caster') for m in j['materials']] == [1] and j['materials'][0]['alphaMode'] == 'MASK', j['materials']
+    assert any(m['primitives'] for m in j['meshes'])
 
 
 def test_a_cave_of_our_own_wears_let_s_go_s_litter_on_free_cells():
