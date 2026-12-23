@@ -954,9 +954,10 @@ mod tests {
         let at = |m: &Made, frame: f32| m.sprites(frame, anchor)[0].pos;
         let plain = made("");
         let follow = made(r#"{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
-        // The emitter goes from the user (z 1) to the target (z -2): a particle that was born stays, one that follows goes too.
-        assert!(at(&plain, 20.)[2] > -2. && at(&plain, 20.)[0].abs() < 1e-4);
-        assert!((at(&follow, 20.)[2] - (at(&plain, 20.)[2] - 3.)).abs() < 1e-4);
+        // The emitter goes from the user (z 1, facing -z) to the target (z -2, facing +z): a particle that was born stays, 2 m out
+        // from the user; one that follows stands 2 m out the way the emitter now faces.
+        assert!((at(&plain, 20.)[2] + 1.).abs() < 1e-4 && at(&plain, 20.)[0].abs() < 1e-4);
+        assert!(at(&follow, 20.)[2].abs() < 1e-4, "{:?}", at(&follow, 20.));
         let turned = made(r#"{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]},"#);
         assert!((at(&turned, 2.)[2] - 1.2).abs() < 1e-4, "{:?}", at(&turned, 2.));
         let shaken = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},"#);
