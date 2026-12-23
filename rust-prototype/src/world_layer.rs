@@ -35,6 +35,9 @@ pub struct Walk {
     pub steps: Vec<String>,
     #[serde(default)]
     pub ends: Vec<WalkEnd>,
+    /// On a walk of somebody who comes to the player: it ends on his cell plus this.
+    #[serde(default)]
+    pub beside: Option<[i32; 2]>,
 }
 
 /// The Center's PC on a zone: the machine's cell (blocked) and where one stands to use it, facing north.
@@ -277,6 +280,13 @@ impl Laid {
         let end = walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?;
         let at = route::At { map: place.to_owned(), cell: from, elevation };
         route::route(world, &at, place, Some(end.to))
+    }
+
+    /// `walk`, for one who comes to the player at `him`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell) -> Option<Vec<Cell>> {
+        let _ = him;
+        self.walk(world, place, actor, movement, from, elevation)
     }
 
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
@@ -1012,6 +1022,23 @@ mod tests {
         assert_eq!(turn.iter().fold(Cell(3, 3), |at, d| at.offset(*d)), Cell(3, 1), "the end written for the nearest start");
         assert_eq!(turn.len(), 2);
         assert_eq!(walk(99, Cell(0, 1)), None, "a list the layer does not name");
+    }
+
+    /// FORM.md's `walks[].beside`: the line has more cells than the written ends are for, so one who comes to the player ends beside
+    /// him wherever on it he stands.
+    #[test]
+    fn a_walk_to_the_player_ends_beside_him() {
+        let mut world = laid_world();
+        let walks: Vec<Walk> = serde_json::from_value(json!([
+            {"actor": 1, "movement": 40, "kind": "short", "steps": ["right"], "ends": [{"from": [0, 1], "to": [2, 3]}], "beside": [0, 1]},
+            {"actor": 1, "movement": 50, "kind": "turn", "steps": ["up"], "ends": [{"from": [0, 1], "to": [2, 3]}]}
+        ])).unwrap();
+        let mut laid = (**world.laid.as_ref().unwrap()).clone();
+        laid.layers[0].walks = walks;
+        world.laid = Some(Arc::new(laid.clone()));
+        let goes = |movement: u32, him: Cell| laid.walk_to(&world, "town", 1, movement, Cell(0, 1), 3, him).unwrap_or_default().iter().fold(Cell(0, 1), |at, d| at.offset(*d));
+        assert_eq!((goes(40, Cell(3, 1)), goes(40, Cell(4, 2))), (Cell(3, 2), Cell(4, 3)), "beside him, on whichever cell");
+        assert_eq!(goes(50, Cell(3, 1)), Cell(2, 3), "a walk that says none goes to its written end");
     }
 
     /// Wave 0 with the layer on, as far as a library test goes: the real six zones take FireRed's ids and are walked from the bedroom to
