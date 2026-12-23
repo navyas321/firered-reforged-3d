@@ -265,3 +265,12 @@ def test_a_cell_read_as_firered_s_wall_that_is_the_only_way_is_the_gate_s_not_a_
     one = case("cardkey", floor("......."), {"gates": [{"cells": [[0, 9]], "model": None, "make": "barrier"}], "cells": {}},
                {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey", fr_shut=lambda c: "wall")
     assert close.widen([one]) == [] and "blocked" not in one["layer"] and len(one["layer"]["gates"]) == 2
+
+
+def test_a_widening_that_would_shut_what_firered_reaches_is_not_made():
+    """Route 16 and Pewter: the wall went in and a thing FireRed reaches with the gate shut could be reached no more."""
+    one = case("cut", floor(".......", "#####.#"), {"trees": [[5, 1]], "cells": {"npc:2": [5, 0]}, "walks": [{"actor": 2, "kind": "straight"}]},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {"npc:2": ["warp:0,0"]})
+    left = close.widen([one])
+    assert one["layer"]["trees"] == [[5, 1]] and "blocked" not in one["layer"]
+    assert any("FireRed reaches" in why for _, _, why in left)

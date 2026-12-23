@@ -1,6 +1,7 @@
 """A gate Let's Go's ground is walked round is widened to the gap (D-1546's path check, LEAKS): the fewest cells that part a way from
 what FireRed keeps behind the gate, near the gate, added to what shuts there and opens with it."""
 import json
+import copy
 import itertools
 import os
 from collections import deque
@@ -267,9 +268,43 @@ def widen_one(case):
     return left
 
 
+def _shut(case, layer):
+    """What of a layer is shut while the case's thing is not held."""
+    cells = {tuple(c) for c in layer.get("trees", [])} if case["kind"] == "cut" else set()
+    cells |= {tuple(b["cell"]) for b in layer.get("blocked", [])}
+    if case.get("gate") == case["kind"]:
+        cells |= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+    cells |= {tuple(c) for line in layer.get("triggers", []) if set(line["events"]) & case["lines"] for c in line["cells"]}
+    cells |= {tuple(layer["cells"][i]) for i in list(case["people"]) + [t for t in case["lines"] if t in layer.get("cells", {})]}
+    return cells
+
+
+def _lost(case, layer):
+    """What FireRed reaches with the thing not held that the layer's plan does not: ways from ways, things from ways."""
+    open_floor, pads = case["floor"] - _shut(case, layer), case.get("pads", ())
+    at = {}
+    for way, cells in case["ways"].items():
+        at[way] = set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells))
+    out = set()
+    for way, cells in at.items():
+        far = _flood(open_floor, cells, pads)
+        out |= {(way, b) for b in case["connected"].get(way, ()) if b != way and at.get(b) and not any(_touches(c, far) for c in at[b])}
+        out |= {(way, i) for i, reaching in case["things"].items() if way in reaching and i in layer["cells"] and not _touches(tuple(layer["cells"][i]), far)}
+    return out
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
-    return [(case["place"], case["kind"], why) for case in cases for why in widen_one(case)]
+    out = []
+    for case in cases:
+        before = copy.deepcopy(case["layer"])
+        had = _lost(case, before)
+        out += [(case["place"], case["kind"], why) for why in widen_one(case)]
+        if _lost(case, case["layer"]) - had:  # a leak left is better than a thing shut that FireRed reaches
+            case["layer"].clear()
+            case["layer"].update(before)
+            out.append((case["place"], case["kind"], "not widened: it would shut what FireRed reaches"))
+    return out
 
 
 def approach(layer, place, walked):

@@ -198,7 +198,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     acts.ashore(place, made.cells, data[zone_id]["cells"], zone["walked"])
     held = list(stands) + list(made.trees) + [c for c, _ in blocked] + [d["cell"] for d in doors_made] + ([pc["cell"]] if pc else [])
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()))
-    for cell in sorted(made.cells[i] for i in shown if made.cells[i] in zone["walked"]):  # the furniture's end: shut as the table it was
+    # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)
+    for cell in sorted(made.cells[i] for i, at in shown.items() if made.cells[i] in zone["walked"] and (int(at[0]), int(at[2])) == tuple(made.cells[i])):
         blocked.append((cell, "what the thing lies on"))
         zone["walked"] -= {cell}
     goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field)
