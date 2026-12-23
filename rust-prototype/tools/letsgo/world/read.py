@@ -119,9 +119,13 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     def can(name, x, z):
         return (x, z) in walked[name] and (x, z) not in grids[name]['ledges']
 
+    def surfed(name, x, z):
+        g = grids[name]
+        return 0 <= z < len(g['water']) and 0 <= x < len(g['water'][z]) and g['water'][z][x]
+
     # what concerns no zone asked for is not said
     heard = lambda m: say(m) if any(n in m for n in wanted) else None  # noqa: E731
-    doors = zones.doors(every, warps, origins, can, frames, heard)
+    doors = zones.doors(every, warps, origins, can, frames, heard, surfed)
     doors = {name: [d for d in ways if d['to'] in wanted] for name, ways in doors.items()}
     joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
     for name in wanted:
