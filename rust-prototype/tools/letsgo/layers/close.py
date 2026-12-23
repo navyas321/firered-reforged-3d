@@ -226,6 +226,15 @@ def widen_one(case):
         stood = {c: what or ("wall" if c in gaps[len(case["people"]):] else None) for c, what in stood.items()}
     else:
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
+        # FireRed's own stands for good only where nothing is lost by it once the gate is open: else the cell is the gate's
+        full = case["floor"] | set(now)
+        walls = {c for c, what in stood.items() if what}
+        wanted = [tuple(c) for c in layer["cells"].values()] + sorted(at_ways)
+        for mine in cells:
+            before, after = _flood(full, mine, pads), _flood(full - walls, mine, pads)
+            if any(_touches(t, before) and not _touches(t, after) for t in wanted):
+                stood = dict.fromkeys(stood)
+                break
         if any(not what for what in stood.values()):
             take(sorted(c for c, what in stood.items() if not what))
     for c, what in sorted(stood.items()):

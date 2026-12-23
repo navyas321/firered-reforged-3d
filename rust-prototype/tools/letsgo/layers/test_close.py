@@ -258,3 +258,10 @@ def test_a_later_guard_s_line_lies_behind_the_earlier_one():
     assert close.widen([one]) == []
     shut = {tuple(c) for line in one["layer"]["triggers"] for c in line["cells"]}
     assert not close._flood(floor(".......") - shut, {(0, 0)}) & {(3, 0)}
+
+
+def test_a_cell_read_as_firered_s_wall_that_is_the_only_way_is_the_gate_s_not_a_wall():
+    """Seafoam B3F: the plan's cell stands for one FireRed has shut, and it is the way on once the gate is open."""
+    one = case("cardkey", floor("......."), {"gates": [{"cells": [[0, 9]], "model": None, "make": "barrier"}], "cells": {}},
+               {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey", fr_shut=lambda c: "wall")
+    assert close.widen([one]) == [] and "blocked" not in one["layer"] and len(one["layer"]["gates"]) == 2
