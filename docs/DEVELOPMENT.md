@@ -1,7 +1,7 @@
 # Developing FireRed Reforged 3D
 
 The player-facing guide is the [README](../README.md). This page covers building, testing and
-releasing. Background on the three projects in this repository is in [PROJECTS.md](PROJECTS.md).
+releasing.
 
 ## Layout
 
@@ -9,7 +9,7 @@ releasing. Background on the three projects in this repository is in [PROJECTS.m
 |---|---|
 | `rust-prototype/` | The game: Rust + Bevy 0.17 (`src/`), data importers (`tools/import_*.py`), Let's Go importers (`tools/letsgo/`) |
 | `installer/` | The setup program (Rust + egui) and the script that packs the game into it |
-| `FireRedLeafGreenRecomp/` | The C++ Remaster; its `variants/firered/symbols/*.tsv` symbol tables are used by the importers |
+| `FireRedLeafGreenRecomp/` | The C++ Remaster; `tools/make_symbols.py` makes `data/symbols/` from its symbol tables |
 | `.github/workflows/build.yml` | Builds the game and the setup on a version tag or a run started by hand; a tag publishes the release. No tests run there |
 
 ## Build the game from source
@@ -35,7 +35,7 @@ runs the packaged data check and the field, scene and controller smoke tests, wh
 ROM-derived battle sprites, music and sounds.
 
 The importers use a ROM only when one is present
-(`FireRedLeafGreenRecomp\variants\firered\roms\firered_usa.gba`, USA v1.0 or Rev 1). With it they
+(`rust-prototype\rom\firered_usa.gba`, USA v1.0 or Rev 1). With it they
 cross-check maps, tiles and palettes; without it they build from the decompilation alone.
 
 ## Import your own game files by hand
@@ -89,10 +89,6 @@ A test or proof run of Setup never writes the player's Add/Remove Programs entry
 which registers, reads and removes the entry HKCU\Software\FR3DSetupTest-<name> through the same code the player's run uses, or `--no-register`
 (no entry). The player's key is read by no other name.
 
-### Setup speed
-
-The one timed first install on record is the published v0.19.4 Setup on 12-10 (a first install, from Setup's own log; PC job `20261210-035823-4487-install-copy-0194`, one install running alone). It finished: Setup ran 5558 s, 92.6 minutes. FireRed part 94 s (1.6 minutes); copying the game's program out of the files 84 s; Let's Go unpacking 238 s (4.0 minutes); the Let's Go import until 5501 s, in which the rooms stage took 5084 s (84.7 minutes, `== import_letsgo_rooms.py took 5084 s`; the other stages ran beside it and printed no time); copying the result into the game's folder 57 s. The PC was not idle: Windows' System Restore task ran beside the install from 04:32. Setup writes `setup-log.txt` in the install folder with a `[ N s]` mark per step and a `== <script> took N s` line per stage; time a Setup from those lines, not from a stopwatch.
-
 ### When an import changes what it makes: add a row
 
 Setup's recipe table lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
@@ -113,7 +109,7 @@ Python tools through `join()`); it is in no commit and nothing joins it by hand,
 touches only its own file and never conflicts with another. Python must be on the PATH of every build; a build
 without it stops with "recipes: ...", never with an empty or old table.
 
-- `id` is the id of your board piece, and the file is `<id>.json`. It is unique, so two branches never pick the
+- `id` is a short name of your own for the change, and the file is `<id>.json`. It is unique, so two branches never pick the
   same one and the order they merge in does not matter. Never a number.
 - `at` is the version the row is made for (`"0.20.0"`). Setup lists a group's rows oldest first: the rows that
   existed when the table was split (their `at` is a place number, 0, 1, 2 ...) first, then the rows with a
@@ -154,28 +150,14 @@ Every change is checked at four levels before it reaches main (the PR template a
 |---|---|
 | Build | `build.ps1 -Release`, `cargo test --release` and `cargo build --release` in `installer/` |
 | Smoke | `tools\smokes.ps1` runs every in-game smoke test (below); `installer\test-setup.ps1 -Setup dist\FireRed-Reforged-3D-Setup.exe [-Rom <gba>] [-LetsGo <nsp> -Update <nsp> -Keys <prod.keys>]` installs, checks and uninstalls |
-| Regression | Capture the same scenes before and after (`--capture <png>` with `--classic`, `--settings`, `--battle`, `--interior`, `--route`, `--fullscreen`, `--no-hud`) and compare; captures must not log `panicked` |
+| Capture | `--capture <png>` (with `--classic`, `--settings`, `--battle`, `--interior`, `--route`, `--fullscreen`, `--no-hud`) takes a picture of a scene; a capture must not log `panicked` |
 | Negative | What happens without the precondition: no ROM files, wrong files, a running game, a minimised window |
 
 ### README pictures
 
-Taken hidden and silent from a release build's own folder (as `tools/run-smoke.ps1` prepares one), 1280x720:
-
-| Picture | Arguments after `--capture <png> --ignore-controllers` |
-|---|---|
-| `reforged-wild.jpg`: wild Pokémon around Red | `--map route1 --at 18 11.4 3.0 --roaming --roam-seed 23 --capture-after 39 --no-hud` |
-| `reforged-pallet.jpg` | `--no-hud --capture-after 8` |
-| `reforged-route1.jpg` | `--route --no-hud --capture-after 8` |
-| `reforged-battle.jpg`: the rival battle, Charmander's flame lit | `--battle --capture-after 8` |
-| `reforged-learn.jpg` | the battle-flow smoke's `battle-flow-forget-forget.png` |
-| `reforged-rules.jpg` | the Team smoke's `option-rules.png` |
-| `screen-first.jpg`, `screen-load-game.jpg` ("The screens") | the launcher smoke's `launcher-continue.png` and `launcher-picker.png` |
-| `screen-option.jpg` | the Team smoke's `option-controls.png` |
-| `screen-start-menu.jpg`, `screen-pokemon.jpg`, `screen-pokedex.jpg` | the Team smoke run with `-Arguments '--team-smoke','--pad-prompts'` (controller prompts): `team-menu.png`, `team-actions.png`, `pokedex.png` |
-
-`--roaming` keeps the wild Pokémon walking in a capture run (test runs otherwise switch them off) and gives
-Red his starter, since they only come out for a player with a team. `--capture-after <seconds>` takes the
-picture after that much real time instead of on frame 160. Take scenery pictures with `--capture-after 8`: right after a start the leaf materials are not all ready on frame 160.
+The hero, the grid of eight and the Trainer Card and Setup pair are `docs/screenshots/readme-*.jpg`,
+`trainer-card.jpg` and `reforged-setup-welcome.jpg`. `tools\readme-shots.ps1` takes the candidates named in
+`shots/readme.json` for the slots of `tools/readme-slots.json`.
 
 Rules that hold for every change:
 
@@ -229,3 +211,10 @@ README, release notes and every line setup or the game shows are read by players
 - Name things by what the player sees: "Save my progress", not "Native save/load".
 - Release notes list what changed for the player, in the player's words, one line each.
 
+## The earlier Remaster
+
+`FireRedLeafGreenRecomp/` with the scripts in `tools/` at the top is an earlier project kept in this repository: the original
+game statically recompiled into a Windows program. It is not part of FireRed Reforged 3D. From the repository's root:
+`tools\SETUP.bat` installs MSYS2 (in `C:\msys64`), Git, ripgrep and Python once; `tools\build.bat` builds
+`build\FireRed Remaster.exe` (`-Clean` starts over); `tools\deploy.bat` copies it into the folder `tools\paths.bat` names;
+`tools\run-debug.bat` starts it with the TCP interface of `FireRedLeafGreenRecomp\gbarecomp\TCP.md`.

@@ -32,8 +32,6 @@ It is still being made. The game is built from Pallet Town to Vermilion City as 
 <tr><td width="50%"><img src="docs/screenshots/trainer-card.jpg" width="100%" alt="The Trainer Card with its badges"><br><sub>Your Trainer Card, with its badges</sub></td><td width="50%"><img src="docs/screenshots/reforged-setup-welcome.jpg" width="100%" alt="Setup's welcome page"><br><sub>Setup: point it at your own games</sub></td></tr>
 </table>
 
-**[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
-
 ## Install
 
 1. Download **FireRed-Reforged-3D-Setup.exe** from the [latest release](https://github.com/navyas321/firered-reforged-3d/releases/latest) and open it.
@@ -222,4 +220,4 @@ This is an unofficial fan project and is not for sale. Pokémon is © Nintendo /
 
 FireRed Reforged 3D's own work is under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE)). [LICENSING.md](LICENSING.md) says, part by part, who wrote what and which terms apply: the first version by the project's original author, `FireRedLeafGreenRecomp/` (with `gbarecomp/` and `recomp-ui/`) and `deps/` keep their own terms. Downloads contain no ROM, BIOS or Let's Go files; they include map and tile data generated from the public pret/pokefirered decompilation.
 
-For developers: building from source, the import tools and how releases are made are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md), and the technical background of the projects in this repository is in [docs/PROJECTS.md](docs/PROJECTS.md).
+For developers: building from source, the import tools and how releases are made are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
