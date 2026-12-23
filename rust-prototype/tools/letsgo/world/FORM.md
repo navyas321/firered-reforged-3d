@@ -96,6 +96,8 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
 | `plant` | flowers and grass tufts, look only | `model` |
 
+Of two things Let's Go puts in one spot for its two versions (the bedroom's dolls) a zone holds the Pikachu game's alone (D-1542): a row marked for the Eevee game is left out.
+
 A `plant` that is a patch of tall grass also carries `cells`, every cell the patch covers: its one model is a clump of one cell, and the maker
 stands it on each. `object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
 source gives them. `facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
