@@ -128,6 +128,26 @@ def _touches(cell, region):
     return cell in region or any((cell[0] + dx, cell[1] + dy) in region for dx, dy in STEPS)
 
 
+def _walk(floor, sources, sinks, shun):
+    """The cells of a shortest walk from `sources` to `sinks` over `floor` that touches no `shun` cell; empty where there is none."""
+    beside = {(x + dx, y + dy) for x, y in shun for dx, dy in STEPS} | set(shun)
+    back = {c: None for c in sorted(sources)}
+    queue = list(back)
+    for c in queue:
+        if c in sinks:
+            out = set()
+            while c is not None:
+                out.add(c)
+                c = back[c]
+            return out
+        for dx, dy in STEPS:
+            to = (c[0] + dx, c[1] + dy)
+            if to in floor and to not in back and (to not in beside or to in sinks):
+                back[to] = c
+                queue.append(to)
+    return set()
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
@@ -144,6 +164,12 @@ def widen_one(case):
         joined = [g for g in members if g & linked]
         members = [g for g in members if not g & linked] + [set().union(*joined)]
     members = sorted(sorted(g) for g in members)
+    # ways FireRed never joins inside the place, whatever is held, are walled apart for good: no gate, and nobody is moved for it
+    never = case.get("never", ())
+    walled = bool(never) and len(members) > 1 and all(any((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
+    if walled and not held_by_nothing:
+        held_by_nothing, now, take = True, [], None
+        floor = case["floor"] | set(got[0])
     stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
     cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
@@ -160,6 +186,12 @@ def widen_one(case):
     for i, mine in enumerate(cells):
         others = apart[i] - mine
         got = cut(floor - more, mine, others, weight, pads)
+        for _ in range(3):  # two of this side's ways the fewest cells would part from each other: the walk between them is kept
+            lost = [p for p in itertools.combinations(members[i], 2) if got and _walk(floor - more, stood[p[0]], stood[p[1]], others) and not _walk(floor - more - got, stood[p[0]], stood[p[1]], ())]
+            if not lost:
+                break
+            mine = mine.union(*(_walk(floor - more, stood[a], stood[b], others) for a, b in lost))
+            got = cut(floor - more, mine, others, {c: w for c, w in weight.items() if c not in mine}, pads)
         if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
             far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay}
             got = cut(floor - more, mine, others, far, pads)
@@ -190,8 +222,6 @@ def widen_one(case):
         more |= got
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
-        never = case.get("never", ())
-        walled = bool(never) and all(any((a, b) in never or (b, a) in never for a in one for b in other) for i, one in enumerate(members) for other in members[i + 1:])
         if not more or not walled and any(not shut_for_good(c) for c in more):
             return ["nothing of the layer holds it"]
     if held_by_nothing:  # walled for good

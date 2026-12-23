@@ -274,3 +274,17 @@ def test_a_widening_that_would_shut_what_firered_reaches_is_not_made():
     left = close.widen([one])
     assert one["layer"]["trees"] == [[5, 1]] and "blocked" not in one["layer"]
     assert any("FireRed reaches" in why for _, _, why in left)
+
+
+def test_a_wall_keeps_together_what_firered_joins():
+    """Route 12: the fewest cells would part the gate house's door from the north end too, which FireRed walks between."""
+    open_ = floor(".#####.", ".#####.", ".......", ".......", ".......", ".......")
+    south = {"s%d" % x: (x, 5) for x in range(7)}
+    one = case("cut", open_, {"cells": {}}, dict(south, north=(0, 0), door=(6, 0)), {})
+    top = {"north", "door"}
+    one["connected"] = {w: (top if w in top else set(south)) for w in one["ways"]}
+    one["never"] = {p for a in top for b in south for p in ((a, b), (b, a))}
+    close.widen([one])
+    shut = {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
+    far = close._flood(open_ - shut, {(0, 0)}, ())
+    assert (6, 0) in far and (3, 5) not in far

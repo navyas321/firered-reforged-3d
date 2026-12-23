@@ -249,6 +249,33 @@ def walk(fr, plan, seeds_of):
     return earlier, later
 
 
+def late(maps, zones, layers):
+    """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
+    later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
+    gates = {}
+    for layer in layers:
+        back = {(x[2], x[3]): (x[0], x[1]) for x in layer.get("named", [])}
+        gates.setdefault(layer["firered"], set()).update(back[tuple(c)] for g in layer.get("gates", []) for c in g["cells"] if tuple(c) in back)
+    laid = {layer["firered"] for layer in layers}
+    cellof = {(layer["firered"], i): (layer["zone"], tuple(c)) for layer in layers for i, c in layer["cells"].items()}
+    ports = [p for p in laid if p.endswith("_harbor") or (p.endswith("_island") and p.split("_")[0] in ("one", "two", "three", "four", "five", "six", "seven"))]
+
+    def seeds(world, held, events):
+        out = []
+        for name in ["pallet"] + (sorted(ports) if "ferry" in held else []):
+            for w in maps.get(name, {}).get("warps", [])[:2]:
+                ident = "warp:%d,%d" % tuple(w["at"])
+                if world == 0:
+                    out.append((name, tuple(w["at"])))
+                elif (name, ident) in cellof:
+                    out.append(cellof[(name, ident)])
+        return out
+
+    _, later = walk(lambda held: fr_world({k: v for k, v in maps.items() if k in laid}, gates, held), lambda held: plan_world(maps, zones, layers, held), seeds)
+    mute = {(n, "npc:%d" % p["local_id"]) for n in maps for p in maps[n].get("npcs", []) if p.get("script") == "0x0" and not int(p.get("trainer_sight") or 0)}
+    return {key: step for key, step in later.items() if key not in mute}
+
+
 def leaks(maps, zones, layers, gates, cases=None):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
