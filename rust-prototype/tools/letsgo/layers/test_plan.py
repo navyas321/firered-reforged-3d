@@ -286,3 +286,45 @@ def test_a_guard_in_a_booth_nobody_can_enter_stands_behind_lets_gos_counter(tmp_
     got = plan.run(str(tmp_path / "lg"), {m["id"]: m for m in (town, fr)}, str(tmp_path / "rows"), None)
     at = got.places["made_house"].anchored.cells["npc:1"]
     assert at in ((1, 1), (3, 1)), "behind the counter, not %s" % (at,)
+
+
+def test_no_furniture_of_fire_red_s_answers_on_the_counter_one_stands_behind(tmp_path):
+    """Four Island's Day Care: the PC's answer lay on the woman's counter and nobody could talk to her."""
+    fr = firered("made_house", "made_town", [{"local_id": 1, "at": [3, 1], "graphics": "OBJ_EVENT_GFX_POLICEMAN"}])
+    for i in (2, 7, 12, 18, 19):
+        fr["cells"][i] = 0x3400
+    fr["behaviors"][7], fr["behaviors"][12] = 0x80, 0x83
+    world(tmp_path, furniture=())
+    zone = made_zone("made002", "made_town", [2, 2], [{"id": "made002:person:0", "kind": "person", "cell": [1, 2], "facing": "south"}])
+    zone.update(cells=["#####", "#.#.#", "#...#", "##.##"], furniture=[{"name": "made/counter_set/counter_01", "cells": [[2, 1]]}])
+    put(tmp_path / "lg" / "zones" / "made002.json", zone)
+    got = plan.run(str(tmp_path / "lg"), {m["id"]: m for m in (firered("made_town", "made_house"), fr)}, str(tmp_path / "rows"), None)
+    acts_ = got.places["made_house"].acts
+    assert [a["behavior"] for a in acts_ if a["cell"] == (2, 1) or a["cell"] == [2, 1]] == [128], acts_
+
+
+def test_a_trainer_s_row_is_walked_as_far_as_fire_red_s_trainer_sees():
+    """Mt. Moon B2F: the Rocket stood with a wall of Let's Go's room right before him and never saw anyone."""
+    import anchors
+    import checks
+    place = {"npcs": [{"local_id": 7, "at": [0, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "3"}]}
+    zone = {"walked": {(5, 2)}, "water": set(), "spots": []}
+    fr_walked = {(0, y) for y in range(1, 3)}
+    got = checks.sight(place, zone, anchors.Anchored({"npc:7": (5, 0)}, {}, []), {}, fr_walked, {(5, 1), (5, 3)})
+    assert got == [(5, 1)], "two cells, FireRed's reach; the cell walked already is left"
+
+
+def test_a_gym_s_shut_cells_are_walked_only_where_something_is_not_reached_without():
+    """Cerulean: every cell free in Let's Go's collision was walked, the pool under the diving board too; Cinnabar's quiz walls do open."""
+    import plan
+    data = {"g": {"zone": "g", "shut": [[1, 1]]}}
+    asked = []
+
+    def lay(faults):
+        def one(key, place, table, zone_id, data, firered, field):
+            asked.append("shut" in data["g"])
+            return type("Laid", (), {"faults": [] if "shut" in data["g"] else faults})()
+        return one
+
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay([])).faults == [] and asked == [False]
+    assert plan.opened_where_needed("p", {}, None, "g", data, {}, None, lay(["x cannot be reached"])).faults == [] and asked[1:] == [False, True]

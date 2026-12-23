@@ -133,7 +133,7 @@ not give, or the reader does not know in that game, is left out.
 | `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
 | `colour_pick` | Brilliant Diamond: each particle takes one colour of the keys |
 | `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`) |
-| `draw`, `pivot` | Brilliant Diamond, when not a billboard: `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
+| `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
 | `turn3` | Brilliant Diamond, a mesh: the start turn `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
