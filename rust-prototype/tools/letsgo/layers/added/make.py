@@ -12,6 +12,7 @@ import checks
 import dress2
 import gates
 import walks
+import wall_kinds
 import zone_form
 
 KINDS = {"MAP_TYPE_TOWN": "town", "MAP_TYPE_CITY": "town", "MAP_TYPE_ROUTE": "route", "MAP_TYPE_OCEAN_ROUTE": "route",
@@ -114,9 +115,13 @@ def zone(place, dress, sizes=None, inside=(), opened=()):
     forms = {a["name"]: {"cells": _cells(dict(place, cells=a["cells"], behaviors=a["behaviors"], terrains=a.get("terrains", place["terrains"])))}
              for a in place.get("alt_layouts") or () if len(a["cells"]) == len(place["cells"])}
     tilesets = place.get("tilesets") or ()      # FireRed's second tileset says which kind of room it is: the maker's wall goes by it
-    return {**({"forms": forms} if forms else {}), **({"tileset": tilesets[1].split("/")[-1]} if len(tilesets) > 1 else {}), "format": 1, "zone": name, "area": name, "kind": KINDS.get(place.get("map_type"), "room"), "origin": [0, 0],
-            "width": width, "height": height, "cells": cells, "floor_kinds": {"f": dress["floor"]},
-            "floor": ["".join(" " if c == "#" else "f" for c in row) for row in cells], "heights": [[0] * width for _ in range(height)],
+    kind = KINDS.get(place.get("map_type"), "room")
+    floor = ["".join(" " if c == "#" else "p" if kind in ("town", "route") and c == "." and wall_kinds.path(place, y * width + x) else "f"
+                     for x, c in enumerate(row)) for y, row in enumerate(cells)]
+    pathed = {"p": "path"} if any("p" in row for row in floor) else {}
+    return {**({"forms": forms} if forms else {}), **({"tileset": tilesets[1].split("/")[-1]} if len(tilesets) > 1 else {}), "format": 1, "zone": name, "area": name, "kind": kind, "origin": [0, 0],
+            "width": width, "height": height, "cells": cells, "floor_kinds": {"f": dress["floor"], **pathed},
+            "floor": floor, "heights": [[0] * width for _ in range(height)],
             "grass": grass, "doors": [dict(d, arrive=list(inside[d["to"]][0]), face=inside[d["to"]][1]) if d["to"] in dict(inside) else d for d in _doors(place, name, opened)], "joins": _joins(place, width, height, sizes or {}), "spots": _spots(place, name), "light": dress["light"],
             "model": "models/%s.glb" % name}
 
