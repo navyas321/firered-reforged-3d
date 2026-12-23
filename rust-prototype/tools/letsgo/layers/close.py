@@ -202,45 +202,49 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
-    left, more = [], set()
     pads = case.get("pads", ())
-    for i, mine in enumerate(cells):
-        others = apart[i] - mine
-        got = cut(floor - more, mine, others, weight, pads)
-        for _ in range(3):  # two of this side's ways the fewest cells would part from each other: the walk between them is kept
-            lost = [p for p in itertools.combinations(members[i], 2) if got and _walk(floor - more, stood[p[0]], stood[p[1]], others) and not _walk(floor - more - got, stood[p[0]], stood[p[1]], ())]
-            if not lost:
-                break
-            mine = mine.union(*(_walk(floor - more, stood[a], stood[b], others) for a, b in lost))
-            got = cut(floor - more, mine, others, {c: w for c, w in weight.items() if c not in mine}, pads)
-        if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
-            far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay}
-            got = cut(floor - more, mine, others, far, pads)
-        if got is None:  # only a cell a thing stands on parts them: the gate takes it, and the thing is moved to its side below
-            under = {tuple(c) for i, c in layer["cells"].items() if i.startswith(("npc", "sign", "hidden")) and i not in case["people"]} - at_ways
-            got = cut(floor - more, mine, others, weight | {c: 5000 for c in under & floor}, pads)
-        if got is None:
-            left.append("no cells part %s from the other ways" % ", ".join(members[i]))
-            continue
-        # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
-        moved = case["things"].items() if take or held_by_nothing else ()
-        for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
-            if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+    through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
+    for _ in range(4):
+        left, more = [], set()
+        free = {c: w for c, w in weight.items() if c not in through}
+        for i, mine in enumerate(cells):
+            mine = mine | {c for c in through if any(_walk(through, stood[w], {c}, ()) for w in members[i])}
+            others = apart[i] - mine
+            got = cut(floor - more, mine, others, free, pads)
+            if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
+                far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay - through}
+                got = cut(floor - more, mine, others, far, pads)
+            if got is None:  # only a cell a thing stands on parts them: the gate takes it, and the thing is moved to its side below
+                under = {tuple(c) for i, c in layer["cells"].items() if i.startswith(("npc", "sign", "hidden")) and i not in case["people"]} - at_ways
+                got = cut(floor - more, mine, others, free | {c: 5000 for c in (under & floor) - through}, pads)
+            if got is None:
+                left.append("no cells part %s from the other ways" % ", ".join(members[i]))
                 continue
-            own_side = mine | ({tuple(layer["cells"][ident])} & floor)
-            x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
-            kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
-            if kept is not None:
-                mine, got = own_side, kept
-        for ident, reaching in sorted(moved):  # what FireRed keeps from this side and Let's Go already has beyond the gap
-            if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
-                continue
-            x, y = layer["cells"][ident]
-            beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
-            wider = cut(floor - more, mine, beyond, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
-            if wider is not None:
-                others, got = beyond, wider
-        more |= got
+            # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
+            moved = case["things"].items() if take or held_by_nothing else ()
+            for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
+                if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
+                    continue
+                own_side = mine | ({tuple(layer["cells"][ident])} & floor)
+                x, y = layer["cells"][ident]  # no cell beside him: the gate is never built as a ring round a person
+                kept = cut(floor - more, own_side, others, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                if kept is not None:
+                    mine, got = own_side, kept
+            for ident, reaching in sorted(moved):  # what FireRed keeps from this side and Let's Go already has beyond the gap
+                if set(members[i]) & reaching or ident in case["people"] or ident in case["lines"] or ident.startswith("warp"):  # another guard's line is a thing
+                    continue
+                x, y = layer["cells"][ident]
+                beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
+                wider = cut(floor - more, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                if wider is not None:
+                    others, got = beyond, wider
+            more |= got
+        lost = [(a, b) for g in members for a, b in itertools.permutations(g, 2) if b in case["connected"][a]
+                and _walk(floor, stood[a], stood[b], ()) - through and not _walk(floor - more, stood[a], stood[b], ())]
+        if not lost:
+            break
+        for a, b in lost:
+            through |= _walk(floor, stood[a], stood[b], set().union(set(), *(stood[w] for w in ways if w not in (a, b) and b not in case["connected"][w]))) or _walk(floor, stood[a], stood[b], ())
     if held_by_nothing:
         # ways FireRed never joins inside the place, whatever is held, may be walled apart on open ground too
         if not more or not walled and any(not shut_for_good(c) for c in more):
