@@ -1501,8 +1501,14 @@ pub fn read(assets: &std::path::Path) -> HashMap<&'static str, Made> {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         match Made::parse(&text) {
             Ok(mut made) => {
-                for wave in made.steps.iter_mut().flat_map(|s| s.waves.iter_mut()) {
-                    *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                for step in &mut made.steps {
+                    for wave in &mut step.waves {
+                        *wave = assets.join("letsgo_effects").join(wave.as_str()).to_string_lossy().into_owned();
+                    }
+                    // A file that is not there would leave its step silent: the step counts as not made, and ours play.
+                    if !step.waves.iter().all(|w| std::path::Path::new(w).is_file()) {
+                        step.waves.clear();
+                    }
                 }
                 if made.sounds_unmade() {
                     eprintln!("{name}: its own sounds are not made; this game's play (Setup's next effects import makes them)");
