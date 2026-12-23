@@ -1,11 +1,18 @@
 """One zone's model on a made-up area of two zones: no Let's Go data."""
 import io
+import os
 import json
+import math
 import struct
 
+import pytest
 from PIL import Image
 
+import make_materials
 import make_zone
+from test_door_leaves import clip as door_clip, fixed_trans, rot_track
+from test_material_anim import build, clip, track
+from test_make_materials import Table, flatbuffer
 
 
 def png(colour):
@@ -216,3 +223,252 @@ def test_a_zone_that_cannot_be_made_is_named_and_the_others_are_made(tmp_path, m
     said = []
     assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append) == ['A']
     assert any(line == 'world: X refused: FileNotFoundError: no such pack' for line in said)
+
+
+def test_a_room_s_moving_materials_lie_beside_its_model_as_the_game_reads_them(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    moves = track('Tex01_Translate_U', 3, [0.0, 1.0], [0, 99])
+    files = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'hall'
+    files.mkdir(parents=True)
+    (files / 'm.gfbanm').write_bytes(clip([('wall', [moves], []), ('not_drawn', [moves], [])]))
+    (files / 'door.gfbanm').write_bytes(build({0: ('tab', {1: ('I', 100), 2: ('I', 30)})}))      # bones only: no material table
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    for name, source in (('A', 'hall/m'), ('D', 'hall/door')):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, source=dict(room=source))))
+    said = []
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=said.append) == ['A', 'D']
+    side = json.loads((world / 'models' / 'A.anim.json').read_text())
+    assert (side['frames'], side['fps'], list(side['materials'])) == (100, 30, ['wall'])      # only what a mesh of the zone wears
+    assert not (world / 'models' / 'D.anim.json').exists()
+    assert any('bones only' in line for line in said) and not any('refused' in line for line in said)
+    record = json.loads((world / '.made' / 'A.json').read_text())
+    assert 'models/A.anim.json' in record['sizes']
+
+
+def test_the_switches_and_values_of_the_common_block_count_as_the_material_s_own(tmp_path):
+    """Let's Go's files keep most switches and values in the material's common block, which the reader hands over beside the material's own."""
+    def said(name, switches, values):
+        common = Table({0: [Table({0: k, 1: ('B', int(v))}) for k, v in switches.items()], 1: [Table({0: k, 1: ('i', v)}) for k, v in values.items()]})
+        return Table({0: name, 1: 'FieldObjectShader', 11: [Table({0: 'Texture01', 1: ('i', 0)})], 20: common})
+
+    def made(name, switches, values):
+        settings = make_materials.settings(flatbuffer(Table({2: ['a'], 6: [said(name, switches, values)]})))
+        merged = dict(switches=dict(switches), values=dict(values))      # as gfbmdl.load gives the same material
+        source = dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], colors={}, **merged)
+        model = dict(textures=['a'], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', a=(9, 9, 9, 255)))
+        return read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])[0]['materials'][0]
+
+    cut = made('leaves', dict(DiscardEnable=True, CastShadow=False, ReceiveShadow=False), {})
+    assert cut['alphaMode'] == 'MASK' and cut['extras']['lg']['no_cast'] == 1 and cut['extras']['lg']['no_receive'] == 1
+    assert made('rock_edge', {}, dict(BlendMode=5))['alphaMode'] == 'MASK'
+    for blended in ('glass02_com_pc_alp', 'bm_comlight01_01', 'shadow01_forest'):      # as the scenery's converter writes them
+        assert made(blended, {}, dict(BlendMode=5))['alphaMode'] == 'BLEND', blended
+    plain = made('wall', dict(CastShadow=True), dict(BlendMode=0))
+    assert 'alphaMode' not in plain and 'no_cast' not in plain['extras']['lg']
+
+
+def test_a_material_s_draw_priority_is_told_to_the_game(tmp_path):
+    j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'Priority': 2})
+    assert j['materials'][0]['extras']['lg']['priority'] == 2
+    j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'Priority': 0})
+    assert 'priority' not in j['materials'][0]['extras']['lg']
+
+
+def test_a_clump_of_tall_grass_stands_on_every_cell_of_its_patch(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = lambda n, cells: dict(id='A:plant:%d' % n, kind='plant', cell=cells[0], at=[9, 9, 9], model='enc', cells=cells)
+    zone = dict(origin=[0, 0], width=3, height=1, heights=[[0, 100, 200]], spots=[spot(0, [[0, 0], [1, 0]]), spot(1, [[1, 0], [2, 0]])])
+    (world / 'zones' / 'A.json').write_text(json.dumps(zone))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
+    placed = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    assert [p['at'] for p in placed] == [[0.5, 0.0, 0.5], [1.5, 1.0, 0.5], [2.5, 2.0, 0.5]]      # each cell once, on its floor
+
+
+def test_a_door_s_leaf_stands_as_a_piece_that_names_its_door(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    doors = [dict(id='A:door:0', leaf=dict(model='made_door01.gfbmdl', at=[2.5, 0.0, 2.7], turn=90.0)), dict(id='A:door:1')]
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, doors=doors)))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
+    leaf, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    assert (leaf['door'], leaf['at'], leaf['turn'], leaf['scale']) == ('A:door:0', [2.5, 0.0, 2.7], 90.0, [1, 1, 1])
+
+
+def test_a_door_s_leaf_keeps_let_s_go_s_own_opening_each_leaf_about_its_joint(tmp_path, monkeypatch):
+    """A pair of leaves bound to two joints behind the doorway, and the motion file that turns them, as Let's Go's Center door is."""
+    corners = [(-100, 0, 10), (-10, 0, 10), (-10, 100, 10), (100, 0, 10), (10, 0, 10), (10, 100, 10)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1 if x < 0 else 2, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    joint = lambda name: dict(part((0, 0, -64)), name=name)
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part(), joint('L_joint'), joint('R_joint')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    (motions / 'made_door01.gfbanm').write_bytes(door_clip([('L_joint', {**rot_track([0, 10], [0.0, -math.pi / 3]), **fixed_trans((0.0, 0.0, -64.0))}),
+                                                            ('R_joint', {**rot_track([0, 10], [0.0, math.pi / 3]), **fixed_trans((0.0, 0.0, -64.0))})]))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    doors = [dict(id='A:door:0', leaf=dict(model='made_door01.gfbmdl', at=[0, 0, 0], turn=0))]
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, doors=doors)))
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=lambda line: None) == ['A']
+    piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    j, rows = read((world / piece['model']).read_bytes())
+    nodes = {n['name']: n for n in j['nodes']}
+    assert sorted(nodes) == ['L_joint', 'R_joint'] and nodes['L_joint']['translation'] == [0.0, 0.0, pytest.approx(-0.64)]
+    left = rows(j['meshes'][nodes['L_joint']['mesh']]['primitives'][0]['attributes']['POSITION'])
+    assert left[0] == (pytest.approx(-1.0), 0.0, pytest.approx(0.74))      # counted from its joint: node + vertex is where the file has it
+    opening, = j['animations']
+    turned = {j['nodes'][c['target']['node']]['name']: rows(opening['samplers'][c['sampler']]['output']) for c in opening['channels']}
+    assert turned['L_joint'][-1] == pytest.approx((0, -0.5, 0, 0.866), abs=1e-3) and turned['R_joint'][-1] == pytest.approx((0, 0.5, 0, 0.866), abs=1e-3)
+    assert [c['target']['path'] for c in opening['channels']] == ['rotation', 'rotation']      # a joint that does not move is not written
+    assert [v[0] for v in rows(opening['samplers'][0]['input'])] == [0.0, pytest.approx(1 / 3)]
+
+
+def test_a_placed_machine_keeps_each_of_its_motion_files_as_a_clip_by_its_suffix(tmp_path, monkeypatch):
+    """The Center's healing machine holds one model and a motion file a step: `<model>_l`, `_r`, `_s`."""
+    corners = [(0, 0, 0), (10, 0, 0), (0, 10, 0)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part(), dict(part(), name='ball_joint1')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    for suffix in ('_l', '_s'):
+        (motions / ('made_machine%s.gfbanm' % suffix)).write_bytes(door_clip([('ball_joint1', rot_track([0, 6], [0.0, 1.0]))], frames=7))
+    (motions / 'made_machine_other.gfbanm').write_bytes(b'not this one')
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = dict(id='A:object:0', kind='object', cell=[1, 1], at=[1, 0, 1], model='made_machine.gfbmdl')
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, spots=[spot])))
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=lambda line: None) == ['A']
+    piece, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    j, _ = read((world / piece['model']).read_bytes())
+    assert [a['name'] for a in j['animations']] == ['l', 's'] and [n['name'] for n in j['nodes']] == ['ball_joint1']
+
+
+def test_a_joint_under_a_turned_part_turns_about_that_part_s_axes():
+    """The healing machine's ball joints hang from a part turned a quarter about y: a turn about their x is a turn about the model's -z."""
+    bones = [dict(part(), name='ball_root', rot=(0.0, math.pi / 2, 0.0)), dict(part(), name='ball_joint1', parent=0)]
+    j = dict(nodes=[dict(name='ball_joint1', mesh=0)], accessors=[])
+    written = []
+
+    def acc(values, width):
+        written.append(values)
+        j['accessors'].append({})
+        return len(written) - 1
+
+    turn = lambda x: (x, 0.0, 0.0, math.sqrt(1 - x * x))
+    motion = dict(fps=30, bones=dict(ball_joint1=dict(rot=[(0, turn(0.0)), (6, turn(0.5))], trans=None, scale=None)))
+    make_zone.opening(j, {'l': motion}, acc, bones)
+    assert written[-1][-1] == pytest.approx((0.0, 0.0, -0.5, math.sqrt(0.75)), abs=1e-6)
+
+
+def test_a_shut_cell_says_the_top_of_what_stands_in_it(tmp_path, monkeypatch):
+    """A table 0.8 high over cell (1, 1); a roof 3 high over (2, 1); the floor under both; the same table over the walked cell (3, 1)."""
+    model, settings, _ = made_up()
+
+    def slab(x, height):
+        a, b, c, d = (x, 100), (x + 100, 100), (x + 100, 200), (x, 200)
+        return [[(px, height, pz) for px, pz in tri] for tri in ((a, b, c), (a, c, d))]
+
+    faces = slab(100, 0) + slab(100, 80) + slab(200, 0) + slab(200, 300) + slab(300, 80)
+    data = b''.join(struct.pack('<3f2f', *p, 0.25, 0.75) for tri in faces for p in tri)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    model['meshes'] = [dict(polys=[dict(material=0, faces=list(range(len(faces) * 3)))], attrs=attrs, data=data)]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    (tmp_path / 'zones').mkdir()
+    zone = dict(origin=[0, 0], width=4, height=3, cells=['....', '.##.', '....'], heights=[[0] * 4] * 3, source=dict(pack='made/up'))
+    (tmp_path / 'zones' / 'A.json').write_text(json.dumps(zone))
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]])
+
+
+def test_a_step_of_a_moving_object_is_a_clip_named_start_or_end(tmp_path):
+    motions = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    for step in ('_anime01_start', '_anime01_end'):
+        (motions / ('gate_door02%s.gfbanm' % step)).write_bytes(door_clip([('j', rot_track([0, 6], [0.0, 1.0]))], frames=7))
+    (motions / 'gate_door02_wait01_loop.gfbanm').write_bytes(b'one still frame, not read')
+    assert sorted(make_zone.motions_of(str(tmp_path), 'gate_door02.gfbmdl')) == ['end', 'start']
+
+
+def test_a_room_s_own_moving_part_turns_about_its_joint_in_the_zone_s_cells(tmp_path, monkeypatch):
+    corners = [(500, 0, 100), (600, 0, 100), (500, 0, 200)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part(), dict(part((500, 0, 100)), name='fan')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'made'
+    motions.mkdir(parents=True)
+    (motions / 'made_00.gfbanm').write_bytes(door_clip([('fan', rot_track([0, 30], [0.0, 1.0]))], frames=31))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'B.json').write_text(json.dumps(dict(origin=[4, 0], width=4, height=4, source=dict(room='made/made_00'))))
+    said = []
+    make_zone.make_world(str(tmp_path / 'romfs'), str(tmp_path), str(tmp_path), log=said.append)
+    j, rows = read((tmp_path / 'models' / 'B.glb').read_bytes())
+    node, = j['nodes']
+    assert node['name'] == 'fan' and node['translation'] == [1.0, 0.0, 1.0]      # the joint, in the zone's own cells
+    assert rows(j['meshes'][0]['primitives'][0]['attributes']['POSITION'])[0] == (0.0, 0.0, 0.0)
+    assert [a['name'] for a in j['animations']] == ['loop'] and not [line for line in said if 'not written' in line]
+
+
+def test_a_grass_card_takes_its_shape_from_its_second_picture_read_by_the_second_coordinates(tmp_path):
+    """Let's Go's lawn edges and tufts: the grass picture has no alpha, the leaves' shape is the alpha of another picture, on the second UV set."""
+    data = b''.join(struct.pack('<3f2f2f', x, 0, z, 0.25, 0.75, u, v) for x, z, u, v in ((100, 100, 0.1, 0.2), (200, 100, 0.3, 0.2), (100, 200, 0.1, 0.4)))
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    maps = [('TextureMap01', 0), ('green_hikari', 1)]
+    switches, values = {'DiscardEnable': True}, {'DiscardValuie': 0.85, 'UVSet01': 1, 'BlendMode': 0}
+    model = dict(textures=['grass', 'leaves'], materials=[dict(name='edge', shader='FieldGrassShader02', maps=maps, switches=switches, values=values, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='edge', shader='FieldGrassShader02', switches=switches, values=values, colors={}, render={},
+                     maps=[dict(slot='TextureMap01', picture='grass', sampler={}), dict(slot='green_hikari', picture='leaves', sampler={})])]
+    tex = folder(tmp_path / 'tex', grass=(40, 140, 40, 255), leaves=(90, 90, 90, 255))
+    shape = Image.new('RGBA', (8, 8), (90, 90, 90, 0))
+    shape.paste((90, 200, 90, 255), (0, 0, 8, 4))
+    shape.save(os.path.join(tex, 'leaves.png'))
+    j, rows = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    primitive, = j['meshes'][0]['primitives']
+    material = j['materials'][primitive['material']]
+    assert j['images'][j['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name'] == 'grass__leaves__cards'
+    assert material['alphaMode'] == 'MASK'
+    assert rows(primitive['attributes']['TEXCOORD_0'])[0] == pytest.approx((0.1, 0.2))
+
+
+def test_window_glass_is_the_material_s_sky_colour_with_its_picture_as_light_on_it(tmp_path):
+    """Let's Go's window shader: the picture is a grey streak on black, the glass's colour is Color02. Drawn as the picture it was black."""
+    colours = {'Color01': (0.63, 0.79, 1.0), 'Color02': (0.4, 0.8, 1.0)}
+    model = dict(textures=['pane'], materials=[dict(name='window01', shader='FieldWindowShader', maps=[('TextureMap01', 0)], switches={}, values={}, colors=colours)],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+    settings = [dict(name='window01', shader='FieldWindowShader', switches={}, values={}, colors=colours, render={}, maps=[dict(slot='TextureMap01', picture='pane', sampler={})])]
+    tex = folder(tmp_path / 'tex', pane=(20, 20, 20, 255))
+    j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / 'world'), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+    base = j['materials'][0]['pbrMetallicRoughness']['baseColorTexture']['index']
+    name = j['images'][j['textures'][base]['source']]['name']
+    assert name == 'pane__66ccff__glass'
+    assert Image.open(os.path.join(tex, name + '.png')).getpixel((0, 0)) == (122, 224, 255, 255)
+
+
+@pytest.mark.xfail(strict=True, reason='the dress of added places (FORM.md, "Added zones") is not written')
+def test_an_added_place_is_dressed_with_a_floor_in_every_open_cell_and_a_wall_where_it_ends():
+    zone = dict(zone='house', width=3, height=3, cells=['###', '#.#', '###'], floor_kinds={'f': 'ground'}, floor=['...', '.f.', '...'])
+    rows = make_zone.dressed(zone, dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/wall.glb'))
+    assert [r['at'] for r in rows if r['model'] == 'pieces/floor.glb'] == [[1.5, 0.0, 1.5]]
+    assert sorted((r['at'][0], r['at'][2]) for r in rows if r['model'] == 'pieces/wall.glb') == [(0.5, 1.5), (1.5, 0.5), (1.5, 2.5), (2.5, 1.5)]

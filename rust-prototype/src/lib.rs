@@ -256,6 +256,7 @@ pub mod safari;
 mod water_rule;
 pub mod starter;
 pub mod metatile_scripts;
+pub mod world_layer;
 pub mod world_zone;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -703,6 +704,9 @@ pub struct World {
     /// import from before it kept them.
     #[serde(default)]
     pub metatile_attributes: HashMap<String, Vec<u32>>,
+    /// 2.0.0: what is laid on the made world's zones (world_layer.rs); None without a layer.
+    #[serde(skip)]
+    pub laid: Option<std::sync::Arc<world_layer::Laid>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Respawn {
