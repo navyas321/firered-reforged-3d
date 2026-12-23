@@ -351,8 +351,31 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
 /// nearest it, and looks into the place; a quarter stands at the walked cell nearest that quarter's middle and looks north. A row whose
 /// place is none, or has no cell to stand on, is named.
 fn stand(world: &firered_native_prototype::World, shot: &Shot) -> Result<Shot, String> {
-    let _ = world;
-    Ok(shot.clone())
+    let map = world.maps.iter().find(|m| m.id == shot.map).ok_or_else(|| format!("{} is no place", shot.map))?;
+    if !shot.auto {
+        return Ok(shot.clone());
+    }
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    let middle = Cell(w / 2, h / 2);
+    let aim = match shot.quarter {
+        Some(q) => Cell(i32::from(q % 2) * w / 2 + w / 4, i32::from(q / 2) * h / 2 + h / 4),
+        None => map.warps.first().map_or(middle, |d| d.at),
+    };
+    let cell = (0..h).flat_map(|y| (0..w).map(move |x| Cell(x, y))).filter(|c| map.terrain_walkable(*c))
+        .min_by_key(|c| (c.0 - aim.0).abs() + (c.1 - aim.1).abs())
+        .ok_or_else(|| format!("{} has no cell to stand on", shot.map))?;
+    let (dx, dz) = (middle.0 - cell.0, middle.1 - cell.1);
+    let into = if shot.quarter.is_some() {
+        0.
+    } else if dx.abs() > dz.abs() {
+        if dx > 0 { 90. } else { 270. }
+    } else if dz > 0 {
+        180.
+    } else {
+        0.
+    };
+    let look = if shot.look.is_nan() { into } else { shot.look };
+    Ok(Shot { x: cell.0 as f32, z: cell.1 as f32, look, auto: false, ..shot.clone() })
 }
 
 /// The game's camera angle (the direction from the player to the eye, `presentation::animate`) for a compass
@@ -536,6 +559,20 @@ pub(super) fn drive(
         return;
     };
     w.since += time.delta_secs();
+    // Where the row stands: its own cell, or the place's (`stand`). One whose place cannot be stood in is named and left out.
+    let shot = match stand(&s.world, &shot) {
+        Ok(shot) => {
+            w.shots[w.index] = shot.clone();
+            shot
+        }
+        Err(e) => {
+            eprintln!("world shots: {}: {e}, the shot is NOT taken", shot.name);
+            w.missed += 1;
+            w.index += 1;
+            w.placed = false;
+            return;
+        }
+    };
     if !w.placed {
         // A place past the map's edge is a place of the map beyond it (the player never stands past an edge: the game crosses it).
         let (map, x, z) = resolve(&s.world, &shot.map, shot.x, shot.z);
