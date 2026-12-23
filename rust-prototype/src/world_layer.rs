@@ -1045,6 +1045,34 @@ mod tests {
             way("beat 6 the rival's line", ("lab", inside), "lab", Some(coord.at));
         }
         way("beat 6 out again", ("lab", inside), "pallet", None);
+        // Oak cannot be walked around: with his two scripts' cells shut there is no way from the door to Pallet's north edge (a
+        // neighbouring trigger of another script in his line leaves a gap in it).
+        let pallet = world.map("pallet");
+        let oaks: Vec<&actors::Coord> = actors.maps["pallet"].coords.iter().filter(|c| c.script.contains("OakTrigger")).collect();
+        let shut: std::collections::HashSet<Cell> = oaks.iter().map(|c| c.at).collect();
+        let cells = (0..pallet.height() as i32).flat_map(|y| (0..pallet.width() as i32).map(move |x| Cell(x, y)));
+        let north = cells.filter(|c| pallet.terrain_walkable(*c)).map(|c| c.1).min().expect("Pallet is walked");
+        let (mut seen, mut next) = (std::collections::HashSet::from([outside]), vec![outside]);
+        while let Some(at) = next.pop() {
+            for step in [crate::NORTH, SOUTH, crate::EAST, crate::WEST] {
+                let to = at.offset(step);
+                if pallet.terrain_walkable(to) && !shut.contains(&to) && seen.insert(to) {
+                    next.push(to);
+                }
+            }
+        }
+        if let Some(gap) = seen.iter().filter(|c| c.1 == north).min_by_key(|c| c.0) {
+            missing.push(format!("beat 4 Oak's line: walked around, out north at {gap:?}"));
+        }
+        // And on every cell of it he comes to stand beside the player (FireRed's own two approaches, by their offsets in field.json).
+        let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
+        for coord in &oaks {
+            let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
+            let end = laid.walk(&world, "pallet", 3, approach, oak, pallet.elevation(oak)).and_then(|way| way.last().copied());
+            if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
+                missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
+            }
+        }
         for place in ["pallet", "lab", "home", "rival_home"] {
             for walk in laid.layers.iter().filter(|l| l.firered == place).flat_map(|l| &l.walks).filter(|w| w.kind != "still") {
                 for end in &walk.ends {
@@ -1053,6 +1081,138 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "{}", missing.join("\n"));
+    }
+
+    /// Pewter's two guides take the player along: each pair of walks its script starts together, as the layer's ends have them. Both are
+    /// found, neither ends on the other, they are never on one cell at one step nor pass through each other, and they arrive within two
+    /// steps of each other. It runs where FR3D_WORLD_ZONES names a made world that holds Pewter.
+    #[test]
+    fn the_made_worlds_guides_walk_beside_the_player() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let Some(layer) = laid.layers.iter().find(|l| l.firered == "pewter") else {
+            eprintln!("skipped: this made world has no Pewter");
+            return;
+        };
+        // (the player's movement, the guide's local id, its movement: FireRed's own offsets in field.json)
+        const PAIRS: [(u32, u16, u32); 11] = [(25229, 5, 25391), (25294, 5, 25457), (25341, 5, 25505), (25798, 5, 26059), (25861, 5, 26123), (25925, 5, 26188), (25990, 5, 26254), (26508, 2, 26536), (26563, 2, 26591), (26618, 2, 26646), (26673, 2, 26701)];
+        let map = world.map("pewter");
+        let ends = |actor: u16, movement: u32| layer.walks.iter().find(|w| w.actor == actor && w.movement == movement).map_or_else(Vec::new, |w| w.ends.clone());
+        let path = |actor: u16, movement: u32, from: Cell| laid.walk(&world, "pewter", actor, movement, from, map.elevation(from));
+        let mut wrong: Vec<String> = Vec::new();
+        for (mine, guide, theirs) in PAIRS {
+            for end in ends(255, mine) {
+                let Some(beside) = ends(guide, theirs).into_iter().min_by_key(|e| (e.from.0 - end.from.0).abs() + (e.from.1 - end.from.1).abs()) else {
+                    wrong.push(format!("{mine}/{theirs}: the guide's walk has no end"));
+                    continue;
+                };
+                let (Some(me), Some(them)) = (path(255, mine, end.from), path(guide, theirs, beside.from)) else {
+                    wrong.push(format!("{mine}/{theirs}: a walk is not found from {:?} and {:?}", end.from, beside.from));
+                    continue;
+                };
+                if me.len().abs_diff(them.len()) > 2 {
+                    wrong.push(format!("{mine}/{theirs}: {} steps beside {}", me.len(), them.len()));
+                }
+                if me.last() == them.last() {
+                    wrong.push(format!("{mine}/{theirs}: both end on {:?}", me.last()));
+                }
+                let (mut a, mut b) = (end.from, beside.from);
+                for i in 0..me.len().max(them.len()) {
+                    let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                    if next_a == next_b || (next_a, next_b) == (b, a) {
+                        wrong.push(format!("{mine}/{theirs}: they meet at step {i}, {next_a:?}"));
+                        break;
+                    }
+                    (a, b) = (next_a, next_b);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Oak stops the player at Pallet's north way and walks him to the lab. On each cell of that line: it is one of Oak's two events (not a
+    /// neighbouring trigger of another script), Oak's approach ends beside the player, and the two walks to the lab never put them on one
+    /// cell or through each other. It runs where FR3D_WORLD_ZONES names a made world with layers.
+    #[test]
+    fn the_made_worlds_oak_comes_beside_the_player_and_leads_him() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let layer = laid.layers.iter().find(|l| l.firered == "pallet").expect("Pallet is laid");
+        let line = layer.triggers.iter().find(|t| t.events.iter().any(|e| e == "trigger:12,1")).expect("Oak's line");
+        let map = world.map("pallet");
+        let oak = layer.cells["npc:3"];
+        let path = |actor: u16, movement: u32, from: Cell| laid.walk(&world, "pallet", actor, movement, from, map.elevation(from)).unwrap_or_default();
+        let near = |a: Cell, b: Cell| (a.0 - b.0).abs() + (a.1 - b.1).abs();
+        let mut wrong: Vec<String> = Vec::new();
+        for (k, &player) in line.cells.iter().enumerate() {
+            let event = line.events[k * line.events.len() / line.cells.len()].as_str();
+            // (Oak's approach, his walk to the lab and the player's: FireRed's own offsets in field.json)
+            let (approach, lead, follow) = match event {
+                "trigger:12,1" => (23870, 23889, 23933),
+                "trigger:13,1" => (23879, 23909, 23952),
+                other => {
+                    wrong.push(format!("{player:?}: the line's cell is {other}'s, not Oak's"));
+                    continue;
+                }
+            };
+            let Some(&beside) = path(3, approach, oak).last() else {
+                wrong.push(format!("{player:?}: Oak's approach is not found"));
+                continue;
+            };
+            if near(beside, player) != 1 {
+                wrong.push(format!("{player:?}: Oak stops at {beside:?}, not beside the player"));
+                continue;
+            }
+            let (them, me) = (path(3, lead, beside), path(255, follow, player));
+            if them.is_empty() || me.is_empty() {
+                wrong.push(format!("{player:?}: a walk to the lab is not found"));
+                continue;
+            }
+            let (mut a, mut b) = (player, beside);
+            for i in 0..me.len().max(them.len()) {
+                let (next_a, next_b) = (me.get(i).copied().unwrap_or(a), them.get(i).copied().unwrap_or(b));
+                if next_a == next_b || (next_a, next_b) == (b, a) {
+                    wrong.push(format!("{player:?}: they meet at step {i}, {next_a:?}"));
+                    break;
+                }
+                (a, b) = (next_a, next_b);
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// After the first battle: one wakes before Mom in the made home, and Route 1 lets one through to its north end with the parcel not yet
+    /// fetched (FireRed stops nobody there: no step script of Route 1's).
+    #[test]
+    fn the_made_world_wakes_before_mom_and_route_1_is_open() {
+        let Some(folder) = crate::world_zone::setting(std::env::var_os(crate::world_zone::SETTING)) else {
+            eprintln!("skipped: {} names no made world", crate::world_zone::SETTING);
+            return;
+        };
+        let world = crate::world_zone::places(Some(&folder), &crate::game_data("world.json"), &|_, n| n.always_there()).unwrap();
+        let laid = world.laid.as_deref().expect("the folder holds layers");
+        let (place, wake) = world.respawn(1).expect("Pallet's heal place");
+        let home = world.map("home");
+        assert_eq!(place, "home");
+        let mut actors = actors::Data::source();
+        laid.lay_actors(&mut actors);
+        let mom = actors.maps["home"].objects.iter().find(|o| o.local_id == 1).expect("Mom").at;
+        assert!(home.terrain_walkable(wake), "one wakes on the floor: {wake:?}");
+        assert_eq!(mom, wake.offset(crate::NORTH), "before Mom, she to the north");
+        assert!(actors.maps["route1"].coords.is_empty(), "nothing fires on a step on Route 1");
+        let lab_door = world.map("lab").warps.iter().find(|w| w.map == "pallet").expect("the lab's way out").to;
+        let route = world.map("route1");
+        let north = (0..route.height() as i32).find(|y| (0..route.width() as i32).any(|x| route.terrain_walkable(Cell(x, *y)))).unwrap();
+        let at = route::At { map: "pallet".to_owned(), cell: lab_door, elevation: world.map("pallet").elevation(lab_door) };
+        assert!((0..route.width() as i32).any(|x| route::route(&world, &at, "route1", Some(Cell(x, north))).is_some()), "from the lab's door to Route 1's north end");
     }
 
     /// Wave 2's first places beyond the six, on a made world that holds them: from Route 1's north end into Viridian City, into its Center
