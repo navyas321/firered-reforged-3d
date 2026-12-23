@@ -2752,6 +2752,14 @@ mod tests {
         assert_eq!((of(r#","reversed":true"#, 0.), of(r#","reversed":true"#, 19.)), (0, 7));
     }
 
+    /// `_AlphaExpression` ComboAMulA0MulA1: the second colour's alpha multiplies the alpha too.
+    #[test]
+    fn a_second_alpha_over_one_makes_a_faint_picture_solid() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.2]],"alpha_2":[[0,4]]{more}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert!((of("") - 0.2).abs() < 1e-6, "not asked: the second alpha is not used");
+        assert!((of(r#","alpha_gain":true"#) - 0.8).abs() < 1e-6);
+    }
+
     #[test]
     fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
         let m = Made::parse(

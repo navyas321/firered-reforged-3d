@@ -362,3 +362,9 @@ def test_an_emitter_with_a_keyword_the_reader_does_not_know_holds_its_move():
     assert held('combiner ice01') == ["an emitter's combiner ice01 is not read"]
     assert held('keyword stripeenabled_on') == ["an emitter's keyword stripeenabled_on is not read"]
     assert held('combiner motion', 'soft particle') == [], 'only said, as before'
+
+
+def test_an_emitter_with_a_combiner_that_has_no_drawing_holds_its_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    e = {'combiner': 'dissolve_tex01_col_multi', 'unread': ['combiner dissolve_tex01_col_multi'], 'alpha_gain': True}
+    assert made.lacks(move, {'a.ptcl': [e]}, {}) == ["an emitter's combiner dissolve_tex01_col_multi is not read"]

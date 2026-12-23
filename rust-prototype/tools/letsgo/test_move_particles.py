@@ -533,3 +533,25 @@ def test_a_keyword_without_a_row_holds_its_move():
     known = {'_STRIPEENABLED_OFF', '_SOFTPARTICLESENABLED_ON', '_MULTITEXTUREMODE_TEX2_00', '_COLORTEXTURE1BLENDTYPE_PLUS', '_DISTORTION_OFF',
              '_SPHEREMAPENABLED_TEX1_OFF', '_COMBINERANIM0', '_ALPHATEST_GREATEREQUAL', '_MULCOLORENABLED_ON'}
     assert 'unread' not in bd_particles.emitter('made', system(), {'_keywords': known})
+
+
+def test_a_dissolve_keeps_its_first_picture_whole():
+    """A combiner keyword: the further pictures are not multiplied in, the emitter says which combiner it is and holds its move. The
+    dissolve's stand-in: the first picture times the first colour, the second colour left out."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    floats = {'_ColorTextureExpression': 2.0, '_MultiTextureMode': 6.0, '_keywords': {'_COMBINER_DISSOLVE_TEX01_COL_MULTI', '_COMBINERANIM0'}}
+    assert bd_particles.multiplied(floats) == []
+    e = bd_particles.emitter('made', system(CustomDataModule=colours), floats)
+    assert e['combiner'] == 'dissolve_tex01_col_multi' and 'combiner dissolve_tex01_col_multi' in e['unread']
+    assert e['combine'] == 'picture' and 'colour_2' not in e and 'mix' not in e
+
+
+def test_the_alpha_expression_says_whether_the_second_alpha_joins():
+    """`_AlphaExpression`: ComboAMulA0 (0), ComboAMulA0MulA1 (1), and three that are not drawn."""
+    colours = {'enabled': True, 'color0': ramp((1, 0, 0), (1, 0, 0)), 'color1': ramp((0, 0, 1), (0, 0, 1))}
+    of = lambda n, expression=2: bd_particles.emitter('made', system(CustomDataModule=colours),
+                                                      {'_AlphaExpression': float(n), '_ColorTextureExpression': float(expression)})
+    assert 'alpha_gain' not in of(0) and 'unread' not in of(0)
+    assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
+    assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
+    assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (2, 3, 4))
