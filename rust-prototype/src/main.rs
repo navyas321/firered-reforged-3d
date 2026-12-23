@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate fr3d_app_base;
 mod asset_read;
+mod zone_effects;
 mod zone_scene;
 mod bag_draw;
 mod item_balls;
@@ -814,7 +815,7 @@ fn main() {
     // A door opens before the step into it (door_anim.rs) where the install has a panel for it: the importer's per-door records say which
     // (a map with none keeps its doors as they were); a game with Let's Go's scenery off draws no panel, so none opens.
     if prefs.letsgo_scenery {
-        game.door_cells = models::door_cells_of_install();
+        game.door_cells = models::door_cells_of_install(&world);
     }
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
@@ -1460,6 +1461,7 @@ fn main() {
         .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
+        .add_systems(PostUpdate, zone_scene::show_things.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(PostUpdate, zone_scene::open_doors.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
         .add_systems(Startup, battle_screen::setup)
@@ -1653,8 +1655,14 @@ fn main() {
         .add_systems(Startup, weather_screen::setup)
         .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .add_systems(Update, zone_scene::play_machines.after(field_screen::update))
+        .add_systems(Update, zone_scene::retry_failed_zone_files.after(field_screen::update))
+        .init_resource::<zone_scene::ZoneSolid>()
+        .add_systems(Update, zone_scene::zone_solid.after(field_screen::update))
+        .init_resource::<zone_scene::ZoneFog>()
+        .add_systems(Update, zone_scene::zone_fog.after(zone_scene::zone_sun).after(daynight_scene::haze).after(presentation::effects))
         .init_resource::<zone_scene::ZoneSun>()
         .add_systems(Update, zone_scene::zone_sun.after(field_screen::update).before(daynight_scene::shine))
+        .add_systems(Update, zone_scene::zone_sounds.after(field_screen::update))
         .insert_resource(daynight_scene::HourPin(reel::hour(&args, reel_film.as_ref().map(|f| f.shot))))
         .add_systems(
             Update,
@@ -1672,7 +1680,7 @@ fn main() {
         .add_systems(Update, move_look::hold_look_files.before(move_look::warm))
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::widen_grey_pictures)
-        .add_systems(Update, battle_stage::sync.after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
+        .add_systems(Update, (battle_stage::sync, battle_stage::hold_reveal).chain().after(battle_director::run).before(battle_stage::update).before(move_look::body).before(models::update))
         .add_systems(Update, move_look::body.after(battle_director::run).before(models::update))
         .add_systems(Update, (shiny_sparkle::battle_stars, shiny_sparkle::field_stars).after(battle_director::run).after(roaming::update))
         .add_systems(Update, size_aura::field_auras.after(roaming::update))
@@ -1688,6 +1696,7 @@ fn main() {
         .add_systems(Startup, feedback::setup)
         .add_systems(Update, feedback::update.after(made_play::draw))
         .add_systems(Update, made_play::glare)
+        .add_systems(Update, zone_effects::draw.after(made_play::draw))
         .init_resource::<feedback::Kept>()
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
@@ -1857,6 +1866,7 @@ fn main() {
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_start.before(bevy::scene::scene_spawner_system))
         .add_systems(bevy::app::SpawnScene, stutter_smoke::mark_scene_end.after(bevy::scene::scene_spawner_system))
         .add_systems(Update, legend_look::update.after(presentation::animate))
+        .add_systems(Update, letsgo_material::stand_in_for_lost_pictures)
         .add_systems(PreUpdate, letsgo_material::hold_textures.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
         .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
@@ -1932,8 +1942,9 @@ fn input(
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
-    // (optional: the screens' own tests run this system with no catalog)
-    catalog: Option<Res<models::Catalog>>,
+    // Seconds since the player last turned the camera; none while he never has (a picture run's own angle stands).
+    // (the catalog is optional: the screens' own tests run this system with none)
+    (mut rested, catalog): (Local<Option<f32>>, Option<Res<models::Catalog>>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -2090,7 +2101,9 @@ fn input(
     } else {
         CursorGrabMode::None
     };
+    let mut turning = false;
     if grab && p.orbit {
+        turning = mouse.delta.x != 0.;
         p.angle -= mouse.delta.x * 0.003;
         p.pitch = (p.pitch + mouse.delta.y * 0.003).clamp(0.05, 1.2);
     }
@@ -2371,7 +2384,7 @@ fn input(
         if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
             // The doors that open are the ones the scenery draws a panel for: the list follows the setting (door_anim.rs).
-            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install() } else { Default::default() };
+            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install(&s.world) } else { Default::default() };
             s.dirty = true;
             p.save();
         }
@@ -2429,6 +2442,7 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
+        turning |= turn != 0. || (p.third_person && pad.look.x != 0.);
         // Right stick looks around like the mouse (same signs), no cursor capture needed.
         if p.third_person && pad.look != Vec2::ZERO {
             p.angle -= pad.look.x * time.delta_secs() * 2.4;
@@ -2437,6 +2451,17 @@ fn input(
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
             p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
+        }
+    }
+    if turning {
+        *rested = Some(0.);
+    } else if let Some(rest) = rested.as_mut() {
+        *rest += time.delta_secs();
+    }
+    // A made zone holds the turn to an arc about Let's Go's direction (riding::made_turn).
+    if let Some(rest) = *rested {
+        if p.third_person && !s.world.map(&s.game.map).heights.is_empty() {
+            p.angle = firered_native_prototype::riding::made_turn(p.angle, rest, time.delta_secs().min(0.1));
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.

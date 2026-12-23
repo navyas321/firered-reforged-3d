@@ -1166,7 +1166,7 @@ def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     assert [of('pokemon_center'), of('mart'), of('department_store'), of('trainer_tower'), of('pewter_gym'), of('cave'), of('generic_building_2'), of(None)] == [
         'room_center', 'room_mart', 'room_mart', 'room_gym', 'room_gym', 'cave', 'room', 'room']
     # the Seven Island house is the one room with the Seafoam pictures (FireRed's shut door): a home, not a cave
-    assert of('seafoam_islands', name='seven_island_house_room1') == 'room'
+    assert of('seafoam_islands', name='seven_island_house_room1') == 'room_warden'      # the warden's home: the nearest Let's Go room
     assert of('mart', kind='cave') == 'cave' and of('cave', kind='town') == 'town' and of(None, kind='route', name='safari_center') == 'safari'
     with open(make_zone.DRESS, encoding='utf-8') as f:
         table = json.load(f)
@@ -1753,6 +1753,25 @@ def test_a_tree_s_crown_keeps_the_normals_the_file_stores(tmp_path):
     assert [tuple(round(c, 3) for c in n) for n in rows(prim['attributes']['NORMAL'])] == [(0.6, 0.8, 0.0)] * 3
 
 
+def test_an_object_s_second_picture_lies_over_its_first(tmp_path):
+    """wall-ornaments-missing: a wall's trim is its second picture, laid over the first by its own alpha at the second coordinates
+    (TextureBlend, type 2). The maker names it in slot 2; anything else keeps the slot empty."""
+    maps = [('Texture01', 'wall'), ('Texture02', 'trim')]
+    on, over = {'TextureBlend': True}, {'TextureBlendType': 2, 'Tex02_UV': 1}
+
+    def slot(folder_name, shader, switches, values):
+        (tmp_path / folder_name).mkdir()
+        j, _ = draws(tmp_path / folder_name, shader, maps, switches=switches, values=values)
+        i = j['materials'][0]['extras']['lg']['tex'][2]
+        return None if i < 0 else j['images'][j['textures'][i]['source']]['name']
+
+    assert slot('wall', 'FieldObjectShader', on, over) == 'trim'
+    assert slot('glow', 'FieldObjectShader_Emission', on, over) == 'trim'
+    assert slot('off', 'FieldObjectShader', {}, over) is None, 'the switch off'
+    assert slot('other', 'FieldObjectShader', on, dict(over, TextureBlendType=1)) is None, 'another kind of blend'
+    assert slot('first', 'FieldObjectShader', on, dict(over, Tex02_UV=0)) is None, 'read at the first coordinates'
+
+
 def test_what_fire_red_s_scripts_make_appear_is_written_with_when_it_shows(tmp_path, monkeypatch):
     """The Rocket Warehouse's two arrows and the network machine's Ruby, Sapphire and screens: FireRed sets their cells and nothing was drawn.
     Each is a piece row in its zone's `shown`, not in `pieces` (which the game draws at once): the removable key's form and `shown_when`."""
@@ -1953,3 +1972,133 @@ def test_fire_red_s_ice_spikes_stand_as_made_cones_in_seafoam_s_rock(tmp_path, m
         rows, _, taken = make_zone.furnished(dict(zone=room, width=30, height=30, cells=cells), Rows('', str(tmp_path), str(tmp_path)), said.append)
         assert sorted((int(r['at'][0]), int(r['at'][2])) for r in rows) == sorted(at) and taken == set(at), room
     assert not said
+
+
+def test_five_island_houses_wear_the_floor_and_wall_of_the_nearest_let_s_go_room():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    for name, kind, zone in (('resort_gorgeous_house', 'room_museum', 't003r0102'), ('seven_island_house_room2', 'room_gate', 'r022g0101'),
+                             ('four_island_lorelei_house', 'room_lodge', 's001r0101'), ('two_island_game_corner', 'room_corner', 't007r0601'),
+                             ('seven_island_house_room1', 'room_warden', 't008r0201')):
+        assert make_zone.dress_kind(dict(zone=name, kind='room', tileset='house')) == kind, name
+        entry = table['kinds'].get(kind, {})
+        assert kind in table['made'] and entry.get('from') == zone, name
+        if kind != 'room_gate':      # the gate house's wall has nothing to cut: the block stands
+            assert entry['rock']['from'] == zone and entry['wall'] in entry['rock']['material'] and entry['rock']['faces'] == [0, 90, 270], name
+    assert make_zone.dress_kind(dict(zone='three_island_house1', kind='room', tileset='house')) == 'room'
+
+
+def test_a_model_without_indices_is_read_as_its_corners_in_order():
+    """Two Pokemon models carry none: the solid heights' reader stopped Route 24 and Cinnabar Island (KeyError)."""
+    binary = struct.pack('<9f', 0, 0, 0, 256, 0, 0, 0, 0, 256)
+    j = dict(accessors=[dict(bufferView=0, componentType=5126, type='VEC3', count=3)], bufferViews=[dict(buffer=0, byteLength=36)],
+             nodes=[dict(mesh=0)], meshes=[dict(primitives=[dict(attributes=dict(POSITION=0))])])
+    head = json.dumps(j).encode()
+    head += b' ' * (-len(head) % 4)
+    data = struct.pack('<III', 0x46546C67, 2, 28 + len(head) + 36) + struct.pack('<II', len(head), 0x4E4F534A) + head + struct.pack('<II', 36, 0x004E4942) + binary
+    ((_, corners),) = make_zone.made_triangles(data)
+    assert corners == [(0, 0, 0), (256, 0, 0), (0, 0, 256)]
+
+
+def test_a_picture_already_written_for_one_zone_is_not_encoded_again_for_the_next(tmp_path, monkeypatch):
+    """Every place encoded its area's pictures anew, most of step 4's minutes. The same pixels and sampler give the same file."""
+    from PIL import Image
+    world = tmp_path / 'world'
+    for folder in ('one', 'two'):
+        (tmp_path / folder).mkdir()
+        Image.new('RGBA', (8, 8), (10, 200, 30, 255)).save(tmp_path / folder / 'leaf.png')
+    real, encoded = make_zone.mips.picture, []
+
+    def counted(data, name=''):
+        encoded.append(name)
+        return real(data, name)
+    monkeypatch.setattr(make_zone.mips, 'picture', counted)
+    first = make_zone.Pictures(str(world), str(tmp_path / 'one')).uri('leaf', {'wrap': 1})
+    again = make_zone.Pictures(str(world), str(tmp_path / 'two')).uri('leaf', {'wrap': 1})
+    other = make_zone.Pictures(str(world), str(tmp_path / 'two')).uri('leaf', {'wrap': 2})
+    assert first == again != other and (world / first).read_bytes() == real((tmp_path / 'two' / 'leaf.png').read_bytes()) and len(encoded) == 2
+    (world / first).unlink()      # a world folder emptied since: the file is written again
+    assert make_zone.Pictures(str(world), str(tmp_path / 'one')).uri('leaf', {'wrap': 1}) == first and (world / first).is_file()
+
+
+def test_let_s_go_s_black_backdrop_is_no_ground_to_walk_on():
+    """The Cinnabar lab's entrance is free in the collision over its whole box, the black round it too: the backdrop counted as drawn and 754 cells
+    of black were walked."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda x: b''.join(struct.pack('<5f', x + dx, 0, dz, 0, 0) for dx, dz in ((0, 0), (300, 0), (0, 300)))
+    poly = lambda material: [dict(material=material, faces=[0, 1, 2])]
+    model = dict(materials=[dict(name='floor01_t009r01'), dict(name='bm_combg01_01')], bones=[part()], groups=[dict(bone=0, mesh=0), dict(bone=0, mesh=1)],
+                 meshes=[dict(attrs=attrs, data=at(0), polys=poly(0)), dict(attrs=attrs, data=at(1000), polys=poly(1))])
+    drawn = make_zone.ground_drawn(model, (0, 0))
+    assert (0, 0) in drawn and (10, 0) not in drawn
+    zone = dict(cells=['.' * 12], doors=[], spots=[])
+    assert make_zone.undrawn(zone, drawn, [{}])[0][10] == ' '
+
+
+def test_a_long_zone_s_model_is_all_its_packs_not_the_first(tmp_path, monkeypatch):
+    """Route 12 is three packs (`more`): only the first was drawn, so the route's middle and south were open sea under a walked boardwalk."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda z: b''.join(struct.pack('<5f', dx, 0, z + dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100)))
+    part_of_the_route = lambda name, z: dict(textures=[name], materials=[dict(name=name, maps=[('Texture01', 0)])], bones=[part()],
+                                             groups=[dict(bone=0, mesh=0)], meshes=[dict(attrs=attrs, data=at(z), polys=[dict(material=0, faces=[0, 1, 2])])])
+    models = {b'first': part_of_the_route('grass', 0), b'second': part_of_the_route('plank', 4200)}
+    monkeypatch.setattr(make_zone.gfpak, 'read', lambda path: [] if path.endswith('area08.gfpak') else
+                        [(0, b'first' if path.endswith('road012_00.gfpak') else b'second')])
+    monkeypatch.setattr(make_zone.gfbmdl, 'load', lambda data: dict(models[data]))
+    monkeypatch.setattr(make_zone.make_materials, 'settings', lambda data: [dict(name=data.decode())])
+    model, settings, texdir = make_zone.read_source('r', dict(pack='area08/road012_00', more=['area08/road012_2_00']), str(tmp_path))
+    drawn = {(x, z, model['materials'][m]['name']) for m, corners, _ in make_zone.triangles(model, (0, 0)) for x, z in [(int(corners[0][0]), int(corners[0][2]))]}
+    assert drawn == {(0, 0, 'grass'), (0, 42, 'plank')} and [s['name'] for s in settings] == ['first', 'second']
+    assert [model['textures'][model['materials'][g_]['maps'][0][1]] for g_ in (0, 1)] == ['grass', 'plank']
+
+
+def test_a_vertex_many_triangles_share_is_stood_once(monkeypatch):
+    """Standing vertices in their bones' frames was 43 % of the model step: one vertex serves about six triangles."""
+    bones = [dict(parent=-1, scale=(2.0, 2.0, 2.0), rot=(0.0, 0.0, 0.0), trans=(100.0, 0.0, 0.0))]
+    cols = {0: [(0.0, 0.0, 0.0, 1.0), (100.0, 0.0, 0.0, 1.0), (0.0, 0.0, 100.0, 1.0), (100.0, 0.0, 100.0, 1.0)], 3: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]}
+    monkeypatch.setattr(make_zone.gf2glb, 'decoded', lambda mesh: (None, cols))
+    stood, real = [], make_zone.placed
+    monkeypatch.setattr(make_zone, 'placed', lambda b, bone, p, direction=False: stood.append(p) or real(b, bone, p, direction))
+    model = dict(bones=bones, meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 1, 3, 2])])], groups=[dict(bone=0, mesh=0)])
+    got = list(make_zone.triangles(model, (0, 0)))
+    assert [corners for _, corners, _ in got] == [[(1.0, 0.0, 0.0), (3.0, 0.0, 0.0), (1.0, 0.0, 2.0)], [(3.0, 0.0, 0.0), (3.0, 0.0, 2.0), (1.0, 0.0, 2.0)]]
+    assert len(stood) == 4
+
+
+def test_a_sheet_of_pictures_many_places_share_is_decoded_once(tmp_path, monkeypatch):
+    """An area's shared sheet was decoded anew for every place of it: decoding was about a quarter of the model step."""
+    decoded = []
+
+    def export(sheet, out):
+        decoded.append(sheet)
+        with open(os.path.join(out, sheet.decode() + '.png'), 'wb') as f:
+            f.write(sheet + b'!')
+
+    monkeypatch.setattr(make_zone.bntx, 'export', export)
+    work, one, two = tmp_path / 'work', tmp_path / 'one', tmp_path / 'two'
+    for folder in (work, one, two):
+        folder.mkdir()
+    make_zone.sheets_into([b'area', b'own1'], str(one), str(work))
+    make_zone.sheets_into([b'area', b'own2'], str(two), str(work))
+    assert decoded == [b'area', b'own1', b'own2']
+    assert {f.name: f.read_bytes() for f in two.iterdir()} == {'area.png': b'area!', 'own2.png': b'own2!'}
+
+
+def test_a_room_that_is_not_made_again_still_has_its_black_cells_shut(tmp_path, monkeypatch):
+    """The reader writes every zone file anew at each run; the maker shuts a room's walked cells over black only while it makes the room.
+    A run that took the finished room from its record left the Cinnabar lab's black walked again."""
+    model, settings, boxes = made_up()
+    reads = []
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: reads.append(source) or (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    raw = json.dumps(dict(kind='room', origin=[0, 0], width=40, height=4, cells=['.' * 40] * 4, source=dict(pack='made/up')))
+    path = tmp_path / 'zones' / 'A.json'
+    path.write_text(raw)
+    assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['A']
+    shut = json.loads(path.read_text())['cells']
+    assert any(' ' in row for row in shut)
+    for _ in range(2):
+        path.write_text(raw)      # the reader, at the next run
+        assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == [] and len(reads) == 1
+        assert json.loads(path.read_text())['cells'] == shut

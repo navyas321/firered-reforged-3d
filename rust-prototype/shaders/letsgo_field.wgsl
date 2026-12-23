@@ -144,6 +144,9 @@ struct FadeData {
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var t2_smp: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(109) var t4_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(110) var t4_smp: sampler;
+// The cloud picture Let's Go lays over its field along the light (LightProjMap): given only to a model under the open sky.
+@group(#{MATERIAL_BIND_GROUP}) @binding(113) var cloud_tex: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(114) var cloud_smp: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(111) var t5_tex: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(112) var t5_smp: sampler;
 
@@ -156,6 +159,7 @@ const F_LETSGO_CHAR: u32 = 4096u;
 const F_LOOK_ALBEDO: u32 = 8192u;
 const F_LOOK_LIGHT: u32 = 16384u;
 const F_CLASSIC_COLOUR: u32 = 32768u;
+const F_CLOUD: u32 = 2048u;
 const F_FOLIAGE: u32 = 65536u;
 const F_EYE: u32 = 131072u;
 const F_PAINTED_DARKS: u32 = 262144u;
@@ -376,6 +380,18 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
     // people and Pokemon).
     let level = l.full / lg.light_ref * FOLIAGE_GAIN;
     var seen = (col * lit + sdw * (1.0 - lit)) * level;
+    if (lg.kind == KIND_TREE && (lg.flags & (F_T3 | F_T4)) != 0u) {
+        // Let's Go's crown light: the material's own table (lightToonTable, else ShadowToonTable) read by the half-lambert, which a cast
+        // shadow holds in the shade band; where the table says shade the leaf is multiplied by the material's Shadow_Color.
+        let at = vec2<f32>(clamp(1.0 - l.turn, 0.002, 0.998), 0.5);
+        var high: f32;
+        if ((lg.flags & F_T4) != 0u) {
+            high = srgb_encode(textureSampleLevel(t4_tex, t4_smp, at, 0.0).rgb).r;
+        } else {
+            high = srgb_encode(textureSampleLevel(t3_tex, t3_smp, at, 0.0).rgb).r;
+        }
+        seen = col * mix(lg.shadow.rgb, vec3<f32>(1.0), high) * level;
+    }
     if ((lg.flags & F_HEDGE) != 0u) {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
         // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
@@ -681,9 +697,33 @@ fn fire(in: VertexOutput) -> vec4<f32> {
 
 #endif
 
+// How much of its lit colour a place keeps under Let's Go's cloud shadows (letsgo_material::cloud_uv and cloud_shade): the picture takes
+// the sun as a cast shadow does, the darker of the two. Nothing in it moves with time, as nothing in the game's own program does.
+fn cloud_factor(in: VertexOutput, pbr_input: PbrInput) -> f32 {
+    if (view_bindings::lights.n_directional_lights == 0u) {
+        return 1.0;
+    }
+    let travel = -view_bindings::lights.directional_lights[0].direction_to_light.xyz;
+    let right = vec3<f32>(travel.z, 0.0, -travel.x);
+    let p = in.world_position.xyz;
+    let s = vec3<f32>(0.05 * p.x, 0.1 * p.y + 0.001, 0.05 * p.z);
+    let uv = vec2<f32>(1.0 + dot(s, right), 1.0 - dot(s, cross(travel, right)));
+    let cloud = srgb_encode(textureSample(cloud_tex, cloud_smp, uv).rgb).r;
+    let l = char_light(pbr_input);
+    let sky = dot(view_bindings::lights.ambient_color.rgb, LUMA) * view_bindings::view.exposure / max(dot(l.full, LUMA), 1e-6);
+    return (sky + (1.0 - sky) * min(l.open, cloud)) / max(sky + (1.0 - sky) * l.open, 1e-4);
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+#ifdef VERTEX_UVS_B
+    // An object's second picture (a wall's trim) over its first, by its own alpha, on the second coordinates, counted from the picture's bottom.
+    if (lg.kind == 0u && (lg.flags & F_T2) != 0u) {
+        let over = textureSample(t2_tex, t2_smp, vec2<f32>(in.uv_b.x, 1.0 - in.uv_b.y));
+        pbr_input.material.base_color = vec4<f32>(mix(pbr_input.material.base_color.rgb, over.rgb, over.a), pbr_input.material.base_color.a);
+    }
+#endif
     // A grass card's stored normal is straight up; Bevy turns it round on the back of a two-sided material, which lit the card from below (ambient only).
     // Lit by its own normal on both faces it takes the ground's light, as the ground under it does.
     if ((lg.flags & F_CARD) != 0u) {
@@ -950,6 +990,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let encoded = srgb_encode(max(out.color.rgb, vec3<f32>(0.0)));
         let blended = mix(encoded, vec3<f32>(1.0, 0.0, 0.0), clamp(scent, 0.0, 1.0));
         out.color = vec4<f32>(srgb_decode(blended), out.color.a);
+    }
+    if ((lg.flags & F_CLOUD) != 0u && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+        out.color = vec4<f32>(out.color.rgb * cloud_factor(in, pbr_input), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     // The weather's shade is a gamma shift of the palette (field_weather.c 442-475), so it is done per material, last, on the colour as the display
