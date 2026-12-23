@@ -899,6 +899,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
         }
     }
     layer.spots.extend(other.spots);
+    layer.off.extend(other.off);
     layer.faces.extend(other.faces);
     layer.named.extend(other.named);
     layer.triggers.extend(other.triggers);
