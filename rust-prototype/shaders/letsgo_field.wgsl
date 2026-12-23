@@ -198,6 +198,8 @@ const F_T4: u32 = 16u;
 const F_T5: u32 = 32u;
 // Rule C: made rock whose vertex stage lowers it (letsgo_lowered.wgsl); the camera-line fade never thins it.
 const F_LOWERED: u32 = 64u;
+// 2.0.0: a made world's water in its material's own two colours (letsgo_material::own_water).
+const F_OWN_WATER: u32 = 128u;
 // Gas: how see-through at most, its colours' gain against the sun-lit white level, and the two smoke layers'
 // speeds in texture widths per second (slow, in different directions).
 const GAS_ALPHA: f32 = 0.95;
@@ -483,8 +485,12 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     // Far water is smooth (the bands alias into thin stripes toward the horizon): their strength fades out with the distance from the eye.
     let calm = 1.0 - smoothstep(12.0, 40.0, length(view_bindings::view.world_position - wp));
     let bands = 0.5 + calm * (0.25 * b1 + 0.25 * b2);
-    let deep = vec3<f32>(0.03, 0.18, 0.46);
-    let shallow = mix(vec3<f32>(0.14, 0.42, 0.72), tone * vec3<f32>(0.7, 0.9, 1.0), 0.3);
+    var deep = vec3<f32>(0.03, 0.18, 0.46);
+    var shallow = mix(vec3<f32>(0.14, 0.42, 0.72), tone * vec3<f32>(0.7, 0.9, 1.0), 0.3);
+    if ((lg.flags & F_OWN_WATER) != 0u) {
+        deep = lg.deep.rgb;
+        shallow = lg.base.rgb;
+    }
     let lift = clamp(0.15 + 0.7 * fres + 0.35 * (smoothstep(0.25, 0.75, w) - 0.5), 0.0, 1.0);
     var col = mix(deep, shallow, lift);
     col = col * mix(0.78, 1.22, bands);
