@@ -55,7 +55,7 @@ impl Fade {
 
 /// The darkness over everything: started by a way through (`Simulation::went_through`), held while the
 /// new place is built, lifted, removed.
-pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>)) {
+pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<super::Simulation>, mut field: ResMut<super::field_screen::Field>, time: Res<Time<Real>>, p: Res<super::Preferences>, mut fills: Query<&mut BackgroundColor>, people: Query<(&super::models::Character, &Transform)>, (residency, server, hand, uploads, roots, spawner): (Res<super::models::SceneResidency>, Res<AssetServer>, Res<super::models::MeshHandover>, Res<super::gpu_uploads::GpuUploads>, Query<(&super::presentation::LetsGoScene, Option<&bevy::scene::SceneInstance>)>, Res<bevy::scene::SceneSpawner>), (rooms, materials): (Option<Res<super::models::RoomArt>>, Option<Res<Assets<StandardMaterial>>>)) {
     let dt = time.delta_secs();
     if std::mem::take(&mut s.went_through) {
         fade.count += 1;
@@ -94,7 +94,9 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
             let not_placed = if scenes == 0 { scenes_not_placed(&roots, &spawner, &residency.now) } else { 1 };
             let placing = usize::from(p.letsgo_scenery && !placed_and_up(not_placed, &mut fade.placed_at, &uploads));
             let people_left = people_waiting(&people, &s, VIEW_CELLS);
-            let waiting = people_left + scenes + meshes + placing;
+            // A room come to from afar (Fly, a script, Escape Rope, a lift) was not asked for beforehand: its files are waited for.
+            let room = usize::from(p.letsgo_scenery && rooms.as_ref().zip(materials.as_ref()).is_some_and(|(r, m)| r.waiting(&s.world.map(&s.game.map).source, &server, m)));
+            let waiting = people_left + scenes + meshes + placing + room;
             if lifts(fade.calm, fade.dark, waiting) {
                 if waiting > 0 {
                     eprintln!("[fade] lifted at the {MODELS_HOLD_MAX} s hold, {:.2} s dark, still waiting: {people_left} people, {scenes} scene files, meshes on the way: {}, scenes being placed: {}",

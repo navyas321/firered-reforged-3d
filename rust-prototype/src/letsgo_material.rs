@@ -513,6 +513,8 @@ pub(super) struct LgImages {
     /// found the first copy still in the main world. A chain `images` built on the CPU is never in it, so its `Modified` (the chain
     /// given back) is left to `images`.
     from_file: HashSet<AssetId<Image>>,
+    /// The key of each picture that has left memory for the card since `picture_share` last took them.
+    pub(super) noted: Vec<(AssetId<Image>, u128)>,
 }
 
 /// Logs the time of a system that took over 3 ms (`[SLOW]`, as `presentation::Slow`), when it ends.
@@ -1989,12 +1991,18 @@ pub(super) fn arrived_with_chain(
         }
         image.sampler = ImageSampler::Descriptor(chain_sampler(&image.sampler));
         image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+        note_picture(&mut lg_images, *id, image);
         // Done for `images`: never queued, its clamp (if it is a ramp) came with the file, already GPU-only.
         lg_images.done.insert(*id);
         lg_images.clamped.insert(*id);
         lg_images.gpu.insert(*id);
         lg_images.from_file.insert(*id);
     }
+}
+
+/// Notes a picture's key as its pixels leave for the card (`picture_share`: equal pictures draw from one texture).
+fn note_picture(lg_images: &mut LgImages, id: AssetId<Image>, image: &Image) {
+    lg_images.noted.extend(super::picture_share::hash_of(image).map(|key| (id, key)));
 }
 
 /// A picture `images` is to build a chain for: an 8-bit colour picture of one level and one layer, its pixels in memory, at least 4 by 4.
@@ -2048,6 +2056,7 @@ pub(super) fn images(
     for id in ready {
         if let Some(image) = images.get_mut(id) {
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
         }
     }
@@ -2123,6 +2132,7 @@ pub(super) fn images(
         // is given the chain once (it was given it again the frame after, when `ready` made the image GPU-only).
         if lg_images.seen.contains(&id) && (!lg_images.clamp.contains(&id) || lg_images.clamped.contains(&id)) {
             image.asset_usage = bevy::asset::RenderAssetUsages::RENDER_WORLD;
+            note_picture(&mut lg_images, id, image);
             lg_images.gpu.insert(id);
         }
     }
