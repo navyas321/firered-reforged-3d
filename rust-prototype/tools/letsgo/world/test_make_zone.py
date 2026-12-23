@@ -2116,3 +2116,24 @@ def test_only_the_pictures_a_model_names_are_decoded_and_written_for_it(tmp_path
     make_zone.sheets_into([b'grass rock sign'], str(two), str(work), wanted=['grass', 'rock', 'elsewhere'])
     assert drawn == ['grass', 'rock']
     assert sorted(os.listdir(one)) == ['grass.png'] and sorted(os.listdir(two)) == ['grass.png', 'rock.png']
+
+
+def test_a_zone_the_game_never_takes_and_fire_red_holds_no_place_in_is_not_made(tmp_path, monkeypatch):
+    """Let's Go's GO Park pens (safari001_00 to 08, gogo_play01) hold no walked cell and no place of FireRed's: the game leaves them out, and
+    Setup made and shipped them all the same."""
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    shut = ['####'] * 4
+    zones = dict(pen=dict(cells=shut), meadow=dict(cells=shut, shut=[[0, 0]]), held=dict(cells=shut), road=dict(cells=['....'] * 4))
+    for name, zone in zones.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone, kind='route', origin=[0, 0], width=4, height=4, heights=[[0] * 4] * 4,
+                                                                          source=dict(pack='made/up'))))
+    for name in ('meadow', 'held'):
+        (tmp_path / 'layers' / (name + '.json')).write_text('{}')
+    passed = []
+    made = make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None, tick=lambda done, of: passed.append((done, of)))
+    assert sorted(made) == ['held', 'meadow', 'road']
+    assert not (tmp_path / 'models' / 'pen.glb').exists()
+    assert passed[-1] == (4, 4), 'Setup\'s bar still ends'

@@ -2107,6 +2107,15 @@ def ground_drawn(model, origin):
     return skirt.covered(t for t in triangles(model, origin) if not model['materials'][t[0]]['name'].startswith(BACKDROP))
 
 
+def never_shown(world, name, zone):
+    """A zone the game leaves out (no walked cell, none its layer could open) that holds no place of FireRed's (no layers file): Let's Go's GO
+    Park pens. Nothing of it is made. A world with no layers folder is made whole."""
+    layers = os.path.join(world, 'layers')
+    cells = zone.get('cells')
+    return (bool(cells) and not any('.' in row for row in cells) and not zone.get('shut')
+            and os.path.isdir(layers) and not os.path.isfile(os.path.join(layers, name + '.json')))
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -2169,6 +2178,9 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
         left = []
         for name in boxes:
             if only is not None and name not in only:
+                continue
+            if never_shown(world, name, zones[name]):
+                count()
                 continue
             record = goes_on.read_model(world, name) if goes_on.on() else None
             # (a room whose black cells were shut: its record holds the rows beside the hash, and they are written again; the reader
