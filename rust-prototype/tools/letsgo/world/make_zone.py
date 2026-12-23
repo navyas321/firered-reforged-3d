@@ -469,7 +469,8 @@ def zones_of(world):
 def make_world(romfs, world, work, log=print):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
-    Returns the zones made now."""
+    Returns the zones made now; a zone that
+    cannot be made is named in a line ('refused', with its cause) and the rest go on."""
     zones = zones_of(world)
     asked = {name: asked_of(world, name) for name in zones}
     held = {name: hashlib.sha256(json.dumps([zone, asked[name]], sort_keys=True).encode()).hexdigest()[:16] for name, zone in zones.items()}
@@ -486,29 +487,37 @@ def make_world(romfs, world, work, log=print):
                 left.append(name)
         if not left:
             continue
-        if key:
-            model, materials, texdir = read_source(romfs, json.loads(key), work)
-            pictures = Pictures(world, texdir)
-        for name in left:
-            files = set()
+        try:
             if key:
-                data, missing = zone_glb(model, materials, pictures, name, boxes)
-                write(os.path.join(world, 'models', name + '.glb'), data)
-                files.update(['models/%s.glb' % name], worn(data))
-                if missing:
-                    log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
-            placed_, used = place(zones[name], pieces, log)
-            things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
-                                         pictures if key else None, pieces, world, log)
-            placed_, used = placed_ + things, used | theirs
-            if placed_:
-                write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
-                files.update(['models/%s.json' % name], used)
-            if goes_on.on():
-                goes_on.record_model(world, name, held[name], files)
-            if files:
-                made.append(name)
-                log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
+                model, materials, texdir = read_source(romfs, json.loads(key), work)
+                pictures = Pictures(world, texdir)
+        except Exception as e:      # the source of these zones cannot be read: each is named, the others are made
+            for name in left:
+                log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
+            continue
+        for name in left:
+            try:
+                files = set()
+                if key:
+                    data, missing = zone_glb(model, materials, pictures, name, boxes)
+                    write(os.path.join(world, 'models', name + '.glb'), data)
+                    files.update(['models/%s.glb' % name], worn(data))
+                    if missing:
+                        log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
+                placed_, used = place(zones[name], pieces, log)
+                things, theirs = make_things(asked[name], zones[name], model if key else None, materials if key else None,
+                                             pictures if key else None, pieces, world, log)
+                placed_, used = placed_ + things, used | theirs
+                if placed_:
+                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_)).encode())
+                    files.update(['models/%s.json' % name], used)
+                if goes_on.on():
+                    goes_on.record_model(world, name, held[name], files)
+                if files:
+                    made.append(name)
+                    log('world: %s made (%d files, %d objects placed)' % (name, len(files), len(placed_)))
+            except Exception as e:
+                log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
     return made
 
 
@@ -520,11 +529,12 @@ def main(argv):
         return 2
     work = os.path.join(argv[0], '.work')
     os.makedirs(work, exist_ok=True)
+    said = []
     try:
-        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work)
+        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)))
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return 0
+    return 1 if any(' refused: ' in line for line in said) else 0
 
 
 if __name__ == '__main__':
