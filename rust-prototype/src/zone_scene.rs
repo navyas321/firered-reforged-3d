@@ -586,6 +586,28 @@ mod tests {
         assert!(silent.distance(says) > 0.05 && silent.distance(down) > 0.05 && silent.y < 0., "none said: the hour's: {silent}");
     }
 
+    /// FORM.md's `light_level`: a made zone says how much of full daylight its place has (a cave 0.3); the sun and the ambient light
+    /// are drawn that much.
+    #[test]
+    fn a_made_zone_s_lights_are_as_strong_as_the_zone_says() {
+        use crate::{daynight_scene, presentation};
+        let lights = |zone: &'static str| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.init_resource::<ZoneSun>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.update();
+            let w = app.world_mut();
+            let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
+            (sun, w.resource::<AmbientLight>().brightness)
+        };
+        let full = lights("{}");
+        let cave = lights(r#"{"light_level": 0.3}"#);
+        assert!(full.0 > 0. && (cave.0 - full.0 * 0.3).abs() < 0.5, "the sun: {cave:?} against {full:?}");
+        assert!(full.1 > 0. && (cave.1 - full.1 * 0.3).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
+    }
+
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table
     /// stands at the zone file's top there.
     #[test]
