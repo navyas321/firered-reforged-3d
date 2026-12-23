@@ -105,10 +105,12 @@ NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable'
 def lacks(move, files, models):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
+    attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
     for step in move['steps']:
         do = step['do']
         if do not in PLAYED and do not in STOOD_IN and not (do == 'motion' and step.get('motion') in (0, 16)) and not (
-                do == 'turn_special' and step.get('spot') == 1):
+                do == 'turn_special' and step.get('spot') == 1) and not (
+                do == 'motion' and step.get('who') == 0 and 30 <= step.get('motion', 0) <= 42 and not attacks):
             out.add('step ' + do)
         if do == 'model' and step['file'] not in models:
             out.add('a model not made')

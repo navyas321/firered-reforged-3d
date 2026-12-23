@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 /// The file's lengths are the game's units, 100 to a metre.
 const UNIT: f32 = 0.01;
+/// The games' numbers for a Pokemon's attack clips (those their attack steps name).
+const ATTACK_MOTIONS: std::ops::RangeInclusive<u32> = 30..=42;
 /// The games' number for a Pokemon's hurt clip.
 const HURT_MOTION: u32 = 16;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
@@ -528,7 +530,10 @@ impl Made {
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);
-        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && s.at >= from && s.at <= to).map_or(0., |s| (s.at - from) / self.rate)
+        let in_look = |s: &&Step| s.who == 0 && s.at >= from && s.at <= to;
+        // Without an attack step, a clip asked by an attack's number (30 to 42, those the attack steps name) is the attack.
+        let asked = self.steps.iter().filter(in_look).find(|s| s.what == "motion" && ATTACK_MOTIONS.contains(&s.motion));
+        self.steps.iter().filter(in_look).find(|s| s.what == "attack_motion").or(asked).map_or(0., |s| (s.at - from) / self.rate)
     }
 
     fn shaking(&self, frame: f32) -> Option<&Step> {
