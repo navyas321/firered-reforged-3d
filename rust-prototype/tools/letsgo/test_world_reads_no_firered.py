@@ -3,6 +3,7 @@ opened and every module loaded from the importer: nothing but the Let's Go folde
 own code may be among them."""
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -64,12 +65,21 @@ def test_the_watch_tells_a_file_from_elsewhere(tmp_path):
     assert strays(opened, str(tmp_path / 'lg')) == [str(other / 'world.json')]
 
 
+def names_of_firered(text):
+    """The names of FireRed's files `text` holds. A hyphen before one makes it the end of a longer name of ours (`w1-whole-world.json`)."""
+    return [n for n in NAMES_OF_FIRERED if re.search('(?<!-)' + re.escape(n), text.lower())]
+
+
+def test_a_longer_name_of_ours_is_not_firereds_and_firereds_own_is():
+    assert names_of_firered("read(ROWS, 'w1-whole-world.json')") == []
+    assert names_of_firered("open('data/World.json'); open(x + '.gba')") == ['world.json', '.gba']
+
+
 def test_the_worlds_code_names_no_firered_file():
     found = []
     folder = os.path.join(HERE, 'world')
     for name in sorted(os.listdir(folder)):
         if name.endswith('.py'):
             with open(os.path.join(folder, name), encoding='utf-8') as f:
-                text = f.read().lower()
-            found += [(name, n) for n in NAMES_OF_FIRERED if n in text]
+                found += [(name, n) for n in names_of_firered(f.read())]
     assert found == []

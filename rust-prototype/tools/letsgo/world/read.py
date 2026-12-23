@@ -84,17 +84,21 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
                 mine.setdefault(number, []).extend(source.rows(b, record, number))
     built = source.buildmodel(romfs)
 
+    def patch_of_zone(folder):
+        """The meshes of a patch's collision file: a zone's own, else a shared one."""
+        def patch(file):
+            loose = os.path.join(romfs, 'bin', 'field', 'model', folder, file)
+            data = open(loose, 'rb').read() if os.path.exists(loose) else built(file)
+            return gfbcol.load(data) if data else None
+        return patch
+
     grids, meshes = {}, {}
     for name in every:
         meshes[name] = source.collision(romfs, name, where[name])
     for name in every:
         floor, walls = meshes[name]
         f = frames[name]
-        def patch(file, folder=f['area']):
-            loose = os.path.join(romfs, 'bin', 'field', 'model', folder, file)        # a zone's own, else a shared one
-            data = open(loose, 'rb').read() if os.path.exists(loose) else built(file)
-            return gfbcol.load(data) if data else None
-        grass = spots.patches(lists.get(name, {}), f['origin'], patch)
+        grass = spots.patches(lists.get(name, {}), f['origin'], patch_of_zone(f['area']))
         grids[name] = grid.cells(f['origin'], f['width'], f['height'], floor, walls, np.array(grass) if grass else ())
         if name in wanted:
             say('%s: collision read' % name)
@@ -138,13 +142,17 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
+
+        def grass_of(row, f=f, on=g['grass'] & walked[name]):
+            placed = spots.patches({5: [row]}, f['origin'], patch_of_zone(f['area']))
+            return sorted(list(c) for c in grid.grass(f['origin'], f['width'], f['height'], np.array(placed)) & on)
         kind = kind_of(name, where[name])
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
-            'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height']),
+            'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
             'light': light_of(kind), 'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:

@@ -207,4 +207,8 @@ def doors(names, warps, frames, walked, boxes=None, say=None, surfed=None):
                 continue
             out[host].append({'id': '%s:door:%d' % (name, n), 'cells': found[0], 'dir': found[1], 'to': to, 'arrive': made,
                               'face': facing(w['face'])})
+            if 'leaf' in w:
+                (ox, oz), (x, y, z) = frames[host], w['leaf']['at']
+                out[host][-1]['leaf'] = {'model': w['leaf']['model'], 'at': [round(x / CELL - ox, 3), round(y / CELL, 3), round(z / CELL - oz, 3)],
+                                         'turn': round(w['leaf']['turn'], 3)}
     return out
