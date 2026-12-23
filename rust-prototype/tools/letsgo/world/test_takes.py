@@ -16,7 +16,7 @@ def put(world, name, cells, layer=None, **more):
 
 
 def door(cell, to, arrive=(0, 0)):
-    return dict(cells=[list(cell)], to=to, arrive=list(arrive))
+    return dict(cells=[list(cell)], to=to, arrive=list(arrive), face='north')
 
 
 def said_of(world):
@@ -53,3 +53,28 @@ def test_each_fault_is_named_by_its_zone(tmp_path):
     put(tmp_path, 'odd', ['.?'], layer={})
     assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 5 (blocked: 1 door cell blocked; home: 1 door to no zone, 1 door arriving past; '
                                  'none: left out, no cell of it is walked; odd: left out, no cell is written so; shut: its start is not walkable, no walked cell)']
+
+
+def test_a_zone_the_game_cannot_read_from_its_index_is_left_out(tmp_path):
+    for name in ('good', 'other', 'short', 'nodoorface', 'sideless', 'formed'):
+        put(tmp_path, name, ['..'], layer={})
+    put(tmp_path, 'short', ['..'], layer={}, heights=None)
+    put(tmp_path, 'nodoorface', ['..'], layer={}, doors=[dict(cells=[[0, 0]], to='good', arrive=[0, 0])])
+    put(tmp_path, 'sideless', ['..'], layer={}, joins=[dict(to='good', offset=[2, 0])])
+    put(tmp_path, 'formed', ['..'], layer={}, forms=dict(knockout=dict(cells=['...'])))
+    (tmp_path / 'zones' / 'other.json').write_text((tmp_path / 'zones' / 'good.json').read_text())
+    for name in ('gone', 'good'):      # listed with no file; listed twice
+        (tmp_path / 'layers' / (name + '.json')).write_text('{}')
+    (tmp_path / 'index.json').write_text(json.dumps(dict(format=1, zones=['good', 'other', 'short', 'nodoorface', 'sideless', 'formed', 'gone', 'good'])))
+    said = []
+    found = takes.report(str(tmp_path), said.append)
+    assert {n: f[0].split(':')[0] for n, f in found.items()} == {
+        'other': 'left out, its file names good', 'short': 'left out, its file is not of the form', 'nodoorface': 'left out, its file is not of the form',
+        'sideless': 'left out, its file is not of the form', 'formed': 'left out, its form knockout is not of its size', 'gone': 'left out, its file is not read',
+        'good': 'left out, listed twice'}
+
+
+def test_grass_and_doors_outside_the_grid_are_faults_and_a_layer_does_not_hide_a_blocked_door(tmp_path):
+    put(tmp_path, 'home', ['..'], layer={})
+    put(tmp_path, 'yard', ['.#'], layer=dict(open=[[1, 0]]), grass=[[4, 0]], doors=[door((3, 0), 'home'), door((1, 0), 'home')])
+    assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 1 (yard: 1 door cell blocked, 1 door outside it, 1 grass cell outside it)']

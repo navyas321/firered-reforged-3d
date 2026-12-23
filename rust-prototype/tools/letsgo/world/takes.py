@@ -1,6 +1,7 @@
 """Which zones the game would refuse or choke on, found when the world is made and not when the game starts: a line at the end of every run.
-The rules are the game's own (src/world_zone.rs): `taken` leaves out a zone it cannot read, and `map_noting` draws one with a fault (a door to
-no zone is dropped, a blocked door cell is opened, a door arriving past its zone is not taken). A zone FireRed uses (it has a layers file)
+The rules are the game's own (src/world_zone.rs): `read` and `taken` leave out a zone they cannot read, and `map_noting` draws one with a fault
+(a door to no zone or outside the grid is dropped, a blocked door cell is opened, a door arriving past its zone and grass outside the grid are
+not taken). Not held here: what the game leaves out of a zone's layer (src/world_layer.rs). A zone FireRed uses (it has a layers file)
 must have a walked cell, its layer's opened cells counted. Every zone's start (the first `.` cell, else the first of `shut`) must be
 walkable as the zone's file and its doors leave it: the game checks it before any layer applies (World::validate, "Blocked spawn"). This is
 the one copy of these rules in the repository."""
@@ -10,6 +11,7 @@ import os
 import stopped
 
 KINDS = ('town', 'route', 'wood', 'cave', 'room', 'gate')
+SIDES = ('north', 'south', 'east', 'west')
 
 
 def _read(path):
@@ -25,8 +27,27 @@ def _cell(zone, x, z):
     return zone['cells'][z][x] if _inside(zone, x, z) else ' '
 
 
+def _unformed(zone):
+    """What of the file's form the game cannot read (the fields its `Zone` needs), or None."""
+    need = [(zone, ('zone', 'kind', 'cells', 'heights'), 'the zone')]
+    need += [(d, ('cells', 'to', 'arrive', 'face'), 'a door') for d in zone.get('doors', [])]
+    need += [(j, ('to', 'side', 'offset'), 'a join') for j in zone.get('joins', [])]
+    need += [(s, ('id', 'kind', 'cell'), 'a spot') for s in zone.get('spots', [])]
+    for row, keys, what in need:
+        lacks = [k for k in keys if row.get(k) is None]
+        if lacks:
+            return '%s has no %s' % (what, lacks[0])
+    for row in list(zone.get('doors', [])) + list(zone.get('joins', [])) + list(zone.get('spots', [])):
+        for key in ('face', 'dir', 'side', 'facing'):
+            if row.get(key) is not None and row[key] not in SIDES:
+                return 'no side is %r' % (row[key],)
+
+
 def _left_out(zone, zones):
     """Why the game cannot read this zone at all, or None."""
+    unformed = _unformed(zone)
+    if unformed:
+        return 'its file is not of the form: ' + unformed
     rows = zone.get('cells') or []
     wide = len(rows[0]) if rows else 0
     if not wide or any(len(r) != wide for r in rows):
@@ -48,6 +69,13 @@ def _left_out(zone, zones):
             return 'its join to %s is not written both ways' % join['to']
         if any(c != ' ' and _cell(other, x - dx, z - dz) != ' ' for z, r in enumerate(rows) for x, c in enumerate(r)):
             return 'its grid and that of %s hold one cell' % join['to']
+    for name, form in (zone.get('forms') or {}).items():
+        cells = form['cells']
+        if len(cells) != len(rows) or any(len(r) != wide for r in cells):
+            return 'its form %s is not of its size' % name
+        why = _left_out(dict(zone, cells=cells, forms=None), zones)
+        if why:
+            return 'its form %s: %s' % (name, why)
 
 
 def _faults(zone, zones, layer):
@@ -64,13 +92,15 @@ def _faults(zone, zones, layer):
             out.append('its start is not walkable')
         if layer is not None and not opened:
             out.append('no walked cell')
-    counts = dict.fromkeys(('door to no zone', 'door cell blocked', 'door arriving past'), 0)
+    counts = dict.fromkeys(('door to no zone', 'door cell blocked', 'door outside it', 'door arriving past', 'grass cell outside it'), 0)
+    counts['grass cell outside it'] = sum(1 for c in zone.get('grass', []) if not _inside(zone, *c))
     for door in zone.get('doors', []):
         other = zones.get(door['to'])
         if other is None:
             counts['door to no zone'] += 1
             continue
-        counts['door cell blocked'] += sum(1 for c in door['cells'] if _cell(zone, *c) not in '.~' and tuple(c) not in opened)
+        counts['door outside it'] += sum(1 for c in door['cells'] if not _inside(zone, *c))
+        counts['door cell blocked'] += sum(1 for c in door['cells'] if _inside(zone, *c) and _cell(zone, *c) not in '.~')      # (before any layer)
         if not _inside(other, *door['arrive']):
             counts['door arriving past'] += 1
     return out + ['%d %s' % (n, what) for what, n in counts.items() if n]
@@ -80,9 +110,21 @@ def report(world, say):
     """Says the one line; returns {zone: [its faults]}."""
     zones, found = {}, {}
     folder = os.path.join(world, 'zones')
-    for name in sorted(f[:-5] for f in os.listdir(folder) if f.endswith('.json')) if os.path.isdir(folder) else ():
+    index = os.path.join(world, 'index.json')      # the game reads the zones it lists
+    if os.path.isfile(index):
+        names = _read(index)['zones']
+    else:
+        names = sorted(f[:-5] for f in os.listdir(folder) if f.endswith('.json')) if os.path.isdir(folder) else []
+    for name in names:
+        if name in zones or name in found:
+            found[name] = ['left out, listed twice']      # (the game keeps the first and says the line all the same)
+            continue
         try:
-            zones[name] = _read(os.path.join(folder, name + '.json'))
+            zone = _read(os.path.join(folder, name + '.json'))
+            if zone.get('zone', name) != name:
+                found[name] = ['left out, its file names %s' % zone['zone']]
+            else:
+                zones[name] = zone
         except Exception as e:      # a count: it stops no run
             if stopped.not_the_maps(e):
                 raise
@@ -97,7 +139,7 @@ def report(world, say):
         path = os.path.join(world, 'layers', name + '.json')
         faults = _tried(lambda z, all_: _faults(z, all_, _read(path) if os.path.isfile(path) else None), zone, zones)
         if faults:
-            found[name] = faults if isinstance(faults, list) else [faults]
+            found[name] = found.get(name, []) + (faults if isinstance(faults, list) else [faults])
     # (a zone with no layers file holds no place of FireRed's: left out, the game loses nothing by it, as its own count says)
     apart = sorted(n for n, f in found.items() if f[0].startswith('left out') and not os.path.isfile(os.path.join(world, 'layers', n + '.json')))
     for name in apart:
