@@ -1,6 +1,6 @@
 """What a made world draws under the cells one walks: for every place a line with the walked cells (`.` and `~`) that have nothing drawn under
 them: the place's own model and pieces (its water among them) and the ground of a neighbour, Let's Go's black backdrop not counted; and the
-cells Let's Go's own floor data calls land, walked or not, that have only the water's sheet under them. The
+cells Let's Go's own floor data calls land, walked or not, that have only the water's sheet under them, or outdoors nothing at all. The
 collision and the walk read cells; only this reads what is drawn (Route 12's middle was missing and nothing said so)."""
 import json
 import os
@@ -11,6 +11,7 @@ import numpy as np
 import stopped
 
 from . import grid
+import skirt
 
 BACKDROP = 'bm_combg'
 WATER = 'FieldWaterShader'
@@ -163,8 +164,10 @@ def report(world, say):
         say('world: %s: walked cells with nothing drawn under them: %d' % (name, len(left)))
         if left:
             bare[name] = len(left)
-        if dry & wet:
-            flooded[name] = len(dry & wet)
-    for text, found in (('walked cells with nothing drawn under them', bare), ('land walked or not with only water under it', flooded)):
+        # a floor runs on under a room's walls and is not drawn there; outdoors nothing under it is a hole in the land
+        lost = dry - left if zone.get('kind') in skirt.OUTDOOR else dry & wet
+        if lost:
+            flooded[name] = len(lost)
+    for text, found in (('walked cells with nothing drawn under them', bare), ('land walked or not with no land drawn under it', flooded)):
         say('world: %s: %d in all%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else ''))
     return bare

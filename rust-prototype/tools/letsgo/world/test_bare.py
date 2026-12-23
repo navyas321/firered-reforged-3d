@@ -26,7 +26,7 @@ def test_each_place_s_walked_cells_with_nothing_drawn_under_them_are_counted_and
     said = []
     assert bare.report(str(world), said.append) == {'here': 1}
     assert said == ['world: here: walked cells with nothing drawn under them: 1', 'world: there: walked cells with nothing drawn under them: 0',
-                    'world: walked cells with nothing drawn under them: 1 in all (here 1)', 'world: land walked or not with only water under it: 0 in all']
+                    'world: walked cells with nothing drawn under them: 1 in all (here 1)', 'world: land walked or not with no land drawn under it: 0 in all']
 
 
 def flat(x0, z0, x1, z1):
@@ -48,7 +48,7 @@ def test_land_that_has_only_the_water_s_sheet_under_it_is_counted(tmp_path, monk
     said = []
     assert bare.report(str(world), said.append) == {}
     assert said[-2:] == ['world: walked cells with nothing drawn under them: 0 in all',
-                         'world: land walked or not with only water under it: 1 in all (sea 1)']
+                         'world: land walked or not with no land drawn under it: 1 in all (sea 1)']
 
 
 def test_water_is_told_from_land_by_the_material_s_shader(tmp_path):
@@ -76,14 +76,28 @@ def test_land_is_where_let_s_go_s_own_floor_says_it_is_walked_or_not(tmp_path, m
     monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (everywhere, set()))
     said = []
     bare.report(str(world), said.append)
-    assert said[-1] == 'world: land walked or not with only water under it: 2 in all (sea 2)'
+    assert said[-1] == 'world: land walked or not with no land drawn under it: 2 in all (sea 2)'
     # a floor nothing is drawn under at all (under a room's wall) is not under water
     monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (everywhere - {(0, 0)}, set()))
     said.clear()
     bare.report(str(world), said.append)
-    assert said[-1] == 'world: land walked or not with only water under it: 1 in all (sea 1)'
+    assert said[-1] == 'world: land walked or not with no land drawn under it: 1 in all (sea 1)'
     monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: (everywhere, set()))
     said.clear()
     bare.report(str(world), said.append)
-    assert said[-1] == 'world: land walked or not with only water under it: 2 in all (sea 2)'
+    assert said[-1] == 'world: land walked or not with no land drawn under it: 2 in all (sea 2)'
+
+
+def test_outdoors_a_floor_no_one_walks_with_nothing_drawn_under_it_is_missing_land(tmp_path, monkeypatch):
+    """Route 12's missing middle had no water under most of its ground either: no line named it. Indoors a floor runs on under the walls
+    and is not drawn, so there only water counts."""
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    for name, kind in (('out', 'route'), ('in', 'room')):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, area=name, kind=kind, origin=[0, 0], cells=['##'],
+                                                                        floor_kinds={'g': 'grass'}, floor=['gg'])))
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: ({(0, 0)}, {(0, 0)}))
+    said = []
+    bare.report(str(world), said.append)
+    assert said[-1] == 'world: land walked or not with no land drawn under it: 1 in all (out 1)'
 
