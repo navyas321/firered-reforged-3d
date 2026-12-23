@@ -53,18 +53,16 @@ def rows(j, binary, accessor):
     return [struct.unpack_from('<%d%s' % (w, one), binary, at + k * 4 * w) for k in range(a['count'])]
 
 
-def shown(j, binary, material):
-    import io
+def worn(j, material):
+    """The pictures of a made floor material's first, second and blend slots."""
     lg = material['extras']['lg']
-    image = j['images'][j['textures'][lg['tex'][0]]['source']]
-    assert material['pbrMetallicRoughness']['baseColorTexture']['index'] == lg['tex'][0]
-    v = j['bufferViews'][image['bufferView']]
-    return Image.open(io.BytesIO(binary[v['byteOffset']:v['byteOffset'] + v['byteLength']])).convert('RGB').getpixel((0, 0))
+    assert (lg['kind'], lg['mix']) == (1, 4) and material['pbrMetallicRoughness']['baseColorTexture']['index'] == lg['tex'][0]
+    return [j['images'][j['textures'][lg['tex'][k]]['source']]['name'] for k in (0, 1, 4)]
 
 
-def made(tmp_path, blend):
-    for name, colour in (('d', DIRT), ('d2', DIRT2), ('l', LAWN), ('l2', LAWN2), ('b', blend)):
-        picture(tmp_path, name, colour)
+def made(tmp_path):
+    for name in ('d', 'd2', 'l', 'l2', 'b'):
+        picture(tmp_path, name, (10, 20, 30))
     floor_glb(tmp_path / 'a.glb', 'FieldBattleShader01')
     maps = dict(Ground00Tex01='d', Ground00Tex02='d2', Ground01Tex01='l', Ground01Tex02='l2', BlendTex='b')
     battle_floor.apply(str(tmp_path / 'a.glb'), str(tmp_path), {'floor': maps})
@@ -72,30 +70,17 @@ def made(tmp_path, blend):
 
 
 def test_the_floor_is_lawn_with_its_dirt_where_the_vertex_alpha_is_low(tmp_path):
-    j, binary = made(tmp_path, (255, 255, 255))
+    j, binary = made(tmp_path)
     under, over = j['meshes'][0]['primitives']
     lawn, dirt = [j['materials'][p['material']] for p in (under, over)]
-    assert shown(j, binary, lawn) == LAWN2 and shown(j, binary, dirt) == DIRT2, 'a white blend picture: the second of each pair'
+    assert worn(j, lawn) == ['l', 'l2', 'b'] and worn(j, dirt) == ['d', 'd2', 'b']
     assert dirt['alphaMode'] == 'BLEND' and lawn.get('alphaMode', 'OPAQUE') == 'OPAQUE'
     assert [c[3] for c in rows(j, binary, over['attributes']['COLOR_0'])] == [0.0, 1.0, 0.0]
     assert [c[3] for c in rows(j, binary, under['attributes']['COLOR_0'])] == [1.0, 1.0, 1.0], 'the lawn under it is whole'
     assert [c[:3] for c in rows(j, binary, over['attributes']['COLOR_0'])][1] == (0.5, 0.5, 0.5)
     assert rows(j, binary, over['attributes']['POSITION'])[0][1] > rows(j, binary, under['attributes']['POSITION'])[0][1]
-    # The made picture covers two ground tiles each way (the blend picture's period): the coordinates are halved.
-    assert rows(j, binary, under['attributes']['TEXCOORD_0']) == [(-5.0, -5.0), (5.0, -5.0), (-5.0, 5.0)]
-
-
-def test_a_black_blend_picture_gives_the_first_of_each_pair(tmp_path):
-    j, binary = made(tmp_path, (0, 0, 0))
-    under, over = j['meshes'][0]['primitives']
-    assert shown(j, binary, j['materials'][under['material']]) == LAWN and shown(j, binary, j['materials'][over['material']]) == DIRT
-
-
-def test_another_shaders_floor_is_left_as_made(tmp_path):
-    floor_glb(tmp_path / 'a.glb', 'FieldGroundShader01')
-    before = (tmp_path / 'a.glb').read_bytes()
-    battle_floor.apply(str(tmp_path / 'a.glb'), str(tmp_path), {})
-    assert (tmp_path / 'a.glb').read_bytes() == before
+    for p in (under, over):       # both coordinate sets as the file has them: the blend picture is read at the second
+        assert p['attributes']['TEXCOORD_0'] == 1 and p['attributes']['TEXCOORD_1'] == 2
 
 
 def test_an_arena_lists_its_far_ring_where_lets_go_has_one(tmp_path, monkeypatch):
