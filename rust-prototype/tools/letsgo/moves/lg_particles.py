@@ -2,6 +2,7 @@
 
 An emitter's block has no field names. The offsets below were set against Brilliant Diamond's named particle systems of the same
 files and names (2,894 twin pairs); what did not follow its twin there is not read."""
+import math
 import struct
 
 import lg_particle
@@ -70,6 +71,17 @@ def _motion(block):
     return e
 
 
+def _slide(block):
+    """[[times across, times down, across a frame, down a frame]] of the first two pictures, from 0x2e0 and 0x50 on: how often a
+    picture lies over what wears it and how it slides (a reading: whole numbers and small steps in the game's files); none where
+    both lie once and stand. A picture that says no times lies once."""
+    out = []
+    for at in (0x2e0, 0x330):
+        times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
+        out.append(times + [_f(block, at + 0x30 + 4 * i) + 0.0 for i in range(2)])
+    return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
@@ -77,6 +89,16 @@ def emitter(name, block):
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
     e.update(_motion(block))
+    slide = _slide(block)
+    if slide:
+        e['slide'] = slide
+    if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
+        e['through'] = True
+    # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
+    # of a bite: the upper one's picture turned over): the card's turn at birth.
+    x, y, z = _three(block, 0x700)
+    if not x and not y and abs(abs(z) - math.pi) < 0.01:
+        e['rotation'] = abs(z)
     if _f(block, 0x718):                                # a random turn at birth; the turn all start with is not read
         e['turn_random'] = abs(_f(block, 0x718))
     if block[0x7f2]:                                    # it fires by the distance it goes, not by the clock
@@ -146,7 +168,9 @@ def path_of(held):
 # one of the game's particle files the numbers there are the ones the file's primitive table (`G3NT`) lists, or none.
 PRIMITIVE = 0x8c8
 _PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
-_PICTURE = {0x0517: '<2f', 0x0512: '<2e'}
+# A picture place's format, and what its number for a whole picture is: floats as they stand, else shares of a whole number.
+_PICTURE = {0x0517: ('<2f', 1), 0x0512: ('<2e', 1), 0x0109: ('<2B', 255), 0x0209: ('<2b', 127), 0x0112: ('<2H', 65535),
+            0x0212: ('<2h', 32767)}
 
 
 def _model_mesh(d, model, base):
@@ -177,7 +201,8 @@ def _model_mesh(d, model, base):
     uv = [[0.0, 0.0] for _ in range(count)]
     if b'_u0' in found and found[b'_u0'][0] in _PICTURE:
         form, first, stride = found[b'_u0']
-        uv = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PICTURE[form], d, first + stride * i)] for i in range(count)]
+        stored, full = _PICTURE[form]
+        uv = [[round(v / full, 4) + 0.0 for v in struct.unpack_from(stored, d, first + stride * i)] for i in range(count)]
     tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
     return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
 
@@ -238,6 +263,20 @@ def kept_going(e, block):
     return e
 
 
+def half_turned(e):
+    """A half turn the player cannot give holds the move: it turns a mesh about the upright and no card stretched along its flight."""
+    if 'rotation' in e and ('mesh' in e or e.get('draw') == 'stretched'):
+        e['unread'] = ['starting half turn']
+    return e
+
+
+def cards_stand(e):
+    """Only a mesh is drawn sliding: a card's slide is left out."""
+    if 'mesh' not in e:
+        e.pop('slide', None)
+    return e
+
+
 def read(data, world=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`)."""
@@ -268,5 +307,5 @@ def read(data, world=False):
             placed[e['at']] = len(out)
             if world:
                 kept_going(made, block)
-            out.append(made)
+            out.append(cards_stand(half_turned(made)))
     return out

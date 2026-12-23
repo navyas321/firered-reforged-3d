@@ -2842,3 +2842,73 @@ def test_every_cave_kind_stands_let_s_go_s_boulders_in_its_lone_shut_cells():
             return 'pieces/%s%d.glb' % (zone, which), set(), 1.0, False
     rows, _, taken = make_zone.mounds(dict(zone='isle_cave', cells=['#####', '#...#', '#.#.#', '#...#', '#####']), 'cave', Pieces(), print)
     assert taken == {(2, 2)} and [r['model'] for r in rows] == ['pieces/r010d01014.glb']
+
+
+def test_a_cut_stands_on_a_side_only_where_its_cliff_is_near_the_side_s_height(tmp_path, monkeypatch):
+    """A cliff taken over its whole height (made_edges) stands on a mass 1 cell high where it is 0.75 to 1.25 high, stretched to it."""
+    monkeypatch.setattr(make_zone, 'edge_source', lambda *a: ({}, None, None, None))
+    monkeypatch.setattr(make_zone.made_edges, 'straights', lambda model, placed, material, length, *a: [({'height': {4: 3.0, 2: 0.8, 1: 1.0}[length]}, length)])
+    monkeypatch.setattr(make_zone, 'edge_model', lambda world, source, found: ('cut%d' % found[1], set(), 0.5))
+    made, _ = make_zone.edge_shapes('romfs', str(tmp_path), str(tmp_path), dict(material='cliff', lengths=[4, 2, 1], top=1.0))
+    assert made['lengths'] == {2: [('cut2', 0.5)], 1: [('cut1', 0.5)]} and made['rises'] == {'cut2': 1.25, 'cut1': 1.0}
+    assert made['model'] == 'cut4' and made['tall'] == 3.0      # a wall the layers shut still wears one
+
+
+def test_an_added_room_stands_made_walls_over_its_outline_and_a_sill_to_the_south(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    (tmp_path / 'pieces').mkdir()
+    donor = (dict(textures=model['textures'], materials=model['materials']), settings, make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', brick=(90, 60, 40, 255))))
+    zone = dict(zone='isle_house', kind='room', cells=['#####', '#...#', '#.#.#', '#...#', '#####'])
+    dress = dict(room_wall=(donor, 0, 1.0), edges=dict(r=dict(tall=2.0)))
+    pieces, files, walled = make_zone.room_walls(str(tmp_path), zone, dress, zone['cells'])
+    assert len(pieces) == 1 and pieces[0]['model'] in files and (2, 2) not in walled and (0, 1) in walled and (2, 4) in walled
+    corners = [c for _, three in make_zone.made_triangles((tmp_path / pieces[0]['model']).read_bytes()) for c in three]
+    assert max(c[1] for c in corners if c[2] < 2.5) == 2.0      # north, east and west: the donor wall's height
+    assert max(c[1] for c in corners if c[2] >= 4 - 1e-6 and 1 < c[0] < 4) == pytest.approx(0.24)      # the south: the sill
+
+
+def test_each_ground_role_wears_one_donor_and_a_kind_without_a_row_wears_the_floor(tmp_path, monkeypatch):
+    worn_by = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append((donor, sorted(shapes), dict(wear))))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    floor, rock, sand = [('floor',), ('rock',), ('sand',)]
+    dress = dict(ground=[(floor, dict(ground=1)), (rock, dict(wall=2, lid=2, shore=2, stairs=2)), (sand, dict(sand=3))])
+    zone = dict(kind='route', cells=['#..'], walls=['r  '], floor=[' sk'], floor_kinds={'s': 'sand', 'k': 'plank'})
+    make_zone.ground_of_place(str(tmp_path), zone, dress)
+    got = {donor: wear for donor, _, wear in worn_by}
+    assert got['sand'] == {'sand': 3} and got['floor'] == {'plank': 1} and set(got['rock']) == {'lid', 'wall'}
+
+
+def test_the_ground_kinds_are_read_from_their_donors_to_the_end(tmp_path, monkeypatch):
+    """A kind's own donor has no sand cells: the sand comes from `ground_from`'s donor, and ice with no sheet of its own is made and worn."""
+    model, settings, _ = made_up()
+    model['materials'][0]['name'] = settings[0]['name'] = 'cliff_sand'
+    texdir = folder(tmp_path / 'tex', brick=(90, 60, 40, 255))
+    (tmp_path / 'zones').mkdir()
+    for name in ('road001', 'road020', 'cave01'):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], source=dict(pack='made/up'), floor=[], floor_kinds={})))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, texdir))
+    table = dict(ground_from=dict(sand={'from': 'road020', 'material': 'cliff_sand'}, ice={'from': 'cave01', 'material': 'cliff', 'sheet': True}))
+    got = make_zone.kind_ground('romfs', str(tmp_path), str(tmp_path), dict({'from': 'road001'}, floor='grass'), table)
+    roles = {role: donor for donor, wear in got for role in wear}
+    assert set(roles) == {'sand', 'ice', 'thin_ice'} and roles['ice'] is roles['thin_ice']
+    assert roles['ice'][0]['materials'][0]['name'] == 'ice_made' and roles['sand'][0]['materials'][0]['name'] == 'cliff_sand'
+
+
+def test_an_added_places_grass_cells_each_stand_a_clump(tmp_path):
+    """An added zone's own `grass` (FireRed's tall grass, where land encounters roll) is seen: Let's Go's clump on each cell, once."""
+    class Grass:
+        def piece(self, name, *a, **k):
+            return 'pieces/clump.glb', set(), []
+    zone = dict(zone='z', kind='route', width=3, height=2, cells=['...', '...'], heights=[[0] * 3, [50, 0, 0]], grass=[[0, 1], [1, 0]], spots=[])
+    made, _ = make_zone.make_things([('grass', [1, 0])], zone, None, None, None, Grass(), str(tmp_path), print)
+    assert sorted(row['at'] for row in made) == [[0.5, 0.5, 1.5], [1.5, 0.0, 0.5]]
+    made, _ = make_zone.make_things([], dict(zone, source=dict(pack='area01/town001')), None, None, None, Grass(), str(tmp_path), print)
+    assert made == []      # Let's Go's zones stand their own
+
+
+def test_a_tree_mass_stands_a_tree_on_every_cell():
+    zone = dict(cells=['.####'], walls=[' ttt?'])
+    dress = dict(floor=dict(ground='g'), wall='tree', wall_scale=0.5, wall_lift=0.0)
+    stood = sorted(p['at'][0] for p in make_zone.dressed(zone, dress, ground=False) if p['model'] == 'tree')
+    assert stood == [1.5, 2.5, 3.5]      # deep in the wood as at its edge; a cell in no list that touches no way stays bare ground

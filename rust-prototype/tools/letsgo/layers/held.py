@@ -496,7 +496,9 @@ def leaks(maps, zones, layers, gates, cases=None):
         for kind in sorted(k for k in kinds if k):
             have = everything - {kind}
             mine = [x for x in layers if x["zone"] == zone]
-            fr_grids, _, fr_events = fr_world({name: place}, gates, have)
+            fr_grids, fr_edges, fr_events = fr_world({name: place}, gates, have)
+            # FireRed's own pads within the place (Silph Co's) lead on there as the zone's doors to itself do here
+            fr_own = {name: [e for e in fr_edges.get(name, []) if e[1] == name]}
             grids, edges, events = plan_world(maps, {zone: zones[zone]}, mine, have)
             walked, ledges = fr_grids[name]
             ground, plan_ledges = grids[zone]
@@ -537,7 +539,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 todo, through = list(theirs), set()
                 while todo:  # and on through a gate house, from any of its doors walked to
                     for cell in todo:
-                        fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
+                        fr_far.update(reach({name: (walked, ledges)}, fr_own, [(name, cell)]).get(name, {}))
                     on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
                     through |= on
                     todo = [c for b in sorted(on) for c in ways[b][0]]
@@ -546,7 +548,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
                 whole = {}
                 for cell in theirs:
-                    whole.update(reach({name: opened}, {}, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
+                    whole.update(reach({name: opened}, fr_own, [(name, c) for c in [cell, *((cell[0] + dx, cell[1] + dy) for dx, dy in STEPS)] if c == cell or c in opened[0]]).get(name, {}))
                 never |= {(a, b) for b, (t, _) in ways.items() if b != a and not any(c in whole or any((c[0] + dx, c[1] + dy) in whole for dx, dy in STEPS) for c in t)}
                 for ident in reaching:
                     if got(fr_far, targets[ident][0]):

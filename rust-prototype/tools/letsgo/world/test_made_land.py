@@ -97,3 +97,26 @@ def test_a_zone_with_no_ground_of_its_own_gets_a_floor_never_nothing():
     bare = source()
     bare['materials'] = [dict(name='searock02_com', shader='FieldObjectShader')] * 2
     assert made_land.islet(bare, [(2, 1)], ZONE) is None
+
+
+def test_a_ground_kind_wears_the_material_under_the_donors_cells_of_that_kind():
+    donor = dict(floor=['gs', 'gs'], floor_kinds={'g': 'grass', 's': 'sand'}, heights=[[0, 0], [0, 0]])
+    flat = lambda material, x, z, y=0.0, size=1.0: (material, [(x, y, z), (x, y, z + size), (x + size, y, z + size)], None)
+    faces = [flat(0, 0, 0), flat(0, 0, 1), flat(1, 1, 0), flat(1, 1, 1),
+             flat(0, 1, 0, size=0.3),      # a tuft of the other ground over the sand
+             flat(2, 1, 0, y=-1.0, size=3.0), flat(2, 1, 1, y=2.0)]      # the sea's bed below and a roof above are no ground
+    assert made_land.under_cells(faces, donor, 'sand') == 1 and made_land.under_cells(faces, donor, 'grass') == 0
+    assert made_land.under_cells(faces, donor, 'ice') is None
+
+
+def test_ice_with_no_sheet_of_its_own_is_made_and_named(tmp_path):
+    from PIL import Image
+    Image.new('RGBA', (4, 4), (80, 60, 40, 255)).save(tmp_path / 'rock.png')
+    settings = dict(name='cliff002', maps=[dict(slot='Texture01', picture='rock')])
+    lines = []
+    model, made, folder = made_land.ice_sheet(settings, str(tmp_path), lines.append)
+    assert len(model['materials']) == 1 == len(made) and made[0]['maps'][0]['picture'] == 'ice_made'
+    with Image.open(folder + '/ice_made.png') as picture:
+        r, g, b = picture.convert('RGB').getpixel((0, 0))
+    assert b > r and min(r, g, b) > 150      # pale, toward blue
+    assert any('ice sheet is made' in line for line in lines)

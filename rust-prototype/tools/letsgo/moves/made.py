@@ -29,6 +29,27 @@ def shaper(slots):
     return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
 
 
+def wear(e, slots):
+    """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
+    into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
+    picture = e['picture']
+    if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
+        return
+    two = [s for s in slots[:2] if s.get('file')]
+    if len(two) == 2:
+        picture['second'] = {'file': 'pictures/%s.png' % two[1]['file'], 'across': two[1].get('across') or 1,
+                             'down': two[1].get('down') or 1, 'frames': two[1].get('frames') or 1}
+        picture.pop('mask', None)
+    if all(s.get('wrap') and None not in s['wrap'] for s in two):
+        picture['wrap'] = [s['wrap'] for s in two]
+    slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
+    for k, s in zip(slide, two):
+        k[0] *= s.get('repeat', [1, 1])[0]
+        k[1] *= s.get('repeat', [1, 1])[1]
+    if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
+        e['slide'] = slide
+
+
 def merge(move, records, manifest):
     """`records` {file name: emitter records}, `manifest` effects.json's `particles` (by path under the particle folder)."""
     by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
@@ -50,6 +71,7 @@ def merge(move, records, manifest):
                 mask = shaper(slots)
                 if mask:
                     e['picture']['mask'] = mask
+                wear(e, slots)
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -212,17 +234,25 @@ def lay(files, infos, out_dir):
             if not picture:
                 continue
             mask = picture.pop('mask', None)
-            stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
-            info = infos.get(name, {}).get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
-            if info and info['map'] != SAME:
-                os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-                with Image.open(os.path.join(out_dir, picture['file'])) as img:
-                    mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
-                picture['file'] = 'made/pictures/%s.png' % stem
-                if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
-                    picture['linear'] = True
+            for one in (picture, picture.get('second')):
+                if one:
+                    sampled(one, infos.get(name, {}), out_dir)
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
+
+
+def sampled(one, infos, out_dir):
+    """The picture `one` as the game samples it: its own copy under made/pictures where that is not as stored."""
+    from PIL import Image
+    stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
+    info = infos.get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
+    if info and info['map'] != SAME:
+        os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
+        one['file'] = 'made/pictures/%s.png' % stem
+        if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
+            one['linear'] = True
 
 
 def shape(picture, mask, info, out_dir):
@@ -238,6 +268,7 @@ def shape(picture, mask, info, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
+
 
 def square_ends(files, out_dir):
     """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
@@ -301,11 +332,11 @@ PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos cam
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
-DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
-                   'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut',
+DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
+                   'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'alpha_erode', 'through',
                    'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
-        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut')
+        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut', 'alpha_erode')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -384,10 +415,35 @@ def own_clip(step, steps):
     return step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0] == own if 'file' in step else step.get('index') == 0
 
 
-def lacks(move, files, models, states=None):
+def black_part(models, held, materials):
+    """Whether one of the move's `models` has a part that names a black colour, no picture and no edge light: the game can only be
+    adding it or mixing it by a way not read, and drawn as it stands it is a solid black shape."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if ((m.get('shader') or '').startswith('Fx') and not m['switches'].get('Tex01Enable') and not m['switches'].get('FresnelEnable')
+                    and max(m['colors'].get('ConstantColor01', (1, 1, 1))[:3]) < 0.01):
+                return True
+    return False
+
+
+def unshaded_part(models, held, materials):
+    """Whether one of the move's `models` has a part shaded by a table of its own (`ShadowToonTable`), which is not read: its
+    picture is drawn flat, and a white one is lost in the light the move puts behind it."""
+    for name in models:
+        for m in materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']):
+            if (m.get('shader') or '').startswith('Fx') and any(slot == 'ShadowToonTable' for slot, *_ in m.get('maps', ())):
+                return True
+    return False
+
+
+def lacks(move, files, models, states=None, black=False, unshaded=False):
     """What the player would leave out of a read `move` with its particle `files` and made `models`; empty: the move is whole."""
     out = {'unread ' + u['code'] for u in move['unread'] if u['code'] not in NOTHING}
     attacks = any(s['do'] == 'attack_motion' for s in move['steps'])
+    if black:
+        out.add('a black part with no picture')
+    if unshaded:
+        out.add('a lit part whose shade table is not read')
     for step in move['steps']:
         do = step['do']
         if do == 'sound':
@@ -419,8 +475,10 @@ def lacks(move, files, models, states=None):
                 out.add('born on a ' + e['shape'])
             if e.get('open_card'):
                 out.add('a card open at its edge')
-            if 'mesh' in e and e.get('picture', {}).get('tiles'):
+            if 'mesh' in e and e.get('picture', {}).get('tiles') and 'second' not in e['picture']:
                 out.add('a mesh whose picture tiles')
+            if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
+                out.add('a sliding mesh of that blend')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
@@ -695,7 +753,9 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
-        if gated and lacks(made['move'], made['files'], made['models'], made['states']):
+        if gated and lacks(made['move'], made['files'], made['models'], made['states'],
+                           black_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source)),
+                           unshaded_part(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))):
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
