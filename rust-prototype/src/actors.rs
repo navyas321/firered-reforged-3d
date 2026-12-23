@@ -82,6 +82,21 @@ impl Map {
         }
         Ok(None)
     }
+    /// The first step into a trigger line (`--scene`'s own): where to stand and which way to walk.
+    pub fn line_step(&self, from: Cell, facing: Cell, elevation: u8, state: &State, walked: &dyn Fn(Cell) -> bool) -> Result<Option<(Cell, Cell)>, String> {
+        let ahead = from.offset(facing);
+        let mut line = Vec::new();
+        for c in &self.coords {
+            if self.coord_at(c.at, elevation, state)?.is_some() {
+                line.push(c.at);
+            }
+        }
+        if line.contains(&ahead) && walked(from) {
+            return Ok(Some((from, facing)));
+        }
+        line.sort_by_key(|c| ((c.0 - ahead.0).abs() + (c.1 - ahead.1).abs(), c.1, c.0));
+        Ok(line.iter().find_map(|at| [facing, NORTH, SOUTH, WEST, EAST].into_iter().map(|d| (Cell(at.0 - d.0, at.1 - d.1), d)).find(|(stand, _)| walked(*stand) && !line.contains(stand) && !self.objects.iter().any(|o| o.at == *stand && o.here(state)))))
+    }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
     pub fn object_of(&self, n: &Npc) -> Option<&Object> {
         self.objects.iter().find(|o| if n.local_id != 0 { o.local_id == n.local_id } else { o.at == n.at && o.script == n.script })
@@ -91,6 +106,21 @@ impl Map {
         self.entry_objects.contains(&o.local_id) || (o.flag != 0 && self.entry_flags.contains(&o.flag))
     }
 }
+/// The object of `map` that stands on `cell` of the drawn place, `map` lying `off` from it: its local id, whether it is shown, and
+/// how far it has been moved from that cell. `live` is the map's people as they stand, where it is the player's own; else its hide
+/// flag says. None where no object of this map stands there.
+pub fn thing_on(map: &Map, off: Cell, live: Option<&Actors>, cell: Cell, state: &State) -> Option<(u16, bool, [f32; 2])> {
+    let object = map.objects.iter().find(|o| o.at.offset(off) == cell)?;
+    let id = object.local_id;
+    Some(match live {
+        Some(actors) => match actors.displayed(id) {
+            Some((at, _)) => (id, true, [at[0] - object.at.0 as f32, at[1] - object.at.1 as f32]),
+            None => (id, false, [0.; 2]),
+        },
+        None => (id, object.here(state), [0.; 2]),
+    })
+}
+
 #[derive(Deserialize)]
 pub struct Data {
     pub revision: String,
@@ -1537,6 +1567,52 @@ pub fn hop_lift(frame: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// A made-up scene with a trigger line one step ahead: the step is straight on; off the line, to the nearest cell of it from a walked
+    /// neighbour; a line whose variable is not at its value is none.
+    /// A thing of the made world is there as long as FireRed's object on its cell is, and goes where that object is pushed.
+    #[test]
+    fn a_thing_s_object_says_whether_it_is_there_and_where() {
+        use crate::Cell;
+        let data: super::Data = serde_json::from_value(serde_json::json!({"revision": "r", "inanimate": [], "maps": {"m": {"number": [0, 0], "script": "s", "coords": [],
+            "objects": [{"local_id": 7, "at": [4, 2], "elevation": 3, "flag": 48, "movement": 0, "graphics": "OBJ_EVENT_GFX_CUT_TREE", "script": "s", "trainer_type": 0, "trainer_sight": 0}]}}})).unwrap();
+        let map = &data.maps["m"];
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let on = |live: Option<&super::Actors>, off: Cell, cell: Cell, state: &crate::core::State| super::thing_on(map, off, live, cell, state);
+        assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state), Some((7, true, [0., 0.])));
+        assert_eq!(on(None, Cell(10, 0), Cell(14, 2), &state), Some((7, true, [0., 0.])), "a map that lies beside the drawn one");
+        assert_eq!(on(None, Cell(0, 0), Cell(5, 2), &state), None);
+        let mut actors = super::Actors::default();
+        actors.load(&data, "m", &state, &[]).unwrap();
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state), Some((7, true, [0., 0.])));
+        actors.actors[0].at = Cell(5, 2);
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state), Some((7, true, [1., 0.])), "pushed one cell east");
+        actors.remove(7, &mut state);
+        assert_eq!(on(Some(&actors), Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "taken: gone");
+        assert_eq!(on(None, Cell(0, 0), Cell(4, 2), &state).map(|t| t.1), Some(false), "and gone when seen from the next map: its flag is set");
+    }
+
+    #[test]
+    fn a_scene_s_first_step_goes_into_its_trigger_line() {
+        use crate::{Cell, NORTH, SOUTH, EAST};
+        let map: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "objects": [],
+            "coords": [{"at": [3, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}, {"at": [4, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}]})).unwrap();
+        let state = crate::core::State::new(&crate::core::Data::source(), 1, 2);
+        let all = |_: Cell| true;
+        let step = |from, facing, walked: &dyn Fn(Cell) -> bool| map.line_step(from, facing, 3, &state, walked).unwrap();
+        assert_eq!(step(Cell(3, 3), NORTH, &all), Some((Cell(3, 3), NORTH)), "one step ahead");
+        assert_eq!(step(Cell(6, 3), NORTH, &all), Some((Cell(4, 3), NORTH)), "the nearest cell of the line");
+        assert_eq!(step(Cell(3, 3), NORTH, &|c| c.1 != 3), Some((Cell(3, 1), SOUTH)), "from the side that is walked");
+        assert_eq!(step(Cell(2, 2), EAST, &all), Some((Cell(2, 2), EAST)));
+        // The cell a step would be taken from is a person's (Pewter's aide beside his line): he is not stood on.
+        let held: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s",
+            "objects": [{"local_id": 1, "at": [4, 3], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}],
+            "coords": [{"at": [4, 2], "elevation": 0, "variable": 0, "value": 0, "script": "Line"}]})).unwrap();
+        assert_eq!(held.line_step(Cell(6, 3), NORTH, 3, &state, &all).unwrap(), Some((Cell(4, 1), SOUTH)));
+        let off: super::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "objects": [],
+            "coords": [{"at": [3, 2], "elevation": 0, "variable": 16464, "value": 7, "script": "Line"}]})).unwrap();
+        assert_eq!(off.line_step(Cell(3, 3), NORTH, 3, &state, &all).unwrap(), None);
+    }
+
     /// BUG-f3d4a4ba: the lab's three balls stand on three pedestals a little over half a cell apart. A thing is no body a cell wide:
     /// drawn from its own cell (the layer's point is laid on top of that), it is never eased apart and it eases nobody.
     #[test]

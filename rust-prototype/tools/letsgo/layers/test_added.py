@@ -174,6 +174,20 @@ def test_a_way_a_script_opens_later_has_its_door_shut_by_a_gate():
     assert [g["cells"] for g in make.layer(fr, z, field)["gates"]] == [[[3, 2]]]
 
 
+def test_a_door_a_script_sets_on_a_way_is_there_and_shut_until_the_flag():
+    """Five Isle's Rocket Warehouse: a wall until the passwords, then a door; the made place had neither."""
+    from test_walks import build
+    field = build({"Made_OnLoad": [("checkflag", (2, 77)), ("call_if", (1, 1), (4, "open")), ("end",)],
+                   "open": [("setmetatile", (2, 3), (2, 2), (2, 9), (2, 1)), ("return",)]})
+    cells = list(CELLS)
+    cells[2 * W + 3] = 0x3400
+    fr = dict(PLACE, source="Made", cells=cells, warps=PLACE["warps"] + [{"at": [3, 2], "map": "made_store", "to": [1, 1]}])
+    z = make.zone(fr, {"floor": "f", "light": "l"}, opened=make.opened(fr, field))
+    assert [d["to"] for d in z["doors"]] == ["made_town", "made_store"]
+    [gate] = make.layer(fr, z, field)["gates"]
+    assert gate["cells"] == [[3, 2]] and gate["shut"] and gate["opens"] == [{"flag": 77, "set": True}]
+
+
 def test_a_made_place_s_furniture_answers_on_its_own_cells():
     behaviors = list(BEHAVIORS)
     behaviors[3] = 0x81
@@ -222,3 +236,46 @@ def test_a_town_s_and_a_route_s_path_tiles_are_path_floor():
     # indoors the same numbers are a room's tiles
     room = make.zone(dict(PLACE, cells=cells, tilesets=["primary/general", "secondary/sevii_islands_123"]), {"floor": "woodenfloor", "light": "room"})
     assert room["floor_kinds"] == {"f": "woodenfloor"} and "p" not in "".join(room["floor"])
+
+
+def test_a_made_place_keeps_fire_red_s_boulder_switches_and_holes():
+    """Tanoby Key: seven switches and not one on the made floor's layer, so no boulder ever stayed."""
+    behaviors = list(BEHAVIORS)
+    behaviors[3], behaviors[4] = 0x20, 0x66
+    fr = dict(PLACE, behaviors=behaviors)
+    got = make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["acts"]
+    assert [a["behavior"] for a in got] == [0x20, 0x66], got
+
+
+def test_a_door_s_cell_is_walked_though_fire_red_s_door_metatile_is_blocked():
+    """The game refuses a zone with a door on a blocked cell: seventeen places stood as their old maps and no one walked between the two."""
+    cells = list(PLACE["cells"])
+    width = len(PLACE["tiles"][0])
+    fr = dict(PLACE, cells=cells)
+    for warp in fr["warps"]:
+        cells[warp["at"][1] * width + warp["at"][0]] |= 0x400
+    got = make.zone(fr, {"floor": "f", "light": "l"})
+    assert got["doors"] and all(got["cells"][y][x] == "." and got["floor"][y][x] != " " for d in got["doors"] for x, y in d["cells"])
+
+
+def test_every_warp_s_cell_is_walked_one_only_arrived_on_too():
+    """Three doors of the made world landed one in a wall."""
+    width = len(PLACE["tiles"][0])
+    fr = dict(PLACE, cells=[c | 0x400 for c in PLACE["cells"]])
+    got = make.zone(fr, {"floor": "f", "light": "l"})
+    assert all(got["cells"][w["at"][1]][w["at"][0]] in ".~" for w in fr["warps"]), width
+
+
+def test_a_door_to_a_place_let_s_go_has_leads_to_its_zone(tmp_path):
+    """Celadon's prize room: its door named FireRed's `celadon`, no zone, and the game dropped it: who walked in stayed."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    door = {"id": "r:door:0", "cells": [[4, 8]], "dir": "south", "to": "celadon", "arrive": [39, 20], "face": "south"}
+    files = {"zones/town007": {"zone": "town007", "cells": ["...", ".#.", "..."], "doors": []},
+             "zones/r": {"zone": "r", "cells": ["..."], "doors": [door]},
+             "layers/town007": {"zone": "town007", "firered": "celadon", "cells": {"warp:39,20": [1, 0]}}}
+    for name, data in files.items():
+        (tmp_path / (name + ".json")).write_text(json.dumps(data))
+    make.retarget(str(tmp_path), ["r"])
+    got = json.loads((tmp_path / "zones" / "r.json").read_text())["doors"][0]
+    assert (got["to"], got["arrive"]) == ("town007", [1, 0])

@@ -440,6 +440,27 @@ def own_walls(layer, zone):
             row["what"] = "rock" if zone["cells"][z][x] == "~" else "tree"
 
 
+def seal(leak):
+    """A story line walked round takes the fewest cells that part its two ways: -> them, laid onto its trigger line ([] where none do).
+    Never onto a way's own cell or another event's."""
+    layer, floor = leak["layer"], leak["floor"] - leak["shut"]
+    named = {tuple(c) for k, c in layer["cells"].items() if not k.startswith("trigger")}
+    named |= {tuple(c) for t in layer.get("triggers", []) if leak["line"] not in t["events"] for c in t["cells"]}  # nor another line's: a cell carries one scene
+    on = lambda ends: {x for c in ends for x in ([c] if c in floor else [(c[0] + dx, c[1] + dy) for dx, dy in STEPS]) if x in floor}  # a door's cell: from beside it
+    sources, sinks = on(leak["sources"]), on(leak["sinks"])
+    near = lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in leak["shut"])
+    allowed = {c: 100 + near(c) for c in floor - named - sources - sinks}  # beside the line's own cells
+    more = cut(floor, sources, sinks, allowed, leak.get("jumps", ()))  # a ledge hopped is a way round too
+    if not more:
+        return []
+    mine = next((t for t in layer.get("triggers", []) if leak["line"] in t["events"]), None)
+    if mine is None:
+        mine = {"events": [leak["line"]], "cells": [list(layer["cells"][leak["line"]])]}
+        layer.setdefault("triggers", []).append(mine)
+    mine["cells"].extend(list(c) for c in sorted(more))
+    return sorted(more)
+
+
 def lay(world, maps):
     """The written layers' leaks widened and written again (lay.py, after plan.write). -> report lines."""
     import held
@@ -465,6 +486,9 @@ def lay(world, maps):
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
         case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
     left = widen(cases)
+    for leak in held.story_leaks(maps, zones, layers):
+        if not seal(leak):
+            left.append((leak["place"], "story", "%s is walked round and no cells part its ways" % leak["line"]))
     for layer in layers:
         own_walls(layer, zones[layer["zone"]])
         rows = zones[layer["zone"]]["cells"]

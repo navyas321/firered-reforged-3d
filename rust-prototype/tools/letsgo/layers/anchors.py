@@ -343,6 +343,30 @@ def console(cells, furniture, walked, start, thing):
     return [start[0], start[1], found[0] + side[0], found[1] + side[1]]
 
 
+def fossils(place, cells, spots, walked):
+    """FireRed's two fossils lie on Let's Go's two fossil pieces (west on the first) and its Old Amber on Let's Go's amber, and who stood on
+    one of those pieces stands off them as FireRed has him. `spots`: the zone's own. Moves `cells`; -> the events moved."""
+    moved = []
+    for graphics, word in (("_FOSSIL", "fossil"), ("_OLD_AMBER", "amber")):
+        theirs = sorted((n for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith(graphics) and "npc:%d" % n["local_id"] in cells),
+                        key=lambda n: tuple(n["at"]))
+        pieces = [tuple(s["cell"]) for s in sorted((s for s in spots if s.get("kind") == "object" and word in str(s.get("model"))), key=lambda s: s["model"])]
+        if not theirs or len(pieces) < len(theirs):
+            continue
+        for n, at in zip(theirs, pieces):
+            cells["npc:%d" % n["local_id"]] = at
+            moved.append("npc:%d" % n["local_id"])
+        for n in place.get("npcs", []):
+            ident = "npc:%d" % n["local_id"]
+            if ident in moved or cells.get(ident) is None or tuple(cells[ident]) not in pieces:
+                continue
+            want = tuple(pieces[0][i] + n["at"][i] - theirs[0]["at"][i] for i in (0, 1))
+            taken = {tuple(c) for c in cells.values()}
+            cells[ident] = min(walked - taken, key=lambda c: (abs(c[0] - want[0]) + abs(c[1] - want[1]), c[1], c[0]))
+            moved.append(ident)
+    return moved
+
+
 LEADERS = ("_BROCK", "_MISTY", "_LT_SURGE", "_ERIKA", "_KOGA", "_SABRINA", "_BLAINE", "_GIOVANNI")
 
 

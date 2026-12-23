@@ -1,3 +1,4 @@
+import close
 import held
 
 
@@ -186,3 +187,85 @@ def test_a_gate_whose_starting_state_is_not_firered_s_is_counted():
     assert held.starts(maps, [layer]) == ([("a", (1, 0))], [("a", (2, 0))]), "open where FireRed's is shut; shut where it is open"
     layer["gates"] = [{"cells": [[1, 0]], "shut": True}, {"cells": [[2, 0]], "shut": False}]
     assert held.starts(maps, [layer]) == ([], [])
+
+
+def test_a_story_line_one_can_walk_round_is_a_leak_by_its_own_name():
+    """S.S. Anne, Silph Co., Route 22: a rival's scene a walker never starts."""
+    scene = {"at": [2, 0], "script": "X_EventScript_Rival"}
+    maps = {"a": place("a", ["....."], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=[scene])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
+    [leak] = held.story_leaks(maps, zones, [layer])
+    assert (leak["place"], leak["line"]) == ("a", "trigger:2,0") and close.seal(leak) == [(2, 1)]
+    assert layer["triggers"][0]["cells"] == [[2, 0], [2, 1]] and held.story_leaks(maps, zones, [layer]) == []
+
+
+def test_a_story_line_walked_round_to_a_door_that_is_no_walked_cell_is_sealed_too():
+    """Viridian: the way beyond the old man ends at a door's cell, shut on the zone."""
+    layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}]}
+    leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": {(x, y) for x in range(5) for y in range(2)} - {(4, 0)}, "shut": {(2, 0)}}
+    assert close.seal(leak) == [(2, 1)]
+
+
+def test_a_story_line_walked_round_over_a_ledge_is_sealed_at_the_way_round():
+    """Viridian: the old man's line was passed by hopping the ledge below it."""
+    layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}]}
+    floor = {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0), (1, 2), (2, 2), (3, 2)}
+    leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": floor, "shut": {(2, 0)},
+            "jumps": [((1, 0), (1, 2)), ((3, 2), (3, 0))]}
+    assert close.seal(leak) == [(1, 0)], "the cell one hops from, beside the line"
+
+
+def test_a_story_line_is_never_sealed_with_another_lines_cell():
+    layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}, {"events": ["u"], "cells": [[2, 1]]}]}
+    leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": {(x, y) for x in range(5) for y in range(2)}, "shut": {(2, 0)}}
+    assert (2, 1) not in close.seal(leak) and close.seal(dict(leak, sources=[(0, 0)])) is not None
+
+
+def test_a_boulder_puzzle_one_cannot_solve_is_a_leak_by_its_own_name():
+    """Victory Road 1F and 2F, Seafoam B3F: the path check passed all three."""
+    fr = place("a", ["......", "......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")], warps=[{"at": [0, 0], "map": "b"}])
+    fr["behaviors"][5] = 0x66
+    layer = {"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0], "warp:0,0": [0, 0]}, "acts": [{"cell": [5, 0], "behavior": 0x66}]}
+    assert held.puzzles({"a": fr}, {"z": zone("z", ["......", "######"])}, [layer]) == []
+    assert held.puzzles({"a": fr}, {"z": zone("z", ["....#.", "######"])}, [layer]) == [("a", 1, 0)]
+
+
+def test_a_puzzle_s_boulders_are_no_things_a_gate_moves():
+    """Seafoam B3F: the current's gate, widened, carried all six boulders off their push ways."""
+    stone = thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")
+    holed = place("a", ["......"], npcs=[stone])
+    holed["behaviors"][5] = 0x66
+    assert held.puzzle_stones(holed) == {"npc:1"}
+    switched = place("a", ["......"], npcs=[stone])
+    switched["coords"] = [{"at": [1, 0], "script": "X_FloorSwitch"}]
+    assert held.puzzle_stones(switched) == {"npc:1"}
+    assert held.puzzle_stones(place("a", ["......"], npcs=[stone])) == set(), "a boulder in the way of a road is a gate's own thing"
+
+
+def test_a_zone_the_game_would_refuse_is_named():
+    door = {"id": "z:door:0", "cells": [[1, 0]], "to": "y"}
+    shut = dict(zone("z", [".#."]), doors=[door])
+    water = dict(zone("w", ["~~"]), doors=[dict(door, cells=[[0, 0]])])
+    sunk = dict(zone("s", ["##"]), doors=[])
+    opened = {"zone": "o", "firered": "a", "open": [[0, 0]]}
+    zones = {"z": shut, "w": water, "s": sunk, "o": dict(zone("o", ["##"]), doors=[]), "park": dict(zone("park", ["##"]), doors=[])}
+    got = held.refused(zones, [{"zone": "s", "firered": "a"}, opened])
+    assert got == [("s", "no cell of it is walked"), ("w", "no cell of it is walked"), ("z", "a door on a cell that is neither walked nor water")]
+
+
+def test_a_door_to_no_zone_or_onto_a_wall_is_named():
+    door = lambda to, at: {"id": "z:door:%s" % to, "cells": [[0, 0]], "to": to, "arrive": at}
+    zones = {"z": dict(zone("z", [".."]), doors=[door("y", [0, 0]), door("celadon", [0, 0]), door("z", [1, 0])]),
+             "y": dict(zone("y", ["#."]), doors=[])}
+    assert held.lost_doors(zones, []) == [("z:door:celadon", "leads to no zone: celadon"), ("z:door:y", "arrives on a wall of y")]
+    assert held.lost_doors(zones, [{"zone": "y", "open": [[0, 0]]}]) == [("z:door:celadon", "leads to no zone: celadon")]
+
+
+def test_a_puzzle_s_boulder_holds_no_gap_either():
+    """Seafoam B3F again: the boulders are "strength" things, so the gate still walked them into its gaps."""
+    holed = place("a", ["......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")])
+    cells = {"npc:1": [2, 0]}
+    assert held.holders(holed, "strength", cells) == ["npc:1"]
+    holed["behaviors"][5] = 0x66
+    assert held.holders(holed, "strength", cells) == []

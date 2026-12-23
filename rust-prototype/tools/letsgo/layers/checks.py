@@ -152,6 +152,29 @@ def faces(place, zone, plan, fr_walked):
     return out
 
 
+def sight(place, zone, plan, turned, fr_walked, shut):
+    """The cells of `shut` that are walked so that each trainer who looks one way sees as far as FireRed's trainer does: -> [cell]."""
+    out, walked = [], zone["walked"] | zone.get("water", set())
+    sides = {side: way for way, side in SIDE_OF.items()}
+    for n in place.get("npcs", []):
+        ident, own = "npc:%d" % n["local_id"], FACES.get(n.get("movement"))
+        reach = int(n.get("trainer_sight") or 0)
+        if reach <= 0 or ident not in plan.cells or not own:
+            continue
+        spot = next((s for s in zone["spots"] if s["id"] == plan.spot_of.get(ident)), {})
+        face = sides[turned[ident]] if ident in turned else tuple(spot.get("facing") or own)
+        (x, y), want = plan.cells[ident], len(_run(fr_walked, tuple(n["at"]), own, reach))
+        row = []
+        for k in range(1, want + 1):
+            cell = (x + face[0] * k, y + face[1] * k)
+            if cell not in walked:
+                if cell not in shut:
+                    break
+                row.append(cell)
+        out += [c for c in row if c not in out]
+    return out
+
+
 def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=(), beyond=()):
     """`beyond`: the zone's cells walked to from the entrance through the dungeon's other floors (floors.py)."""
     found = anchors.events(place)

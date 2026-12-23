@@ -2,8 +2,9 @@
 //! it, in place of everything the game builds from FireRed's cells. Only a zone has heights of its own: world.json's places are untouched.
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves};
+use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, removable, Side};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -33,7 +34,8 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
-/// A zone's water cells by their height (`height_at` is what a surfer stands on): the made models hold no water surface.
+/// A zone's water cells by their height (`height_at` is what a surfer stands on): the game lays a sheet over those of a zone whose model
+/// does not hold its water (FORM.md's `water`).
 pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i32)>)> {
     let mut sheets: Vec<(f32, Vec<(i32, i32)>)> = Vec::new();
     for (z, row) in m.tiles.iter().enumerate() {
@@ -48,6 +50,24 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
     sheets
 }
 
+/// How far the water is carried past a side that ends in sea, in cells: well past what the camera sees of it.
+const SEA_OUT: i32 = 48;
+
+/// The water past the sides `sides` of the made zone `m` (FORM.md's `sea`), at the height of the sea on those sides: a strip the
+/// whole width of each, and the corner where two of them meet. The ground the maker carries out and down lies over it.
+pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Option<(f32, Vec<(i32, i32)>)> {
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let has = |side| sides.contains(&side);
+    let on = |x: i32, z: i32| (has(Side::West) && x == 0) || (has(Side::East) && x == w - 1) || (has(Side::North) && z == 0) || (has(Side::South) && z == h - 1);
+    let level = water(m).into_iter().filter(|(_, cells)| cells.iter().any(|&(x, z)| on(x, z))).map(|(level, _)| level).reduce(f32::min)?;
+    let reaches = |v: i32, len: i32, low: Side, high: Side| if v < 0 { has(low) } else if v >= len { has(high) } else { true };
+    let cells = (-SEA_OUT..h + SEA_OUT).flat_map(|z| (-SEA_OUT..w + SEA_OUT).map(move |x| (x, z)))
+        .filter(|&(x, z)| !(0..w).contains(&x) || !(0..h).contains(&z))
+        .filter(|&(x, z)| reaches(x, w, Side::West, Side::East) && reaches(z, h, Side::North, Side::South))
+        .collect();
+    Some((level, cells))
+}
+
 /// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
 /// (scenery_loaded.rs). Its `MapPiece` stays the one of no map, so that every rebuild makes the zones anew.
 #[derive(Component)]
@@ -58,14 +78,66 @@ pub(super) struct ZonePiece(pub u64);
 #[derive(Component)]
 pub(super) struct Stood(pub String);
 
+/// A zone's model or piece whose file would not load after every try: nothing waits for it any longer.
+#[derive(Component)]
+pub(super) struct GivenUp;
+
+/// A zone's file that failed to load is asked for again.
+pub(super) fn retry_failed_zone_files(mut c: Commands, time: Res<Time<bevy::time::Real>>, server: Res<AssetServer>,
+    roots: Query<(Entity, &SceneRoot, &Stood), Without<GivenUp>>, mut tried: Local<std::collections::HashMap<String, (u8, f32)>>,
+    mut failures: MessageReader<bevy::asset::UntypedAssetLoadFailedEvent>, mut broken: Local<std::collections::HashSet<String>>,
+    mut asked: Local<std::collections::HashMap<String, Handle<bevy::asset::LoadedUntypedAsset>>>) {
+    // (a root holds a part of a file, `#Scene0`, whose own state never says it failed: the failure's message names the file)
+    broken.extend(failures.read().map(|f| f.path.without_label().to_string()));
+    // Pieces share a file: each file is counted and asked once, whoever stands of it.
+    let mut failed: std::collections::HashMap<String, Vec<(Entity, &str)>> = Default::default();
+    let mut labelled: std::collections::HashMap<String, bevy::asset::AssetPath<'static>> = Default::default();
+    for (e, root, thing) in &roots {
+        let Some(path) = root.0.path() else { continue };
+        let file = path.without_label().to_string();
+        if matches!(server.load_state(&root.0), bevy::asset::LoadState::Loaded) {
+            tried.remove(&file);
+            broken.remove(&file);
+            asked.remove(&file);
+        } else if broken.contains(&file) {
+            labelled.entry(file.clone()).or_insert_with(|| path.clone_owned());
+            failed.entry(file).or_default().push((e, thing.0.split(' ').next().unwrap_or_default()));
+        }
+    }
+    for (file, standing) in failed {
+        let (tries, since) = tried.entry(file.clone()).or_default();
+        *since += time.delta_secs();
+        if *since < 1. {
+            continue;
+        }
+        *since = 0.;
+        let place = standing[0].1;
+        if *tries < TRIES {
+            *tries += 1;
+            broken.remove(&file);
+            error!("zone {place}: {file} failed to load: asked for again ({tries} of {TRIES})");
+            // (the whole file is asked for, which fills the part's handle the root holds: asking for the part does nothing while
+            // that handle still says it is loading, and `reload` nothing unless the server watches its files)
+            asked.insert(file.clone(), server.load_untyped(labelled[&file].without_label().into_owned()));
+        } else {
+            error!("zone {place}: {file} failed to load: given up, its part of the room is not drawn");
+            tried.remove(&file);
+            for (e, _) in standing {
+                c.entity(e).try_insert(GivenUp);
+            }
+        }
+    }
+}
+const TRIES: u8 = 3;
+
 /// How many of the zones' models and pieces drawn for the place tagged `tag` are not yet placed in the world; one where none is
 /// spawned yet. The door's darkness waits for them (fade.rs), as the walker's signal does.
-pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
-    let mut mine = pieces.iter().filter(|(piece, _)| piece.0 == tag).peekable();
+pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: &bevy::scene::SceneSpawner, tag: u64) -> usize {
+    let mut mine = pieces.iter().filter(|(piece, ..)| piece.0 == tag).peekable();
     if mine.peek().is_none() {
         return 1;
     }
-    mine.filter(|(_, instance)| !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
+    mine.filter(|(_, instance, given_up)| !given_up && !instance.is_some_and(|i| spawner.instance_is_ready(**i))).count()
 }
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
@@ -105,6 +177,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let taken = removable(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its removable things: {e}");
+                    Vec::new()
+                });
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
@@ -116,11 +192,16 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
+                    let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
+                        .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
                     if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
                         // It stands already: only where it lies from the player's place, and the cells named from there, are new.
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if let Some(thing) = thing {
+                            root.insert(thing);
+                        }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
                             root.insert(ZoneGate(cells.clone()));
@@ -134,6 +215,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if let Some(thing) = thing {
+                        root.insert(thing);
+                    }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
@@ -162,6 +246,44 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 }
 
 use firered_native_prototype::Cell;
+
+/// The people of `m` whose thing a removable piece of its zones stands for: the game draws the piece, so not the object's own.
+pub(super) fn stood_for(zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
+    data: Option<&firered_native_prototype::actors::Map>) -> std::collections::HashSet<u16> {
+    let (Some((folder, _)), Some(data)) = (&zones.0, data) else { return Default::default() };
+    let drawn = match laid {
+        Some(laid) => laid.drawn(&m.id, Cell::default()),
+        None => vec![(m.id.clone(), Cell::default())],
+    };
+    let cells: Vec<Cell> = drawn.iter().flat_map(|(zone, offset)| removable(folder, zone, *offset).unwrap_or_default()).map(|(_, cell)| cell).collect();
+    data.objects.iter().filter(|o| cells.contains(&o.at)).map(|o| o.local_id).collect()
+}
+
+/// A piece that stands for a thing FireRed takes away: the cell of FireRed's object, in the drawn place's frame, and where the
+/// piece stands.
+#[derive(Component)]
+pub(super) struct ZoneThing {
+    cell: Cell,
+    at: Vec3,
+}
+
+/// A removable piece is shown while FireRed's object on its cell is, and goes where that object is pushed.
+pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Field>, session: Res<super::persistence::Session>,
+    mut things: Query<(&ZoneThing, &mut Transform, &mut Visibility)>) {
+    let m = s.world.map(&s.game.map);
+    for (thing, mut at, mut visible) in &mut things {
+        let found = std::iter::once((m.id.as_str(), Cell::default())).chain(m.joined.iter().map(|(place, off)| (place.as_str(), *off))).find_map(|(place, off)| {
+            let live = (place == m.id && field.actors.map == m.id).then_some(&field.actors);
+            firered_native_prototype::actors::thing_on(field.line_map(place)?, off, live, thing.cell, &session.state)
+        });
+        let (shown, by) = found.map_or((true, [0.; 2]), |(_, shown, by)| (shown, by));
+        visible.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        let want = thing.at + Vec3::new(by[0], 0., by[1]);
+        if at.translation != want {
+            at.translation = want;
+        }
+    }
+}
 
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
 #[derive(Component)]
@@ -222,25 +344,101 @@ fn leaf_ready(event: On<bevy::scene::SceneInstanceReady>, leaves: Query<&ZoneLea
 #[derive(Component)]
 pub(super) struct LeafNode(AnimationNodeIndex);
 
+/// How high each cell of the drawn place is solid (D-1561, the camera's rule), measured from what is drawn when the place changes.
+#[derive(Resource, Default)]
+pub(super) struct ZoneSolid {
+    pub tops: std::collections::HashMap<Cell, f32>,
+    read: Option<(String, Option<String>)>,
+}
+
+pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
+    let map = s.world.map(&s.game.map);
+    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
+    let place = folder.map(|_| (map.id.clone(), map.layout_showing().map(str::to_owned)));
+    if solid.read == place {
+        return;
+    }
+    solid.tops = folder.map_or_else(Default::default, |folder| {
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+        firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
+    });
+    solid.read = place;
+}
+
 /// The way the drawn zone's light travels, where the player stands on a made zone.
 #[derive(Resource, Default)]
-pub(super) struct ZoneSun(pub Option<Vec3>, pub bool);
+pub(super) struct ZoneSun(pub Option<Vec3>, pub bool, pub Option<f32>);
 
 /// Reads the zone's light when the zone the player stands in changes.
-pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>) {
+pub(super) fn zone_sun(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut sun: ResMut<ZoneSun>, mut read: Local<Option<String>>,
+    mut fog: ResMut<ZoneFog>, mut said_fog: Local<Option<firered_native_prototype::world_zone::Fog>>) {
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
     let map = s.world.map(&s.game.map);
     let zone = folder.filter(|_| !map.heights.is_empty()).map(|_| {
         let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
         s.world.laid.as_deref().map_or(map.id.as_str(), |laid| laid.file_at(&map.id, cell).0).to_owned()
     });
+    let about = said_fog_at(&s, *said_fog);
     if *read == zone {
+        fog.set_if_neq_fog(about);
         return;
     }
+    *said_fog = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::fog(folder, zone));
+    fog.set_if_neq_fog(said_fog_at(&s, *said_fog));
     let said = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::sun(folder, zone));
     sun.0 = said.map(Vec3::from);
     sun.1 = zone.is_some() && map.indoor;
+    sun.2 = zone.as_deref().zip(folder).and_then(|(zone, folder)| firered_native_prototype::world_zone::light_level(folder, zone));
     *read = zone;
+}
+
+/// The fog about the player, where he stands in a zone's fog box.
+#[derive(Resource, Default)]
+pub(super) struct ZoneFog(pub Option<firered_native_prototype::world_zone::Fog>);
+
+impl ZoneFog {
+    fn set_if_neq_fog(&mut self, fog: Option<firered_native_prototype::world_zone::Fog>) {
+        if self.0 != fog {
+            self.0 = fog;
+        }
+    }
+}
+
+/// `fog` where the player stands in its box, in the zone's own grid.
+fn said_fog_at(s: &Simulation, fog: Option<firered_native_prototype::world_zone::Fog>) -> Option<firered_native_prototype::world_zone::Fog> {
+    fog.filter(|fog| {
+        let map = s.world.map(&s.game.map);
+        let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        let own = s.world.laid.as_deref().map_or(cell, |laid| laid.file_at(&map.id, cell).1);
+        fog.holds(s.displayed.x + (own.0 - cell.0) as f32, s.displayed.z + (own.1 - cell.1) as f32)
+    })
+}
+
+/// Puts the zone's fog on the camera while the player stands in it, and what was there back afterwards.
+pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity, Option<&DistanceFog>), With<super::SceneCamera>>,
+    battle: Option<Res<super::battle_screen::Screen>>, mut before: Local<std::collections::HashMap<Entity, Option<DistanceFog>>>) {
+    // (a battle's own stage has its own distances: battle_stage sets them)
+    let fog = fog.0.filter(|_| !battle.is_some_and(|b| b.active));
+    for (e, now) in &camera {
+        match fog {
+            Some(f) => {
+                let want = DistanceFog { color: Color::srgb(f.colour[0], f.colour[1], f.colour[2]), falloff: FogFalloff::Linear { start: f.near, end: f.far }, ..default() };
+                before.entry(e).or_insert_with(|| now.cloned());
+                // (the hour's haze writes its colour every frame: the zone's is written after it)
+                if now.is_none_or(|n| n.color != want.color || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
+                    c.entity(e).try_insert(want);
+                }
+            }
+            None => {
+                if let Some(was) = before.remove(&e) {
+                    match was {
+                        Some(was) => c.entity(e).try_insert(was),
+                        None => c.entity(e).remove::<DistanceFog>(),
+                    };
+                }
+            }
+        }
+    }
 }
 
 /// The healing machine's steps on the player its model came with.
@@ -322,6 +520,43 @@ mod tests {
     use std::path::Path;
 
     /// A test that keeps hold of one drawn thing (its player, its motion) asks for no further redraw: each would make the zone anew.
+    #[test]
+    fn a_thing_a_removable_piece_stands_for_is_not_drawn_twice() {
+        let dir = firered_native_prototype::TestPath::new(format!("zone-stood-{}", firered_native_prototype::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("pallet.json"), r#"{"pieces":[{"model":"pieces/tree.glb","at":[3.5,0,4.5],"removable":[3,4]}]}"#).unwrap();
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let data: firered_native_prototype::actors::Map = serde_json::from_value(serde_json::json!({"number": [0, 0], "script": "s", "coords": [],
+            "objects": [{"local_id": 7, "at": [3, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0},
+                {"local_id": 8, "at": [5, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}]})).unwrap();
+        let zones = ZoneScenes(Some((dir.to_path_buf(), "w".into())));
+        assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data)), [7].into_iter().collect());
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
+    }
+
+    /// The camera takes the zone's fog while the player is in it and gets its own back when he has left.
+    #[test]
+    fn a_zone_s_fog_is_on_the_camera_while_he_stands_in_it() {
+        use bevy::pbr::{DistanceFog, FogFalloff};
+        let mut app = App::new();
+        app.init_resource::<ZoneFog>().add_systems(Update, zone_fog);
+        let own = DistanceFog { color: Color::WHITE, falloff: FogFalloff::Linear { start: 28., end: 120. }, ..default() };
+        let camera = app.world_mut().spawn((super::super::SceneCamera, own)).id();
+        let bare = app.world_mut().spawn(super::super::SceneCamera).id();
+        let seen = |app: &App, e: Entity| app.world().get::<DistanceFog>(e).map(|f| (f.color, format!("{:?}", f.falloff)));
+        let before = seen(&app, camera);
+        app.world_mut().resource_mut::<ZoneFog>().0 = Some(firered_native_prototype::world_zone::Fog {
+            colour: [0.5, 0.25, 0.75], near: 9.5, far: 100., space: firered_native_prototype::world_zone::FogBox { at: [0.; 3], half: [1.; 3] } });
+        app.update();
+        app.update();
+        let want = Some((Color::srgb(0.5, 0.25, 0.75), format!("{:?}", FogFalloff::Linear { start: 9.5, end: 100. })));
+        assert_eq!((seen(&app, camera), seen(&app, bare)), (want.clone(), want));
+        app.world_mut().resource_mut::<ZoneFog>().0 = None;
+        app.update();
+        app.update();
+        assert_eq!((seen(&app, camera), seen(&app, bare)), (before, None));
+    }
+
     #[derive(Resource)]
     struct HeldStill;
 
@@ -486,7 +721,7 @@ mod tests {
                 std::fs::create_dir_all(world.join("zones")).unwrap();
                 std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
             });
-            app.init_resource::<ZoneSun>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
             app.update();
             let w = app.world_mut();
             w.query_filtered::<&Transform, With<presentation::SceneSun>>().single(w).unwrap().forward().as_vec3()
@@ -497,6 +732,28 @@ mod tests {
         assert!(down.distance(Vec3::NEG_Y) < 0.01, "a room's is straight down: {down}");
         let silent = travels("{}");
         assert!(silent.distance(says) > 0.05 && silent.distance(down) > 0.05 && silent.y < 0., "none said: the hour's: {silent}");
+    }
+
+    /// FORM.md's `light_level`: a made zone says how much of full daylight its place has (a cave 0.3); the sun and the ambient light
+    /// are drawn that much.
+    #[test]
+    fn a_made_zone_s_lights_are_as_strong_as_the_zone_says() {
+        use crate::{daynight_scene, presentation};
+        let lights = |zone: &'static str| {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), zone).unwrap();
+            });
+            app.init_resource::<ZoneSun>().init_resource::<ZoneFog>().init_resource::<daynight_scene::LightDim>().add_systems(PostUpdate, (zone_sun, daynight_scene::shine).chain());
+            app.update();
+            let w = app.world_mut();
+            let sun = w.query_filtered::<&DirectionalLight, With<presentation::SceneSun>>().single(w).unwrap().illuminance;
+            (sun, w.resource::<AmbientLight>().brightness)
+        };
+        let full = lights("{}");
+        let cave = lights(r#"{"light_level": 0.3}"#);
+        assert!(full.0 > 0. && (cave.0 - full.0 * 0.3).abs() < 0.5, "the sun: {cave:?} against {full:?}");
+        assert!(full.1 > 0. && (cave.1 - full.1 * 0.3).abs() < 0.5, "the ambient light: {cave:?} against {full:?}");
     }
 
     /// FORM.md's `also`: a zone that holds two places. The second is drawn by the zone's one model, once, and a thing on its table
@@ -739,6 +996,77 @@ mod tests {
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
     }
 
+    /// FORM.md's `water`: a zone whose model holds its water gets neither sheet nor shore ring from the game.
+    #[test]
+    fn a_zone_that_holds_its_water_gets_no_sheet_from_the_game() {
+        use crate::presentation::{OuterFoam, OuterWater};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "water": 1}"#).unwrap();
+        });
+        let w = app.world_mut();
+        assert_eq!((w.query::<&OuterWater>().iter(w).count(), w.query::<&OuterFoam>().iter(w).count()), (0, 0));
+    }
+
+    #[test]
+    fn a_zone_without_the_key_keeps_the_game_s_sheet() {
+        use crate::presentation::OuterWater;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": []}"#).unwrap();
+        });
+        let w = app.world_mut();
+        assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed");
+    }
+
+    /// FORM.md's `water` says who draws the water, nothing else: surfing, fishing and the water's wild Pokemon answer the same on a zone
+    /// that holds its water as on one that does not.
+    #[test]
+    fn a_zone_that_holds_its_water_is_surfed_and_fished_as_before() {
+        use firered_native_prototype::{Cell, fishing, surfable_behavior};
+        let readers = |json: &'static str| {
+            let (app, _dir) = five_frames_of_pallet_shaped(Default::default(), move |_, world| {
+                std::fs::write(world.join("models").join("pallet.json"), json).unwrap();
+            });
+            let world = &app.world().resource::<crate::Simulation>().world;
+            let map = world.map("pallet");
+            let mut said = Vec::new();
+            for y in 0..map.height() as i32 {
+                for x in 0..map.width() as i32 {
+                    let at = Cell(x, y);
+                    let fished = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].map(|way| fishing::can_fish(world, "pallet", at, way, 3));
+                    said.push((map.water(at), surfable_behavior(map.behavior(at)), map.encounter_type(at), fished));
+                }
+            }
+            said
+        };
+        let (held, laid) = (readers(r#"{"pieces": [], "water": 1}"#), readers(r#"{"pieces": []}"#));
+        assert!(held.iter().any(|c| c.0 && c.1 && c.2 != 0) && held.iter().any(|c| c.3.contains(&true)), "the made-up Pallet has water to surf, fish and meet on");
+        assert_eq!(held, laid);
+    }
+
+    /// FORM.md's `sea` of `models/<zone>.json`: the sides that end in water with nothing past them; the game carries its water sheet
+    /// on there, and over the corner where two of them meet.
+    #[test]
+    fn a_side_that_ends_in_sea_carries_the_water_out_past_it() {
+        use crate::presentation::OuterWater;
+        let mut size = (0.0_f32, 0.0_f32);
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            size = (pallet.width() as f32, pallet.height() as f32);
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "sea": ["south", "west"]}"#).unwrap();
+        });
+        let w = app.world_mut();
+        let sheets: Vec<(Handle<Mesh>, Vec3)> = w.query_filtered::<(&Mesh3d, &Transform), With<OuterWater>>().iter(w).map(|(m, t)| (m.0.clone(), t.translation)).collect();
+        let meshes = w.resource::<Assets<Mesh>>();
+        let points: Vec<Vec3> = sheets.iter().flat_map(|(mesh, at)| {
+            let p = meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            p.iter().map(move |p| Vec3::from(*p) + *at)
+        }).collect();
+        let far = |f: &dyn Fn(&Vec3) -> bool| points.iter().any(f);
+        assert!(far(&|p| p.z > size.1 + 30.), "out past the south side");
+        assert!(far(&|p| p.x < -30.), "out past the west side");
+        assert!(far(&|p| p.x < -30. && p.z > size.1 + 30.), "and over the corner between them");
+        assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
+    }
+
     /// FORM.md's `models/<zone>.anim.json`: the zone's moving materials play on its model, as a scenery file's do.
     #[test]
     fn a_zone_s_model_plays_its_material_animation() {
@@ -751,6 +1079,69 @@ mod tests {
         let w = app.world_mut();
         let playing: Vec<usize> = w.query::<(&SceneRoot, &SceneAnimRoot)>().iter(w).map(|(_, a)| a.data.materials.len()).collect();
         assert_eq!(playing, [1], "the model, once, with its one moving material");
+    }
+
+    /// BUG-7a1f75ef: a zone's file that fails to load is asked for again, three times a second apart; then it is given up and not waited for.
+    #[test]
+    fn a_zone_s_file_that_fails_to_load_is_asked_for_again() {
+        use bevy::asset::{AssetLoader, LoadContext, LoadState, io::Reader};
+        use bevy::reflect::TypePath;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::scene::ScenePlugin;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        #[derive(Asset, TypePath)]
+        struct Flaky;
+        /// Fails its first `bad` reads, then holds a scene.
+        #[derive(TypePath)]
+        struct Loader {
+            reads: Arc<AtomicUsize>,
+            bad: usize,
+        }
+        impl AssetLoader for Loader {
+            type Asset = Flaky;
+            type Settings = ();
+            type Error = std::io::Error;
+            async fn load(&self, _: &mut dyn Reader, _: &(), context: &mut LoadContext<'_>) -> Result<Flaky, std::io::Error> {
+                if self.reads.fetch_add(1, SeqCst) < self.bad {
+                    return Err(std::io::Error::other("a slow disk"));
+                }
+                context.add_labeled_asset("Scene0".into(), Scene::new(World::new()));
+                Ok(Flaky)
+            }
+            fn extensions(&self) -> &[&str] {
+                &["flaky"]
+            }
+        }
+        for (bad, reads_wanted) in [(2, 3), (99, 4)] {
+            let dir = firered_native_prototype::TestPath::new(format!("zone-retry-{}-{bad}", firered_native_prototype::test_run_id()));
+            std::fs::create_dir_all(&*dir).unwrap();
+            std::fs::write(dir.join("x.flaky"), b"x").unwrap();
+            let reads = Arc::new(AtomicUsize::new(0));
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))
+                .init_asset::<Flaky>()
+                .register_asset_loader(Loader { reads: reads.clone(), bad })
+                .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(250)))
+                .add_systems(Update, retry_failed_zone_files);
+            let scene: Handle<Scene> = app.world().resource::<AssetServer>().load("x.flaky#Scene0");
+            let root = app.world_mut().spawn((SceneRoot(scene.clone()), ZonePiece(7), Stood("pallet x".into()))).id();
+            for _ in 0..120 {
+                app.update();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert_eq!(reads.load(SeqCst), reads_wanted, "bad reads: {bad}");
+            let state = app.world().resource::<AssetServer>().load_state(&scene);
+            assert_eq!(matches!(state, LoadState::Loaded), bad == 2, "bad reads: {bad}: {state:?}");
+            assert_eq!(app.world().get::<GivenUp>(root).is_some(), bad == 99, "given up only when every try failed");
+            if bad == 99 {
+                let left = app.world_mut()
+                    .run_system_once(|pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, 7))
+                    .unwrap();
+                assert_eq!(left, 0, "nothing waits for what was given up");
+            }
+        }
     }
 
     /// The door's darkness counts a made zone's model and pieces as the arriving place's scenery: it holds while they are not placed (the
@@ -770,7 +1161,7 @@ mod tests {
         let tag = crate::presentation::map_tag("pallet");
         let left = |app: &mut App, tag: u64| {
             app.world_mut()
-                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
+                .run_system_once(move |pieces: Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, spawner: Res<bevy::scene::SceneSpawner>| not_placed(&pieces, &spawner, tag))
                 .unwrap()
         };
         assert_eq!((left(&mut app, tag), left(&mut app, tag ^ 1)), (1, 1), "the model on its way; a place with nothing spawned");
@@ -779,6 +1170,24 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(left(&mut app, 7), 0, "a placed piece is not waited for");
+    }
+
+    /// The word on a long darkness is in the game's own type, as every other word on the screen.
+    #[test]
+    fn a_long_darkness_says_loading_in_the_games_type() {
+        use crate::{Simulation, fade, gpu_uploads, models, ui_tokens::Fonts};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let fonts = Fonts::load(&mut app.init_asset::<Font>().world_mut().resource_mut::<Assets<Font>>());
+        let bold = fonts.bold.clone();
+        app.insert_resource(fonts).init_resource::<models::MeshHandover>().init_resource::<gpu_uploads::GpuUploads>().add_systems(Update, fade::update)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(200)));
+        app.world_mut().resource_mut::<Simulation>().went_through = true;
+        for _ in 0..20 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let said: Vec<(String, Handle<Font>)> = world.query::<(&Text, &TextFont)>().iter(world).map(|(t, f)| (t.0.clone(), f.font.clone())).filter(|(t, _)| t == "Loading").collect();
+        assert_eq!(said, [("Loading".to_string(), bold)]);
     }
 
     /// A gym's gate: its model has the clips `start` and `end`, and `start` moves its leaves apart. It opens with `start`, shuts with
