@@ -563,7 +563,8 @@ def test_the_alpha_expression_says_whether_the_second_alpha_joins():
     assert 'alpha_gain' not in of(0) and 'unread' not in of(0)
     assert of(1)['alpha_gain'] is True and 'unread' not in of(1)
     assert of(1, expression=1)['alpha_2'] and 'colour_2' not in of(1, expression=1), 'its alpha stays where its colour is not used'
-    assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (2, 3, 4))
+    # (2, ComboAMinusOneMinusA0MulTwo, is drawn since the player cuts it per texel; 3 and 4 are still held)
+    assert all(of(n)['unread'] == ['alpha expression'] and bd_particles.holds('alpha expression') for n in (3, 4))
 
 
 def test_a_particle_that_lives_for_ever_is_read():
@@ -588,3 +589,10 @@ def test_a_picture_of_sixteen_bits_a_channel_is_read():
 
     image = bd_particles.picture_held(Held())
     assert [image.getpixel((0, y)) for y in (0, 1)] == [(50, 60, 70, 80), (10, 20, 30, 40)]
+
+
+def test_the_cut_alpha_expression_is_said_for_the_player():
+    """`_AlphaExpression` 2, ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of 1 (the names
+    read as the shader's other expressions do: Mul before Minus)."""
+    e = bd_particles.emitter('made', system(), {'_AlphaExpression': 2.0})
+    assert e['alpha_cut'] is True and 'unread' not in e and 'alpha_gain' not in e

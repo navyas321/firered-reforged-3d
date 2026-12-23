@@ -368,3 +368,8 @@ def test_an_emitter_with_a_combiner_that_has_no_drawing_holds_its_move():
     move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
     e = {'combiner': 'dissolve_tex01_col_multi', 'unread': ['combiner dissolve_tex01_col_multi'], 'alpha_gain': True}
     assert made.lacks(move, {'a.ptcl': [e]}, {}) == ["an emitter's combiner dissolve_tex01_col_multi is not read"]
+
+
+def test_a_cut_alpha_holds_no_move():
+    move = {'unread': [], 'steps': [{'do': 'particle', 'file': 'a.ptcl', 'at': 0}]}
+    assert made.lacks(move, {'a.ptcl': [{'alpha_cut': True}]}, {}) == []

@@ -2764,6 +2764,13 @@ mod tests {
         assert!((of(r#","alpha_gain":true"#) - 0.8).abs() < 1e-6);
     }
 
+    /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
+    #[test]
+    fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].cut;
+        assert_eq!((of(""), of(r#","alpha_cut":true"#)), (false, true));
+    }
+
     #[test]
     fn a_mask_pictures_particle_takes_its_second_colour_where_the_two_differ() {
         let m = Made::parse(

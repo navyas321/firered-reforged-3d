@@ -232,3 +232,12 @@ pub(super) fn glow_plugin() -> MaterialPlugin<Glow> {
 pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
     MaterialPlugin::<TwoColour>::default()
 }
+
+#[cfg(test)]
+mod cut_tests {
+    /// ComboAMinusOneMinusA0MulTwo: the particle's alpha less twice what the picture's alpha lacks of one.
+    #[test]
+    fn a_cut_particle_loses_its_faint_texels_first() {
+        assert!(super::WGSL.contains("if (p.added.w > 0.5) {\n        alpha = clamp(p.first.a - (1.0 - t.a) * 2.0, 0.0, 1.0);"));
+    }
+}
