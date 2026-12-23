@@ -477,8 +477,11 @@ def test_a_stretched_grid_square_neither_way_takes_the_pictures_grid_from_the_no
         return e['picture'], 'unread' in e
     assert settled(said) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
     assert settled({('p', 8): {(1, 8)}}) == ({'across': 1, 'down': 8}, False)
-    for grids in ({}, {('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
+    for grids in ({('p', 8): {(8, 1), (1, 8)}}, {('p', 8): {(4, 2)}}):
         assert settled(grids) == ({'across': 1, 'down': 8}, True), grids
+    # Said by no other: a strip one cell wide runs along the particle's length (the pictures of the twenty such show their cells side by
+    # side), so it is turned as any other stretched one is.
+    assert settled({}) == ({'across': 8, 'down': 1, 'quarter': True, 'reversed': True}, False)
 
 def with_part(data, tag, body):
     """`vfxb`'s file with one plugin part on its first emitter."""
@@ -652,19 +655,23 @@ def test_a_colour_the_file_holds_no_number_for_holds_its_move():
     json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
 
 
-def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
-    """How a flipbook's cell and the picture's scale meet is not read."""
-    assert 'picture scale' in bd_particles.HOLDS
+def test_a_flipbook_whose_picture_the_material_scales_shows_in_each_frame_that_part_of_the_placed_picture():
+    """(This test first held such a move: how the frame and the scale meet was taken for unread. It is Unity's order: the frame is
+    cut first and the material's scale applied after, so the placed picture cut into the emitter's grid is what each frame shows.)
+    A grid of 2 with a scale of 2 is no flipbook: each frame shows the whole picture."""
+    from PIL import Image
+    one = Image.new('L', (2, 1))
+    one.putpixel((1, 0), 255)
+    sheet = bd_particles.placed(one, (2.0, 1.0), (0.0, 0.0), (0, 0))
+    assert [sheet.getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
+    assert 'picture scale' not in bd_particles.HOLDS
 
 
-def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_said():
-    """Two moves stopped being read: what an emitter left unread is a sorted list by then, not a set."""
-    e = {'unread': ['sheet time']}
-    bd_particles.also_unread(e, 'picture scale')
-    assert e['unread'] == ['picture scale', 'sheet time']
-    e = {}
-    bd_particles.also_unread(e, 'picture scale')
-    assert e['unread'] == ['picture scale']
+def test_a_placed_picture_grows_no_wider_than_a_card_needs():
+    from PIL import Image
+    wide = bd_particles.placed(Image.new('L', (512, 64)), (8.0, 1.0), (0.0, 0.0), (0, 0))
+    assert wide.size == (2048, 64)
+
 
 
 def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
