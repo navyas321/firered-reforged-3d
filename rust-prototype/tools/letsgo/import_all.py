@@ -114,6 +114,7 @@ STAGES = [
 ]
 
 
+WORLD_STAGE = 'import_letsgo_world.py'
 # What a stage needs made first (0.17.2: the stages that need nothing of each other run at once). The kit reads the textures the
 # scenery importer exports early in its run (area02's, once the released maps are made: the file RELEASED_MARK says so), the people list
 # the kit's pieces, and the people and the Pokemon both read and write assets/models/slice-models.json (so one after the other, in
@@ -310,7 +311,20 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
         if failures:
             return
         try:
-            runner(script, *arguments[script], started=processes, env=env)
+            try:
+                runner(script, *arguments[script], started=processes, env=env)
+            except Exception:
+                if script != WORLD_STAGE or failures or len(scripts) == 1:
+                    raise
+                # The world stops itself when the PC can give too little, likeliest while the other stages hold its memory: it waits for
+                # them and goes on alone, from its records.
+                say('the world waits for the other steps and goes on after them')
+                for other in scripts:
+                    while other != script and not finished[other].is_set() and not failures:
+                        finished[other].wait(0.5)
+                if failures:
+                    return
+                runner(script, *arguments[script], started=processes, env=env)
         except BaseException as e:  # noqa: BLE001
             failures.append(e)
             for proc in list(processes):

@@ -141,29 +141,24 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
 }
 
 /// The zones that are drawn where the player stands in `m`, each with where it lies from it.
-pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) -> Vec<(String, Cell)> {
-    let mut places = vec![(m.id.clone(), Cell::default())];
-    places.extend(m.joined.iter().cloned());
+pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>, at: Cell) -> Vec<(String, Cell)> {
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
     match laid {
-        // (a neighbour of a place cut in two draws only the zone it meets)
-        Some(laid) => places.iter().flat_map(|(place, offset)| match *place == m.id {
-            true => laid.drawn(place, *offset),
-            false => laid.beside(place, *offset, (m.width() as i32, m.height() as i32)),
-        }).collect(),
-        None => places,
+        // (of two grids stood apart only the one stood on; a neighbour of a place cut in two draws only the zone it meets)
+        Some(laid) => laid.about(&m.id, at, &m.joined, (m.width() as i32, m.height() as i32)),
+        None => std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()).collect(),
     }
 }
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
-    standing: &mut std::collections::HashMap<String, Vec<Entity>>) {
+    standing: &mut std::collections::HashMap<String, Vec<Entity>>, at: Cell) {
     let Some((folder, name)) = &zones.0 else { return };
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
-    let shown = shown(m, laid);
+    let shown = shown(m, laid, at);
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
@@ -275,10 +270,10 @@ use firered_native_prototype::Cell;
 
 /// The people of `m` whose thing a removable piece of its zones stands for: the game draws the piece, so not the object's own.
 pub(super) fn stood_for(zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
-    data: Option<&firered_native_prototype::actors::Map>) -> std::collections::HashSet<u16> {
+    data: Option<&firered_native_prototype::actors::Map>, at: Cell) -> std::collections::HashSet<u16> {
     let (Some((folder, _)), Some(data)) = (&zones.0, data) else { return Default::default() };
     let drawn = match laid {
-        Some(laid) => laid.drawn(&m.id, Cell::default()),
+        Some(laid) => laid.about(&m.id, at, &[], (0, 0)),
         None => vec![(m.id.clone(), Cell::default())],
     };
     let cells: Vec<Cell> = drawn.iter().flat_map(|(zone, offset)| removable(folder, zone, *offset).unwrap_or_default()).map(|(_, cell)| cell).collect();
@@ -392,7 +387,7 @@ pub(super) struct ZoneSolid {
     pub tops: std::collections::HashMap<Cell, f32>,
     /// A made room's one angle (presentation::room_pitch), worked out when the room is come into.
     pub room: Option<f32>,
-    read: Option<(String, Option<String>)>,
+    read: Option<(String, Option<String>, Option<String>)>,
 }
 
 /// The one angle of the made room `map`, from what is drawn in it and the cells he can stand on (presentation::room_pitch).
@@ -412,12 +407,13 @@ pub(super) fn room_view(folder: &std::path::Path, world: &firered_native_prototy
 pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
     let map = s.world.map(&s.game.map);
     let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
-    let place = folder.map(|_| (map.id.clone(), map.layout_showing().map(str::to_owned)));
+    let part = s.world.laid.as_deref().and_then(|laid| laid.part_on(&map.id, s.game.position)).map(|(zone, _)| zone);
+    let place = folder.map(|_| (map.id.clone(), map.layout_showing().map(str::to_owned), part));
     if solid.read == place {
         return;
     }
     solid.tops = folder.map_or_else(Default::default, |folder| {
-        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.about(&map.id, s.game.position, &[], (0, 0)));
         firered_native_prototype::world_zone::solid(folder, &drawn, map.layout_showing())
     });
     solid.room = folder.filter(|_| map.indoor).map(|folder| room_view(folder, &s.world, map).0);
@@ -607,7 +603,7 @@ mod tests {
             "objects": [{"local_id": 7, "at": [3, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0},
                 {"local_id": 8, "at": [5, 4], "elevation": 3, "flag": 0, "movement": 0, "graphics": "g", "script": "s", "trainer_type": 0, "trainer_sight": 0}]})).unwrap();
         let zones = ZoneScenes(Some((dir.to_path_buf(), "w".into())));
-        assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data)), [7].into_iter().collect());
+        assert_eq!(stood_for(&zones, world.map("pallet"), None, Some(&data), Cell::default()), [7].into_iter().collect());
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
