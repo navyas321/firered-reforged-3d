@@ -255,12 +255,19 @@ impl Laid {
     /// The way to walk in place of a script's movement list, or None to play the list as it is: `still` always; `short` while the
     /// cells its own steps cross are walked; else to the end written for the nearest start, by the path finder.
     pub fn walk(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8) -> Option<Vec<Cell>> {
+        self.path(world, place, actor, movement, from, elevation, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn path(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Option<Cell>) -> Option<Vec<Cell>> {
         let walk = self.layers.iter().find(|l| l.firered == place)?.walks.iter().find(|w| w.actor == actor && w.movement == movement)?;
         if walk.kind == "still" {
             return None;
         }
         let map = world.map(place);
-        if walk.kind == "short" {
+        // One who comes to the player ends beside him, on whichever cell of the line he stands (`beside`).
+        let beside = him.zip(walk.beside).map(|(him, [x, z])| Cell(him.0 + x, him.1 + z));
+        if walk.kind == "short" && beside.is_none() {
             let mut at = from;
             let free = walk.steps.iter().all(|s| {
                 let step = match s.as_str() {
@@ -277,16 +284,18 @@ impl Laid {
                 return None;
             }
         }
-        let end = walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?;
+        let to = match beside {
+            Some(to) => to,
+            None => walk.ends.iter().min_by_key(|e| (e.from.0 - from.0).abs() + (e.from.1 - from.1).abs())?.to,
+        };
         let at = route::At { map: place.to_owned(), cell: from, elevation };
-        route::route(world, &at, place, Some(end.to))
+        route::route(world, &at, place, Some(to))
     }
 
     /// `walk`, for one who comes to the player at `him`.
     #[allow(clippy::too_many_arguments)]
     pub fn walk_to(&self, world: &World, place: &str, actor: u16, movement: u32, from: Cell, elevation: u8, him: Cell) -> Option<Vec<Cell>> {
-        let _ = him;
-        self.walk(world, place, actor, movement, from, elevation)
+        self.path(world, place, actor, movement, from, elevation, Some(him))
     }
 
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its

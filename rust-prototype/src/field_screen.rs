@@ -5393,7 +5393,7 @@ pub(super) fn update(
                         } else {
                             // On a laid zone a walk that leaves FireRed's cells goes to its end on the zone instead (world_layer.rs).
                             let way = simulation.world.laid.as_ref().zip(field.actors.stands(id, &simulation.game)).and_then(|(laid, from)| {
-                                laid.walk(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation)
+                                laid.walk_to(&simulation.world, &simulation.game.map, u16::from(id as u8), address, from, simulation.game.elevation, simulation.game.position)
                             });
                             match way {
                                 Some(way) => field.actors.apply_way(id, way, &simulation.game),
