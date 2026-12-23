@@ -1,0 +1,77 @@
+"""A made zone's file (world/FORM.md, format 1) as the layers see it: walked cells, ledges, spots by FireRed's kinds, doors as spots, and the entrances of both games."""
+import anchors
+
+SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+LEDGES = {"^": "north", "v": "south", ">": "east", "<": "west"}
+KINDS = {"person": "person", "trainer": "trainer", "item": "item", "a": "sign", "step": "trigger"}
+MODELS = {"iaigiri_tree": "cut_tree", "kairiki_rock": "boulder"}
+# FireRed: a ledge's metatile behaviour (MB_JUMP_EAST .. MB_JUMP_SOUTH) and a connection's side as world.json names it.
+FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
+FR_SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
+
+
+def zone(data):
+    walked, ledges, water = set(), {}, set()
+    for z, line in enumerate(data["cells"]):
+        for x, c in enumerate(line):
+            if c == ".":
+                walked.add((x, z))
+            elif c == "~":
+                water.add((x, z))
+            elif c in LEDGES:
+                ledges[(x, z)] = SIDES[LEDGES[c]]
+    spots = []
+    for s in data["spots"]:
+        kind = MODELS.get(s.get("model")) if s["kind"] == "object" else KINDS.get(s["kind"])
+        if kind:
+            spot = {"id": s["id"], "kind": kind, "cell": tuple(s["cell"])}
+            if "cells" in s:
+                spot["cells"] = [tuple(c) for c in s["cells"]]
+            if "facing" in s:
+                spot["facing"] = SIDES[s["facing"]]
+            spots.append(spot)
+    spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"]} for d in data["doors"]]
+    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"]}
+
+
+def _edge(walked, side):
+    """The middle of the walked cells furthest towards `side`."""
+    dx, dy = SIDES[side]
+    far = max((x * dx + y * dy for x, y in walked), default=None)
+    row = sorted(c for c in walked if c[0] * dx + c[1] * dy == far)
+    return row[len(row) // 2] if row else None
+
+
+def entrance(z, come_from):
+    """The zone's cell where one comes in from the zone `come_from`: its door there, else the edge it is joined by."""
+    for s in z["spots"]:
+        if s["kind"] == "warp" and s["to"] == come_from:
+            return s["cell"]
+    for join in z["joins"]:
+        if join["to"] == come_from:
+            return _edge(z["walked"], join["side"])
+    return None
+
+
+def fr_entrance(place, come_from, walked):
+    for w in place.get("warps", []):
+        if w["map"] == come_from:
+            return tuple(w["at"])
+    for c in place.get("connections", []):
+        if c["map"] == come_from:
+            return _edge(walked, FR_SIDES[c["direction"]])
+    return None
+
+
+def fr_grid(place):
+    """A FireRed place of world.json: (walked cells, ledges). A cell's collision is bits 10-11."""
+    width = len(place["tiles"][0])
+    walked, ledges = set(), {}
+    for i, cell in enumerate(place["cells"]):
+        at = (i % width, i // width)
+        way = FR_LEDGES.get(place["behaviors"][i])
+        if way:
+            ledges[at] = way
+        elif not (cell >> 10) & 3:
+            walked.add(at)
+    return walked, ledges

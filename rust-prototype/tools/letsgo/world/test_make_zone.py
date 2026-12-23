@@ -1,0 +1,201 @@
+"""One zone's model on a made-up area of two zones: no Let's Go data."""
+import io
+import json
+import struct
+
+from PIL import Image
+
+import make_zone
+
+
+def png(colour):
+    out = io.BytesIO()
+    Image.new('RGBA', (4, 4), colour).save(out, 'PNG')
+    return out.getvalue()
+
+
+def folder(path, **pictures):
+    path.mkdir(exist_ok=True)
+    for name, colour in pictures.items():
+        (path / (name + '.png')).write_bytes(png(colour))
+    return str(path)
+
+
+def mesh(*triangles):
+    """A mesh of gfbmdl.load's form: positions (kind 0, floats) and first uv (kind 3, floats), one material."""
+    data, faces = b'', []
+    for tri in triangles:
+        for x, z in tri:
+            faces.append(len(faces))
+            data += struct.pack('<3f2f', x, 0.0, z, 0.25, 0.75)
+    return dict(polys=[dict(material=0, faces=faces)], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)
+
+
+def part(trans=(0, 0, 0)):
+    return dict(name='part', parent=-1, scale=(1, 1, 1), rot=(0, 0, 0), trans=trans)
+
+
+def made_up():
+    """Two zones side by side, 4 x 4 cells each: A at cell 0, B at cell 4. One triangle in each, one past the walls nearest A."""
+    inside_a = ((100, 100), (200, 100), (100, 200))
+    inside_b = ((500, 100), (600, 100), (500, 200))
+    beyond_a = ((-900, 100), (-800, 100), (-900, 200))
+    model = dict(textures=['brick', 'gone'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0), ('NormalMap', 1)], switches={}, values={'LightSetNo': 2.0}, colors={})], groups=[dict(bone=0, mesh=0)], meshes=[mesh(inside_a, inside_b, beyond_a)], bones=[part()])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={'LightSetNo': 2.0}, colors={}, render={},
+                     maps=[dict(slot='Texture01', picture='brick', sampler={'1': 1}), dict(slot='NormalMap', picture='gone', sampler={})])]
+    return model, settings, {'A': (0, 0, 4, 4), 'B': (4, 0, 4, 4)}
+
+
+def read(data):
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[28 + n:]
+
+    def rows(i):
+        a = j['accessors'][i]
+        v = j['bufferViews'][a['bufferView']]
+        width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        flat = struct.unpack_from('<%d%s' % (a['count'] * width, 'f' if a['componentType'] == 5126 else 'I'), binary, v['byteOffset'])
+        return [flat[k:k + width] for k in range(0, len(flat), width)]
+    return j, rows
+
+
+def test_a_zone_takes_its_own_triangles_in_its_own_cells(tmp_path):
+    model, settings, boxes = made_up()
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', brick=(200, 80, 40, 255)))
+    of_a, missing = make_zone.zone_glb(model, settings, pictures, 'A', boxes)
+    of_b, _ = make_zone.zone_glb(model, settings, pictures, 'B', boxes)
+    j, rows = read(of_a)
+    prim, = j['meshes'][0]['primitives']
+    assert len(rows(prim['indices'])) == 6                       # its own and the one past the walls nearest it
+    assert rows(prim['attributes']['POSITION'])[0] == (1.0, 0.0, 1.0)
+    k, rows_b = read(of_b)
+    assert rows_b(k['meshes'][0]['primitives'][0]['attributes']['POSITION'])[0] == (1.0, 0.0, 1.0)      # in B's own cells
+    assert len(rows_b(k['meshes'][0]['primitives'][0]['indices'])) == 3
+    assert missing == ['gone']
+    extras = j['materials'][0]['extras']['lg_world']
+    assert extras['values'] == {'LightSetNo': 2.0}
+    assert [(m['slot'], m['texture']) for m in extras['maps']] == [('Texture01', 0), ('NormalMap', -1)]
+    assert j['samplers'][j['textures'][0]['sampler']]['wrapS'] == 33071
+    # one picture file for both zones, named by the model from its own folder
+    assert j['images'][0]['uri'] == k['images'][0]['uri'] and j['images'][0]['uri'].startswith('../pictures/')
+    assert len(list((tmp_path / 'pictures').iterdir())) == 1
+    assert make_zone.zone_glb(model, settings, pictures, 'A', boxes)[0] == of_a
+
+
+def test_a_part_that_is_moved_moves_its_vertices():
+    assert make_zone.placed([dict(parent=-1, scale=(2, 1, 1), rot=(0, 0, 0), trans=(0, 0, 100)), ], 0, (50, 0, 0)) == (100, 0, 100)
+
+
+def test_every_zone_is_made_and_a_finished_one_is_not_made_again(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+    reads = []
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: reads.append(source) or (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    for name, box in boxes.items():
+        zone = dict(origin=list(box[:2]), width=box[2], height=box[3], source=dict(pack='made/up'))
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(zone))
+    (tmp_path / 'zones' / 'added.json').write_text(json.dumps(dict(origin=[0, 0], width=1, height=1)))      # an added zone: no source
+    world = str(tmp_path)
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B']
+    assert len(reads) == 1                                       # one source, read once for both its zones
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == [] and len(reads) == 1
+    worn = next((tmp_path / 'pictures').iterdir())
+    worn.unlink()                                                # a picture gone: the zones that wear it are made again
+    assert make_zone.make_world('no romfs', world, world, log=lambda line: None) == ['A', 'B'] and worn.is_file()
+
+
+def draws(tmp_path, shader, maps, values=None, switches=None, up=1.0, red=0):
+    """One triangle of one material of `shader`, its normal's y `up` and its vertex colour's red `red`, made into a zone."""
+    names = [name for _, name in maps]
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200)):
+        data += struct.pack('<3f3f2f4B', x, 0.0, z, 0.0, up, (1 - up * up) ** 0.5, 0.25, 0.75, red, 255, 255, 255)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=7, fmt=3, count=4)]
+    source = dict(name='m', shader=shader, maps=[(slot, k) for k, (slot, _) in enumerate(maps)], switches=switches or {}, values=values or {}, colors={})
+    model = dict(textures=names, materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='m', shader=shader, switches=switches or {}, values=values or {}, colors={}, render={},
+                     maps=[dict(slot=slot, picture=name, sampler={}) for slot, name in maps])]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', **{name: (10 * k + 10, 90, 40, 255) for k, name in enumerate(names)}))
+    j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])
+    return j, rows
+
+
+def first_picture(j, material):
+    return j['images'][j['textures'][material['pbrMetallicRoughness']['baseColorTexture']['index']]['source']]['name']
+
+
+def test_the_ground_is_grass_with_its_soil_over_it_by_the_vertex_weight(tmp_path):
+    maps = [('GrassTex01', 'grass'), ('GroundTex01', 'soil')]
+    j, rows = draws(tmp_path, 'FieldGroundShader01', maps, red=255)
+    under, over = j['meshes'][0]['primitives']
+    mats = j['materials']
+    assert [first_picture(j, mats[p['material']]) for p in (under, over)] == ['grass', 'soil']
+    assert mats[over['material']]['alphaMode'] == 'BLEND' and rows(over['attributes']['COLOR_0'])[0][3] == 1.0
+    assert rows(over['attributes']['POSITION'])[0][1] > rows(under['attributes']['POSITION'])[0][1]
+    assert mats[under['material']]['extras']['lg']['tex'][0] >= 0
+    assert len(draws(tmp_path, 'FieldGroundShader01', maps, red=0)[0]['meshes'][0]['primitives']) == 1
+
+
+def test_a_cliff_wears_its_side_picture_on_a_side_and_the_ground_on_top(tmp_path):
+    maps = [('GroundTex01', 'top'), ('CliffTex01', 'side')]
+    side, _ = draws(tmp_path, 'FieldCliffShader01', maps, up=0.0)
+    top, _ = draws(tmp_path, 'FieldCliffShader01', maps, up=1.0)
+    assert [first_picture(j, j['materials'][0]) for j in (side, top)] == ['side', 'top']
+
+
+def test_cull_mode_two_is_both_sides_and_a_cut_out_is_a_mask(tmp_path):
+    j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'CullMode': 2.0})
+    assert j['materials'][0]['doubleSided'] and 'alphaMode' not in j['materials'][0]
+    j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'DiscardValuie': 0.3}, switches={'DiscardEnable': True})
+    assert (j['materials'][0]['alphaMode'], j['materials'][0]['alphaCutoff']) == ('MASK', 0.3) and j['materials'][0]['extras']['lg']['discard'] == 0.3
+    assert not draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')])[0]['materials'][0]['doubleSided']
+
+
+def test_a_trees_light_ramp_is_read_clamped(tmp_path):
+    j, _ = draws(tmp_path, 'FieldTreeShader02', [('Texture01', 'leaf'), ('Texture02', 'colour'), ('lightToonTable', 'ramp')])
+    lg = j['materials'][0]['extras']['lg']
+    assert j['samplers'][j['textures'][lg['tex'][4]]['sampler']]['wrapS'] == 33071
+
+
+def test_a_normal_map_switched_on_is_the_materials_and_a_shadow_switched_off_is_said(tmp_path):
+    maps = [('Texture01', 'a'), ('NormalMap', 'n')]
+    j, _ = draws(tmp_path, 'FieldObjectShader', maps, switches={'NormalMap': True, 'CastShadow': False, 'ReceiveShadow': True})
+    m = j['materials'][0]
+    normal = j['images'][j['textures'][m['normalTexture']['index']]['source']]
+    assert normal['name'] == 'n'
+    assert m['extras']['lg']['no_cast'] == 1 and 'no_receive' not in m['extras']['lg']
+    k, _ = draws(tmp_path, 'FieldObjectShader', maps, switches={'ReceiveShadow': False})
+    assert 'normalTexture' not in k['materials'][0] and k['materials'][0]['extras']['lg']['no_receive'] == 1 and 'no_cast' not in k['materials'][0]['extras']['lg']
+
+
+def test_an_object_a_spot_names_is_one_piece_placed_for_each_spot(tmp_path, monkeypatch):
+    attrs = [dict(type=0, fmt=0, count=3)]
+    data = struct.pack('<9f', 0, 0, 0, 100, 0, 0, 0, 0, 100)
+    model = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    asked = []
+    tex = folder(tmp_path / 'tex', wood=(90, 60, 30, 255))
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: asked.append(name) or ((model, settings) if name == 'sign' else None), tex))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = lambda n, model, **more: dict(id='A:object:%d' % n, kind='object', cell=[1, 1], at=[n, 0, 1], model=model, **more)
+    zone = dict(origin=[0, 0], width=4, height=4, spots=[spot(0, 'sign', turn=90, scale=[2, 2, 2]), spot(1, 'sign'), spot(2, 'gone'), dict(id='A:person:0', kind='person')])
+    (world / 'zones' / 'A.json').write_text(json.dumps(zone))
+    said = []
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['A']
+    placed = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    assert [(p['at'], p['turn'], p['scale']) for p in placed] == [([0, 0, 1], 90, [2, 2, 2]), ([1, 0, 1], 0, [1, 1, 1])]
+    assert placed[0]['model'] == placed[1]['model'] and asked == ['sign', 'gone'] and [p.name for p in (world / 'pieces').iterdir()] == [placed[0]['model'][7:]]
+    j, rows = read((world / placed[0]['model']).read_bytes())
+    assert sorted(rows(j['meshes'][0]['primitives'][0]['attributes']['POSITION'])) == [(0, 0, 0), (0, 0, 1), (1, 0, 0)]
+    assert any('gone' in line for line in said)
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == []
+    zone['spots'] = zone['spots'][:1]      # the zone file changed: made again
+    (world / 'zones' / 'A.json').write_text(json.dumps(zone))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == ['A']
+    assert len(json.loads((world / 'models' / 'A.json').read_text())['pieces']) == 1

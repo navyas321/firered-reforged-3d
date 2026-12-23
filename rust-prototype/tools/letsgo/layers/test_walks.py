@@ -1,0 +1,108 @@
+"""The walk ends on made-up script bytes and a made-up place."""
+import anchors
+import walks
+
+NAMES = ["end", "return", "call", "goto", "goto_if", "call_if", "setvar", "compare_var_to_value", "applymovement", "setobjectxy", "setmetatile", "delay"]
+HANDLERS = ["ScrCmd_" + n for n in NAMES]
+UP, DOWN, LEFT, RIGHT = 0x11, 0x10, 0x12, 0x13
+
+
+def build(parts):
+    """{label: [command or movement]} -> (bytes, labels). A command is (name, (size, value)...), a value may name a label."""
+    labels, at = {}, 0
+    for label, lines in parts.items():
+        labels[label] = at
+        for line in lines:
+            at += 1 if isinstance(line, int) else 1 + sum(size for size, _ in line[1:])
+    out = bytearray()
+    for lines in parts.values():
+        for line in lines:
+            if isinstance(line, int):
+                out.append(line)
+            else:
+                out.append(NAMES.index(line[0]))
+                for size, value in line[1:]:
+                    out += (labels[value] if isinstance(value, str) else value).to_bytes(size, "little")
+    return {"bytes": list(out), "labels": labels, "handlers": HANDLERS}
+
+
+def move(who, label):
+    return ("applymovement", (2, who), (4, label))
+
+
+def place(**more):
+    base = {"id": "made_town", "source": "Made", "tiles": ["a" * 8] * 8, "cells": [0x3000] * 64, "behaviors": [0] * 64, "npcs": [], "signs": [], "coords": [], "warps": []}
+    base.update(more)
+    return base
+
+
+FIELD = build({
+    "Made_EventScript_Trigger": [("setvar", (2, 0x4001), (2, 1)), ("compare_var_to_value", (2, 0x4001), (2, 0)), ("call_if", (1, 1), (4, "Made_EventScript_Never")),
+                                 move(0xFF, "Made_Movement_Turn"), move(1, "Made_Movement_Still"), ("setobjectxy", (2, 1), (2, 6), (2, 6)),
+                                 move(1, "Made_Movement_Step"), ("setmetatile", (2, 5), (2, 0), (2, 0), (2, 0)), ("end",)],
+    "Made_EventScript_Never": [move(0xFF, "Made_Movement_Step"), ("return",)],
+    "Made_Movement_Turn": [UP, UP, UP, LEFT, 0xFE],
+    "Made_Movement_Still": [0x01, 0x62, 0xFE],
+    "Made_Movement_Step": [RIGHT, 0xFE],
+})
+
+
+def made_place():
+    return place(npcs=[{"local_id": 1, "at": [1, 1], "script": "0x0"}], coords=[{"at": [4, 5], "script": "Made_EventScript_Trigger"}], warps=[{"at": [3, 1], "map": "made_lab"}])
+
+
+def test_each_walk_list_is_classed_and_ends_where_its_steps_take_it_from_its_start():
+    found = walks.read(made_place(), FIELD)
+    got = {(w["actor"], w["kind"]): w["ends"] for w in found.walks}
+    assert got == {(0xFF, "turn"): [((4, 5), (3, 2))], (1, "still"): [], (1, "short"): [((6, 6), (7, 6))]}, "the branch a known value rules out is not walked"
+    assert found.named == [(5, 0), (6, 6)]
+
+
+def test_an_end_is_tied_to_the_nearest_anchor_and_laid_from_its_zone_cell():
+    fr = made_place()
+    zone = {"walked": {(x, y) for x in range(12) for y in range(12)}, "spots": []}
+    made = anchors.Anchored({"warp:3,1": (9, 2), "trigger:4,5": (10, 6), "npc:1": (2, 2)}, {}, [])
+    laid = walks.lay(walks.read(fr, FIELD), fr, zone, made)
+    turn = next(w for w in laid.walks if w["kind"] == "turn")
+    assert turn["ends"] == [{"from": [10, 6], "to": [9, 3]}], "FireRed's end is one south of the door: so is the zone's"
+    assert laid.faults == [] and laid.named == [[5, 0, 11, 1], [6, 6, 11, 7]]
+    zone["walked"] -= {(x, 4) for x in range(12)}
+    assert walks.lay(walks.read(fr, FIELD), fr, zone, made).faults == ["walk Made_Movement_Turn (255): (9, 3) cannot be reached from (10, 6)"]
+
+
+def test_an_end_near_no_anchor_is_left_for_a_hand_row():
+    fr = place(coords=[{"at": [7, 7], "script": "Made_EventScript_Trigger"}])
+    fr["coords"][0]["at"] = [7, 7]
+    zone = {"walked": {(x, y) for x in range(8) for y in range(8)}, "spots": []}
+    laid = walks.lay(walks.read(fr, FIELD), fr, zone, anchors.Anchored({}, {}, []))
+    assert "walk Made_Movement_Turn (255) ends near no anchor: a hand row" in laid.faults
+
+
+def test_a_walk_off_the_places_own_grid_is_a_start_it_is_never_played_from():
+    found = walks.read(place(coords=[{"at": [0, 1], "script": "Made_EventScript_Trigger"}]), FIELD)
+    assert next(w for w in found.walks if w["actor"] == 0xFF and w["kind"] == "turn")["ends"] == []
+
+
+def test_a_moving_walk_with_no_end_wants_a_row_and_a_row_gives_its_start():
+    fr = place(coords=[{"at": [0, 1], "script": "Made_EventScript_Trigger"}], warps=[{"at": [2, 6], "map": "made_lab"}])
+    fr["source"] = "Else"  # no script of its own: the trigger's walks only
+    zone = {"walked": {(x, z) for x in range(8) for z in range(8)}, "spots": []}
+    plan = anchors.Anchored({"warp:2,6": (2, 6), "trigger:0,1": (0, 1)}, {}, [])
+    found = walks.read(fr, FIELD)
+    wanted = "walk Made_Movement_Turn (255) has no start: a hand row"
+    assert wanted in walks.lay(found, fr, zone, plan).faults
+    laid = walks.lay(found, fr, zone, plan, rows=[{"walk": "Made_Movement_Turn", "actor": 255, "start": [2, 5]}])
+    assert wanted not in laid.faults
+    assert next(w for w in laid.walks if w["actor"] == 255 and w["kind"] == "turn")["ends"] == [{"from": [2, 5], "to": [1, 2]}]
+
+
+def test_a_short_walk_keeps_its_steps_and_no_walk_ends_on_a_blocked_cell():
+    """Wave 0's real lab, a room laid out another way: a two-step walk's two ends were tied to two anchors far apart, and ends lay on the table."""
+    fr = place(warps=[{"at": [3, 3], "map": "a"}, {"at": [6, 3], "map": "b"}])
+    plan = anchors.Anchored({"warp:3,3": (1, 1), "warp:6,3": (9, 9)}, {}, [])
+    zone = {"walked": {(x, z) for x in range(12) for z in range(12)} - {(9, 9)}, "spots": []}
+    walk = {"actor": 1, "movement": 0, "label": "M", "kind": "short", "steps": ["right", "right"], "ends": [((4, 3), (6, 3))]}
+    laid = walks.lay(walks.Found([walk], []), fr, zone, plan)
+    assert laid.walks[0]["ends"] == [{"from": [2, 1], "to": [4, 1]}]
+    walk.update(kind="turn", steps=["right"] * 3, ends=[((3, 3), (6, 3))])
+    assert laid.faults == [] and walks.lay(walks.Found([walk], []), fr, zone, plan).walks[0]["ends"][0]["to"] != [9, 9]

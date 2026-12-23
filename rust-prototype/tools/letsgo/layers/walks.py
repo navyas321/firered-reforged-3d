@@ -1,0 +1,219 @@
+"""The walk ends (design 2.0.0, section 4, rule 2): each walk list of a place's scripts, its end worked out once in FireRed's cells (start and steps),
+tied to the nearest anchor and laid from that anchor's cell on the zone. Also the other cells the scripts name. Read from the player's own field.json."""
+from typing import NamedTuple
+
+import anchors
+
+PLAYER, LAST_TALKED = 0xFF, 0x800F
+NEAR = 6  # an end further than this from every anchor is a hand row
+STEPS = {"down": (0, 1), "up": (0, -1), "left": (-1, 0), "right": (1, 0)}
+# Movement action codes (event_object_movement.h): runs of four in the order down, up, left, right; cells moved by the code at the run's start.
+MOVES = {first + i: (way, cells) for first, cells in ((0x08, 1), (0x0C, 1), (0x10, 1), (0x14, 2), (0x1D, 1), (0x31, 1), (0x35, 1), (0x39, 1), (0x3D, 1), (0x41, 1),
+                                                      (0x46, 1), (0x4E, 1)) for i, way in enumerate(("down", "up", "left", "right"))}
+STEP_END = 0xFE
+TRAINER_POINTERS = {0: 2, 1: 3, 2: 3, 3: 1, 4: 3, 5: 2, 6: 4, 7: 3, 8: 4, 9: 2}
+TRAINER_GOES_ON = (1, 2, 6, 8)  # these modes' last pointer is a script
+SIZES = {
+    0: "nop nop1 end return returnram endram waitstate dotimebasedevents gettime waitse waitfanfare fadedefaultbgm getpartysize faceplayer trainerbattle dotrainerbattle gotopostbattlescript gotobeatenscript waitmessage closemessage lockall lock releaseall release waitbuttonpress drawbox hidemonpic choosecontestmon startcontest showcontestresults contestlinktransfer checkplayergender resetweather doweather waitdooranim showelevmenu dowildbattle waitmoncry unloadhelp signmsg normalmsg trywondercardscript",
+    1: "gotostd callstd setmysteryeventstatus fadeoutbgm fadeinbgm showcontestpainting bufferleadmonspeciesname fadescreen animateflash setstepcallback incrementgamestat textcolor",
+    2: "gotostd_if callstd_if loadbyte copylocal compare_local_to_local compare_local_to_value special delay setflag clearflag checkflag playse playfanfare savebgm fadenewbgm checkitemtype adddecoration removedecoration checkdecor checkdecorspace waitmovement removeobject addobject checktrainerflag settrainerflag cleartrainerflag copyobjectxytoperm yesnobox giveegg checkpartymove playslotmachine random hidemoneybox getpokenewsactive fadescreenspeed setflashlevel dofieldeffect waitfieldeffect setrespawn setweather setmaplayoutindex turnvobject checkcoins addcoins removecoins showcoinsbox hidecoinsbox updatecoinsbox setmonmodernfatefulencounter checkmonmodernfatefulencounter setworldmapflag",
+    3: "playbgm turnobject setobjectmovementtype bufferspeciesname bufferpartymonnick bufferitemname bufferdecorationname buffermovename buffernumberstring bufferstdstring setberrytree showmoneybox updatemoneybox setfieldeffectargument bufferboxname setmonmetlocation",
+    4: "call goto setvar addvar subvar copyvar setorcopyvar compare_var_to_value compare_var_to_var callnative gotonative specialvar initclock getplayerxy additem removeitem checkitemspace checkitem addpcitem checkpcitem waitmovementat removeobjectat addobjectat showobjectat hideobjectat message multichoice erasebox drawboxtext showmonpic braillemessage setmonmove pokemart pokemartdecoration pokemartdecoration2 messageautoscroll playmoncry resetobjectsubpriority opendoor closedoor setdooropen setdoorclosed setvaddress vgoto vcall vmessage vbuffermessage loadhelp getbraillestringwidth",
+    5: "goto_if call_if loadword setptr loadbytefromptr setptrbyte compare_local_to_ptr compare_ptr_to_local compare_ptr_to_value multichoicedefault multichoicegrid bufferstring addmoney removemoney checkmoney setobjectsubpriority setwildbattle vgoto_if vcall_if vbufferstring comparestat bufferitemnameplural",
+    6: "applymovement setobjectxy setobjectxyperm",
+    7: "warp warpsilent warpdoor warphole warpteleport setwarp setdynamicwarp setdivewarp setholewarp addelevmenuitem setescapewarp warpspinenter",
+    8: "copybyte compare_ptr_to_ptr applymovementat setmetatile createvobject",
+    14: "givemon",
+}
+SIZE = {name: size for size, names in SIZES.items() for name in names.split()}
+
+
+class Found(NamedTuple):
+    walks: list  # {"actor", "movement", "label", "kind", "ends": [(from, to)]}
+    named: list  # other cells the scripts name
+
+
+class Laid(NamedTuple):
+    walks: list
+    named: list  # [FireRed x, z, zone x, z]
+    faults: list
+
+
+def steps(data, at):
+    """The cells a movement list walks, one direction a cell."""
+    out = []
+    for code in data[at:at + 256]:
+        if code == STEP_END:
+            return out
+        way, cells = MOVES.get(code, (None, 0))
+        out += [way] * cells
+    raise ValueError("a movement list at %d does not end" % at)
+
+
+def kind(walked):
+    """Section 4's classes: no step; one or two cells; three or more straight; three or more with a turn."""
+    if len(walked) < 3:
+        return "short" if walked else "still"
+    return "straight" if len(set(walked)) == 1 else "turn"
+
+
+def _explore(field, entry, player, talked, templates, grid, walks, named, seen):
+    data = bytes(field["bytes"])
+    names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
+    start = dict(templates)
+    start[PLAYER] = player
+    todo = [(entry, (), {}, start, None)]
+    visited = set()
+    while todo:
+        pc, stack, known, at, compared = todo.pop()
+        while 0 <= pc < len(data):
+            key = (pc, stack, tuple(sorted(known.items())), tuple(sorted(at.items())), compared)
+            if key in visited or len(visited) > 20000:
+                break
+            visited.add(key)
+            seen.add(pc)
+            name = names[data[pc]] if data[pc] < len(names) else None
+            if name not in SIZE:
+                raise ValueError("script byte %d at %d is no command" % (data[pc], pc))
+
+            def arg(offset, size=2, pc=pc):
+                return int.from_bytes(data[pc + 1 + offset:pc + 1 + offset + size], "little")
+
+            after = pc + 1 + SIZE[name]
+            if name in ("end", "gotostd", "returnram", "endram"):
+                break
+            if name == "return":
+                if not stack:
+                    break
+                pc, stack = stack[-1], stack[:-1]
+                continue
+            if name == "goto":
+                pc = arg(0, 4)
+                continue
+            if name == "call":
+                pc, stack = arg(0, 4), stack + (after,)
+                continue
+            if name in ("goto_if", "call_if"):
+                condition, target = arg(0, 1), arg(1, 4)
+                jump = (target, stack + (after,) if name == "call_if" else stack)
+                seen.add(target)  # a script another names is no script of the map's own, taken here or not
+                holds = None if compared is None else [compared < 0, compared == 0, compared > 0, compared <= 0, compared >= 0, compared != 0][condition]
+                if holds is None:
+                    todo.append((jump[0], jump[1], dict(known), dict(at), compared))
+                elif holds:
+                    pc, stack = jump
+                    continue
+            elif name == "trainerbattle":
+                mode = arg(0, 1)
+                after = pc + 1 + 5 + 4 * TRAINER_POINTERS[mode]
+                if mode in TRAINER_GOES_ON:
+                    todo.append((arg(1 + 4 + 4 * (TRAINER_POINTERS[mode] - 1), 4), stack, dict(known), dict(at), None))
+            elif name == "setvar":
+                known[arg(0)] = arg(2)
+            elif name == "compare_var_to_value":
+                value = known.get(arg(0))
+                compared = None if value is None else (value > arg(2)) - (value < arg(2))
+            elif name.startswith(("compare_", "check", "specialvar", "yesnobox", "multichoice")):
+                compared = None
+            elif name in ("setobjectxy", "setobjectxyperm"):
+                who, cell = known.get(arg(0), arg(0)), (arg(2), arg(4))
+                at[who] = cell
+                named.add(cell)
+            elif name in ("setmetatile", "opendoor", "closedoor"):
+                named.add((arg(0), arg(2)))
+            elif name in ("applymovement", "applymovementat"):
+                who = arg(0)
+                who = talked if who == LAST_TALKED and talked is not None else known.get(who, who)
+                movement = arg(2, 4)
+                moved = steps(data, movement)
+                walk = walks.setdefault((who, movement), {"kind": kind(moved), "steps": moved, "ends": set()})
+                if moved and who in at:
+                    x, z = _after(at[who], moved)
+                    if not (0 <= x < grid[0] and 0 <= z < grid[1]):
+                        # No actor walks off his map: this path started him where the script never does. His place is not followed further on it.
+                        at = {k: v for k, v in at.items() if k != who}
+                    else:
+                        walk["ends"].add((at[who], (x, z)))
+                        at = dict(at)
+                        at[who] = (x, z)
+            pc = after
+
+
+def read(place, field):
+    """Every walk list the place's scripts play: from its triggers, from beside each person and sign, then the scripts only the map starts (from its ways in)."""
+    labels = field["labels"]
+    templates = {n["local_id"]: tuple(n["at"]) for n in place.get("npcs", [])}
+    walked = {(i % len(place["tiles"][0]), i // len(place["tiles"][0])) for i, c in enumerate(place["cells"]) if not (c >> 10) & 3}
+
+    def beside(cell):
+        return [n for n in ((cell[0] + dx, cell[1] + dz) for dx, dz in anchors.STEPS) if n in walked]
+
+    walks, named, seen = {}, set(), set()
+    grid = (len(place["tiles"][0]), len(place["tiles"]))
+    entries = [(c.get("script"), [tuple(c["at"])], None) for c in place.get("coords", [])]
+    entries += [(n.get("script"), beside(n["at"]), n["local_id"]) for n in place.get("npcs", [])]
+    entries += [(s.get("script"), beside(s["at"]), None) for s in place.get("signs", [])]
+    for script, players, talked in entries:
+        if script in labels:
+            for player in players:
+                _explore(field, labels[script], player, talked, templates, grid, walks, named, seen)
+    own = str(place.get("source")) + "_"
+    for label, offset in sorted(labels.items(), key=lambda item: item[1]):
+        rest = label[len(own):] if label.startswith(own) else ""
+        first = rest.split("_")[0]
+        if (first == "EventScript" or ("Scene" in first and "_" not in rest)) and offset not in seen:
+            for w in place.get("warps", []):
+                _explore(field, offset, tuple(w["at"]), None, templates, grid, walks, named, seen)
+    by_offset = {offset: label for label, offset in labels.items()}
+    out = [{"actor": who, "movement": movement, "label": by_offset.get(movement, ""), "kind": w["kind"], "steps": w["steps"], "ends": sorted(w["ends"])} for (who, movement), w in sorted(walks.items())]
+    return Found(out, sorted(named))
+
+
+RANK = {"warp": 0, "sign": 1, "trigger": 2}
+
+
+def _laid(cell, place_events, plan, walked, limit=NEAR):
+    """The zone's cell for a FireRed cell: as far from the nearest anchor's cell as FireRed's cell is from the anchor (a door before a person)."""
+    near = min((e for e in place_events if e["id"] in plan.cells),
+               key=lambda e: (abs(e["at"][0] - cell[0]) + abs(e["at"][1] - cell[1]), RANK.get(e["kind"], 3), e["id"]), default=None)
+    if near is None or abs(near["at"][0] - cell[0]) + abs(near["at"][1] - cell[1]) > limit:
+        return None
+    by = (cell[0] - near["at"][0], cell[1] - near["at"][1])
+    want = (plan.cells[near["id"]][0] + by[0], plan.cells[near["id"]][1] + by[1])
+    return want if by == (0, 0) or want in walked else anchors._free(walked, set(), want)
+
+
+def _after(start, moved):
+    x, z = start
+    for way in moved:
+        x, z = x + STEPS[way][0], z + STEPS[way][1]
+    return (x, z)
+
+
+def lay(found, place, zone, plan, rows=()):
+    """A row {"walk": the list's label, "actor", "start": FireRed's cell} gives a walk its one start."""
+    events, walked, faults = anchors.events(place), zone["walked"], []
+    out = []
+    for walk in found.walks:
+        ends, label = [], "walk %s (%d)" % (walk["label"], walk["actor"])
+        pairs = [(tuple(r["start"]), _after(r["start"], walk["steps"])) for r in rows if r.get("walk") == walk["label"] and r.get("actor") == walk["actor"]] or walk["ends"]
+        if walk["steps"] and not pairs:
+            faults.append(label + " has no start: a hand row")
+        for start, end in pairs:
+            a = _laid(start, events, plan, walked)
+            if walk["kind"] == "short" and a is not None:  # the steps themselves: from where he is laid, not from another anchor
+                b = (a[0] + end[0] - start[0], a[1] + end[1] - start[1])
+            else:
+                b = _laid(end, events, plan, walked)
+            if b is not None and b not in walked:
+                b = anchors._free(walked, set(), b)  # a walk ends where one can stand (an anchor may be a thing on a table)
+            if a is None or b is None:
+                faults.append(label + " ends near no anchor: a hand row")
+                continue
+            if anchors._met(anchors.distances(walked, a, zone.get("ledges")), b) >= anchors.FAR:
+                faults.append("%s: %s cannot be reached from %s" % (label, b, a))
+            if {"from": list(a), "to": list(b)} not in ends:
+                ends.append({"from": list(a), "to": list(b)})
+        out.append(dict(walk, ends=ends))
+    named = [[c[0], c[1], *z] for c in found.named for z in [_laid(c, events, plan, walked, 1 << 20)] if z is not None]
+    return Laid(out, named, sorted(set(faults)))
