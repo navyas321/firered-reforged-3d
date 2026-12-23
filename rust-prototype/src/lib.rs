@@ -1223,7 +1223,8 @@ impl Map {
             self.cells[j] = (self.cells[j] & !0x0c00) | (word & 0x0c00);
         }
         // decode_layout's fields of the attribute word (tools/import_world.py): behaviour bits 0-8, terrain 9-13, encounter type 24-26.
-        if let Some(a) = self.metatile_attribute(metatile) {
+        // A made zone (it has heights of its own) takes only the arrows from FireRed's tiles: the rest of what a tile does is the zone's own.
+        if let Some(a) = self.metatile_attribute(metatile).filter(|a| self.heights.is_empty() || (u32::from(MB_SPIN_RIGHT)..=u32::from(MB_STOP_SPINNING)).contains(&(a & 0x1ff))) {
             if let Some(b) = self.behaviors.get_mut(i) {
                 *b = (a & 0x1ff) as u16;
             }

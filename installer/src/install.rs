@@ -961,14 +961,14 @@ fn letsgo_space_message(kept: bool, need: u64) -> String {
     if kept {
         return format!("There isn't enough free disk space. Let's Go needs about {gb} GB while its models are made; free up some space and try again.");
     }
-    format!("There isn't enough free disk space. Unpacking Let's Go needs about {gb} GB while it unpacks; free up some space and try again.")
+    format!("There isn't enough free disk space. Let's Go needs about {gb} GB while it unpacks and is made; free up some space and try again.")
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
     letsgo_peak(letsgo_program(lg), false)
 }
 
-fn letsgo_program(lg: &LetsGo) -> u64 {
+pub(crate) fn letsgo_program(lg: &LetsGo) -> u64 {
     lg.game.program.size + lg.update.as_ref().map_or(0, |u| u.program.size)
 }
 
@@ -976,6 +976,25 @@ fn letsgo_program(lg: &LetsGo) -> u64 {
 /// game's own, which is that one folder).
 fn letsgo_made(scripts: &[&str]) -> u64 {
     LETSGO_MADE + if scripts.contains(&WORLD_SCRIPT) { 2_060 << 20 } else { 0 }
+}
+
+/// What the world stage asks of the PC before each step and each place (import_letsgo_world.py NEEDS): under it the stage stops.
+const WORLD_NEEDS: u64 = 3 << 30;
+
+/// What Setup says ahead of a run when the PC can give less memory (`free`, system::free_memory) than the world stage asks. None when
+/// it can, or does not say.
+pub(crate) fn world_memory_note(free: Option<u64>) -> Option<String> {
+    let free = free.filter(|free| *free < WORLD_NEEDS)?;
+    let gb = ((free * 10) >> 30) as f64 / 10.;      // (never rounded up to the figure it is short of)
+    Some(format!("Making the world needs about 3 GB of free memory, and this PC has {gb:.1} GB free now. Close other programs (a browser, a game) before you start, or Setup stops while it makes the world."))
+}
+
+/// What Setup says of Let's Go once its files are chosen, `program` their program files' size.
+pub(crate) fn letsgo_note(program: u64) -> String {
+    let gb = letsgo_peak(program, false).div_ceil(1 << 30);
+    // (what stays: the unpacked game, kept in the install, and what is made of it)
+    let kept = (program + letsgo_made(&LETSGO_SCRIPTS)).div_ceil(1 << 30);
+    format!("Unpacking the game and building its models takes an hour or more, and needs about {gb} GB of free space while it unpacks and is made. Afterwards it uses about {kept} GB.")
 }
 
 /// The most Let's Go's import adds to the drive at one moment, from its parts. `program`: the game's and the update's program files; the unpacked
@@ -2364,7 +2383,8 @@ fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &
     scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
-/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
+/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else but `world`,
+/// which its own stage makes again (and takes up from its records).
 fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
     if name == "world" { false } else if name == "rooms" { rooms } else { scenery }
 }
@@ -2551,7 +2571,7 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 9] = [
+const STAGES: [(&str, &str); 10] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
@@ -2561,6 +2581,7 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_pokemon.py", "Pokémon"),
     ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
+    ("import_letsgo_world.py", "the world"),
 ];
 
 const WORLD_SCRIPT: &str = "import_letsgo_world.py";
@@ -2665,7 +2686,7 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
+pub const LETSGO_SCRIPTS: [&str; 10] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0, STAGES[9].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
 const WORLD_STAGE: &str = "the world";
@@ -2978,16 +2999,39 @@ mod tests {
     /// The figure is the sum of the parts on the drive at the worst moment, for the real files' 4,294 MiB of program: a first install, a run that
     /// reuses the kept unpacked game, and files so large that the unpack itself is the worst moment.
     #[test]
+    fn a_pc_short_of_memory_is_told_before_the_run() {
+        let note = super::world_memory_note(Some((3 << 30) - 1)).unwrap();
+        assert!(note.contains("needs about 3 GB of free memory") && note.contains("this PC has 2.9 GB free now"), "{note}");
+        assert!(super::world_memory_note(Some(3 << 30)).is_none());
+        assert!(super::world_memory_note(None).is_none(), "a PC that does not say is not warned");
+    }
+
+    #[test]
     fn lets_gos_disk_figure_is_counted_from_the_parts() {
         let program = 4_294u64 << 20;
         // Nothing kept: the unpacked game and what is made are more than the two copies at the unpack.
-        assert_eq!(letsgo_peak(program, false), program + LETSGO_MADE + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 10);
+        // (2.0.0: the made world is one of the parts Setup makes, so a whole import counts it beside the rest: 10 and 6 GB before.)
+        let made = letsgo_made(&LETSGO_SCRIPTS);
+        assert!(made > LETSGO_MADE);
+        assert_eq!(letsgo_peak(program, false), program + made + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, false).div_ceil(1 << 30), 12);
         // The unpacked game is kept: only what is made.
-        assert_eq!(letsgo_peak(program, true), LETSGO_MADE + LETSGO_SPARE);
-        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 6);
+        assert_eq!(letsgo_peak(program, true), made + LETSGO_SPARE);
+        assert_eq!(letsgo_peak(program, true).div_ceil(1 << 30), 8);
         // Larger program files: the unpack is the peak.
         assert_eq!(letsgo_peak(8 << 30, false), (16 << 30) + LETSGO_SPARE);
+    }
+
+    /// What Setup says beside the chosen files, and its refusal, with the made world among what is made: the figures are the
+    /// check's own, and the peak is no longer said to be the unpack's.
+    #[test]
+    fn what_setup_says_of_lets_gos_disk_counts_the_made_world() {
+        let program = 4_294u64 << 20;
+        let note = letsgo_note(program);
+        assert!(note.contains("needs about 12 GB of free space while it unpacks and is made"), "{note}");
+        assert!(note.contains("Afterwards it uses about 11 GB"), "{note}");
+        let fresh = letsgo_space_message(false, 12 << 30);
+        assert!(fresh.contains("needs about 12 GB while it unpacks and is made"), "{fresh}");
     }
 
     /// The free-disk check asks for what the stage holds at its peak: the copies of the program files and the unpacked game beside them
