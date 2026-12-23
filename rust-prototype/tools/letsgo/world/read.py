@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 
-from . import gfbcol, grid, source, spots, zones
+from . import furniture, gfbcol, grid, source, spots, zones
 
 WAVE0 = ('town001', 'road001', 't001r0101', 't001r0102', 't001r0201', 't001r0301')
 START = 't001r0102'                                     # the bedroom: a walk of the world alone begins here
@@ -146,6 +146,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height']),
+            **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'])) else {}),
             'light': light_of(kind), 'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:
