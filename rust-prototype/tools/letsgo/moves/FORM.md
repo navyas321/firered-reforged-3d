@@ -78,6 +78,9 @@ A reader passes over keys and kinds it does not know.
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
+A move's file also holds `looks`: for each of its models' .glb, the materials the game draws unshaded, by name (`rim`: the colour added at the edge; `power`; `inner`: added where the surface faces the eye instead). Let's Go's effect shaders with a white shadow colour are these (`made.look_of`); a material not named is drawn as any other model's.
+
+
 ## What the form does not carry yet
 - A particle file's own emitters (how its particles are born, move and fade): the step says which file, when, where and how big.
 - The sense of `ease` curves, of `node` numbers and of `variant`.

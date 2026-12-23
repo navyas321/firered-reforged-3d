@@ -63,6 +63,8 @@ pub struct Step {
     pub dir: [f32; 3],
     /// The motion a model is asked for (`model_state`), by name.
     pub state: String,
+    /// A sound's event, as the move asks for it.
+    pub cue: String,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
     /// The radial blur's takes (`blur`).
@@ -215,6 +217,25 @@ struct File {
     /// The motions, in the .glb's order, of each model that holds more than its own.
     #[serde(default)]
     states: HashMap<String, Vec<String>>,
+    /// Of each .glb, the materials the game draws unshaded, by their names.
+    #[serde(default)]
+    looks: HashMap<String, HashMap<String, Look>>,
+}
+
+/// An effect model's material as the game draws it: unshaded, its own colour and picture, and `rim` added where the surface
+/// turns from the eye (`inner`: where it faces it), falling off by `power`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Look {
+    pub rim: [f32; 3],
+    pub power: f32,
+    #[serde(default)]
+    pub inner: bool,
+}
+
+/// The look of the material a .glb calls `material`: the converter's own name for a see-through one carries `__blend` after
+/// the game's.
+pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
+    looks.get(material.strip_suffix("__blend").unwrap_or(material)).copied()
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +249,7 @@ pub struct Made {
     pub models: HashMap<String, String>,
     animated: Vec<String>,
     states: HashMap<String, Vec<String>>,
+    looks: HashMap<String, HashMap<String, Look>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -504,7 +526,7 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states })
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -650,6 +672,20 @@ impl Made {
             out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone())));
         }
         Some(out).filter(|o| !o.is_empty())
+    }
+
+    /// The game's log lines for hit `turn`'s own waves: the move's sound event, the wave's file and the frame it starts at.
+    pub fn wave_lines(&self, move_id: &str, turn: u8) -> Vec<String> {
+        let (from, to) = self.span(turn);
+        let steps = self.steps.iter().filter(|s| s.what == "sound" && s.at >= from && s.at <= to);
+        steps
+            .flat_map(|s| {
+                s.waves.iter().map(move |w| {
+                    let file = w.rsplit(['/', '\\']).next().unwrap_or(w);
+                    format!("[move-sound] {move_id}: event {} wave {file} at frame {} ({:.2} s in)", s.cue, s.at, (s.at - from) / self.rate)
+                })
+            })
+            .collect()
     }
 
     /// The Pokemon's voice in hit `turn`'s look, as (seconds in, who: 0 the user, 1 the target).
@@ -804,6 +840,11 @@ impl Made {
             now = std::array::from_fn(|i| now[i] + (to[i] - now[i]) * k);
         }
         now
+    }
+
+    /// The materials of the model `glb` that are not drawn as any other model's, by their names (`look_in`).
+    pub fn looks(&self, glb: &str) -> HashMap<String, Look> {
+        self.looks.get(glb).cloned().unwrap_or_default()
     }
 
     /// The files a look of this move draws: its particles' pictures (each once) and its models' .glb files. The battle asks for
@@ -1146,6 +1187,7 @@ mod tests {
         let wave = |n: u32| dir.join("letsgo_effects").join(format!("made/sounds/lg-{n}.wav")).to_string_lossy().into_owned();
         assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), Some(vec![(0., wave(1)), (0.5, wave(2)), (0.5, wave(3))]));
         assert_eq!(found["MOVE_FLAMETHROWER"].own_sounds(0), None);
+        assert_eq!(found["MOVE_JUMP_KICK"].wave_lines("MOVE_JUMP_KICK", 0)[1], "[move-sound] MOVE_JUMP_KICK: event b wave lg-2.wav at frame 30 (0.50 s in)");
         // Said once, as the folder is read: the one that lacks a wave, not the whole one.
         assert!(found["MOVE_FLAMETHROWER"].sounds_unmade() && !found["MOVE_JUMP_KICK"].sounds_unmade() && !made().sounds_unmade());
         assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
@@ -1765,6 +1807,18 @@ mod tests {
         assert_eq!((pictures.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(), models), (vec!["pictures/a.png"], vec!["models/a.glb"]));
         let none = made(String::new(), "");
         assert_eq!((none.files_drawn().0.len(), none.files_drawn().1.len()), (0, 0));
+    }
+
+    #[test]
+    fn an_effect_models_material_is_drawn_by_the_look_the_move_holds() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{},"looks":{"models/a.glb":{"glowing":{"rim":[1,2,0],"power":3}}}}"#,
+        )
+        .expect("the made-up move reads");
+        let look = Some(Look { rim: [1., 2., 0.], power: 3., inner: false });
+        let looks = m.looks("models/a.glb");
+        assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look, look, None));
+        assert!(m.looks("models/b.glb").is_empty());
     }
 
     /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.

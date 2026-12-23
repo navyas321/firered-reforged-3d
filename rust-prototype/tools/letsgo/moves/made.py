@@ -52,6 +52,45 @@ def models_of(move, held):
     return out
 
 
+def materials_of(waza, source):
+    """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
+    import gfbmdl
+    with open(os.path.join(waza, 'model', source), 'rb') as f:
+        return gfbmdl.load(f.read())['materials']
+
+
+def look_of(materials):
+    """{material name: {'rim': colour added at the edge, 'power': how fast it falls off towards the middle}} for the materials of an
+    effect model (gfbmdl.load's `materials`) that Let's Go's effect shaders draw with a white shadow colour: nothing darkens them, so
+    the game draws them unshaded, and lights their edge with `FresnelColor` times `FresnelStrengthCol`. That the edge is one minus
+    the facing of the surface to the eye, to `FresnelPowerCol`, is read from the values' names; `inner` is the material that says
+    `Def0_OneMin1_FreCol` 1, lit towards the middle instead."""
+    out = {}
+    for m in materials:
+        if not (m.get('shader') or '').startswith('Fx') or min(m['colors'].get('Shadow_Color', (1, 1, 1))[:3]) < 0.99:
+            continue
+        look = {'rim': [0.0, 0.0, 0.0], 'power': 1.0}
+        colour = m['colors'].get('FresnelColor')
+        if m['switches'].get('FresnelEnable') and colour:
+            strength = m['values'].get('FresnelStrengthCol', 1.0)
+            look = {'rim': [round(c * strength, 4) for c in colour[:3]], 'power': float(m['values'].get('FresnelPowerCol', 1.0))}
+            if m['values'].get('Def0_OneMin1_FreCol') == 1:
+                look['inner'] = True
+        out[m['name']] = look
+    return out
+
+
+def looks_of(models, held, materials):
+    """{a model's .glb: look_of its materials} for the models of `models` (models_of's) that have any; `materials(source)` reads
+    the materials of the game's model `held` (effects.json's `models`) names as that one's source."""
+    out = {}
+    for name, file in models.items():
+        look = look_of(materials(held[name.rsplit('/', 1)[-1].rsplit('.', 1)[0]]['source']))
+        if look:
+            out[file] = look
+    return out
+
+
 def states_of(models, held):
     """{name a `model` step gives: the motions its .glb holds, in its order} for the models of `models` that hold more than one."""
     clips = {m['file']: m['clips'] for m in held.values() if m.get('clips')}
@@ -400,6 +439,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made = merge(move, records, manifest['particles'])
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
+            made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
             if sounds:

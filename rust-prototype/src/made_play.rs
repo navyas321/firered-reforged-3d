@@ -2,13 +2,15 @@
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
 use super::made_light;
-use super::made_material::{Particle, TwoColour};
+use super::letsgo_material::LgSeen;
+use super::made_material::{Glow, Glowing, Particle, TwoColour};
+use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
-use firered_native_prototype::made_move::{self, Anchor, Blend, Shot};
+use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
 
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32) -> Anchor {
@@ -39,6 +41,40 @@ pub(super) struct MadeModel {
     /// That motion's animation, where the model has one, and where that stands (seconds).
     clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
     secs: f32,
+    /// Its materials that are drawn unshaded.
+    looks: HashMap<String, Look>,
+}
+
+/// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
+/// (the model's parts come with its scene, a few frames after it).
+pub(super) fn glow(
+    mut c: Commands,
+    models_up: Query<(Entity, &MadeModel)>,
+    children: Query<&Children>,
+    parts: Query<(&MeshMaterial3d<StandardMaterial>, &GltfMaterialName), Without<LgSeen>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut glows: ResMut<Assets<Glow>>,
+) {
+    for (root, model) in &models_up {
+        if model.looks.is_empty() {
+            continue;
+        }
+        for part in children.iter_descendants(root) {
+            let Ok((worn, name)) = parts.get(part) else { continue };
+            let (Some(look), Some(base)) = (made_move::look_in(&model.looks, &name.0), standard.get(&worn.0)) else { continue };
+            let cut = match base.alpha_mode {
+                AlphaMode::Mask(cut) => cut,
+                _ => 0.,
+            };
+            let glowing = Glowing {
+                colour: LinearRgba::from(base.base_color).to_vec4(),
+                rim: Vec3::from(look.rim).extend(look.power),
+                mode: Vec4::new(cut, if look.inner { 1. } else { 0. }, 0., 0.),
+            };
+            let glow = glows.add(Glow { glowing, picture: base.base_color_texture.clone(), alpha: base.alpha_mode });
+            c.entity(part).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(glow), LgSeen, bevy::light::NotShadowCaster));
+        }
+    }
 }
 
 /// Holds each effect model's own animation at its step's moment: the players come with the scene, a few frames after it.
@@ -213,7 +249,8 @@ pub(super) fn draw(
                 let path = format!("letsgo_effects/{}", s.file);
                 let clip = s.secs.map(|_| motion(&s.file, s.clip));
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
-                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place, made_light::Lit(s.light)));
+                let looks = m.looks(&s.file);
+                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.), looks }, SceneRoot(scene), place, made_light::Lit(s.light)));
             }
         }
     }

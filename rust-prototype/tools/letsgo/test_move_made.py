@@ -255,3 +255,23 @@ def test_the_particles_tint_leaves_nothing_out():
 
 def test_a_pokemons_shadow_taken_away_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'shadow_visible', 'at': 1, 'to': 1, 'who': 0, 'visible': 0}], 'unread': []}, {}, {}) == []
+
+
+def test_an_unshaded_effect_models_material_keeps_its_rim_light(tmp_path):
+    def material(name, shader='FxMade', switches=None, values=None, **colors):
+        return {'name': name, 'shader': shader, 'switches': switches or {}, 'values': values or {}, 'colors': colors}
+
+    rimmed = material('glowing', switches={'FresnelEnable': True}, values={'FresnelPowerCol': 3.0, 'FresnelStrengthCol': 2.0},
+                      FresnelColor=(0.5, 1.0, 0.0), Shadow_Color=(1.0, 1.0, 1.0))
+    plain = material('plain', switches={'FresnelEnable': False}, FresnelColor=(0.5, 1.0, 0.0))
+    inner = material('inner', switches={'FresnelEnable': True}, values={'Def0_OneMin1_FreCol': 1}, FresnelColor=(0.25, 0.0, 0.0))
+    shaded = material('shaded', Shadow_Color=(0.5, 0.5, 0.5))           # darkens on its far side: it stays lit
+    body = material('body', shader='PokeMade')
+    assert made.look_of([rimmed, plain, inner, shaded, body]) == {
+        'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0},
+        'plain': {'rim': [0.0, 0.0, 0.0], 'power': 1.0},
+        'inner': {'rim': [0.25, 0.0, 0.0], 'power': 1.0, 'inner': True}}
+    held = {'made': {'file': 'models/made.glb', 'source': 'made/made.gfbmdl'}, 'lit': {'file': 'models/lit.glb', 'source': 'lit/lit.gfbmdl'}}
+    read = {'made/made.gfbmdl': [rimmed], 'lit/lit.gfbmdl': [shaded]}
+    assert made.looks_of({'made.gfbmdl': 'models/made.glb', 'lit.gfbmdl': 'models/lit.glb'}, held, read.__getitem__) == {
+        'models/made.glb': {'glowing': {'rim': [1.0, 2.0, 0.0], 'power': 3.0}}}
