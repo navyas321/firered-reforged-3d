@@ -1154,3 +1154,29 @@ def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     for kind, own in (('room_center', 't002pc01'), ('room_mart', 't002fs01'), ('room_gym', 't002gym01')):
         entry = table['kinds'][kind]
         assert kind in table['made'] and entry['from'] == entry['rock']['from'] == own and entry['rock']['faces'] == [0, 90, 270]
+
+
+def test_the_route_s_and_the_town_s_dress_has_a_path_floor_of_let_s_go_s_soil(tmp_path, monkeypatch):
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    assert table['kinds']['route']['path'] == table['kinds']['town']['path'] == 'soil01_com'
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(source=dict(pack='made/up'))))
+    names = [table['kinds']['route']['floor'], 'soil01_com', 'trunk', 'crown']
+    few = tmp_path / 'dress.json'
+    few.write_text(json.dumps(dict(made=['route'], kinds=dict(route=dict(table['kinds']['route'], tree=dict(trunk='trunk', crown='crown'))))))
+    monkeypatch.setattr(make_zone, 'DRESS', str(few))
+    model = dict(materials=[dict(name=n) for n in names], textures=[])
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, [], str(tmp_path)))
+    monkeypatch.setattr(make_zone, 'Pictures', lambda world, texdir: None)
+    monkeypatch.setattr(make_zone, 'triangles', lambda *a: [])
+    monkeypatch.setattr(make_zone, 'repeat_of', lambda *a: 1.0)
+    monkeypatch.setattr(make_zone.made_gates, 'parts', lambda kind, n: [(0, None)])
+    monkeypatch.setattr(make_zone.made_gates, 'built', lambda kind, blocks, textures, materials: blocks[0][0])
+    monkeypatch.setattr(make_zone, 'zone_glb', lambda built, *a: (('material %s' % built).encode(), []))
+    monkeypatch.setattr(make_zone, 'write', lambda path, data: None)
+    monkeypatch.setattr(make_zone, 'worn', lambda data: set())
+    monkeypatch.setattr(make_zone, 'one_tree', lambda *a: ('tree', (0, 0), 0.0))
+    monkeypatch.setattr(make_zone, 'footprint', lambda tree: 1.0)
+    dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
+    assert dress['floor']['ground'] != dress['floor']['path'] and dress['floor']['path'] in files

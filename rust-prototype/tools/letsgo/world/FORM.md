@@ -180,7 +180,7 @@ A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house
 ### The dress of one added place (`make_zone.dressed`; until a kind names Let's Go's pieces, a flat floor tile and wall block made by rule, `plain_dress`)
 1. In: `zones/<zone>.json` (no `source`) and the dress of its kind: `{"floor": {floor kind: piece uri}, "wall": piece uri}`, each piece one cell wide, cut once from a Let's Go zone.
 2. Out: `models/<zone>.json` `pieces`, the same rows a spot's model makes (`model`, `at`, `turn`, `scale`). The place has no model of its own: no `.glb`.
-3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height.
+3. A floor piece in every cell that is not `#`, at its floor kind's piece and the cell's height. A town's or a route's walked cells where FireRed draws a path are the floor kind `path` (`layers/wall_kinds.py` PATHS), Let's Go's soil.
 4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
 5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
 6. A zone with `forms` has, for each, `models/<zone>@<form>.json`: the same pieces laid on that form's cells; the game draws it while the floor script has set that layout.

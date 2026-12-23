@@ -55,6 +55,22 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              ('secondary/sevii_islands_123', 0x2bb): 'n', **{('secondary/sevii_islands_123', m): 'i' for m in (0x2b8, 0x2ba)}}
 
 
+# FireRed's path tiles by tileset (secondary numbers from 0), looked at in FireRed's own pictures on the walked ground of the open-air places
+# Let's Go lacks: sand (whole, its edges and corners over grass) and dirt. A tile more than half grass is grass.
+PATHS = {'primary/general': {0x0dc, 0x0e4, 0x0d4, 0x0db, 0x0dd, 0x0d5, 0x0e3, 0x0e5, 0x0d3, 0x1e6, 0x1e5, 0x1e7, 0x102, 0x103, 0x104, 0x105,
+                             0x0d9, 0x0d1, 0x0e1, 0x0da, 0x0d0, 0x0fe, 0x0e2, 0x0d8, 0x0ff, 0x0d2, 0x0e0},
+         'secondary/sevii_islands_123': {0x11a, 0x11b, 0x117, 0x11c},
+         'secondary/fuchsia_city': {0x0ba, 0x0b0, 0x0b1, 0x0ae, 0x0af}}
+SECONDARY = 640      # the first metatile number of a map's second tileset
+
+
+def path(place, index):
+    """Whether FireRed draws a path on cell `index` of the place."""
+    mid, tilesets = place['cells'][index] & METATILE, place.get('tilesets') or ()
+    second = mid >= SECONDARY
+    return len(tilesets) > second and mid - SECONDARY * second in PATHS.get(tilesets[second], ())
+
+
 def of(place, cells):
     """Rows of letters like the zone's `cells`, ' ' where the cell is not blocked."""
     width, out = len(cells[0]), []
