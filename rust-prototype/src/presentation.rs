@@ -6476,6 +6476,11 @@ pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: 
         .unwrap_or(pitch.max(PITCH_MOST))
 }
 
+/// The camera of a made room: it may not stand behind a wall from RED (`body`: the middle of him). -> (pitch, boom).
+pub(super) fn over_walls(_tops: &std::collections::HashMap<Cell, f32>, _target: Vec3, _body: Vec3, _angle: f32, pitch: f32, boom: f32) -> (f32, f32) {
+    (pitch, boom)
+}
+
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
 /// under `EYE_ABOVE_HEAD` above his head.
 pub(super) fn eye_of(target: Vec3, direction: Vec3, boom: f32, ground_at: impl Fn(f32, f32) -> f32) -> Vec3 {
@@ -11548,6 +11553,37 @@ mod solid_camera_tests {
         assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
         assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
         assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
+
+    /// The owner's Let's Go camera and nothing see-through: in four rooms of the made world a wall of the room's own model stood
+    /// between the camera and RED (the Rocket Hideout's B1F and B4F, Silph Co.'s 11th floor, Celadon Mansion's first). The solid
+    /// heights south of him as the zones' files have them: (cells south of him, height).
+    #[test]
+    fn a_room_s_camera_sees_red_over_the_walls_behind_him() {
+        use firered_native_prototype::riding::{view_of, CAMERA_TARGET};
+        let view = view_of("a_room", Some(true)).unwrap();
+        let rooms: [(&str, &[(i32, f32)]); 4] = [
+            ("hideout b1f (18,18)", &[(1, 1.8), (2, 1.8), (3, 1.8), (4, 1.8), (5, 1.8), (6, 1.8)]),
+            ("silph co 11f (10,17)", &[(1, 1.8), (2, 1.8), (4, 0.2)]),
+            ("celadon mansion 1f (10,19)", &[(1, 1.8), (2, 1.8), (3, 1.8), (5, 0.2), (6, 0.2)]),
+            ("hideout b4f (9,20)", &[(1, 1.8), (2, 2.1), (3, 1.8), (5, 0.7), (6, 1.4)]),
+        ];
+        let red = Vec3::new(10., 0., 10.);
+        let (target, body) = (red + Vec3::Y * CAMERA_TARGET, red + Vec3::Y * 0.6);
+        for (room, walls) in rooms {
+            let tops: std::collections::HashMap<Cell, f32> = walls.iter().flat_map(|&(south, top)| (-2..=2).map(move |x| (Cell(10 + x, 10 + south), top))).collect();
+            let (pitch, boom) = over_walls(&tops, target, body, 0., view.pitch, view.boom);
+            let eye = target + boom_direction(0., pitch) * boom;
+            for k in 1..400 {
+                let point = body.lerp(eye, k as f32 / 400.);
+                let cell = Cell(point.x.round() as i32, point.z.round() as i32);
+                assert!(cell == Cell(10, 10) || tops.get(&cell).is_none_or(|top| point.y >= *top), "{room}: a wall of {:?} at {point:?} (pitch {pitch}, boom {boom})", tops.get(&cell));
+            }
+            let ahead = (target - eye).normalize();
+            assert!(ahead.angle_between((body - eye).normalize()) < view.fov / 2., "{room}: his middle is out of the picture");
+            assert!(boom >= MIN_BOOM, "{room}: the camera is in his face: {boom}");
+        }
+        assert_eq!(over_walls(&Default::default(), target, body, 0., view.pitch, view.boom), (view.pitch, view.boom), "an open room keeps Let's Go's camera");
     }
 
     /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
