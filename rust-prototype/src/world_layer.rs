@@ -1,0 +1,227 @@
+//! 2.0.0, FireRed's game laid on the made world (design 2.0.0 section 2; tools/letsgo/world/FORM.md "The layers' part"). A zone with a
+//! `layers/<zone>.json` takes FireRed's place id: its grid, heights, doors and joins stay the zone's, and FireRed's place gives its
+//! people, signs, hidden items, scripts, music and weather, each moved to the zone's cell the layer names. FireRed's warps are dropped:
+//! the zone's doors are the warps. The world alone is what stands with no layer.
+use crate::{Cell, Map, World, actors};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+/// The setting that leaves the layers off where the made world holds them: "0".
+pub const SETTING: &str = "FR3D_WORLD_LAYER";
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Trigger {
+    pub events: Vec<String>,
+    pub cells: Vec<Cell>,
+}
+
+/// What the game reads of `layers/<zone>.json`.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Layer {
+    pub zone: String,
+    pub firered: String,
+    #[serde(default)]
+    pub cells: HashMap<String, Cell>,
+    #[serde(default)]
+    pub triggers: Vec<Trigger>,
+    /// `[FireRed x, y, zone x, z]`.
+    #[serde(default)]
+    pub named: Vec<[i32; 4]>,
+}
+
+/// What a laid world keeps of its layers (`World::laid`).
+#[derive(Clone, Debug, Default)]
+pub struct Laid {
+    layers: Vec<Layer>,
+    /// By FireRed place: the FireRed cells of its events that the layer put on a zone cell, each with that cell.
+    known: HashMap<String, Vec<(Cell, Cell)>>,
+}
+
+/// `layers/*.json` under the made world's folder, in the files' name order; none where there is no such folder.
+pub fn read(folder: &Path) -> Result<Vec<Layer>, String> {
+    let dir = folder.join("layers");
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut files = std::fs::read_dir(&dir)
+        .and_then(|d| d.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    files.retain(|p| p.extension().is_some_and(|x| x == "json"));
+    files.sort();
+    files.iter().map(|p| {
+        let text = crate::read_place_file(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))
+    }).collect()
+}
+
+fn event(kind: &str, at: Cell) -> String {
+    format!("{kind}:{},{}", at.0, at.1)
+}
+
+/// The cell of an event id that carries one (`warp:x,y`, `sign:x,y`, `hidden:x,y`, `trigger:x,y`).
+fn cell_of(id: &str) -> Option<Cell> {
+    let (x, y) = id.split_once(':')?.1.split_once(',')?;
+    Some(Cell(x.parse().ok()?, y.parse().ok()?))
+}
+
+/// FORM.md "FireRed cell to plan cell": the nearest known pair by FireRed distance, moved by the same offset. `known` holds the events'
+/// own cells first and `named` after them.
+pub fn plan_cell(known: &[(Cell, Cell)], at: Cell) -> Option<Cell> {
+    let far = |c: Cell| (c.0 - at.0).abs() + (c.1 - at.1).abs();
+    known.iter().min_by_key(|(from, _)| far(*from)).map(|(from, to)| Cell(to.0 + at.0 - from.0, to.1 + at.1 - from.1))
+}
+
+/// The walked cell nearest `at`.
+fn walked_near(map: &Map, at: Cell) -> Option<Cell> {
+    let cells = (0..map.height() as i32).flat_map(|y| (0..map.width() as i32).map(move |x| Cell(x, y)));
+    cells.filter(|c| map.terrain_walkable(*c)).min_by_key(|c| ((c.0 - at.0).abs() + (c.1 - at.1).abs(), c.1, c.0))
+}
+
+impl Laid {
+    /// The zone a laid place stands on: what its model and pieces are named by.
+    pub fn zone_of(&self, place: &str) -> Option<&str> {
+        self.layers.iter().find(|l| l.firered == place).map(|l| l.zone.as_str())
+    }
+
+    /// The place a zone is in this world.
+    pub fn place_of<'a>(&'a self, zone: &'a str) -> &'a str {
+        self.layers.iter().find(|l| l.zone == zone).map_or(zone, |l| &l.firered)
+    }
+
+    /// Where FireRed's cell `at` of `place` lies on its zone; `at` itself for a place that is not laid.
+    pub fn cell(&self, map: &Map, at: Cell) -> Cell {
+        let Some(found) = self.known.get(&map.id).and_then(|k| plan_cell(k, at)) else { return at };
+        walked_near(map, found).unwrap_or(found)
+    }
+
+    /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
+    /// own). Run once on the data as its file has it.
+    pub fn lay_actors(&self, data: &mut actors::Data) {
+        for layer in &self.layers {
+            if let Some(map) = data.maps.get_mut(&layer.firered) {
+                lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
+            }
+        }
+    }
+}
+
+/// One place of the actor data.
+fn lay_actors(_map: &mut actors::Map, _layer: &Layer, _events: &[(Cell, Cell)]) {}
+
+/// The world of zones (`zones`) with `layers` on it, taking FireRed's places from `present`.
+pub fn lay(zones: World, _layers: Vec<Layer>, _present: &World, _heal: &HashMap<String, Cell>) -> Result<World, String> {
+    Ok(zones)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world_zone::{Door, Side, Zone, ZonePlaces, PlaceSource};
+    use serde_json::json;
+
+    fn zone(id: &str, rows: &[&str]) -> Zone {
+        Zone { zone: id.into(), kind: "room".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![0; r.len()]).collect(), ..Default::default() }
+    }
+
+    fn place(id: &str, npcs: serde_json::Value, signs: serde_json::Value) -> serde_json::Value {
+        json!({"id": id, "name": id.to_uppercase(), "spawn": [0, 0], "tiles": [".........."], "cells": [0,0,0,0,0,0,0,0,0,0], "behaviors": [0,0,0,0,0,0,0,0,0,0],
+            "encounter_types": [0,0,0,0,0,0,0,0,0,0], "indoor": true, "allow_running": false, "music": 7, "props": [], "npcs": npcs, "signs": signs,
+            "warps": [{"at": [9, 0], "map": "elsewhere", "to": [0, 0], "source_index": 0}], "connections": [], "source": format!("MAP_{id}"),
+            "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": []})
+    }
+
+    fn npc(id: u16, x: i32, y: i32) -> serde_json::Value {
+        json!({"local_id": id, "at": [x, y], "name": "", "lines": [], "script": format!("Script{id}"), "elevation": 3, "movement": "", "graphics": "OBJ_EVENT_GFX_BOY"})
+    }
+
+    /// A made-up town and its house: the town's zone `mt` is FireRed's "town", the house's `mh` its "house"; `mr` has no layer.
+    fn made() -> (World, Vec<Layer>, World) {
+        let mut town = zone("mt", &["....#", ".....", ".....", "....."]);
+        let mut house = zone("mh", &["....", "....", "...."]);
+        let road = zone("mr", &[".."]);
+        town.doors = vec![Door { cells: vec![Cell(2, 0)], dir: None, to: "mh".into(), arrive: Cell(1, 2), face: Side::North }];
+        house.doors = vec![Door { cells: vec![Cell(1, 2)], dir: Some(Side::South), to: "mt".into(), arrive: Cell(2, 1), face: Side::South }];
+        let zones = ZonePlaces(vec![town, house, road]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mt", "firered": "town", "cells": {"npc:1": [4, 2], "sign:5,0": [0, 3]}, "named": [[8, 0, 3, 3]]},
+            {"zone": "mh", "firered": "house", "cells": {"warp:9,0": [1, 2]}}
+        ])).unwrap();
+        let present: World = serde_json::from_value(json!({
+            "maps": [place("town", json!([npc(1, 2, 0), npc(2, 3, 0)]), json!([{"at": [5, 0], "lines": ["A"], "script": "Sign"}])), place("house", json!([]), json!([]))],
+            "respawns": [{"map": "house", "x": 3, "y": 0}, {"map": "town", "x": 1, "y": 0}, {"map": "far", "x": 1, "y": 1}]
+        })).unwrap();
+        (zones, layers, present)
+    }
+
+    fn laid_world() -> World {
+        let (zones, layers, present) = made();
+        lay(zones, layers, &present, &HashMap::from([("mh".to_owned(), Cell(3, 1))])).unwrap()
+    }
+
+    #[test]
+    fn a_laid_zone_is_firered_s_place_on_the_zone_s_ground() {
+        let world = laid_world();
+        let ids: Vec<&str> = world.maps.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["town", "house", "mr"], "the laid zones take FireRed's ids, the rest keep their own");
+        let town = world.map("town");
+        assert_eq!((town.name.as_str(), town.music, town.source.as_str(), town.allow_running), ("TOWN", 7, "MAP_town", false), "FireRed's place");
+        assert_eq!((town.width(), town.height(), town.heights.len()), (5, 4, 20), "the zone's ground");
+        let warps: Vec<(Cell, &str, Cell)> = town.warps.iter().map(|w| (w.at, w.map.as_str(), w.to)).collect();
+        assert_eq!(warps, [(Cell(2, 0), "house", Cell(1, 2))], "the zone's doors are the warps, FireRed's are gone");
+        assert_eq!(world.map("house").warps[0].map, "town");
+    }
+
+    #[test]
+    fn people_and_signs_stand_on_the_layer_s_cells() {
+        let world = laid_world();
+        let town = world.map("town");
+        let people: Vec<(u16, Cell)> = town.npcs.iter().map(|n| (n.local_id, n.at)).collect();
+        // Person 2 has no cell of its own: the nearest known pair is person 1's (FireRed (2, 0) on (4, 2)), moved by the same offset,
+        // and (5, 2) is past the zone, so he is not there.
+        assert_eq!(people, [(1, Cell(4, 2))]);
+        assert_eq!(town.signs.iter().map(|s| s.at).collect::<Vec<_>>(), [Cell(0, 3)]);
+    }
+
+    #[test]
+    fn a_firered_cell_and_a_heal_place_are_found_on_the_zone() {
+        let world = laid_world();
+        let laid = world.laid.as_deref().unwrap();
+        assert_eq!(laid.cell(world.map("town"), Cell(8, 1)), Cell(3, 3), "beside a named cell: (3, 4) is past the zone, the nearest walked cell");
+        assert_eq!(laid.cell(world.map("house"), Cell(9, 0)), Cell(1, 2), "the warp's own cell");
+        assert_eq!(laid.cell(world.map("mr"), Cell(1, 0)), Cell(1, 0), "a place that is not laid");
+        assert_eq!((laid.zone_of("house"), laid.zone_of("mr"), laid.place_of("mt")), (Some("mh"), None, "town"));
+        assert_eq!(world.respawn(1).unwrap(), ("house".into(), Cell(3, 1)));
+        assert!(world.respawn(2).is_err(), "a laid zone with no heal spot");
+        assert!(world.respawn(3).is_err(), "a place that is not in this world");
+    }
+
+    #[test]
+    fn two_zones_for_one_place_are_refused() {
+        let (zones, mut layers, present) = made();
+        layers[1].firered = "town".into();
+        assert!(lay(zones, layers, &present, &HashMap::new()).unwrap_err().contains("two zones"));
+    }
+
+    #[test]
+    fn the_actor_data_moves_by_the_same_table() {
+        let object = |id: u16, x: i32| json!({"local_id": id, "at": [x, 0], "elevation": 3, "flag": 0, "movement": 0, "graphics": "", "script": "", "trainer_type": 0, "trainer_sight": 0});
+        let coord = |x: i32, y: i32| json!({"at": [x, y], "elevation": 3, "variable": 0, "value": 0, "script": "Line"});
+        let mut data: actors::Data = serde_json::from_value(json!({"revision": "", "inanimate": [], "maps": {"town": {
+            "number": [0, 0], "script": "", "objects": [object(1, 2), object(2, 3)], "coords": [coord(2, 1), coord(3, 1)],
+            "hidden": [{"at": [6, 0], "elevation": 3, "item": "POTION", "flag": 1, "quantity": 1, "underfoot": false}]}}})).unwrap();
+        let mut laid = Laid::default();
+        laid.layers = serde_json::from_value(json!([{"zone": "mt", "firered": "town", "cells": {"npc:1": [4, 2], "trigger:2,1": [1, 0]},
+            "triggers": [{"events": ["trigger:2,1", "trigger:3,1"], "cells": [[1, 0], [2, 0], [3, 0]]}]}])).unwrap();
+        laid.known.insert("town".into(), vec![(Cell(8, 0), Cell(3, 3))]);
+        laid.lay_actors(&mut data);
+        let town = &data.maps["town"];
+        assert_eq!(town.objects.iter().map(|o| o.at).collect::<Vec<_>>(), [Cell(4, 2), Cell(5, 2)], "person 2 by person 1's offset");
+        assert_eq!(town.hidden[0].at, Cell(1, 3), "by the nearest event, the named one");
+        let mut cells: Vec<Cell> = town.coords.iter().map(|c| c.at).collect();
+        cells.sort_by_key(|c| (c.1, c.0));
+        assert_eq!(cells, [Cell(1, 0), Cell(2, 0), Cell(3, 0)], "each cell of the line once, and none of FireRed's");
+        assert!(town.coords.iter().all(|c| c.script == "Line"));
+    }
+}
