@@ -128,7 +128,7 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         let Some(made) = firered_native_prototype::made_move::plays(id, false) else { continue };
         let (pictures, models) = made.files_drawn();
         for picture in pictures {
-            made_play::image_of(&mut kit, &server, picture);
+            made_play::image_of(&mut kit, &server, "letsgo_effects", picture);
         }
         for file in models {
             scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));

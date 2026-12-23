@@ -72,3 +72,41 @@ def test_a_board_above_the_stands_does_not_lift_their_points():
     board = box(3.5, 3.5, 2.0, 1.4, 1.46)
     rows = {r["name"]: r for r in furniture.of([("a/table", table), ("a/x", cups), ("a/board", board)], (0, 0), 8, 8)}
     assert rows["a/table"]["points"] == [[3.0, 0.52, 3.5], [4.0, 0.52, 3.5]]
+
+
+def test_a_stand_s_height_is_looked_for_only_in_bodies_that_lie_over_its_middle(monkeypatch):
+    """Every face of the whole room was read for every stand: most of the furniture read's time in step 1 of the world stage."""
+    table = box(15.865, 11.53, 2.35, 0.0, 0.48, deep=1.0)
+    stands = []
+    for x in (15.194, 15.843, 16.517):
+        stands += cup(x, 11.513) + disc(x, 11.513) + box(x + 0.1, 11.513, 0.04, 0.521, 0.53)
+    far = box(3.0, 3.0, 1.0, 0.0, 2.0)
+    real, read_far = furniture.height_under, []
+
+    def counted(triangle, x, z):
+        if max(p[0] for p in triangle) < 5:
+            read_far.append(1)
+        return real(triangle, x, z)
+    monkeypatch.setattr(furniture, "height_under", counted)
+    got = furniture.of([("lab/balltable7", table), ("lab/0123456789abcdef0123", stands), ("lab/far", far)], (0, 0), 20, 14)
+    assert not read_far
+    # the same points as when every face of the room was read: the heights come from the cups' and discs' own bodies, over each middle
+    assert [r["points"] for r in got if "points" in r] == [[[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]]
+
+
+def test_a_face_is_asked_its_height_only_over_its_own_ground(monkeypatch):
+    """Step 1 of the world stage still spends most of its furniture read asking faces for a height at points they do not lie over."""
+    table = box(15.865, 11.53, 2.35, 0.0, 0.48, deep=1.0)
+    stands = []
+    for x in (15.194, 15.843, 16.517):
+        stands += cup(x, 11.513) + disc(x, 11.513) + box(x + 0.1, 11.513, 0.04, 0.521, 0.53)
+    real, asked_off = furniture.height_under, []
+
+    def counted(triangle, x, z):
+        if not all(min(p[i] for p in triangle) - 0.011 <= v <= max(p[i] for p in triangle) + 0.011 for i, v in ((0, x), (2, z))):
+            asked_off.append(1)
+        return real(triangle, x, z)
+    monkeypatch.setattr(furniture, "height_under", counted)
+    got = furniture.of([("lab/balltable7", table), ("lab/0123456789abcdef0123", stands)], (0, 0), 20, 14)
+    assert not asked_off
+    assert [r["points"] for r in got if "points" in r] == [[[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]]

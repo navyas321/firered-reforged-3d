@@ -65,6 +65,8 @@ def maker(romfs, world, work, log, only=None):
     make_zone.make_world(romfs, world, work, log=log, only=only, tick=lambda done, of: log('world: place %d of %d' % (done, of)))
     from world import made_effects
     made_effects.make(romfs, world, log=log)      # Let's Go's cave drips, mists, fires and jet, for every zone that places one
+    from world import made_sounds
+    made_sounds.make(romfs, world, log=log)       # the fountains' own sounds
 
 
 # FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
@@ -257,6 +259,8 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     say(SCREEN[4] if second or os.environ.get('FR3D_BD_GAME') else UNDRESSED)
     room()
     refused += [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+    from world import bare
+    bare.report(world, say)      # what is walked over nothing drawn, by place: the collision's checks cannot see it
     with open(mark, 'w') as f:
         f.write('')
     return refused
