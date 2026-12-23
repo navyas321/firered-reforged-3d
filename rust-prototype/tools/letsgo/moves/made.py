@@ -156,7 +156,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
     `system(stem, images)` a particle system's emitters and, into `images`, their pictures by name. Returns the numbers made; a
     move that does not read keeps our look and is said. `model(name)` gives a move's effect model as (.glb bytes, has a clip),
     None for one that draws nothing. `sounds` is (wwise.Banks, decoder) where the move's own sounds are made."""
-    done = []
+    done, absent = [], set()
     for number in moves:
         try:
             move = bd.convert(sequence(number), number)
@@ -188,7 +188,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
                     try:
                         files[step['file']] = system(stem, images)
                     except FileNotFoundError:       # the move names a system the game does not hold: the game shows nothing for it
-                        print('  not in the game, shows nothing:', stem)
+                        absent.add(stem)
                         files[step['file']] = []
             os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
             for emitters in files.values():
@@ -208,6 +208,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None):
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
             json.dump({'format': FORMAT, 'move': move, 'files': files, 'models': models, 'animated': animated}, f, separators=(',', ':'))
         done.append(number)
+    if absent:
+        print('  named by moves and not in the game, so nothing is shown for them (%d): %s' % (len(absent), ', '.join(sorted(absent))))
     return done
 
 
@@ -251,6 +253,29 @@ def needed_bd(game):
     if wwise.program():                                 # the sound banks; their waves follow once the banks say which
         want += [p for p in game.list(BD_BANKS + '/') if p.endswith('.bnk')]
     return want
+
+
+def needed_bd_worn(game, romfs, commands=None):
+    """The particle systems the moves name beyond their own (another move's, a common one), to be read once `needed_bd`'s files lie
+    under `romfs`. A name is matched whatever its letters' case, as the game's files spell them."""
+    folder = 'Data/StreamingAssets/AssetAssistant/Effects/effect/prefab/battle/'
+    there = {p.rsplit('/', 1)[-1].lower(): p for p in game.list(folder)}
+    if commands is None:
+        def commands(number):
+            with open(os.path.join(romfs, bd.path(number)), 'rb') as f:
+                return bd.load(f.read())
+    want = set()
+    for number in BD_MOVES:
+        try:
+            steps = bd.convert(commands(number), number)['steps']
+        except Exception:                               # the move is said and left when it is made
+            continue
+        for step in steps:
+            if step['do'] == 'particle':
+                stem = step['file'].rsplit('.', 1)[0].lower()
+                if not stem.startswith('ew%03d_' % number):     # its own are read by `needed_bd`
+                    want.add(there.get(stem))
+    return sorted(want - {None})
 
 
 def needed_bd_waves(game, romfs, commands=None):
