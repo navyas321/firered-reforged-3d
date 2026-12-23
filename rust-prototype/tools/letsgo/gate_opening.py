@@ -166,7 +166,7 @@ def notch(fm, cell):
     behaviours = fm.get('behaviors') or []
     if len(behaviours) != w * h or behaviours[z * w + x] != MB_CAVE_DOOR:
         return None
-    open_sides = [(dx, dz) for dx, dz in OUTWARD.values() if 0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] != '#']
+    open_sides = [(dx, dz) for dx, dz in OUTWARD.values() if 0 <= x + dx < w and 0 <= z + dz < h and fm['tiles'][z + dz][x + dx] != 'X']
     if len(open_sides) != 1:
         return None
     ox, oz = open_sides[0]
