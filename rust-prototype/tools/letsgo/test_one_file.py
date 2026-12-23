@@ -37,3 +37,16 @@ def test_equal_things_of_a_room_are_one_file(tmp_path):
     assert [e['at'] for e in rooms['Hall']['extras']] == [[0, 0], [1, 0], [2, 0], [3, 0]], 'each stands where it stood'
     assert sorted(os.listdir(dest)) == ['attic_extra_0.glb', 'hall_extra_0.glb', 'hall_extra_2.glb', 'hall_extra_3.glb']
     assert one_file.share(rooms, dest, ['Hall']) == 0, 'done again it changes nothing'
+
+
+def test_a_file_that_another_room_names_too_is_left_where_it_is(tmp_path):
+    """One ferry stands in every harbour: it may draw what an earlier thing of one harbour draws, and the other harbours still need it."""
+    dest = str(tmp_path)
+    box = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+    for name in ('one_extra_0', 'ferry'):
+        glb(os.path.join(dest, name + '.glb'), box)
+    rooms = {'One': {'extras': [{'path': 'letsgo/rooms/one_extra_0.glb'}, {'path': 'letsgo/rooms/ferry.glb'}]},
+             'Two': {'extras': [{'path': 'letsgo/rooms/ferry.glb'}]}}
+    assert one_file.share(rooms, dest, ['One']) == 0
+    assert sorted(os.listdir(dest)) == ['ferry.glb', 'one_extra_0.glb']
+    assert [e['path'][-9:] for r in rooms.values() for e in r['extras']][1:] == ['ferry.glb', 'ferry.glb']

@@ -48,14 +48,18 @@ def what_it_draws(path):
 
 def share(rooms, dest, names):
     """The extras of each room of `names` (rooms.json's `rooms`, files in `dest`): every one that draws what an earlier one of its room draws
-    names that file, and its own file is removed. Only inside a room: an update remakes a room's files by its own numbering. Returns how many
-    files went."""
+    names that file, and its own file is removed. Only inside a room: an update remakes a room's files by its own numbering. A file that
+    more than one room names (the ferry of the harbours) is left out of it. Returns how many files went."""
+    rooms_of = {}
+    for name, room in rooms.items():
+        for e in (room or {}).get('extras', []):
+            rooms_of.setdefault(e['path'], set()).add(name)
     gone = 0
     for name in names:
         first, spare = {}, set()
         for e in (rooms.get(name) or {}).get('extras', []):
             path = os.path.join(dest, os.path.basename(e['path']))
-            if not path.endswith('.glb') or not os.path.isfile(path):
+            if not path.endswith('.glb') or len(rooms_of[e['path']]) > 1 or not os.path.isfile(path):
                 continue
             kept = first.setdefault(what_it_draws(path), e['path'])
             if kept != e['path']:
