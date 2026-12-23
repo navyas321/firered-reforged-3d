@@ -313,7 +313,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     layer = dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_soil', alphaMode='BLEND')
                     layer.pop('alphaCutoff', None)
                     if opened_by(index):
-                        layer['extras'] = dict(layer['extras'], lg=dict(layer['extras']['lg'], soil_mask=1))
+                        lg = layer['extras']['lg']
+                        mask_at = next(m_['texture'] for m_ in layer['extras']['lg_world']['maps'] if m_['slot'] == 'BlendTex')
+                        if mask_at >= 0:
+                            layer['extras'] = dict(layer['extras'], lg=dict(lg, soil_mask=1, tex=list(lg['tex'][:5]) + [mask_at]))
                     made[mid_, 'soil'] = len(j['materials'])
                     j['materials'].append(layer)
                 mid_ = made[mid_, 'soil']

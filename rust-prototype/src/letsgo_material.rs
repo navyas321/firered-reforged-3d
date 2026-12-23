@@ -427,6 +427,9 @@ pub(super) fn soil_layer_has_lawn(weights: impl IntoIterator<Item = f32>) -> boo
 }
 /// The same material with the soil edge on, or None when it is not a blended kind-1 ground material (or has it already).
 pub(super) fn with_soil_edge(m: &FieldMaterial) -> Option<FieldMaterial> {
+    if m.extension.p.rim.w > 0.5 {
+        return None; // Let's Go's own mask is this layer's edge (soil_mask)
+    }
     let p = &m.extension.p;
     (p.kind == 1 && matches!(m.base.alpha_mode, AlphaMode::Blend) && p.flags & F_SOIL == 0).then(|| {
         let mut edged = m.clone();
@@ -1542,8 +1545,8 @@ fn own_water(lg: &serde_json::Value) -> u32 {
 
 /// 2.0.0: a made world's soil layer whose edges are Let's Go's own (make_zone: `soil_mask`): the shader takes its alpha down where BlendTex (slot 5,
 /// at the second coordinates) lays grass over it. 1 is carried in `rim.w`, which no kind reads otherwise (every flag bit is taken).
-fn soil_mask(_lg: &serde_json::Value) -> f32 {
-    0.
+fn soil_mask(lg: &serde_json::Value) -> f32 {
+    if lg["soil_mask"].as_u64() == Some(1) { 1. } else { 0. }
 }
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn

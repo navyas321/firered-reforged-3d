@@ -618,6 +618,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.N = normalize(in.world_normal);
         pbr_input.world_normal = normalize(in.world_normal);
     }
+#ifdef VERTEX_UVS_B
+    // 2.0.0: Let's Go's grass lies over its soil by BlendTex's alpha (slot 5), at the second coordinates (make_zone `soil_mask`).
+    if (lg.kind == 1u && lg.rim.w > 0.5) {
+        pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;
+    }
+#endif
     if ((lg.flags & F_SOIL) != 0u) {
         var n = 0.5;
         if ((lg.flags & F_T4) != 0u) {

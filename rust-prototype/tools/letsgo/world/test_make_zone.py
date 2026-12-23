@@ -445,5 +445,7 @@ def test_a_ground_s_soil_is_opened_by_its_blend_picture_read_by_the_third_coordi
     ground, soil = j['meshes'][0]['primitives']
     assert rows(soil['attributes']['TEXCOORD_1'])[0] == pytest.approx((0.1, 0.8))      # counted from the picture's bottom, as every Let's Go model counts
     assert rows(ground['attributes']['TEXCOORD_1'])[0] == pytest.approx((9.0, 9.0))
-    assert j['materials'][soil['material']]['extras']['lg']['soil_mask'] == 1
+    lg = j['materials'][soil['material']]['extras']['lg']
+    assert lg['soil_mask'] == 1
+    assert j['images'][j['textures'][lg['tex'][5]]['source']]['name'] == 'holes'
     assert 'soil_mask' not in j['materials'][ground['material']]['extras']['lg']
