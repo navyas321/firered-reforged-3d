@@ -185,8 +185,10 @@ def plan_world(maps, zones, layers, held):
             walked = grids[layer["zone"]][0]
             for dx, dz in STEPS:
                 mid, far = (at[0] + dx, at[1] + dz), (at[0] + 2 * dx, at[1] + 2 * dz)
-                if mid not in walked and far in walked and not any((at[0] + a, at[1] + b) in walked for a, b in STEPS):
-                    events[(layer["firered"], "npc:%d" % n["local_id"])] = (layer["zone"], far)
+                if mid not in walked and far in walked:
+                    key = (layer["firered"], "npc:%d" % n["local_id"])
+                    was = events[key][1]  # beside them still counts: across the counter is one more place to stand
+                    events[key] = (layer["zone"], (was if isinstance(was, frozenset) else frozenset({was})) | {far})
     for name, z in made.items():
         for door in zones[name].get("doors", []):
             to = door["to"]

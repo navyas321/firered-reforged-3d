@@ -148,3 +148,11 @@ def test_a_trigger_of_a_line_is_met_only_on_its_own_share_of_it():
                "triggers": [{"events": ["trigger:1,0", "trigger:2,0"], "cells": [[1, 0], [3, 0]]}]}]
     earlier, later = run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))])
     assert ("a", "trigger:1,0") not in later and ("a", "trigger:2,0") in later
+
+
+def test_a_counter_is_talked_across_when_the_side_cell_of_the_keeper_is_shut_in():
+    """One Island's center: the nurse's side cell is walked and walled in; the game still reaches her across the counter."""
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 4, 0, "OBJ_EVENT_GFX_NURSE")])}
+    zones = {"z": zone("z", [".#..#"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
