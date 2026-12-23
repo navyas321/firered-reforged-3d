@@ -1293,6 +1293,16 @@ mod tests {
     }
 
     #[test]
+    fn particles_of_a_donut_are_born_in_the_tube_round_its_ring() {
+        let m = made(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"donut","radius":[100,100,100],"tube":25,"speed":10}"#);
+        let from = anchor(0, 0);
+        let at: Vec<[f32; 3]> = m.sprites(0., anchor).iter().map(|s| std::array::from_fn(|a| s.pos[a] - from.pos[a])).collect();
+        let out = |p: &[f32; 3]| p[0].hypot(p[2]);
+        assert!(at.iter().all(|p| (out(p) - 1.).hypot(p[1]) <= 0.2501), "{at:?}");
+        assert!(at.iter().any(|p| p[1].abs() > 0.05) && at.iter().any(|p| out(p) < 0.95) && at.iter().any(|p| out(p) > 1.05), "{at:?}");
+    }
+
+    #[test]
     fn particles_of_a_cone_are_born_in_its_mouth_and_lean_out_of_it_as_the_shape_is_turned() {
         let made = |emitter: &str| {
             Made::parse(&format!(
