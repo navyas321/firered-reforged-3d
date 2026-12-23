@@ -288,7 +288,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: In Saffron City, west of Silph Co., a row of tan blocks stands in the street where the houses' backs should be.
 - Maps: In Cerulean City flat tan sheets with torn edges lie on both sides of the Pokémon Center.
 - Maps: On Route 4 the sky shows through the floor by a gate's doorway, torn ground and dark holes lie beside the gate, and a square dark pit and a torn slab of dirt lie in the path by a ledge row.
-- Maps: The ends of ledge rows are torn in Pewter City and on Routes 1 and 22.
 - Maps: On Two Island white gaps run along the foot of the canal's bank.
 - Maps: On Route 24 the river bank by the bridge lies in torn layers at the water.
 - Maps: In the east of the Safari Zone rows of bright green rock lumps stand beside the paths.
@@ -317,11 +316,9 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Game: A house or a tree can hide a person or an item near you.
 - Game: When the game runs slowly, a trainer can miss you as you pass, and on foot you can walk past the Cycling Road's gates without a BICYCLE.
 - Game: Some music and sounds still differ from FireRed's.
-- Game: Outdoor places with many trees run slower.
 - Game: Breeding and Egg hatching have not yet been tested right through to the end.
 - Game: The game may still close by itself at a Gym battle or as you walk into Route 1; the fix for it is not proven yet.
 - Game: Some puzzles have not been played through in testing: the thin and sliding ice of the Icefall Cave, the Dotted Hole, the boulders of the Seafoam Islands and the boulder switch on Route 23.
-- Game: The game uses more memory than it needs; a PC with 16 GB may slow down with other programs open.
 - Maps: Route 8: at the west entrance a flat lawn hides RED's feet.
 - Maps: In two cabins of the S.S. ANNE's first floor a girl stands in or on the back wall.
 - Maps: In some Pokémon Centers a flat grey slab lies on the floor beside the table, and you can stand on it.
@@ -360,7 +357,7 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 - Maps: On Route 24, past Nugget Bridge, there is a sky-blue hole in the path.
 - Maps: Some bushes and hedges are flat dark green blocks with no leaves, as beside Nugget Bridge, on Route 10, in Pewter City, in Fuchsia City and on Green Path.
 - Maps: In Bill's cottage a bright green card floats above each of the two machines.
-- Caves: The caves Let's Go does not have look plain, with rocks, holes and steps of FireRed's missing, and some cave mouths are not drawn.
+- Caves: The caves Let's Go does not have look plain, with rocks, holes and steps of FireRed's missing.
 - Caves: In Cerulean Cave 1F the grey floor shows flat sheets with straight edges.
 - Caves: In the caves made for the Sevii Islands, FireRed's floor and wall marks are not drawn: the braille plates, the pale squares and ringed floors, Lost Cave's patch of yellow sand and the Dotted Hole's round hollows.
 - Sevii Islands: On One Island a dark mass of rock runs into a house.
