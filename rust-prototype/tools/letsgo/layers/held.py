@@ -484,8 +484,8 @@ def leaks(maps, zones, layers, gates, cases=None):
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
                     ways["the %s join" % side] = (sorted(theirs), sorted(ours))
-            # a tree, rock or boulder reached from its other side opens nothing by itself: what lies behind it is the leak
-            rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if kind in ("cut", "smash", "strength") and needs(n) == kind}
+            # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
+            rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind}
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
             connected, reaching, found_any = {}, {ident: set() for ident in targets if ident not in ways}, False
             opened = fr_world({name: place}, gates, everything)[0][name]  # FireRed's own with everything held: what it never joins
