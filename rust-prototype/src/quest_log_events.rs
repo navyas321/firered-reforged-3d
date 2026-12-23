@@ -31,6 +31,13 @@ pub struct Progress {
     pub can_link_with_rs: bool,
 }
 
+/// What a scene already being recorded takes (SetQuestLogEvent where the playback state is not stopped): every event but a story item and a special Pokemon's battle.
+/// `is_told`'s story gates only say what may begin a scene.
+pub fn is_told_in_scene(id: u16, wild_species: Option<u16>) -> bool {
+    let _ = (id, wild_species);
+    false
+}
+
 /// Whether an event is told at all (SetQuestLogEvent's gates after the repeat rules): `story_trainer` is a rival, the Champion or a boss, whose battles are told
 /// whatever the story; `wild_species` is the species the wild battle defeated (None for a catch alone).
 pub fn is_told(id: u16, progress: Progress, story_trainer: bool, wild_species: Option<u16>) -> bool {
@@ -238,6 +245,15 @@ mod tests {
         fn is_pallet_town(&self, _: u8) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn a_scene_being_recorded_takes_field_moves_and_ungated_events() {
+        for id in [ev::USED_FIELD_MOVE, ev::USED_PKMN_CENTER, ev::SWITCHED_PARTY_ORDER, ev::USED_ITEM, ev::ARRIVED] {
+            assert!(is_told_in_scene(id, None), "{id}");
+        }
+        assert!(!is_told_in_scene(ev::OBTAINED_STORY_ITEM, None), "a story item begins a scene of its own or is not told");
+        assert!(!is_told_in_scene(0, None), "no event");
     }
 
     #[test]

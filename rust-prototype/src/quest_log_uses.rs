@@ -70,6 +70,13 @@ pub fn story_item(item: u16) -> Option<(u16, Vec<u16>)> {
     STORY_ITEMS.contains(&item).then(|| (ev::OBTAINED_STORY_ITEM, vec![item, 0]))
 }
 
+/// A field move used from the card (party_menu.c SetUsedFieldMoveQuestLogEvent): `k` is its number in `field_move::FIELD_MOVES`, `section` the map section it goes to
+/// (FLY's and TELEPORT's; DIG's is filled where it is told).
+pub fn field_move(species: u16, k: usize, section: Option<u8>) -> (u16, Vec<u16>) {
+    let _ = (species, k, section);
+    (0, Vec::new())
+}
+
 /// The words of a queued event, with the map section of where the player stands for those that carry it. None: not told here (the TOWN MAP outside the rival's house).
 pub fn with_section(id: u16, words: &[u16], map: &str, section: u8) -> Option<Vec<u16>> {
     let mut words = words.to_vec();
@@ -296,6 +303,15 @@ mod tests {
         assert_eq!(box_event(None, Some(6), 1, Some(4)), Some((ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![4, 1, 6])));
         assert_eq!(box_event(None, None, 1, Some(4)), None);
         assert_eq!(box_event(Some(1), Some(1), 0, None), None, "nothing in hand");
+    }
+
+    #[test]
+    fn a_field_move_is_told_with_the_pokemon_the_move_and_where_it_leads() {
+        assert_eq!(field_move(25, 1, None), (ev::USED_FIELD_MOVE, vec![25, 0xFF01]));
+        assert_eq!(field_move(16, 7, Some(3)), (ev::USED_FIELD_MOVE, vec![16, 0x0307]));
+        // DIG leads out of where he stands
+        assert_eq!(with_section(ev::USED_FIELD_MOVE, &[50, 0xFF08], "diglett_cave", 9), Some(vec![50, 0x0908]));
+        assert_eq!(with_section(ev::USED_FIELD_MOVE, &[50, 0xFF01], "viridian", 1), Some(vec![50, 0xFF01]));
     }
 
     #[test]
