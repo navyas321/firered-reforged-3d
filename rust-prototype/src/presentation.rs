@@ -6103,6 +6103,8 @@ pub(super) struct CameraClose(pub bool);
 /// boom that puts them at five sixths of the frame's half height is 1.05 / 0.577 * 1.2 = 2.2. Under it his feet leave the
 /// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
 pub(super) const MIN_BOOM: f32 = 2.2;
+/// How high a made room's walls are drawn, as far as the boom cares.
+const ROOM_WALL: f32 = 2.8;
 /// The eye never drops under this above RED's head (a slope behind him, a short boom).
 pub(super) const EYE_ABOVE_HEAD: f32 = 0.25;
 /// How far the camera may stand from `target` along `direction` (its boom): 4.6, shortened against solid scenery so
@@ -6124,6 +6126,11 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     let came_out = scenery.came_out.lock().map(|g| g.clone()).unwrap_or(None);
     // Where the run of points under a building's eaves the boom is passing began (None out of it).
     let mut eaves_from: Option<f32> = None;
+    // A made room's walls stand round its floor: the floor's west, north and east edges (its front is open).
+    let walls = (m.indoor && !m.heights.is_empty()).then(|| {
+        let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
+        floor.fold((i32::MAX, i32::MAX, i32::MIN), |(w, n, e), c| (w.min(c.0), n.min(c.1), e.max(c.0)))
+    });
     let last = (longest * 10.).ceil() as i32;
     for step in 3..last + 1 {
         let t = step as f32 * 0.1;
@@ -6162,7 +6169,11 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             && scenery.heights.get(m.id.as_str()).map_or(0., |g| g.covered(cell.0, cell.1)) < super::world_fill::SHOWN;
         let low = letsgo && !m.indoor && m.in_bounds(cell) && (!lg_drawn || filled) && !tree;
         let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
-        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high && !(cut_back && cell.1 < 2);
+        let solid = match walls {
+            // (past the floor's edge and under the walls' top: the eye would stand outside the room)
+            Some((west, north, east)) => up < ROOM_WALL && (px < west as f32 - 0.5 || px > east as f32 + 0.5 || pz < north as f32 - 0.5),
+            None => m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high && !(cut_back && cell.1 < 2),
+        };
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
