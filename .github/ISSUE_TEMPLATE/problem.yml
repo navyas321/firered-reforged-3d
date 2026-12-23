@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for the report. If you came here from the game's **SEND IT** button, the report's text is already copied: click in the box **The report** and paste it (Ctrl+V). Then drag `picture.png` from the report's folder onto the last box, **Anything to add**.
+        Thank you for the report. If you came here from the game, everything is filled in: press **Submit**. To attach the picture, if you like, click in the last box, **Anything to add**, and press Ctrl+V.
 
         Please do not attach any game file: no ROM, no key, and nothing made from one. A report from the game holds none.
   - type: input
@@ -37,7 +37,7 @@ body:
     id: report
     attributes:
       label: The report
-      description: Paste the text of report.txt here. Without a report from the game, say what you did, what you saw and what you expected.
+      description: The game fills this in. Without it, say what you did, what you saw and what you expected.
       render: text
     validations:
       required: true
@@ -45,4 +45,4 @@ body:
     id: more
     attributes:
       label: Anything to add
-      description: What you were doing just before, and whether it happens every time. Drag picture.png from the report's folder onto this box.
+      description: What you were doing just before, and whether it happens every time. Ctrl+V here after SEND IT attaches the picture and the report file.
