@@ -1127,3 +1127,17 @@ def test_a_cave_s_shut_cells_are_let_s_go_s_rock_by_their_shape_not_a_block_each
     assert sorted(p['at'][0] for p in faces if p['turn'] == 0) == [1.0, 3.0, 5.0]
     assert sorted(p['at'][0] for p in out if p['model'] == 'pieces/floor.glb' and p['at'][1] == 1.0) == [x + 0.5 for x in range(6)]
     assert any(p['model'] == 'pieces/block.glb' for p in make_zone.dressed(zone, dict(dress, edges={})))      # no rock cut: the blocks
+
+
+def test_an_added_room_s_back_and_side_walls_are_let_s_go_s_and_what_stands_free_stays_a_block():
+    """A room's walls were one upright block a cell. With wall cuts in its dress the walls of its outline take them on the sides Let's Go's rooms
+    have walls (none on the near side, which the camera looks over); a shut cell standing free in the room keeps the low block."""
+    zone = dict(zone='house', width=6, height=5, cells=['######', '#....#', '#.#..#', '#....#', '####.#'], heights=[[0] * 6] * 5)
+    edge = dict(model='pieces/long.glb', length=2, top=0, faces=[0, 90, 270], lengths={2: [('pieces/long.glb', 0.0)], 1: [('pieces/one.glb', 0.0)]}, corner=None)
+    dress = dict(floor={'ground': 'pieces/floor.glb'}, wall='pieces/block.glb', edges={'r': edge}, rock=True)
+    out = make_zone.dressed(zone, dress)
+    cuts = [p for p in out if p['model'] in ('pieces/long.glb', 'pieces/one.glb')]
+    assert {p['turn'] for p in cuts} == {0, 90, 270}
+    assert not [p for p in cuts if p['at'][0] in (2.0, 2.5) and p['at'][2] == 3], 'the free cell has no tall wall'
+    blocks = {(p['at'][0], p['at'][2]) for p in out if p['model'] == 'pieces/block.glb'}
+    assert (2.5, 2.5) in blocks and (2.5, 4.5) in blocks, 'the free cell and the near side keep the block'

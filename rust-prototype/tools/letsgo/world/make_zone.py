@@ -869,6 +869,19 @@ def dressed(zone, dress, taken=()):
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
         walls = [''.join('r' if c == '#' else ' ' for c in row) for row in cells]
+        faces = edges.get('r', {}).get('faces')
+        if faces:      # a room's walls: those of its outline, on the sides it has walls; what stands free in it keeps the low block
+            outline = [(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#' and (x in (0, len(row) - 1) or z in (0, len(cells) - 1))]
+            seen = set(outline)
+            while outline:
+                x, z = outline.pop()
+                for (dx, dz), _ in made_edges.SIDES:
+                    n = x + dx, z + dz
+                    if n not in seen and 0 <= n[1] < len(cells) and 0 <= n[0] < len(cells[n[1]]) and cells[n[1]][n[0]] == '#':
+                        seen.add(n)
+                        outline.append(n)
+            walls = [''.join('r' if (x, z) in seen and any((x + dx, z + dz) in open_ for (dx, dz), turn in made_edges.SIDES if turn in faces) else ' '
+                             for x in range(len(row))) for z, row in enumerate(cells)]
     # a roof cell no building stands on (buildings()) wears a hedge: nothing blocks unseen
     letter_of = lambda x, z: 'b' if walls[z][x] == 'h' and edges.get('b', {}).get('model') else walls[z][x]
     worn_as = {(x, z): letter_of(x, z) for z, row in enumerate(cells) for x, c in enumerate(row)
@@ -892,6 +905,8 @@ def dressed(zone, dress, taken=()):
             stood = [((x, z), turn, scale, edge['model'], edge.get('lift', 0)) for (x, z), turn, scale in
                      (made_edges.through(mine, edge['length']) if edge.get('line') else made_edges.along(mine, low, edge['length']))]
         for (x, z), turn, scale, uri, lift in stood:
+            if 'faces' in edge and turn not in edge['faces']:
+                continue
             h = height(min(int(x), len(cells[0]) - 1), min(int(z), len(cells) - 1))
             out.append(dict(model=uri, at=[x, round(h + lift, 4), z], turn=turn, scale=[scale, 1, 1], dress=True))
     for z, row in enumerate(cells):
@@ -1084,7 +1099,7 @@ def kind_dress(romfs, world, work, kind):
     if 'rock' in entry:      # a cave's own rock along its shut cells, by the run's shape; the block stays where none is cut
         made, theirs = edge_shapes(romfs, world, work, entry['rock'])
         if made:
-            extra.update(edges={'r': dict(made, top=entry['rock']['top'])}, rock=True)
+            extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}))}, rock=True)
             files |= theirs
     return dict(floor={'ground': uris['floor']}, wall=uris['wall'], **extra), files
 
@@ -1132,7 +1147,8 @@ def edge_shapes(romfs, world, work, asked):
     source = edge_source(romfs, world, work, asked)
     lengths, files, corner = {}, set(), None
     for length in asked['lengths'] if source else []:
-        for found in made_edges.straights(source[0], source[3], asked['material'], length, asked.get('variants', 1)):
+        material = asked['material'] if isinstance(asked['material'], str) else tuple(asked['material'])
+        for found in made_edges.straights(source[0], source[3], material, length, asked.get('variants', 1), asked.get('tall', 1.2), asked.get('foot')):
             uri, theirs, lift = edge_model(world, source, found)
             lengths.setdefault(length, []).append((uri, lift))
             files |= theirs

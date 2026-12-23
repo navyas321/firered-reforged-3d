@@ -200,3 +200,16 @@ def test_several_different_lengths_and_the_outer_corner_are_cut_from_let_s_go_s_
     assert sum(len(p['faces']) for m in cut['meshes'] for p in m['polys']) // 3 == 4      # its south face and its east face
     lone = dict(model, meshes=[dict(model['meshes'][0], polys=[dict(material=0, faces=list(range(36)))])])
     assert made_edges.corner(lone, at_cells(lone), 'cliff0') is None, 'a straight wall has no corner'
+
+
+def test_a_wall_s_length_is_cut_from_both_its_materials_floor_to_top_and_never_from_the_top_trim_alone():
+    model = cliff_model()
+    attrs = model['meshes'][0]['attrs']
+    trim = [(x, y, 5) for x0 in range(6) for x, y in ((x0, 2.5), (x0 + 1, 2.5), (x0 + 1, 2.7), (x0, 2.5), (x0 + 1, 2.7), (x0, 2.7))]
+    mesh = dict(polys=[dict(material=1, faces=list(range(len(trim))))], attrs=attrs, data=b''.join(struct.pack('<6f', *[v * 100 for v in p], 0, 0, 1) for p in trim))
+    model = dict(model, materials=model['materials'] + [dict(name='frame01', shader='FieldObjectShader')], meshes=model['meshes'] + [mesh],
+                 groups=model['groups'] + [dict(bone=0, mesh=1)])
+    found = made_edges.straights(model, at_cells(model), ('cliff0', 'frame0'), 2, 40, tall=3.0, foot=0)
+    assert found and all(at[1] <= 0 for _, at in found), 'no length made of the trim alone'
+    worn = {p['material'] for m in found[0][0]['meshes'] for p in m['polys']}
+    assert worn == {0, 1}, 'the wall and the trim above it in one length'
