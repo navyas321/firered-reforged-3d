@@ -201,9 +201,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
         key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
         units.append(dict(romfs=romfs, models=models, v=v, origin_hash=origin_hash, reader=reader, number=numbers.get(key_n), hit=hits.get(key_h),
                           female_hit=hits.get(key_f) if key_f else None))
-    code = st.code_stamp()
     for u in units:
-        u['of'] = st.stamp_of(code, [u['v'], u['number'], u['hit'], u['female_hit']])
+        u['of'] = st.stamp_of([u['v'], u['number'], u['hit'], u['female_hit']])
     stood = {u['v']['key']: st.kept(models, u['v']['key'], u['of']) for u in units}
     todo = [u for u in units if stood[u['v']['key']] is None]
     done = [len(units) - len(todo)]
@@ -216,7 +215,8 @@ def finish(romfs, out, kinds, catalog, bu, bb, report=True, balls=True, people=F
     print('bdsp: %d variants to make' % len(units), flush=True)
     if done[0]:
         print('bdsp: %d of them made whole by the run that stopped' % done[0], flush=True)
-    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress))
+    new = iter(par.run_ordered(make_variant, todo, n=None if reader else 1, memory=True, finished=progress,
+                               peak_line=lambda u: 'bdsp:%s_%s_%s' % (u['v']['kind'], u['v']['form'], u['v']['normal']['Sex'])))
     for u in units:      # in the variants' own order, made now or before
         made = stood[u['v']['key']] or next(new)
         per_kind[made['key']] = made['looks']

@@ -9364,7 +9364,7 @@ def water_pass(out, log=print, mids=None):
             before[nid] = h and dict(res=h['res'], grid=h['grid'], holes=h.get('holes'))
         return before[nid]
     units = [(out, m, manifest[m], {c['map']: as_begun(c['map']) for c in maps_[m].get('connections') or () if as_begun(c['map'])}) for m in todo]
-    began = {}
+    began, clocks = {}, []
 
     def started(i, unit):
         began[i] = time.time()
@@ -9375,6 +9375,7 @@ def water_pass(out, log=print, mids=None):
             return
         for line in result[1]:
             log(line)
+        clocks.append(result[4])      # speed: which rule the map's time went to
         end_step_line(f'field: wet rules {unit[1]} took {result[3]:.1f} s')
 
     wet_began = time.time()
@@ -9384,9 +9385,11 @@ def water_pass(out, log=print, mids=None):
                                                   unit_key=lambda unit: 'wet:' + unit[1], fresh=True, again_alone=True):      # speed review rec 2: each map's own peak, in a process of its own
             if stopped.note(got):
                 continue      # stop-named-not-fatal: its files are put back, its scenery entry is as it was
-            mid, _, entry, _ = got
+            mid, entry = got[0], got[2]
             manifest[mid] = entry
     log(step_clock.clock_line('water: wet rules', 'ended', time.time(), time.time() - wet_began))
+    for line in step_clock.rule_lines('water: wet', clocks, wet_began):
+        log(line)
     path = os.path.join(out, 'scenery.json')
 
     def save():
@@ -9463,6 +9466,7 @@ def wet_unit_made(unit):
     out, mid, entry = unit[:3]
     beside = unit[3] if len(unit) > 3 else None      # the neighbours' heights as the pass began (water_pass)
     t0 = time.time()
+    laps = step_clock.Laps()
     maps_ = pool_maps()
     lines = []
     private = f'scenery-wet-{mid}.json'
@@ -9474,44 +9478,59 @@ def wet_unit_made(unit):
         fm_ = wet_map(mid, maps_[mid])
         sea_ = border_sea_cells(fm_, maps_, open_edge=True) if 'connections' in fm_ else None      # a map of the real world always has them
         ponds_ = frozenset(c for g in area_rules.pond_groups(fm_, sea_) for c in g) if sea_ is not None else frozenset()      # BANK-RING: the waters inside the map (rule P's own gate)
-        wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_)
+        wet_rules.apply(out, mid, fm_, log=lines.append, maps=maps_, ponds=ponds_, lap=laps.lap)
+        laps.lap('banks, water drawn and trees')
         wet_rules.record_tops(out, mid, maps_[mid], log=lines.append)
+        laps.lap('water tops')
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
         if left[mid].get('cave') and glow_decals.apply(out, mid, left[mid], log=lines.append):      # BUG-2ade1ce1
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('glow_decals')
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and rock_tips.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d0f4ae90
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('rock_tips')
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and hung_layers.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # BUG-d6780992: before the passes that read the scenes
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('hung_layers')
         if not (MAPS.get(mid) or {}).get('released') and not left[mid].get('cave') and low_over_walked.apply(out, mid, maps_[mid], left[mid], log=lines.append, maps=maps_):      # BUG-2601b098
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('low_over_walked')
         with open(path, encoding='utf-8') as fh:
             left = json.load(fh)
         if not (MAPS.get(mid) or {}).get('released') and ledge_paving.apply(out, mid, maps_[mid], left[mid], log=lines.append):      # h03: a ledge in a paved yard wears the paving on top
             with open(path, 'w', encoding='utf-8') as fh:
                 json.dump(left, fh, indent=1)
+        laps.lap('ledge_paving')
         if not left[mid].get('cave'):      # D-1352: a cave's floor is closed by its plan
             riser_skirt.apply(out, mid, maps_[mid], log=lines.append, maps=maps_, beside=beside)      # BUG-566bf2ad: the skirt under an open rim, the map's own files only
+            laps.lap('riser_skirt')
         cave_mouth.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # BUG-3d511dda: a cave mouth over the floor of an underground room is set into the wall
+        laps.lap('cave_mouth')
         entrance_slab.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # gate-entrance-slab: a building's doorway box is a thin slab in the doorway
+        laps.lap('entrance_slab')
         decal_late.apply(out, mid, log=lines.append)      # saffron-strips: the scenes' shadow decals lie on the ground the passes left (a vertex under it or over no ground made thin black lines)
+        laps.lap('decal_late')
         entry = json.load(open(path, encoding='utf-8'))[mid]
         hill_mound.apply(out, mid, maps_[mid], log=lines.append, maps=maps_)      # hill-foot-lime: a grass mound over a hill's blocked cells
+        laps.lap('hill_mound')
         entry = json.load(open(path, encoding='utf-8'))[mid]
         one_sea_files.apply(out, entry, maps_[mid], maps_, log=lines.append, mid=mid)      # one-sea: the open sea is the game's one sheet
+        laps.lap('one_sea_files')
         if not (MAPS.get(mid) or {}).get('released') and not entry.get('cave'):      # the plan lays a cave's floor and no sky is seen there
             building_foot.apply(out, mid, maps_[mid], entry, log=lines.append)      # BUG-d6780992: no building's wing ends in the air
+            laps.lap('building_foot')
             lip_close.apply(out, mid, entry, log=lines.append)      # BUG-7c8994d1: no sky between a lip and the face under it
+            laps.lap('lip_close')
     finally:
         wet_rules.MANIFEST = 'scenery.json'
         if os.path.exists(path):
             os.remove(path)
-    return mid, lines, entry, time.time() - t0
+    return mid, lines, entry, time.time() - t0, laps.seconds
 
 
 def in_whole_order(out, order):
@@ -9807,7 +9826,7 @@ def released_cache_restore(cache, k, out, named):
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
-    timeline = step_clock.Timeline(lambda line: print(line, flush=True))      # `field clock:` lines: when each phase of the run began and ended
+    timeline = step_clock.run_timeline()      # `field clock:` lines: when each phase of the run began and ended (a part's process says none)
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
     timeline.to('door pictures')
     export_door_pictures(romfs, work, log, parent=only is None)

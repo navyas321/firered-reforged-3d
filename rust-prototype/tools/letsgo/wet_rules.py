@@ -710,7 +710,8 @@ def past_levels(fm, maps, files, heights, sea):
     harbour sea (`water` of its height file), else the level of the nearest sample of its water (`sea` of `plan`, as for W2), else none
     (-inf: all of it is cut)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    cells = drawn_past(files, w, h) & past_water(fm, maps)
+    past = past_water(fm, maps)
+    cells = drawn_past(files, w, h) & past if past else set()      # (no water past the edge: no file is read for what is drawn there)
     out = {}
     for (x, z) in sorted(cells):
         if heights.get('water') is not None:
@@ -1605,7 +1606,7 @@ def lowest_water(files, heights):
     for path in files:
         if not os.path.exists(path):
             continue
-        for _, mat, t in world_fit.glb_triangles(path, materials=True):
+        for _, mat, t in world_fit.glb_triangles(path, materials=True, standing=False):
             if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
                 lows.append(min(v[1] for v in t))
     return min(lows) if lows else None
@@ -1994,7 +1995,7 @@ def pier_cells(files):
     """The cells the bridge pieces (a pier's deck, kind 'bridge') of these files cover, by their corners and middles."""
     out = set()
     for f in files:
-        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+        for _, mat, t in world_fit.glb_triangles(f, materials=True, standing=False):
             if scenery_kinds.kind((mat or '').split('|')[0]) == 'bridge':
                 out |= {area_rules.cell_of(v[0], v[2]) for v in list(t) + [tuple(sum(v[k] for v in t) / 3 for k in range(3))]}
     return out
@@ -3248,7 +3249,7 @@ def basin_cells(files):
 
 
 @_reads_kept
-def apply(out, mid, fm, log=print, maps=None, ponds=None):
+def apply(out, mid, fm, log=print, maps=None, ponds=None, lap=lambda rule: None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
     files named in scenery.json (their hashes, and the hashes of the files whose ground was cut, set). With `maps` (world.json's maps by id),
@@ -3271,6 +3272,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     for e, f in zip(entry['scenes'], files):
         if f in sunk_sheets:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+    lap('sunk pools')
     import deck      # rules c and d of the decks: one source a deck, before the water rules read the files
     sea_y = next((heights[k] for k in ('water', 'sea_level') if heights.get(k) is not None), -0.5)
     was = [hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in files]
@@ -3283,6 +3285,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         with open(mpath + '.part', 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, indent=1)
         glb_stage.again(os.replace, mpath + '.part', mpath)
+    lap('decks')
     got = plan(dict(fm, id=mid), files, heights['grid'], res, heights.get('lake_levels') or ())
     levels_set = heights.get('wet_raised')      # G1: the import set these levels before the cut; this pass only draws over them
     # A height file with no `wet_raised` keeps the old order (cut first, level after): a made Sevii map (no cut, the game draws from the grid), and
@@ -3304,6 +3307,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     past = past_levels(fm, maps, files, heights, got['sea']) if maps is not None else {}
     # W5: shore foam stands at its shore (take_foam), whatever else the step does on this map.
     sea = False      # a harbour's foam too stands only in the shore half of a shore cell (its height file naming a sea level no longer skips it)
+    lap('levels and water planned')
     foam_before = [] if sea else foam_triangles(files)
     beyond = past_water(fm, maps) if maps is not None else set()
     level = heights.get('water')     # a harbour's sea level: its foam that rings a drawn thing stays (the dock's own test), the rest follows the shore half
@@ -3350,6 +3354,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
             json.dump(manifest, fh, indent=1)
         glb_stage.again(os.replace, mpath + '.part', mpath)
         log("%s: wet rules W5: %d shore-foam triangle(s) standing in open water taken off, W6: %d strip(s) of foam laid along FireRed's shore (BUG-1f182ae4)" % (mid, sum(foam), len(strips)))
+    lap('foam and strips')
     bed = got['deep']
     if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
@@ -3371,6 +3376,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     level = {c: lv for c, lv, _ in water}
     edges = []
     inmap = lambda c: 0 <= c[0] < len(fm['tiles'][0]) and 0 <= c[1] < len(fm['tiles'])
+    lap('heights')
     rim_pit = pool_rim(fm, files) if bed and heights.get('water') is None else {}      # read before any cut: the sheet and the ground as the model drew them
     counts = [cut_ground(f, level, edges=edges, deep=bed, above={c: y for c, y in bed.items() if inmap(c)}, core={c: y for c, y in bed.items() if inmap(c) and fm['tiles'][c[1]][c[0]] == 'W'}) if water or bed else 0 for f in files]
     cut = sum(counts)
@@ -3387,6 +3393,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
     counts = [n + k for n, k in zip(counts, walls)]
     cut = sum(counts)
     # W3: past the edge, on a connected map's water, everything but water above this map's level.
+    lap('cuts under the water')
     past_counts = [cut_ground(f, past, PAST, edges=edges) if past else 0 for f in files]
     # W3b (v3): a map with water drawn beside Let's Go's draws none inside a connected map's rectangle: its sheet and waves are cut at the edge
     # (the connected map draws its own, at the same level); past an edge with no map they stay, as the sea does.
@@ -3416,6 +3423,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         past_counts = [a + b for a, b in zip(past_counts, again)]
     # water-cover (TWO): Let's Go's files for the map carry the same sea twice or three times over (the area's file instanced for each of its parts): one sheet
     # stays over each cell, the one at the map's sea level (a harbour's height file names it).
+    lap('cuts past the edge')
     sheets_before = [hashlib.sha256(open(f, 'rb').read()).hexdigest() for f in files]
     # the level the rule that set it recorded: a harbour's sea (`water`), else the sea held at the datum (`sea_level`); the lakes the plateau rule lifted (`lake_levels`)
     held = heights.get('water') if heights.get('water') is not None else heights.get('sea_level')
@@ -3468,6 +3476,7 @@ def apply(out, mid, fm, log=print, maps=None, ponds=None):
         whole_counts = [cut_ground(f, {c: float('-inf') for c, _, _ in water}, WATER_SHEET, edges=edges, kinds={gf2glb.KIND_WATER}) for f in files]
         past_counts = [a + b for a, b in zip(past_counts, whole_counts)]
     changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
+    lap('sheets over the cells')
     if water or past:
         # After the cuts: the ground the map's files still draw, for the pieces standing on its water cells and past the edge (take_trees).
         ground = GroundAt(files).at
