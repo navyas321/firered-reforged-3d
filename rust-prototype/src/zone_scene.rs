@@ -62,6 +62,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 
 use firered_native_prototype::Cell;
 
+/// What a layer's gate stands as.
+pub(super) fn show_gates() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,6 +133,35 @@ mod tests {
             app.update();
         }
         (app, dir)
+    }
+
+    /// A script shuts and opens cells (setmetatile); on a made zone what stands there is the layer's gate, stood while a cell of it is shut.
+    #[test]
+    fn a_gate_stands_while_its_cells_are_shut() {
+        use crate::{Simulation, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let layer = r#"{"zone": "pallet", "firered": "pallet", "gates": [{"cells": [[3, 4], [4, 4]], "model": "pieces/gate.glb", "at": [3.5, 0, 4.5]}]}"#;
+        let layer = serde_json::from_str(layer).unwrap();
+        app.world_mut().resource_mut::<Simulation>().world.laid = Some(std::sync::Arc::new(firered_native_prototype::world_layer::Laid::of(vec![layer])));
+        app.add_systems(PostUpdate, show_gates);
+        let stood = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains("gate.glb")))
+                .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
+        };
+        let set = |app: &mut App, shut: bool| {
+            let mut s = app.world_mut().resource_mut::<Simulation>();
+            let map = s.world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+            for x in [3, 4] {
+                map.set_metatile(Cell(x, 4), 1, shut);
+            }
+        };
+        set(&mut app, true);
+        assert_eq!(stood(&mut app), [true], "shut: the gate stands, once");
+        set(&mut app, false);
+        assert_eq!(stood(&mut app), [false], "opened: it is gone");
     }
 
     /// #1798's tests of the drawing passed while the game drew FireRed's blocks: they asked the helpers for names and places, and no
