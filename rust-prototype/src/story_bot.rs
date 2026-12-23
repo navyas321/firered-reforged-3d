@@ -271,7 +271,7 @@ pub(super) fn run(
         }
         "a" => {
             if t == 1 && press_waits(&s.game, s.game.dialogue.is_some() || s.game.script_locked || field.active() || battle.active) {
-                bot.current = Some((line, 0));
+                bot.current = Some((line.clone(), 0));
                 return;
             }
             if t == 1 { keys.press(KeyCode::Space); }
