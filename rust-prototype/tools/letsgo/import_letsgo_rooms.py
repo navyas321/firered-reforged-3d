@@ -49,6 +49,7 @@ import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
+import one_file
 import own_room
 import room_shell  # noqa: E402
 import run_fit  # noqa: E402
@@ -8579,6 +8580,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         shutil.rmtree(stale, ignore_errors=True)
     if old is not None:
         manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows) - {name for name, _ in ROOM_STOPS})      # a stopped room keeps the entry it had
+    went = one_file.share(manifest["rooms"], dest, [r["map"] for r in rows])      # BUG-ca7e9d10: equal things of a room are one file
+    log(f"rooms: {went} thing(s) are drawn by an equal one's file")
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     for room, why in end_checks({"rooms": {r["map"]: manifest["rooms"][r["map"]] for r in rows if r["map"] in manifest["rooms"]}}):      # the rooms this run made: a kept one is as the game has it
