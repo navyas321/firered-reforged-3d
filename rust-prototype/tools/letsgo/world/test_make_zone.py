@@ -713,7 +713,8 @@ def test_an_added_route_wears_let_s_go_s_grass_and_one_of_its_trees(tmp_path, mo
     (tmp_path / 'zones' / 'road001.json').write_text(json.dumps(dict(zone='road001', origin=[0, 0], width=10, height=10, source=dict(pack='made/up'))))
     (tmp_path / 'zones' / 'isle.json').write_text(json.dumps(dict(zone='isle', kind='route', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'])))
     assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None) == ['isle', 'road001']
-    pieces = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
+    # the zone's own pieces: D-1557's ground carried past the edges (test_skirt.py) lies outside it
+    pieces = [p for p in json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces'] if 0 <= p['at'][0] < 3 and 0 <= p['at'][2] < 3]
     worn_by = [tuple(box_of(tmp_path / p['model'])[1]) for p in pieces]
     assert set(worn_by) == {('grass01_com_soil01_com',), ('area02_tree2_tree_miki', 'tree001_newsha1')} and len(pieces) == 5
     tree = next(p for p, w in zip(pieces, worn_by) if len(w) == 2)

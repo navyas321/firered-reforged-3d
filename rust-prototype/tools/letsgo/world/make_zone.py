@@ -33,6 +33,7 @@ import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
 import made_land  # noqa: E402
+import skirt  # noqa: E402
 import make_materials  # noqa: E402
 from world import made_furniture  # noqa: E402
 import material_anim  # noqa: E402
@@ -927,6 +928,27 @@ def goods(zone, pieces, log):
     return out, files, taken
 
 
+def carried(zone, under, tile):
+    """(pieces, the sides that are water) of an outdoor zone's ground carried past its open edges (skirt.py); `under`: the cells its own model's
+    ground covers, `tile`: the piece of one cell of ground."""
+    if 'width' not in zone or 'height' not in zone:
+        return [], []
+    cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under))
+    return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
+
+
+def ground_tile(own, materials, pictures, world):
+    """(the piece's path, its files) of one cell of the zone's own ground, about its middle; (None, set()) where it has none."""
+    flat = dict(cells=['...'] * 3, heights=[[0] * 3] * 3)
+    model = made_land.islet(own, [(1, 1)], flat)
+    if not model:
+        return None, set()
+    data, _ = zone_glb(model, materials, pictures, 'piece', {'piece': (1.5, 1.5, 1, 1)})
+    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+    write(os.path.join(world, uri), data)
+    return uri, {uri, *worn(data)}
+
+
 def plain_dress(world):
     """(the dress made by rule, its files): a flat floor tile and a wall block of one cell in colours of ours, until a kind's dress names Let's Go's."""
     uris, files = {}, set()
@@ -1482,8 +1504,18 @@ def make_world(romfs, world, work, log=print, only=None):
                         files.add('models/%s@%s.json' % (name, form))
                     placed_, used = dressed(zone, dress, taken) + placed_, used | worn_dress
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
-                if placed_ or tops:
-                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
+                sea = []
+                if zone.get('kind') in skirt.OUTDOOR and zone.get('cells'):      # D-1557: a side nothing lies past is carried on
+                    under = skirt.covered(triangles(own, zone['origin'])) if key else set()
+                    if key:
+                        tile, theirs = ground_tile(own, materials, pictures, world)
+                    else:
+                        tile, theirs = next(iter(dress['floor'].values())), worn_dress
+                    if tile:
+                        out_there, sea = carried(zone, under, tile)
+                        placed_, used = placed_ + out_there, used | (theirs if out_there else set())
+                if placed_ or tops or sea:
+                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))
