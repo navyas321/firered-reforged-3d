@@ -133,6 +133,8 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         return (_met(here, e["at"]), e["at"][1], e["at"][0])
 
     held = {cells[i] for i in cells}  # one thing a cell: two of Let's Go's spots may share one
+    ground = zone["walked"] | zone.get("water", set())
+    used |= {s["id"] for s in spots.values() if not any((s["cell"][0] + dx, s["cell"][1] + dy) in ground for dx, dy in ((0, 0),) + STEPS)}  # off the floor
     free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
     open_events = sorted((e for e in all_events if e["id"] not in cells and e["id"] not in {r["event"] for r in beside}), key=met)
     doors = sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d)))

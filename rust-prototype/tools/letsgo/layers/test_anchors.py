@@ -140,3 +140,11 @@ def test_one_comes_in_by_the_door_that_stands_where_firereds_did():
     assert anchors.door_of(fr, z, (2, 1), "made_up", {"made_up": ["up"]}) == (7, 9)
     assert anchors.door_of(fr, z, (9, 1), "made_up", {"made_up": ["up"]}) == (14, 9)
     assert anchors.door_of(fr, z, (5, 5), "made_up", {"made_up": ["up"]}) is None
+
+
+def test_a_spot_nobody_can_stand_beside_is_never_taken():
+    """Wave 3's real Cerulean Cave: Let's Go keeps rows off the floor; FireRed's people were laid there and unreachable."""
+    fr = place(npcs=[npc(1, (1, 1))])
+    z = zone([spot("off", "person", (20, 20))])
+    got = anchors.anchor(fr, z, (0, 7), (0, 7), room())
+    assert got.spot_of == {} and got.cells.get("npc:1") != (20, 20)
