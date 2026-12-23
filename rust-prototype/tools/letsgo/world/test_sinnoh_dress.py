@@ -106,12 +106,19 @@ def test_the_villa_s_house_front_stands_on_the_door_that_leads_into_it(tmp_path)
     # the house as Sinnoh's mesh has it: 4 squares wide from its own x 0, 3 deep behind z 0, its door in the second square
     front = plate(-4, 0, 2.0, -3, 0)      # (plate mirrors x: the mesh's surfaces run 0..4)
     house = piece('P_D_014_House_01', 1, at=(-815, 1, 470))      # where its own area stands it: not ours
+    (tmp_path / 'models').mkdir()
+    rows = [dict(model='pieces/lg_house.glb', at=[3.5, 0.0, 3.55], turn=0, scale=[1, 1, 1], house='isle:door:0'),
+            dict(model='pieces/leaf.glb', at=[3.88, 0.0, 3.0], turn=0, scale=[1, 1, 1], door='isle:door:0')]
+    (tmp_path / 'models' / 'isle.json').write_text(json.dumps(dict(pieces=rows)))
     asked, said = [], []
     scene = lambda bundle: (asked.append(bundle) or ([house], lambda mesh: front, lambda p: Image.new('RGBA', (8, 8), (90, 80, 70, 255))))
     assert sinnoh_dress.make(str(tmp_path), 'isle', scene, said.append), said
     box, names = box_of(tmp_path / 'models' / 'isle.glb')
     assert asked == ['fields/area014'] and names == ['m_P_D_014_House_01']
     assert abs(box[0] - 2.0) < 1e-4 and abs(box[1] - 6.0) < 1e-4      # one square left of the door cell, three right of it
+    # Let's Go's house leaves the list; its door's swinging leaf stays, in the front's own doorway (the facade at the door cell's near edge)
+    left = json.loads((tmp_path / 'models' / 'isle.json').read_text())['pieces']
+    assert [(p['model'], p['door'], p['at']) for p in left] == [('pieces/leaf.glb', 'isle:door:0', [3.88, 0.0, 3.0])]
     assert not sinnoh_dress.make(str(tmp_path), 'isle_house', scene, said.append)      # the inside is Let's Go's room
 
 
