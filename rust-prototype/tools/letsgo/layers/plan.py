@@ -10,6 +10,7 @@ import anchors
 import centre
 import doors
 import floors
+import gates
 import checks
 import lines
 import split
@@ -33,6 +34,7 @@ class Place(NamedTuple):
     entrance: tuple  # FireRed's cell the place was walked from
     opened: list  # the zone's `shut` cells: ground where FireRed's layer is on (its story opens the walls before them)
     part: object  # of a zone that holds two places, this one's cells [x0, z0, x1, z1] (half open), else None
+    gates: list = []  # what a script opens or shuts: [{"cells", "model", "spot", "at", "turn"}]
     leaves: list = []  # leaves to make on Let's Go's own ways (doors.leaves): {"door", "model", "event"}
 
 
@@ -136,6 +138,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
         return ("no way", "%s (%s): no way in from %s" % (key, zone_id, ", ".join(dict.fromkeys(ways)) or "a place of the table"))
     made = anchors.anchor(place, zone, fr_from, zone_from, walked, file["rows"], table.zones_of, ledges)
     zone_form.join_warps(place, zone, made, table.zones_of)
+    for ident, cell in anchors.on_furniture(place, made.cells, walked, data[zone_id]["cells"], {r.get("event") for r in file["rows"]}).items():
+        made.cells[ident] = cell
+        made.spot_of.pop(ident, None)
     made.trees.extend(c for c in trees if c not in made.trees)
     arrivals = {}
     for w in place.get("warps", []):
@@ -154,8 +159,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
         zone["walked"] -= {pc["cell"]}
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
-    laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part,
+    found_walks = walks.read(place, field) if field else walks.Found([], [], {})
+    laid = walks.lay(found_walks, place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, gates.lay(found_walks.tiles, laid.named, data[zone_id], walked),
                  doors.leaves(place, zone_id, data, made.cells))
 
 
@@ -201,6 +207,8 @@ def write(got, folder):
             made["open"] = p.opened
         if p.leaves:
             made["leaves"] = p.leaves
+        if p.gates:
+            made["gates"] = p.gates
         if p.blocked:
             made["blocked"] = p.blocked
         if p.part:

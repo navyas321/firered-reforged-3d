@@ -13,7 +13,7 @@ def _narrowest(walked, parted, there, start, here, held, ledges):
         return [c for c in [cell] + [(cell[0] + dx, cell[1] + dy) for dx, dy in anchors.STEPS] if c in walked][:1 if cell in walked else 4]
 
     near = [start] + [c for name, at in there.items() if name not in parted for c in beside(at)]
-    far = [c for name in parted for c in beside(there[name])]
+    far = [c for name in parted for one in (there[name] if isinstance(there[name], frozenset) else [there[name]]) for c in beside(one)]
     for reach in NEAR:
         out = {c for c in walked if abs(c[0] - here[0]) + abs(c[1] - here[1]) > reach}
         cells = cut.narrowest(walked, near, far, set(held) | out)
@@ -25,7 +25,17 @@ def _narrowest(walked, parted, there, start, here, held, ledges):
 def _parted(walked, ledges, shut, start, cells):
     """Which of `cells` (by name) `shut` cuts off from `start`."""
     open_, closed = anchors.distances(walked, start, ledges), anchors.distances(walked - shut, start, ledges)
-    return {name for name, c in cells.items() if anchors._met(open_, c) < anchors.FAR and anchors._met(closed, c) >= anchors.FAR}
+
+    def met(far, c):  # a join is met by standing on one of its border cells, not beside it
+        return min(far.get(x, anchors.FAR) for x in c) if isinstance(c, frozenset) else anchors._met(far, c)
+
+    return {name for name, c in cells.items() if met(open_, c) < anchors.FAR and met(closed, c) >= anchors.FAR}
+
+
+def _meets(walked, ledges, start, cells):
+    """Whether any of `cells` (a name to a cell, or to a join's cells) is met from `start`."""
+    far = anchors.distances(walked, start, ledges)
+    return any(any(x in far for x in c) if isinstance(c, frozenset) else anchors._met(far, c) < anchors.FAR for c in cells.values())
 
 
 def _ways(spots):
@@ -86,7 +96,8 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
     """Lays each line on the zone (the trigger events' cells in `plan` are set to it): [{"events", "cells"}]."""
     zone = dict(zone, walked=zone["walked"] | zone.get("water", set()))  # a line shuts the water beside the way too
     found = anchors.events(place)
-    others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS]
+    silent = checks.mute(place)
+    others = [e for e in found if e["kind"] not in ("trigger",) + checks.BLOCKS and e["id"] not in silent]
     _shut_in_place(found, others, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges)
     ways = _ways([s for s in zone["spots"] if s["kind"] == "trigger"])
     out = []
@@ -94,18 +105,48 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         line = sorted(line, key=lambda e: (e["at"][1], e["at"][0]))
         if not all(e["id"] in plan.cells for e in line):
             continue
-        parted = _parted(fr_walked, fr_ledges, {e["at"] for e in line}, tuple(fr_entrance), {e["id"]: e["at"] for e in others if e["id"] in plan.cells})
+        ways_on = checks.joins(place, zone, fr_walked, zone["walked"], tuple(fr_entrance), fr_ledges)
+        fr_shut = checks.closers(place, line)
+        parted = _parted(fr_walked, fr_ledges, fr_shut, tuple(fr_entrance),
+                         {**{e["id"]: e["at"] for e in others if e["id"] in plan.cells and e["at"] not in fr_shut}, **{n: fr for n, (fr, _) in ways_on.items()}})
         cells = None
         if parted:
-            there = {name: plan.cells[name] for name in parted}
-            for shut in ways + _runs(zone["walked"]):
-                if _parted(zone["walked"], zone.get("ledges"), shut, tuple(zone_entrance), there) == parted:
+            there = {name: ways_on[name][1] if name in ways_on else plan.cells[name] for name in parted}
+            starts = checks.near(place, plan, ways_on, fr_walked, fr_shut, tuple(fr_entrance), tuple(zone_entrance), fr_ledges)
+            if zone.get("water"):  # on foot first: what only SURF would pass is shut by water cells after the line
+                land = zone["walked"] - zone["water"]
+                doors = {plan.cells[e["id"]] for e in others if e["kind"] == "warp" and e["id"] in plan.cells}
+                mine = [plan.cells[e["id"]] for e in line]
+                by_it = sorted(_runs(land), key=lambda r: min(abs(a - x) + abs(b - y) for a, b in r for x, y in mine))  # by where Let's Go's own step stands
+                for shut in ways + by_it:
+                    dry = [s for s in starts if s in land and s not in shut]
+                    if any(_parted(land, zone.get("ledges"), shut, s, there) == parted for s in dry) and not any(_meets(land - shut, zone.get("ledges"), s, there) for s in dry):
+                        far = [x for x in zone["walked"] - shut for c in there.values() for a, b in (c if isinstance(c, frozenset) else [c]) if abs(x[0] - a) + abs(x[1] - b) <= 1]
+                        wet = cut.narrowest(zone["walked"] - shut, [s for s in starts if s not in shut], far, doors | land)
+                        if wet:
+                            cells = sorted(shut, key=lambda c: (c[1], c[0])) + sorted(wet, key=lambda c: (c[1], c[0]))
+                            for i, e in enumerate(line):
+                                plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+                            break
+            for shut in ways + _runs(zone["walked"]) if cells is None else ():
+                if _parted(zone["walked"], zone.get("ledges"), shut, tuple(zone_entrance), there) == parted and not any(
+                        _meets(zone["walked"] - shut, zone.get("ledges"), s, there) for s in starts if s not in shut):
                     cells = sorted(shut, key=lambda c: (c[1], c[0]))
                     break
+        if cells is None and parted:  # no straight run does it: the fewest cells that part them from every near way in
+            doors = {plan.cells[e["id"]] for e in others if e["kind"] == "warp" and e["id"] in plan.cells}
+            far = {x for c in there.values() for x in (c if isinstance(c, frozenset) else [c])}
+            far = [x for x in zone["walked"] if any(abs(x[0] - a) + abs(x[1] - b) <= 1 for a, b in far)]
+            got = cut.narrowest(zone["walked"], [s for s in starts if s in zone["walked"]], far, doors | set(starts))
+            if got:
+                cells = sorted(got, key=lambda c: (c[1], c[0]))
+                for i, e in enumerate(line):
+                    plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
         if cells is None:
             cells = sorted({plan.cells[e["id"]] for e in line}, key=lambda c: (c[1], c[0]))
         else:
             for i, e in enumerate(line):
-                plan.cells[e["id"]] = cells[i * len(cells) // len(line)]
+                first = -(-i * len(cells) // len(line)) if len(cells) > len(line) else i * len(cells) // len(line)  # the first cell the game gives it
+                plan.cells[e["id"]] = cells[first]
         out.append({"events": [e["id"] for e in line], "cells": cells})
     return out
