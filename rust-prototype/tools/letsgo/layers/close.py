@@ -343,6 +343,17 @@ def widen_one(case):
         ledges = case.get("ledges", set())  # one who stands is not put where only ledges lie around
         fits = [c for c in (region if standing else case["walls"]) if c not in taken and _touches(c, region) and not _touches(c, elsewhere)
                 and not (standing and ledges and (c in ledges or not any((c[0] + dx, c[1] + dy) in region - ledges - _shut(case, layer) for dx, dy in STEPS)))]
+        if not fits and standing and ident.startswith(("sign:", "hidden:")):  # what is read hangs on a wall of its side where no floor is free
+            fits = [c for c in case["walls"] if c not in taken and c not in more and _touches(c, region) and not _touches(c, elsewhere)]
+        if not fits and not reaching and standing and ident.startswith(("npc:", "hidden:")) and not take and not held_by_nothing:
+            # FireRed keeps it behind rocks from every way and no wall parts it here: a rock that holds no gap stands before it, rock round it
+            ring = sorted(c for c in ((at[0] + dx, at[1] + dy) for dx, dy in STEPS) if c in case["floor"] and c not in more)
+            spare = case["people"][len(gaps):]
+            if ring and spare and not set(ring) & (taken | at_ways):
+                layer["cells"][spare[0]] = list(ring[0])
+                layer.setdefault("blocked", []).extend({"cell": list(c), "what": "rock"} for c in ring[1:])
+                taken |= set(ring)
+                continue
         if not fits:
             left.append("%s has no cell on its own side" % ident)
         else:

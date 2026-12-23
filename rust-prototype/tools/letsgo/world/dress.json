@@ -1,5 +1,7 @@
 {
   "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`. `tree`: in place of a wall block, one tree of that zone: a trunk and the crown about it. `rock`: the pieces its shut cells take by their shape (a cave's rock; a room's own walls on the sides `faces` turns to, floor to top).",
+  "room_pitch": 26, "room_pitch_most": 55,
+  "ground_from": {"sand": {"from": "road020", "material": "cliff06_com_sand01_com"}, "plank": {"from": "town006", "material": "roadbrige01"}, "rock": {"from": "road022", "material": "cliff04_com_soil09_com"}, "ice": {"from": "r020d0101", "material": "cliff002", "sheet": true}},
   "made": ["cave", "room", "room_center", "room_mart", "room_gym", "route", "town", "safari", "room_harbor", "mountain", "cave_seafoam", "room_hideout", "forest", "cave_cerulean", "cave_moon", "cave_diglett", "room_museum", "room_gate", "room_lodge", "room_corner", "room_warden"],
   "kinds": {
     "cave": {"from": "r010d0101", "lone": {"from": "r010d0101", "boulder": true}, "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004", "rock": {"from": "r010d0101", "material": "cliff002", "lengths": [4, 2, 1], "variants": 3, "corner": true, "top": 1.0}, "litter": {"from": "r004d0101", "spot": "rockmask02_r004d01", "patch": "grd007_r004d01"}},

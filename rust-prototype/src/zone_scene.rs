@@ -4,6 +4,7 @@ use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
+use bevy::camera::visibility::RenderLayers;
 use firered_native_prototype::world_zone::{Heard, appearing, drawing, gate_pieces, leaves, removable, Side, When};
 use std::path::{Path, PathBuf};
 
@@ -140,6 +141,31 @@ pub(super) fn outside_zones(mut cells: Vec<(i32, i32)>, at: Cell, zones: &[(Cell
     cells
 }
 
+/// A model or piece of a zone that only meets the place stood on: its meshes are not drawn until they are dressed.
+#[derive(Component)]
+pub(super) struct Neighbour;
+
+#[derive(Component)]
+pub(super) struct HeldPlain;
+
+/// A neighbour's mesh that still wears the file's plain material is on no camera's layer until `letsgo_material::swap` has
+/// dressed it (walked toward over an edge, with no darkness to wait behind, it stood there as a flat plain thing). One
+/// that has become the place stood on is drawn as it is: ground walked on is never missing.
+pub(super) fn hold_plain_neighbours(mut c: Commands, plain: super::scenery_loaded::UnswappedMeshes, held: Query<(Entity, Has<super::letsgo_material::LgSeen>, Has<super::letsgo_material::LgUnswappable>), With<HeldPlain>>,
+    parents: Query<&ChildOf>, near: Query<(), With<Neighbour>>) {
+    let beside = |e: Entity| std::iter::successors(Some(e), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| near.contains(e));
+    for (entity, dressed, never) in &held {
+        if dressed || never || !beside(entity) {
+            c.entity(entity).try_remove::<(HeldPlain, RenderLayers)>();
+        }
+    }
+    for (entity, ..) in &plain {
+        if !held.contains(entity) && beside(entity) {
+            c.entity(entity).try_insert((HeldPlain, RenderLayers::none()));
+        }
+    }
+}
+
 /// Whether `entity` is (under) a zone's model or piece drawn for the place tagged `tag`.
 pub(super) fn in_zone(entity: Entity, parents: &Query<&ChildOf>, pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneInstance>, Has<GivenUp>)>, tag: u64) -> bool {
     std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent)).take(65).any(|e| pieces.get(e).is_ok_and(|(piece, _, given_up)| piece.0 == tag && !given_up))
@@ -215,6 +241,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
                 }).into_iter().map(|(at, cells)| (Vec3::from(at), cells)).collect();
+                // A zone that only meets the place stood on (`hold_plain_neighbours`); a place's own two halves are not.
+                let beside = laid.map_or(zone.as_str(), |l| l.place_of(&zone)) != m.id;
                 let pieces = placed.iter().filter(|p| p.file != model).count();
                 let missing = if pieces == placed.len() { " (no such file)" } else { "" };
                 eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
@@ -233,6 +261,11 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if beside {
+                            root.insert(Neighbour);
+                        } else {
+                            root.remove::<Neighbour>();
+                        }
                         if let Some(thing) = thing {
                             root.insert(thing);
                         }
@@ -255,6 +288,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if beside {
+                        root.insert(Neighbour);
+                    }
                     if let Some(thing) = thing {
                         root.insert(thing);
                     }
@@ -786,6 +822,35 @@ mod tests {
         // The neighbour lies 3 east of a 4 by 4 place: its strip to the west, in the place's frame, runs back over it.
         let strip = vec![(-3, 0), (-1, 0), (-4, 1), (0, -1)];
         assert_eq!(outside_zones(strip, Cell(3, 0), &[(Cell(0, 0), 4, 4)]), [(-4, 1), (0, -1)]);
+    }
+
+    /// Walked toward over an edge there is no darkness: a zone that meets the place is not drawn in the file's plain material
+    /// while its pictures are on their way. The place stood on is drawn as ever.
+    #[test]
+    fn a_neighbour_s_plain_meshes_are_not_drawn_until_dressed() {
+        use bevy::camera::visibility::RenderLayers;
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            pallet.joined = vec![("route1".into(), Cell(0, pallet.height() as i32))];
+            std::fs::write(world.join("models").join("route1.glb"), b"fixture").unwrap();
+        });
+        app.add_systems(PostUpdate, hold_plain_neighbours);
+        let mut roots = app.world_mut().query_filtered::<(Entity, &Stood, Has<Neighbour>), With<ZonePiece>>();
+        let roots: Vec<(Entity, String, bool)> = roots.iter(app.world()).map(|(e, s, n)| (e, s.0.split(' ').next().unwrap().to_owned(), n)).collect();
+        let mut marked: Vec<(&str, bool)> = roots.iter().map(|(_, z, n)| (z.as_str(), *n)).collect();
+        marked.sort();
+        assert_eq!(marked, [("pallet", false), ("route1", true)]);
+        let mesh = |app: &mut App, zone: &str| {
+            let root = roots.iter().find(|r| r.1 == zone).unwrap().0;
+            app.world_mut().spawn((ChildOf(root), MeshMaterial3d(Handle::<StandardMaterial>::default()), bevy::gltf::GltfMaterialExtras { value: "{}".into() })).id()
+        };
+        let (near, own) = (mesh(&mut app, "route1"), mesh(&mut app, "pallet"));
+        app.update();
+        let held = |app: &App, e: Entity| app.world().get::<RenderLayers>(e) == Some(&RenderLayers::none());
+        assert!(held(&app, near), "a neighbour's plain mesh is drawn");
+        assert!(!held(&app, own), "the place stood on is held back");
+        app.world_mut().entity_mut(near).insert(crate::letsgo_material::LgSeen);
+        app.update();
+        assert!(app.world().get::<RenderLayers>(near).is_none(), "dressed, it is drawn");
     }
 
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
