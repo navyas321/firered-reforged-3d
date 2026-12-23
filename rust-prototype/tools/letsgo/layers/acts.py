@@ -64,14 +64,14 @@ def falls(place, cells):
     return out
 
 
-def grass(place, zone, walked, pairs):
+def grass(place, zone, walked, pairs, ways=()):
     """FireRed's tall grass on a zone where Let's Go has none: each cell moved as its nearest anchored thing was (`pairs`: (FireRed's cell,
-    the plan's)), then the nearest walked cell no grass lies on yet. -> [[x, z]]."""
+    the plan's)), then the nearest walked cell no grass lies on yet, never a door's or one of `ways`' (warps, where one arrives). -> [[x, z]]."""
     width = len(place["tiles"][0])
     theirs = [(i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == TALL_GRASS]
     if zone.get("grass") or not pairs:
         return []
-    free, out = set(walked), []
+    free, out = set(walked) - set(ways) - {tuple(c) for d in zone.get("doors", []) for c in d["cells"]}, []
     for x, y in theirs:
         fr, to = min(pairs, key=lambda p: (abs(p[0][0] - x) + abs(p[0][1] - y), p))
         want = (to[0] + x - fr[0], to[1] + y - fr[1])

@@ -1,0 +1,41 @@
+"""A road with check lines, cut into bands."""
+import anchors
+import bands
+
+# FireRed: a road up the column, three checks across it, water between the second and the third, the way in at the bottom
+FR = {(x, y) for x in range(4) for y in range(20)}
+
+
+def place(things, rows=(15, 10, 5)):
+    coords = [{"at": [x, y], "script": "Route_EventScript_%sBadgeGuardTrigger" % badge} for badge, y in zip(("Cascade", "Thunder", "Rainbow"), rows) for x in range(4)]
+    return {"coords": coords, "npcs": [{"local_id": n, "at": list(at), "graphics": "OBJ_EVENT_GFX_MAN"} for n, at in things.items()], "warps": [], "signs": [],
+            "hidden_items": [{"at": [1, 9], "item": "ITEM_ETHER"}]}
+
+
+def plan(things):
+    return anchors.Anchored(dict(things), {}, [])
+
+
+def test_each_line_spans_the_passage_wall_to_wall_over_water_too_and_each_thing_keeps_its_band():
+    # the zone: eight wide and thirty long, water across rows 9 to 12; the hidden item lay beyond its line
+    walked = {(x, z) for x in range(8) for z in range(30) if not 9 <= z <= 12}
+    zone = {"walked": walked, "water": {(x, z) for x in range(8) for z in range(9, 13)}, "spots": []}
+    p = place({1: (2, 17), 2: (2, 2)})
+    cells = {"npc:1": (2, 27), "npc:2": (2, 3), "hidden:1,9": (3, 6)}
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    rows = [sorted({c[1] for c in line["cells"]}) for line in lines]
+    assert [len(r) for r in rows] == [1, 1, 1] and rows[0] > rows[1] > rows[2], "in FireRed's order along the passage"
+    assert all(sorted(c[0] for c in line["cells"]) == list(range(8)) for line in lines), "wall to wall, water and all"
+    z = [r[0] for r in rows]
+    assert z[2] < made.cells["hidden:1,9"][1] < z[1], "FireRed has it between the second and third"
+    assert made.cells["npc:1"][1] > z[0] and made.cells["npc:2"][1] < z[2]
+
+
+def test_a_line_fire_red_s_way_goes_round_cuts_no_road():
+    p = place({1: (2, 17)})
+    p["coords"] = [c for c in p["coords"] if c["at"][0] < 2]
+    made = plan({"npc:1": (2, 27)})
+    zone = {"walked": {(x, z) for x in range(8) for z in range(30)}, "water": set(), "spots": []}
+    assert bands.lay(p, zone, made, FR, (1, 19), (1, 29)) == []
