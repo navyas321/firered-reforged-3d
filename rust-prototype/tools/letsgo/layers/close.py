@@ -302,7 +302,7 @@ def widen_one(case):
     walkers = {"npc:%d" % w["actor"] for w in layer.get("walks", []) if w.get("kind") != "still"}  # a walk is from his cell
     taken = {tuple(c) for c in layer["cells"].values()} | set(now) | more
     for ident, reaching in sorted(case["things"].items()):
-        if ident in case["people"] or ident.startswith(("trigger", "warp")):
+        if ident in case["people"] or ident in case.get("under", {}) or ident.startswith(("trigger", "warp")):
             continue
         at = tuple(layer["cells"][ident])
         own = [i for i, g in enumerate(members) if set(g) & reaching]
@@ -336,9 +336,9 @@ def _shut(case, layer):
     return cells
 
 
-def _lost(case, layer):
+def _lost(case, layer, was=()):
     """What FireRed reaches with the thing not held that the layer's plan does not: ways from ways, things from ways."""
-    open_floor, pads = case["floor"] - _shut(case, layer), case.get("pads", ())
+    open_floor, pads = (case["floor"] | set(was)) - _shut(case, layer), case.get("pads", ())  # `was`: where the holders stood
     at = {}
     for way, cells in case["ways"].items():
         at[way] = set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells))
@@ -346,7 +346,7 @@ def _lost(case, layer):
     for way, cells in at.items():
         far = _flood(open_floor, cells, pads)
         out |= {(way, b) for b in case["connected"].get(way, ()) if b != way and at.get(b) and not any(_touches(c, far) for c in at[b])}
-        out |= {(way, i) for i, reaching in case["things"].items() if way in reaching and i in layer["cells"] and i not in case["people"] and i not in case["lines"] and not _touches(tuple(layer["cells"][i]), far)}
+        out |= {(way, i) for i, reaching in case["things"].items() if way in reaching and i in layer["cells"] and i not in case["people"] and i not in case["lines"] and i not in case.get("under", {}) and not _touches(tuple(layer["cells"][i]), far)}
     return out
 
 
@@ -355,9 +355,12 @@ def widen(cases):
     out = []
     for case in cases:
         before = copy.deepcopy(case["layer"])
-        had = _lost(case, before)
+        was = {tuple(before["cells"][i]) for i in case["people"]}
+        had = _lost(case, before, was)
         out += [(case["place"], case["kind"], why) for why in widen_one(case)]
-        if _lost(case, case["layer"]) - had:  # a leak left is better than a thing shut that FireRed reaches
+        for ident, who in case.get("under", {}).items():
+            case["layer"]["cells"][ident] = list(case["layer"]["cells"][who])
+        if _lost(case, case["layer"], was) - had:  # a leak left is better than a thing shut that FireRed reaches
             case["layer"].clear()
             case["layer"].update(before)
             out.append((case["place"], case["kind"], "not widened: it would shut what FireRed reaches"))
@@ -385,6 +388,13 @@ def approach(layer, place, walked):
                 to = min(side, key=lambda c: (abs(c[0] - px - dx) + abs(c[1] - py - dy), c[1], c[0]))
                 layer.setdefault("named", []).append([x, y, to[0], to[1]])
                 have.add((x, y))
+
+
+def underfoot(place, layer, people):
+    """What FireRed hides under one who holds: {its event: his}. It lies where he is laid."""
+    at = {tuple(n["at"]): "npc:%d" % n["local_id"] for n in place.get("npcs", [])}
+    under = {"hidden:%d,%d" % tuple(h["at"]): at.get(tuple(h["at"])) for h in place.get("hidden_items", [])}
+    return {ident: who for ident, who in under.items() if who in people and ident in layer["cells"]}
 
 
 def own_walls(layer, zone):
@@ -420,6 +430,7 @@ def lay(world, maps):
     held.leaks(maps, zones, layers, gates, cases)
     for case in cases:
         case["fr_shut"] = stands_on(maps[case["place"]], case["layer"])
+        case["under"] = underfoot(maps[case["place"]], case["layer"], case["people"])
     left = widen(cases)
     for layer in layers:
         own_walls(layer, zones[layer["zone"]])

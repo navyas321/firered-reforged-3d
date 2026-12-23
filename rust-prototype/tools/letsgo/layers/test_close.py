@@ -345,3 +345,26 @@ def test_one_pair_firered_never_joins_does_not_wall_two_sides():
     one["never"] = {("warp:0,0", "the east join"), ("the east join", "warp:0,0")}
     close.widen([one])
     assert not one["layer"].get("blocked")
+
+
+def test_the_cell_a_moved_holder_stood_on_is_floor_again():
+    """Route 16: the Snorlax moved aside, his old cell read as still shut, and the wall that closes his second passage was undone."""
+    one = case("flute", floor("..#."), {"cells": {"npc:1": [0, 1], "hidden:3,0": [3, 0]}}, {"warp:0,0": (0, 0)}, {"hidden:3,0": ["warp:0,0"]})
+    one["people"] = ["npc:1"]
+    assert close._lost(one, one["layer"], {(2, 0)}) == set()
+
+
+def test_what_is_hidden_under_a_holder_goes_where_he_goes():
+    """Route 16: the LEFTOVERS lie under the Snorlax; left where he stood, the wall beside him was undone."""
+    one = case("flute", floor(".......", "#####.#"), {"cells": {"npc:1": [5, 1], "hidden:5,1": [5, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+               {"hidden:5,1": ["warp:0,0"]})
+    one["people"], one["under"] = ["npc:1"], {"hidden:5,1": "npc:1"}
+    assert close.widen([one]) == []
+    cells = one["layer"]["cells"]
+    assert cells["hidden:5,1"] == cells["npc:1"] != [5, 1]
+
+
+def test_the_case_names_what_is_hidden_under_a_holder():
+    place = {"npcs": [{"local_id": 1, "at": [31, 13]}], "hidden_items": [{"at": [31, 13]}, {"at": [2, 2]}]}
+    layer = {"cells": {"npc:1": [1, 1], "hidden:31,13": [2, 2], "hidden:2,2": [3, 3]}}
+    assert close.underfoot(place, layer, ["npc:1"]) == {"hidden:31,13": "npc:1"}
