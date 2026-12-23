@@ -33,29 +33,12 @@ pub(super) fn heights(s: Res<Simulation>, mut scenery: ResMut<super::models::Sce
     scenery.zones = s.world.maps.iter().filter(|m| !m.heights.is_empty()).map(|m| (m.id.clone(), m.clone())).collect();
 }
 
-/// In place of `presentation::rebuild` on a zone: everything built goes, and the zone's model and pieces stand, with its neighbours'.
-pub(super) fn draw(
-    mut c: Commands,
-    mut s: ResMut<Simulation>,
-    zones: Res<ZoneScenes>,
-    server: Res<AssetServer>,
-    old: Query<Entity, With<super::presentation::Geometry>>,
-    fade: Option<Res<super::fade::Fade>>,
-) {
-    if !s.dirty || fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
-        return;
-    }
-    let m = s.world.map(&s.game.map);
-    if m.heights.is_empty() {
-        return;
-    }
+/// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
+/// everything it builds from FireRed's cells, after it has cleared what stood before.
+pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map) {
+    let Some((folder, name)) = &zones.0 else { return };
     let mut shown = vec![(m.id.clone(), Cell::default())];
     shown.extend(m.joined.iter().cloned());
-    s.dirty = false;
-    for e in &old {
-        c.entity(e).despawn();
-    }
-    let Some((folder, name)) = &zones.0 else { return };
     for (zone, offset) in shown {
         match drawing(folder, &zone, offset) {
             Err(e) => error!("zone {zone}: {e}"),
@@ -134,8 +117,8 @@ mod tests {
             .init_resource::<daynight_scene::DayLook>()
             .init_resource::<fade::Fade>()
             .add_systems(Startup, presentation::setup)
-            // as main.rs orders them: the field's own updates stand between the zone's drawing and the rebuild, and ask for a redraw
-            .add_systems(Update, (presentation::keep_scenes, draw, |mut s: ResMut<Simulation>| s.dirty = true, presentation::rebuild).chain());
+            // the field's own updates stand before the rebuild and ask for a redraw
+            .add_systems(Update, (presentation::keep_scenes, |mut s: ResMut<Simulation>| s.dirty = true, presentation::rebuild).chain());
         let server = app.world().resource::<AssetServer>().clone();
         app.insert_resource(models::Catalog::empty(server));
         for _ in 0..5 {
