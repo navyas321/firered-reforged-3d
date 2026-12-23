@@ -8976,49 +8976,6 @@ pub(crate) mod trainer_battle_tests {
         assert!(frames(&mut field), "he is never seen at all: the check above says nothing");
     }
 
-    fn sees_and_walks_up(world: firered_native_prototype::World) {
-        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
-        let session = Session::open(Default::default(), false, &mut game, &world);
-        let mut field = Field::new(0).on(&world);
-        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
-        let (i, sight) = field
-            .actors
-            .actors
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
-            .map(|(i, a)| (i, a.object.trainer_sight as i32))
-            .next()
-            .expect("a trainer with sight 2 or more in the forest");
-        let (at, facing, id, script) = {
-            let a = &field.actors.actors[i];
-            (a.at, a.facing, a.object.local_id, a.object.script.clone())
-        };
-        let player = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
-        assert_eq!(first_seeing(&field.actors, &field.data, &world, "viridian_forest", player, &session.state), Some((i, sight)));
-        let beyond = firered_native_prototype::Cell(at.0 + facing.0 * (sight + 1), at.1 + facing.1 * (sight + 1));
-        assert_ne!(first_seeing(&field.actors, &field.data, &world, "viridian_forest", beyond, &session.state).map(|x| x.0), Some(i));
-        // The scene, frame by frame as the field runs it (its step, then the actors' tick).
-        game.position = player;
-        field.actors.exclaim(id);
-        let mut sighting = Sighting::new(id, (sight - 1) as u8, script.clone());
-        let around = firered_native_prototype::actors::Around { world: &world, frozen: true, selected: 0 };
-        let mut frames = 0;
-        let started = loop {
-            if let Some(label) = sighting.advance(&mut field.actors) {
-                break label;
-            }
-            field.actors.tick(&field.data, &mut game, &around).unwrap();
-            frames += 1;
-            assert!(frames < 1000, "the scene never ended");
-        };
-        assert_eq!(started, script);
-        let a = &field.actors.actors[i];
-        assert_eq!((a.at, a.facing), (firered_native_prototype::Cell(player.0 - facing.0, player.1 - facing.1), facing), "beside the player, facing it");
-        let walk = 16 * (sight - 1);
-        assert!((60 + walk..=63 + walk).contains(&frames), "{frames} frames: 60 for the mark, {walk} for the walk (16 a tile), and the hand-overs");
-    }
-
     /// FireRed saves each person's facing: a trainer who had looked away at the save still looks away on load, and does not see him.
     #[test]
     fn a_trainer_who_looked_away_at_the_save_does_not_see_him_on_load() {
