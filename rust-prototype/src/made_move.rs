@@ -197,6 +197,8 @@ pub struct Emitter {
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
+    /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
+    pub path: Vec<[f32; 4]>,
 }
 
 /// A mesh particle's mesh: points in the player's space, the picture's points from its top, triangles three numbers each.
@@ -465,6 +467,19 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
         }
     }
     keys[keys.len() - 1][value]
+}
+
+/// Where an emitter's own movement has it `age` frames from its start: even between keys, the first before them and the
+/// last after (a path marked to go round again is not: a reading).
+fn along_path(path: &[[f32; 4]], age: f32) -> [f32; 3] {
+    let place = |k: &[f32; 4]| [k[1], k[2], k[3]];
+    let Some(after) = path.iter().position(|k| k[0] > age) else { return path.last().map_or([0.; 3], place) };
+    if after == 0 {
+        return place(&path[0]);
+    }
+    let (a, b) = (path[after - 1], path[after]);
+    let k = (age - a[0]) / (b[0] - a[0]);
+    std::array::from_fn(|i| a[i + 1] + (b[i + 1] - a[i + 1]) * k)
 }
 
 /// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
@@ -1080,9 +1095,11 @@ impl Made {
                 (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
             }
             let (run, fell) = travel(e.drag, age);
+            // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
+            let moved = along_path(&e.path, if follows { frame } else { born } - s.at - e.delay);
             let local: [f32; 3] = std::array::from_fn(|a| {
                 let speed = out_of[a] + e.direction[a] * e.push;
-                scale[a] * (start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
+                scale[a] * (moved[a] + start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
             });
             let (world, yaw) = origin(if follows { frame } else { born });
             let pos = Anchor { pos: world, yaw }.place(local);
@@ -1365,9 +1382,18 @@ mod tests {
         assert!(of(0., 4).iter().all(|p| p[2] < -0.05 && p[0] <= 1e-4), "{:?}", of(0., 4));
     }
 
+    /// A move whose one particle file holds `emitter`, started on the user at frame 0.
+    fn lone(emitter: &str) -> Made {
+        Made::parse(&format!(
+            r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+              {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
+        ))
+        .expect("the made-up move reads")
+    }
+
     #[test]
     fn particles_of_a_donut_are_born_in_the_tube_round_its_ring() {
-        let m = made(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"donut","radius":[100,100,100],"tube":25,"speed":10}"#);
+        let m = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"donut","radius":[100,100,100],"tube":25,"speed":10}"#);
         let from = anchor(0, 0);
         let at: Vec<[f32; 3]> = m.sprites(0., anchor).iter().map(|s| std::array::from_fn(|a| s.pos[a] - from.pos[a])).collect();
         let out = |p: &[f32; 3]| p[0].hypot(p[2]);
@@ -1918,6 +1944,14 @@ mod tests {
         let mesh = m.files["f"][0].mesh.as_ref().expect("its mesh");
         assert_eq!((mesh.pos.len(), mesh.uv[1], mesh.tris.as_slice()), (3, [1., 0.], &[0, 1, 2][..]));
         assert!(m.files["f"][1].mesh.is_none());
+    }
+
+    #[test]
+    fn an_emitter_that_moves_of_itself_leaves_each_particle_where_it_then_was() {
+        let m = lone(r#"{"count":1,"every":10,"duration":30,"life":100,"size":[5,5,5],"path":[[0,0,400,0],[20,0,0,0]]}"#);
+        let high = |f: f32| m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MIN, f32::max) - m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MAX, f32::min);
+        // Born at 0, 10 and 20: four metres above the last one, then two.
+        assert!((high(10.) - 2.).abs() < 1e-3 && (high(25.) - 4.).abs() < 1e-3, "{} {}", high(10.), high(25.));
     }
 
     /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.

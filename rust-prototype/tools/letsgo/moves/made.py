@@ -52,6 +52,75 @@ def models_of(move, held):
     return out
 
 
+def borrowed(own, again, export):
+    """{(emitter's number, name): the picture} for the emitters of a particle file whose first picture lies in another file.
+    `own` is lg_particle.read of the file, `again` the same with those pictures named; `export(slot)` saves the slot's picture
+    and gives its stem, or None."""
+    out = {}
+    for i, (e, told) in enumerate(zip(own['emitters'], again['emitters'])):
+        away = {k for k, _id in e.get('unnamed', ())}
+        first = told['slots'][0] if told['slots'] else None
+        if not first or first['slot'] not in away:
+            continue
+        stem = export(first)
+        if stem:
+            out[(i, told['name'])] = {'file': 'pictures/%s.png' % stem, 'across': first.get('across') or 1,
+                                      'down': first.get('down') or 1, 'frames': first.get('frames') or 1}
+    return out
+
+
+def holders(folder, ids):
+    """{picture id: the particle file under `folder` (the first by its path) whose table names it}."""
+    found = {}
+    for root, folders, files in os.walk(folder):
+        folders.sort()
+        for name in sorted(files):
+            if not name.endswith('.ptcl'):
+                continue
+            path = os.path.join(root, name)
+            with open(path, 'rb') as f:
+                data = f.read()
+            table = next((s for s in lg_particle.flatten(lg_particle.walk(data, 0x40)) if s['tag'] == 'GTNT'), None)
+            if table:
+                for i, picture in lg_particle.texture_names(data, table).items():
+                    if i in ids and i not in found:
+                        found[i] = (path, picture)
+            if len(found) == len(ids):
+                return found
+    return found
+
+
+def give_borrowed(waza, data, out_dir, infos):
+    """`borrowed` for the particle file of bytes `data`, its pictures saved under `out_dir`/pictures; what `lay` needs of
+    them is added to `infos` {picture name: its row}."""
+    import import_letsgo_effects as effects
+    own = lg_particle.read(data)
+    ids = {i for e in own['emitters'] for _k, i in e.get('unnamed', ())}
+    if not ids:
+        return {}
+    held, rows = {}, {}
+    for i, (path, picture) in holders(os.path.join(waza, 'particle'), ids).items():
+        with open(path, 'rb') as f:
+            other = f.read()
+        reading = lg_particle.read(other)
+        if picture in reading['pictures'] and reading['bntx']:
+            held[picture] = (other, reading)
+            rows[i] = (picture, reading['pictures'][picture])
+
+    def export(slot):
+        other, reading = held[slot['picture']]
+        form = effects.form_of(slot)
+        os.makedirs(os.path.join(out_dir, 'pictures'), exist_ok=True)
+        files = effects.export_pictures(other, reading, {(slot['picture'], form)}, os.path.join(out_dir, 'pictures'), {}, {})
+        stem = files.get((slot['picture'], form))
+        if not stem or not os.path.exists(os.path.join(out_dir, 'pictures', stem + '.png')):
+            return None
+        infos[slot['picture']] = reading['pictures'][slot['picture']]
+        return stem
+
+    return borrowed(own, lg_particle.read(data, rows), export)
+
+
 def materials_of(waza, source):
     """The materials of the effect model `source`, a path under the game's battle effects' `model` folder."""
     import gfbmdl
@@ -441,16 +510,22 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)
-            records, infos = {}, {}
+            records, infos, lent = {}, {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
                         data = f.read()
                     records[step['file']] = lg_particles.read(data)
-                    infos[step['file']] = lg_particle.read(data)['pictures']
+                    infos[step['file']] = dict(lg_particle.read(data)['pictures'])
+                    lent[step['file']] = give_borrowed(waza, data, out_dir, infos[step['file']])
             points.bake(move, waza)
             made = merge(move, records, manifest['particles'])
+            for file, pictures in lent.items():
+                for (i, name), picture in pictures.items():
+                    emitters = made['files'].get(file, [])
+                    if i < len(emitters) and emitters[i]['name'] == name:
+                        emitters[i]['picture'] = dict(picture)
             made['models'] = models_of(move, manifest.get('models', {}))
             made['animated'] = animated_of(made['models'], manifest.get('models', {}))
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))

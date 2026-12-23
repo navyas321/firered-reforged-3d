@@ -118,6 +118,7 @@ not give, or the reader does not know in that game, is left out.
 | `follows` | the particles move with the emitter |
 | `distorts` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1); it is given no picture and so draws nothing |
 | `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright |
+| `path` | Let's Go: the emitter moves of itself, `[frame, x, y, z]` keys from its start (its `EAET` part) |
 | `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |
 | `alpha`, `alpha_2` | `[[time, a], ...]` |

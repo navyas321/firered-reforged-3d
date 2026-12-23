@@ -226,3 +226,9 @@ def test_a_mesh_particles_mesh_is_held_in_our_space():
     mesh = bd_particles.mesh_of([(1.0, 2.0, 3.0), (0.0, 0.0, 0.0), (0.5, 0.0, 0.0)], [(0.0, 0.25), (1.0, 0.0), (0.5, 1.0)], [(0, 1, 2)])
     assert mesh == {'pos': [[-1.0, 2.0, 3.0], [0.0, 0.0, 0.0], [-0.5, 0.0, 0.0]],          # mirrored across x, as the models are
                     'uv': [[0.0, 0.75], [1.0, 1.0], [0.5, 0.0]], 'tris': [0, 2, 1]}      # up from the top; wound the other way
+
+
+def test_lets_gos_emitter_that_moves_keeps_its_keys():
+    keys = struct.pack('<III', 1, 2, 0) + struct.pack('<8f', 400.0, 400.0, 0.0, 0.0, 0.0, 0.0, 0.0, 24.0)
+    assert lg_particles.path_of(keys) == [[0.0, 400.0, 400.0, 0.0], [24.0, 0.0, 0.0, 0.0]]
+    assert lg_particles.path_of(keys[:20]) == []

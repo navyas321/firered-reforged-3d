@@ -1,6 +1,9 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
 import json
 import os
+import struct
+
+import lg_particle
 
 from moves import made
 
@@ -306,3 +309,20 @@ def test_a_models_own_motion_started_later_is_what_the_player_does():
     left = lambda *steps: made.lacks({'steps': [model, *steps], 'unread': []}, {}, {'x/made_hand.gfbmdl': 'models/h.glb'})
     assert left(state) == [] and left(state, settings) == []
     assert left(dict(state, state='made_other'), settings) == ['step model_config', 'step model_state']
+
+
+def test_a_picture_that_lies_in_another_particle_file_is_given_to_its_emitter():
+    slot = lambda k, name: {'slot': k, 'picture': name, 'across': 2, 'down': 1, 'frames': 2}
+    own = {'emitters': [{'name': 'all here', 'slots': [slot(0, 'a')]},
+                        {'name': 'first elsewhere', 'slots': [slot(1, 'b')], 'unnamed': [(0, 7)]},
+                        {'name': 'held nowhere', 'slots': [], 'unnamed': [(0, 9)]}]}
+    again = {'emitters': [own['emitters'][0], {'name': 'first elsewhere', 'slots': [slot(0, 'far'), slot(1, 'b')]}, own['emitters'][2]]}
+    assert made.borrowed(own, again, lambda s: s['picture'] + '-stem') == {
+        (1, 'first elsewhere'): {'file': 'pictures/far-stem.png', 'across': 2, 'down': 1, 'frames': 2}}
+
+
+def test_a_slot_whose_picture_the_file_does_not_name_is_said():
+    block = bytearray(0xac0)
+    struct.pack_into('<Q', block, lg_particle.SLOT_ID, 7)
+    struct.pack_into('<Q', block, lg_particle.SLOT_ID + lg_particle.SLOT_ID_STEP, 8)
+    assert lg_particle.unnamed(bytes(block), {8: 'here'}) == [(0, 7)]
