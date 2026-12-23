@@ -4140,8 +4140,7 @@ pub(super) fn step_events(
             // IcefallCaveIcePerStepCallback (field_tasks.c 183): thin ice cracks under a step and cracked ice breaks, and the player falls through.
             {
                 let here = simulation.game.map.clone();
-                let source = simulation.world.map(&here).source.clone();
-                match firered_native_prototype::specials_rest::ice_step(&source, simulation.game.position, &mut session.state) {
+                match firered_native_prototype::specials_rest::ice_step_in(&simulation.world, &here, simulation.game.position, &mut session.state) {
                     Ok(step) => {
                         use firered_native_prototype::specials_rest::{CRACKED_ICE, ICE_HOLE, IceStep};
                         if let Some(hook) = ice_hook(step) {
@@ -5834,7 +5833,7 @@ pub(super) fn update(
                     // warphole: the fall takes the player's own tile on the map it leads to (SetWarpDestination with x, y = the player's).
                     Host::HoleWarp { map } => {
                         let number = map.or(field.fixed_hole).ok_or("warphole to MAP_UNDEFINED with no setholewarp before it")?;
-                        let at = simulation.game.position;
+                        let at = simulation.world.falls_from(&simulation.game.map, simulation.game.position);
                         let facing = simulation.game.facing;
                         warp_by_script(&mut field, &mut simulation, &mut session, number, at.0 as u16, at.1 as u16)?;
                         // FieldCB_FallWarpExit: he falls out of the ceiling into the map below.
@@ -6920,8 +6919,9 @@ pub(super) fn update(
                         // SetIcefallCaveCrackedIceMetatiles (field_tasks.c 152): the ice walked on before is cracked when the cave loads.
                         "SetIcefallCaveCrackedIceMetatiles" => {
                             let here = simulation.game.map.clone();
+                            let cells = firered_native_prototype::specials_rest::cracked_ice_in(&simulation.world, &here, &session.state);
                             if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
-                                for cell in firered_native_prototype::specials_rest::cracked_ice(&session.state) {
+                                for cell in cells {
                                     m.set_metatile(cell, firered_native_prototype::specials_rest::CRACKED_ICE, false);
                                 }
                                 simulation.dirty = true;

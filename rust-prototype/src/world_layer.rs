@@ -148,6 +148,19 @@ fn walked_near(map: &Map, at: Cell) -> Option<Cell> {
     cells.filter(|c| map.terrain_walkable(*c)).min_by_key(|c| ((c.0 - at.0).abs() + (c.1 - at.1).abs(), c.1, c.0))
 }
 
+impl World {
+    /// FireRed's cell `at` of `place` as a cell of this world: on a laid zone the zone's, by the layer's anchors.
+    pub fn zone_cell(&self, place: &str, at: Cell) -> Cell {
+        self.laid.as_ref().map_or(at, |laid| laid.exact(place, at))
+    }
+
+    /// The cell a fall from `place` takes with it: FireRed's for the player's own, which the floor below lays on its zone (warphole lands
+    /// on FireRed's same tile).
+    pub fn falls_from(&self, place: &str, at: Cell) -> Cell {
+        self.laid.as_ref().map_or(at, |laid| laid.firered_cell(place, at))
+    }
+}
+
 impl Laid {
     /// The zone a laid place stands on: what its model and pieces are named by.
     pub fn zone_of(&self, place: &str) -> Option<&str> {
@@ -765,6 +778,30 @@ mod tests {
         assert_eq!(laid.firered_cell("town", Cell(4, 2)), Cell(2, 0), "person 1's cell is FireRed's (2, 0)");
         assert_eq!(laid.firered_cell("town", Cell(3, 2)), Cell(1, 0), "beside it, the same step over");
         assert_eq!((laid.exact("mr", Cell(1, 0)), laid.firered_cell("mr", Cell(1, 0))), (Cell(1, 0), Cell(1, 0)));
+    }
+
+    #[test]
+    fn a_fall_takes_firereds_cell_with_it() {
+        let world = laid_world();
+        assert_eq!(world.falls_from("town", Cell(4, 2)), Cell(2, 0), "where person 1 stands is FireRed's (2, 0)");
+        assert_eq!(world.falls_from("town", Cell(3, 2)), Cell(1, 0), "beside it, the same step over");
+        assert_eq!(world.falls_from("mr", Cell(1, 0)), Cell(1, 0), "a place that is not laid");
+    }
+
+    #[test]
+    fn icefalls_ice_cracks_on_the_zone_s_cells() {
+        use crate::specials_rest::{ICEFALL_1F, IceStep, cracked_ice_in, ice_step_in};
+        let (zones, mut layers, mut present) = made();
+        // FireRed's ice at (8, 3) and (10, 5) lies on the town zone's (1, 1) and (3, 2) by the layer's rows.
+        layers[0].named.extend([[8, 3, 1, 1], [10, 5, 3, 2]]);
+        present.maps[0].source = ICEFALL_1F.to_owned();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut state = crate::core::State::new(&crate::core::Data::source(), 42, 1234);
+        assert_eq!(ice_step_in(&world, "town", Cell(2, 1), &mut state).unwrap(), IceStep::Nothing, "not ice");
+        assert_eq!(ice_step_in(&world, "town", Cell(1, 1), &mut state).unwrap(), IceStep::Cracks(Cell(1, 1)), "thin ice, on the zone");
+        assert_eq!(cracked_ice_in(&world, "town", &state), [Cell(1, 1)], "cracked again on the zone at the next load");
+        assert_eq!(ice_step_in(&world, "town", Cell(1, 1), &mut state).unwrap(), IceStep::Breaks(Cell(1, 1)), "it breaks");
+        assert_eq!(ice_step_in(&world, "town", Cell(3, 2), &mut state).unwrap(), IceStep::Cracks(Cell(3, 2)), "another one");
     }
 
     #[test]
