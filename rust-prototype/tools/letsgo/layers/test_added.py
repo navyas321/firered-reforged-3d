@@ -4,6 +4,7 @@ import json
 import anchors
 import zone_form
 from added import make
+from test_walks import build
 
 W, H = 6, 5
 CELLS = [0x3400 if y == 0 or x == 0 else 0x3000 for y in range(H) for x in range(W)]
@@ -186,3 +187,15 @@ def test_a_place_one_wakes_in_has_a_heal_spot_where_firered_wakes(tmp_path):
     (spot,) = [s for s in zone["spots"] if s["kind"] == "heal"]
     assert spot == {"id": "made_house:heal:0", "kind": "heal", "cell": [2, 3], "at": [2.5, 0.0, 3.5], "facing": "north"}
     assert not [s for s in make.zone(PLACE, {"floor": "f", "light": "l"})["spots"] if s["kind"] == "heal"]
+
+
+def test_a_made_place_s_trainer_who_looks_at_a_wall_is_turned():
+    fr = dict(PLACE, npcs=[{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY", "movement": "MOVEMENT_TYPE_FACE_LEFT", "trainer_sight": "3"}])
+    assert make.layer(fr, make.zone(fr, {"floor": "f", "light": "l"}))["faces"]["npc:1"] in ("east", "south")
+
+
+def test_a_made_place_s_gate_stands_on_firereds_own_cell_wall_or_not():
+    """Two Island's game corner: the counter a script opens was moved to the floor beside it and the Daddy shut in for good."""
+    field = build({"Made_OnLoad": [("setmetatile", (2, 0), (2, 2), (2, 0), (2, 0)), ("end",)]})
+    place = dict(PLACE, source="Made")
+    assert make.layer(place, make.zone(place, {"floor": "f", "light": "room"}), field)["gates"][0]["cells"] == [[0, 2]]

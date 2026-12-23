@@ -10,7 +10,8 @@ def square(x, z, y=0.0, side=100.0):
 def test_each_part_stands_on_the_cells_its_faces_lie_over():
     got = furniture.of([("made/bm_tv01", square(300, 100)), ("made/bm_shelf01", square(500, 100, side=200.0)), ("made/bm_tv01", square(400, 100))],
                        (1, 0), 8, 6)
-    assert got == [{"name": "made/bm_shelf01", "cells": [[4, 1], [5, 1], [4, 2], [5, 2]]}, {"name": "made/bm_tv01", "cells": [[2, 1], [3, 1]]}]
+    assert got == [{"name": "made/bm_shelf01", "cells": [[4, 1], [5, 1], [4, 2], [5, 2]], "at": [5.0, 0.0, 2.0]},
+                   {"name": "made/bm_tv01", "cells": [[2, 1], [3, 1]], "at": [3.0, 0.0, 1.5]}]
 
 
 def test_what_hangs_high_and_what_has_no_name_is_no_piece():

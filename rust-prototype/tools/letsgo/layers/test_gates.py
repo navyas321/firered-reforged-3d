@@ -65,3 +65,10 @@ def test_a_gate_is_not_set_on_cells_another_script_cell_has():
     named = [[1, 1, 2, 2], [2, 1, 3, 2], [8, 8, 2, 2]]
     got = gates.lay({(1, 1): {0}, (2, 1): {0}}, named, {"spots": [], "cells": rows}, set())
     assert [2, 2] not in got[0]["cells"]
+
+
+def test_a_gate_says_what_is_true_when_it_is_open():
+    walked = {(x, y) for x in range(8) for y in range(8)}
+    when = {(1, 1): {"flag": 7, "set": True}, (2, 1): {"flag": 7, "set": True}, (5, 5): {"trainers": [3, 4]}}
+    got = gates.lay({(1, 1): {1}, (2, 1): {1}, (3, 6): {1}}, [[1, 1, 1, 1], [2, 1, 2, 1], [3, 6, 3, 6]], {"spots": []}, walked, when=when)
+    assert [g.get("opens") for g in got] == [[{"flag": 7, "set": True}], None]

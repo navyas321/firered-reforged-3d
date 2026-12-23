@@ -126,13 +126,21 @@ def _plan(place, made):
     return anchors.Anchored(cells, {s["event"]: s["id"] for s in made["spots"] if "event" in s}, [])
 
 
+def opened_of(place, field):
+    """What opens each cell the place's on-load script shuts (walks.opened), where it has one."""
+    label = "%s_OnLoad" % place.get("source")
+    return walks.opened(field, label, zone_form.fr_grid(place)[0]) if label in field["labels"] else {}
+
+
 def _scripted(place, made, field):
     """(what the walks lay, the place's gates)"""
     if not field:
         return walks.Laid([], [], []), []
     found = walks.read(place, field)
     laid = walks.lay(found, place, zone_form.zone(made), _plan(place, made))
-    return laid, gates.lay(found.tiles, laid.named, made, zone_form.fr_grid(place)[0], place.get("tilesets"))
+    # The grid being FireRed's, what a script sets or opens stands on its own cell, wall or not.
+    laid = laid._replace(named=[[c[0], c[1], c[0], c[1]] for c in sorted({(n[0], n[1]) for n in laid.named})])
+    return laid, gates.lay(found.tiles, laid.named, made, zone_form.fr_grid(place)[0], place.get("tilesets"), opened_of(place, field), exact=True)
 
 
 HOLES = {"icefall_cave_b1f": "icefall_cave_1f"}  # a floor fallen to -> the floor above it (FireRed's hole warps)
@@ -166,7 +174,7 @@ def layer(place, made, field=None):
                for i, b in enumerate(place["behaviors"]) if b in acts.ACTS]  # the grid being FireRed's, each on its own cell
     second = dress2.of(place)
     return {**({"dress2": second} if second else {}), **({"acts": answers} if answers else {}), **({"gates": shut} if shut else {}), "format": 1, "zone": made["zone"], "firered": place["id"], "cells": {k: list(v) for k, v in plan.cells.items()}, "spots": plan.spot_of,
-            "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": {}, "doors_made": [], "pc": None}
+            "unplaced": [], "triggers": [], "walks": laid.walks, "named": laid.named, "stands": [], "trees": [], "faces": checks.faces(place, zone_form.zone(made), plan, zone_form.fr_grid(place)[0]), "doors_made": [], "pc": None}
 
 
 def faults(place, made, field=None, above=None):

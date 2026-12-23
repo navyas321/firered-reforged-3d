@@ -14,9 +14,15 @@ FROM = {0x81: ('r003pc01', 'bookshelf_set'), 0x82: ('t002fs01', 'showcase_01'), 
         0x93: ('t001r0301', 'whiteboard'), 0x94: ('t001r0201', 'bm_picture01'), 0x95: ('r005r0101', 'machine05_01'), 0x97: ('s001r0101', 'wall_moniter4'),
         0x98: ('t001r0301', 'poster'), 0x99: ('r012r0101', 'teaset01_01'), 0x9A: ('r002g0101', 'dustbox01'), 0x9B: ('r002r0101', 'cup01_01'),
         0x9E: ('r005r0101', 'machine05_01'), 0x9F: ('r025r0101', 'toolbox_bottom'), 0x90: ('r012r0101', 'cutting_board'),
+        # the kinds FireRed only reads out, where the place's own model has none: its set, shelf, screen, board or machine
+        0x86: ('r002r0101', 'bm_tv01'), 0xA1: ('r002r0101', 'bm_tv01'), 0x89: ('t001r0301', 'woodshelf'), 0x8B: ('t001r0301', 'woodshelf'),
+        0xA2: ('t001r0301', 'woodshelf'), 0x8A: ('r012r0101', 'kitchenset'), 0x8C: ('r012r0101', 'teaset01_01'), 0x8D: ('s001r0101', 'wall_moniter4'),
+        0xA3: ('s001r0101', 'wall_moniter4'), 0x8E: ('t001r0301', 'whiteboard'), 0x8F: ('t001r0301', 'poster'), 0xA0: ('r005r0101', 'machine05_01'),
         # signs (Center, Mart, Indigo Plateau's two): Pallet's signboard
         **{behavior: ('town001', 'signboard') for behavior in (0x87, 0x88, 0x91, 0x92)}}
-MADE_BY_RULE = {0x96: 'wall_phone'}      # no Let's Go part is named a telephone
+MADE_BY_RULE = {0x96: 'wall_phone',      # no Let's Go part is named a telephone
+                0x20: 'floor_switch', 0x66: 'floor_hole'}      # Victory Road's switches and a boulder's holes: walked floor, no furniture
+IN_THE_FLOOR = (0x20, 0x66)      # these lie in their own cell, facing no way
 SIDES = (((0, 1), 0), ((1, 0), 90), ((-1, 0), 270), ((0, -1), 180))      # the open side looked for, and the turn that faces it
 
 

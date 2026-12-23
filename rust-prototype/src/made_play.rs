@@ -1,12 +1,19 @@
 //! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
+use super::made_material::{Particle, TwoColour};
 use super::move_kit::Kit;
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use firered_native_prototype::made_move::{self, Anchor, Blend, Shot};
+
+/// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
+pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32) -> Anchor {
+    let ahead = battle_stage::facing(side) * Vec3::Z;
+    Anchor { pos: (spot + Vec3::Y * (height * node_height(node))).to_array(), yaw: ahead.x.atan2(ahead.z) }
+}
 use std::collections::HashMap;
 
 /// A Pokemon whose model says no height counts as this tall (metres).
@@ -17,11 +24,65 @@ const AHEAD_M: f32 = 4.;
 #[derive(Component)]
 pub(super) struct MadeSprite;
 
+/// A sprite that wears the two-colour material (beside `MadeSprite`, its own set of entities).
+#[derive(Component)]
+pub(super) struct MadeTwo;
+
+/// An effect model of a made move's, by the step that holds it.
+#[derive(Component)]
+pub(super) struct MadeModel {
+    handle: u32,
+    file: String,
+    /// Its own animation, where it has one, and where that stands (seconds).
+    clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
+    secs: f32,
+}
+
+/// Holds each effect model's own animation at its step's moment: the players come with the scene, a few frames after it.
+pub(super) fn pose(
+    mut c: Commands,
+    models_up: Query<(Entity, &MadeModel)>,
+    children: Query<&Children>,
+    mut players: Query<(&mut AnimationPlayer, Has<AnimationGraphHandle>)>,
+) {
+    for (root, model) in &models_up {
+        let Some((graph, node)) = &model.clip else { continue };
+        for part in children.iter_descendants(root) {
+            let Ok((mut player, worn)) = players.get_mut(part) else { continue };
+            if !worn {
+                c.entity(part).try_insert(AnimationGraphHandle(graph.clone()));
+            }
+            // Past its end it holds its last pose.
+            let active = player.play(*node);
+            active.set_speed(0.);
+            active.seek_to(model.secs);
+        }
+    }
+}
+
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
 pub(super) struct Made {
     quad: Option<Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend), Handle<TwoColour>>,
+}
+
+/// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
+fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
+    let path = format!("letsgo_effects/{}", picture.file);
+    let linear = picture.linear;
+    kit.external
+        .entry(format!("made:{}", picture.file))
+        .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
+        .clone()
+}
+
+/// The size and corner of a cell of a picture's sheet, in shares of the picture.
+fn cell_of(picture: &made_move::Picture, cell: u32) -> (Vec2, Vec2) {
+    let (across, down) = (picture.across.max(1), picture.down.max(1));
+    let size = Vec2::new(1. / across as f32, 1. / down as f32);
+    (size, Vec2::new((cell % across) as f32, (cell / across % down) as f32) * size)
 }
 
 /// The game's numbers for a Pokemon's points are not named: 0 is taken for the ground under it, 2 for its mouth, any other for
@@ -45,16 +106,27 @@ pub(super) fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Made>,
-    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), With<MadeSprite>>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeModel>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<MadeSprite>, Without<MadeTwo>)>,
+    mut twos: ResMut<Assets<TwoColour>>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility), With<MadeTwo>>,
+    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut pokemon: Query<&mut models::Character>,
 ) {
     if !screen.active {
         made.materials.clear();
+        made.two.clear();
     }
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
-        for (e, ..) in &live {
+        for mut ch in &mut pokemon {
+            if ch.pace != 1. || ch.lean != 0. || ch.veiled {
+                (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
+            }
+        }
+        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
             c.entity(e).despawn();
         }
         return;
@@ -67,12 +139,18 @@ pub(super) fn draw(
     });
     let anchor = |who: usize, node: u32| {
         let who = who.min(1);
-        let b = sides[who];
-        let ahead = battle_stage::facing(b) * Vec3::Z;
-        let pos = layout.battler(b) + Vec3::Y * (heights[who] * node_height(node));
-        Anchor { pos: pos.to_array(), yaw: ahead.x.atan2(ahead.z) }
+        anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
     };
-    let frame = look.t * m.rate;
+    let frame = m.frame(look.turn, look.t);
+    // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
+    let stage = m.stage(frame, anchor);
+    for mut ch in &mut pokemon {
+        let who = ch.battle_side().and_then(|b| sides.iter().position(|&s| s == b));
+        let wanted = (who.map_or(1., |w| stage.speed[w]), who.map_or(0., |w| stage.turn[w][0]), ch.is_trainer() && !stage.trainers);
+        if (ch.pace, ch.lean, ch.veiled) != wanted {
+            (ch.pace, ch.lean, ch.veiled) = wanted;
+        }
+    }
 
     // The camera: the game's own where the move has it, the battle's own (as it stands this frame) where it does not.
     let at = m.camera(frame);
@@ -89,11 +167,42 @@ pub(super) fn draw(
     };
     if at.from.is_some() || at.to.is_some() {
         let (from, to) = (pose(at.from), pose(at.to));
-        let k = at.k * at.k * (3. - 2. * at.k);
-        let shake = Vec3::Y * m.shake(frame);
+        let k = if at.smooth { at.k * at.k * (3. - 2. * at.k) } else { at.k };
+        // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
+        let size = m.shake(frame);
+        let axis = m.shake_axis(frame);
+        let ahead = (to.1 - to.0).normalize_or_zero();
+        let along = |bit: u32, way: Vec3| if axis & bit != 0 { way * size } else { Vec3::ZERO };
+        let shake = if axis & 7 == 0 { Vec3::Y * size } else { along(1, Vec3::Y) + along(2, ahead.cross(Vec3::Y).normalize_or_zero()) + along(4, ahead) };
         *camera.0 = Transform::from_translation(from.0.lerp(to.0, k) + shake).looking_at(from.1.lerp(to.1, k) + shake, Vec3::Y);
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
+        }
+    }
+
+    // The effect models: one entity each while its step holds it, its own animation held by `pose`.
+    let standing = m.models(frame, anchor);
+    for (e, was, _) in &models_up {
+        if !standing.iter().any(|s| s.handle == was.handle && s.file == was.file) {
+            c.entity(e).despawn();
+        }
+    }
+    for s in standing {
+        let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
+        match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
+            Some((_, mut was, mut transform)) => {
+                was.secs = s.secs.unwrap_or(0.);
+                *transform = place;
+            }
+            None => {
+                let path = format!("letsgo_effects/{}", s.file);
+                let clip = s.secs.map(|_| {
+                    let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(0).from_asset(path.clone())));
+                    (graphs.add(graph), node)
+                });
+                let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
+                c.spawn((MadeModel { handle: s.handle, file: s.file, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place));
+            }
         }
     }
 
@@ -101,29 +210,48 @@ pub(super) fn draw(
     let turned = camera.0.rotation;
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
     let mut entities = live.iter_mut();
+    let mut entities_two = live_two.iter_mut();
     for s in m.sprites(frame, anchor) {
         let Some(picture) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)).and_then(|e| e.picture.as_ref()) else { continue };
         let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
         if step[3] == 0 {
             continue;
         }
+        let place = Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) };
+        // Two colours are laid on by the own material; subtracting and multiplying ones keep their one colour.
+        if let Some(second) = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) {
+            let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
+            let material = made
+                .two
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend))
+                .or_insert_with(|| {
+                    let image = image_of(&mut kit, &server, picture);
+                    let (size, corner) = cell_of(picture, s.cell);
+                    let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                    let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
+                    let added = if s.blend == Blend::Over { 0. } else { 1. };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(added, 0., 0., 0.) };
+                    twos.add(TwoColour { particle, picture: image })
+                })
+                .clone();
+            match entities_two.next() {
+                Some((_, mut transform, mut worn, mut seen)) => {
+                    *transform = place;
+                    worn.0 = material;
+                    *seen = Visibility::Visible;
+                }
+                None => {
+                    c.spawn((MadeSprite, MadeTwo, Mesh3d(quad.clone()), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                }
+            }
+            continue;
+        }
         let material = made
             .materials
             .entry((picture.file.clone(), s.cell, step, s.blend))
             .or_insert_with(|| {
-                // In the kit's own list, so a grey picture is widened and it is let go with the battle's others.
-                let path = format!("letsgo_effects/{}", picture.file);
-                let image = kit
-                    .external
-                    .entry(format!("made:{}", picture.file))
-                    .or_insert_with(|| {
-                        let linear = picture.linear;
-                        if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) }
-                    })
-                    .clone();
-                let (across, down) = (picture.across.max(1), picture.down.max(1));
-                let size = Vec2::new(1. / across as f32, 1. / down as f32);
-                let corner = Vec2::new((s.cell % across) as f32, (s.cell / across % down) as f32) * size;
+                let image = image_of(&mut kit, &server, picture);
+                let (size, corner) = cell_of(picture, s.cell);
                 let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                 // The material cannot take light away: a subtracting picture darkens by its shape instead.
                 let ([r, g, b], alpha_mode) = match s.blend {
@@ -144,7 +272,6 @@ pub(super) fn draw(
                 })
             })
             .clone();
-        let place = Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) };
         match entities.next() {
             Some((_, mut transform, mut worn, mut seen)) => {
                 *transform = place;
@@ -157,6 +284,9 @@ pub(super) fn draw(
         }
     }
     for (_, _, _, mut seen) in entities {
+        *seen = Visibility::Hidden;
+    }
+    for (_, _, _, mut seen) in entities_two {
         *seen = Visibility::Hidden;
     }
 }

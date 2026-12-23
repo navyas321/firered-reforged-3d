@@ -1,7 +1,7 @@
 {"zone": "t001r0301", "firered": "lab", "from": "pallet", "rows": [
   {"event": "npc:5", "cell": [15, 11]},
   {"event": "npc:6", "cell": [16, 11]},
-  {"event": "npc:7", "cell": [17, 11], "stand": "small stand, made"},
+  {"event": "npc:7", "cell": [17, 11]},
   {"event": "npc:9", "cell": [12, 10]},
   {"event": "npc:10", "cell": [13, 9]},
   {"walk": "PalletTown_ProfessorOaksLab_Movement_OakEnter", "actor": 4, "start": [6, 11],

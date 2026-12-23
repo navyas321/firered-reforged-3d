@@ -61,6 +61,24 @@ def cut(model, placed, door, ground=0.0):
     return dict(model, meshes=meshes, groups=groups), (round(box[0] - door[0], 4), round(box[1] - door[1], 4), round(box[2] - door[0], 4), round(box[3] - door[1], 4))
 
 
+def gate(model, placed, door, ground=0.0):
+    """`cut`'s answer for Let's Go's cave gate at `door`: the parts named `cave_gate` that reach within 3 cells of the door's column."""
+    px = door[0] + 0.5
+    chosen = []
+    for group in model['groups']:
+        if 'cave_gate' not in model['bones'][group['bone']]['name']:
+            continue
+        _, cols = gf2glb.decoded(model['meshes'][group['mesh']])
+        points = [placed(group['bone'], v[:3]) for v in cols[0]]
+        if min(p[0] for p in points) - 3 <= px <= max(p[0] for p in points) + 3:
+            chosen.append((group, points))
+    if not chosen:
+        return None
+    every = [p for _, points in chosen for p in points]
+    covers = (min(p[0] for p in every) - door[0], min(p[2] for p in every) - door[1], max(p[0] for p in every) - door[0], max(p[2] for p in every) - door[1])
+    return dict(model, groups=[group for group, _ in chosen]), tuple(round(v, 4) for v in covers)
+
+
 def covered(at, covers):
     """The cells whose middle the building at door cell `at` covers."""
     x0, z0, x1, z1 = (covers[0] + at[0], covers[1] + at[1], covers[2] + at[0], covers[3] + at[1])

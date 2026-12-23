@@ -38,7 +38,7 @@ A reader passes over keys and kinds it does not know.
 | `move_pos` | who, pos, ease | the body travels to a spot |
 | `move_back`, `move_back_all` | who, ease | back to its place |
 | `turn_to` | who, toward | turns to face |
-| `turn` | who, rot, relative, ease | turns by angles |
+| `turn` | who, rot, relative, ease | turns by angles in degrees: x leans, y turns, z rolls (which way each goes is not read) |
 | `turn_special` | | a turn whose numbers are not read |
 | `scale` | who, scale, relative, ease | the body grows or shrinks |
 | `shake` | who, srate, erate, sdec, edec, axis | the body shakes: strength at start and end, how it dies down |
@@ -48,7 +48,7 @@ A reader passes over keys and kinds it does not know.
 | `knock_back` | who | the target is knocked back |
 | `gauge`, `gauges` | who, visible | the HP bars hidden and shown |
 | `damage` | who | the moment the HP bar moves |
-| `trainers` | visible | the trainers hidden and shown |
+| `trainers` | visible | the trainers hidden and shown (Brilliant Diamond's `TrainerDisp` names one place; taken for all, a reading) |
 | `camera_to` | who, node, pos, look, fov, rate, ease | the camera goes to a place measured from a Pokemon, looking at `look` from the same |
 | `camera_pos` | pos, look, fov, ease, relative | the camera goes to a spot |
 | `camera_reset` | ease, all | back to the battle's view |
@@ -59,7 +59,9 @@ A reader passes over keys and kinds it does not know.
 | `fade_in`, `fade_out` | type; colour, alpha | the whole screen |
 | `background` | visible | the battle's background hidden and shown |
 | `particle` | handle, file | a particle file starts and runs to `to` |
+| `particle_stop` | handle | the particle fires no more; what it has fired lives out its life (until the particle's `to`). Brilliant Diamond's `ParticleStop`. Let's Go's 0x37 is A READING until a look in a video names it: it has no words, and it stands on the track of a particle that is running (321 times inside its frames, never before them) |
 | `particle_place` | handle, who, node, pos, rate, ease | where it stands or travels to |
+| `particle_move` | handle, pos, relative, ease | to a position: on from where it stands (`relative`), else in the field. Brilliant Diamond's `ParticleMovePosition`; Let's Go's 0x39 is taken for its twin by its layout, that of `model_move` (likely) |
 | `particle_scale`, `particle_turn` | handle, scale or rot, relative, ease | |
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
 | `model` | handle, file | an effect model starts |
@@ -98,10 +100,12 @@ not give, or the reader does not know in that game, is left out.
 | `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
 | `bright` | the colour is multiplied by this (Let's Go: likely) |
 | `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`; `arc` radians of the round ones, when not the whole way |
+| `angle`, `length`, `hollow`, `tilt` | Brilliant Diamond's `cone`: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from the edge that is empty, the shape's own turn in radians (z, then x, then y) |
 | `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
+| `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |
 | `alpha`, `alpha_2` | `[[time, a], ...]` |
 | `grow` | `[[time, x, y, z], ...]`: the size's share over a life |
@@ -120,3 +124,10 @@ The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
 | child emitters and emitters that start on another's particles | both | trails of sparks behind sparks are missing |
 | spacing of an emitter that fires as it travels | Let's Go | a trail may be thinner or thicker than the game's |
 | particles drawn as meshes | both | a flat picture where the game throws a solid shape |
+
+### `variant`: what the files show (12-23)
+Let's Go's pairs are (112,113), (110,111), (20,21), (10,13), (22,23); records of every kind carry them, not cameras alone. In
+(112,113), 188 pairs: 80 identical, 51 `camera_to`. Of those 51, the second differs in: pos z 37, pos x 32, pos y 17, look y 13,
+look z 13, fov 7, look x 5, node 4, ease 3, to 2; it stands nearer in 26, farther in 12, as far in 13; lower in 11, higher in 6;
+it is never mirrored as a rule (same side of x in all 51). No field of a record says which plays: the choice is the game's code's.
+The player takes the lower.

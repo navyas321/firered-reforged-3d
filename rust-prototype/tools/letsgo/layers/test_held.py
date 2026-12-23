@@ -83,3 +83,27 @@ def test_a_warp_only_a_script_takes_leads_on_in_both():
     zones = {"z": zone("z", [".."]), "y": zone("y", ["."])}
     layers = [{"zone": "z", "firered": "a", "cells": {"warp:1,0": [1, 0]}}, {"zone": "y", "firered": "b", "cells": {"warp:0,0": [0, 0], "npc:1": [0, 0]}}]
     assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_made_lift_with_no_way_out_of_its_own_is_still_ridden_into():
+    """FireRed's lifts leave by a warp set as they ride: the made zone has no warp event, and the cell named is its own."""
+    lift = "silph_co_elevator"
+    maps = {"a": place("a", ["..."], warps=[{"at": [2, 0], "map": lift, "to": [1, 0]}]), lift: place(lift, ["..."], npcs=[thing(1, 0, 0)])}
+    zones = {"z": zone("z", ["..."]), lift: zone(lift, ["..."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:2,0": [2, 0]}, "doors_made": [{"cell": [2, 0], "to": lift, "event": "warp:2,0"}]},
+              {"zone": lift, "firered": lift, "cells": {"npc:1": [0, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_clerk_behind_a_counter_is_reached_across_it():
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CLERK")])}
+    zones = {"z": zone("z", [".#."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_rock_or_tree_reached_from_its_other_side_is_no_leak_in_itself():
+    maps = {"a": place("a", ["......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE"), thing(2, 3, 0, "OBJ_EVENT_GFX_CUT_TREE")], warps=[{"at": [0, 0], "map": "b", "to": [0, 0]}])}
+    zones = {"z": zone("z", ["......", "......"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [3, 0]}}]
+    assert held.leaks(maps, zones, layers, {}) == {}

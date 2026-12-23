@@ -44,6 +44,7 @@ mod gpu_surface;
 use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
+mod made_material;
 mod made_play;
 mod move_screen;
 use fr3d_app_base::move_kit;
@@ -1433,6 +1434,9 @@ fn main() {
         .add_plugins(MaterialPlugin::<letsgo_material::FieldMaterial>::default())
         .add_plugins(material_moves::MaterialMovesPlugin)
         .add_systems(Startup, letsgo_material::lowered_shader)
+        // A made move's two-colour particles.
+        .add_plugins(made_material::plugin())
+        .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())
         .add_systems(Startup, mosaic::setup)
@@ -1636,6 +1640,7 @@ fn main() {
         .add_systems(PostUpdate, move_look::marks.after(bevy::transform::TransformSystems::Propagate))
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
+        .add_systems(Update, made_play::pose.after(made_play::draw))
         .add_systems(Update, move_look::tint_look_models.after(move_look::models_on_look))
         .init_resource::<pc_screen::PcDraw>()
         .add_systems(Update, pc_screen::update.after(models::update))
