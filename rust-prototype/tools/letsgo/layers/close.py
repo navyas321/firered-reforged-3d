@@ -126,9 +126,8 @@ def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
     got = _holders(case)
-    if not got:
-        return ["nothing of the layer holds it"]
-    now, take = got
+    held_by_nothing = not got  # then only what FireRed has for good can part the ways
+    now, take = got or ([], None)
     layer, ways = case["layer"], case["ways"]
     floor = case["floor"] - set(now)
     groups = []
@@ -137,9 +136,13 @@ def widen_one(case):
             groups.append(set(case["connected"][way]) | {way})
     cells = [set().union(*(ways.get(w, set()) for w in g)) for g in groups]
     at_ways = set().union(*cells) if cells else set()
-    near = {c for c in floor if any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
+    near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
     stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]}
-    weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    shut_for_good = case.get("fr_shut", lambda c: None)
+    if held_by_nothing:
+        weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
+    else:
+        weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
     left, more = [], set()
     for i, mine in enumerate(cells):
         others = set().union(*(c for j, c in enumerate(cells) if j != i)) if len(cells) > 1 else set()
@@ -156,6 +159,9 @@ def widen_one(case):
             if wider is not None:
                 others, got = beyond, wider
         more |= got
+    if held_by_nothing:
+        if not more or any(not shut_for_good(c) for c in more):
+            return ["nothing of the layer holds it"]
     if take is None:  # only people hold it: they move into the gap, FireRed's own things shut the rest
         stood = {c: case.get("fr_shut", lambda c: None)(c) for c in more}
         gaps = sorted(c for c, what in stood.items() if not what)

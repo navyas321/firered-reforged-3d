@@ -132,3 +132,12 @@ def test_ways_that_cannot_be_parted_are_one_side_and_no_thing_is_named_for_it():
     one = case("cut", floor("....."), {"trees": [[4, 0]], "cells": {"npc:2": [3, 0]}}, {"warp:0,0": (0, 0), "warp:1,0": (1, 0)}, {"npc:2": ["warp:0,0"]})
     left = close.widen([one])
     assert [why for _, _, why in left if "npc:2" in why] == [] and left and one["layer"]["cells"]["npc:2"] == [3, 0]
+
+
+def test_where_nothing_of_the_layer_holds_it_what_firered_has_for_good_parts_the_ways():
+    """Route 16's upper lane: FireRed keeps it off the lower one by a fence, which Let's Go's ground does not have."""
+    one = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, fr_shut=lambda c: "fence" if c[0] == 4 else None)
+    assert close.widen([one]) == []
+    assert sorted(tuple(b["cell"]) for b in one["layer"]["blocked"]) == [(4, 0), (4, 1), (4, 2)]
+    open_ground = case("cut", ROOM, {"cells": {}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, fr_shut=lambda c: None)
+    assert close.widen([open_ground]) == [("town", "cut", "nothing of the layer holds it")] and "blocked" not in open_ground["layer"]
