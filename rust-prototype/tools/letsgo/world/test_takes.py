@@ -25,14 +25,24 @@ def said_of(world):
     return said
 
 
-def test_a_sound_world_has_none_and_a_meadow_its_layer_opens_is_walked(tmp_path):
+def test_a_sound_world_has_none(tmp_path):
     put(tmp_path, 'home', ['..', '##'], layer={}, doors=[door((0, 0), 'meadow')])
-    put(tmp_path, 'meadow', ['##'], layer=dict(open=[[0, 0], [1, 0]]), shut=[[0, 0], [1, 0]])
-    put(tmp_path, 'pen', ['##'], shut=[[0, 0]])      # no place of FireRed's: the game takes its start as it is
+    put(tmp_path, 'meadow', ['..'], layer=dict(open=[[1, 0]]))
     assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 0']
     # a zone no place of FireRed's holds is left out by the game and costs nothing: named, not counted
     put(tmp_path, 'closed', ['##'])
     assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 0; left out and no place of FireRed\'s: 1 (closed)']
+
+
+def test_a_zone_walked_only_by_what_its_layer_opens_has_no_start_the_game_takes(tmp_path):
+    """The Safari's meadow (gogo_park01) as it is made: every cell of its ground is in `shut`, its layer opens them all. The game takes
+    the start from `shut` and checks it before any layer applies: it exited at its start with "Blocked spawn gogo_park01"."""
+    put(tmp_path, 'meadow', ['##'], layer=dict(open=[[0, 0], [1, 0]]), shut=[[0, 0], [1, 0]])
+    assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 1 (meadow: its start is not walkable)']
+    # a door on the start's cell is opened before the check
+    put(tmp_path, 'home', ['..'], layer={})
+    put(tmp_path, 'meadow', ['##'], layer=dict(open=[[1, 0]]), shut=[[0, 0]], doors=[door((0, 0), 'home')])
+    assert 'its start' not in said_of(tmp_path)[0]
 
 
 def test_each_fault_is_named_by_its_zone(tmp_path):
