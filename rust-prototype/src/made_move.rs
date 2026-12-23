@@ -573,10 +573,16 @@ impl Made {
                 }
                 // To face the Pokemon the step names, from where the two stand (nothing to do where they stand across from each other).
                 "turn_to" if s.toward.min(1) != who => {
-                    let (from, to) = (anchor(who, 0), anchor(s.toward.min(1), 0).pos);
-                    let way = (to[0] - from.pos[0]).atan2(to[2] - from.pos[2]) - from.yaw;
-                    let way = way.sin().atan2(way.cos());
-                    out.turn[who] = mixed(out.turn[who], [out.turn[who][0], way, out.turn[who][2]]);
+                    let other = s.toward.min(1);
+                    let (from, to) = (anchor(who, 0), anchor(other, 0).pos);
+                    // Where the two have got to by now.
+                    let [x, z] = [0, 2].map(|i| to[i] + out.offset[other][i] - from.pos[i] - out.offset[who][i]);
+                    // (A look on the user alone has both on one spot: it keeps facing as it does.)
+                    let way = if x * x + z * z < 1e-6 { 0. } else { x.atan2(z) - from.yaw };
+                    // The short way round from where it is turned now.
+                    let [lean, now, roll] = out.turn[who];
+                    let by = way - now;
+                    out.turn[who] = mixed(out.turn[who], [lean, now + by.sin().atan2(by.cos()), roll]);
                 }
                 "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
                 "tint" => {
@@ -1231,6 +1237,19 @@ mod tests {
         assert!((m.stage(15., aside).turn[0][1] + eighth / 2.).abs() < 1e-5);
         assert!((m.stage(30., aside).turn[0][1] + eighth).abs() < 1e-5);
         assert_eq!(m.stage(30., aside).turn[1], [0.; 3]);
+        // A look on the user alone has both on one spot: it keeps facing as it does.
+        let itself = |_: usize, _: u32| Anchor { pos: [0., 1., 1.], yaw: std::f32::consts::PI };
+        assert!(m.stage(30., itself).turn[0][1].abs() < 1e-5);
+        // It faces where the other is by then: one that has run past it is behind, and it turns right round.
+        let past = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":0,"to":0,"do":"turn","who":0,"rot":[0,90,0]},
+                {"at":5,"to":5,"do":"move_pos","who":1,"pos":[0,0,600]},
+                {"at":10,"to":10,"do":"turn_to","who":0,"toward":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let turned = past.stage(30., anchor).turn[0][1];
+        assert!((turned.abs() - std::f32::consts::PI).abs() < 1e-4, "{turned}");
     }
 
     #[test]

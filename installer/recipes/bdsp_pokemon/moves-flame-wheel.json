@@ -1,6 +1,6 @@
 {
   "id": "moves-flame-wheel",
-  "areas": "all",
+  "areas": ["moves"],
   "changes": "FLAME WHEEL is read from Brilliant Diamond's own files as Brilliant Diamond made it: its camera, its particles, its effect models and its timing",
   "gains": "FLAME WHEEL with Brilliant Diamond's own camera, particles and timing",
   "at": "2.0.0"

@@ -228,15 +228,15 @@ def needed_bd(game):
         stem = 'ew%03d' % number
         want += [p for p in game.list(assets + 'Battle/btlv/waza/sequence/' + stem) if p.endswith(stem)]
         want += [p for p in game.list(assets + 'Effects/effect/prefab/battle/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
-        want += [p for p in game.list(assets + 'Effects/effmodel/') if p.rsplit('/', 1)[-1].startswith(stem + '_')]
+    want += game.list(assets + 'Effects/effmodel/')     # a move may wear another's model or a common one, and the folder is small
     return want
 
 
-def make(waza, out_dir, manifest):
+def make(waza, out_dir, manifest, moves=MOVES):     # `moves`: others, to look at by hand
     """Writes made/<number>.json for the MOVES from the game's files under `waza`; returns the numbers made. A move whose files do
     not read is left out (it keeps our look) and said."""
     done = []
-    for number in MOVES:
+    for number in moves:
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)

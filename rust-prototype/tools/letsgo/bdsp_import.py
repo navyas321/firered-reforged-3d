@@ -286,7 +286,7 @@ def needed_paths(game):
     return sorted(want)
 
 
-def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None):
+def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, error=None, moves_only=False):
     """Opens the player's game file (and update) in place with bdsp_nsp and writes just the files the stages read into <work>/romfs; returns that
     folder. Nothing is copied or unpacked; the keys stay in memory. Raises InPlaceError."""
     if opener is None or error is None:
@@ -295,7 +295,11 @@ def read_in_place(nsp_path, keys_path, work, update_path=None, opener=None, erro
     dest = os.path.join(work, 'romfs')
     try:
         game = opener(nsp_path, keys_path, update_nsp=update_path)
-        paths = needed_paths(game)
+        if moves_only:
+            from moves import made
+            paths = made.needed_bd(game)
+        else:
+            paths = needed_paths(game)
         written = game.materialize(paths, dest)
     except InPlaceError:
         raise
@@ -341,7 +345,7 @@ def main(argv):
             print(__doc__)
             return 2
         try:
-            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'))
+            read_in_place(opt('--nsp'), opt('--keys'), opt('--work'), opt('--update-nsp'), moves_only='--moves' in flags)
         except InPlaceError as e:
             print('bdsp: ' + str(e))
             return 1
@@ -364,6 +368,10 @@ def main(argv):
         print(__doc__)
         return 2
     romfs, out = args
+    if '--moves' in flags:       # only the moves played as this game made them: no Pokemon is read or made
+        from moves import made
+        print('bdsp: moves played as the game made them: %d' % len(made.make_bd_from(romfs, os.path.join(out, 'letsgo_effects'))), flush=True)
+        return 0
     kinds = parse_kinds(kinds_text)
     import bdsp_unity as bu
     catalog = bu.read_catalog(romfs)
