@@ -277,6 +277,8 @@ mod tests {
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
+            // A leaf with a motion loads its clip (the game's own AnimationPlugin knows the asset).
+            .init_asset::<AnimationClip>()
             .insert_resource(Simulation {
                 went_through: false,
                 free: firered_native_prototype::free::Controller::new(&game),
