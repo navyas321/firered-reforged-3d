@@ -4508,6 +4508,17 @@ mod picture_turn_tests {
         assert!(shader.contains("smoothstep(lg.rim.x, lg.rim.y, 1.0 - ndv)"), "the object's rim by the file's edges");
     }
 
+    /// The standard lighting gives a fully rough face 0.45 of the even light, where the made world's own shading takes it whole: a
+    /// person in a room stood at a third of their colour (the nurse's white cap grey). People are given the rest.
+    #[test]
+    fn a_person_takes_the_even_light_whole_as_the_room_does() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("const AMBIENT_ON_ROUGH: f32 = 0.45;"));
+        let add = shader.split("// A person takes the even light whole.").nth(1).expect("the added light").split('}').next().unwrap();
+        assert!(add.contains("lg.kind == KIND_CHAR") && add.contains("F_POKEMON") && add.contains("!toon"), "people alone: {add}");
+        assert!(add.contains("ambient_color.rgb / lg.light_ref * (1.0 - AMBIENT_ON_ROUGH)"), "{add}");
+    }
+
     #[test]
     fn a_material_s_highlight_picture_is_added_in_its_light_colour_on_the_lit_side() {
         assert_eq!(gleam_of(&serde_json::json!({"gleam": [0.1, 0.2, 0.3, 1.2]})), Vec4::new(0.1, 0.2, 0.3, 1.2));
