@@ -54,8 +54,20 @@ fn map_type(fly_slot: Option<usize>, item: bool) -> town_map::MapType {
     }
 }
 
+/// The player's icon on the town map.
+fn icon_picture(_girl: bool) -> &'static str {
+    "battle/town_map_player_red.png"
+}
+
 #[cfg(test)]
 mod tests {
+    /// region_map.c sPlayerIcon_Red and sPlayerIcon_Leaf: the icon on the town map is the save's player's.
+    #[test]
+    fn the_town_map_s_icon_is_the_save_s_player() {
+        assert_eq!(super::icon_picture(false), "battle/town_map_player_red.png");
+        assert_eq!(super::icon_picture(true), "battle/town_map_player_leaf.png");
+    }
+
     use super::*;
     use town_map::MapType;
 
