@@ -5302,6 +5302,14 @@ mod foam_order_tests {
         assert_eq!(band_bias(0), 0.);
     }
 
+    /// The sea read near its lighter blue: it was lit at the scene's white level itself (LIGHT_REF, 1.2), where every other surface is
+    /// divided by that level and then takes the overall gain (tune.z).
+    #[test]
+    fn water_takes_the_same_light_level_as_every_other_surface() {
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        assert!(shader.contains("out.color = vec4<f32>(water.rgb * (char_light(pbr_input).full / lg.light_ref) * lg.tune.z, water.a);"), "the sea's light level");
+    }
+
     /// Cerulean gym: the glass walkway stands 0.28 over the pool and both are blended; the pool, one wide sheet, was drawn after the
     /// tiles behind its middle and painted them out (dim shapes under a pale pool). Water is drawn before every other blended surface.
     #[test]
