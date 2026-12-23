@@ -2096,6 +2096,8 @@ pub(crate) mod tests {
         let mut game = Game::new(&old, "pallet");
         let mut session = Session::new_game(save.clone(), &mut game, &old);
         session.state.respawn = 2;
+        // A played save has had its first field frame, which is what sets this; a session just made has not.
+        session.actor_initialized = true;
         session.state.events.flag_set(firered_native_prototype::safari::SAFARI_MODE_FLAG);
         (session.state.safari_balls, session.state.safari_steps) = (12, 34);
         session.actors.insert("pallet".into(), vec![firered_native_prototype::actors::Template { local_id: 1, at: Cell(6, 15), movement: 7 }]);
