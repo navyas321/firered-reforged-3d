@@ -871,11 +871,17 @@ pub(super) fn update(
     let want = screen.active && enabled(&p, &stages);
     if want && !state.spawned {
         // Outdoors, where the strip of the world fits, the world is the stage (BS-1): nothing of the far stage is drawn.
-        let set = s.world.maps.iter().find(|m| m.id == s.game.map).map_or(FarSet::Outdoor, far_set);
-        if state.world.is_none() && set != FarSet::Outdoor {
+        let map = s.world.maps.iter().find(|m| m.id == s.game.map);
+        let set = map.map_or(FarSet::Outdoor, far_set);
+        // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
+        let arena = match map {
+            Some(map) if !on_the_field(map) => made_arena(map, s.game.surf.is_some(), &stages.by_map, |n| stages.scenes.contains_key(n)),
+            _ if set != FarSet::Outdoor => None,
+            _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
+        };
+        if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
-        } else if state.world.is_none() {
-            let name = stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into());
+        } else if let (None, Some(name)) = (state.world, arena) {
             let scene = stages.scenes.get(&name).or_else(|| stages.scenes.values().next()).cloned();
             if let Some(scene) = scene {
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
@@ -2180,6 +2186,9 @@ pub(super) fn world_frame(p: &Preferences, s: &Simulation, scenery: &models::Sce
     // Every map: a cave, a tower or a hideout stands the battle on its own floor between its own walls, as a route does (a place with no
     // room for the row gets the far set of its own kind, `far_set`, never the outdoor one).
     let map = s.world.maps.iter().find(|m| m.id == s.game.map)?;
+    if !on_the_field(map) {
+        return None;
+    }
     let red = s.displayed;
     // The way the row runs: towards the foe's person where the map has one, else the way RED faces.
     let facing = if s.free_active && !s.game.script_locked { Vec2::new(s.free.yaw.sin(), s.free.yaw.cos()) } else { Vec2::new(s.game.facing.0 as f32, s.game.facing.1 as f32) };
@@ -2435,13 +2444,22 @@ pub(super) fn strip_census_run(p: Res<Preferences>, s: Res<Simulation>, scenery:
 }
 
 /// Whether a battle may be fought on the field of `map`.
-pub(super) fn on_the_field(_map: &firered_native_prototype::Map) -> bool {
-    true
+pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
+    map.heights.is_empty()
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
-pub(super) fn made_arena(map: &firered_native_prototype::Map, _surfing: bool, by_map: &HashMap<String, String>, _made: impl Fn(&str) -> bool) -> Option<String> {
-    Some(by_map.get(&map.id).cloned().unwrap_or_else(|| "btl_N_grass".into()))
+pub(super) fn made_arena(map: &firered_native_prototype::Map, surfing: bool, by_map: &HashMap<String, String>, made: impl Fn(&str) -> bool) -> Option<String> {
+    // By the kind of place; the first that the install holds.
+    let of_kind: &[&str] = match far_set(map) {
+        FarSet::Room => &[],
+        FarSet::Cave => &["btl_N_cave"],
+        FarSet::Outdoor if surfing => &["btl_N_sea", "btl_N_pond", "btl_N_grass"],
+        FarSet::Outdoor if map.map_type == "MAP_TYPE_TOWN" => &["btl_N_road", "btl_N_grass"],
+        FarSet::Outdoor => &["btl_N_grass"],
+    };
+    let own = by_map.get(&map.id).filter(|n| !surfing && made(n)).cloned();
+    own.or_else(|| of_kind.iter().find(|n| made(n)).map(|n| n.to_string()))
 }
 
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
