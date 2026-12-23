@@ -412,7 +412,8 @@ def test_a_shut_cell_says_the_top_of_what_stands_in_it(tmp_path, monkeypatch):
     zone = dict(origin=[0, 0], width=4, height=3, cells=['....', '.##.', '....'], heights=[[0] * 4] * 3, source=dict(pack='made/up'))
     (tmp_path / 'zones' / 'A.json').write_text(json.dumps(zone))
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
-    assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]])
+    # D-1561: the file also says how high each cell is solid (`solid`), the roof and the table over the walked cell too
+    assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]], solid=[[1, 1, 80], [2, 1, 300], [3, 1, 80]])
 
 
 def test_a_step_of_a_moving_object_is_a_clip_named_start_or_end(tmp_path):
@@ -1301,3 +1302,16 @@ def test_one_piece_is_the_smallest_run_of_a_material_s_faces_that_share_corners(
     found, (mx, mz), low = make_zone.one_piece(model, 'doorway01_com')
     assert found['meshes'][0]['polys'][0]['faces'] == [0, 1, 2] and (mx, mz, low) == (1.5, 1.5, 0.3)
     assert make_zone.one_piece(model, 'no_such') is None
+
+
+def test_a_zone_s_solid_heights_are_read_from_its_written_model_and_its_placed_pieces(tmp_path):
+    world = tmp_path / 'world'
+    (world / 'pieces').mkdir(parents=True)
+    wall = made_land.path_tile(0, [], [dict(name='m', shader='FieldObjectShader', maps=[], switches={}, values={}, colors={})], 0, 1.0)
+    settings = [dict(name='m', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[])]
+    data, _ = make_zone.zone_glb(wall, settings, make_zone.Pictures(str(world), str(tmp_path)), 'piece', {'piece': (0, 0, 1, 1)})
+    (world / 'pieces' / 'a.glb').write_bytes(data)
+    zone = dict(cells=['...', '...'], heights=[[0] * 3] * 2)
+    rows = [dict(model='pieces/a.glb', at=[2.5, 1.5, 0.5], turn=90, scale=[1, 1, 1])]
+    assert make_zone.solid_of(str(world), zone, None, rows) == [[2, 0, 150]]
+    assert make_zone.solid_of(str(world), zone, 'pieces/a.glb', []) == []      # as the zone's own model it lies at the origin, at the floor

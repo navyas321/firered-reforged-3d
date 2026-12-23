@@ -1530,6 +1530,55 @@ def place(zone, pieces, log, shut=None):
     return out, files
 
 
+def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
+    """(shader, three (x, y, z) in cells) of a made .glb's triangles, stood as a piece's row stands it (scaled, turned anticlockwise seen from
+    above, moved to `at`)."""
+    size = struct.unpack_from('<I', data, 12)[0]
+    j, binary = json.loads(data[20:20 + size]), data[28 + size:]
+
+    def values(index):
+        a = j['accessors'][index]
+        view = j['bufferViews'][a['bufferView']]
+        kind, width = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}[a['componentType']]
+        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        start, step = view.get('byteOffset', 0) + a.get('byteOffset', 0), view.get('byteStride') or n * width
+        return [struct.unpack_from('<%d%s' % (n, kind), binary, start + k * step) for k in range(a['count'])]
+    cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    for node in j.get('nodes', []):
+        if 'mesh' not in node:
+            continue
+        off = node.get('translation', (0, 0, 0))
+        for prim in j['meshes'][node['mesh']]['primitives']:
+            material = j['materials'][prim['material']] if 'material' in prim else {}
+            shader = ((material.get('extras') or {}).get('lg') or {}).get('shader') or ''
+            points = []
+            for p in values(prim['attributes']['POSITION']):
+                x, y, z = ((p[i] + off[i]) * scale[i] for i in range(3))
+                points.append((at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos))
+            order = [v[0] for v in values(prim['indices'])]
+            for t in range(0, len(order) - 2, 3):
+                yield shader, [points[i] for i in order[t:t + 3]]
+
+
+def solid_of(world, zone, model, rows):
+    """`solid` of a zone's models/<zone>.json (stand.solids): its own model (`model`, a path in the world folder, or None) and every placed
+    piece of `rows`."""
+    read = {}
+
+    def data(uri):
+        if uri not in read:
+            with open(os.path.join(world, uri), 'rb') as f:
+                read[uri] = f.read()
+        return read[uri]
+
+    def every():
+        if model:
+            yield from made_triangles(data(model))
+        for row in rows:
+            yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
+    return stand.solids(zone['cells'], zone.get('heights'), every()) if zone.get('cells') else []
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -1651,7 +1700,8 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     placed_, worn_dress, taken = placed_ + houses + stall, worn_dress | their_files | stall_files, set(taken) | stocked
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=other['cells']), dress, taken) + placed_
-                        write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())
+                        solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
+                        write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
                     placed_, used = dressed(zone, dress, taken) + placed_, used | worn_dress
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
@@ -1665,8 +1715,10 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if tile:
                         out_there, sea = carried(zone, under, tile)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
-                if placed_ or tops or sea:
-                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}))).encode())
+                solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
+                if placed_ or tops or sea or solid:
+                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
+                                                                                        **({'solid': solid} if solid else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))
