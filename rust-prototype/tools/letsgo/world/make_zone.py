@@ -2542,6 +2542,7 @@ def shown_pieces(zone, world, pieces):
         files |= {uri, *used}
     return rows, files
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
+LAND_BOULDER = 'r023d0101'      # whose boulder stands on a cell the layers shut with rock on land (Route 23's own mountain)
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
 
@@ -2593,6 +2594,9 @@ def made_blocked(rows, zone, pieces, log, hops=None):
 
     out, files, lines = [], set(), {}
     outdoor = zone.get('kind') in ('town', 'route')
+    cells = zone.get('cells') or ()
+    wet = lambda x, z: 0 <= z < len(cells) and 0 <= x < len(cells[z]) and cells[z][x] == '~'
+    dry = lambda x, z: not any(wet(x + dx, z + dz) for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)))
     height = lambda x, z: zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
     for row in rows:
         (x, z), what = row['cell'], row['what']
@@ -2609,6 +2613,14 @@ def made_blocked(rows, zone, pieces, log, hops=None):
             lip = (outdoor or zone.get('kind') == 'cave') and dress('town').get('edges', {}).get('l' if outdoor else 'c', {})
             if lip and lip.get('model'):
                 out.append(dict(model=lip['model'], at=[x + 0.5, round(height(x, z) + lip.get('lift', 0), 4), z + 0.5], turn=turn, scale=[1, 1, 1]))
+                continue
+        if outdoor and what in ('rock', 'made_rock') and dry(x, z):      # on land a boulder: the sea's rocks lie half sunk, splinters in a lawn
+            found = pieces.boulder(LAND_BOULDER, x + z)
+            if found:
+                uri, used, wide, _ = found
+                scale = min(1, round(1 / wide, 4)) if wide else 1
+                out.append(dict(model=uri, at=[x + 0.5, round(height(x, z) - pieces.low.get(uri, 0) * scale, 4), z + 0.5], turn=0, scale=[scale] * 3))
+                files.update([uri, *used])
                 continue
         letter = SHUT_EDGES.get(what)
         if letter and (outdoor or what == 'fence') and dress('town').get('edges', {}).get(letter, {}).get('model'):
