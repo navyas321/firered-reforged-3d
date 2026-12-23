@@ -1284,9 +1284,17 @@ def one_piece(model, material):
     return dict(model, meshes=meshes), (round(mx, 4), round(mz, 4)), round(min(p[1] for p in points), 4)
 
 
+def own_dress(zone):
+    """The dress of the one place the design names a set of its own for (dress.json `places`), else None."""
+    with open(DRESS, encoding='utf-8') as f:
+        return json.load(f).get('places', {}).get(zone.get('zone'))
+
+
 def dress_kind(zone):
     """Which row of dress.json's `kinds` an added place wears: a room by FireRed's second tileset (`tileset`, table `room_sets`), else its kind."""
     kind = zone.get('kind')
+    if own_dress(zone):
+        return own_dress(zone)
     if kind == 'route' and zone.get('zone', '').startswith('safari'):
         return 'safari'
     if kind != 'room' or not zone.get('tileset'):
@@ -1544,7 +1552,7 @@ def made_blocked(rows, zone, pieces, log):
             files.update([made[0], *made[1]])
             continue
         # indoors the room's wall (a gate house is a room too); a cave's own; outdoors a tree is the town's
-        worn_dress = dress('town' if outdoor and what == 'tree' else 'cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room')
+        worn_dress = dress('town' if outdoor and what == 'tree' else own_dress(zone) or ('cave' if outdoor or zone.get('kind') == 'cave' else dress_kind(zone) or 'room'))
         size = worn_dress.get('wall_scale', 1)
         out.append(dict(model=worn_dress['wall'], at=[x + 0.5, round(height(x, z) + worn_dress.get('wall_lift', 0), 4), z + 0.5], turn=0, scale=[size, size, size]))
     for letter, cells in sorted(lines.items()):

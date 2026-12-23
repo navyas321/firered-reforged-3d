@@ -1519,3 +1519,24 @@ def test_a_building_whose_door_is_shut_until_later_has_its_door_where_fire_red_s
     rows, files, _ = make_zone.buildings(zone, {'isle': zone}, Houses(), warps=[[2, 2], [9, 3]])
     assert [r['model'] for r in rows] == ['pieces/house.glb', 'pieces/leaf.glb'] and 'pieces/leaf.glb' in files
     assert rows[1]['at'][0] == 2.5 and 2.0 <= rows[1]['at'][2] <= 3.5 and 'door' not in rows[1]
+
+
+def test_a_place_the_design_names_a_set_for_wears_it_on_floor_and_shut_cells():
+    """Mt. Ember's outside wore Route 1's grass and Rock Tunnel's rock, Icefall's back cave Rock Tunnel's, the Rocket Warehouse a house: the
+    design's rows name Victory Road, Seafoam and the Rocket Hideout."""
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    rows = (('mt_ember_exterior', 'route', 'r023d0101'), ('icefall_cave_back', 'cave', 'r020d0101'), ('rocket_warehouse', 'room', 't007r0801'))
+    for name, kind, own in rows:
+        worn = make_zone.dress_kind(dict(zone=name, kind=kind, tileset='x'))
+        entry = table['kinds'].get(worn, {})
+        assert worn in table['made'] and entry.get('from') == entry.get('rock', {}).get('from') == own, (name, worn)
+
+    class Pieces:
+        made = {('dress', k): (dict(wall='pieces/%s.glb' % k), []) for k in ('cave', 'town', table['places']['mt_ember_exterior'])}
+
+        def piece(self, name, parts=None, opens=False):
+            return None
+
+    out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='boulder_bank')], dict(zone='mt_ember_exterior', kind='route'), Pieces(), print)
+    assert [r['model'] for r in out] == ['pieces/%s.glb' % table['places']['mt_ember_exterior']]
