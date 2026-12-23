@@ -129,6 +129,9 @@ pub struct Picture {
     /// Brilliant Diamond: the picture's across runs along the quad's length (a stretched particle; a reading).
     #[serde(default)]
     pub quarter: bool,
+    /// Brilliant Diamond, with `quarter`: the cells count from the far end (a reading).
+    #[serde(default)]
+    pub reversed: bool,
     /// Brilliant Diamond: `held` (the cell `first` all its life), `random` (one cell a particle); else once through.
     #[serde(default)]
     pub play: String,
@@ -262,8 +265,16 @@ pub struct Emitter {
     pub colour_low: Vec<[f32; 4]>,
     pub colour_2_low: Vec<[f32; 4]>,
     pub alpha_low: Vec<[f32; 2]>,
+    /// The second colour's alpha over a life, and below, its other end.
+    pub alpha_2: Vec<[f32; 2]>,
     pub alpha_2_low: Vec<[f32; 2]>,
     pub colour_pick: bool,
+    /// Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression`).
+    #[serde(default)]
+    pub alpha_gain: bool,
+    /// Brilliant Diamond: the particle's alpha less twice what the picture's lacks of one, texel by texel (`_AlphaExpression`).
+    #[serde(default)]
+    pub alpha_cut: bool,
     /// Brilliant Diamond: what the finished colour and alpha are multiplied by over a life (nothing: white).
     pub tint: Vec<[f32; 4]>,
     pub tint_low: Vec<[f32; 4]>,
@@ -494,6 +505,8 @@ pub struct Sprite {
     pub along: Option<[f32; 3]>,
     /// A mesh with a whole start turn: radians about x, y and z (z, then x, then y), mirrored as its points are.
     pub turn3: Option<[f32; 3]>,
+    /// Its alpha is cut texel by texel (`alpha_cut`).
+    pub cut: bool,
     /// A trail: its points in the world from head to tail with their colours; `size[0]` is its width. Empty: a particle.
     pub strip: Vec<([f32; 3], [f32; 4])>,
 }
@@ -1395,26 +1408,29 @@ impl Made {
                 let high = at_keys(keys, t, 1, 1.);
                 if low.is_empty() { high } else { between(at_keys(low, t, 1, 1.), high) }
             };
+            let gain = || if e.alpha_gain { alpha(&e.alpha_2, &e.alpha_2_low) } else { 1. };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
-            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) } * over[3]];
+            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) * gain() } * over[3]];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
+                // A quarter-turned sheet's cells count from the far end (a reading).
+                let counted = |cell: u32| if p.reversed { cells - 1 - cell } else { cell };
                 let any = (r(8) * cells as f32) as u32 % cells;
                 let from = p.first_random.map(|[low, high]| low + (high - low) * r(8));
-                if p.fps > 0. {
-                    return ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells;
-                }
-                if !p.frames_at.is_empty() || from.is_some() {
+                counted(if p.fps > 0. {
+                    ((from.unwrap_or(0.) * cells as f32) + age * p.fps / 30.) as u32 % cells
+                } else if !p.frames_at.is_empty() || from.is_some() {
                     let at = if p.frames_at.is_empty() { t } else { at_keys(&p.frames_at, t, 1, 0.) };
-                    return ((from.unwrap_or(0.) + at.clamp(0., 0.9999)) * cells as f32) as u32 % cells;
-                }
-                match p.play.as_str() {
-                    "held" => p.first % cells,
-                    "random" => any,
-                    _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
-                    _ => any,
-                }
+                    ((from.unwrap_or(0.) + at.clamp(0., 0.9999)) * cells as f32) as u32 % cells
+                } else {
+                    match p.play.as_str() {
+                        "held" => p.first % cells,
+                        "random" => any,
+                        _ if p.frames > 1 => ((t * p.frames as f32) as u32).min(p.frames - 1) % cells,
+                        _ => any,
+                    }
+                })
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
@@ -1447,7 +1463,7 @@ impl Made {
             let [x, y, _]: [f32; 3] = std::array::from_fn(|a| three[a][0] * (1. - three[a][1] * r(16 + a as u32)));
             [x, -y, -turn]
         });
-        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, strip: Vec::new() };
+        let sprite = Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), long], rgba, cell, turn, blend: e.blend, second, combine, screen: self.screen, along: flight.map(|f| f.0), turn3, cut: e.alpha_cut, strip: Vec::new() };
         if let Some(trail) = &e.trail {
             // Back along its own way to where it was that long ago, and no further than its birth.
             let strip: Vec<([f32; 3], [f32; 4])> = (0..STRIP)
@@ -1467,7 +1483,7 @@ impl Made {
                 })
                 .collect();
             let wide = sprite.size[0] * trail.width;
-            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, ..sprite.clone() });
+            out.push(Sprite { strip, size: [wide, wide], rgba: [1.; 4], second: None, combine: Combine::Product, along: None, turn3: None, cut: false, ..sprite.clone() });
         }
         // Past its life only a trail that stays is left.
         if e.draw != "none" && age < life {
@@ -2737,6 +2753,29 @@ mod tests {
         assert_eq!((of(r#","fps":15"#, 0.), of(r#","fps":15"#, 6.), of(r#","fps":15"#, 18.)), (0, 3, 1));
         let own = of(r#","first_random":[0.5,0.5]"#, 0.);
         assert_eq!(own, 4);
+    }
+
+    /// A quarter-turned sheet (a stretched particle) counts its cells from the far end: a falling curve shows the whole flame first.
+    #[test]
+    fn a_quarter_sheets_cells_count_from_its_far_end() {
+        let of = |more: &str, frame: f32| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"picture":{{"file":"p","across":8,"down":1,"frames":8,"frames_at":[[0,1],[1,0]]{more}}}}}"#)).sprites(frame, anchor)[0].cell;
+        assert_eq!((of("", 0.), of("", 19.)), (7, 0));
+        assert_eq!((of(r#","reversed":true"#, 0.), of(r#","reversed":true"#, 19.)), (0, 7));
+    }
+
+    /// `_AlphaExpression` ComboAMulA0MulA1: the second colour's alpha multiplies the alpha too.
+    #[test]
+    fn a_second_alpha_over_one_makes_a_faint_picture_solid() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.2]],"alpha_2":[[0,4]]{more}}}"#)).sprites(0., anchor)[0].rgba[3];
+        assert!((of("") - 0.2).abs() < 1e-6, "not asked: the second alpha is not used");
+        assert!((of(r#","alpha_gain":true"#) - 0.8).abs() < 1e-6);
+    }
+
+    /// `_AlphaExpression` ComboAMinusOneMinusA0MulTwo: the sprite says so, and the particle's own shader cuts it texel by texel.
+    #[test]
+    fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
+        let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].cut;
+        assert_eq!((of(""), of(r#","alpha_cut":true"#)), (false, true));
     }
 
     #[test]

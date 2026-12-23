@@ -44,6 +44,9 @@ def merge(move, records, manifest):
                 # the manifest holds a picture's stem
                 e['picture'] = {'file': 'pictures/%s.png' % first['file'], 'across': first.get('across') or 1, 'down': first.get('down') or 1,
                                 'frames': first.get('frames') or 1}
+                # A sheet that repeats both ways is a grain: what shapes a mesh that wears it is in its further pictures.
+                if first.get('wrap') == ['repeat', 'repeat'] and sum(1 for s in slots if s.get('file')) > 1:
+                    e['picture']['tiles'] = True
                 mask = shaper(slots)
                 if mask:
                     e['picture']['mask'] = mask
@@ -236,6 +239,51 @@ def shape(picture, mask, info, out_dir):
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
 
+def square_ends(files, out_dir):
+    """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
+    strip and cuts nothing, so the streak ends square (seen: Karate Chop)."""
+    from PIL import Image, ImageChops
+    for emitters in files.values():
+        for e in emitters:
+            if 'trail' not in e or not e.get('picture'):
+                continue
+            with Image.open(os.path.join(out_dir, e['picture']['file'])) as img:
+                red, green, blue, alpha = img.convert('RGBA').split()
+            if e.get('blend') == 'add':                         # added light: black shows nothing
+                alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+            width, height = alpha.size
+            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            if any(alpha.crop(side).getextrema()[1] > 127 for side in sides):
+                e['trail'] = {**e['trail'], 'solid_edge': True}
+
+
+def open_cards(files, out_dir):
+    """Marks each flat particle of `files` whose picture still shows at the border of a cell: its card's straight edges are seen
+    (the shape is another picture's, not read). A mesh has its own shape and a trail its own rule (`square_ends`)."""
+    from PIL import Image, ImageChops
+    for emitters in files.values():
+        for e in emitters:
+            picture = e.get('picture')
+            if not picture or 'mesh' in e or 'trail' in e or e.get('draw') == 'stretched':    # a streak's ends are its own shape
+                continue
+            with Image.open(os.path.join(out_dir, picture['file'])) as img:
+                red, green, blue, alpha = img.convert('RGBA').split()
+            # added or taken light: black shows nothing, where the picture's own colour is the one drawn
+            if e.get('blend') in ('add', 'subtract') and not e.get('mix') and e.get('combine') not in ('mix', 'add'):
+                alpha = ImageChops.multiply(alpha, ImageChops.lighter(ImageChops.lighter(red, green), blue))
+            across, down = picture.get('across', 1), picture.get('down', 1)
+            if picture.get('quarter'):                  # its cells are the picture's own, turned
+                across, down = down, across
+            width, height = alpha.width // across, alpha.height // down
+            shows = 127 if e.get('alpha_cut') else 32   # the cut takes what is under half
+            sides = ((0, 0, 1, height), (width - 1, 0, width, height), (0, 0, width, 1), (0, height - 1, width, height))
+            for x in range(across):
+                for y in range(down):
+                    cell = alpha.crop((x * width, y * height, (x + 1) * width, (y + 1) * height))
+                    if any(cell.crop(side).getextrema()[1] > shows for side in sides):
+                        e['open_card'] = True
+
+
 def split(numbers, lets_go_has, diamond_has):
     """(Let's Go's, Brilliant Diamond's, ours) of the game's move `numbers`: a move Let's Go made is Let's Go's, any other that
     Brilliant Diamond made is its, the rest keep our look (the owner's rule)."""
@@ -254,10 +302,10 @@ STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
 DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
-                   'colour_2_low', 'alpha_2_low', 'colour_pick',
-                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
+                   'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut',
+                   'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
-        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied')
+        'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied', 'alpha_gain', 'alpha_cut')
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
 PLAYS_CHILDREN = True
 # Whether Let's Go's trail parts (`trail_part`, moves/lg_particles.py TRAILS) are read for certain. Their emitters' own names say
@@ -269,9 +317,18 @@ NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable'
 
 
 # THE ONE SWITCH for Setup's list: 'three', the test moves above (D-1522); 'gated', every move of each game's own that the gate passes
-# (`lacks`), written by that rule and by no list (the player plays whatever made file is there). It stays 'three' until the three
-# read well.
-SETUP_MOVES = 'three'
+# (`lacks`), written by that rule and by no list (the player plays whatever made file is there). It is 'gated': the gate holds
+# every move with a kind of effect the player does not draw as its file says, and such a move keeps our look whole.
+SETUP_MOVES = 'gated'
+
+
+# The numbers the game has a move for: FireRed's 1 to 354 and the moves Modern adds above them (not every number).
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'effects-moves.json'), encoding='utf-8') as _f:
+    GAMES_MOVES = frozenset(int(k) for k in json.load(_f)['moves'])
+
+
+def of_the_game(numbers):
+    return [n for n in numbers if n in GAMES_MOVES]
 
 
 def bd_numbers(names, lets_go):
@@ -280,11 +337,12 @@ def bd_numbers(names, lets_go):
     if SETUP_MOVES == 'three':
         return BD_MOVES
     has = {int(m.group(1)) for m in (re.fullmatch(r'ew(\d{3})', n) for n in names) if m}
-    return tuple(sorted(has - set(lets_go)))
+    return tuple(of_the_game(sorted(has - set(lets_go))))
 
 
 def prune(out_dir, game, kept):
-    """Takes away the made files of `game`'s moves that are not in `kept`: an older run's list leaves no move playing."""
+    """Takes away the made files of `game`'s moves that are not in `kept` (an older run's list leaves no move playing), then the
+    game's sounds that no made file left names: a held move's waves are written while it is read."""
     folder = os.path.join(out_dir, 'made')
     for name in os.listdir(folder) if os.path.isdir(folder) else ():
         stem, kind = os.path.splitext(name)
@@ -293,6 +351,19 @@ def prune(out_dir, game, kept):
                 mine = json.load(f).get('move', {}).get('game') == game
             if mine:
                 os.remove(os.path.join(folder, name))
+    sounds = os.path.join(folder, 'sounds')
+    if not os.path.isdir(sounds):
+        return
+    played = set()
+    for name in os.listdir(folder):
+        if name.endswith('.json'):
+            with open(os.path.join(folder, name), encoding='utf-8') as f:
+                for step in json.load(f).get('move', {}).get('steps', ()):
+                    played.update(wave.rsplit('/', 1)[-1] for wave in step.get('waves', ()))
+    prefix = {'letsgo': 'lg-', 'bdsp': 'bd-'}[game]
+    for name in os.listdir(sounds):
+        if name.startswith(prefix) and name not in played:
+            os.remove(os.path.join(sounds, name))
 
 
 def own_clip(step, steps):
@@ -346,6 +417,10 @@ def lacks(move, files, models, states=None):
                 out.add('fires as it travels, spacing unknown')
             if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
+            if e.get('open_card'):
+                out.add('a card open at its edge')
+            if 'mesh' in e and e.get('picture', {}).get('tiles'):
+                out.add('a mesh whose picture tiles')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')
@@ -360,7 +435,7 @@ def lacks(move, files, models, states=None):
 def not_drawn(e):
     """What the player would leave out of one emitter."""
     from . import bd_particles
-    out = {"an emitter's %s is not read" % name for name in e.get('unread', ()) if name in bd_particles.HOLDS}
+    out = {"an emitter's %s is not read" % name for name in e.get('unread', ()) if bd_particles.holds(name)}
     if e.get('draw') and e['draw'] not in DRAWN:
         out.add('an emitter drawn %s is not drawn' % e['draw'])
     if e.get('combine') and e['combine'] not in DRAWN:
@@ -369,9 +444,11 @@ def not_drawn(e):
     out.update('%s is not played' % key for key in ASKS if key in e and key not in DRAWN)
     if picture.get('quarter') and 'quarter' not in DRAWN:
         out.add('quarter is not played')
-    out.update('a sheet\'s %s is not played' % key for key in ('frames_at', 'first_random', 'fps') if key in picture and key not in DRAWN)
+    out.update('a sheet\'s %s is not played' % key for key in ('reversed', 'frames_at', 'first_random', 'fps') if key in picture and key not in DRAWN)
     if 'trail' in e and 'trail' not in DRAWN:
         out.add('a drawn trail is not played')
+    if e.get('trail', {}).get('solid_edge'):
+        out.add('a trail on a picture solid to its edge')
     if picture.get('play') and picture['play'] not in DRAWN:
         out.add('a sheet %s is not played' % picture['play'])
     return out
@@ -444,7 +521,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                     e = emitters[i] = dict(e)
                     name, (across, down) = e.pop('texture', None), e.pop('sheet', (1, 1))
                     linear = e.pop('linear', False)
-                    cells = {k: e.pop(k) for k in ('quarter', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
+                    cells = {k: e.pop(k) for k in ('quarter', 'reversed', 'play', 'first', 'frames_at', 'first_random', 'fps') if k in e}
                     if name:
                         rel = 'made/pictures/bd-%s.png' % name
                         images[name].save(os.path.join(out_dir, rel))
@@ -460,6 +537,8 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
         if grids is not None:
             from . import bd_particles
             bd_particles.settle(files, grids)
+        square_ends(files, out_dir)
+        open_cards(files, out_dir)
         if gated and lacks(move, files, models):
             continue
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
@@ -582,7 +661,7 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
     returns the numbers made. A move whose files do not read is left out (it keeps our look) and said."""
     setups, gated = moves is None, moves is None and SETUP_MOVES == 'gated'
     if setups:
-        moves = sorted(int(k) for k in manifest['moves']) if gated else MOVES
+        moves = of_the_game(sorted(int(k) for k in manifest['moves'])) if gated else MOVES
     done = []
     for number in moves:
         try:
@@ -609,6 +688,8 @@ def make(waza, out_dir, manifest, moves=None, sounds=None):     # `moves`: other
             made['looks'] = looks_of(made['models'], manifest.get('models', {}), lambda source: materials_of(waza, source))
             made['states'] = states_of(made['models'], manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
+            square_ends(made['files'], out_dir)
+            open_cards(made['files'], out_dir)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'lg')
         except Exception as e:                          # the move keeps our look; Setup goes on

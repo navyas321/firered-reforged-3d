@@ -34,15 +34,11 @@ def test_a_sound_world_has_none(tmp_path):
     assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 0; left out and no place of FireRed\'s: 1 (closed)']
 
 
-def test_a_zone_walked_only_by_what_its_layer_opens_has_no_start_the_game_takes(tmp_path):
-    """The Safari's meadow (gogo_park01) as it is made: every cell of its ground is in `shut`, its layer opens them all. The game takes
-    the start from `shut` and checks it before any layer applies: it exited at its start with "Blocked spawn gogo_park01"."""
+def test_a_zone_walked_only_by_what_its_layer_opens_is_taken(tmp_path):
+    """The Safari's meadow: the game exited on its start until it opened or moved such a start itself (world_zone.rs `started`), so it is no
+    fault of the made world now."""
     put(tmp_path, 'meadow', ['##'], layer=dict(open=[[0, 0], [1, 0]]), shut=[[0, 0], [1, 0]])
-    assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 1 (meadow: its start is not walkable)']
-    # a door on the start's cell is opened before the check
-    put(tmp_path, 'home', ['..'], layer={})
-    put(tmp_path, 'meadow', ['##'], layer=dict(open=[[1, 0]]), shut=[[0, 0]], doors=[door((0, 0), 'home')])
-    assert 'its start' not in said_of(tmp_path)[0]
+    assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 0']
 
 
 def test_each_fault_is_named_by_its_zone(tmp_path):
@@ -52,7 +48,7 @@ def test_each_fault_is_named_by_its_zone(tmp_path):
     put(tmp_path, 'shut', ['##'], layer={}, shut=[[0, 0]])
     put(tmp_path, 'odd', ['.?'], layer={})
     assert said_of(tmp_path) == ['world: zones the game would refuse or choke on: 5 (blocked: 1 door cell blocked; home: 1 door to no zone, 1 door arriving past; '
-                                 'none: left out, no cell of it is walked; odd: left out, no cell is written so; shut: its start is not walkable, no walked cell)']
+                                 'none: left out, no cell of it is walked; odd: left out, no cell is written so; shut: no walked cell)']
 
 
 def test_a_zone_the_game_cannot_read_from_its_index_is_left_out(tmp_path):
