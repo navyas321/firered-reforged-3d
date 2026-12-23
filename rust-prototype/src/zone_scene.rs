@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves};
+use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, Side};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -46,6 +46,24 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
         }
     }
     sheets
+}
+
+/// How far the water is carried past a side that ends in sea, in cells: well past what the camera sees of it.
+const SEA_OUT: i32 = 48;
+
+/// The water past the sides `sides` of the made zone `m` (FORM.md's `sea`), at the height of the sea on those sides: a strip the
+/// whole width of each, and the corner where two of them meet. The ground the maker carries out and down lies over it.
+pub(super) fn sea_out(m: &firered_native_prototype::Map, sides: &[Side]) -> Option<(f32, Vec<(i32, i32)>)> {
+    let (w, h) = (m.width() as i32, m.height() as i32);
+    let has = |side| sides.contains(&side);
+    let on = |x: i32, z: i32| (has(Side::West) && x == 0) || (has(Side::East) && x == w - 1) || (has(Side::North) && z == 0) || (has(Side::South) && z == h - 1);
+    let level = water(m).into_iter().filter(|(_, cells)| cells.iter().any(|&(x, z)| on(x, z))).map(|(level, _)| level).reduce(f32::min)?;
+    let reaches = |v: i32, len: i32, low: Side, high: Side| if v < 0 { has(low) } else if v >= len { has(high) } else { true };
+    let cells = (-SEA_OUT..h + SEA_OUT).flat_map(|z| (-SEA_OUT..w + SEA_OUT).map(move |x| (x, z)))
+        .filter(|&(x, z)| !(0..w).contains(&x) || !(0..h).contains(&z))
+        .filter(|&(x, z)| reaches(x, w, Side::West, Side::East) && reaches(z, h, Side::North, Side::South))
+        .collect();
+    Some((level, cells))
 }
 
 /// A made zone's model or piece, with the tag of the place it was drawn for (`presentation::map_tag`): the place's scenery
