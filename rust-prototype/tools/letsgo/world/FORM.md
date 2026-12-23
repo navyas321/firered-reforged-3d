@@ -12,6 +12,7 @@ All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `as
 | `lights.json` | world reader | the light sets |
 | `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
 | `models/<zone>.glb` | world maker | the zone's model |
+| `models/<zone>.anim.json` | world maker | if the zone's source moves its materials: the game's scene animation file (`scene_anim.rs`: `frames`, `fps`, `materials`), naming only materials `models/<zone>.glb` wears |
 | `models/<zone>.json` | world maker | if the maker places shared pieces: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}]}` |
 | `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 

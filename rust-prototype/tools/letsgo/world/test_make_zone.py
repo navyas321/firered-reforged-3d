@@ -6,6 +6,7 @@ import struct
 from PIL import Image
 
 import make_zone
+from test_material_anim import build, clip, track
 
 
 def png(colour):
@@ -216,3 +217,26 @@ def test_a_zone_that_cannot_be_made_is_named_and_the_others_are_made(tmp_path, m
     said = []
     assert make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=said.append) == ['A']
     assert any(line == 'world: X refused: FileNotFoundError: no such pack' for line in said)
+
+
+def test_a_room_s_moving_materials_lie_beside_its_model_as_the_game_reads_them(tmp_path, monkeypatch):
+    model, settings, boxes = made_up()
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    moves = track('Tex01_Translate_U', 3, [0.0, 1.0], [0, 99])
+    files = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'hall'
+    files.mkdir(parents=True)
+    (files / 'm.gfbanm').write_bytes(clip([('wall', [moves], []), ('not_drawn', [moves], [])]))
+    (files / 'door.gfbanm').write_bytes(build({0: ('tab', {1: ('I', 100), 2: ('I', 30)})}))      # bones only: no material table
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    for name, source in (('A', 'hall/m'), ('D', 'hall/door')):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, source=dict(room=source))))
+    said = []
+    assert make_zone.make_world(str(tmp_path / 'romfs'), str(world), str(tmp_path), log=said.append) == ['A', 'D']
+    side = json.loads((world / 'models' / 'A.anim.json').read_text())
+    assert (side['frames'], side['fps'], list(side['materials'])) == (100, 30, ['wall'])      # only what a mesh of the zone wears
+    assert not (world / 'models' / 'D.anim.json').exists()
+    assert any('bones only' in line for line in said) and not any('refused' in line for line in said)
+    record = json.loads((world / '.made' / 'A.json').read_text())
+    assert 'models/A.anim.json' in record['sizes']
