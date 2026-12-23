@@ -29,6 +29,9 @@ pub struct Step {
     pub variant: u32,
     pub srate: f32,
     pub erate: f32,
+    pub on: u32,
+    pub relative: u32,
+    pub rot: [f32; 3],
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -89,6 +92,12 @@ pub struct Emitter {
     /// Radians at birth, and the share they may fall short.
     pub rotation: f32,
     pub rotation_random: f32,
+    /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
+    /// starts over.
+    pub rate: f32,
+    pub more_bursts: Vec<[f32; 2]>,
+    #[serde(rename = "loop")]
+    pub again: bool,
     pub colour: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
@@ -227,6 +236,45 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
     keys[keys.len() - 1][value]
 }
 
+/// The particles an emitter that starts at `start` has fired by `frame` and that may still live, as (their number, when born).
+/// Nothing is fired after `last`.
+fn births(e: &Emitter, start: f32, frame: f32, last: f32) -> Vec<(u32, f32)> {
+    let cycle = if e.again && e.duration > 0. { e.duration } else { f32::INFINITY };
+    let until = frame.min(last.max(start));
+    let mut out = Vec::new();
+    let mut c = if cycle.is_finite() { ((frame - start - e.life) / cycle).floor().max(1.) as u32 - 1 } else { 0 };
+    loop {
+        let base = if c == 0 { start } else { start + c as f32 * cycle };
+        if base > until {
+            break;
+        }
+        let mut fire = |index: u32, born: f32, count: u32| {
+            if born <= until && frame - born < e.life {
+                out.extend((0..count).map(|i| (c * 100_000 + index + i, born)));
+            }
+        };
+        if e.count > 0. || e.rate <= 0. {
+            let waves = if e.every > 0. { (e.duration.max(1.) / e.every).ceil() as u32 } else { 1 };
+            for wave in 0..waves {
+                fire(wave * 1009, base + wave as f32 * e.every.max(0.), (e.count.round() as u32).max(1));
+            }
+        }
+        for (b, [at, count]) in e.more_bursts.iter().enumerate() {
+            fire(50_000 + b as u32 * 1009, base + at, count.round() as u32);
+        }
+        if e.rate > 0. {
+            for k in 0..(e.duration * e.rate).ceil() as u32 {
+                fire(70_000 + k, base + k as f32 / e.rate, 1);
+            }
+        }
+        if !cycle.is_finite() {
+            break;
+        }
+        c += 1;
+    }
+    out
+}
+
 impl Made {
     pub fn parse(text: &str) -> Result<Made, String> {
         let file: File = serde_json::from_str(text).map_err(|e| e.to_string())?;
@@ -264,6 +312,14 @@ impl Made {
             let to = match s.what.as_str() {
                 "camera_to" => Some(Shot { who: s.who, node: s.node, eye: s.pos, look: s.look, fov: s.fov }),
                 "camera_reset" => None,
+                // Beside (or instead of) the camera before it; over the battle's own it says nothing we can place.
+                "camera_pos" => match now.to {
+                    Some(was) => {
+                        let beside = |a: [f32; 3], b: [f32; 3]| if s.relative != 0 { std::array::from_fn(|i| a[i] + b[i]) } else { b };
+                        Some(Shot { eye: beside(was.eye, s.pos), look: beside(was.look, s.look), fov: if s.fov > 0. { s.fov } else { was.fov }, ..was })
+                    }
+                    None => continue,
+                },
                 _ => continue,
             };
             let k = if s.to > s.at { ((frame - s.at) / (s.to - s.at)).clamp(0., 1.) } else { 1. };
@@ -299,8 +355,16 @@ impl Made {
             let Some(emitters) = self.files.get(&s.file) else { continue };
             let origin = |f: f32| {
                 let place = self.steps.iter().rev().find(|p| p.what == "particle_place" && p.handle == s.handle && p.at <= f);
-                let yaw = place.map_or(anchor(0, 0).yaw, |p| anchor(p.who, p.node).yaw);
-                let world = self.along("particle_place", s.handle, f, |p| anchor(p.who, p.node).place(p.pos), anchor(0, 0).pos);
+                let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
+                let turned = held("particle_turn").map_or(0., |p| p.rot[1].to_radians());
+                let yaw = place.map_or(anchor(0, 0).yaw, |p| anchor(p.who, p.node).yaw) + turned;
+                let mut world = self.along("particle_place", s.handle, f, |p| anchor(p.who, p.node).place(p.pos), anchor(0, 0).pos);
+                // A shaking emitter goes from side to side.
+                if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
+                    let k = (f - q.at) / (q.to - q.at).max(1.);
+                    let size = (q.srate + (q.erate - q.srate) * k) * if (f / 2.) as u32 % 2 == 0 { 1. } else { -1. };
+                    world = Anchor { pos: world, yaw }.place([size, 0., 0.]);
+                }
                 (world, yaw)
             };
             for (n, e) in emitters.iter().enumerate() {
@@ -311,54 +375,45 @@ impl Made {
     }
 
     fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), out: &mut Vec<Sprite>) {
-        let start = s.at + e.delay;
-        let waves = if e.every > 0. { (e.duration.max(1.) / e.every).ceil() as u32 } else { 1 };
-        // Only the waves that can still be alive are looked at.
-        let first = if e.every > 0. { ((frame - start - e.life) / e.every).floor().max(0.) as u32 } else { 0 };
+        let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
         let scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
         let mut alive = 0;
-        for wave in first..waves {
-            let born = start + wave as f32 * e.every.max(0.);
-            if born > frame {
-                break;
+        for (index, born) in births(e, s.at + e.delay, frame, s.to) {
+            let r = |d: u32| roll(s.handle, n as u32, index, d);
+            let life = e.life * (1. - e.life_random * r(0));
+            let age = frame - born;
+            if life <= 0. || age >= life || alive >= MOST {
+                continue;
             }
-            for i in 0..(e.count.round() as u32).max(1) {
-                let r = |d: u32| roll(s.handle, n as u32, wave * 1009 + i, d);
-                let life = e.life * (1. - e.life_random * r(0));
-                let age = frame - born;
-                if life <= 0. || age >= life || alive >= MOST {
-                    continue;
-                }
-                alive += 1;
-                let t = age / life;
-                // Where it is born and the way out of the emitter, the same all its life.
-                let (from, way) = birth(&e.shape, e.arc, [r(1), r(2), r(3), r(10)]);
-                let (run, fell) = travel(e.drag, age);
-                let local: [f32; 3] = std::array::from_fn(|a| {
-                    let speed = way[a] * e.speed + e.direction[a] * e.push;
-                    scale[a] * (from[a] * e.radius[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
-                });
-                let (world, yaw) = origin(if e.follows { frame } else { born });
-                let pos = Anchor { pos: world, yaw }.place(local);
-                let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
-                let bright = if e.bright > 0. { e.bright } else { 1. };
-                let colour = |a: usize| at_keys(&e.colour, t, a, 1.) * bright;
-                let rgba = [colour(1), colour(2), colour(3), at_keys(&e.alpha, t, 1, 1.)];
-                let cell = e.picture.as_ref().map_or(0, |p| {
-                    let cells = (p.across * p.down).max(1);
-                    if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
-                });
-                let spin = e.spin + (r(11) - 0.5) * e.spin_random;
-                let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
-                out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend });
-            }
+            alive += 1;
+            let t = age / life;
+            // Where it is born and the way out of the emitter, the same all its life.
+            let (from, way) = birth(&e.shape, e.arc, [r(1), r(2), r(3), r(10)]);
+            let (run, fell) = travel(e.drag, age);
+            let local: [f32; 3] = std::array::from_fn(|a| {
+                let speed = way[a] * e.speed + e.direction[a] * e.push;
+                scale[a] * (from[a] * e.radius[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
+            });
+            let (world, yaw) = origin(if follows { frame } else { born });
+            let pos = Anchor { pos: world, yaw }.place(local);
+            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
+            let bright = if e.bright > 0. { e.bright } else { 1. };
+            let colour = |a: usize| at_keys(&e.colour, t, a, 1.) * bright;
+            let rgba = [colour(1), colour(2), colour(3), at_keys(&e.alpha, t, 1, 1.)];
+            let cell = e.picture.as_ref().map_or(0, |p| {
+                let cells = (p.across * p.down).max(1);
+                if p.frames > 1 { ((t * p.frames as f32) as u32).min(p.frames - 1) % cells } else { (r(8) * cells as f32) as u32 % cells }
+            });
+            let spin = e.spin + (r(11) - 0.5) * e.spin_random;
+            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
+            out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend });
         }
     }
 }
 
 /// The moves that are played as their games made them, by the game's name for them and the number of Setup's file (the test moves,
-/// D-1522: JUMP KICK and FLAMETHROWER of Let's Go).
-pub const MOVES: [(&str, u32); 2] = [("MOVE_JUMP_KICK", 26), ("MOVE_FLAMETHROWER", 53)];
+/// D-1522: JUMP KICK and FLAMETHROWER of Let's Go, FLAME WHEEL of Brilliant Diamond).
+pub const MOVES: [(&str, u32); 3] = [("MOVE_JUMP_KICK", 26), ("MOVE_FLAMETHROWER", 53), ("MOVE_FLAME_WHEEL", 172)];
 
 static MADE: std::sync::OnceLock<HashMap<&'static str, Made>> = std::sync::OnceLock::new();
 
