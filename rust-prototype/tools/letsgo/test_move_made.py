@@ -530,3 +530,15 @@ def test_a_mesh_worn_with_a_sheet_that_tiles_holds_its_move():
     assert 'a mesh whose picture tiles' in made.lacks(move, {'f': files[:1]}, {})
     assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': files[1:]}, {})
     assert 'a mesh whose picture tiles' not in made.lacks(move, {'f': [{'picture': {'file': 'x', 'tiles': True}}]}, {})
+
+
+def test_a_streak_stretched_along_its_way_is_not_an_open_card(tmp_path):
+    """Number 175 was seen right at full size with a stretched streak whose picture runs to the ends of its cell: a streak's ends are
+    its own shape."""
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.new('RGBA', (8, 8), (255, 255, 255, 200)).save(tmp_path / 'pictures' / 'p.png')
+    picture = {'file': 'pictures/p.png', 'across': 1, 'down': 1}
+    emitters = [{'picture': picture, 'draw': 'stretched'}, {'picture': picture}]
+    made.open_cards({'a': emitters}, str(tmp_path))
+    assert [bool(e.get('open_card')) for e in emitters] == [False, True]
