@@ -463,3 +463,13 @@ def test_one_a_box_s_script_walks_stands_by_it_however_far_fire_red_has_him():
     cells = {"npc:8": (14, 4), "trigger:4,3": (2, 1)}
     assert anchors.by_boxes(fr, dict(cells), walked, grid, [], (1, 4), ()) == []
     assert anchors.by_boxes(fr, cells, walked, grid, [], (1, 4), (), scenes={(4, 3): {8}}) == ["npc:8"] and cells["npc:8"] == (8, 1)
+
+
+def test_a_keeper_behind_a_counter_stands_where_let_s_go_s_own_keeper_does():
+    """Pewter's Center: Let's Go's nurse stands on the line between two cells, under the emblem; her cell's middle is half a cell right of it."""
+    place = {"npcs": [{"local_id": 1, "graphics": "OBJ_EVENT_GFX_NURSE"}, {"local_id": 2, "graphics": "OBJ_EVENT_GFX_CLERK"},
+                      {"local_id": 3, "graphics": "OBJ_EVENT_GFX_BOY"}, {"local_id": 4, "graphics": "OBJ_EVENT_GFX_CLERK"}]}
+    spots = [{"id": "n", "cell": [9, 5], "at": [9.0, 0.0, 5.5]}, {"id": "c", "cell": [3, 3], "at": [3.5, 0.0, 3.5]},
+             {"id": "b", "cell": [1, 1], "at": [1.0, 0.0, 1.5]}, {"id": "m", "cell": [6, 6], "at": [6.0, 0.0, 6.5]}]
+    cells = {"npc:1": (9, 5), "npc:2": (3, 3), "npc:3": (1, 1), "npc:4": (7, 6)}  # the last was moved off his spot
+    assert anchors.keepers_off(place, cells, {"npc:1": "n", "npc:2": "c", "npc:3": "b", "npc:4": "m"}, spots) == {"npc:1": [-0.5, 0.0]}
