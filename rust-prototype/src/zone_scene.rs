@@ -426,13 +426,13 @@ pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity
                 before.entry(e).or_insert_with(|| now.cloned());
                 // (the hour's haze writes its colour every frame: the zone's is written after it)
                 if now.is_none_or(|n| n.color != want.color || format!("{:?}", n.falloff) != format!("{:?}", want.falloff)) {
-                    c.entity(e).insert(want);
+                    c.entity(e).try_insert(want);
                 }
             }
             None => {
                 if let Some(was) = before.remove(&e) {
                     match was {
-                        Some(was) => c.entity(e).insert(was),
+                        Some(was) => c.entity(e).try_insert(was),
                         None => c.entity(e).remove::<DistanceFog>(),
                     };
                 }
