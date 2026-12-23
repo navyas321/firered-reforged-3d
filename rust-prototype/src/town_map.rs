@@ -241,10 +241,16 @@ pub fn player_icon(world: &World, map_id: &str, position: (i32, i32), escape: Op
     let town = world.town_map.as_ref().ok_or("the world has no town map")?;
     let find = |id: &str| world.maps.iter().find(|m| m.id == id).ok_or_else(|| format!("no map {id}"));
     let here = find(map_id)?;
+    // A made zone's cell is shown where FireRed's own cell of it lies: the box is divided by FireRed's map.
+    let own = |m: &crate::Map, x: i32, y: i32| {
+        let made = world.laid.as_deref().and_then(|laid| laid.firered_at(&m.id, Cell(x, y)));
+        made.map_or((x, y, m.width(), m.height()), |(c, w, h)| (c.0, c.1, w, h))
+    };
     let via = |warp: Option<&(String, Cell)>, what: &str| -> Result<(String, i32, i32, usize, usize), String> {
         let (id, cell) = warp.ok_or_else(|| format!("map {map_id} ({}) needs the {what}, which this game does not have", here.map_type))?;
         let m = find(id)?;
-        Ok((m.region_section.clone(), cell.0, cell.1, m.width(), m.height()))
+        let (x, y, w, h) = own(m, cell.0, cell.1);
+        Ok((m.region_section.clone(), x, y, w, h))
     };
     let (section, x, y, width, height) = match here.map_type.as_str() {
         "MAP_TYPE_UNDERGROUND" | "MAP_TYPE_UNKNOWN" => via(escape, "escape warp")?,
@@ -257,7 +263,10 @@ pub fn player_icon(world: &World, map_id: &str, position: (i32, i32), escape: Op
                 via(dynamic, "dynamic warp")?
             }
         }
-        _ => (here.region_section.clone(), position.0, position.1, here.width(), here.height()),
+        _ => {
+            let (x, y, w, h) = own(here, position.0, position.1);
+            (here.region_section.clone(), x, y, w, h)
+        }
     };
     let [bx, by, bw, bh] = *town.boxes.get(&section).ok_or_else(|| format!("section {section} has no box in sMapSectionDimensions"))?;
     if bw <= 0 || bh <= 0 {

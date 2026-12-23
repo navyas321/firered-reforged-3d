@@ -175,6 +175,8 @@ pub struct Laid {
     sizes: HashMap<String, (i32, i32)>,
     /// Each of those zones' own cells (its grid's rows, ' ' not its own).
     own: HashMap<String, Vec<String>>,
+    /// By FireRed place: its own map's width and height.
+    fr: HashMap<String, (usize, usize)>,
     /// The places whose second grid stands under the first: their zones do not walk into each other.
     stacked: std::collections::HashSet<String>,
     /// A zone that holds two places: the id each place's cells go by while they are laid, with those cells (`split_shared`).
@@ -374,6 +376,13 @@ impl Laid {
     pub fn firered_cell(&self, place: &str, at: Cell) -> Cell {
         let back: Option<Vec<(Cell, Cell)>> = self.known.get(place).map(|k| k.iter().map(|(from, to)| (*to, *from)).collect());
         back.and_then(|k| plan_cell(&k, at)).unwrap_or(at)
+    }
+
+    /// The cell `at` of a laid `place` as FireRed's own cell, inside FireRed's map, with that map's size; None for a place not laid.
+    pub fn firered_at(&self, place: &str, at: Cell) -> Option<(Cell, usize, usize)> {
+        let &(w, h) = self.fr.get(place)?;
+        let c = self.firered_cell(place, at);
+        Some((Cell(c.0.clamp(0, w as i32 - 1), c.1.clamp(0, h as i32 - 1)), w, h))
     }
 
     /// Where FireRed's cell `at` of `place` lies on its zone; `at` itself for a place that is not laid.
@@ -1139,7 +1148,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     let mut sizes = HashMap::new();
     let (mut own, mut stacked) = (HashMap::new(), std::collections::HashSet::new());
     let parts = join_cut(&mut world, &mut layers, &mut heal, &mut sizes, &mut own, &mut stacked);
-    let mut laid = Laid { layers, parts, sizes, own, stacked, shared, ..Default::default() };
+    let fr = layers.iter().filter_map(|l| present.maps.iter().find(|m| m.id == l.firered)).map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
+    let mut laid = Laid { layers, parts, sizes, own, stacked, shared, fr, ..Default::default() };
     for map in &mut world.maps {
         let zone = map.id.clone();
         for warp in &mut map.warps {
