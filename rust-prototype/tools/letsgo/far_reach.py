@@ -119,7 +119,7 @@ def run(out, mids, maps_, log=print):
             continue
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', []) if not e.get('fills') and e['path'].endswith('.glb')]
         units.append((mid, [f for f in files if os.path.exists(f)], len(fm['tiles'][0]), len(fm['tiles'])))
-    for mid, reach, lawn in par.run_ordered(unit, units, memory=True, gate='far', longest_first=size, unit_key=lambda u: 'far:' + u[0]):
+    for mid, reach, lawn in par.run_ordered(unit, units, memory=True, gate='far', longest_first=size, unit_key=lambda u: 'far:' + u[0], again_alone=True):
         if not reach:
             continue
         hpath = os.path.join(out, mid + '_height.json')

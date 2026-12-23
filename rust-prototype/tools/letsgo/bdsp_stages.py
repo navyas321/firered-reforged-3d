@@ -12,12 +12,14 @@ Stages:
   S3  the per-kind table (scale, walk and run speed) and the hit-frame table, read by name (BD-18, BD-19).
   S4  the manifest entry of a kind, in the shape of Let's Go's (slice-models.json), merged in the kinds' order (BD-20).
 """
+import glob
 import hashlib
 import json
 import os
 import shutil
 
 import bdsp_reader as br
+import goes_on
 
 # ---- S1: variants ----
 
@@ -360,6 +362,37 @@ def put_folder(folder, files):
         raise
     if os.path.isdir(old):
         shutil.rmtree(old)
+
+
+# D-1454: a Setup that was stopped goes on from every model that is whole. The record is the rooms' own (goes_on.py): written after the model's files,
+# with each file's size. Records stand in <models>/.made as bd-<key> until a run ends with every model made.
+
+def stamp_of(what):
+    """What one model is made from (its table rows and numbers) in one string. Nothing of the importer's own code is in it: kept work outlives a
+    new version (D-1457), and the kinds a version changes are named by its Setup rows (goes_on.rs bd_begin)."""
+    return hashlib.sha256(json.dumps(what, sort_keys=True, default=repr).encode('utf-8')).hexdigest()
+
+
+def keep(models, name, of, result):
+    """The record of the model in <models>/<name>, whose files are all written: `result` is what it adds to the run."""
+    if goes_on.on():
+        made = dict(rooms={'of': of, 'result': result}, scaled={}, walls={}, left={}, copies=[], unbound={})
+        goes_on.record(models, 'bd-' + name, made, {name + '/' + f for f in os.listdir(os.path.join(models, name))})
+
+
+def kept(models, name, of):
+    """What a run before made of this model and recorded, when every file of it still agrees; else None: it is made."""
+    got = goes_on.read(models, 'bd-' + name) if goes_on.on() else None
+    return got[0]['rooms']['result'] if got and got[0]['rooms'].get('of') == of else None
+
+
+def forget(models):
+    """Every model is made: no record of this importer's goes on into the game."""
+    records = os.path.join(models, goes_on.RECORDS)
+    for path in glob.glob(os.path.join(glob.escape(records), 'bd-*')):
+        os.remove(path)
+    if os.path.isdir(records) and not os.listdir(records):
+        os.rmdir(records)
 
 
 def dumps(manifest):

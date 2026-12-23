@@ -378,7 +378,13 @@ def make_people(romfs, out, bu, log=print):
     entries, failed = [], {}
     for cls in CLASSES:
         try:
+            of = st.stamp_of(list(cls))
+            stood = st.kept(models, cls[1], of)
+            if stood:
+                entries.append(stood['entry'])
+                continue
             entries.append(make_person(romfs, models, cls, bu, bm.own_height, st.measured_fields))
+            st.keep(models, cls[1], of, dict(entry=entries[-1]))
             log('bdsp: person %s made' % cls[1])
         except Exception as ex:      # one person is listed, never fatal
             failed[cls[1]] = '%s: %s' % (type(ex).__name__, ex)

@@ -220,13 +220,22 @@ def write_balls(romfs, models):
     """Writes models/ball_<key>/ball_<key>.glb for each of the seven balls. Returns (manifest entries, {key: why it failed}, {key: report}).
     A sequence that cannot be read fails every ball, named; one ball that cannot be read fails only that ball."""
     import bdsp_reader as br
+    import bdsp_stages as st
     entries, failed, reports = [], {}, {}
-    try:
-        spans = role_spans({s: read_sequence(romfs, s) for s in ('ee101', 'ee102', 'ee103', 'ee104', 'ee105')})
-    except BallError as e:
-        return [], {'ball_' + key: 'sequences: %s' % e for _, key in BALLS}, {}
+    of = {'ball_' + key: st.stamp_of([n, key]) for n, key in BALLS}
+    stood = {name: st.kept(models, name, of[name]) for name in of}
+    spans = None
+    if not all(stood.values()):
+        try:
+            spans = role_spans({s: read_sequence(romfs, s) for s in ('ee101', 'ee102', 'ee103', 'ee104', 'ee105')})
+        except BallError as e:
+            return [], {'ball_' + key: 'sequences: %s' % e for _, key in BALLS}, {}
     for n, key in BALLS:
         name = 'ball_' + key
+        if stood[name]:
+            entries.append(stood[name]['entry'])
+            reports[name] = stood[name]['report']
+            continue
         try:
             sk, meshes, materials, chosen, rep = read_ball(romfs, n, spans)
             data, clips = br.write_model(sk, meshes, materials, chosen)
@@ -238,6 +247,7 @@ def write_balls(romfs, models):
             entries.append(dict(key=name, file='models/%s/%s.glb' % (name, name), sha256=hashlib.sha256(data).hexdigest(), source='bdsp',
                                 bdsp_bundle='Characters/objects/ob02%02d_00' % n, clips=sorted(chosen), clip_speed=[0, 0, 0], moves='static'))
             reports[name] = dict(rep, clips=clips)
+            st.keep(models, name, of[name], dict(entry=entries[-1], report=reports[name]))
         except Exception as e:
             failed[name] = '%s: %s' % (type(e).__name__, e)
     return entries, failed, reports
