@@ -2507,7 +2507,18 @@ pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfi
 }
 
 /// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
-pub(super) fn hold_reveal(_parts: Query<&SceneRoot, With<StagePart>>, _server: Res<AssetServer>, _scenes: Res<Assets<Scene>>, _director: ResMut<super::battle_director::Director>) {}
+pub(super) fn hold_reveal(parts: Query<&SceneRoot, With<StagePart>>, server: Res<AssetServer>, scenes: Res<Assets<Scene>>, mut director: ResMut<super::battle_director::Director>) {
+    use bevy::asset::RecursiveDependencyLoadState::Failed;
+    let hold = parts.iter().any(|root| {
+        let id = root.0.id();
+        // A scene the server never loaded (made in code) is in once the store holds it.
+        let made = server.get_load_state(id).is_none() && scenes.contains(id);
+        !(made || server.is_loaded_with_dependencies(id) || matches!(server.get_recursive_dependency_load_state(id), Some(Failed(_))))
+    });
+    if director.player.hold_reveal != hold {
+        director.player.hold_reveal = hold;
+    }
+}
 
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
 /// outdoor one under a roof of rock).

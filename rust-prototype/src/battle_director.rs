@@ -2354,7 +2354,9 @@ impl Player {
         let speedup = 1.;
         let before = self.t;
         self.last_step = (dt, speedup);
-        self.t += dt * speedup;
+        if !(self.hold_reveal && self.t == 0. && matches!(beat, Beat::Fx(Fx::Wipe | Fx::WhiteFade))) {
+            self.t += dt * speedup;
+        }
         let done = match &beat {
             Beat::Fx(fx) => {
                 let k = (self.t / fx.secs()).min(1.);
