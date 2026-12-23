@@ -395,3 +395,35 @@ def test_a_shut_cell_says_the_top_of_what_stands_in_it(tmp_path, monkeypatch):
     (tmp_path / 'zones' / 'A.json').write_text(json.dumps(zone))
     make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
     assert json.loads((tmp_path / 'models' / 'A.json').read_text()) == dict(pieces=[], tops=[[1, 1, 80]])
+
+
+def test_a_step_of_a_moving_object_is_a_clip_named_start_or_end(tmp_path):
+    motions = tmp_path / 'bin' / 'field' / 'model' / 'anm'
+    motions.mkdir(parents=True)
+    for step in ('_anime01_start', '_anime01_end'):
+        (motions / ('gate_door02%s.gfbanm' % step)).write_bytes(door_clip([('j', rot_track([0, 6], [0.0, 1.0]))], frames=7))
+    (motions / 'gate_door02_wait01_loop.gfbanm').write_bytes(b'one still frame, not read')
+    assert sorted(make_zone.motions_of(str(tmp_path), 'gate_door02.gfbmdl')) == ['end', 'start']
+
+
+def test_a_room_s_own_moving_part_turns_about_its_joint_in_the_zone_s_cells(tmp_path, monkeypatch):
+    corners = [(500, 0, 100), (600, 0, 100), (500, 0, 200)]
+    data = b''.join(struct.pack('<3f2f4B', x, y, z, 0.25, 0.75, 1, 0, 0, 0) for x, y, z in corners)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=11, fmt=3, count=4)]
+    model = dict(textures=['brick'], materials=[dict(name='wall', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part(), dict(part((500, 0, 100)), name='fan')],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='wall', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='brick', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    motions = tmp_path / 'romfs' / 'bin' / 'field' / 'model' / 'made'
+    motions.mkdir(parents=True)
+    (motions / 'made_00.gfbanm').write_bytes(door_clip([('fan', rot_track([0, 30], [0.0, 1.0]))], frames=31))
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'zones' / 'B.json').write_text(json.dumps(dict(origin=[4, 0], width=4, height=4, source=dict(room='made/made_00'))))
+    said = []
+    make_zone.make_world(str(tmp_path / 'romfs'), str(tmp_path), str(tmp_path), log=said.append)
+    j, rows = read((tmp_path / 'models' / 'B.glb').read_bytes())
+    node, = j['nodes']
+    assert node['name'] == 'fan' and node['translation'] == [1.0, 0.0, 1.0]      # the joint, in the zone's own cells
+    assert rows(j['meshes'][0]['primitives'][0]['attributes']['POSITION'])[0] == (0.0, 0.0, 0.0)
+    assert [a['name'] for a in j['animations']] == ['loop'] and not [line for line in said if 'not written' in line]
