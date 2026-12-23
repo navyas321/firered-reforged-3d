@@ -45,6 +45,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
         match drawing(folder, made, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
+                let model = format!("models/{made}.glb");
+                let pieces = placed.iter().filter(|p| p.file != model).count();
+                let missing = if pieces == placed.len() { " (no such file)" } else { "" };
+                eprintln!("[zones] {zone}: {model}{missing}, {pieces} pieces placed");
                 for p in placed {
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
