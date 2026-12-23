@@ -120,6 +120,8 @@ pub struct Emitter {
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
+    /// Brilliant Diamond: particles a unit of the emitter's own way, where it fires as it travels.
+    pub per_unit: f32,
     pub more_bursts: Vec<[f32; 2]>,
     #[serde(rename = "loop")]
     pub again: bool,
@@ -337,6 +339,32 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
     keys[keys.len() - 1][value]
 }
 
+/// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
+/// (their number, when born). `at` gives where the emitter stands at a frame.
+fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3]) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    let end = frame.min(last.max(start));
+    let end = if e.again { end } else { end.min(start + e.duration) };
+    if e.per_unit <= 0. || end <= start {
+        return out;
+    }
+    let (mut before, mut was, mut gone, mut fired) = (start, at(start), 0., 0u32);
+    while before < end {
+        let now = (before + 1.).min(end);
+        let there = at(now);
+        let way = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT * e.per_unit;
+        while (fired as f32) + 1. <= gone + way + 1e-3 && (fired as usize) < 10 * MOST {
+            let born = before + (now - before) * ((fired as f32 + 1. - gone) / way).clamp(0., 1.);
+            if frame - born < e.life {
+                out.push((90_000 + fired, born));
+            }
+            fired += 1;
+        }
+        (before, was, gone) = (now, there, gone + way);
+    }
+    out
+}
+
 /// The particles an emitter that starts at `start` has fired by `frame` and that may still live, as (their number, when born).
 /// Nothing is fired after `last`.
 fn births(e: &Emitter, start: f32, frame: f32, last: f32) -> Vec<(u32, f32)> {
@@ -354,7 +382,7 @@ fn births(e: &Emitter, start: f32, frame: f32, last: f32) -> Vec<(u32, f32)> {
                 out.extend((0..count).map(|i| (c * 100_000 + index + i, born)));
             }
         };
-        if e.count > 0. || e.rate <= 0. {
+        if e.count > 0. || (e.rate <= 0. && e.per_unit <= 0.) {
             let waves = if e.every > 0. { (e.duration.max(1.) / e.every).ceil() as u32 } else { 1 };
             for wave in 0..waves {
                 fire(wave * 1009, base + wave as f32 * e.every.max(0.), (e.count.round() as u32).max(1));
@@ -600,7 +628,9 @@ impl Made {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
         let scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
         let mut alive = 0;
-        for (index, born) in births(e, s.at + e.delay, frame, s.to) {
+        let mut fired = births(e, s.at + e.delay, frame, s.to);
+        fired.extend(trail(e, s.at + e.delay, frame, s.to, &|f| origin(f).0));
+        for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
@@ -863,6 +893,23 @@ mod tests {
         assert_eq!((of(6., 0), of(50., 0)), (4, 5));
         assert_eq!((of(22., 1), of(26., 1)), (1, 0));
         assert_eq!((of(4., 2), of(5., 2)), (2, 5));
+    }
+
+    #[test]
+    fn an_emitter_that_fires_as_it_travels_leaves_a_particle_every_so_far() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":100,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":10,"to":30,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,200]}]},
+              "files":{"f":[{"duration":60,"life":100,"size":[5,5,5],"per_unit":0.02}]}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.sprites(10., anchor).is_empty());
+        // It goes 2 m, a particle each half metre, each left where the emitter was.
+        let mut at: Vec<f32> = m.sprites(40., anchor).iter().map(|s| s.pos[2]).collect();
+        at.sort_by(f32::total_cmp);
+        assert_eq!(at.len(), 4, "{at:?}");
+        assert!(at.iter().zip([-1.5, -1., -0.5, 0.]).all(|(a, b)| (a - b).abs() < 1e-4), "{at:?}");
     }
 
     #[test]
