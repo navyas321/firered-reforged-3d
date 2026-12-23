@@ -40,3 +40,10 @@ def test_a_window_keeps_every_setting_for_the_material_code(tmp_path):
     _, m, _ = material(tmp_path, 'FieldWindowShader', ['Texture01', 'EmissionMap'], values={'Emissive_Intensity': 2.0}, switches={'EmissionMap': True})
     held = m['extras']['lg_world']
     assert held['values']['Emissive_Intensity'] == 2.0 and [x['slot'] for x in held['maps']] == ['Texture01', 'EmissionMap'] and held['maps'][1]['texture'] >= 0
+
+
+def test_water_with_its_two_colours_says_to_draw_in_them(tmp_path):
+    j, _ = draws(tmp_path, 'FieldWaterShader01', [('WaterNetTex01', 'n')], colors={'Base_Color1': (0.0, 0.2, 0.9, 1.0), 'Base_Color2': (0.0, 0.3, 1.0, 1.0)})
+    lg = j['materials'][0]['extras']['lg']
+    assert lg['water_own'] == 1 and lg['deep_color'][:3] == [0.0, 0.2, 0.9] and lg['base_color'][:3] == [0.0, 0.3, 1.0]
+    assert 'water_own' not in draws(tmp_path, 'FieldWaterShader01', [('WaterNetTex01', 'n')])[0]['materials'][0]['extras']['lg']
