@@ -892,3 +892,34 @@ def test_a_floor_switch_and_a_boulder_s_hole_are_stood_flat_in_their_own_walked_
         box, _ = box_of(tmp_path / piece['model'])
         assert box[3] <= 0.08 and -0.5 <= box[0] and box[1] <= 0.5 and not [line for line in said if 'nothing made' in line]
 
+
+
+def test_every_cell_the_layers_shut_has_the_thing_it_names_standing_on_it(tmp_path, monkeypatch):
+    """A layer's `blocked` rows were read by nobody: a shut cell with nothing on it, an unseen wall (49 of them on the laid places)."""
+    edge = lambda name, length: dict(model='pieces/%s.glb' % name, length=length, top=0, lift=0.0, line=True)
+    town = dict(floor={}, wall='pieces/tree.glb', wall_scale=0.5, wall_lift=0.1, edges=dict(b=edge('hedge', 1), f=edge('fence', 2), w=edge('rocks', 2)))
+    cave = dict(floor={}, wall='pieces/cavewall.glb')
+    monkeypatch.setattr(make_zone, 'kind_dress', lambda romfs, world, work, kind: (cave if kind == 'cave' else town, set()))
+    rows = [('fence', 0, 0), ('fence', 1, 0), ('fence', 2, 0), ('rock', 4, 0), ('made_rock', 4, 1), ('bush', 0, 2), ('wall', 2, 2), ('wall', 3, 2), ('tree', 5, 2)]
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(blocked=[dict(cell=[x, z], what=w) for w, x, z in rows[:5]],
+                                                               also=[dict(blocked=[dict(cell=[x, z], what=w) for w, x, z in rows[5:]])])))
+    asked = make_zone.asked_of(str(tmp_path), 'z')
+    assert [what for what, _ in asked] == ['blocked'] * len(rows)
+
+    def stood(kind):
+        pieces = make_zone.Pieces('no romfs', str(tmp_path), str(tmp_path))
+        made, _ = make_zone.make_things(asked, dict(zone='z', kind=kind, source=dict(pack='made/up')), None, None, None, pieces, str(tmp_path), lambda line: None)
+        cells = {}
+        for row in made:
+            name, (x, _, z) = row['model'][len('pieces/'):-len('.glb')], row['at']
+            length = dict(hedge=1, fence=2, rocks=2).get(name)
+            long = round(row['scale'][0] * length) if length else 1
+            for i in range(long):
+                d = i - (long - 1) / 2
+                cells[(int(x + d), int(z)) if not row['turn'] else (int(x), int(z + d))] = name
+        return cells
+    out = stood('town')
+    assert [out.get((x, z)) for _, x, z in rows] == ['fence'] * 3 + ['rocks'] * 2 + ['hedge'] * 3 + ['tree']
+    inside = stood('cave')
+    assert [inside.get((x, z)) for _, x, z in rows] == ['fence'] * 3 + ['cavewall'] * 6
