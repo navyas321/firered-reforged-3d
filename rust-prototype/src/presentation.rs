@@ -6918,6 +6918,13 @@ pub(super) fn rebuild(
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
     }); }
+    if zone {
+        for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
+            ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
+            spawn_pond_sheets(&mut c, &a, &mut meshes, &super::zone_scene::water(s.world.map(&id)), &id, "zone");
+        }
+        ORIGIN.with(|v| v.set(Vec3::ZERO));
+    }
     if let (true, Some(zones)) = (zone, &zones) {
         super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref());
     }
