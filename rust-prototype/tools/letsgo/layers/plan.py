@@ -160,7 +160,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
     laid = walks.lay(found_walks, place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, gates.lay(found_walks.tiles, laid.named, data[zone_id], walked))
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets")))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
