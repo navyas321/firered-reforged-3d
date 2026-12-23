@@ -573,10 +573,16 @@ impl Made {
                 }
                 // To face the Pokemon the step names, from where the two stand (nothing to do where they stand across from each other).
                 "turn_to" if s.toward.min(1) != who => {
-                    let (from, to) = (anchor(who, 0), anchor(s.toward.min(1), 0).pos);
-                    let way = (to[0] - from.pos[0]).atan2(to[2] - from.pos[2]) - from.yaw;
-                    let way = way.sin().atan2(way.cos());
-                    out.turn[who] = mixed(out.turn[who], [out.turn[who][0], way, out.turn[who][2]]);
+                    let other = s.toward.min(1);
+                    let (from, to) = (anchor(who, 0), anchor(other, 0).pos);
+                    // Where the two have got to by now.
+                    let [x, z] = [0, 2].map(|i| to[i] + out.offset[other][i] - from.pos[i] - out.offset[who][i]);
+                    // (A look on the user alone has both on one spot: it keeps facing as it does.)
+                    let way = if x * x + z * z < 1e-6 { 0. } else { x.atan2(z) - from.yaw };
+                    // The short way round from where it is turned now.
+                    let [lean, now, roll] = out.turn[who];
+                    let by = way - now;
+                    out.turn[who] = mixed(out.turn[who], [lean, now + by.sin().atan2(by.cos()), roll]);
                 }
                 "scale" => out.scale[who] = mixed(out.scale[who], s.scale.unwrap_or([1.; 3])),
                 "tint" => {
