@@ -1,7 +1,7 @@
 //! By hand: the story's steps walked over the world the game's loader makes, by the game's own movement (`route::step`). No window, no game.
 //! FR3D_STORY names the steps' file ({"reset": [flag], "moved": [[place, local id]], "steps": [{name, place, who, held, hide, show, edges}]}),
 //! FR3D_WORLD_ZONES the made world (without it FireRed's own maps are walked). A step that does not walk is printed and fails the test.
-use crate::{EAST, MB_WATERFALL, NORTH, SOUTH, WEST, World, route, world_zone};
+use crate::{Cell, EAST, MB_WATERFALL, NORTH, SOUTH, WEST, World, route, world_zone};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -72,7 +72,7 @@ fn reach(world: &World, starts: &[route::At], held: &HashSet<String>, edges: &[(
 }
 
 /// The ways into `place`, and what the walk had beside each: the fault's cause is read off it.
-fn ways_into(world: &World, seen: &HashSet<route::At>, place: &str) -> Vec<String> {
+fn ways_into(world: &World, seen: &HashSet<route::At>, place: &str, depth: u8) -> Vec<String> {
     let mut out = Vec::new();
     for map in &world.maps {
         for w in map.warps.iter().filter(|w| w.map == place) {
@@ -87,6 +87,15 @@ fn ways_into(world: &World, seen: &HashSet<route::At>, place: &str) -> Vec<Strin
                 .collect();
             let cells = seen.iter().filter(|a| a.map == map.id).count();
             out.push(format!("    way in from {} {:?} ({cells} cells of it walked): {}", map.id, w.at, near.join("; ")));
+            if cells == 0 && depth < 3 {
+                out.extend(ways_into(world, seen, &map.id, depth + 1));
+            }
+        }
+        if map.joined.iter().any(|(other, _)| other == place) {
+            let walked: Vec<Cell> = seen.iter().filter(|a| a.map == map.id).map(|a| a.cell).collect();
+            let (x, y): (Vec<i32>, Vec<i32>) = walked.iter().map(|c| (c.0, c.1)).unzip();
+            let span = |v: &[i32]| format!("{:?}..{:?}", v.iter().min(), v.iter().max());
+            out.push(format!("    {place} is joined to {} ({} cells walked, x {}, y {})", map.id, walked.len(), span(&x), span(&y)));
         }
     }
     out
@@ -165,7 +174,7 @@ fn the_story_walks_over_the_loaded_world() {
                 };
                 faults.push(format!("step {} {}: {why}; stood on {} {:?}", n + 1, step.name, stood[0].map, stood[0].cell));
                 if inside.is_empty() {
-                    faults.extend(ways_into(&world, &seen, &step.place));
+                    faults.extend(ways_into(&world, &seen, &step.place, 0));
                 }
                 // (go on as if there, so that one stop does not hide the next)
                 stood.extend(arrivals(&world, &step.place).into_iter().take(4));
