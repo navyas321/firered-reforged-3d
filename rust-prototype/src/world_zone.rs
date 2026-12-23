@@ -509,6 +509,38 @@ struct Piece {
     turn: f32,
     #[serde(default = "whole")]
     scale: [f32; 3],
+    /// A piece a script makes appear: shown while all of these hold.
+    #[serde(default)]
+    shown_when: Vec<When>,
+}
+
+/// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct When {
+    pub flag: Option<u16>,
+    pub set: Option<bool>,
+    pub var: Option<u16>,
+    pub op: Option<String>,
+    pub value: Option<u16>,
+}
+
+impl When {
+    /// A form this does not know never holds: the piece then stays away.
+    pub fn holds(&self, flag: &dyn Fn(u16) -> bool, var: &dyn Fn(u16) -> Option<u16>) -> bool {
+        if let (Some(id), Some(set)) = (self.flag, self.set) {
+            return flag(id) == set;
+        }
+        let (Some(id), Some(op), Some(value)) = (self.var, self.op.as_deref(), self.value) else { return false };
+        var(id).is_some_and(|now| match op {
+            "==" => now == value,
+            "!=" => now != value,
+            "<" => now < value,
+            "<=" => now <= value,
+            ">" => now > value,
+            ">=" => now >= value,
+            _ => false,
+        })
+    }
 }
 
 fn whole() -> [f32; 3] {
@@ -518,6 +550,8 @@ fn whole() -> [f32; 3] {
 #[derive(Deserialize)]
 struct Pieces {
     pieces: Vec<Piece>,
+    #[serde(default)]
+    shown: Vec<Piece>,
 }
 
 /// What draws the zone `zone`, lying `offset` cells from the one that is drawn: its model and its pieces (either may be missing), each
@@ -533,7 +567,7 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
     if list.is_file() {
         let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
         let pieces: Pieces = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", list.display()))?;
-        out.extend(pieces.pieces.into_iter().map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
+        out.extend(pieces.pieces.into_iter().chain(pieces.shown).map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
     }
     Ok(out)
 }
@@ -550,6 +584,16 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
         let cell = p.removable?.offset(offset);
         Some((placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), cell))
     }).collect())
+}
+
+/// The zone's pieces that a script makes appear (`shown`): where each stands, as `drawing` places it, and when it is shown.
+pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<When>)>, String> {
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Pieces = parsed(&list)?;
+    Ok(pieces.shown.into_iter().map(|p| (placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), p.shown_when)).collect())
 }
 
 #[cfg(test)]

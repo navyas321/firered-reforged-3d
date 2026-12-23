@@ -4,7 +4,7 @@ use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, removable, Side};
+use firered_native_prototype::world_zone::{appearing, drawing, gate_pieces, leaves, removable, Side, When};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -184,6 +184,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its removable things: {e}");
                     Vec::new()
                 });
+                let later = appearing(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: the pieces that appear: {e}");
+                    Vec::new()
+                });
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
@@ -197,6 +201,8 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
                     let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
                         .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
+                    let appears = later.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
+                        .map(|(_, when)| ZoneAppears(when.clone()));
                     if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
                         // It stands already: only where it lies from the player's place, and the cells named from there, are new.
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
@@ -204,6 +210,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
                         if let Some(thing) = thing {
                             root.insert(thing);
+                        }
+                        if let Some(appears) = appears {
+                            root.insert(appears);
                         }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
@@ -220,6 +229,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
                     if let Some(thing) = thing {
                         root.insert(thing);
+                    }
+                    if let Some(appears) = appears {
+                        // (hidden until `show_appearing` reads its conditions)
+                        root.insert((appears, Visibility::Hidden));
                     }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
@@ -285,6 +298,18 @@ pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Fi
         if at.translation != want {
             at.translation = want;
         }
+    }
+}
+
+/// A piece a script makes appear: what must hold for it to be shown.
+#[derive(Component)]
+pub(super) struct ZoneAppears(Vec<When>);
+
+pub(super) fn show_appearing(session: Res<super::persistence::Session>, mut pieces: Query<(&ZoneAppears, &mut Visibility)>) {
+    let events = &session.state.events;
+    for (appears, mut visible) in &mut pieces {
+        let on = appears.0.iter().all(|w| w.holds(&|flag| events.flag_get(flag), &|var| events.var_get(var).ok()));
+        visible.set_if_neq(if on { Visibility::Inherited } else { Visibility::Hidden });
     }
 }
 
@@ -878,6 +903,26 @@ mod tests {
         set(&mut app, [false, false]);
         assert_eq!(stood(&mut app, "bars"), [false], "open: it is gone");
         assert_eq!(stood(&mut app, "post"), [true], "a gate that names no cell is an ordinary piece");
+    }
+
+    /// The arrows, stones and screens a script makes appear: not there before their flag, there after it.
+    #[test]
+    fn a_piece_a_script_makes_appear_is_shown_once_its_flag_is_set() {
+        use crate::{persistence, presentation};
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "shown": [{"model": "pieces/arrow.glb", "at": [3.5, 0, 4.5], "shown_when": [{"flag": 1823, "set": true}]}]}"#).unwrap();
+        });
+        app.add_systems(PostUpdate, show_appearing);
+        let shown = |app: &mut App| {
+            app.update();
+            let w = app.world_mut();
+            w.query_filtered::<(&SceneRoot, &Visibility), With<presentation::Geometry>>().iter(w)
+                .filter(|(r, _)| r.0.path().is_some_and(|p| p.to_string().contains("arrow")))
+                .map(|(_, v)| *v != Visibility::Hidden).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&mut app), [false]);
+        app.world_mut().resource_mut::<persistence::Session>().state.events.flag_set(1823);
+        assert_eq!(shown(&mut app), [true]);
     }
 
     /// A floor showing another of its layouts is drawn by that layout's model.
