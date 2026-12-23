@@ -152,6 +152,9 @@ def widen_one(case):
     for i, mine in enumerate(cells):
         others = apart[i] - mine
         got = cut(floor - more, mine, others, weight)
+        if got is None and not held_by_nothing:  # they part only farther off: the gate stands where they can be
+            far = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in floor - at_ways - stay}
+            got = cut(floor - more, mine, others, far)
         if got is None:
             left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
