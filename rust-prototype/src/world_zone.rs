@@ -718,8 +718,8 @@ mod tests {
         for (id, text) in zones.iter().filter(|z| !z.1.is_empty()) {
             std::fs::write(dir.join("zones").join(format!("{id}.json")), text).unwrap();
         }
+        std::fs::create_dir_all(dir.join("layers")).unwrap();
         for (id, text) in layers {
-            std::fs::create_dir_all(dir.join("layers")).unwrap();
             std::fs::write(dir.join("layers").join(format!("{id}.json")), text).unwrap();
         }
         dir
@@ -757,6 +757,22 @@ mod tests {
         assert_eq!(made.start, ("good".to_string(), Cell(0, 0)), "the start moves to a zone that is there");
         let world = places(Some(&dir), Path::new("never-opened/world.json"), &|_, _| true).unwrap();
         assert!(world.map("good").warps.is_empty(), "a door to a zone left out is left out");
+    }
+
+    /// The layer is on unless FR3D_WORLD_LAYER=0 says so: with it on and no layers folder, or none of its rows readable, the old places
+    /// stand whole, and nobody lands in the bare world with no one in it.
+    #[test]
+    fn a_world_with_no_layers_leaves_the_old_places() {
+        let room = |id: &str| format!(r#"{{"zone": "{id}", "kind": "room", "cells": [".."], "heights": [[0, 0]]}}"#);
+        let present = crate::game_data("world.json");
+        let ids = |world: &World| world.maps.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        let old = ids(&places(None, &present, &|_, n| n.always_there()).unwrap());
+        let bare = folder("no-layers", &[("a", room("a"))], &[]);
+        std::fs::remove_dir(bare.join("layers")).unwrap();
+        let torn = folder("torn-layers", &[("a", room("a"))], &[("a", "{".to_string().as_str())]);
+        for dir in [&bare, &torn] {
+            assert_eq!(ids(&places(Some(dir), &present, &|_, n| n.always_there()).unwrap()), old, "{}", dir.display());
+        }
     }
 
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.
