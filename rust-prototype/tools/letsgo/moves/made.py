@@ -223,7 +223,7 @@ PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos cam
                    'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
 STOOD_IN = frozenset(('damage',))
 # Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
-PLAYS_CHILDREN = False
+PLAYS_CHILDREN = True
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
