@@ -24,7 +24,7 @@ def test_when_how_many_and_how_long_a_lets_go_emitter_fires():
 def test_size_speed_and_direction():
     e = lg_particles.emitter('made', block(floats=[(0x9c0, 120.0), (0x9c4, 100.0), (0x9c8, 80.0), (0x9cc, 20.0), (0x9d0, 20.0), (0x9d4, 0.0),
                                                    (0x964, 2.5), (0x968, 0.5), (0x970, 1.0), (0x85c, 10.0), (0x860, 0.0), (0x864, 10.0),
-                                                   (0x810, 3.0)], bytes_=[(0x753, 1)]))
+                                                   (0x810, 3.0)], bytes_=[(0x753, 0)]))
     assert e['size'] == [120.0, 100.0, 80.0] and e['size_random'] == [0.2, 0.2, 0.0]
     assert (e['speed'], e['push'], e['direction']) == (2.5, 0.5, [0.0, 1.0, 0.0])
     assert (e['radius'], e['position_random'], e['follows']) == ([10.0, 0.0, 10.0], 3.0, True)
@@ -199,3 +199,15 @@ def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something():
     e = lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.25)]))
     assert e['colour_2'] == [[0.0, 1.0, 0.25, 0.0]]
     assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
+
+
+def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_bursts():
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x800, 3.0), (0x824, 4.0)]))
+    assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e
+    still = lg_particles.emitter('made', block(floats=[(0x800, 3.0), (0x824, 4.0)]))
+    assert still['count'] == 3.0 and 'per_unit' not in still
+
+
+def test_lets_gos_follow_byte_says_all_none_or_the_place():
+    # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
+    assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]

@@ -85,3 +85,13 @@ def test_a_brilliant_diamond_move_is_made_with_each_emitters_picture_and_a_move_
         raise OSError('no such file')
 
     assert made.make_bd(broken, system, str(tmp_path), moves=(6,)) == []
+
+
+def test_every_move_is_given_to_one_game_or_keeps_ours_and_lets_gos_comes_first():
+    numbers = range(1, 11)
+    lets_go, diamond = {1, 2, 3, 4}, {3, 4, 5, 6, 7}
+    lg_list, bd_list, ours = made.split(numbers, lets_go.__contains__, diamond.__contains__)
+    assert (lg_list, bd_list, ours) == ([1, 2, 3, 4], [5, 6, 7], [8, 9, 10])
+    assert sorted(lg_list + bd_list + ours) == list(numbers)
+    # The test moves stand where the rule puts them.
+    assert not set(made.MOVES) & set(made.BD_MOVES)

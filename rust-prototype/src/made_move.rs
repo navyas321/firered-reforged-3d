@@ -8,6 +8,8 @@ use std::collections::HashMap;
 
 /// The file's lengths are the game's units, 100 to a metre.
 const UNIT: f32 = 0.01;
+/// The games' number for a Pokemon's hurt clip.
+const HURT_MOTION: u32 = 16;
 /// No emitter keeps more particles than this alive (a guard, not the game's).
 const MOST: usize = 200;
 
@@ -40,6 +42,8 @@ pub struct Step {
     pub power_from: f32,
     pub power_to: f32,
     pub toward: usize,
+    /// A Pokemon's clip by the game's number.
+    pub motion: u32,
     pub offset: [f32; 3],
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
@@ -140,6 +144,8 @@ struct Move {
     rate: f32,
     end: f32,
     steps: Vec<Step>,
+    #[serde(default)]
+    hits: Vec<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -161,6 +167,8 @@ pub struct Made {
     pub rate: f32,
     pub end: f32,
     steps: Vec<Step>,
+    /// A chain attack's own frames of each hit (empty: the move is one piece).
+    hits: Vec<[f32; 2]>,
     pub files: HashMap<String, Vec<Emitter>>,
     pub models: HashMap<String, String>,
     animated: Vec<String>,
@@ -425,7 +433,7 @@ impl Made {
         if file.format != 1 {
             return Err(format!("format {}", file.format));
         }
-        let Move { rate, end, mut steps } = file.made;
+        let Move { rate, end, mut steps, hits } = file.made;
         if rate <= 0. || end <= 0. {
             return Err("no length".into());
         }
@@ -436,17 +444,58 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, files: file.files, models: file.models, animated: file.animated })
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated })
     }
 
-    pub fn secs(&self) -> f32 {
-        self.end / self.rate
+    /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
+    /// window runs to the move's end, and hits past it play it again: a reading of SpecialChainAttakDefine).
+    fn span(&self, turn: u8) -> (f32, f32) {
+        if self.hits.is_empty() {
+            return (0., self.end);
+        }
+        let i = usize::from(turn).min(self.hits.len() - 1);
+        (self.hits[i][0], if i + 1 == self.hits.len() { self.end } else { self.hits[i][1] })
     }
 
-    /// When the move lands: its first knock back, else its damage.
-    pub fn hit_secs(&self) -> f32 {
-        let first = |what: &str| self.steps.iter().find(|s| s.what == what).map(|s| s.at);
-        first("knock_back").or_else(|| first("damage")).map_or(self.secs() * 0.6, |f| f / self.rate)
+    /// The move's frame `t` seconds into hit `turn`'s look.
+    pub fn frame(&self, turn: u8, t: f32) -> f32 {
+        self.span(turn).0 + t * self.rate
+    }
+
+    pub fn secs(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        (to - from) / self.rate
+    }
+
+    /// When the move lands: the target's own hurt clip, else its first knock back, else its damage.
+    pub fn hit_secs(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        let first = |what: &str| self.steps.iter().find(|s| s.what == what && s.at >= from && s.at <= to).map(|s| s.at);
+        let hurt = self.steps.iter().find(|s| s.what == "motion" && s.who == 1 && s.motion == HURT_MOTION && s.at >= from && s.at <= to).map(|s| s.at);
+        hurt.or_else(|| first("knock_back")).or_else(|| first("damage")).map_or(self.secs(turn) * 0.6, |f| (f - from) / self.rate)
+    }
+
+    /// The clip the move last asked of the user and of the target at a frame of hit `turn`, as (which step, hurt or not): the game's
+    /// clip 16 and a knock back are the hurt, clip 0 the wait. Other clips by number are not played.
+    pub fn clips(&self, turn: u8, frame: f32) -> [Option<(usize, bool)>; 2] {
+        let (from, _) = self.span(turn);
+        let mut out = [None; 2];
+        for (n, s) in self.steps.iter().enumerate().filter(|(_, s)| s.at >= from && s.at <= frame) {
+            let hurt = match s.what.as_str() {
+                "knock_back" => true,
+                "motion" if s.motion == HURT_MOTION => true,
+                "motion" if s.motion == 0 => false,
+                _ => continue,
+            };
+            out[s.who.min(1)] = Some((n, hurt));
+        }
+        out
+    }
+
+    /// Whether the move itself shows the target hurt, so the battle's own hurt clip and blink stand down.
+    pub fn hurts_target(&self, turn: u8) -> bool {
+        let (from, to) = self.span(turn);
+        self.steps.iter().any(|s| s.who == 1 && s.at >= from && s.at <= to && (s.what == "knock_back" || (s.what == "motion" && s.motion == HURT_MOTION)))
     }
 
     /// The camera at a frame: a step that takes no time is a cut.
@@ -473,8 +522,9 @@ impl Made {
     }
 
     /// When the user's own attack clip starts.
-    pub fn attack_secs(&self) -> f32 {
-        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0).map_or(0., |s| s.at / self.rate)
+    pub fn attack_secs(&self, turn: u8) -> f32 {
+        let (from, to) = self.span(turn);
+        self.steps.iter().find(|s| s.what == "attack_motion" && s.who == 0 && s.at >= from && s.at <= to).map_or(0., |s| (s.at - from) / self.rate)
     }
 
     fn shaking(&self, frame: f32) -> Option<&Step> {
@@ -632,8 +682,17 @@ impl Made {
             let origin = |f: f32| {
                 let (mut world, facing) = self.placed("particle", s.handle, f, &anchor);
                 let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= f);
-                let turned = held("particle_turn").map_or(0., |p| p.rot[1].to_radians());
-                let yaw = facing + turned;
+                // Turned to a Pokemon, it faces that one's point from where it stands; otherwise it keeps the way of its place,
+                // turned by its latest turn.
+                let turn = held("particle_turn");
+                let toward = held("particle_turn_to").filter(|p| turn.is_none_or(|t| p.at >= t.at));
+                let yaw = match toward {
+                    Some(p) => {
+                        let at = anchor(p.toward.min(1), 0).pos;
+                        (at[0] - world[0]).atan2(at[2] - world[2])
+                    }
+                    None => facing + turn.map_or(0., |p| p.rot[1].to_radians()),
+                };
                 // A shaking emitter goes from side to side.
                 if let Some(q) = held("particle_shake").filter(|q| f < q.to) {
                     let k = (f - q.at) / (q.to - q.at).max(1.);
@@ -776,7 +835,7 @@ mod tests {
     #[test]
     fn a_move_is_as_long_as_its_frames_and_lands_at_its_knock_back() {
         let m = made();
-        assert!((m.secs() - 2.).abs() < 1e-4 && (m.hit_secs() - 50. / 60.).abs() < 1e-4);
+        assert!((m.secs(0) - 2.).abs() < 1e-4 && (m.hit_secs(0) - 50. / 60.).abs() < 1e-4);
     }
 
     #[test]
@@ -1052,7 +1111,7 @@ mod tests {
         assert_eq!(at(10.).wash[1], [1., 0.5, 0., 0.8]);
         assert!((at(15.).offset[0][2] + 1.5).abs() < 1e-4 && at(15.).offset[0][1] == 0. && at(30.).offset[0] == [0.; 3]);
         assert!((at(40.).offset[1][0].abs() - 0.05).abs() < 1e-4 && at(48.).offset[1] == [0.; 3]);
-        assert!((m.attack_secs() - 0.5).abs() < 1e-4);
+        assert!((m.attack_secs(0) - 0.5).abs() < 1e-4);
     }
 
     #[test]
@@ -1125,6 +1184,71 @@ mod tests {
         assert_eq!(seen(20.), ([false, true], false));
         assert_eq!(seen(30.), ([true, true], true));
         assert_eq!(seen(40.), ([false, true], true));
+    }
+
+    #[test]
+    fn a_move_plays_the_pokemons_hurt_and_wait_clips_at_its_own_frames() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"steps":[
+                {"at":9,"to":9,"do":"motion","who":1,"motion":16},
+                {"at":12,"to":12,"do":"knock_back","who":1},
+                {"at":30,"to":30,"do":"motion","who":1,"motion":0},
+                {"at":40,"to":40,"do":"motion","who":0,"motion":7},
+                {"at":60,"to":60,"do":"knock_back","who":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        // (which step it was, so a second hurt plays again; hurt or not)
+        assert_eq!(m.clips(0, 5.), [None, None]);
+        assert_eq!(m.clips(0, 10.)[1], Some((0, true)));
+        assert_eq!(m.clips(0, 20.)[1], Some((1, true)));
+        assert_eq!(m.clips(0, 35.)[1], Some((2, false)));
+        assert_eq!(m.clips(0, 70.), [None, Some((4, true))]);
+        assert!(m.hurts_target(0));
+        // The move lands at the target's own hurt clip.
+        assert!((m.hit_secs(0) - 0.3).abs() < 1e-5);
+        let none = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
+        assert!(!none.hurts_target(0));
+    }
+
+    #[test]
+    fn a_particle_turned_to_a_pokemon_fires_toward_it() {
+        let made = |step: &str| {
+            Made::parse(&format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":200,"steps":[{{"at":0,"to":100,"do":"particle","handle":1,"file":"f"}},
+                  {{"at":0,"to":0,"do":"particle_place","handle":1,"who":1,"node":2,"pos":[0,0,0]}},
+                  {{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]}},{step}
+                  {{"at":90,"to":90,"do":"sound"}}]}},"files":{{"f":[{{"count":1,"life":100,"size":[50,50,50],"push":10,"direction":[0,0,1]}}]}}}}"#
+            ))
+            .expect("the made-up move reads")
+        };
+        // The target stands at z -2 facing +z, the user at z 1. Turned half round the particle leaves it going -z; turned to the
+        // user afterwards, it goes +z.
+        let away = made("");
+        let to_user = made(r#"{"at":0,"to":0,"do":"particle_turn_to","handle":1,"toward":0},"#);
+        assert!(away.sprites(5., anchor)[0].pos[2] < -2.);
+        let at = to_user.sprites(5., anchor)[0].pos;
+        assert!(at[2] > -2. && at[0].abs() < 1e-4, "{at:?}");
+    }
+
+    #[test]
+    fn each_hit_of_a_chain_attack_plays_its_own_window() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"hits":[[0,39],[40,69]],"steps":[
+                {"at":6,"to":6,"do":"attack_motion","who":0},{"at":9,"to":9,"do":"knock_back","who":1},
+                {"at":45,"to":45,"do":"attack_motion","who":0},{"at":55,"to":55,"do":"knock_back","who":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} {b}");
+        // The first hit: its window. The last one defined runs to the move's end, and a later hit plays it again.
+        for (turn, from, secs, hit, attack) in [(0, 0., 39., 9., 6.), (1, 40., 50., 15., 5.), (2, 40., 50., 15., 5.)] {
+            near(m.frame(turn, 0.), from);
+            near(m.secs(turn), secs / 30.);
+            near(m.hit_secs(turn), hit / 30.);
+            near(m.attack_secs(turn), attack / 30.);
+        }
+        let plain = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
+        near(plain.frame(2, 1.), 30.);
+        near(plain.secs(2), 3.);
     }
 
     #[test]

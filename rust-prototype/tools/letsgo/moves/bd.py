@@ -32,7 +32,7 @@ def empty(commands):
 
 def convert(commands, number):
     """The move of a sequence's commands, each as the file has it plus 'group' (its group's number: a particle's or model's handle)."""
-    steps, unread, end = [], [], 0
+    steps, unread, end, hits = [], [], 0, []
     for command in sorted((c for c in commands if c['IsActive']), key=lambda c: (c['StartFrame'], c['group'])):
         name, at, to = command['Macro']['Name'], command['StartFrame'], command['EndFrame']
         end = max(end, to)
@@ -42,6 +42,10 @@ def convert(commands, number):
             steps.append(dict(base, do='sound', cue=values.get('event', [''])[0]))
             continue
         if name in LEFT or name.startswith('Sound'):
+            continue
+        if name == 'SpecialChainAttakDefine':     # a chain attack's own frames of each hit; an end of 0 is no hit (a reading)
+            windows = [[_number('i', values[k % i]) if k % i in values else 0 for k in ('start%d', 'end%d')] for i in range(1, 7)]
+            hits = [w for w in windows if w[1] > 0]
             continue
         same, more = ALSO.get(name, (name, {}))
         kind = form.BY_COMMAND.get(same)
@@ -61,7 +65,10 @@ def convert(commands, number):
             if 'trg' in values:
                 base['who'] = _number('i', values['trg'])
         steps.append(base)
-    return form.move(number, 'bdsp', end, steps, unread)
+    move = form.move(number, 'bdsp', end, steps, unread)
+    if hits:
+        move['hits'] = hits
+    return move
 
 
 def load(romfs_file_bytes):

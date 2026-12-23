@@ -50,7 +50,7 @@ pub(super) fn pose(
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
             if !worn {
-                c.entity(part).insert(AnimationGraphHandle(graph.clone()));
+                c.entity(part).try_insert(AnimationGraphHandle(graph.clone()));
             }
             // Past its end it holds its last pose.
             let active = player.play(*node);
@@ -141,7 +141,7 @@ pub(super) fn draw(
         let who = who.min(1);
         anchor_at(layout.battler(sides[who]), sides[who], heights[who], node)
     };
-    let frame = look.t * m.rate;
+    let frame = m.frame(look.turn, look.t);
     // The pace and lean of the two Pokemon (the others keep their own), and the trainers out of sight.
     let stage = m.stage(frame, anchor);
     for mut ch in &mut pokemon {
