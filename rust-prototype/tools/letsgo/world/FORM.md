@@ -91,3 +91,21 @@ an id stays the same from one making to the next. `cell` of a spot may be blocke
 `{"format": 1, "sets": {"<name>": {"ambient": [[r, g, b], x4], "directed": [{"color": [r, g, b], "toward": [x, y, z]}, x4],
 "shadow": {"color": [r, g, b], "toward": [x, y, z]}}}}`. `toward` is the way the light travels, a unit vector in the zone's
 directions. A material picks one of the four by its light number.
+
+## The layers' part: `layers/<zone>.json` (seat 3, `tools/letsgo/layers/plan.py`)
+What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
+
+| key | value |
+|---|---|
+| `format`, `zone`, `firered` | 1; the zone; FireRed's place id (the game's id for scripts, flags and saves with the layer on) |
+| `cells` | `{"<event id>": [x, z]}`: FireRed's events. Ids: `npc:<local id>`; `warp:<x>,<y>`, `sign:<x>,<y>`, `hidden:<x>,<y>`, `trigger:<x>,<y>` with FireRed's cell |
+| `spots` | `{"<event id>": "<the zone's spot or door it stands on>"}`, where it stands on one |
+| `unplaced` | event ids nothing placed |
+| `triggers` | `[{"events": [ids of one line of trigger cells], "cells": [[x, z], ...]}]`: the line fires on any of these cells |
+| `walks` | `[{"actor": local id or 255 (the player), "movement": the movement list's offset in field.json, "kind", "steps": ["up", ...], "ends": [{"from": [x, z], "to": [x, z]}]}]` |
+| `named` | `[[FireRed x, y, zone x, z], ...]`: the other cells the place's scripts name (set an object's place, a door to open, a tile to change) |
+
+**A walk**: take the `ends` entry whose `from` is nearest the actor. `still`: play the list as it is. `short`: play the steps
+when their cells are free, else walk to `to`. `straight`, `turn`: walk to `to` by the path finder.
+**FireRed cell to plan cell**: the event's cell (`cells`), else `named`, else the nearest of those two by FireRed distance, moved
+by the same offset.
