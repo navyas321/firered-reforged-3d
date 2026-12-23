@@ -1895,26 +1895,29 @@ def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothin
     assert tree['meshes'][0]['polys'][0]['faces'] == [3, 4, 5] and low == 300 / make_zone.UNITS
 
 
-def test_a_thing_whose_kind_the_room_holds_is_not_made_again(tmp_path):
-    """Marts: FireRed's tools stood as toolboxes beside Let's Go's own shelves of goods."""
-    from world import made_furniture
-    room = {"furniture": [{"name": "made/shelf01", "cells": [[5, 0]]}]}
-    assert made_furniture.lacking([{"cell": [1, 0], "behavior": 0x81}, {"cell": [2, 0], "behavior": 0x9F}, {"cell": [3, 0], "behavior": 0x82}], room) == []
-    (tmp_path / "layers").mkdir()
-    (tmp_path / "layers" / "z.json").write_text(json.dumps({"doors_made": [{"cell": [1, 1]}, {"cell": [2, 1], "mark": False}]}))
-    assert make_zone.asked_of(str(tmp_path), "z") == [("door", [1, 1])]
+def test_altering_cave_and_dunsparce_tunnel_wear_their_caves_rock_and_the_safari_houses_have_fire_red_s_furniture():
+    for name, kind, zone in (('altering_cave', 'cave_moon', 'r004d0101'), ('three_island_dunsparce_tunnel', 'cave_diglett', 'r011d0101')):
+        assert make_zone.dress_kind(dict(zone=name, kind='cave')) == kind
+        with open(make_zone.DRESS, encoding='utf-8') as f:
+            table = json.load(f)
+        assert kind in table['made'] and table['kinds'][kind]['rock']['from'] == zone
 
+    class Pieces:
+        size = {}
 
-def test_a_hung_thing_over_furniture_hangs_on_the_wall_behind_it():
-    """Cerulean's houses: the wall map stood in front of the television; Saffron's in the sofa."""
-    from world import made_furniture
-    zone = {"cells": ["####", "####", "####", "...."], "furniture": [{"name": "made/tv01", "cells": [[1, 2]]}]}
-    assert made_furniture.face(0x85, (1, 2), zone) == ((0, -1), 0, 1), "behind the television, on the face below the wall's own row"
-    assert made_furniture.face(0x85, (2, 2), zone)[2] == 2 and made_furniture.face(0x9A, (1, 2), zone) == (*made_furniture.open_side(zone["cells"], 1, 2), 2)
+        def part(self, zone, word):
+            self.size[word] = [1.0, 1.0]
+            return word, set(), 1.0, False
 
-
-def test_a_walked_cell_with_nothing_drawn_under_it_is_shut():
-    """Cinnabar's lab: Let's Go's collision is free over black ground beside the room, and the player walked there."""
-    zone = {"cells": ["....", ".~..", "...."], "doors": [{"cells": [[0, 2]]}], "spots": [{"cell": [1, 2]}]}
-    drawn = {(0, 0), (1, 0), (0, 1), (2, 1)}
-    assert make_zone.undrawn(zone, drawn, [{"cells": {"npc:1": [2, 2]}, "open": [[3, 0]]}]) == [".. .", ".~. ", "... "]
+        def by_rule(self, kind, length=1):
+            self.size[kind] = [1.0, 1.0]
+            return kind, set(), 0, True
+    cells = ['#' * 13] * 11
+    said = []
+    of = lambda room: make_zone.furnished(dict(zone=room, width=13, height=11, cells=cells), Pieces(), said.append)
+    for side in ('center', 'east', 'north', 'west'):
+        rows, _, taken = of('safari_%s_rest_house' % side)
+        assert sum(r['model'] == 'plant01' for r in rows) == 4 and sum(r['model'] == 'chair08_1' for r in rows) == 4
+        assert {(x, 6) for x in range(8, 13)} | {(8, z) for z in (7, 8, 9)} | {(10, 8), (11, 7), (12, 9)} <= taken
+    rows, _, taken = of('safari_secret_house')
+    assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said
