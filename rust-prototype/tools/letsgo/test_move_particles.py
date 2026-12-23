@@ -685,6 +685,16 @@ def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
     assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
 
 
+def test_a_pictures_repeat_and_slide_are_read_for_its_first_two_pictures():
+    # Tail Whip, Sand Attack, String Shot, Confusion: a mesh wears a picture laid several times over it, sliding, and the second
+    # picture moves on its own. Per picture: times across and down, then how far across and down it slides a frame (a reading).
+    e = lg_particles.emitter('made', block(floats=[(0x2e0, 1.0), (0x2e4, 3.0), (0x330, 2.0), (0x334, 1.0), (0x360, -0.005), (0x364, -0.025)]))
+    assert e['slide'] == [[1.0, 3.0, 0.0, 0.0], [2.0, 1.0, -0.005, -0.025]]
+    plain = [(0x2e0, 1.0), (0x2e4, 1.0), (0x330, 1.0), (0x334, 1.0)]
+    assert 'slide' not in lg_particles.emitter('made', block(floats=plain))
+    assert 'slide' not in lg_particles.emitter('made', block())            # a picture that says nothing lies once and stands
+
+
 def test_an_emitter_without_depth_test_says_so():
     # Flash's glow (148) and Crunch's teeth (242) are laid over whatever stands before them; the byte at 0x899 is the depth test.
     assert lg_particles.emitter('made', block())['through'] is True

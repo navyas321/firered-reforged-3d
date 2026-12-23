@@ -71,6 +71,17 @@ def _motion(block):
     return e
 
 
+def _slide(block):
+    """[[times across, times down, across a frame, down a frame]] of the first two pictures, from 0x2e0 and 0x50 on: how often a
+    picture lies over what wears it and how it slides (a reading: whole numbers and small steps in the game's files); none where
+    both lie once and stand. A picture that says no times lies once."""
+    out = []
+    for at in (0x2e0, 0x330):
+        times = [_f(block, at + 4 * i) or 1.0 for i in range(2)]
+        out.append(times + [_f(block, at + 0x30 + 4 * i) + 0.0 for i in range(2)])
+    return out if out != [[1.0, 1.0, 0.0, 0.0]] * 2 else []
+
+
 def emitter(name, block):
     e = {'name': name, 'delay': _i(block, 0x7f4), 'duration': _i(block, 0x7fc), 'count': _f(block, 0x800), 'every': _i(block, 0x808) + 1,
          'life': _i(block, 0x8b8), 'life_random': round(_i(block, 0x8bc) / 100, 4),
@@ -78,6 +89,9 @@ def emitter(name, block):
          'speed': _f(block, 0x964), 'push': _f(block, 0x968), 'direction': _three(block, 0x96c),
          'radius': _three(block, 0x85c), 'position_random': _f(block, 0x810), 'follows': block[0x753] != 1}
     e.update(_motion(block))
+    slide = _slide(block)
+    if slide:
+        e['slide'] = slide
     if block[0x899] == 0:       # no depth test (the render state from 0x898: blend on, depth test, its way, depth write): a reading
         e['through'] = True
     # The turn a particle is born with, three angles from 0x700. Only the half turn about the line of sight is read (the lower jaw
