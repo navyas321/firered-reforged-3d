@@ -220,3 +220,12 @@ def test_a_story_line_is_never_sealed_with_another_lines_cell():
     layer = {"zone": "z", "firered": "a", "cells": {}, "triggers": [{"events": ["t"], "cells": [[2, 0]]}, {"events": ["u"], "cells": [[2, 1]]}]}
     leak = {"line": "t", "layer": layer, "sources": [(0, 0)], "sinks": [(4, 0)], "floor": {(x, y) for x in range(5) for y in range(2)}, "shut": {(2, 0)}}
     assert (2, 1) not in close.seal(leak) and close.seal(dict(leak, sources=[(0, 0)])) is not None
+
+
+def test_a_boulder_puzzle_one_cannot_solve_is_a_leak_by_its_own_name():
+    """Victory Road 1F and 2F, Seafoam B3F: the path check passed all three."""
+    fr = place("a", ["......", "......"], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")], warps=[{"at": [0, 0], "map": "b"}])
+    fr["behaviors"][5] = 0x66
+    layer = {"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0], "warp:0,0": [0, 0]}, "acts": [{"cell": [5, 0], "behavior": 0x66}]}
+    assert held.puzzles({"a": fr}, {"z": zone("z", ["......", "######"])}, [layer]) == []
+    assert held.puzzles({"a": fr}, {"z": zone("z", ["....#.", "######"])}, [layer]) == [("a", 1, 0)]

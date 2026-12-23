@@ -5,6 +5,7 @@ import re
 
 import anchors
 import gates as gates_of
+import boulders
 import checks
 import zone_form
 
@@ -346,6 +347,35 @@ def story_leaks(maps, zones, layers):
                                  "jumps": [((c[0] - d[0], c[1] - d[1]), (c[0] + d[0], c[1] + d[1])) for c, d in zone["ledges"].items()]}
                         out.append(found)
                         break
+    return out
+
+
+def puzzles(maps, zones, layers):
+    """Each STRENGTH puzzle FireRed's grid solves and the zone's floor does not, with whoever stands on it: -> [(place, FireRed's switches and
+    holes reached, the zone's)]. A barrier counts as open: the switches open them."""
+    out = []
+    for layer in layers:
+        place, data = maps.get(layer["firered"]), zones.get(layer["zone"])
+        stones = [n for n in place.get("npcs", []) if n.get("graphics", "").endswith("PUSHABLE_BOULDER")] if place else []
+        if not stones or data is None:
+            continue
+        stand = [n for n in place["npcs"] if not n.get("graphics", "").endswith(("PUSHABLE_BOULDER", "_ITEM_BALL")) and n.get("flag", "0") == "0"]
+        width = len(place["tiles"][0])
+        fr = zone_form.fr_grid(place)[0] - {tuple(n["at"]) for n in stand} - {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2}
+        goals = {"switch %d,%d" % tuple(c["at"]): tuple(c["at"]) for c in place.get("coords", []) if "Switch" in (c.get("script") or "")}
+        goals.update({"hole %d,%d" % (i % width, i // width): (i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == boulders.HOLE})
+        cells = {k: tuple(v) for k, v in layer["cells"].items()}
+        around = lambda found: found + [(x + dx, y + dy) for x, y in found for dx, dy in STEPS]
+        theirs = boulders.solve(fr, [tuple(n["at"]) for n in stones], goals, around([tuple(w["at"]) for w in place.get("warps", [])]))
+        zone = zone_form.zone(data)
+        floor = (zone["walked"] | {tuple(c) for c in layer.get("open", [])}) - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        floor |= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        floor -= {tuple(c) for c in layer.get("stands", [])} | {cells["npc:%d" % n["local_id"]] for n in stand if "npc:%d" % n["local_id"] in cells}
+        mine = [cells["npc:%d" % n["local_id"]] for n in stones if "npc:%d" % n["local_id"] in cells]
+        holes = {"%d" % k: tuple(a["cell"]) for k, a in enumerate(layer.get("acts", [])) if a["behavior"] in (boulders.HOLE, boulders.BUTTON)}
+        got = boulders.solve(floor, mine, holes, around([cells[i] for i in ("warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", [])) if i in cells]))
+        if len(got) < len(theirs):
+            out.append((layer["firered"], len(theirs), len(got)))
     return out
 
 
