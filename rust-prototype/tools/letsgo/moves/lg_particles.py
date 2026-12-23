@@ -101,12 +101,95 @@ def path_of(held):
     return [[round(t, 4), round(x, 4) + 0.0, round(y, 4) + 0.0, round(z, 4) + 0.0] for x, y, z, t in keys]
 
 
+# An emitter's primitive: the mesh each of its particles is drawn as, named by its number at 0x8c8 of its block. READ: on every
+# one of the game's particle files the numbers there are the ones the file's primitive table (`G3NT`) lists, or none.
+PRIMITIVE = 0x8c8
+_PLACE = {0x0518: '<3f', 0x0519: '<3f', 0x0515: '<3e'}                  # a vertex's formats that are read
+_PICTURE = {0x0517: '<2f', 0x0512: '<2e'}
+
+
+def _model_mesh(d, model, base):
+    """The first shape of the model at `model` of a FRES, or None where it is not one that is read."""
+    shape = struct.unpack_from('<Q', d, model + 0x30)[0]
+    if d[shape:shape + 4] != b'FSHP':
+        return None
+    vertices, mesh = struct.unpack_from('<QQ', d, shape + 0x18)
+    attributes = struct.unpack_from('<Q', d, vertices + 0x10)[0]
+    sizes, strides = struct.unpack_from('<QQ', d, vertices + 0x38)
+    start, wanted, buffers, _, count = struct.unpack_from('<IBBHI', d, vertices + 0x50)
+    at, held = base + start, []
+    for k in range(buffers):
+        held.append((at, struct.unpack_from('<I', d, strides + 16 * k)[0]))
+        at += (struct.unpack_from('<I', d, sizes + 16 * k)[0] + 7) // 8 * 8
+    found = {}
+    for k in range(wanted):
+        text = struct.unpack_from('<Q', d, attributes + 16 * k)[0]
+        name = d[text + 2:text + 2 + struct.unpack_from('<H', d, text)[0]]
+        form = struct.unpack_from('>H', d, attributes + 16 * k + 8)[0]
+        offset, buffer = struct.unpack_from('<HH', d, attributes + 16 * k + 12)
+        found[name] = form, held[buffer][0] + offset, held[buffer][1]
+    face, shapes, wide, indices = struct.unpack_from('<IIII', d, mesh + 0x20)
+    if shapes != 3 or wide not in (1, 2) or b'_p0' not in found or found[b'_p0'][0] not in _PLACE:
+        return None                                                     # triangles only
+    form, first, stride = found[b'_p0']
+    pos = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PLACE[form], d, first + stride * i)] for i in range(count)]
+    uv = [[0.0, 0.0] for _ in range(count)]
+    if b'_u0' in found and found[b'_u0'][0] in _PICTURE:
+        form, first, stride = found[b'_u0']
+        uv = [[round(v, 4) + 0.0 for v in struct.unpack_from(_PICTURE[form], d, first + stride * i)] for i in range(count)]
+    tris = list(struct.unpack_from('<%d%s' % (indices, 'H' if wide == 1 else 'I'), d, base + face))
+    return {'pos': pos, 'uv': uv, 'tris': tris} if max(tris, default=count) < count else None
+
+
+def primitives(d):
+    """The meshes of a particle file's primitives (a FRES), a model each, in the order the file lists them; None for one that is
+    not read; [] where the bytes are no such file."""
+    try:
+        if d[:8] != b'FRES    ':
+            return []
+        relocation = struct.unpack_from('<I', d, 0x18)[0]
+        base = struct.unpack_from('<I', d, relocation + 0x10 + 24 + 8)[0]   # its second section holds the buffers
+        out, model = [], d.find(b'FMDL', struct.unpack_from('<Q', d, 0x28)[0])
+        while 0 <= model < relocation:
+            out.append(_model_mesh(d, model, base))
+            model = d.find(b'FMDL', model + 4)
+        return out
+    except (struct.error, IndexError):
+        return []
+
+
+def flattened(mesh, size):
+    """`mesh` for an emitter of `size`: the player makes a mesh `size[0]` times as large every way, so its depth takes the
+    emitter's own share of that here."""
+    k = size[2] / size[0] if size[0] else 1.0
+    return dict(mesh, pos=[[x, y, round(z * k, 4) + 0.0] for x, y, z in mesh['pos']])
+
+
+def _meshes(data, flat):
+    """{a primitive's number: its mesh} of a particle file."""
+    held = next((s for s in flat if s['tag'] == 'G3PR'), None)
+    table = next((s for s in flat if s['tag'] == 'G3NT'), None)
+    if held is None or table is None:
+        return {}
+    numbers, at = [], table['data']
+    while at + 12 <= len(data):
+        number, ahead = struct.unpack_from('<QI', data, at)
+        if not number:
+            break
+        numbers.append(number)
+        if not ahead:
+            break
+        at += ahead
+    return {n: m for n, m in zip(numbers, primitives(data[held['data']:])) if m}
+
+
 def read(data):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name."""
     if data[:4] != b'VFXB':
         raise lg_particle.ParticleError('not VFXB')
     flat = lg_particle.flatten(lg_particle.walk(data, 0x40))
     out = []
+    meshes = _meshes(data, flat)
     for es in (s for s in flat if s['tag'] == 'ESET'):
         for e in (k for k in flat if k['tag'] == 'EMTR' and es['at'] < k['at'] < es['at'] + es['size']):
             cuts = [k['at'] for k in e['attrs'] + e['kids'] if e['data'] < k['at'] < e['at'] + e['size']]
@@ -118,5 +201,8 @@ def read(data):
                 path = path_of(data[part['data']:part['at'] + part['size']]) if part['tag'] == 'EAET' else []
                 if path:
                     made['path'] = path
+            mesh = meshes.get(struct.unpack_from('<Q', block, PRIMITIVE)[0])
+            if mesh:
+                made['mesh'] = flattened(mesh, made['size'])
             out.append(made)
     return out
