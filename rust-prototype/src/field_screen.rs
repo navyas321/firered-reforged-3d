@@ -196,6 +196,8 @@ pub(super) struct Field {
     pub after_whiteout: Option<String>,
     blocked: std::collections::HashSet<String>,
     coord_cell: Option<(String, firered_native_prototype::Cell)>,
+    /// The title is over the game (`Preferences::title`): the game behind it is nobody's, and no trainer sees it.
+    title_up: bool,
     selected: u16,
     /// A field move chosen in the party card (the object it works on, the party slot of its Pokemon), until the script it starts
     /// has begun.
@@ -548,6 +550,7 @@ impl Field {
             after_whiteout: None,
             blocked: Default::default(),
             coord_cell: None,
+            title_up: false,
             selected: 0,
             hold: Default::default(),
             before_game: None,
@@ -1049,11 +1052,23 @@ impl Field {
                 break;
             }
         }
+        // A loaded save's people, once the map's own entry has made them (FireRed's continue restores its object events whole and runs
+        // no OnTransition after them), and before anyone looks for the player.
+        if address.is_none() {
+            if let Some((of, people)) = session.loaded_standing.take() {
+                if of == self.actors.map {
+                    let here = simulation.world.map(&of);
+                    self.actors.stand(&people, |c| here.terrain_walkable(c) || firered_native_prototype::surfable_behavior(here.behavior(c)));
+                    self.actors.sync(&mut simulation.world, &session.state);
+                    simulation.dirty = true;
+                }
+            }
+        }
         let cell = (map.clone(), simulation.game.position);
         // FireRed's order (field_control_avatar.c ProcessPlayerFieldInput 209-227): CheckForTrainersWantingBattle first, then the OnFrame
         // table (TryRunOnFrameMapScript), then the step's coord events (TryStartStepBasedScript): a trainer who sees the player on a
         // trigger's cell has him before the trigger's scene does (FL-11: nothing on the ground happens to a high flyer).
-        let fresh = address.is_none() && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
+        let fresh = address.is_none() && !self.title_up && self.coord_cell.as_ref() != Some(&cell) && simulation.game.sky.is_none();
         if fresh {
             if let Some((i, distance)) = first_seeing(&self.actors, &self.data, &simulation.world, &map, simulation.game.position, &session.state) {
                 let trainer = &self.actors.actors[i];
@@ -4510,6 +4525,7 @@ pub(super) fn update(
         field.encounters.reset_modifiers();
         return;
     }
+    field.title_up = prefs.title;
     if let Err(e) = field.scene(
         &mut simulation,
         &mut session,
@@ -4517,6 +4533,9 @@ pub(super) fn update(
     ) {
         session.error = format!("Original map scene unavailable: {e}");
         return;
+    }
+    if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
+        session.standing = (field.actors.map.clone(), field.actors.where_they_stand());
     }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {
@@ -8857,6 +8876,149 @@ pub(crate) mod trainer_battle_tests {
     fn a_trainer_of_a_made_zone_sees_the_player_and_walks_up() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         sees_and_walks_up(firered_native_prototype::made_grids::laid(&world, &["viridian_forest"], firered_native_prototype::Cell(1, 1)));
+    }
+
+    /// A game that starts with the player already in a trainer's sight has a sighting under way before the camera has
+    /// drawn a frame: the camera's system itself, run from its first frame, then frames on until it shows the trainer.
+    #[test]
+    fn a_game_that_starts_in_a_trainer_s_sight_draws_its_first_frames() {
+        use super::super::{exhibit, models, presentation, world_shots};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let session = Session::open(Default::default(), false, &mut game, &world);
+        let mut field = Field::new(0).on(&world);
+        field.actors.load(&field.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, id, script) = field.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32, a.object.local_id, a.object.script.clone()))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        field.sighting = Some(Sighting::new(id, (sight - 1) as u8, script));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        let server = app.world().resource::<AssetServer>().clone();
+        app.insert_resource(super::super::Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            displayed: Vec3::new(game.position.0 as f32, 0., game.position.1 as f32),
+            game,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(super::super::Preferences::load(Default::default()))
+        .insert_resource(field)
+        .insert_resource(models::Catalog::empty(server))
+        .init_resource::<models::Scenery>()
+        .init_resource::<presentation::WorldShift>()
+        .init_resource::<presentation::CameraClose>()
+        .init_resource::<world_shots::ViewOverride>()
+        .init_resource::<exhibit::View>()
+        .add_systems(Update, presentation::animate);
+        let camera = app.world_mut().spawn((Transform::default(), Projection::default(), super::super::SceneCamera)).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let view = *app.world().get::<Transform>(camera).unwrap();
+        assert!(view.translation.is_finite() && view.translation != Vec3::ZERO, "the camera was never placed: {view:?}");
+    }
+
+    /// The launcher's title stands over the newest save's game: a trainer there does not start on him behind it (his walk, his
+    /// words and his battle would run under the menu). Once the title is gone, the same field sees him.
+    #[test]
+    fn no_trainer_sees_the_game_behind_the_title() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut actors = Field::new(0).on(&world);
+        actors.actors.load(&actors.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight) = actors.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0).on(&world);
+        let mut frames = |field: &mut Field| {
+            for _ in 0..10 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting() {
+                    break;
+                }
+            }
+            field.sighting()
+        };
+        field.title_up = true;
+        assert!(!frames(&mut field), "a trainer saw him behind the title");
+        field.title_up = false;
+        assert!(frames(&mut field), "he is never seen at all: the check above says nothing");
+    }
+
+    /// FireRed saves each person's facing: a trainer who had looked away at the save still looks away on load, and does not see him.
+    #[test]
+    fn a_trainer_who_looked_away_at_the_save_does_not_see_him_on_load() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "viridian_forest");
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut probe = Field::new(0).on(&world);
+        probe.actors.load(&probe.actor_data, "viridian_forest", &session.state, &[]).unwrap();
+        let (at, facing, sight, id) = probe.actors.actors.iter()
+            .find(|a| a.present && a.object.trainer_type != 0 && a.object.trainer_sight >= 2)
+            .map(|a| (a.at, a.facing, a.object.trainer_sight as i32, a.object.local_id))
+            .expect("a trainer with sight 2 or more in the forest");
+        game.position = firered_native_prototype::Cell(at.0 + facing.0 * sight, at.1 + facing.1 * sight);
+        let mut seen = |looked_away: bool| {
+            let mut simulation = Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game: game.clone(),
+                displayed: Vec3::ZERO,
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            };
+            let away = firered_native_prototype::Cell(-facing.0, -facing.1);
+            session.loaded_standing = looked_away.then(|| ("viridian_forest".into(), vec![firered_native_prototype::actors::Standing { local_id: id, at, facing: away, home: at }]));
+            let mut field = Field::new(0).on(&world);
+            for _ in 0..10 {
+                field.scene(&mut simulation, &mut session, true).unwrap();
+                if field.sighting() {
+                    break;
+                }
+            }
+            field.sighting()
+        };
+        assert!(seen(false), "he faces the cell as the map makes him: without this the check below says nothing");
+        assert!(!seen(true), "he had looked away when the game was saved");
     }
 
     fn sees_and_walks_up(world: firered_native_prototype::World) {

@@ -132,15 +132,19 @@ not give, or the reader does not know in that game, is left out.
 | `tint`, `tint_alpha` | Brilliant Diamond: the start colour times the colour over life, over the finished colour (a reading); without custom data the colour over life is `colour` and the tint is the start colour alone |
 | `colour_low`, `alpha_low`, `colour_2_low`, `alpha_2_low`, `tint_low`, `tint_alpha_low` | Brilliant Diamond: a colour said as two: each particle takes its own share between these and the keys without `_low`, for its whole life |
 | `colour_pick` | Brilliant Diamond: each particle takes one colour of the keys |
-| `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second); `picture` and `add` are a reading |
+| `combine` | Brilliant Diamond: `colour` (the first, the picture white), `picture` (the first times the picture), `mix` (that plus the second times one less the picture), `add` (that plus the second) (the shader's own four, by `_ColorTextureExpression`) |
 | `draw`, `pivot` | when not a billboard (Let's Go: `upright`, `flat`, `stretched` by its own byte; a picture that tiles is shaped by the clamped one laid over it, made into one by `made.lay`): `stretched` (along its flight), `flat` (in the ground plane), `upright` (faces the eye, stays upright), `mesh`, `none` (no sprite); `pivot` the quad moved by these shares of its size |
 | `stretch` | Brilliant Diamond, `stretched`: `[length, speed]`: its length in its own sizes, and the frames of flight added |
 | `turn3` | Brilliant Diamond, a mesh: the start turn `[[x, share], [y, share], [z, share]]` in radians, Unity's own values (turned z, then x, then y; the player mirrors them) |
 | `velocity`, `radial`, `orbit` | Brilliant Diamond: units a frame along the emitter's axes, units a frame out from it, radians a frame about its axes |
 | `speed_share` | Brilliant Diamond: each particle keeps between this share and the whole of its speed |
 | `sheet`, `quarter` | a system read alone, before the maker lays it into `picture`: the cells across and down; `quarter`: the picture's across runs along the quad's length (a stretched particle, a reading) |
+| `reversed` | Brilliant Diamond, with `quarter`: the cells count from the far end of the sheet (a reading) |
+| `alpha_gain` | Brilliant Diamond: the second colour's alpha multiplies the alpha too (`_AlphaExpression` ComboAMulA0MulA1) |
+| `alpha_cut` | Brilliant Diamond: the alpha is the particle's less twice what the picture's lacks of 1 (`_AlphaExpression` ComboAMinusOneMinusA0MulTwo, the order read from the names) |
+| `combiner` | Brilliant Diamond: the material's combiner, by its keyword's name; it keeps the move's look until it has a drawing |
 | `play`, `first` | how a sheet's cells are played when not once through: `held` (the cell `first`), `random` (one cell a particle) |
-| `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `sub-emitter` and `trail`; the others are only said |
+| `unread` | the names of what the file says and the reader does not read. The move keeps our look for `colour state`, `combine`, `blend pair`, `render mode`, `sheet grid`, `picture scale`, `fresnel`, `sub-emitter`, `trail`, `primitive colour`, `primitive alpha`, `alpha expression`, `combiner <name>` and `keyword <name>` (a material keyword the reader has no row for); the others are only said |
 | `born_of` | a child emitter: `{emitter, at, inherit}`: its parent's place in the list, the share of each parent particle's life at which this one starts from it (0 as it is born, 1 as it dies), and what it takes over then (`rotation`, `colour` with its alpha, `size`); its own delay, count, `every` and bursts run from there, at where that particle then is. Let's Go: the start share and what it takes over are readings, and it goes on as long as the parent particle lives |
 
 The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).

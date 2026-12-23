@@ -190,16 +190,36 @@ pub struct View {
     pub pitch: f32,
     pub boom: f32,
     pub fov: f32,
+    /// Measured from Let's Go's pictures of this kind of place: it stands as measured, and no cell it hides raises it.
+    pub measured: bool,
 }
-const OUT_OF_DOORS: View = View { pitch: CAMERA_PITCH_OUT, boom: CAMERA_BOOM_OUT, fov: CAMERA_FOV_MADE };
-const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM, fov: CAMERA_FOV_MADE };
-/// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (gyms and
-/// the forest measure as out of doors; the caves' reading is weak and has no row yet).
-const PLACES: &[(&str, View)] = &[("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE })];
+const OUT_OF_DOORS: View = View { pitch: CAMERA_PITCH_OUT, boom: CAMERA_BOOM_OUT, fov: CAMERA_FOV_MADE, measured: false };
+const IN_A_ROOM: View = View { pitch: CAMERA_PITCH_ROOM, boom: CAMERA_BOOM_ROOM, fov: CAMERA_FOV_MADE, measured: false };
+/// The rooms Let's Go's camera is measured in: a house (the bedroom), a Pokemon Center, Oak's lab, a gym.
+const IN_A_HOUSE: View = View { measured: true, ..IN_A_ROOM };
+const IN_A_CENTER: View = View { pitch: 15. * std::f32::consts::PI / 180., boom: 5.5, fov: CAMERA_FOV_MADE, measured: true };
+const IN_OAK_S_LAB: View = View { pitch: 30. * std::f32::consts::PI / 180., boom: 6.3, fov: CAMERA_FOV_MADE, measured: true };
+const IN_A_GYM: View = View { pitch: 20. * std::f32::consts::PI / 180., boom: 6.9, fov: CAMERA_FOV_MADE, measured: true };
+/// Rocket Hideout's and Silph Co.'s floors, measured from five of Let's Go's own pictures of them (floor grid and wall uprights: 48
+/// degrees, within 2; 9 cells, within 1; the usual lens).
+const MAZE_OR_OFFICE: View = View { pitch: 48. * std::f32::consts::PI / 180., boom: 9., fov: CAMERA_FOV_MADE, measured: true };
+/// The places measured to be seen otherwise than their kind. A row is added when a measurement confirms it, never before (the forest
+/// measures as out of doors; the caves' reading is weak and has no row yet).
+const PLACES: &[(&str, View)] = &[("rocket_hideout_", MAZE_OR_OFFICE), ("silph_co_", MAZE_OR_OFFICE), ("ssanne_deck", View { pitch: 48. * std::f32::consts::PI / 180., boom: 13.7, fov: CAMERA_FOV_MADE, measured: true })];
 /// The view of the place `place`; `made`: None on the old maps, else whether the zone is a room.
 pub fn view_of(place: &str, made: Option<bool>) -> Option<View> {
-    let kind = if made? { IN_A_ROOM } else { OUT_OF_DOORS };
-    Some(PLACES.iter().find(|(id, _)| *id == place).map_or(kind, |(_, view)| *view))
+    let room = made?;
+    let kind = match place {
+        _ if !room => OUT_OF_DOORS,
+        "home" | "rival_home" | "bedroom" => IN_A_HOUSE,
+        "lab" => IN_OAK_S_LAB,
+        _ if place.contains("_house") => IN_A_HOUSE,
+        _ if place.ends_with("_center") => IN_A_CENTER,
+        _ if place.ends_with("_gym") => IN_A_GYM,
+        _ => IN_A_ROOM,
+    };
+    // (an id that ends in `_` stands for every place of that building)
+    Some(PLACES.iter().find(|(id, _)| *id == place || id.ends_with('_') && place.starts_with(id)).map_or(kind, |(_, view)| *view))
 }
 /// The angle the camera looks down at, the player's own being `pitch`; `view`: None on the old maps.
 pub fn camera_pitch(pitch: f32, view: Option<View>) -> f32 {
@@ -376,5 +396,39 @@ mod turn_tests {
             a = next;
         }
         assert_eq!(a, 0.);
+    }
+}
+
+#[cfg(test)]
+mod room_view_tests {
+    use super::*;
+
+    /// Let's Go's camera in Rocket Hideout and Silph Co. is measured from its pictures: 48 degrees down from 9 cells; a house's from 26
+    /// and 6.
+    /// Every gym: Let's Go's own pictures of Viridian's, Pewter's and Cinnabar's show a low camera with RED in full view.
+    #[test]
+    fn a_gym_is_seen_from_let_s_go_s_low_gym_camera() {
+        for place in ["pewter_gym", "cerulean_gym", "vermilion_gym", "celadon_gym", "fuchsia_gym", "saffron_gym", "cinnabar_gym", "viridian_gym"] {
+            let view = view_of(place, Some(true)).unwrap();
+            assert_eq!((view.pitch.to_degrees().round(), view.boom, view.measured), (20., 6.9, true), "{place}");
+        }
+        assert_eq!(view_of("viridian_gym", Some(false)), view_of("route1", Some(false)), "a gym's row is for rooms");
+    }
+
+    #[test]
+    fn the_hideout_and_silph_are_seen_from_let_s_go_s_steep_far_camera() {
+        let seen = |place: &str| view_of(place, Some(true)).map(|v| (v.pitch.to_degrees().round(), v.boom, v.measured));
+        for place in ["rocket_hideout_b1f", "rocket_hideout_b4f", "rocket_hideout_elevator", "silph_co_1f", "silph_co_11f"] {
+            assert_eq!(seen(place), Some((48., 9., true)), "{place}");
+        }
+        for place in ["home", "bedroom", "rival_home", "viridian_house", "pewter_house1"] {
+            assert_eq!(seen(place), Some((26., 6., true)), "{place}");
+        }
+        assert_eq!((seen("viridian_center"), seen("lab")), (Some((15., 5.5, true)), Some((30., 6.3, true))));
+        // Not measured: the stand-in, which a hidden cell may raise.
+        for place in ["celadon_condo_1f", "viridian_center_2f", "rocket_warehouse", "pokemon_mansion_1f"] {
+            assert_eq!(seen(place), Some((26., 6., false)), "{place}");
+        }
+        assert_eq!(view_of("viridian_center", Some(false)), view_of("route1", Some(false)), "a room's row is for rooms");
     }
 }

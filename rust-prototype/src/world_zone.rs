@@ -24,6 +24,17 @@ pub fn setting(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
     value.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// The folder the game reads the made world from: the setting's where it names one, none where it says "0" or nothing at all, and where it is not
+/// set the world Setup makes in the game's own `assets`, when it is there.
+pub fn folder(value: Option<std::ffi::OsString>, assets: &Path) -> Option<PathBuf> {
+    match value {
+        Some(v) if v.is_empty() || v == "0" => None,
+        Some(v) => Some(PathBuf::from(v)),
+        // `whole`: written by Setup's stage when its run went through, taken away when one begins.
+        None => Some(assets.join("letsgo").join("world")).filter(|f| f.join("index.json").is_file() && f.join("whole").is_file()),
+    }
+}
+
 /// Where the game's places come from: the one question the game asks.
 pub trait PlaceSource {
     fn world(&self, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String>;
@@ -441,6 +452,32 @@ impl Zone {
     }
 }
 
+/// A zone's place the world's own check would take: it starts on a walkable cell of its grid (of a zone with none, a zone shut all
+/// over until its layer opens it, the start's own cell is opened). -> what was wrong, for the log.
+pub(crate) fn started(map: &mut Map) -> Option<String> {
+    if map.terrain_walkable(map.spawn) {
+        return None;
+    }
+    let was = map.spawn;
+    let width = map.width();
+    let cell = |i: usize| Cell((i % width) as i32, (i / width) as i32);
+    let said = match (0..map.cells.len()).map(cell).find(|c| map.terrain_walkable(*c)) {
+        Some(found) => {
+            map.spawn = found;
+            format!("zone {}: its start {was:?} is not walkable, it starts at {found:?}", map.id)
+        }
+        None => {
+            let at = if map.in_bounds(was) { was } else { Cell(0, 0) };
+            let i = at.1 as usize * width + at.0 as usize;
+            map.cells[i] = LAND;
+            map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
+            map.spawn = at;
+            format!("zone {}: no cell of it is walked, its start {at:?} is opened", map.id)
+        }
+    };
+    Some(said)
+}
+
 /// The zones as a source of places. No file is opened here.
 pub struct ZonePlaces(pub Vec<Zone>);
 
@@ -452,9 +489,20 @@ impl PlaceSource for ZonePlaces {
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
             warp.to_indoor = indoor.get(&warp.map).copied();
         }
-        world.validate()?;
+        // (a start on a shut cell is left as it is: the zone's layer may open it, so it is chosen after the layer, by `start_all`; the
+        // check is of the world as it will stand then)
+        let mut as_started = world.clone();
+        as_started.maps.iter_mut().for_each(|m| {
+            started(m);
+        });
+        as_started.validate()?;
         Ok(world)
     }
+}
+
+/// Every place of `world` starts on a walkable cell, what was wrong said in the log.
+pub(crate) fn start_all(world: &mut World) {
+    world.maps.iter_mut().filter_map(started).for_each(|line| eprintln!("{line}"));
 }
 
 /// The game's places by the setting: off (None) the present path, on the made world of that folder.
@@ -483,8 +531,16 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
             let (layers, left) = if off { Default::default() } else { world_layer::read_what_holds(folder)? };
             left.iter().for_each(|line| eprintln!("{line}"));
             let facing = made.zones.iter().flat_map(|z| z.spots.iter().filter_map(|s| s.facing.map(|f| (s.id.clone(), f)))).collect();
-            let zones = ZonePlaces(made.zones).world(keep)?;
+            let zones = match ZonePlaces(made.zones).world(keep) {
+                Ok(zones) => zones,
+                Err(e) => {
+                    eprintln!("the made world is not read, the old places stand: {e}");
+                    return old();
+                }
+            };
             if layers.is_empty() {
+                let mut zones = zones;
+                start_all(&mut zones);
                 return if left.is_empty() { Ok(zones) } else { old() };
             }
             let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
@@ -581,6 +637,38 @@ struct Piece {
     turn: f32,
     #[serde(default = "whole")]
     scale: [f32; 3],
+    /// A piece a script makes appear: shown while all of these hold.
+    #[serde(default)]
+    shown_when: Vec<When>,
+}
+
+/// One condition of a piece that appears (FORM.md, the form of a gate's `opens`): a flag set or clear, or a variable against a value.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct When {
+    pub flag: Option<u16>,
+    pub set: Option<bool>,
+    pub var: Option<u16>,
+    pub op: Option<String>,
+    pub value: Option<u16>,
+}
+
+impl When {
+    /// A form this does not know never holds: the piece then stays away.
+    pub fn holds(&self, flag: &dyn Fn(u16) -> bool, var: &dyn Fn(u16) -> Option<u16>) -> bool {
+        if let (Some(id), Some(set)) = (self.flag, self.set) {
+            return flag(id) == set;
+        }
+        let (Some(id), Some(op), Some(value)) = (self.var, self.op.as_deref(), self.value) else { return false };
+        var(id).is_some_and(|now| match op {
+            "==" => now == value,
+            "!=" => now != value,
+            "<" => now < value,
+            "<=" => now <= value,
+            ">" => now > value,
+            ">=" => now >= value,
+            _ => false,
+        })
+    }
 }
 
 fn whole() -> [f32; 3] {
@@ -590,6 +678,8 @@ fn whole() -> [f32; 3] {
 #[derive(Deserialize)]
 struct Pieces {
     pieces: Vec<Piece>,
+    #[serde(default)]
+    shown: Vec<Piece>,
 }
 
 /// What draws the zone `zone`, lying `offset` cells from the one that is drawn: its model and its pieces (either may be missing), each
@@ -605,7 +695,7 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
     if list.is_file() {
         let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
         let pieces: Pieces = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", list.display()))?;
-        out.extend(pieces.pieces.into_iter().map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
+        out.extend(pieces.pieces.into_iter().chain(pieces.shown).map(|p| Placed { file: p.model, at: stand(p.at), turn: p.turn.to_radians(), scale: p.scale }));
     }
     Ok(out)
 }
@@ -622,6 +712,31 @@ pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3
         let cell = p.removable?.offset(offset);
         Some((placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), cell))
     }).collect())
+}
+
+/// The zone's pieces that a script makes appear (`shown`): where each stands, as `drawing` places it, and when it is shown.
+pub fn appearing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Vec<When>)>, String> {
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Pieces = parsed(&list)?;
+    Ok(pieces.shown.into_iter().map(|p| (placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), p.shown_when)).collect())
+}
+
+#[cfg(test)]
+mod appearing_tests {
+    use super::*;
+
+    #[test]
+    fn a_piece_a_script_makes_appear_is_drawn_with_the_zone_s_pieces() {
+        let dir = crate::TestPath::new(format!("zone-appearing-{}", crate::test_run_id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        std::fs::write(dir.join("models").join("t.json"), r#"{"pieces":[{"model":"pieces/post.glb","at":[8.5,0,4.5]}],
+            "shown":[{"model":"pieces/arrow.glb","at":[3.5,0,4.5],"removable":[3,4],"shown_when":[{"flag":1823,"set":true}]}]}"#).unwrap();
+        let drawn = drawing(&dir, "t", Cell(10, 0)).unwrap();
+        assert_eq!(drawn.iter().map(|p| (p.file.as_str(), p.at)).collect::<Vec<_>>(), [("pieces/post.glb", placed([18.5, 0., 4.5])), ("pieces/arrow.glb", placed([13.5, 0., 4.5]))]);
+    }
 }
 
 #[cfg(test)]
@@ -968,31 +1083,43 @@ pub fn solid(folder: &Path, drawn: &[(String, Cell)], form: Option<&str>) -> std
     tops
 }
 
+/// The solid triangles of what the drawn zones stand, in the drawn place's frame (tiles).
+pub fn solid_triangles(folder: &Path, drawn: &[(String, Cell)]) -> Vec<[[f32; 3]; 3]> {
+    drawn.iter().flat_map(|(zone, by)| stood(folder, &drawing(folder, zone, *by).unwrap_or_default())).collect()
+}
+
+/// What `placed` stands that is solid: water, its foam, the sky, fire and gas are not.
+fn stood(folder: &Path, placed: &[Placed]) -> Vec<[[f32; 3]; 3]> {
+    let mut read: std::collections::HashMap<&str, Vec<(u64, [[f32; 3]; 3])>> = Default::default();
+    let mut out = Vec::new();
+    for p in placed {
+        let triangles = read.entry(&p.file).or_insert_with(|| std::fs::read(folder.join(&p.file)).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default());
+        let (sin, cos) = p.turn.sin_cos();
+        out.extend(triangles.iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)).map(|(_, t)| {
+            t.map(|v| {
+                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| v[k] * p.scale[k]);
+                [x * cos + z * sin + p.at[0], y + p.at[1], z * cos - x * sin + p.at[2]]
+            })
+        }));
+    }
+    out
+}
+
 /// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
 pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
-    // Water, its foam, the sky, fire and gas are not solid.
-    let mut read: std::collections::HashMap<&str, Vec<(u64, [[f32; 3]; 3])>> = Default::default();
     let mut tops = std::collections::HashMap::new();
     let mut mark = |cell: Cell, height: f32| {
         let top = tops.entry(cell).or_insert(height);
         *top = f32::max(*top, height);
     };
-    for p in placed {
-        let triangles = read.entry(&p.file).or_insert_with(|| std::fs::read(folder.join(&p.file)).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default());
-        let (sin, cos) = p.turn.sin_cos();
-        for (_, t) in triangles.iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)) {
-            let t = t.map(|v| {
-                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| v[k] * p.scale[k]);
-                [x * cos + z * sin + p.at[0], y + p.at[1], z * cos - x * sin + p.at[2]]
-            });
-            under(&t, 0., &mut mark);
-            // What stands upright covers no cell's middle: its edges say where it is.
-            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-                let steps = (((b[0] - a[0]).hypot(b[2] - a[2]) * 2.).ceil() as usize).max(1);
-                for i in 0..=steps {
-                    let at: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 / steps as f32);
-                    mark(Cell(at[0].round() as i32, at[2].round() as i32), at[1]);
-                }
+    for t in stood(folder, placed) {
+        under(&t, 0., &mut mark);
+        // What stands upright covers no cell's middle: its edges say where it is.
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let steps = (((b[0] - a[0]).hypot(b[2] - a[2]) * 2.).ceil() as usize).max(1);
+            for i in 0..=steps {
+                let at: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 / steps as f32);
+                mark(Cell(at[0].round() as i32, at[2].round() as i32), at[1]);
             }
         }
     }
@@ -1372,6 +1499,43 @@ mod tests {
         assert_eq!((made.zones.len(), made.left), (1, Vec::<String>::new()));
     }
 
+    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn"), and nothing of it
+    /// is opened ahead of its layer.
+    #[test]
+    fn a_world_with_a_zone_shut_all_over_is_loaded() {
+        let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
+        let made = read(&folder("shut-zone-world", &[("meadow", meadow.into())], &[])).unwrap();
+        let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
+        let meadow = world.map("meadow");
+        assert!(!meadow.terrain_walkable(Cell(0, 0)) && !meadow.terrain_walkable(Cell(1, 0)), "its layer opens it");
+    }
+
+    /// No fault in one zone's data ends the game at start: a zone with no walked cell (and none its layer opens) is left out as the
+    /// world is read, with the ways to it, and the others are the world.
+    #[test]
+    fn a_zone_with_no_walked_cell_is_left_out_of_the_world_and_the_rest_loads() {
+        let good = r###"{"zone": "good", "kind": "room", "cells": ["..", ".."], "heights": [[0, 0], [0, 0]], "doors": [{"id": "d", "cells": [[0, 0]], "to": "solid", "arrive": [0, 0], "face": "north"}]}"###;
+        let solid = r###"{"zone": "solid", "kind": "room", "cells": ["##"], "heights": [[0, 0]]}"###;
+        let made = read(&folder("solid-zone", &[("good", good.into()), ("solid", solid.into())], &[])).unwrap();
+        assert!(made.left.iter().any(|line| line.contains("solid")), "{:?}", made.left);
+        let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
+        assert_eq!(world.maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["good"]);
+        assert!(world.maps[0].warps.is_empty(), "no way leads to what is not there");
+    }
+
+    /// A start outside the zone's grid, or on a blocked cell of a zone that has walked ones, is moved to a walked cell.
+    #[test]
+    fn a_start_outside_the_grid_or_blocked_is_moved_to_a_walked_cell() {
+        for spawn in [Cell(9, 9), Cell(-1, 0), Cell(0, 0)] {
+            let mut map = zone("z", &["#."]).map(&[]).unwrap();
+            map.spawn = spawn;
+            assert!(started(&mut map).is_some_and(|said| said.contains("z")), "{spawn:?} is named");
+            assert_eq!(map.spawn, Cell(1, 0));
+        }
+        let mut map = zone("z", &["#."]).map(&[]).unwrap();
+        assert_eq!(started(&mut map), None);
+    }
+
     #[test]
     fn a_fault_a_zone_can_be_drawn_with_is_logged_and_the_zone_stays() {
         let room = |id: &str, rest: &str| format!(r##"{{"zone": "{id}", "kind": "room", "cells": [".#"], "heights": [[0, 0]]{rest}}}"##);
@@ -1521,5 +1685,27 @@ mod tests {
         let error = ZonePlaces(vec![one, other]).world(&|_, _| true).unwrap_err();
         assert!(error.contains("one way") && error.contains("other way") && error.contains("both hold"), "{error}");
         assert!(read(Path::new("no-such-world")).unwrap_err().contains("index.json"));
+    }
+}
+
+#[cfg(test)]
+mod default_folder_tests {
+    use super::*;
+
+    #[test]
+    fn with_no_setting_the_made_world_setup_made_is_read() {
+        let dir = std::env::temp_dir().join(format!("fr3d-world-default-{}", std::process::id()));
+        let world = dir.join("letsgo").join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        assert_eq!(folder(None, &dir), None, "no world made: the old maps");
+        std::fs::write(world.join("index.json"), "{}").unwrap();
+        assert_eq!(folder(None, &dir), None, "Setup stopped before the models: the old maps");
+        std::fs::write(world.join("whole"), "").unwrap();
+        assert_eq!(folder(None, &dir), Some(world.clone()));
+        for off in ["0", ""] {
+            assert_eq!(folder(Some(off.into()), &dir), None, "{off:?}");
+        }
+        assert_eq!(folder(Some("elsewhere".into()), &dir), Some(PathBuf::from("elsewhere")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

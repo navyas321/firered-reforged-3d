@@ -214,3 +214,14 @@ def test_grass_is_never_laid_on_a_door_s_or_a_warp_s_cell():
     place = {"tiles": [[0] * 3], "behaviors": [2, 2, 2]}
     zone = {"doors": [{"cells": [[0, 0]]}], "grass": []}
     assert acts.grass(place, zone, {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)}, [((0, 0), (0, 0))], {(1, 0)}) == [[2, 0], [3, 0], [4, 0]][:3]
+
+
+def test_a_hung_thing_goes_to_a_wall_not_to_a_block_in_the_middle_of_the_room():
+    """The town map in Saffron's sofa, behind a cooker, and pictures at Silph's fountain: shut cells with floor south, no wall behind them."""
+    grid = ["#######", "#.....#", "#..#..#", "#.....#", "###.###"]
+    taken = {"warp:3,4": (3, 4), "a": (2, 0), "b": (3, 0), "c": (4, 0)}
+    got, left = lay({(3, 0): 0x85}, taken=taken, grid=grid)
+    assert got and got[0]["cell"][1] == 0 and left == [], got
+    wall = [{"name": "made_room/wall_made", "cells": [[3, 2]]}]
+    got, left = acts.lay(room({(3, 0): 0x97}), grid, [], {}, taken, FLOOR, (3, 4), (3, 4), None, wall)
+    assert got == [{"cell": [3, 2], "behavior": 0x97}], "a partition of the room's own wall is a wall"

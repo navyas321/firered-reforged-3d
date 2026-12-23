@@ -22,9 +22,10 @@ def test_the_six_zones_are_the_ones_the_layers_stand_on():
     assert row['id'] == 'w0-pallet-six-zones' and row['at'] == '2.0.0'
 
 
-def test_the_world_group_is_not_in_setups_table_until_it_is_switched_on():
+def test_the_world_group_is_in_setups_table():
+    # (switched on with the game's own default, D-1538: until then this asserted it was not there)
     assert read(ROWS, 'letsgo_world', '_group.json')['folder'] == 'assets/letsgo/world'
-    assert 'letsgo_world' not in read(ROWS, '_order.json')['groups']
+    assert 'letsgo_world' in read(ROWS, '_order.json')['groups']
 
 
 def test_the_world_s_row_says_all_of_it_and_the_screen_has_its_words():
@@ -40,9 +41,10 @@ def test_switched_on_the_table_holds_the_world_group_with_its_rows(tmp_path):
     into = tmp_path / 'recipes'
     shutil.copytree(ROWS, into)
     order = read(str(into), '_order.json')
-    order['groups'].append('letsgo_world')
-    (into / '_order.json').write_text(json.dumps(order), encoding='utf-8')
+    assert order['groups'].count('letsgo_world') == 1
     (group,) = [g for g in json.loads(join_recipes.join(str(into)))['recipes'] if g['group'] == 'letsgo_world']
     assert group['stages'] == ['import_letsgo_world.py'] and group['adds'] and group['without']
-    assert sorted(r['id'] for r in group['rows']) == ['w0-pallet-six-zones', 'w1-whole-world']
+    # A later change of made files adds its own row (FORM.md "Recipe rows"): the two of the switch are among them, no id twice.
+    ids = [r['id'] for r in group['rows']]
+    assert {'w0-pallet-six-zones', 'w1-whole-world'} <= set(ids) and len(ids) == len(set(ids))
     assert [r['areas'] for r in group['rows'] if r['id'] == 'w1-whole-world'] == ['all']

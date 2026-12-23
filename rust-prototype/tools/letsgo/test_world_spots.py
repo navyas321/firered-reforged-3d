@@ -24,6 +24,14 @@ def test_a_spot_has_its_cell_its_place_and_what_its_kind_adds():
     assert out['z:object:0']['model'] == 'made_tree.gfbmdl' and out['z:object:0']['turn'] == 180 and out['z:object:0']['scale'] == [2.0] * 3
 
 
+def test_where_a_pokemon_is_met_flying_no_plant_stands():
+    """BUG-29b02d90, Route 24's flower bed in the air: a plant row that names sky_enc.gfbcol is a place met flying, five cells up, with a model
+    Let's Go does not show. It was stood there as flowers. The rows round it keep their numbers."""
+    bed, sky = 'bin/field/model/buildmodel/flowers04.gfbmdl', 'bin/field/model/buildmodel/sky_enc.gfbcol'
+    lists = {5: [row(1150, 250, [sky, bed]), row(1250, 250, [bed])]}
+    assert [s['id'] for s in spots.spots('z', lists, [10, 0], 4, 4)] == ['z:plant:1']
+
+
 def test_an_id_counts_the_rows_left_out_so_it_stays():
     lists = {1: [None, row(9950, 50), row(1050, 50)]}
     assert [s['id'] for s in spots.spots('z', lists, [10, 0], 4, 4)] == ['z:person:2']
