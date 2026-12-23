@@ -6655,7 +6655,7 @@ pub(super) fn rebuild(
     kit: Res<models::Kit>,
     rooms: Res<models::RoomArt>,
     (mut clear, mut sun, mut roles, look): (ResMut<ClearColor>, Query<&mut DirectionalLight, With<SceneSun>>, Query<&mut models::Character>, Res<super::daynight_scene::DayLook>),
-    (field, session, residency): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>),
+    (field, session, residency, zones, server): (Res<field_screen::Field>, Res<super::persistence::Session>, Res<models::SceneResidency>, Option<Res<super::zone_scene::ZoneScenes>>, Res<AssetServer>),
     (mut trees, fade, mut ahead, mut scene_ahead, mut border_ahead): (ResMut<BorderTrees>, Option<Res<super::fade::Fade>>, ResMut<TerrainAhead>, ResMut<SceneAhead>, ResMut<BorderAhead>),
 ) {
     let _slow = Slow::new("rebuild");
@@ -6670,12 +6670,15 @@ pub(super) fn rebuild(
     }
     // The map's scene files are asked for by `keep_scenes` (after the input that sets the map); a rebuild before they are asked for would draw the
     // map without its trees and houses and clear `dirty`, so nothing would draw them later. It stays dirty until they are (not for a map with none).
-    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
+    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && s.world.map(&s.game.map).heights.is_empty() && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
         return;
     }
     s.dirty = false;
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
+    // A made zone (world_zone.rs) is drawn from its own files (zone_scene::spawn): nothing below builds anything from its cells.
+    // Its people and the player stand in it as on any map.
+    let zone = !m.heights.is_empty();
     // Outdoor maps stream in with their connected neighbours so walking between them has no
     // loading zone; only the current map carries NPCs and gameplay. Let's Go scenery replaces
     // the cosmetic blocks; tiles, props and NPCs stay authoritative.
@@ -6693,6 +6696,8 @@ pub(super) fn rebuild(
     }
     shift.1 = m.id.clone();
     let wanted: Vec<u64> = maps.iter().map(|(id, _)| map_tag(id)).collect();
+    // The maps whose ground and scenery are built here.
+    let built: &[(String, Vec3)] = if zone { &[] } else { &maps };
     let mut drawn: Vec<u64> = Vec::new();
     // The terrain `build_ahead` made for maps now coming into view stays (and is not made again below); what it made for a map that
     // did not come into view, or did not finish, goes, with the rest that is not kept.
@@ -6767,7 +6772,7 @@ pub(super) fn rebuild(
     // (held-map-set: `keep_scenes` let go of its files the same frame, so its meshes and pictures go with its last entity).
     let mut kept = Vec::new();
     for (e, scene, mut transform, mut visibility, unsettled) in &mut scenes {
-        let place = maps.iter().find(|(id, _)| *id == scene.0);
+        let place = built.iter().find(|(id, _)| *id == scene.0);
         match place {
             // SV-10: and a scene made for another layout than the one the map shows (the Dunsparce Tunnel's dug-out tunnel) goes.
             Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1)
@@ -6787,7 +6792,7 @@ pub(super) fn rebuild(
     let mut sp = super::stutter_smoke::RebuildSpans { map: m.id.clone(), crossing, ..default() };
     DEFER.with(|d| d.set(crossing));
     let (mut t_scene, mut t_geo, mut made_scenes) = (0f32, 0f32, 0usize);
-    for (id, o) in &maps {
+    for (id, o) in built {
         let t0 = std::time::Instant::now();
         let map = s.world.map(id);
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
@@ -6851,6 +6856,7 @@ pub(super) fn rebuild(
     let mut specs = Vec::new();
     match fill_ahead {
         Some((_, made)) => specs = made,
+        None if zone => {}
         None if !inside => spawn_border_fill(&mut c, &a, &mut meshes, &s.world, &maps, &around, &scenery, &preferences, &kit, &mut specs),
         // an indoor harbour (the S.S. Anne's dock) has no border fill; its sea is the one sheet's too
         None => {
@@ -6871,7 +6877,7 @@ pub(super) fn rebuild(
     sp.scenery += t_border;
     sp.scenes_queued = made_scenes;
     sp.scenery += sp.scene_queue;
-    timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
+    if !zone { timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
             // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat; a cell an
@@ -6911,7 +6917,10 @@ pub(super) fn rebuild(
             }
         }
         None => spawn_markers(&mut c, &a, &mut meshes, m),
-    });
+    }); }
+    if let (true, Some(zones)) = (zone, &zones) {
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref());
+    }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
     // The sun's colour is the hour's, written every frame by daynight_scene::shine (white in a room or under the ground: map_light).
