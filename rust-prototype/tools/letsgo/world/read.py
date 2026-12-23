@@ -61,8 +61,10 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     """Reads `zones_wanted` (wave 0's six when None) from `romfs` and writes them into `out`. Returns the index. Raises
     zones.WorldError naming the zone."""
     wanted = list(zones_wanted or WAVE0)
+    # the whole world is read whatever is asked for: a zone's walked ground, doors and borrowed floor come from its neighbours
+    every = sorted(set(all_zones(romfs)) | set(wanted))
     frames, where = {}, {}
-    for name in wanted:
+    for name in every:
         folder, where[name] = source.locate(romfs, name)
         origin, w, h = zones.frame(source.box(romfs, name, folder, where[name]))
         frames[name] = dict(area=folder, origin=origin, width=w, height=h, joins='pack' in where[name])
@@ -76,9 +78,9 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     built = source.buildmodel(romfs)
 
     grids, meshes = {}, {}
-    for name in wanted:
+    for name in every:
         meshes[name] = source.collision(romfs, name, where[name])
-    for name in wanted:
+    for name in every:
         floor, walls = meshes[name]
         f = frames[name]
         def patch(file, folder=f['area']):
@@ -87,13 +89,14 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             return gfbcol.load(data) if data else None
         grass = spots.patches(lists.get(name, {}), f['origin'], patch)
         grids[name] = grid.cells(f['origin'], f['width'], f['height'], floor, walls, np.array(grass) if grass else ())
-        say('%s: collision read' % name)
+        if name in wanted:
+            say('%s: collision read' % name)
 
-    for name in wanted:                                     # ground that lies in the pack beside a zone's own
+    for name in every:                                      # ground that lies in the pack beside a zone's own
         f = frames[name]
         if not f['joins']:
             continue
-        for other in wanted:
+        for other in every:
             if other != name and frames[other]['joins'] and frames[other]['area'] == f['area'] and _reaches(meshes[other][0], f):
                 grid.fill(grids[name], grid.cells(f['origin'], f['width'], f['height'], *meshes[other]))
 
@@ -104,7 +107,9 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     for name, cells in sorted(zones.own(frames, floor).items()):
         if cells:
             grid.blank(grids[name], [(x - origins[name][0], z - origins[name][1]) for x, z in cells])
-            say('%s: %d cells of its box are a neighbour\'s' % (name, len(cells)))
+            heard_of = name in wanted
+            if heard_of:
+                say('%s: %d cells of its box are a neighbour\'s' % (name, len(cells)))
     joined = zones.joins(frames)
     # where Let's Go sets one down: before each door, from the warps that lead there
     there = [(zones.arrived(w, frames), w['arrive']) for rows_ in warps.values() for w in rows_ if w['to'] in grids]
@@ -114,7 +119,11 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     def can(name, x, z):
         return (x, z) in walked[name] and (x, z) not in grids[name]['ledges']
 
-    doors = zones.doors(wanted, warps, origins, can, frames, say)
+    # what concerns no zone asked for is not said
+    heard = lambda m: say(m) if any(n in m for n in wanted) else None  # noqa: E731
+    doors = zones.doors(every, warps, origins, can, frames, heard)
+    doors = {name: [d for d in ways if d['to'] in wanted] for name, ways in doors.items()}
+    joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])

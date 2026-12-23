@@ -119,3 +119,29 @@ def test_a_warp_pad_is_read_as_a_warp(tmp_path):
     room = dict(folder='h01', room=True, box=(0, 0, 400, 400), lists={25: [pad(150, 250, 'room', (350, 350))]})
     root = madeup.romfs(str(tmp_path), {'room': room})
     assert source.warps(root)['room'] == [dict(at=(150.0, 250.0), yaw=0.0, size=(50.0, 50.0), to='room', arrive=(350.0, 350.0), face=0.0)]
+
+
+def test_reading_some_zones_gives_the_files_the_whole_reading_gives_them(tmp_path):
+    root = made(tmp_path)
+    for out, wanted in (('all', ['town', 'indoor']), ('one', ['indoor'])):
+        read.make(root, str(tmp_path / out), wanted, say=lambda m: None, start='indoor')
+
+    def load(out):
+        with open(tmp_path / out / 'zones' / 'indoor.json', encoding='utf-8') as f:
+            return json.load(f)
+
+    whole, alone = load('all'), load('one')
+    assert alone['doors'] == [] and whole['doors'], 'a door to a zone that is not written is left out'
+    assert dict(alone, doors=whole['doors']) == whole, 'all else is the same, whatever was asked for'
+    assert not (tmp_path / 'one' / 'zones' / 'town.json').exists()
+
+
+def test_a_zone_read_alone_still_has_the_floor_that_lies_in_its_neighbours_pack(tmp_path):
+    west = dict(folder='area01', box=(0, 0, 400, 200), floor=square(0, 0, 200, 200),
+                lists={4: [madeup.warp(150, 150, 'west', (50, 50))]})
+    east = dict(folder='area01', box=(400, 0, 600, 200), floor=square(200, 0, 600, 200))
+    root = madeup.romfs(str(tmp_path / 'lg'), {'west': west, 'east': east})
+    madeup.lights(root)
+    read.make(root, str(tmp_path / 'out'), ['west'], say=lambda m: None, start='west')
+    with open(tmp_path / 'out' / 'zones' / 'west.json', encoding='utf-8') as f:
+        assert json.load(f)['cells'] == ['....', '....']

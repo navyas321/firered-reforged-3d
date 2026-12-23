@@ -25,6 +25,8 @@ JSON, UTF-8. A reader of these files passes over keys it does not know.
 - Directions are `"north"` (towards z = 0), `"south"`, `"east"`, `"west"`.
 - The model's vertices are positions in cells of this zone (scale 1 unit = 1 cell, y up): the game places it at the zone's
   own zero and moves it by nothing.
+- The files stay as written here. The game stands things on cell centres, so where it places a zone's model and pieces it
+  shifts them by -0.5, -0.5 (x, z) itself.
 - The source files are in the area's own frame: a position `p` of this zone lies there at `(origin + p) * 100` units
   (x and z; y is `p * 100`). The maker cuts an area's model to the zone by this.
 
