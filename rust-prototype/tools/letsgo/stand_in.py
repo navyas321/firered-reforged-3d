@@ -782,10 +782,10 @@ def wall_runs(fm, is_wall):
     return out
 
 
-def glb_faces(path, detail=False):
+def glb_faces(path, detail=False, only=None):
     """[(material, [(x, y, z) * 3], [(u, v) * 3])] of every textured triangle of a glb, in its world (the donor as the
     importer converts it): the faces donor_looks and picture_rate read. `detail`: (the material's whole name, triangle, uvs, the node's name) instead,
-    for the cliff pieces' own pictures and nodes (cliff_mesh)."""
+    for the cliff pieces' own pictures and nodes (cliff_mesh). `only`: the faces of the materials of that name alone; no other primitive is decoded."""
     import json as _json
     import struct
     import world_fit
@@ -813,6 +813,8 @@ def glb_faces(path, detail=False):
         m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
         for prim in (j['meshes'][nd['mesh']]['primitives'] if 'mesh' in nd else []):
             if 'TEXCOORD_0' not in prim['attributes']:
+                continue
+            if only is not None and (j['materials'][prim['material']].get('name', '') if 'material' in prim else '').split('|')[0] != only:
                 continue
             pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(prim['attributes']['POSITION'])]
             uv = acc(prim['attributes']['TEXCOORD_0'])

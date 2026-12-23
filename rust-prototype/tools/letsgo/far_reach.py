@@ -39,9 +39,7 @@ def worn(path, material):
         js = json.loads(f.read(struct.unpack('<I', head[12:16])[0]))
     index = next(i for i, m in enumerate(js.get('materials', [])) if m.get('name', '').split('|')[0] == material)      # (the triangle reader trims the name at its '|')
     rates = []
-    for mat, pos, uv in stand_in.glb_faces(path):
-        if mat.split('|')[0] != material.split('|')[0]:
-            continue
+    for mat, pos, uv in stand_in.glb_faces(path, only=material.split('|')[0]):      # the lawn's own faces alone: the whole file was read a second time for them
         for a, b in ((0, 1), (1, 2), (2, 0)):
             run = ((pos[a][0] - pos[b][0]) ** 2 + (pos[a][2] - pos[b][2]) ** 2) ** 0.5
             if run > 0.25:
