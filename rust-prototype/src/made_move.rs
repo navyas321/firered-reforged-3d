@@ -1786,74 +1786,95 @@ mod tests {
             .concat()
     }
 
+    /// What the player would not take of the made file `path` of a made folder `effects`: (the causes, each once; the files it
+    /// is and names). Only names and paths are returned: nothing of the move read is held past the call.
+    fn faults_of(effects: &std::path::Path, path: &std::path::Path, sources: &str) -> (std::collections::BTreeSet<String>, Vec<std::path::PathBuf>) {
+        let (mut faults, mut used) = (std::collections::BTreeSet::new(), vec![path.to_path_buf()]);
+        let made = match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Made::parse(&t)) {
+            Ok(made) => made,
+            Err(e) => {
+                faults.insert(format!("does not read: {e}"));
+                return (faults, used);
+            }
+        };
+        for s in &made.steps {
+            if !sources.contains(&format!("\"{}\"", s.what)) {
+                faults.insert(format!("a step the player does not name: {}", s.what));
+            }
+            if s.at < 0. || s.at > made.end || s.to < s.at {
+                faults.insert(format!("a step out of the move's length: {}", s.what));
+            }
+            if s.what == "particle" && !made.files.contains_key(&s.file) {
+                faults.insert("a particle file that is not in the made file".to_string());
+            }
+            if s.what == "model" && !made.models.contains_key(&s.file) {
+                faults.insert("a model step with no model made".to_string());
+            }
+            if s.what == "sound" && s.waves.is_empty() {
+                faults.insert("a sound with no wave".to_string());
+            }
+            used.extend(s.waves.iter().map(|w| effects.join(w)));
+        }
+        let (pictures, models) = made.files_drawn();
+        used.extend(pictures.iter().map(|p| p.file.as_str()).chain(models).map(|f| effects.join(f)));
+        for file in used.iter().filter(|f| !f.is_file()) {
+            let kind = file.extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
+            faults.insert(format!("a {kind} file named and not there"));
+        }
+        (faults, used)
+    }
+
     /// Every made file in a folder FR3D_MADE_MOVES names (`<it>/letsgo_effects/made`, a run of Setup's stages on the player's own
     /// files with every gated move; skipped without it) is one the player takes: it reads; each step is named by the player and
-    /// lies within the move; every picture, model and sound it names is in the folder. The faults, by cause, are the failure.
+    /// lies within the move; every picture, model and sound it names is in the folder. One line a failed move with its causes,
+    /// then the moves by cause.
     #[test]
     fn every_made_move_of_a_named_folder_is_one_the_player_takes() {
         let Some(root) = std::env::var_os("FR3D_MADE_MOVES") else { return };
         let effects = std::path::PathBuf::from(root).join("letsgo_effects");
         let sources = player_sources();
-        let mut faults: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        let (mut moves, mut used) = (0, std::collections::BTreeSet::new());
-        for entry in std::fs::read_dir(effects.join("made")).expect("the made folder").flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|x| x != "json") {
-                continue;
-            }
-            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            if name.parse::<u32>().is_err() {
-                continue;
-            }
-            moves += 1;
-            used.insert(path.clone());
-            let mut fault = |cause: String| faults.entry(cause).or_default().push(name.clone());
-            let made = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| Made::parse(&t)) {
-                Ok(made) => made,
-                Err(e) => {
-                    fault(format!("does not read: {e}"));
-                    continue;
+        let mut made: Vec<(u32, std::path::PathBuf)> = std::fs::read_dir(effects.join("made"))
+            .expect("the made folder")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.parse().ok()?, p)))
+            .collect();
+        made.sort();
+        let (mut used, mut by_cause, mut failed) = (std::collections::BTreeSet::new(), std::collections::BTreeMap::new(), 0);
+        for (number, path) in &made {
+            let (faults, files) = faults_of(&effects, path, &sources);
+            used.extend(files);
+            if !faults.is_empty() {
+                failed += 1;
+                println!("move {number}: {}", faults.iter().map(String::as_str).collect::<Vec<_>>().join("; "));
+                for cause in faults {
+                    *by_cause.entry(cause).or_insert(0) += 1;
                 }
-            };
-            for s in &made.steps {
-                if !sources.contains(&format!("\"{}\"", s.what)) {
-                    fault(format!("a step the player does not name: {}", s.what));
-                }
-                if s.at < 0. || s.at > made.end || s.to < s.at {
-                    fault(format!("a step out of the move's length: {}", s.what));
-                }
-                if s.what == "particle" && !made.files.contains_key(&s.file) {
-                    fault("a particle file that is not in the made file".to_string());
-                }
-                if s.what == "model" && !made.models.contains_key(&s.file) {
-                    fault("a model step with no model made".to_string());
-                }
-                if s.what == "sound" && s.waves.is_empty() {
-                    fault("a sound with no wave".to_string());
-                }
-                for wave in &s.waves {
-                    let file = effects.join(wave);
-                    if !file.is_file() {
-                        fault("a wave named and not there".to_string());
-                    }
-                    used.insert(file);
-                }
-            }
-            let (pictures, models) = made.files_drawn();
-            for file in pictures.iter().map(|p| p.file.as_str()).chain(models) {
-                let file = effects.join(file);
-                if !file.is_file() {
-                    fault(format!("a {} named and not there", file.extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned())));
-                }
-                used.insert(file);
             }
         }
         let bytes: u64 = used.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
-        println!("{moves} made moves; the {} files they are and name: {:.1} MB", used.len(), bytes as f64 / 1e6);
-        for (cause, names) in &faults {
-            println!("{cause}: {} times, moves {:?}", names.len(), names.iter().collect::<std::collections::BTreeSet<_>>());
+        println!("{} made moves, {failed} fail; the {} files they are and name: {:.1} MB", made.len(), used.len(), bytes as f64 / 1e6);
+        for (cause, moves) in &by_cause {
+            println!("{moves} moves: {cause}");
         }
-        assert!(moves > 0 && faults.is_empty(), "{} causes of fault", faults.len());
+        assert!(!made.is_empty() && failed == 0, "{failed} of {} made moves fail", made.len());
+    }
+
+    /// The faults of a made-up made file are named, each once, and a whole one has none.
+    #[test]
+    fn the_folder_check_names_each_fault_of_a_made_file() {
+        let effects = std::env::temp_dir().join(format!("fr3d-made-check-{}", std::process::id()));
+        std::fs::create_dir_all(effects.join("made")).expect("a folder of the test's own");
+        let check = |name: &str, steps: &str| {
+            let path = effects.join("made").join(name);
+            std::fs::write(&path, format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{steps}]}},"files":{{}}}}"#)).expect("written");
+            faults_of(&effects, &path, &player_sources()).0.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(check("1.json", r#"{"at":1,"to":1,"do":"knock_back","who":1}"#), Vec::<String>::new());
+        let bad = r#"{"at":1,"to":1,"do":"no_such_step"},{"at":90,"to":90,"do":"knock_back"},{"at":2,"to":2,"do":"sound"},{"at":3,"to":3,"do":"sound","waves":["made/none.wav"]}"#;
+        assert_eq!(check("2.json", bad), ["a sound with no wave", "a step out of the move's length: knock_back", "a step the player does not name: no_such_step", "a wav file named and not there"]);
+        let _ = std::fs::remove_dir_all(&effects);
     }
 
     /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts
