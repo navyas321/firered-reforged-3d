@@ -291,4 +291,4 @@ def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path,
 def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_path):
     said = []
     stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([], []))
-    assert said[-1] == 'world: walked cells with nothing drawn under them: 0 in all'
+    assert said[-2:] == ['world: walked cells with nothing drawn under them: 0 in all', 'world: land walked with only water under it: 0 in all']

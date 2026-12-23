@@ -333,6 +333,11 @@ impl Zone {
         }
         let walked = |cells: &[u16], i: usize| cells[i] == LAND;
         let spawn = (0..cells.len()).find(|i| walked(&cells, *i)).or_else(|| self.shut.iter().find_map(|c| index(*c))).ok_or_else(|| format!("Zone {}: no cell of it is walked", self.zone))?;
+        // (a zone shut all over starts on one of the cells its layer opens: that one is walkable, or no world with it could be loaded)
+        if !walked(&cells, spawn) {
+            cells[spawn] = LAND;
+            tiles[spawn / width].replace_range(spawn % width..=spawn % width, ".");
+        }
         for c in &self.grass {
             let Some(i) = index(*c) else {
                 faults.push(format!("grass outside it is not taken, {c:?}"));
@@ -1381,6 +1386,17 @@ mod tests {
         let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
         let made = read(&folder("shut-zone", &[("meadow", meadow.into())], &[])).unwrap();
         assert_eq!((made.zones.len(), made.left), (1, Vec::<String>::new()));
+    }
+
+    /// Such a zone, with no walked cell at all, is a place the game starts with (it stopped with "Blocked spawn").
+    #[test]
+    fn a_world_with_a_zone_shut_all_over_is_loaded() {
+        let meadow = r###"{"zone": "meadow", "kind": "route", "cells": ["##"], "heights": [[0, 0]], "shut": [[0, 0], [1, 0]]}"###;
+        let made = read(&folder("shut-zone-world", &[("meadow", meadow.into())], &[])).unwrap();
+        let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
+        let meadow = world.map("meadow");
+        assert!(meadow.terrain_walkable(meadow.spawn), "its one start is walkable");
+        assert!(!meadow.terrain_walkable(Cell(1 - meadow.spawn.0, 0)), "the rest stays shut until the layer opens it");
     }
 
     #[test]

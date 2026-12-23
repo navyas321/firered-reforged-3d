@@ -1,5 +1,6 @@
 """What a made world draws under the cells one walks: for every place a line with the walked cells (`.` and `~`) that have nothing drawn under
-them: the place's own model and pieces (its water among them) and the ground of a neighbour, Let's Go's black backdrop not counted. The
+them: the place's own model and pieces (its water among them) and the ground of a neighbour, Let's Go's black backdrop not counted; and the
+land cells (`.`) that have only the water's sheet under them. The
 collision and the walk read cells; only this reads what is drawn (Route 12's middle was missing and nothing said so)."""
 import json
 import os
@@ -10,10 +11,13 @@ import numpy as np
 import stopped
 
 BACKDROP = 'bm_combg'
+WATER = 'FieldWaterShader'
+# where in a cell a face is looked for: a stair's riser can stand at the very middle
+AT = ((0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75))
 
 
 def triangles(path):
-    """The triangles of a made .glb as an (n, 3, 3) array in cells, the black backdrop's left out."""
+    """(the triangles of a made .glb as an (n, 3, 3) array in cells, which of them are water's), the black backdrop's left out."""
     with open(path, 'rb') as f:
         data = f.read()
     size = struct.unpack_from('<I', data, 12)[0]
@@ -30,19 +34,21 @@ def triangles(path):
         take = (np.arange(a['count'])[:, None] * step + np.arange(n * width)).ravel()
         return np.frombuffer(raw[take].tobytes(), kind).reshape(a['count'], n)
 
-    out = []
+    out, wet = [], []
     for node in j.get('nodes', []):
         if 'mesh' not in node:
             continue
         off = np.array(node.get('translation', (0, 0, 0)), float)
         for prim in j['meshes'][node['mesh']]['primitives']:
-            name = j['materials'][prim['material']].get('name', '') if 'material' in prim else ''
-            if name.startswith(BACKDROP):
+            material = j['materials'][prim['material']] if 'material' in prim else {}
+            if material.get('name', '').startswith(BACKDROP):
                 continue
             points = values(prim['attributes']['POSITION']).astype(float) + off
             order = values(prim['indices']).ravel() if 'indices' in prim else np.arange(len(points))
             out.append(points[order[:len(order) // 3 * 3]].reshape(-1, 3, 3))
-    return np.concatenate(out) if out else np.zeros((0, 3, 3))
+            shader = ((material.get('extras') or {}).get('lg') or {}).get('shader') or ''
+            wet.append(np.full(len(out[-1]), shader.startswith(WATER)))
+    return (np.concatenate(out), np.concatenate(wet)) if out else (np.zeros((0, 3, 3)), np.zeros(0, bool))
 
 
 def stood(t, row):
@@ -54,7 +60,7 @@ def stood(t, row):
 
 
 def covered(t):
-    """{(x, z)}: the cells whose middle lies under a face of `t` that is nearer flat than upright (skirt.covered, over arrays)."""
+    """{(x, z)}: the cells with a face of `t` that is nearer flat than upright over one of the points AT."""
     if not len(t):
         return set()
     a, b, c = t[:, 0], t[:, 1], t[:, 2]
@@ -69,41 +75,51 @@ def covered(t):
     n = np.arange(len(of)) - np.repeat(np.cumsum(count) - count, count)
     x, z = low[of, 0] + n // size[of, 1], low[of, 1] + n % size[of, 1]
     a, b, c, d = a[of], b[of], c[of], d[of]
-    s = ((b[:, 2] - c[:, 2]) * (x + 0.5 - c[:, 0]) + (c[:, 0] - b[:, 0]) * (z + 0.5 - c[:, 2])) / d
-    u = ((c[:, 2] - a[:, 2]) * (x + 0.5 - c[:, 0]) + (a[:, 0] - c[:, 0]) * (z + 0.5 - c[:, 2])) / d
-    inside = np.minimum(np.minimum(s, u), 1 - s - u) >= -1e-6
+    inside = np.zeros(len(x), bool)
+    for dx, dz in AT:
+        s = ((b[:, 2] - c[:, 2]) * (x + dx - c[:, 0]) + (c[:, 0] - b[:, 0]) * (z + dz - c[:, 2])) / d
+        u = ((c[:, 2] - a[:, 2]) * (x + dx - c[:, 0]) + (a[:, 0] - c[:, 0]) * (z + dz - c[:, 2])) / d
+        inside |= np.minimum(np.minimum(s, u), 1 - s - u) >= -1e-6
     return set(zip(x[inside].tolist(), z[inside].tolist()))
 
 
 def drawn(world, name, pieces):
-    """The cells, in its own frame, that a place's own model and placed pieces draw under; `pieces`: what was read of the pieces so far."""
-    out = set()
+    """(the cells, in its own frame, a place's own model and placed pieces draw under, those of them they draw land under); `pieces`: what
+    was read of the pieces so far."""
+    every, land = set(), set()
+
+    def add(t, wet):
+        every.update(covered(t))
+        land.update(covered(t[~wet]))
+
     model = os.path.join(world, 'models', name + '.glb')
     if os.path.isfile(model):
-        out |= covered(triangles(model))
+        add(*triangles(model))
     listed = os.path.join(world, 'models', name + '.json')
     if os.path.isfile(listed):
         with open(listed, encoding='utf-8') as f:
             rows = json.load(f)
-        stand = []
+        stand, wets = [], []
         for row in rows if isinstance(rows, list) else rows.get('pieces', []):
             if row['model'] not in pieces:
                 pieces[row['model']] = triangles(os.path.join(world, row['model']))
-            stand.append(stood(pieces[row['model']], row))
+            stand.append(stood(pieces[row['model']][0], row))
+            wets.append(pieces[row['model']][1])
         if stand:
-            out |= covered(np.concatenate(stand))
-    return out
+            add(np.concatenate(stand), np.concatenate(wets))
+    return every, land
 
 
 def report(world, say):
-    """Says a line for every place and one for all; returns {place: its count} of those above 0."""
+    """Says a line for every place and one for all, then one for the land over water; returns {place: its count of bare cells} of those above
+    0."""
     zones = {}
     folder = os.path.join(world, 'zones')
     for file in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if file.endswith('.json'):
             with open(os.path.join(folder, file), encoding='utf-8') as f:
                 zones[file[:-len('.json')]] = json.load(f)
-    pieces, known, bare = {}, {}, {}
+    pieces, known, bare, flooded = {}, {}, {}, {}
 
     def of(name):
         if name not in known:
@@ -112,18 +128,20 @@ def report(world, say):
 
     for name, zone in zones.items():
         try:
-            left = {(x, z) for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row) if c in '.~'}
-            left -= of(name) if left else set()
+            walked = {(x, z): c for z, row in enumerate(zone.get('cells', [])) for x, c in enumerate(row) if c in '.~'}
+            every, land = of(name) if walked else (set(), set())
+            left, dry = set(walked) - every, {at for at, c in walked.items() if c == '.'} - land
             near = {}
-            if left and 'origin' in zone:
+            if (left or dry) and 'origin' in zone:
                 near = {other: [o['origin'][0] - zone['origin'][0], o['origin'][1] - zone['origin'][1]]
                         for other, o in zones.items() if other != name and 'origin' in o and o.get('area') == zone.get('area')}
             near.update({j['to']: j['offset'] for j in zone.get('joins', []) if j['to'] in zones and j['to'] not in near})
             for other, (dx, dz) in near.items():
-                if not left:
+                if not left and not dry:
                     break
-                reach = of(other)
-                left = {(x, z) for x, z in left if (x - dx, z - dz) not in reach}
+                theirs, their_land = of(other)
+                left = {(x, z) for x, z in left if (x - dx, z - dz) not in theirs}
+                dry = {(x, z) for x, z in dry if (x - dx, z - dz) not in their_land}
         except Exception as e:      # a count: it stops no run
             if stopped.not_the_maps(e):
                 raise
@@ -132,6 +150,8 @@ def report(world, say):
         say('world: %s: walked cells with nothing drawn under them: %d' % (name, len(left)))
         if left:
             bare[name] = len(left)
-    say('world: walked cells with nothing drawn under them: %d in all%s' % (
-        sum(bare.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(bare.items(), key=lambda i: -i[1])) if bare else ''))
+        if dry - left:
+            flooded[name] = len(dry - left)
+    for text, found in (('walked cells with nothing drawn under them', bare), ('land walked with only water under it', flooded)):
+        say('world: %s: %d in all%s' % (text, sum(found.values()), ' (%s)' % ', '.join('%s %d' % i for i in sorted(found.items(), key=lambda i: -i[1])) if found else ''))
     return bare
