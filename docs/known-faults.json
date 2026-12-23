@@ -191,6 +191,7 @@
     {"id": "move-cuts-do-not-cross", "area": "Battle", "sees": "CROSS POISON draws a bent line where its two cuts should cross.", "since": "1.3.3", "kind": "fault", "in_readme": false},
     {"id": "move-hit-gone-fast", "area": "Battle", "sees": "The cut and flash of CROSS POISON and WOOD HAMMER on their target are gone almost before you see them.", "since": "1.3.3", "kind": "fault", "in_readme": false},
     {"id": "move-darkening-stops", "area": "Battle", "sees": "In some battle moves that darken the scene, as NUZZLE or CROSS POISON, the ground in front stays light.", "since": "1.3.3", "kind": "fault", "in_readme": false},
-    {"id": "kinds-by-wrong-name", "area": "Rooms", "sees": "Some things in rooms are drawn as something else: a couch as a doorway or not at all, counters and tables as walls, and the railings of pens and roofs as solid walls.", "since": "1.3.3", "kind": "fault", "in_readme": false}
+    {"id": "kinds-by-wrong-name", "area": "Rooms", "sees": "Some things in rooms are drawn as something else: a couch as a doorway or not at all, counters and tables as walls, and the railings of pens and roofs as solid walls.", "since": "1.3.3", "kind": "fault", "in_readme": false},
+    {"id": "double-battle-second-faint-closes", "area": "Battle", "sees": "In a double battle the game closes when the second Pokémon of either side faints. Save ahead of one.", "since": "1.3.3", "kind": "fault", "in_readme": false, "versions": ["1.3.3", "1.4.0", "1.4.1"], "mended": true}
   ]
 }
