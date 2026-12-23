@@ -1558,8 +1558,9 @@ fn with_minutes(line: &str) -> String {
 /// D-1466: the lines besides the progress ones that say where a run's time and memory went: the step clocks, the slowest rooms,
 /// the gates' timing, the memory shares and a unit made again after it ran out of memory.
 fn is_time_line(line: &str) -> bool {
-    ["field clock: ", "models clock: ", "rooms slowest: ", "memory share: "].iter().any(|p| line.starts_with(p))
+    ["field clock: ", "models clock: ", "rooms slowest: ", "memory share: ", "field key: "].iter().any(|p| line.starts_with(p))
         || line.contains(" timing: ")
+        || line.contains(" by the run that stopped")
         || line.ends_with(" ran out of memory: made again alone")
 }
 
@@ -4409,6 +4410,9 @@ mod tests {
         printed.push("memory share: free 20.1 GB, field 13.0 GB, rooms 4.0 GB".to_string());
         printed.push("models clock: Brilliant Diamond began".to_string());
         printed.push("wet:route23 ran out of memory: made again alone".to_string());
+        printed.push("field key: 158 maps kept by their keys".to_string());
+        printed.push("rooms: 40 rooms were finished by the run that stopped: kept".to_string());
+        printed.push("bdsp: 12 of them made whole by the run that stopped".to_string());
         for l in &printed {
             out.push(l.clone());
             out.push("rooms: a line of no step".to_string());
