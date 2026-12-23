@@ -101,3 +101,18 @@ def test_outdoors_a_floor_no_one_walks_with_nothing_drawn_under_it_is_missing_la
     bare.report(str(world), said.append)
     assert said[-1] == 'world: land walked or not with no land drawn under it: 1 in all (out 1)'
 
+
+
+def test_the_land_line_names_a_zone_fire_red_does_not_use_apart_and_does_not_count_it(tmp_path, monkeypatch):
+    """Let's Go's GO Park pens hold no place of FireRed's: the game leaves them out, so nothing there is ever seen (as the refusals' line says it)."""
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'layers').mkdir()
+    for name in ('town', 'pen'):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, area=name, kind='town', origin=[0, 0], cells=['.#'],
+                                                                        floor_kinds={'g': 'grass'}, floor=['gg'])))
+    (world / 'layers' / 'town.json').write_text('{}')
+    monkeypatch.setattr(bare, 'drawn', lambda world_, name, pieces: ({(0, 0)}, {(0, 0)}))
+    said = []
+    bare.report(str(world), said.append)
+    assert said[-1] == "world: land walked or not with no land drawn under it: 1 in all (town 1); and in zones no place of FireRed's holds: 1 (pen)"
