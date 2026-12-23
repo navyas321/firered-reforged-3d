@@ -18,6 +18,11 @@ pub struct Clip {
     /// How much farther off the camera stands for each of the four sizes of Pokemon.
     #[serde(default)]
     pub size: [f32; 4],
+    /// Of a send-out's track: the frame the ball is thrown at and the frame the Pokemon appears at (0, 0: no such moments).
+    #[serde(default)]
+    pub throw: f32,
+    #[serde(default)]
+    pub appear: f32,
 }
 
 /// One who stands in the battle: where (its feet, from the arena's middle), which way it faces (radians about y; 0 looks along +z), how
@@ -113,6 +118,32 @@ pub fn parse(text: &str) -> Vec<Clip> {
     clips.retain(|c| c.fps > 0. && !c.position.is_empty() && c.position.len() == c.rotation.len() && !matches!(&c.fov, Lens::Each(f) if f.is_empty()));
     clips.sort_by(|a, b| a.name.cmp(&b.name));
     clips
+}
+
+/// The send-out and entrance tracks of `battle/waiting.json` (`views`), by name.
+pub fn parse_views(_text: &str) -> Vec<Clip> {
+    Vec::new()
+}
+
+/// The send-out track for battler `b` (FireRed's numbers: odd ones are the foe's, 2 and 3 a double's second) of `height` metres.
+pub fn send_out_name(_b: usize, _height: f32) -> &'static str {
+    ""
+}
+
+/// Whether Let's Go opens a wild battle with this kind by its legendaries' camera.
+pub fn legend(_species: &str) -> bool {
+    false
+}
+
+/// The frame of a send-out's track `t` seconds into our send-out, whose ball leaves the hand at `release` and opens at `opens`: our two
+/// moments meet the track's throw and appearing.
+pub fn send_out_frame(_clip: &Clip, _t: f32, _release: f32, _opens: f32) -> f32 {
+    0.
+}
+
+/// Where the camera stands at `frame` of `clip`.
+pub fn at(_clip: &Clip, _frame: f32) -> Pose {
+    Pose { eye: [0.; 3], forward: [0., 0., -1.], fov: 0. }
 }
 
 /// The clip that starts a battle.
@@ -323,6 +354,21 @@ mod tests {
         arena.position = vec![[0., 1., 9.]];
         let (clips, ok) = fitted(&[arena], &both, safe);
         assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
+    }
+
+    #[test]
+    fn a_send_outs_track_is_picked_by_side_and_shape_and_meets_our_ball() {
+        assert_eq!([send_out_name(0, 0.3), send_out_name(0, 0.9), send_out_name(0, 1.5), send_out_name(0, 2.1)], ["out_ours_SS", "out_ours_SM", "out_ours_MM", "out_ours_L"]);
+        assert_eq!([send_out_name(1, 2.), send_out_name(2, 2.), send_out_name(3, 2.)], ["out_theirs", "out_ours_2", "out_theirs_2"]);
+        assert!(legend("Snorlax") && legend("MEWTWO") && legend("Zapdos") && !legend("Pidgey"));
+        let track = &parse_views(r#"{"format":1,"clips":[],"views":[{"name":"out_theirs","fps":60,"avoid":[],"fov":[0.4,0.4,0.4],"position":[[0,0,0],[1,0,0],[2,0,0]],
+            "rotation":[[0,0,0,1],[0,0,0,1],[0,0,0,1]],"throw":60,"appear":120}]}"#)[0];
+        // Thrown half a second in, open at one second: the track's frames 60 and 120 are there, then it runs on at its own pace.
+        assert_eq!([0., 0.25, 0.5, 0.75, 1., 1.5].map(|t| send_out_frame(track, t, 0.5, 1.)), [0., 30., 60., 90., 120., 150.]);
+        assert_eq!((at(track, 0.5).eye[0], at(track, 1.).eye[0], at(track, 90.).eye[0]), (0.5, 1., 2.), "held on its last frame");
+        // A track with no such moments runs at its own pace from the start.
+        let plain = Clip { fps: 60., position: track.position.clone(), rotation: track.rotation.clone(), ..Clip::default() };
+        assert_eq!(send_out_frame(&plain, 0.5, 0.5, 1.), 30.);
     }
 
     #[test]
