@@ -347,7 +347,7 @@ def _lost(case, layer):
     for way, cells in at.items():
         far = _flood(open_floor, cells, pads)
         out |= {(way, b) for b in case["connected"].get(way, ()) if b != way and at.get(b) and not any(_touches(c, far) for c in at[b])}
-        out |= {(way, i) for i, reaching in case["things"].items() if way in reaching and i in layer["cells"] and not _touches(tuple(layer["cells"][i]), far)}
+        out |= {(way, i) for i, reaching in case["things"].items() if way in reaching and i in layer["cells"] and i not in case["people"] and i not in case["lines"] and not _touches(tuple(layer["cells"][i]), far)}
     return out
 
 

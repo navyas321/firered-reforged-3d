@@ -311,3 +311,11 @@ def test_another_guard_s_line_stays_on_the_side_firered_reaches_it_from():
     shut = {tuple(c) for c in one["layer"]["trees"]} | {tuple(b["cell"]) for b in one["layer"].get("blocked", [])}
     far = close._flood(open_ - shut, {(0, 0)}, ())
     assert (6, 0) not in far and (3, 0) in far
+
+
+def test_a_guard_s_own_line_is_not_a_thing_the_widening_shuts():
+    """Pewter, Saffron: the guard's line is where one is stopped, so every widening read as shutting it and none was made."""
+    one = case("badge", floor("..."), {"cells": {"trigger:1,0": [1, 0]}, "triggers": [{"events": ["trigger:1,0"], "cells": [[1, 0]]}]},
+               {"warp:0,0": (0, 0)}, {"trigger:1,0": ["warp:0,0"]})
+    one["lines"] = {"trigger:1,0"}
+    assert close._lost(one, one["layer"]) == set()
