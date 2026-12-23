@@ -7271,7 +7271,9 @@ pub(super) fn animate(
         // once, as the sighting starts; a trainer already in the picture changes nothing.
         let focus = field.sighting_focus();
         match focus {
-            Some((id, _)) if look.0 != Some(id) => {
+            // Before the camera has drawn a frame (a game that starts in a trainer's sight) there is no picture to be out of: not
+            // decided yet. The first frame frames the player, and the look is taken from the next.
+            Some((id, _)) if look.0 != Some(id) && rig.0.is_some() => {
                 let out = field.actors.displayed(id).is_some_and(|(at, _)| !in_picture(&camera.0, head_of(&scenery, p.letsgo_scenery, &s.game.map, at)));
                 *look = (Some(id), out);
             }
@@ -7303,7 +7305,7 @@ pub(super) fn animate(
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
-        let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
+        let target = rig.0.filter(|_| !reset).map_or(goal, |t| t.lerp(goal, 1. - (-rate * dt).exp()));
         rig.0 = Some(target);
         // D-1146: arriving at a warp's cell in or touching a building's box, the building he has come out of is no wall for the boom; any other
         // arrival (or the next warp) ends it.
