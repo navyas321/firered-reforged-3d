@@ -1221,6 +1221,8 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
     // The TOWN MAP and FLY are FireRed's own, by place id.
     world.town_map = present.town_map.clone();
     world.laid = Some(Arc::new(laid));
+    // (a start is chosen now, after every layer has opened and shut its cells)
+    crate::world_zone::start_all(&mut world);
     world.validate()?;
     Ok(world)
 }

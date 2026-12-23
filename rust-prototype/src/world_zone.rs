@@ -443,7 +443,7 @@ impl Zone {
 
 /// A zone's place the world's own check would take: it starts on a walkable cell of its grid (of a zone with none, a zone shut all
 /// over until its layer opens it, the start's own cell is opened). -> what was wrong, for the log.
-fn started(map: &mut Map) -> Option<String> {
+pub(crate) fn started(map: &mut Map) -> Option<String> {
     if map.terrain_walkable(map.spawn) {
         return None;
     }
@@ -474,7 +474,6 @@ impl PlaceSource for ZonePlaces {
     fn world(&self, _keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
         // (one zone's fault leaves that zone out, never the world)
         let mut maps: Vec<Map> = self.0.iter().filter_map(|z| z.map(&self.0).map_err(|e| eprintln!("zone {} left out: {e}", z.zone)).ok()).collect();
-        maps.iter_mut().filter_map(started).for_each(|line| eprintln!("{line}"));
         let sizes: std::collections::HashMap<String, (usize, usize)> = maps.iter().map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
         for m in &mut maps {
             m.warps.retain(|w| sizes.get(&w.map).is_some_and(|&(wide, high)| w.to.0 >= 0 && w.to.1 >= 0 && (w.to.0 as usize) < wide && (w.to.1 as usize) < high));
@@ -485,9 +484,20 @@ impl PlaceSource for ZonePlaces {
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
             warp.to_indoor = indoor.get(&warp.map).copied();
         }
-        world.validate()?;
+        // (a start on a shut cell is left as it is: the zone's layer may open it, so it is chosen after the layer, by `start_all`; the
+        // check is of the world as it will stand then)
+        let mut as_started = world.clone();
+        as_started.maps.iter_mut().for_each(|m| {
+            started(m);
+        });
+        as_started.validate()?;
         Ok(world)
     }
+}
+
+/// Every place of `world` starts on a walkable cell, what was wrong said in the log.
+pub(crate) fn start_all(world: &mut World) {
+    world.maps.iter_mut().filter_map(started).for_each(|line| eprintln!("{line}"));
 }
 
 /// The game's places by the setting: off (None) the present path, on the made world of that folder.
@@ -524,6 +534,8 @@ pub fn places(on: Option<&Path>, present: &Path, keep: &dyn Fn(&str, &Npc) -> bo
                 }
             };
             if layers.is_empty() {
+                let mut zones = zones;
+                start_all(&mut zones);
                 return if left.is_empty() { Ok(zones) } else { old() };
             }
             let (world, left) = world_layer::lay_what_holds(zones, layers, &PresentPlaces(present.to_owned()).world(keep)?, &heal, &facing);
