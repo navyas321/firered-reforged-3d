@@ -170,13 +170,15 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             placed = spots.patches({5: [row]}, f['origin'], patch_of_zone(f['area']))
             return sorted(list(c) for c in grid.grass(f['origin'], f['width'], f['height'], np.array(placed)) & on)
         kind = kind_of(name, where[name])
+        made = spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of)
+        cells = spots.shut_under(cells, made)
         _write(os.path.join(out, 'zones', name + '.json'), {
             'format': 1, 'zone': name, 'area': f['area'], 'kind': kind, 'origin': f['origin'], 'width': f['width'], 'height': f['height'],
             'cells': cells, 'floor_kinds': kinds, 'floor': floor_rows, 'heights': g['heights'],
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             **({'water_kind': water} if (water := water_of(meshes[name][0])) else {}),      # whose arena a battle on its water takes (arenas.py)
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
-            'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
+            'spots': made,
             **({'furniture': pieces} if (pieces := furniture.read(romfs, where[name], f['origin'], f['width'], f['height'], g['heights'])) else {}),
             **light_keys(kind, lights['sets']),
             'model': 'models/%s.glb' % name, 'source': where[name]})

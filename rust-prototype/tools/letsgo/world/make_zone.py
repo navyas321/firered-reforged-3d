@@ -22,16 +22,19 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bntx  # noqa: E402
+import char2glb  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbanm  # noqa: E402
 import gfbmdl  # noqa: E402
 from PIL import Image, ImageChops
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
+import import_letsgo_pokemon  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
 import made_buildings  # noqa: E402
 import made_edges  # noqa: E402
 import made_gates  # noqa: E402
+import made_helpers  # noqa: E402
 import made_land  # noqa: E402
 import made_water  # noqa: E402
 import skirt  # noqa: E402
@@ -740,12 +743,33 @@ class Pieces:
                     self.made[key] = uri, worn(data), -low
         return self.made[key]
 
+    def pokemon(self, name):
+        """A placed Pokemon as piece() gives one: the model the game's own import makes of it, its pictures inside it, still in its wait (made_helpers);
+        None where the files hold no such pack."""
+        pack = os.path.join(self.romfs, 'bin', 'archive', 'pokemon', name + '.gfpak')
+        if not os.path.isfile(pack):
+            return None
+        files = gfpak.read(pack)
+        clips = import_letsgo_pokemon.clips_for(pack, files=files)
+        folder = tempfile.mkdtemp(dir=self.work)
+        out = os.path.join(folder, name + '.glb')
+        char2glb.convert(pack, out, clips={'Idle': clips['Idle']}, size_rule=import_letsgo_pokemon.drawn_height, texdir=folder, files=files)
+        with open(out, 'rb') as f:
+            data = made_helpers.still(f.read())
+        shutil.rmtree(folder, ignore_errors=True)
+        uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(self.world, uri), data)
+        return uri, worn(data), []
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
         them (a door's leaf, a machine)."""
         key = (name, parts, opens) if parts or opens else name
         if key in self.made:
+            return self.made[key]
+        if re.fullmatch(r'pm\d{4}_\d\d', name):      # a placed Pokemon (a Center's Chansey)
+            self.made[key] = self.pokemon(name)
             return self.made[key]
         if self.source is None:      # read when the first zone places something
             get, texdir = read_placed(self.romfs, self.work)
@@ -777,7 +801,7 @@ def write(path, data):
 def worn(data):
     """The pictures a made model names, as paths in the world folder."""
     n = struct.unpack_from('<I', data, 12)[0]
-    return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', [])]
+    return [i['uri'][len('../'):] for i in json.loads(data[20:20 + n]).get('images', []) if 'uri' in i]      # one inside the model is no file
 
 
 def triangles(model, origin):

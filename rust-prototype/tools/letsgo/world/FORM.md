@@ -101,6 +101,7 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `a` | answers to A: a sign, a shelf, a can | |
 | `step` | a box that fires when stepped into | `cells`: every cell it covers |
 | `heal` | where one wakes after a heal | `facing` |
+| `helper` | a Pokemon Let's Go itself places to help (a Center's Chansey): scenery on a shut cell, says nothing | `model` (`pm0113_00`), `turn`, `scale` |
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
 | `mover` | a moving floor's tile | `way`: 0 carries north, 1 south, 2 west, 3 east, 4 stops (arrows: seen in Let's Go's own picture of Viridian's gym); `type`: 0 a floor's arrow, 1 a water current (not confirmed by that picture) |
 | `plant` | flowers and grass tufts, look only | `model` |
