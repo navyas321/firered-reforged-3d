@@ -566,7 +566,7 @@ mod lens_tests {
     fn a_shot_with_no_lens_of_its_own_is_seen_with_the_game_s_lens_not_the_battle_view_s() {
         let own = (Vec3::new(0., 2., 5.), Vec3::ZERO, 42_f32.to_radians());
         let anchor = |_: usize, _: u32| Anchor { pos: [0.; 3], yaw: 0. };
-        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov });
+        let shot = |fov| Some(Shot { who: 1, node: 5, eye: [280., 80., 400.], look: [0., 30., 0.], fov, own: false });
         assert!((shot_pose(shot(0.), anchor, own).2.to_degrees() - 34.5).abs() < 1e-3);
         assert!((shot_pose(shot(40.), anchor, own).2.to_degrees() - 40.).abs() < 1e-3, "a lens the record says stands");
         assert_eq!(shot_pose(None, anchor, own), own, "the battle's own view keeps its own");
