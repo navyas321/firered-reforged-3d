@@ -42,6 +42,11 @@ def light_of(kind):
     return {'room': 'room', 'gate': 'room', 'cave': 'dungeon'}.get(kind, 'default')
 
 
+def directions(light_set):
+    """Where a light set's lights travel, as the zone's file says them."""
+    return {'directed': [d['toward'] for d in light_set['directed']], 'shadow': light_set['shadow']['toward']}
+
+
 def _write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + '.part', 'w', encoding='utf-8', newline='\n') as f:
@@ -139,6 +144,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     doors = zones.doors(every, warps, origins, can, frames, heard, surfed)
     doors = {name: [d for d in ways if d['to'] in wanted] for name, ways in doors.items()}
     joined = {name: [j for j in ways if j['to'] in wanted] for name, ways in joined.items()}
+    lights = source.lights(romfs)
     for name in wanted:
         g, f = grids[name], frames[name]
         cells, kinds, floor_rows = grid.write_rows(g, walked[name])
@@ -153,7 +159,8 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
             'grass': sorted([list(c) for c in g['grass'] if c in walked[name]]),
             'doors': doors[name], 'joins': joined[name], **({'shut': closed} if (closed := shut(name, g, walked[name])) else {}),
             'spots': spots.spots(name, lists.get(name, {}), f['origin'], f['width'], f['height'], grass_of),
-            'light': light_of(kind), 'model': 'models/%s.glb' % name, 'source': where[name]})
+            'light': light_of(kind), 'toward': directions(lights['sets'][light_of(kind)]),
+            'model': 'models/%s.glb' % name, 'source': where[name]})
     areas = {}
     for name in wanted:
         areas.setdefault(frames[name]['area'], []).append(name)
@@ -165,7 +172,7 @@ def make(romfs, out, zones_wanted=None, say=print, start=START):
     if at is None:
         raise zones.WorldError('%s: no walked cell to begin on' % begin)
     index['start'] = {'zone': begin, 'cell': at}
-    _write(os.path.join(out, 'lights.json'), source.lights(romfs))
+    _write(os.path.join(out, 'lights.json'), lights)
     _write(os.path.join(out, 'index.json'), index)
     say('%d zones written' % len(wanted))
     return index
