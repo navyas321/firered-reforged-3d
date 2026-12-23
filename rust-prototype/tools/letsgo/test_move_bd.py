@@ -90,3 +90,9 @@ def test_the_screen_feedbacks_two_commands_are_read_at_their_frames():
 def test_a_sound_command_that_names_no_event_is_no_sound():
     move = bd.convert([command(3, 'Sound3DPostEvent', event=''), command(4, 'SoundPostEvent', event='Play_made')], 7)
     assert [s['cue'] for s in move['steps']] == ['Play_made'] and move['end'] == 4
+
+
+def test_the_voice_command_is_the_pokemons_cry_and_a_species_own_voice_event_is_the_same_voice():
+    move = bd.convert([command(16, 'Sound3DPlayVoice', trg='0', voiceType='00'), command(16, 'Sound3DPostEvent', event='Play_PV_Btl_999_00_00'),
+                       command(19, 'SoundPostEvent', event='Play_made')], 7)
+    assert [(s['do'], s.get('who'), s.get('cue')) for s in move['steps']] == [('cry', 0, None), ('sound', None, 'Play_made')]

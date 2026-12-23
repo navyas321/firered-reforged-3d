@@ -104,3 +104,8 @@ def test_a_models_state_record_carries_the_name_it_gives():
     move = lg.read(timeline(record(33, 50, 4, 0x4d, (0, 0, 0, 0), text='data:/bin/battle/waza/model/made/made_hand.gfbmdl'),
                             record(33, 50, 4, 0x6a, text='made_hand', text_size=64)), 7)
     assert [(s['do'], s.get('state')) for s in move['steps']] == [('model', None), ('model_state', 'made_hand')]
+
+
+def test_the_record_of_the_pokemons_voice_is_its_cry():
+    move = lg.read(timeline(record(36, 36, 1, 0x74, (1, 0, 0))), 7)
+    assert move['steps'] == [{'at': 36, 'to': 36, 'do': 'cry'}] and move['counts']['likely'] == 1

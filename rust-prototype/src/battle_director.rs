@@ -2131,8 +2131,22 @@ impl Player {
     }
     /// The look's sounds: a made move that brings its own plays them and none of ours; every other move plays ours.
     fn start_move_cues(&mut self, made: Option<&firered_native_prototype::made_move::Made>, move_id: &str, turn: u8, side: usize, target: usize, delay: f32) {
-        match made.and_then(|m| m.own_sounds(turn)) {
-            Some(theirs) => self.start_own_cues(theirs, delay),
+        match made.and_then(|m| m.own_sounds(turn).map(|theirs| (m, theirs))) {
+            Some((m, theirs)) => {
+                self.start_own_cues(theirs, delay);
+                // The voice the move asks for beside them; our own cues carry their own cries.
+                for (at, who) in m.cries(turn) {
+                    let of = [side, target][who];
+                    let Some(species) = self.boxes[of].as_ref().map(|b| b.species.clone()) else { continue };
+                    let ask = Ask::Cry { species, mode: CryMode::Normal, pan: side_pan(of) };
+                    self.look_cues += 1;
+                    if at + delay <= 0. {
+                        self.sounds.push(ask);
+                    } else {
+                        self.later.push((delay + at, ask));
+                    }
+                }
+            }
             None => self.start_cues(move_id, turn, side, target, delay),
         }
     }
@@ -3985,6 +3999,9 @@ fainted!".into(), id: None },
         let ours = cues(None);
         assert!(ours.0 == 3 && ours.2.iter().all(|(_, a)| !matches!(a, Ask::Wave(_))), "{ours:?}");
         assert_eq!(cues(Some(&made(""))), ours);
+        // The move's voice: the user's own cry at its step's time, beside the move's own waves and not beside ours.
+        let voiced = cues(Some(&made(r#","waves":["b"]},{"at":6,"to":6,"do":"cry""#)));
+        assert!(voiced.0 == 3 && voiced.2.iter().any(|(at, a)| (at - 0.1).abs() < 1e-5 && matches!(a, Ask::Cry { species, .. } if species == "charmander")), "{voiced:?}");
     }
 
     /// ML-6: a move's sounds play inside its look at FireRed's frames (EMBER: loadspritegfx's 3 frames, its loop at 3 and 8, the flame at 33), panned by who

@@ -177,3 +177,7 @@ def test_a_models_animation_steps_pass_when_they_name_its_own_clip_from_its_star
     assert made.lacks(late, {}, models) == ['step model_clip']
     stray = {'steps': move()['steps'] + [{'do': 'model_clip', 'at': 33, 'to': 50, 'handle': 9, 'file': 'made_hand.gfbanmcfg'}], 'unread': []}
     assert made.lacks(stray, {}, models) == ['step model_clip']
+
+
+def test_a_pokemons_cry_is_played_and_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'cry', 'at': 5, 'to': 5}], 'unread': []}, {}, {}) == []

@@ -95,6 +95,8 @@ KINDS = [
     K('particle_to_model', 0x3c, 'DprParticleMoveRelativeModel', [('model', 'i', 0, 'grpNo')], True),
     K('particle_follow_model', 0x44, 'DprParticleFollowModel', [('on_pos', 'i', 9, 'isPos'), ('on_turn', 'i', 10, 'isRot'),
                                                                 ('on_scale', 'i', 11, 'isScl'), ('offset', '3', 12, 'pos')], True),
+    # The Pokemon's voice, its cry. Let's Go's 0x74 stands in four of the five moves where Brilliant Diamond has the command (likely).
+    K('cry', 0x74, 'Sound3DPlayVoice', [('who', 'i', None, 'trg')], True),
     K('model_light', 0x62, 'ModelLightDir', [('dir', '3', 1, 'dir')], True),
     K('model', 0x4d, 'ModelCreate', []),
     K('model_place', 0x51, 'ModelMoveRelativePoke', placed(), True),

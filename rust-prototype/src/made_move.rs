@@ -615,6 +615,12 @@ impl Made {
         Some(out).filter(|o| !o.is_empty())
     }
 
+    /// The Pokemon's voice in hit `turn`'s look, as (seconds in, who: 0 the user, 1 the target).
+    pub fn cries(&self, turn: u8) -> Vec<(f32, usize)> {
+        let (from, to) = self.span(turn);
+        self.steps.iter().filter(|s| s.what == "cry" && s.at >= from && s.at <= to).map(|s| ((s.at - from) / self.rate, s.who.min(1))).collect()
+    }
+
     /// When the user's own attack clip starts.
     pub fn attack_secs(&self, turn: u8) -> f32 {
         let (from, to) = self.span(turn);

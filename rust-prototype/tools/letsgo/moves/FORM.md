@@ -71,6 +71,7 @@ A reader passes over keys and kinds it does not know.
 | `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model |
 | `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays |
+| `cry` | who | the Pokemon's voice, its cry (Let's Go's 0x74, likely) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
 ## What the form does not carry yet
