@@ -779,6 +779,10 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(|n| keep(&m.id, n));
             for n in &mut m.npcs {
+                // A person drawn by a variable has no name of his own (the import named him after it): no speaker's tag.
+                if n.graphics.starts_with("OBJ_EVENT_GFX_VAR_") {
+                    n.name.clear();
+                }
                 n.graphics = people_models::table().on_map(&m.id, &n.graphics);
             }
         }
