@@ -40,3 +40,13 @@ def test_two_places_on_one_zone_share_it_along_their_way():
     south = {"tiles": [[0] * 10] * 10, "connections": [{"map": "made_north", "direction": "up"}]}
     got = split.shared({"made_south": south, "made_north": north}, {"width": 12, "cells": ["." * 12] * 80})
     assert got == {"made_north": (0, 0, 12, 60), "made_south": (0, 60, 12, 80)}
+
+
+def test_the_cut_never_splits_a_trigger_line():
+    """Route 23's badge check: its line's cells lay in both halves and no half could part the way."""
+    place = dict(PLACE, coords=[{"at": [1, y]} for y in (28, 29, 30, 31, 32)])
+    zones = {"low": zone("low", 10, "z_south"), "top": zone("top", 30, None)}
+    got = split.parts(place, ["low", "top"], zones, {"z_south": "made_south"})
+    halves = [[tuple(c["at"]) for c in got[z]["coords"]] for z in ("top", "low")]
+    assert halves == [[], [(1, 28), (1, 29), (1, 30), (1, 31), (1, 32)]], "the cut goes to the line's nearer end"
+    assert got["top"]["walked_part"] == (0, 0, 10, 28) and got["low"]["walked_part"] == (0, 28, 10, 40)

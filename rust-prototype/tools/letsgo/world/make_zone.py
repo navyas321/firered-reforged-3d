@@ -153,6 +153,19 @@ def has_clear_part(path):
         return image.convert('RGBA').getchannel('A').getextrema()[0] < 16
 
 
+def is_light_patch(path):
+    """Whether the picture at `path` is light on black: every point opaque, its top row and both sides black. Such a picture says nothing where
+    it is black only when it is added (the Mansion's window light); a screen's or a pane's picture is not black all about."""
+    if not os.path.isfile(path):
+        return False
+    with Image.open(path) as image:
+        image = image.convert('RGBA')
+    wide, high = image.size
+    edge = [image.getpixel((x, 0)) for x in range(wide)] + [image.getpixel((x, y)) for y in range(high) for x in (0, wide - 1)]
+    bright = max(top for _, top in image.getextrema()[:3]) > 128
+    return bright and image.getchannel('A').getextrema()[0] >= 250 and sum(max(p[:3]) <= 12 for p in edge) >= 0.95 * len(edge)
+
+
 # The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
 RENDER_NAMES = {2: 'Priority', 3: 'DepthWrite', 4: 'DepthTest', 5: 'LightSetNo', 6: 'BlendMode', 7: 'CullMode', 8: 'shader numbers',
                 9: 'shader numbers', 10: 'shader numbers', 15: 'ReceiveShadow', 16: 'CastShadow', 18: 'TextureAlphaTestEnable'}
@@ -312,7 +325,12 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             lg['no_receive'] = 1
         if values.get('Priority'):
             lg['priority'] = int(values['Priority'])      # which of two surfaces in one place is drawn over (letsgo_material::priority_bias)
-        if mask and blends(s['name']):
+        light = (shader.startswith('FieldObjectShader') and values.get('BlendMode', 0) == 5 and first
+                 and is_light_patch(os.path.join(pictures.texdir, first + '.png')))
+        if light:      # light laid over the room: added (letsgo_material::lg_blend), its black adds nothing; it casts no shadow
+            lg.update(blend='add', blend5=False, no_cast=1)
+            out['alphaMode'] = 'BLEND'
+        elif mask and blends(s['name']):
             out['alphaMode'] = 'BLEND'
         elif mask:
             out['alphaMode'] = 'MASK'
@@ -1655,6 +1673,35 @@ def gate_pieces(gate, zone, pieces, log):
 
 TALL_GRASS = 'enc_grass01.gfbmdl'      # Let's Go's tall grass, for a zone that stands none of its own
 LIES_ON = 'what the thing lies on'      # layers/plan.py's word for it
+# What FireRed's scripts make appear on a cell (setmetatile) and Let's Go has no part for: zone -> (FireRed cell, our made piece, when it shows,
+# the form of a layer gate's `opens`). Flags: TRAINER_TEAM_ROCKET_ADMIN beaten 1823, FLAG_SYS_CAN_LINK_WITH_RS 2116; var 16502 is One Island
+# Center's scene. A row is written beside `pieces`, in `shown`: the game draws it only when it reads that key.
+_LINKED = [{'flag': 2116, 'set': True}]
+APPEARS = {
+    'rocket_warehouse': [((x, 20), 'floor_arrow', [{'flag': 1823, 'set': True}]) for x in (26, 27)],
+    'one_island_center': [((13, 4), 'ruby', [{'var': 16502, 'op': '>=', 'value': 5}]), ((16, 4), 'sapphire', _LINKED),
+                          ((14, 4), 'lit_screen', _LINKED), ((15, 4), 'lit_screen', _LINKED)],
+}
+
+
+def shown_pieces(zone, world, pieces):
+    """(the rows of models/<zone>.json `shown`, their files): APPEARS' pieces on the zone's cells the layers lay FireRed's on (`named`)."""
+    path = os.path.join(world, 'layers', str(zone.get('zone')) + '.json')
+    if zone.get('zone') not in APPEARS or not os.path.isfile(path):
+        return [], set()
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    named = {(n[0], n[1]): [n[2], n[3]] for each in [layer] + layer.get('also', []) for n in each.get('named', [])}
+    rows, files = [], set()
+    for theirs, kind, when in APPEARS[zone['zone']]:
+        if theirs not in named:
+            continue
+        x, z = named[theirs]
+        uri, used, _, _ = pieces.by_rule(kind)
+        floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        rows.append(dict(model=uri, at=[x + 0.5, floor, z + 0.5], turn=0, scale=[1, 1, 1], removable=[x, z], shown_when=when))
+        files |= {uri, *used}
+    return rows, files
 # The layers' word for what shuts a cell -> the edge of dress.json that stands on it in a town or on a route ('wall' there is a hedge)
 SHUT_EDGES = {'fence': 'f', 'rock': 'w', 'made_rock': 'w', 'bush': 'b', 'wall': 'b'}
 
@@ -2076,9 +2123,12 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         out_there, sea = carried(zone, under, tile, zones)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
-                if placed_ or tops or sea or solid or water:
+                shown, theirs = shown_pieces(zone, world, pieces)
+                used = used | theirs
+                if placed_ or tops or sea or solid or water or shown:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
-                                                                                        **({'solid': solid} if solid else {}), **({'water': water} if water else {}))).encode())
+                                                                                        **({'solid': solid} if solid else {}), **({'water': water} if water else {}),
+                                                                                        **({'shown': shown} if shown else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))

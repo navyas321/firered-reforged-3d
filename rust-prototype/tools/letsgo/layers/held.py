@@ -5,6 +5,9 @@ import re
 
 import anchors
 import gates as gates_of
+import collections
+
+import boulders
 import checks
 import zone_form
 
@@ -349,6 +352,76 @@ def story_leaks(maps, zones, layers):
     return out
 
 
+def refused(zones, layers):
+    """The zones the game leaves out (world_zone.rs), which show FireRed's old map that no walking edge joins to a made one: -> [(zone, why)].
+    A zone with no door and no FireRed place is nobody's way."""
+    opens = collections.Counter(layer["zone"] for layer in layers for _ in layer.get("open", []))
+    ours = {layer["zone"] for layer in layers}
+    out = []
+    for name, data in zones.items():
+        cells = data.get("cells", [])
+        at = lambda x, y: cells[y][x] if 0 <= y < len(cells) and 0 <= x < len(cells[y]) else " "
+        if any(at(*c) not in ".~" for door in data.get("doors", []) for c in door["cells"]):
+            out.append((name, "a door on a cell that is neither walked nor water"))
+        elif (name in ours or data.get("doors")) and not opens[name] and not any(c in "." for row in cells for c in row):
+            out.append((name, "no cell of it is walked"))
+    return sorted(out)
+
+
+def lost_doors(zones, layers):
+    """The doors that lead to no zone (the game drops one without a word) or arrive on a wall: -> [(door, why)]."""
+    opened = {(layer["zone"],) + tuple(c) for layer in layers for c in layer.get("open", [])}
+    out = []
+    for data in zones.values():
+        for door in data.get("doors", []):
+            to, (x, y) = zones.get(door["to"]), door.get("arrive", (0, 0))
+            if to is None:
+                out.append((door["id"], "leads to no zone: %s" % door["to"]))
+            elif "arrive" in door and (door["to"], x, y) not in opened and not (0 <= y < len(to["cells"]) and 0 <= x < len(to["cells"][y]) and to["cells"][y][x] in ".~^v<>"):
+                out.append((door["id"], "arrives on a wall of %s" % door["to"]))
+    return sorted(out)
+
+
+def holders(place, kind, cells):
+    """Who of the layer holds a way that `kind` opens. A puzzle's boulders hold none."""
+    return sorted({"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in cells} - puzzle_stones(place))
+
+
+def puzzle_stones(place):
+    """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them."""
+    goals = boulders.HOLE in place.get("behaviors", ()) or any("Switch" in (c.get("script") or "") for c in place.get("coords", []))
+    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if goals and n.get("graphics", "").endswith("PUSHABLE_BOULDER")}
+
+
+def puzzles(maps, zones, layers):
+    """Each STRENGTH puzzle FireRed's grid solves and the zone's floor does not, with whoever stands on it: -> [(place, FireRed's switches and
+    holes reached, the zone's)]. A barrier counts as open: the switches open them."""
+    out = []
+    for layer in layers:
+        place, data = maps.get(layer["firered"]), zones.get(layer["zone"])
+        stones = [n for n in place.get("npcs", []) if n.get("graphics", "").endswith("PUSHABLE_BOULDER")] if place else []
+        if not stones or data is None:
+            continue
+        stand = [n for n in place["npcs"] if not n.get("graphics", "").endswith(("PUSHABLE_BOULDER", "_ITEM_BALL")) and n.get("flag", "0") == "0"]
+        width = len(place["tiles"][0])
+        fr = zone_form.fr_grid(place)[0] - {tuple(n["at"]) for n in stand} - {(i % width, i // width) for i, t in enumerate(place.get("terrains", [])) if t & 2}
+        goals = {"switch %d,%d" % tuple(c["at"]): tuple(c["at"]) for c in place.get("coords", []) if "Switch" in (c.get("script") or "")}
+        goals.update({"hole %d,%d" % (i % width, i // width): (i % width, i // width) for i, b in enumerate(place["behaviors"]) if b == boulders.HOLE})
+        cells = {k: tuple(v) for k, v in layer["cells"].items()}
+        around = lambda found: found + [(x + dx, y + dy) for x, y in found for dx, dy in STEPS]
+        theirs = boulders.solve(fr, [tuple(n["at"]) for n in stones], goals, around([tuple(w["at"]) for w in place.get("warps", [])]))
+        zone = zone_form.zone(data)
+        floor = (zone["walked"] | {tuple(c) for c in layer.get("open", [])}) - {tuple(b["cell"]) for b in layer.get("blocked", [])}
+        floor |= {tuple(c) for g in layer.get("gates", []) for c in g["cells"]}
+        floor -= {tuple(c) for c in layer.get("stands", [])} | {cells["npc:%d" % n["local_id"]] for n in stand if "npc:%d" % n["local_id"] in cells}
+        mine = [cells["npc:%d" % n["local_id"]] for n in stones if "npc:%d" % n["local_id"] in cells]
+        holes = {"%d" % k: tuple(a["cell"]) for k, a in enumerate(layer.get("acts", [])) if a["behavior"] in (boulders.HOLE, boulders.BUTTON)}
+        got = boulders.solve(floor, mine, holes, around([cells[i] for i in ("warp:%d,%d" % tuple(w["at"]) for w in place.get("warps", [])) if i in cells]))
+        if len(got) < len(theirs):
+            out.append((layer["firered"], len(theirs), len(got)))
+    return out
+
+
 def late(maps, zones, layers):
     """The whole world walked from Pallet's two doors (and every harbour once there is a ferry; Fly left out): what the layers' plan reaches
     later than FireRed, or never. -> {(place, id): (FireRed's step, the plan's step or None)}; those nobody talks to and who see nobody need no way."""
@@ -450,11 +523,11 @@ def leaks(maps, zones, layers, gates, cases=None):
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
-                    "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"]},
+                    "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
                     "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground],
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
                     "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
-                    "people": sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"]),
+                    "people": holders(place, kind, layer["cells"]),
                     "gate": gate_needs(name)})
     return out

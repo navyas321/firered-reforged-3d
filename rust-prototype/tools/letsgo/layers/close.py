@@ -445,6 +445,7 @@ def seal(leak):
     Never onto a way's own cell or another event's."""
     layer, floor = leak["layer"], leak["floor"] - leak["shut"]
     named = {tuple(c) for k, c in layer["cells"].items() if not k.startswith("trigger")}
+    named |= {tuple(c) for t in layer.get("triggers", []) if leak["line"] not in t["events"] for c in t["cells"]}  # nor another line's: a cell carries one scene
     on = lambda ends: {x for c in ends for x in ([c] if c in floor else [(c[0] + dx, c[1] + dy) for dx, dy in STEPS]) if x in floor}  # a door's cell: from beside it
     sources, sinks = on(leak["sources"]), on(leak["sinks"])
     near = lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in leak["shut"])

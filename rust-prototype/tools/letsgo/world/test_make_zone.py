@@ -1770,3 +1770,47 @@ def test_an_object_s_second_picture_lies_over_its_first(tmp_path):
     assert slot('off', 'FieldObjectShader', {}, over) is None, 'the switch off'
     assert slot('other', 'FieldObjectShader', on, dict(over, TextureBlendType=1)) is None, 'another kind of blend'
     assert slot('first', 'FieldObjectShader', on, dict(over, Tex02_UV=0)) is None, 'read at the first coordinates'
+
+
+def test_what_fire_red_s_scripts_make_appear_is_written_with_when_it_shows(tmp_path, monkeypatch):
+    """The Rocket Warehouse's two arrows and the network machine's Ruby, Sapphire and screens: FireRed sets their cells and nothing was drawn.
+    Each is a piece row in its zone's `shown`, not in `pieces` (which the game draws at once): the removable key's form and `shown_when`."""
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: pytest.fail('an added place reads no source'))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    for name, cells in (('rocket_warehouse', [(26, 20), (27, 20)]), ('one_island_center', [(13, 4), (14, 4), (15, 4), (16, 4)])):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, kind='room', origin=[0, 0], width=30, height=22)))
+        (tmp_path / 'layers' / (name + '.json')).write_text(json.dumps(dict(named=[[x, z, x, z] for x, z in cells])))
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    warehouse = json.loads((tmp_path / 'models' / 'rocket_warehouse.json').read_text())
+    assert [(r['removable'], r['at'], r['shown_when']) for r in warehouse['shown']] == [
+        ([26, 20], [26.5, 0.0, 20.5], [{'flag': 1823, 'set': True}]), ([27, 20], [27.5, 0.0, 20.5], [{'flag': 1823, 'set': True}])]
+    assert not warehouse['pieces'] and all((tmp_path / r['model']).is_file() for r in warehouse['shown'])
+    machine = json.loads((tmp_path / 'models' / 'one_island_center.json').read_text())
+    assert [(r['removable'], r['shown_when'][0]) for r in machine['shown']] == [
+        ([13, 4], {'var': 16502, 'op': '>=', 'value': 5}), ([16, 4], {'flag': 2116, 'set': True}),
+        ([14, 4], {'flag': 2116, 'set': True}), ([15, 4], {'flag': 2116, 'set': True})]
+    assert len({r['model'] for r in machine['shown']}) == 3      # a ruby, a sapphire, one lit screen twice
+
+
+def test_a_light_patch_on_black_is_added_to_the_room_and_a_dark_framed_screen_is_not(tmp_path):
+    """The Mansion's window light (light01/light02 of t009r02): a soft patch on black, every point opaque, BlendMode 5. Let's Go adds it to what
+    lies under it; drawn as a cut card it was a black rectangle with a grey blur."""
+    tex = folder(tmp_path / 'tex', screen=(0, 0, 0, 255))
+    patch = Image.new('RGBA', (16, 16), (0, 0, 0, 255))
+    patch.paste((255, 216, 208, 255), (5, 8, 11, 16))      # the patch reaches the bottom edge, as the second card's does
+    patch.save(os.path.join(tex, 'light.png'))
+    Image.new('RGBA', (16, 16), (90, 120, 200, 255)).save(os.path.join(tex, 'pane.png'))
+    made = {}
+    for name in ('light', 'pane'):
+        model = dict(textures=[name], materials=[dict(name=name, shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (200, 100), (100, 200)))])
+        settings = [dict(name=name, shader='FieldObjectShader', switches={}, values={}, colors={}, render={'6': 5}, common=dict(values={'BlendMode': 5}),
+                         maps=[dict(slot='Texture01', picture=name, sampler={})])]
+        j, _ = read(make_zone.zone_glb(model, settings, make_zone.Pictures(str(tmp_path / name), tex), 'piece', {'piece': (0, 0, 4, 4)})[0])
+        made[name] = j['materials'][0]
+    light = made['light']
+    assert light['alphaMode'] == 'BLEND' and light['extras']['lg']['blend'] == 'add' and light['extras']['lg']['no_cast'] == 1
+    assert not light['extras']['lg'].get('blend5')
+    assert 'blend' not in made['pane']['extras']['lg'] and made['pane']['alphaMode'] == 'MASK'
