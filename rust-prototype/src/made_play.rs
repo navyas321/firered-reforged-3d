@@ -22,11 +22,15 @@ const HEIGHT_M: f32 = 0.7;
 /// Where a camera of the game's looks from the battle's own place, the point looked at is this far ahead.
 const AHEAD_M: f32 = 4.;
 
+/// Let's Go's own lens, the height of its view: what a record that says none means. Read from pictures of its field (one lens everywhere);
+/// its battle's is taken to be the same.
+const GAME_LENS_DEGREES: f32 = 34.5;
+
 /// Where the camera stands, what it looks at and its lens for a move's shot; the battle's own (`own`) with none.
 fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Vec3, Vec3, f32)) -> (Vec3, Vec3, f32) {
     shot.map_or(own, |s| {
         let a = anchor(s.who, s.node);
-        (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { own.2 })
+        (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { GAME_LENS_DEGREES.to_radians() })
     })
 }
 
