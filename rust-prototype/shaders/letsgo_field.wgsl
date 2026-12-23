@@ -380,7 +380,7 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
         // vp-hedge-cards: a hedge's picture has no baked ramp, so its cards are the dark atlas; the file's own rim colour (yellow-green) is
         // added at the edge facing away, as the character rim is, at the leaf's own level (both faces of a card count).
         let ndv = saturate(abs(dot(p.N, pbr_input.V)));
-        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.x, 0.0, 1.0) * level;
+        seen = seen + col * lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * clamp(lg.rim.z, 0.0, 1.0) * level;
     }
     return seen;
 }
@@ -889,7 +889,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if (lg.kind != KIND_SKY && on && !toon && !own_water) {
         let ndv = saturate(dot(normalize(pbr_input.N), normalize(pbr_input.V)));
-        let strength = clamp(lg.rim.x, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
+        // lg.rim is (RimLight_Min, RimLight_Max, RimLight_Strength): the world's materials are drawn at the file's strength.
+        let file_strength = select(lg.rim.z, lg.rim.x, lg.kind == KIND_CHAR);
+        let strength = clamp(file_strength, 0.0, 1.0) * lg.tune.y * eye_rim(lg.flags) * keep;
         let rim = lg.rim_color.rgb * pow(1.0 - ndv, 3.0) * strength;
         var lit = out.color.rgb;
         var edge = rim;
