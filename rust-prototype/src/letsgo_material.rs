@@ -209,8 +209,7 @@ fn drawn_blend(lg: &serde_json::Value, own: AlphaMode) -> (AlphaMode, bool, Opti
     match lg_blend(lg) {
         Ok(Some((mode, whole))) => (mode, whole, None),
         Ok(None) => (own, false, None),
-        // (not drawn at all, as `swap` had it)
-        Err(_) => (AlphaMode::Opaque, false, None),
+        Err(e) => (own, false, Some(e)),
     }
 }
 
@@ -1092,7 +1091,7 @@ pub(super) fn swap(
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut glb: ResMut<GlbTextures>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
-    mut tick: Local<u32>,
+    (mut tick, mut odd_blends): (Local<u32>, Local<HashMap<String, u32>>),
 ) {
     let _slow = Timed::new("letsgo_swap");
     // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
@@ -1217,19 +1216,16 @@ pub(super) fn swap(
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
         }
-        match lg_blend(lg) {
-            Ok(None) => {}
-            Ok(Some((mode, colour_added_whole))) => {
-                std.alpha_mode = mode;
-                if colour_added_whole {
-                    std.base_color.set_alpha(0.);
-                }
-            }
-            Err(e) => {
-                error!("{path}: {e}: the mesh is not drawn");
-                c.entity(entity).try_insert((LgSeen, Visibility::Hidden));
-                continue;
-            }
+        let (mode, colour_added_whole, unknown) = drawn_blend(lg, std.alpha_mode);
+        std.alpha_mode = mode;
+        if colour_added_whole {
+            std.base_color.set_alpha(0.);
+        }
+        if let Some(e) = unknown {
+            let file = path.path().to_string_lossy().into_owned();
+            let so_far = odd_blends.entry(file.clone()).or_insert(0);
+            *so_far += 1;
+            error!("[blend] {file}: {e}: drawn with its own alpha mode ({so_far} such materials of this file so far)");
         }
         // Use the importer's cutout threshold as the material's own Mask cutoff, so
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
