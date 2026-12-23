@@ -109,8 +109,16 @@ impl Map {
 /// The object of `map` that stands on `cell` of the drawn place, `map` lying `off` from it: its local id, whether it is shown, and
 /// how far it has been moved from that cell. `live` is the map's people as they stand, where it is the player's own; else its hide
 /// flag says. None where no object of this map stands there.
-pub fn thing_on(_map: &Map, _off: Cell, _live: Option<&Actors>, _cell: Cell, _state: &State) -> Option<(u16, bool, [f32; 2])> {
-    None
+pub fn thing_on(map: &Map, off: Cell, live: Option<&Actors>, cell: Cell, state: &State) -> Option<(u16, bool, [f32; 2])> {
+    let object = map.objects.iter().find(|o| o.at.offset(off) == cell)?;
+    let id = object.local_id;
+    Some(match live {
+        Some(actors) => match actors.displayed(id) {
+            Some((at, _)) => (id, true, [at[0] - object.at.0 as f32, at[1] - object.at.1 as f32]),
+            None => (id, false, [0.; 2]),
+        },
+        None => (id, object.here(state), [0.; 2]),
+    })
 }
 
 #[derive(Deserialize)]

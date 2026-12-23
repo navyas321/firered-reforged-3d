@@ -502,6 +502,8 @@ pub fn gate_pieces(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32;
 #[derive(Deserialize)]
 struct Piece {
     model: String,
+    #[serde(default)]
+    removable: Option<Cell>,
     at: [f32; 3],
     #[serde(default)]
     turn: f32,
@@ -538,8 +540,16 @@ pub fn drawing(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<Placed>, S
 
 /// The zone's pieces that stand for a thing FireRed takes away (`removable`, FORM.md): where each stands, as `drawing` places it,
 /// and the cell of FireRed's object, `offset` as the zone lies.
-pub fn removable(_folder: &Path, _zone: &str, _offset: Cell) -> Result<Vec<([f32; 3], Cell)>, String> {
-    Ok(Vec::new())
+pub fn removable(folder: &Path, zone: &str, offset: Cell) -> Result<Vec<([f32; 3], Cell)>, String> {
+    let list = folder.join("models").join(format!("{zone}.json"));
+    if !list.is_file() {
+        return Ok(Vec::new());
+    }
+    let pieces: Pieces = parsed(&list)?;
+    Ok(pieces.pieces.into_iter().filter_map(|p| {
+        let cell = p.removable?.offset(offset);
+        Some((placed([p.at[0] + offset.0 as f32, p.at[1], p.at[2] + offset.1 as f32]), cell))
+    }).collect())
 }
 
 #[cfg(test)]

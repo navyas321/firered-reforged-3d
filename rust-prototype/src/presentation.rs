@@ -7102,8 +7102,10 @@ pub(super) fn rebuild(
     let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
     let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
     let people = firered_native_prototype::people_models::table();
+    // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
+    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id))).unwrap_or_default();
     for n in &m.npcs {
-        if n.invisible {
+        if n.invisible || stood.contains(&n.local_id) && !people.is_person(&n.graphics) {
             continue;
         }
         if !people.is_person(&n.graphics) {

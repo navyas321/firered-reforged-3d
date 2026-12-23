@@ -3,7 +3,7 @@
 use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, Side};
+use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, removable, Side};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -176,6 +176,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     Vec::new()
                 });
                 let healers = firered_native_prototype::world_zone::machines(folder, &zone, offset);
+                let taken = removable(folder, &zone, offset).unwrap_or_else(|e| {
+                    error!("zone {zone}: its removable things: {e}");
+                    Vec::new()
+                });
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
@@ -187,11 +191,16 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let key = format!("{zone} {} {:.3} {:.3} {:.3} {:.3} {:?}", p.file, p.at[0] - offset.0 as f32, p.at[1], p.at[2] - offset.1 as f32, p.turn, p.scale);
                     let gate = barred.iter().chain(&gates).find(|(stand, _)| p.file != model && stand.distance(Vec3::from(p.at)) < 0.01);
                     let door = doors.iter().find(|(stand, _)| *stand == p.at);
+                    let thing = taken.iter().find(|(stand, _)| p.file != model && Vec3::from(*stand).distance(Vec3::from(p.at)) < 0.01)
+                        .map(|(_, cell)| ZoneThing { cell: *cell, at: Vec3::from(p.at) });
                     if let Some(e) = standing.get_mut(&key).and_then(Vec::pop) {
                         // It stands already: only where it lies from the player's place, and the cells named from there, are new.
                         let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                         let mut root = c.entity(e);
                         root.insert((at, ZonePiece(super::presentation::map_tag(&m.id))));
+                        if let Some(thing) = thing {
+                            root.insert(thing);
+                        }
                         if let Some((_, cells)) = gate {
                             // (the cells alone: its motion, if it has one, goes on as it was)
                             root.insert(ZoneGate(cells.clone()));
@@ -205,6 +214,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("{name}/{}", p.file)));
                     let at = Transform::from_translation(Vec3::from(p.at)).with_rotation(Quat::from_rotation_y(p.turn)).with_scale(Vec3::from(p.scale));
                     let mut root = c.spawn((super::presentation::geo(), ZonePiece(super::presentation::map_tag(&m.id)), Stood(key), SceneRoot(scene), at));
+                    if let Some(thing) = thing {
+                        root.insert(thing);
+                    }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
                         // A gym's gate moves (FORM.md: its clip `start` opens it); the others are there or not.
@@ -235,9 +247,41 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
 use firered_native_prototype::Cell;
 
 /// The people of `m` whose thing a removable piece of its zones stands for: the game draws the piece, so not the object's own.
-pub(super) fn stood_for(_zones: &ZoneScenes, _m: &firered_native_prototype::Map, _laid: Option<&firered_native_prototype::world_layer::Laid>,
-    _data: Option<&firered_native_prototype::actors::Map>) -> std::collections::HashSet<u16> {
-    Default::default()
+pub(super) fn stood_for(zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
+    data: Option<&firered_native_prototype::actors::Map>) -> std::collections::HashSet<u16> {
+    let (Some((folder, _)), Some(data)) = (&zones.0, data) else { return Default::default() };
+    let drawn = match laid {
+        Some(laid) => laid.drawn(&m.id, Cell::default()),
+        None => vec![(m.id.clone(), Cell::default())],
+    };
+    let cells: Vec<Cell> = drawn.iter().flat_map(|(zone, offset)| removable(folder, zone, *offset).unwrap_or_default()).map(|(_, cell)| cell).collect();
+    data.objects.iter().filter(|o| cells.contains(&o.at)).map(|o| o.local_id).collect()
+}
+
+/// A piece that stands for a thing FireRed takes away: the cell of FireRed's object, in the drawn place's frame, and where the
+/// piece stands.
+#[derive(Component)]
+pub(super) struct ZoneThing {
+    cell: Cell,
+    at: Vec3,
+}
+
+/// A removable piece is shown while FireRed's object on its cell is, and goes where that object is pushed.
+pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Field>, session: Res<super::persistence::Session>,
+    mut things: Query<(&ZoneThing, &mut Transform, &mut Visibility)>) {
+    let m = s.world.map(&s.game.map);
+    for (thing, mut at, mut visible) in &mut things {
+        let found = std::iter::once((m.id.as_str(), Cell::default())).chain(m.joined.iter().map(|(place, off)| (place.as_str(), *off))).find_map(|(place, off)| {
+            let live = (place == m.id && field.actors.map == m.id).then_some(&field.actors);
+            firered_native_prototype::actors::thing_on(field.line_map(place)?, off, live, thing.cell, &session.state)
+        });
+        let (shown, by) = found.map_or((true, [0.; 2]), |(_, shown, by)| (shown, by));
+        visible.set_if_neq(if shown { Visibility::Inherited } else { Visibility::Hidden });
+        let want = thing.at + Vec3::new(by[0], 0., by[1]);
+        if at.translation != want {
+            at.translation = want;
+        }
+    }
 }
 
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
