@@ -32,7 +32,7 @@ class Passes:
         f.par.workers = lambda units=None, memory_each=0: 1
         f.wall_faces.write_walls = self.write_walls
         f.prop_blocks.write_blocks = lambda *a, **k: None
-        f.wet_rules.apply = lambda out, mid, fm, log=print, maps=None, ponds=None: self.water.append(mid) or False
+        f.wet_rules.apply = lambda out, mid, fm, log=print, maps=None, ponds=None, lap=None: self.water.append(mid) or False
         f.wet_rules.record_tops = self.record_tops
         return self
 
