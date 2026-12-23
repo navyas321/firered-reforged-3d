@@ -927,9 +927,10 @@ def free_place(cells, covers, want, taken, from_z=None):
 WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
 
 
-def buildings(zone, zones, pieces, log=print):
+def buildings(zone, zones, pieces, log=print, warps=()):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
-    of the kind the room is (made_buildings.kind_of, dress.json's `buildings`)."""
+    of the kind the room is (made_buildings.kind_of, dress.json's `buildings`). `warps`: the cells of FireRed's warps (the layers'); one in a
+    roof group that has no door in the zone's file (the Rocket Warehouse's, shut until the passwords) is where that building's door stands."""
     rows, files, cells = [], set(), set()
     if zone.get('kind') not in ('town', 'route'):
         return rows, files, cells
@@ -1009,7 +1010,20 @@ def buildings(zone, zones, pieces, log=print):
         found = kind in table and pieces.building(table[kind]['from'], table[kind]['door'])
         if not found:
             continue
-        uri, pictures, covers, lift, _ = found
+        uri, pictures, covers, lift, leaf = found
+        way = next((c for c in map(tuple, warps) if c in group and leaf), None)
+        if way:
+            size, south = made_buildings.fit(zone.get('cells', []), way, covers, leaf[1][2], cells)
+            height = heights[way[1]][way[0]] / UNITS if heights else 0.0
+            rows.append(dict(model=uri, at=[way[0] + 0.5, round(height + lift * size, 4), round(way[1] + 0.5 + south, 4)], turn=0, scale=[size, size, size]))
+            files |= {uri, *pictures}
+            cells |= made_buildings.covered((way[0], way[1] + south), [v * size for v in covers])
+            made = pieces.piece(leaf[0], opens=True)
+            if made:
+                at = [round(way[0] + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(way[1] + 0.5 + south + leaf[1][2] * size, 4)]
+                rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size]))
+                files |= {made[0], *made[1]}
+            continue
         (at_x, at_z), under, on_walked = free_place(zone.get('cells', []), covers, group, cells)
         if on_walked:      # no free ground for it: dressed() hedges FireRed's cells
             continue
@@ -1641,6 +1655,16 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
 TAKEN_AWAY = ('iaigiri_tree', 'kairiki_rock', 'obj_fossil', 'obj_amber', 'obj_paper')
 
 
+def warps_of(world, zone):
+    """The cells the layers give FireRed's warps of this zone."""
+    path = os.path.join(world, 'layers', zone + '.json')
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    return [v for each in [layer] + layer.get('also', []) for k, v in each.get('cells', {}).items() if k.startswith('warp:')]
+
+
 def removable(world, zone):
     """{spot id: [x, z]} for the zone's spots that are such a thing with a FireRed object standing for it: the cell of that object, by the
     layers' own pairing of object to spot, else the object a layer stands on the spot's cell, else the spot's own event (an added place).
@@ -1875,7 +1899,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if kind not in dresses:
                         dresses[kind] = kind_dress(romfs, world, work, kind) or plain_dress(world)
                     dress, worn_dress = dresses[kind]
-                    houses, their_files, taken = buildings(zone, zones, pieces, log)
+                    houses, their_files, taken = buildings(zone, zones, pieces, log, warps=warps_of(world, name))
                     stall, stall_files, stocked = goods(zone, pieces, log)
                     placed_, worn_dress, taken = placed_ + houses + stall, worn_dress | their_files | stall_files, set(taken) | stocked
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json

@@ -155,6 +155,8 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 For a gate with `make` the maker adds to `models/<zone>.json` one piece for each straight run of its cells: a Let's Go gate piece as wide as the run, turned 90 for a run down a column, with `gate`: the cells it shuts. The game shows it while one of those cells is shut. A spot's piece a `gates` row names carries `gate` too, and
 A piece that is a thing FireRed takes away (a cut tree, a boulder, a fossil, the Old Amber, a paper) says `"removable": [x, z]`, the cell of the FireRed object it stands for (`make_zone.removable`): the game draws it, or the object's own actor, never both, and draws neither once FireRed has taken the object away.
 
+Of Let's Go's placement lists, what is scenery of its world is laid, drawn and saying nothing: the warps' and doors' things, the plants, the environment effects, the fog and the Pokemon it stands about. What is part of Let's Go's game is not laid, since the game is FireRed's: its item balls and quiz dolls, its camera areas, its remark, sound and marker points and its warp panels.
+
 Let's Go's own gates built into an area's model (its shutters, the League's gate) are taken out of `models/<zone>.glb` as pieces of their own, each with the
 cells it stands on as `gate`. A gate Let's Go has no piece for (`electric_beam`, `gym_barrier`, `barrier`, `counter`) is made by rule, as FireRed draws it (`made_gates.py`).
 A gym gate's clip `start` moves its leaves apart: it opens (`end` draws them across each other).

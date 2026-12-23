@@ -1496,3 +1496,20 @@ def test_a_thing_firered_takes_away_says_the_cell_of_the_object_it_stands_for(tm
     assert taken == {'z:object:0': [1, 1], 'z:object:1': [8, 8], 'z:object:2': [3, 3]}
     rows, _ = make_zone.place(zone, Pieces(), None, taken=taken)
     assert [r.get('removable') for r in rows] == [[1, 1], [8, 8], [3, 3], None, None]
+
+
+def test_a_building_whose_door_is_shut_until_later_has_its_door_where_fire_red_s_is(tmp_path):
+    """The Rocket Warehouse: its warp is no door in the zone's file, so its house stood with no door at all."""
+    cells = ['.' * 12, '.####.......', '.####.......', '.' * 12]
+    walls = ['.' * 12, '.hhhh.......', '.hhhh.......', '.' * 12]
+    zone = dict(zone='isle', kind='town', width=12, height=4, cells=cells, walls=walls, doors=[])
+
+    class Houses:
+        def building(self, source, to, *cut):
+            return 'pieces/house.glb', set(), (-1.5, -2.5, 2.5, 0.5), 0.0, ('leaf.gfbmdl', [0, 0, 0.5], 0)
+
+        def piece(self, *a, **k):
+            return 'pieces/leaf.glb', set(), []
+    rows, files, _ = make_zone.buildings(zone, {'isle': zone}, Houses(), warps=[[2, 2], [9, 3]])
+    assert [r['model'] for r in rows] == ['pieces/house.glb', 'pieces/leaf.glb'] and 'pieces/leaf.glb' in files
+    assert rows[1]['at'][0] == 2.5 and 2.0 <= rows[1]['at'][2] <= 3.5 and 'door' not in rows[1]
