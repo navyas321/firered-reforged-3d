@@ -247,7 +247,6 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 **Faults we know of:**
 
-- Maps: Some rooms have a black floor or black walls when you come in from another place, such as RED's house, Viridian City's Pokémon Center, Cerulean City's Poké Mart and the ferry harbors of the Sevii Islands.
 - Maps: At Viridian City's west exit the cliff's edge is torn into jagged steps, and green slivers stand up out of the path.
 - Maps: Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.
 - Maps: On nine islands the harbor house has a blank wall where its door should be, as on One Island and Six Island.

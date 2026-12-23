@@ -1,7 +1,6 @@
 {
   "about": "The one list of the game's known faults and left-out features. The README's 'What doesn't work yet?' list and the release notes' 'Known problems' section are both made from it (rust-prototype/tools/known_faults.py); tools/test_known_faults.py fails when the README lists something this file does not. Public wording only: say what the player sees. kind is fault (it should work and does not), not-built (FireRed has it, we have not built it yet) or left-out (decided not to build). in_readme puts the line in the README.",
   "faults": [
-    {"id": "rooms-drawn-black", "area": "Maps", "sees": "Some rooms have a black floor or black walls when you come in from another place, such as RED's house, Viridian City's Pokémon Center, Cerulean City's Poké Mart and the ferry harbors of the Sevii Islands.", "since": "1.4.0", "kind": "fault", "in_readme": false},
     {"id": "viridian-west-exit-torn-lips", "area": "Maps", "sees": "At Viridian City's west exit the cliff's edge is torn into jagged steps, and green slivers stand up out of the path.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "route7-saffron-torn-slabs", "area": "Maps", "sees": "Where Route 7 meets the road into Saffron City, torn brown slabs and strips lie by the way.", "since": "1.3.2", "kind": "fault", "in_readme": false},
     {"id": "harbour-houses-no-door", "area": "Maps", "sees": "On nine islands the harbor house has a blank wall where its door should be, as on One Island and Six Island.", "since": "1.3.2", "kind": "fault", "in_readme": false},
