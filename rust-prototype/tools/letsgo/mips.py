@@ -211,12 +211,20 @@ def rewrite_glb(path):
     return len(new)
 
 
-def rehash_manifest(manifest_path, assets, known=None):
+def file_stamps(folder):
+    """{file name: (size, modified time)} of the files of `folder`: what rehash_manifest's `since` compares with."""
+    with os.scandir(folder) as found:
+        return {e.name: (e.stat().st_size, e.stat().st_mtime_ns) for e in found if e.is_file()}
+
+
+def rehash_manifest(manifest_path, assets, known=None, since=None, of=()):
     """Puts each file's sha256 in a manifest (scenery.json) in place again after `rewrite_glb` wrote files of it: every entry with a
     `path` (from the assets folder `assets`, e.g. letsgo/pallet_0.glb) and a `sha256` whose file now hashes otherwise gets the file's
     hash. Written as the released importer writes it (json.dump, indent=1) and only when a hash changed. Returns the paths changed. A
     path the manifest names whose file is not there stops with its name. `known` (developers' trial imports: import_cache.HashMemory) answers
-    the hash of a file whose size and time are those it saw when it hashed it, so only a file that changed is read; None hashes every file."""
+    the hash of a file whose size and time are those it saw when it hashed it, so only a file that changed is read; None hashes every file.
+    `since` (file_stamps of the folder when a stage began): only the files of the maps `of`, and those written since (another size or time,
+    or a new file), are read; the other entries stay (the released maps' stage read every file of 158 maps while its workers waited)."""
     manifest = json.load(open(manifest_path, encoding='utf-8'))
     changed = []
 
@@ -226,10 +234,13 @@ def rehash_manifest(manifest_path, assets, known=None):
                 f = os.path.join(assets, node['path'])
                 if not os.path.exists(f):
                     raise FileNotFoundError('%s names %s, which is not in %s' % (manifest_path, node['path'], assets))
-                h = known.sha256(f) if known is not None else hashlib.sha256(open(f, 'rb').read()).hexdigest()
-                if h != node['sha256']:
-                    node['sha256'] = h
-                    changed.append(node['path'])
+                name = os.path.basename(f)
+                st = os.stat(f) if since is not None else None
+                if st is None or any(name.startswith(m + '_') for m in of) or since.get(name) != (st.st_size, st.st_mtime_ns):
+                    h = known.sha256(f) if known is not None else hashlib.sha256(open(f, 'rb').read()).hexdigest()
+                    if h != node['sha256']:
+                        node['sha256'] = h
+                        changed.append(node['path'])
             for v in node.values():
                 walk(v)
         elif isinstance(node, list):

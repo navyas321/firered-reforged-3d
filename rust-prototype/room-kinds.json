@@ -4667,19 +4667,11 @@
     "2b1",
     "2b2",
     "2b3",
-    "2c1",
-    "2c3",
     "2c9",
     "2ca",
     "2cb",
-    "2cc",
-    "2be",
-    "2ce",
     "2d0",
     "2d1",
-    "2c4",
-    "2b7",
-    "2e1",
     "2f6",
     "2f7",
     "318",
@@ -4833,14 +4825,6 @@
    ],
    "kind": "rock",
    "note": "rubble and boulders"
-  },
-  {
-   "tileset": "secondary/power_plant",
-   "ids": [
-    "2bb"
-   ],
-   "kind": "floor",
-   "note": "grey grille panel set in the floor between the gratings (walkable, behaviour 8): a floor grating"
   },
   {
    "tileset": "secondary/fan_club_daycare",
@@ -8612,6 +8596,85 @@
    ],
    "kind": "rug",
    "note": "ROOMS-WHOLE rule 3: the Dojo's green mat (walkable)"
+  },
+  {
+   "tileset": "secondary/power_plant",
+   "ids": [
+    "2b7",
+    "2bb",
+    "2be",
+    "2c1",
+    "2c3",
+    "2c4",
+    "2cc",
+    "2ce",
+    "2e1"
+   ],
+   "kind": "floor mark",
+   "note": "the grates and door mats painted on the floor: the model's floor has none"
+  },
+  {
+   "tileset": "secondary/cinnabar_gym",
+   "ids": [
+    "2a9",
+    "2aa",
+    "2ab",
+    "2b1",
+    "2b2",
+    "2b3",
+    "2b9",
+    "2ba",
+    "2bb"
+   ],
+   "kind": "floor mark",
+   "note": "the rug, painted under RED"
+  },
+  {
+   "tileset": "secondary/department_store",
+   "ids": [
+    "2c8",
+    "2c9",
+    "2ca",
+    "2cb",
+    "2cc",
+    "2cd",
+    "2ce",
+    "2d0",
+    "2d1",
+    "2d2",
+    "2d8",
+    "2d9",
+    "2da",
+    "2dc",
+    "2e4",
+    "2e5"
+   ],
+   "kind": "floor mark",
+   "note": "the carpet round the first floor's desk"
+  },
+  {
+   "tileset": "secondary/saffron_gym",
+   "ids": [
+    "2a1",
+    "2a2",
+    "2a3",
+    "2a4"
+   ],
+   "kind": "floor mark",
+   "note": "the diamonds painted in the floor"
+  },
+  {
+   "tileset": "secondary/trainer_tower",
+   "ids": [
+    "2d2",
+    "2d3",
+    "2d4",
+    "2da",
+    "2db",
+    "2dc"
+   ],
+   "kind": "floor mark",
+   "note": "the lobby's ball emblems painted in the floor"
   },
   {
    "tileset": "primary/building",

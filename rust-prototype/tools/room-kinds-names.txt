@@ -280,7 +280,7 @@ DepartmentStore | 325 32d | vending machine | drinks machine (roof)
 DepartmentStore | 32e 32f 336 337 338 340 357 | wall | roof edge and sky
 DepartmentStore | 33c 33e 345 344 346 | notice | sign board (roof)
 DepartmentStore | 34e | exit mat | side mat (walkable)
-PowerPlant | 281 282 290 29b 29d 29f 2a2 2a4 2a5 2a6 2a7 2b1 2b2 2b3 2c1 2c3 2c9 2ca 2cb 2cc 2be 2ce 2d0 2d1 2c4 2b7 2e1 2f6 2f7 318 300 301 302 303 304 305 | floor | walkable floor with a behaviour (MB_CAVE): concrete, grates, the entrance
+PowerPlant | 281 282 290 29b 29d 29f 2a2 2a4 2a5 2a6 2a7 2b1 2b2 2b3 2c9 2ca 2cb 2d0 2d1 2f6 2f7 318 300 301 302 303 304 305 | floor | walkable floor with a behaviour (MB_CAVE): concrete, grates, the entrance
 PowerPlant | 2c2 2c6 | exit mat | red mat at the entrance
 PowerPlant | 283 284 285 286 287 28b 28c 28f 293 294 296 297 298 29c 29e 2a0 2a1 2a3 289 28a 2a9 2aa 2ab 2ac 2ad 2ae 2b4 2bc 2b8 2c0 2c8 2bd 2c5 2cd 2bf 2c7 2cf 2ba 2b9 | wall | concrete walls and their edges
 PowerPlant | 28d 291 292 299 29a 2a8 2b0 2d6 2e6 2de 2d7 2e7 2df 2d2 2d3 2da 2db 2dc 2dd 2d4 2d5 28e 295 2e0 | machine | pipes and machinery along the walls
@@ -288,7 +288,6 @@ PowerPlant | 2e8 2e9 2ea 2eb 2ec 2ed 2f0 2f1 2f2 2f3 2f4 2f5 2f8 2f9 2fa 2fb 2fc
 PowerPlant | 2d8 2d9 | generator | small generator with a red core (the electric Pokemon sit by them)
 PowerPlant | 2ee 2ef 308 310 | computer | control panels with lights and screens
 PowerPlant | 2b5 2b6 2e2 | rock | rubble and boulders
-PowerPlant | 2bb | floor | grey grille panel set in the floor between the gratings (walkable, behaviour 8): a floor grating
 CableClub | 281 | void | black outside the room
 CableClub | 294 295 | unclear | two machines with red and blue panels (Trade Center): trade terminals
 CableClub | 298 2a0 2a8 2b0 2b1 2b8 2b9 2c0 2c1 2c8 2b2 2b3 2ba 2bb 2c2 2c3 2cb 2b4 2b5 2bc 2bd 2c4 2c5 2b6 2be 2c6 2b7 2bf 2c7 2cf 2d7 2df 2ef 2f7 2ff 307 2d0 2d3 2d8 2db 2e8 2e9 2f0 2f1 2f8 2f9 300 2ea 2f2 2fa 2eb 2f3 2fb 2ec 2f4 2fc 2ed 2f5 2fd 2ee 2f6 2fe 308 30c 30d 30f 310 311 318 319 320 312 313 31a 31b 323 314 31c 315 31d 316 31e 317 31f 328 32b 330 333 | wall | link-room walls (Colosseum, Trade Center, Record Corner)
@@ -620,3 +619,8 @@ SafariZoneBuilding | 286 | rug | ROOMS-WHOLE rule 3: the orange carpet (the Secr
 SafariZoneBuilding | 288 292 293 299 29a 29b 2a1 2bc 2bd 2be | rug | ROOMS-WHOLE rule 3: the Safari entrance's green runner with its ball (walkable)
 FanClubDaycare | 29a 29b 29c 2a2 2a3 2a4 2aa 2ab 2ac 309 | rug | ROOMS-WHOLE rule 3: the pink rug under the table (walkable)
 PewterGym | 2c2 2c3 2c4 2ca 2cb 2cc 2d2 2d3 2d4 | rug | ROOMS-WHOLE rule 3: the Dojo's green mat (walkable)
+PowerPlant | 2b7 2bb 2be 2c1 2c3 2c4 2cc 2ce 2e1 | floor mark | the grates and door mats painted on the floor: the model's floor has none
+CinnabarGym | 2a9 2aa 2ab 2b1 2b2 2b3 2b9 2ba 2bb | floor mark | the rug, painted under RED
+DepartmentStore | 2c8 2c9 2ca 2cb 2cc 2cd 2ce 2d0 2d1 2d2 2d8 2d9 2da 2dc 2e4 2e5 | floor mark | the carpet round the first floor's desk
+SaffronGym | 2a1 2a2 2a3 2a4 | floor mark | the diamonds painted in the floor
+TrainerTower | 2d2 2d3 2d4 2da 2db 2dc | floor mark | the lobby's ball emblems painted in the floor
