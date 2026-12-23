@@ -1393,7 +1393,7 @@ def forget_kept(world, name):
             os.remove(os.path.join(models, file))
 
 
-def make_world(romfs, world, work, log=print):
+def make_world(romfs, world, work, log=print, only=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
@@ -1405,10 +1405,15 @@ def make_world(romfs, world, work, log=print):
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
         sources.setdefault(source, {})[name] = (*zone['origin'], zone['width'], zone['height'])
+    unknown = sorted(set(only or ()) - set(zones))
+    if unknown:
+        raise ValueError('no such zone: %s' % ', '.join(unknown))
     made, pieces, dresses = [], Pieces(romfs, world, work), {}
     for key, boxes in sources.items():
         left = []
         for name in boxes:
+            if only is not None and name not in only:
+                continue
             record = goes_on.read_model(world, name) if goes_on.on() else None
             if not record or record[0] != held[name]:
                 left.append(name)

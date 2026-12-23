@@ -1099,3 +1099,17 @@ def test_a_zone_whose_model_is_refused_is_still_drawn_from_plain_pieces(tmp_path
     pieces = json.loads((world / 'models' / 'isle.json').read_text())['pieces']
     assert [1.5, 0.0, 1.5] in [p['at'] for p in pieces] and len(pieces) > 1
     assert all((world / p['model']).is_file() for p in pieces)
+
+
+def test_only_the_named_zones_are_made_and_the_others_left_as_they_are(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    spot = lambda n: dict(id='%s:plant:0' % n, kind='plant', cell=[0, 0], at=[9, 9, 9], model='enc', cells=[[0, 0]])
+    for name in ('A', 'B'):
+        (world / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=[0, 0], width=1, height=1, heights=[[0]], spots=[spot(name)])))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None, only=['B']) == ['B']
+    assert not (world / 'models' / 'A.json').exists()
+    with pytest.raises(ValueError, match='C'):
+        make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None, only=['C'])

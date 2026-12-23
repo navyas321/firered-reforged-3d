@@ -1,6 +1,8 @@
 """Setup's stage for the made world (group letsgo_world, installer/recipes/letsgo_world): the reader, then the layers, then the maker.
 
-    python import_letsgo_world.py <Let's Go's files (romfs)> <assets/letsgo> [<Brilliant Diamond's files (romfs)>]
+    python import_letsgo_world.py <Let's Go's files (romfs)> <assets/letsgo> [<Brilliant Diamond's files (romfs)>] [--only <zone,zone>]
+
+With --only the world is read and laid whole and only the named zones are made and dressed: what differs from the line, made again.
 
 Writes <assets/letsgo>/world (world/FORM.md). The layers lay FireRed on the zones, so they read FireRed's own data folder beside `assets`
 (world.json, field.json). NOT YET IN SETUP: it runs once it stands in import_all.STAGES and its group in _order.json.
@@ -57,9 +59,9 @@ def layers(world, data):
     return lay.lay(world, data, read=None)      # the zones are there: the reader ran
 
 
-def maker(romfs, world, work, log):
+def maker(romfs, world, work, log, only=None):
     import make_zone
-    make_zone.make_world(romfs, world, work, log=log)
+    make_zone.make_world(romfs, world, work, log=log, only=only)
 
 
 # FireRed's maps that are no place of the world: a Center's upper floor (the owner's design: nothing is made of it), and Saffron_Connection,
@@ -107,7 +109,7 @@ def added(world, data, say):
         say('world: %s: %s' % (name, found[0]))
 
 
-def dress(second, world, say):
+def dress(second, world, say, only=None):
     """The added places' second dress from Brilliant Diamond's unpacked files `second` (world/sinnoh_dress.py). Returns the places that failed."""
     if not second:
         say('world: no Brilliant Diamond files given: the added places keep Let\'s Go\'s floor and walls')
@@ -128,6 +130,8 @@ def dress(second, world, say):
     refused = []
     for file in sorted(os.listdir(os.path.join(world, 'zones')) if os.path.isdir(os.path.join(world, 'zones')) else []):
         name = os.path.splitext(file)[0]
+        if only is not None and name not in only:
+            continue
         try:
             with open(os.path.join(world, 'zones', file), encoding='utf-8') as f:
                 if json.load(f).get('source'):
@@ -149,7 +153,7 @@ SCREEN = ("Reading the world from your Let's Go",
           "Dressing the added places from your Brilliant Diamond")
 
 
-def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None):
+def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
     be made."""
     read_zones, lay_layers, add_places, make_models, dress_places = steps
@@ -182,15 +186,26 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     work = os.path.join(world, '.work')
     os.makedirs(work, exist_ok=True)
     try:
-        make_models(romfs, world, work, log)
+        make_models(romfs, world, work, log, **(dict(only=only) if only is not None else {}))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     say(SCREEN[4])
     room()
-    return refused + [name for name in dress_places(second, world, say) if name not in refused]
+    return refused + [name for name in dress_places(second, world, say, **(dict(only=only) if only is not None else {})) if name not in refused]
+
+
+def arguments(argv):
+    """(Let's Go's files, assets/letsgo, Brilliant Diamond's files or None, the zones of --only or None)."""
+    argv, only = list(argv), None
+    if '--only' in argv:
+        at = argv.index('--only')
+        only = [name for name in argv[at + 1].split(',') if name] if at + 1 < len(argv) else []
+        del argv[at:at + 2]
+    if len(argv) not in (2, 3) or only == []:
+        raise SystemExit(__doc__)
+    return argv[0], argv[1], (argv + [None])[2], only
 
 
 if __name__ == '__main__':
-    if len(sys.argv) not in (3, 4):
-        raise SystemExit(__doc__)
-    sys.exit(stopped.EXIT_STOPPED if make(sys.argv[1], sys.argv[2], say=lambda line: print(line, flush=True), second=(sys.argv + [None])[3]) else 0)
+    romfs, out, second, only = arguments(sys.argv[1:])
+    sys.exit(stopped.EXIT_STOPPED if make(romfs, out, say=lambda line: print(line, flush=True), second=second, only=only) else 0)
