@@ -68,6 +68,12 @@ class Records(unittest.TestCase):
         self.assertEqual(s['models'], [dict(file='ew002_hand/ew002_hand.gfbmdl', start=33, end=66, handle=50,
                                            animation='anm/ew002_hand.gfbanmcfg', animation_start=33)])
 
+    def test_a_models_states_are_the_motions_named_after_it(self):
+        """A model's other motions stand beside its own, named after it; the move asks for one by name."""
+        files = ['made_hand.gfbanm', 'made_hand_open.gfbanm', 'made_hand.gfbanmcfg', 'made_handsmade_clap.gfbanm', 'made_foot.gfbanm']
+        self.assertEqual(E.state_anims(files, 'made_hand', 'made_hand.gfbanm'), ['made_hand_open', 'made_handsmade_clap'])
+        self.assertEqual(E.state_anims(files, 'made_hand', None), ['made_hand', 'made_hand_open', 'made_handsmade_clap'])
+
     def test_a_camera_is_named_by_the_text_of_its_path_alone(self):
         """O4 (MO-37): a record whose text is a path under the camera folder names a camera at its frame, whatever its opcode; a record with
         no such text is not taken for one."""

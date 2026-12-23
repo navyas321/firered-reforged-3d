@@ -137,6 +137,7 @@ def plan_world(maps, zones, layers, held):
         shut = set()
         for layer in by_zone.get(name, []):
             place = maps.get(layer["firered"])
+            walked = walked | {tuple(c) for c in layer.get("land", [])}  # FireRed's land, made in Let's Go's sea
             walked = walked | {tuple(c) for c in layer.get("open", []) if "surf" in held or tuple(c) not in z["water"]}
             shut |= {tuple(b["cell"]) for b in layer.get("blocked", [])}
             if "cut" not in held:
@@ -315,6 +316,8 @@ def leaks(maps, zones, layers, gates, cases=None):
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected,
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"]},
+                    # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
+                    "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground],
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
                     "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
                     "people": sorted("npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind and "npc:%d" % n["local_id"] in layer["cells"]),

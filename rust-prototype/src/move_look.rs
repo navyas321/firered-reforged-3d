@@ -24,7 +24,7 @@
 use super::move_kit::{self, Kit, Materials};
 use super::*;
 use super::letsgo_material::FieldMaterial;
-use super::{battle_director, battle_screen, battle_stage, models};
+use super::{battle_director, battle_screen, battle_stage, made_play, models};
 use firered_native_prototype::move_looks::{self, Aim, Emitter, Part, Piece, Place, Plane, Shape, Side};
 use std::collections::HashMap;
 
@@ -122,8 +122,19 @@ pub(super) fn hold_look_files(screen: Res<battle_screen::Screen>, director: Res<
         }
         return;
     }
-    let Some(rows) = move_looks::dress() else { return };
     let playing = director.player.look.as_ref().map(|l| l.move_id.as_str());
+    // A move made as its game made it: its own pictures and models, so none is still loading when its step comes.
+    for id in screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing) {
+        let Some(made) = firered_native_prototype::made_move::plays(id, false) else { continue };
+        let (pictures, models) = made.files_drawn();
+        for picture in pictures {
+            made_play::image_of(&mut kit, &server, picture);
+        }
+        for file in models {
+            scenes.0.entry(format!("letsgo_effects/{file}")).or_insert_with_key(|path| server.load(GltfAssetLabel::Scene(0).from_asset(path.clone())));
+        }
+    }
+    let Some(rows) = move_looks::dress() else { return };
     let moves = screen.battle.mons.iter().flat_map(|m| &m.moves).map(String::as_str).chain(playing);
     let (pictures, models) = firered_native_prototype::letsgo_dress::needed_of(rows, moves);
     for worn in pictures {

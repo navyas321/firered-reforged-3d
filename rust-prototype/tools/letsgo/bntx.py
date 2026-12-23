@@ -5,7 +5,7 @@ from PIL import Image
 
 # format type (high byte) -> (block w/h, bytes per block, decoder or None for raw)
 FMTS = {
-    0x02: (1, 1, 'r8'), 0x05: (1, 2, 'rgb5a1'), 0x0b: (1, 4, 'rgba8'), 0x0c: (1, 4, 'rgba8'),
+    0x02: (1, 1, 'r8'), 0x05: (1, 2, 'rgb5a1'), 0x09: (1, 2, 'rg8'), 0x0a: (1, 2, 'r16'), 0x0b: (1, 4, 'rgba8'), 0x0c: (1, 4, 'rgba8'),
     0x1a: (4, 8, t2d.decode_bc1), 
     0x1c: (4, 16, t2d.decode_bc3), 0x1d: (4, 8, t2d.decode_bc4),
     0x1e: (4, 16, t2d.decode_bc5), 0x20: (4, 16, t2d.decode_bc7),
@@ -70,6 +70,11 @@ def to_image(t):
         return Image.frombytes('RGBA', (t['w'], t['h']), rgb5a1(lin, t['w'], t['h']))
     if dec == 'r8':
         return Image.frombytes('L', (t['w'], t['h']), lin)
+    if dec == 'r16':                                    # little-endian: eight bits of it are the upper byte
+        return Image.frombytes('L', (t['w'], t['h']), bytes(lin[1::2]))
+    if dec == 'rg8':                                    # the two channels as stored, for whoever maps them
+        return Image.merge('RGBA', [Image.frombytes('L', (t['w'], t['h']), bytes(lin[0::2])), Image.frombytes('L', (t['w'], t['h']), bytes(lin[1::2])),
+                                    Image.new('L', (t['w'], t['h']), 0), Image.new('L', (t['w'], t['h']), 255)])
     raw = dec(lin, wb * 4, hb * 4)
     # texture2ddecoder returns BGRA for every BCn format (checked against reference rips)
     im = Image.frombytes('RGBA', (wb * 4, hb * 4), raw, 'raw', 'BGRA')

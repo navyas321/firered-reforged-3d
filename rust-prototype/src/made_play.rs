@@ -1,6 +1,7 @@
 //! Draws a move played as its game made it (made_move.rs) while the director's look of it runs: its camera over the battle's own,
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
+use super::made_light;
 use super::made_material::{Particle, TwoColour};
 use super::move_kit::Kit;
 use super::*;
@@ -33,7 +34,9 @@ pub(super) struct MadeTwo;
 pub(super) struct MadeModel {
     handle: u32,
     file: String,
-    /// Its own animation, where it has one, and where that stands (seconds).
+    /// The motion that plays (0: its own).
+    motion: usize,
+    /// That motion's animation, where the model has one, and where that stands (seconds).
     clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
     secs: f32,
 }
@@ -43,14 +46,15 @@ pub(super) fn pose(
     mut c: Commands,
     models_up: Query<(Entity, &MadeModel)>,
     children: Query<&Children>,
-    mut players: Query<(&mut AnimationPlayer, Has<AnimationGraphHandle>)>,
+    mut players: Query<(&mut AnimationPlayer, Option<&AnimationGraphHandle>)>,
 ) {
     for (root, model) in &models_up {
         let Some((graph, node)) = &model.clip else { continue };
         for part in children.iter_descendants(root) {
             let Ok((mut player, worn)) = players.get_mut(part) else { continue };
-            if !worn {
+            if worn.is_none_or(|w| w.0 != *graph) {
                 c.entity(part).try_insert(AnimationGraphHandle(graph.clone()));
+                player.stop_all();
             }
             // Past its end it holds its last pose.
             let active = player.play(*node);
@@ -69,7 +73,7 @@ pub(super) struct Made {
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
-fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
+pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
     let path = format!("letsgo_effects/{}", picture.file);
     let linear = picture.linear;
     kit.external
@@ -165,7 +169,8 @@ pub(super) fn draw(
             (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { lens })
         })
     };
-    if at.from.is_some() || at.to.is_some() {
+    // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
+    if m.holds_camera(frame) {
         let (from, to) = (pose(at.from), pose(at.to));
         let k = if at.smooth { at.k * at.k * (3. - 2. * at.k) } else { at.k };
         // Sideways and along as the camera stands (axis bits: 1 up and down, 2 sideways, 4 along; none said: up and down).
@@ -187,21 +192,28 @@ pub(super) fn draw(
             c.entity(e).despawn();
         }
     }
+    // The animation of a model's motion, held at the moment `pose` seeks to.
+    let mut motion = |file: &str, clip: usize| {
+        let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(clip).from_asset(format!("letsgo_effects/{file}"))));
+        (graphs.add(graph), node)
+    };
     for s in standing {
         let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
         match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
-            Some((_, mut was, mut transform)) => {
+            Some((entity, mut was, mut transform)) => {
+                c.entity(entity).try_insert(made_light::Lit(s.light));
                 was.secs = s.secs.unwrap_or(0.);
+                if was.motion != s.clip && was.clip.is_some() {
+                    was.motion = s.clip;
+                    was.clip = Some(motion(&s.file, s.clip));
+                }
                 *transform = place;
             }
             None => {
                 let path = format!("letsgo_effects/{}", s.file);
-                let clip = s.secs.map(|_| {
-                    let (graph, node) = AnimationGraph::from_clip(server.load(GltfAssetLabel::Animation(0).from_asset(path.clone())));
-                    (graphs.add(graph), node)
-                });
+                let clip = s.secs.map(|_| motion(&s.file, s.clip));
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
-                c.spawn((MadeModel { handle: s.handle, file: s.file, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place));
+                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place, made_light::Lit(s.light)));
             }
         }
     }

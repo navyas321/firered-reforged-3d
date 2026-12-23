@@ -8,6 +8,7 @@ LEFT = ('DummyLabel',)                                  # marks of the game's ow
 # commands of Brilliant Diamond's own whose names say which kind they are: (kind, what is added)
 ALSO = {'CameraResetFieldAll': ('CameraReset', {'all': 1}), 'DprPokemonVisibleOther': ('PokemonVisibleOther', {}),
         'TrainerDisp': ('TrainerDispAll', {})}       # one trainer's place (`trg`), taken for them all: a reading
+VOICE = 'Sound3DPlayVoice'
 SOUND = 'Sound3DPostEvent', 'SoundPostEvent'            # kept as times only; the rest of the sound commands are the sound's set-up
 
 
@@ -39,9 +40,13 @@ def convert(commands, number):
         base = {'at': at, 'to': to}
         values = _values(command)
         if name in SOUND:
-            steps.append(dict(base, do='sound', cue=values.get('event', [''])[0]))
+            cue = values.get('event', [''])[0]
+            # A species' own voice event stands beside the voice command at its frame: the same cry, played once. One that names
+            # no event plays nothing.
+            if cue and not cue.startswith('Play_PV_'):
+                steps.append(dict(base, do='sound', cue=cue))
             continue
-        if name in LEFT or name.startswith('Sound'):
+        if name in LEFT or name.startswith('Sound') and name != VOICE:
             continue
         if name == 'SpecialChainAttakDefine':     # a chain attack's own frames of each hit; an end of 0 is no hit (a reading)
             windows = [[_number('i', values[k % i]) if k % i in values else 0 for k in ('start%d', 'end%d')] for i in range(1, 7)]
