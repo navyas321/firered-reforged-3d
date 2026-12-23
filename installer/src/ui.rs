@@ -1178,6 +1178,9 @@ impl App {
                 }
                 Ok(Some(lg)) => {
                     marked(ui, Mark::Note, RichText::new(install::letsgo_note(install::letsgo_program(&lg))).color(DIM));
+                    if let Some(note) = install::world_memory_note(system::free_memory()) {
+                        marked(ui, Mark::Current, RichText::new(note).color(ACCENT));
+                    }
                 }
                 // Something to do: the accent dot and colour, never the finished row's tick.
                 Ok(None) if lg_added && lg_stale.is_some() => {
