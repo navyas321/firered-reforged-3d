@@ -56,3 +56,16 @@ def test_a_zone_s_walk_table_is_read_block_by_block_into_rows():
     cells = bdsp_place.grid(2, [first, None, None, block(94000)])
     assert cells[1][2] == (32, True) and cells[0][0] == (8, False) and cells[32][32] == (94, False)
     assert cells[0][32] is None and len(cells) == 64 and len(cells[0]) == 64
+
+
+def test_a_static_mesh_is_read_as_its_surfaces_one_a_material_mirrored_into_our_axes():
+    class Sub:
+        def __init__(self, first, count, base=0):
+            self.firstByte, self.indexCount, self.baseVertex = first, count, base
+
+    mesh = type('M', (), {'m_SubMeshes': [Sub(0, 3), Sub(6, 3, 3)]})()
+    handled = type('H', (), dict(m_Use16BitIndices=True, m_IndexBuffer=[0, 1, 2, 0, 1, 2], m_VertexCount=6,
+                                 m_Vertices=[(1, 0, 0), (2, 0, 0), (1, 0, 1)] * 2, m_Normals=[(0, 2, 0)] * 6, m_UV0=[(0.25, 0.25)] * 6))()
+    got = bdsp_place.surfaces(mesh, handled)
+    assert got['positions'][:2] == [(-1, 0, 0), (-2, 0, 0)] and got['normals'][0] == (0.0, 1.0, 0.0) and got['uvs'][0] == (0.25, 0.75)
+    assert got['triangles'] == [[(0, 2, 1)], [(3, 5, 4)]]      # a submesh each, the winding turned with the mirror

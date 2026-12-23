@@ -10,7 +10,9 @@ What the maker must read, and where (measured on the game's own files, 12-23; bd
   the materials       one shader, Delphis/Map/Standard: _MainTex, a normal map, a third picture, often a second layer and a blend picture.
                       Water (Delphis/Map/Water) is ours, not taken; a mirror picture is not taken.
   the light           not in the bundle (no lightmap, light or particles): our light for the place's kind.
-Still to read, with the maker: a static mesh's vertices and the pictures' pixels; which piece is floor, wall or rock in each kit."""
+  a mesh              `read_mesh`: positions, normals, UVs and one list of triangles a material, mirrored into our axes.
+Still to read, with the maker: the pictures' pixels; which piece is floor, wall or rock in each kit."""
+import bdsp_reader as br
 import bdsp_unity as bu
 
 SIDE = 32
@@ -77,3 +79,26 @@ def pieces(B, cab):
             worn[go.path_id] = [_material(B, o, m) for m in tt['m_Materials']]
     return [dict(name=tr['name'], world=world(k), mesh=meshes[tr['go']], materials=worn[tr['go']])
             for k, tr in sorted(trs.items()) if tr['go'] in meshes and tr['go'] in worn]
+
+
+def surfaces(mesh, handled):
+    """{positions, normals, uvs, triangles (one list a submesh)} of a static mesh and its processed MeshHandler, in our right-handed axes."""
+    step = 2 if handled.m_Use16BitIndices else 4
+    triangles = []
+    for sm in mesh.m_SubMeshes:
+        if sm.indexCount % 3:
+            raise ValueError('a submesh holds %d indices, not whole triangles' % sm.indexCount)
+        first = sm.firstByte // step
+        idx = [handled.m_IndexBuffer[first + k] + sm.baseVertex for k in range(sm.indexCount)]
+        triangles.append(br.convert_triangles([tuple(idx[k:k + 3]) for k in range(0, len(idx), 3)]))
+    return dict(positions=[br.convert_vertex(v) for v in handled.m_Vertices], normals=[br.convert_vertex(br.unit(v)) for v in handled.m_Normals],
+                uvs=[(u[0], 1.0 - u[1]) for u in handled.m_UV0], triangles=triangles)
+
+
+def read_mesh(B, cab, path_id):
+    """`surfaces` of the mesh a piece of `pieces` names."""
+    _, handler = bu._unitypy()
+    mesh = B.idx[(cab, path_id)].read()
+    handled = handler(mesh)
+    handled.process()
+    return surfaces(mesh, handled)
