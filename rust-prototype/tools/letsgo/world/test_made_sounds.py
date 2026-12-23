@@ -6,12 +6,18 @@ from moves import wwise
 from world import made_sounds
 
 
+def test_a_sound_nobody_can_name_is_not_played():
+    rows = [{'at': (550.0, 0.0, -750.0), 'sound': {'event': 0x6c281bff, 'half': (400.0, 100.0, 250.0)}}]
+    assert made_sounds.placed(rows, (0, 0)) == []
+
+
 def test_a_sound_point_is_written_in_the_zone_s_cells():
+    # (The box's event is made up: the gym's own stood here, and it is not played.)
     rows = [{'at': (10400.0, 0.0, 1650.0), 'sound': {'event': 0x3fff38d4, 'half': None}},
-            {'at': (550.0, 0.0, -750.0), 'sound': {'event': 0x6c281bff, 'half': (400.0, 100.0, 250.0)}}, None]
+            {'at': (550.0, 0.0, -750.0), 'sound': {'event': 0x00000abc, 'half': (400.0, 100.0, 250.0)}}, None]
     assert made_sounds.placed(rows, (100, -10)) == [
         {'event': '3fff38d4', 'at': [4.0, 0.0, 26.5]},
-        {'event': '6c281bff', 'at': [-94.5, 0.0, 2.5], 'half': [4.0, 1.0, 2.5]}]
+        {'event': '00000abc', 'at': [-94.5, 0.0, 2.5], 'half': [4.0, 1.0, 2.5]}]
 
 
 def thing(kind, oid, body):
