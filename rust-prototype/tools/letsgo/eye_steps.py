@@ -80,7 +80,8 @@ def closed_steps(files, hashes, people=False, absolute=False):
                 if x is None and axis not in keyed:
                     steps.append(0.0)
                     continue
-                if x is None or (axis in keyed and x.scalar(1, 'B') != 3):
+                # an axis the clip holds still (type 1) is a step of nothing; with both held, nothing is listed below
+                if x is None or (axis in keyed and x.scalar(1, 'B') not in (1, 3)):
                     steps = None
                     break
                 rest, closed = _track_at(x, REST_FRAME), _track_at(x, closed_frame)
@@ -88,7 +89,7 @@ def closed_steps(files, hashes, people=False, absolute=False):
                     steps = None
                     break
                 steps.append(round(closed if absolute else closed - rest, 4))
-            if name and steps and any(steps):
+            if name and steps and (any(steps) or absolute):
                 out[name] = tuple(steps)
         return out
     except MemoryError:

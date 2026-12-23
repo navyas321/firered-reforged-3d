@@ -54,6 +54,13 @@ def test_a_pokemon_s_clip_is_read_as_before(monkeypatch):
     assert read(monkeypatch, 'eye01', [v]) == {}
 
 
+def test_a_pokemon_whose_clip_holds_one_axis_still_blinks(monkeypatch):
+    # WEEZING and EXEGGCUTE: the clip steps V and holds U fixed.
+    u, v = fixed('ColorUVTranslateU', 1.0), keyed('ColorUVTranslateV', (0, 0.0), (20, 0.5))
+    assert read(monkeypatch, 'eye01', [u, v]) == {'eye': (0.0, 0.5)}
+    assert read(monkeypatch, 'eye01', [u, v], absolute=True) == {'eye': (1.0, 0.5)}
+
+
 def test_a_person_whose_pack_holds_no_eye_clip_shuts_his_eyes_as_the_others_do(monkeypatch):
     monkeypatch.setattr(eye_steps.anim_names, 'file_indexes', lambda files, hashes: {})
     assert eye_steps.closed_steps([], {}, people=True) == {'eye': (0.0, 0.5)}
