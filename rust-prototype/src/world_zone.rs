@@ -677,6 +677,13 @@ fn under(t: &[[f32; 3]; 3], middle: f32, mut mark: impl FnMut(Cell, f32)) {
     }
 }
 
+/// How high each cell of the drawn zones is solid: what the maker says (FORM.md's `solid` of `models/<zone>.json`, or of the shown layout's
+/// file: `[[x, z, h]]`, h in hundredths of a cell); measured from what is drawn (`solid_tops`) for a zone whose file says nothing yet.
+pub fn solid(_folder: &Path, drawn: &[(String, Cell)], _form: Option<&str>) -> std::collections::HashMap<Cell, f32> {
+    let _ = drawn;
+    Default::default()
+}
+
 /// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
 pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
     // Water, its foam, the sky, fire and gas are not solid.
@@ -780,6 +787,18 @@ mod tests {
         let tops = solid_tops(folder, std::slice::from_ref(&stood));
         std::fs::remove_file(&file).unwrap();
         assert_eq!((tops.get(&Cell(2, 0)), tops.get(&Cell(3, 0)), tops.get(&Cell(3, 1))), (Some(&1.), Some(&6.), Some(&1.)));
+    }
+
+    #[test]
+    fn the_maker_s_solid_heights_are_taken_where_the_zone_lies() {
+        let folder = std::env::temp_dir().join(format!("fr3d-solid-{}", crate::test_run_id()));
+        std::fs::create_dir_all(folder.join("models")).unwrap();
+        std::fs::write(folder.join("models").join("cave.json"), r#"{"solid": [[2, 3, 450]]}"#).unwrap();
+        std::fs::write(folder.join("models").join("cave@open.json"), r#"{"solid": [[2, 3, 80]]}"#).unwrap();
+        let drawn = [("cave".to_string(), Cell(10, 0))];
+        let (plain, open) = (solid(&folder, &drawn, None), solid(&folder, &drawn, Some("open")));
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((plain, open), ([(Cell(12, 3), 4.5)].into(), [(Cell(12, 3), 0.8)].into()));
     }
 
     /// BUG-14ec6ab9: where the made model has its own water, FireRed's sheet is not drawn over it.
