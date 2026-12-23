@@ -1556,6 +1556,14 @@ pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3])
      [at(&light, 0, 1.), at(&light, 1, 1.), at(&light, 2, 1.)])
 }
 
+/// The three fields a made world's water gives a second meaning (`water_params`): `[rim_color, rim, scroll_b]` as given for every
+/// other material; the material's kind and its own water say which meaning they hold.
+fn water_fields(kind: u32, lg: &serde_json::Value, fields: [Vec4; 3]) -> [Vec4; 3] {
+    let _ = kind;
+    let (scroll_b, f, l) = water_params(lg);
+    [Vec4::new(l[0], l[1], l[2], 1.), Vec4::new(f[0], f[1], f[2], fields[1].w), scroll_b]
+}
+
 /// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
 #[allow(dead_code)]
 pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
@@ -2553,6 +2561,20 @@ mod tests {
     }
 
     #[test]
+    fn a_material_that_is_not_a_made_world_s_water_keeps_its_rim_and_second_scroll() {
+        use bevy::prelude::Vec4;
+        let given = [Vec4::new(0.9, 0.8, 0.2, 1.), Vec4::new(0.7, 0., 0., 2.), Vec4::new(1., 2., 3., 4.)];
+        let lg = serde_json::json!({"water_own": 1, "net_color": [0.871, 0.776], "fleck": [0.4, 1.0, 1.0], "scroll": [0, 0, 0, 0, 2.0, 2.0]});
+        // ground, cliff, a tree, the white band, a flame: and water of the older look
+        for kind in [0, 1, 2, 3, 6, 9] {
+            assert_eq!(super::water_fields(kind, &lg, given), given, "kind {kind}");
+        }
+        assert_eq!(super::water_fields(5, &serde_json::json!({"scroll": [1, 1, 1, 1]}), given), given);
+        let [light, rim, scroll_b] = super::water_fields(5, &lg, given);
+        assert_eq!((light.to_array(), rim.to_array(), scroll_b.to_array()), ([1.; 4], [0.4, 1., 1., 2.], [2., 2., 0.871, 0.776]));
+    }
+
+    #[test]
     fn water_is_its_two_blues_and_white_only_where_two_crests_meet() {
         let of = |crests: [f32; 2]| super::water_colour([0., 0.19, 0.899], [0., 0.292, 1.], [0., 0.], [0.871, 0.776], crests, [0.4, 1., 1.],
                                                          [1.; 3], [0.5; 3], 0., [1.; 4]);
@@ -2565,7 +2587,9 @@ mod tests {
     #[test]
     fn water_with_no_speed_stands_still() {
         assert_eq!(super::water_uv([0.25, 0.5], [0., 0.], 0.), super::water_uv([0.25, 0.5], [0., 0.], 10.));
-        assert_eq!(super::water_uv([0.25, 0.5], [-3., 2.], 2.), [-5.75, 4.5]);
+        // The sheet's picture lies over six cells: a river's speed of 3 takes a crest 3 cells a second, about a walk's pace.
+        let [u, v] = super::water_uv([0.25, 0.5], [-3., 2.], 3.);
+        assert!((u + 1.25).abs() < 1e-5 && (v - 1.5).abs() < 1e-5, "{u} {v}");
     }
 
     #[test]
