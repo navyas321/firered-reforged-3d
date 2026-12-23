@@ -1214,6 +1214,8 @@ pub(super) fn swap(
         if is_grass_card(shader, &std.alpha_mode, std.double_sided) {
             flags |= F_CARD;
         }
+        // A made world's water reads Let's Go's own numbers into fields it has no other use for (`water_fields`).
+        let [rim_color, rim, scroll_b] = water_fields(kind, lg, [v4(&lg["rim_color"], 1.), v4(&lg["rim"], own_shading(lg)), Vec4::new(sc(4), sc(5), sc(6), sc(7))]);
         let light = lights_only(std.alpha_mode);
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1224,12 +1226,12 @@ pub(super) fn swap(
                     discard,
                     light_ref: LIGHT_REF,
                     shadow: v4(&lg["shadow"], 1.),
-                    rim_color: v4(&lg["rim_color"], 1.),
-                    rim: v4(&lg["rim"], own_shading(lg)),
+                    rim_color,
+                    rim,
                     base: v4(&lg["base_color"], 1.),
                     deep: v4(&lg["deep_color"], 1.),
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
-                    scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
+                    scroll_b,
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
                     white: Vec4::new(0., 0., 0., ground_mix(lg)),
                     stripe: Vec4::ZERO,
@@ -1540,6 +1542,70 @@ fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String>
         other => Err(format!("extras.lg.blend {other} is not a blend name")),
     }
 }
+
+/// A made world's water (`water_own`), from Let's Go's own numbers: `scroll_b` = the third scroll speed (u, v) and the two net
+/// colours; `rim.xyz` = the crest band's Min, Max and Strength; `rim_color` = the light colour. A made file from before these keys
+/// keeps about today's look: its third slide runs against the first, the nets add no light, and the crests are faint.
+pub(super) fn water_params(lg: &serde_json::Value) -> (Vec4, [f32; 3], [f32; 3]) {
+    let numbers = |key: &str| -> Vec<f32> { lg[key].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect() };
+    let (scroll, nets, fleck, light) = (numbers("scroll"), numbers("net_color"), numbers("fleck"), numbers("light_color"));
+    let at = |list: &[f32], i: usize, or: f32| list.get(i).copied().unwrap_or(or);
+    let third = if nets.is_empty() { [-at(&scroll, 0, 0.), -at(&scroll, 1, 0.)] } else { [at(&scroll, 4, 0.), at(&scroll, 5, 0.)] };
+    (Vec4::new(third[0], third[1], at(&nets, 0, 0.), at(&nets, 1, 0.)),
+     [at(&fleck, 0, 0.6), at(&fleck, 1, 1.), at(&fleck, 2, 0.25)],
+     [at(&light, 0, 1.), at(&light, 1, 1.), at(&light, 2, 1.)])
+}
+
+/// The three fields a made world's water gives a second meaning (`water_params`): `[rim_color, rim, scroll_b]` as given for every
+/// other material; the material's kind and its own water say which meaning they hold.
+fn water_fields(kind: u32, lg: &serde_json::Value, fields: [Vec4; 3]) -> [Vec4; 3] {
+    if kind != KIND_WATER || own_water(lg) == 0 {
+        return fields;
+    }
+    let (scroll_b, f, l) = water_params(lg);
+    [Vec4::new(l[0], l[1], l[2], 1.), Vec4::new(f[0], f[1], f[2], fields[1].w), scroll_b]
+}
+
+/// Where a water picture is read `t` seconds on (the shader's `lg_slide`): moved by its speed times `WATER_RATE`.
+#[allow(dead_code)]
+pub(super) fn water_uv(uv: [f32; 2], speed: [f32; 2], t: f32) -> [f32; 2] {
+    [uv[0] + speed[0] * t * WATER_RATE, uv[1] + speed[1] * t * WATER_RATE]
+}
+
+/// The shader's water colour (`water_surface`, F_OWN_WATER): the two blues by the first net, each net's colour as light, white
+/// where the two sliding crest samples' product passes Min to Max, the sky picture by its weight, all times the vertex colour; the
+/// see-through is the vertex's. How these are put together is a reading (Let's Go's compiled shader is not text).
+#[allow(dead_code, clippy::too_many_arguments)]
+pub(super) fn water_colour(deep: [f32; 3], base: [f32; 3], nets: [f32; 2], net_colours: [f32; 2], crests: [f32; 2], fleck: [f32; 3],
+                           light: [f32; 3], sky: [f32; 3], sky_weight: f32, vertex: [f32; 4]) -> [f32; 4] {
+    let [low, high, strength] = fleck;
+    let x = ((crests[0] * crests[1] - low) / (high - low).max(1e-4)).clamp(0., 1.);
+    let white = x * x * (3. - 2. * x) * strength;
+    let lit = |i: usize| {
+        let body = deep[i] + (base[i] - deep[i]) * nets[0] + nets[0] * net_colours[0] + nets[1] * net_colours[1] + white * light[i];
+        (body + (sky[i] - body) * sky_weight).clamp(0., 1.) * vertex[i]
+    };
+    [lit(0), lit(1), lit(2), vertex[3]]
+}
+
+/// Where the white band's picture is read `t` seconds on: its two layers, each by its own speed.
+#[allow(dead_code)]
+pub(super) fn band_uv(uv: [f32; 2], speeds: [f32; 4], t: f32) -> ([f32; 2], [f32; 2]) {
+    let at = |u: f32, v: f32| [uv[0] + u * t * BAND_RATE, uv[1] + v * t * BAND_RATE];
+    (at(speeds[0], speeds[1]), at(speeds[2], speeds[3]))
+}
+
+/// The white band's see-through: the stronger of its two layers, times the vertex's own.
+#[allow(dead_code)]
+pub(super) fn band_alpha(a1: f32, a2: f32, vertex: f32) -> f32 {
+    a1.max(a2) * vertex
+}
+
+/// Picture widths a second for one of the sheet's scroll speeds, taken as cells a second (its picture lies over six cells): a
+/// river's 3 is then about a walk's pace, a sea's 0.5 a slow drift. A reading: the unit is not in Let's Go's files.
+const WATER_RATE: f32 = 1. / 6.;
+/// The same for the white band's two speeds, taken as picture widths a second (0.25: a wave passes in four seconds). A reading.
+const BAND_RATE: f32 = 1.0;
 
 /// 2.0.0: a made world's water says its material holds the water's two colours (make_zone: `water_own`): the shader then draws the deep and
 /// the shallow water in them (`lg.deep`, `lg.base`) in place of ours. No other import says it.
@@ -2488,6 +2554,70 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, fire_mix, is_eye_material, keeps_painted_darks, tree_bits, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    #[test]
+    fn a_water_material_s_own_numbers_reach_the_shader() {
+        let lg = serde_json::json!({"water_own": 1, "net_color": [0.871, 0.776], "fleck": [0.4, 1.0, 1.0], "light_color": [1.0, 0.9, 0.8],
+                                    "scroll": [-3.0, -3.0, -2.0, -2.0, 2.0, 2.0]});
+        let (scroll_b, fleck, light) = super::water_params(&lg);
+        assert_eq!((scroll_b.to_array(), fleck, light), ([2., 2., 0.871, 0.776], [0.4, 1., 1.], [1., 0.9, 0.8]));
+        // A made file from before the keys: its third slide runs against the first, its crests stay faint.
+        let (scroll_b, fleck, light) = super::water_params(&serde_json::json!({"water_own": 1, "scroll": [-3.0, -1.0, -2.0, -2.0, 0.0, 0.0]}));
+        assert_eq!((scroll_b.to_array(), fleck, light), ([3., 1., 0., 0.], [0.6, 1., 0.25], [1.; 3]));
+    }
+
+    #[test]
+    fn a_material_that_is_not_a_made_world_s_water_keeps_its_rim_and_second_scroll() {
+        use bevy::prelude::Vec4;
+        let given = [Vec4::new(0.9, 0.8, 0.2, 1.), Vec4::new(0.7, 0., 0., 2.), Vec4::new(1., 2., 3., 4.)];
+        let lg = serde_json::json!({"water_own": 1, "net_color": [0.871, 0.776], "fleck": [0.4, 1.0, 1.0], "scroll": [0, 0, 0, 0, 2.0, 2.0]});
+        // ground, cliff, a tree, the white band, a flame: and water of the older look
+        for kind in [0, 1, 2, 3, 6, 9] {
+            assert_eq!(super::water_fields(kind, &lg, given), given, "kind {kind}");
+        }
+        assert_eq!(super::water_fields(5, &serde_json::json!({"scroll": [1, 1, 1, 1]}), given), given);
+        let [light, rim, scroll_b] = super::water_fields(5, &lg, given);
+        assert_eq!((light.to_array(), rim.to_array(), scroll_b.to_array()), ([1.; 4], [0.4, 1., 1., 2.], [2., 2., 0.871, 0.776]));
+    }
+
+    #[test]
+    fn water_is_its_two_blues_and_white_only_where_two_crests_meet() {
+        let of = |crests: [f32; 2]| super::water_colour([0., 0.19, 0.899], [0., 0.292, 1.], [0., 0.], [0.871, 0.776], crests, [0.4, 1., 1.],
+                                                         [1.; 3], [0.5; 3], 0., [1.; 4]);
+        let flat = of([0., 0.]);
+        assert!(flat[0] < 0.05 && flat[2] >= 0.85, "{flat:?}");
+        assert!(of([1., 1.])[..3].iter().all(|c| *c >= 0.95), "{:?}", of([1., 1.]));
+        assert_eq!(of([0.6, 0.5]), flat, "a product of 0.3 is under Min");
+    }
+
+    #[test]
+    fn water_with_no_speed_stands_still() {
+        assert_eq!(super::water_uv([0.25, 0.5], [0., 0.], 0.), super::water_uv([0.25, 0.5], [0., 0.], 10.));
+        // The sheet's picture lies over six cells: a river's speed of 3 takes a crest 3 cells a second, about a walk's pace.
+        let [u, v] = super::water_uv([0.25, 0.5], [-3., 2.], 3.);
+        assert!((u + 1.25).abs() < 1e-5 && (v - 1.5).abs() < 1e-5, "{u} {v}");
+    }
+
+    #[test]
+    fn the_vertex_colour_tints_the_whole_water() {
+        let teal = [2. / 255., 117. / 255., 145. / 255., 0.5];
+        let [r, g, b, a] = super::water_colour([1.; 3], [1.; 3], [0.; 2], [0.; 2], [1., 1.], [0.4, 1., 1.], [1.; 3], [1.; 3], 0.3, teal);
+        assert_eq!([r, g, b, a], teal);
+    }
+
+    #[test]
+    fn the_band_slides_by_its_two_speeds() {
+        let (along, across) = super::band_uv([0.1, 0.5], [0.25, 0., 0., -0.1], 4.);
+        assert!((along[0] - 1.1).abs() < 1e-5 && (along[1] - 0.5).abs() < 1e-5 && (across[0] - 0.1).abs() < 1e-5 && (across[1] - 0.1).abs() < 1e-5,
+                "{along:?} {across:?}");
+    }
+
+    #[test]
+    fn the_band_keeps_its_vertex_alpha() {
+        assert_eq!(super::band_alpha(1., 0.2, 0.6), 0.6);
+        assert_eq!(super::band_alpha(0.5, 1., 0.6), 0.6);
+        assert_eq!(super::band_alpha(0., 0., 0.6), 0.);
+    }
 
     /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
     /// name it does not write is an error, never a silent plain blend.
@@ -4713,14 +4843,18 @@ mod own_water_tests {
         assert_eq!(super::own_water(&lg(r#"{"kind":5}"#)), 0, "the scenery's water stays as it is");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains(&format!("const F_OWN_WATER: u32 = {}u;", super::F_OWN_WATER)));
-        assert!(shader.contains("deep = lg.deep.rgb;") && shader.contains("shallow = lg.base.rgb;"));
+        // (Changed with the water drawn by its own function: the two colours are mixed there, no longer handed to the older water.)
+        assert!(shader.contains("let own_water = lg.kind == KIND_WATER && (lg.flags & F_OWN_WATER) != 0u;"));
+        assert!(shader.contains("mix(lg.deep.rgb, lg.base.rgb, n1)"));
     }
 
     #[test]
     fn a_made_world_s_water_shows_its_flecks_from_the_third_slot() {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
-        assert!(shader.contains("(lg.flags & F_OWN_WATER) != 0u && (lg.flags & F_T2) != 0u"), "the made world's water alone, and only with a picture");
-        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv * 1.3 - s1 * t)"));
+        // (Changed with the water drawn by its own function: the third slot is its crests, two slides of it, read by this water alone.)
+        assert!(shader.contains("if (lg.kind == KIND_WATER && !own_water)"), "the made world's water alone");
+        assert!(shader.contains("if ((lg.flags & F_T2) != 0u)"), "and only with a picture");
+        assert!(shader.contains("textureSample(t2_tex, t2_smp, uv + lg.scroll_b.xy * t)"));
     }
 }
 
