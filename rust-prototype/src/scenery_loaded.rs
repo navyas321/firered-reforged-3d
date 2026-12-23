@@ -79,6 +79,11 @@ fn swap_waiting<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Option<Stri
 
 /// One scenery.json entry of a map and what state it stands in, for the log of a shot: the file, whether it loaded with what it needs, whether its scene
 /// entity was made, whether it is shown, and how many of its meshes have not been given their Let's Go material (the sea's FieldMaterial, a hedge's leaves).
+/// Whether a scene root's scene is in the world. Its `SceneInstance` comes with the root, before the file has arrived.
+pub(super) fn made(instance: Option<&SceneInstance>, _spawner: &bevy::scene::SceneSpawner) -> bool {
+    instance.is_some()
+}
+
 pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Option<bool>, unswapped: Option<usize>) -> String {
     let yn = |b: bool| if b { "yes" } else { "no" };
     format!(
@@ -682,6 +687,27 @@ pub(super) fn track(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-7a1f75ef: a made zone's model that has not arrived is not in the world, whatever its root carries: no picture is asked for yet.
+    #[test]
+    fn a_root_whose_scene_has_not_arrived_is_not_made() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::scene::{ScenePlugin, SceneSpawner};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin));
+        let late = app.world_mut().resource_mut::<Assets<Scene>>().reserve_handle();
+        let root = app.world_mut().spawn(SceneRoot(late.clone())).id();
+        let is_made = move |app: &mut App| app.world_mut()
+            .run_system_once(move |roots: Query<Option<&SceneInstance>>, spawner: Res<SceneSpawner>| made(roots.get(root).unwrap(), &spawner))
+            .unwrap();
+        app.update();
+        assert!(app.world().get::<SceneInstance>(root).is_some(), "the root has its SceneInstance already");
+        assert!(!is_made(&mut app), "its scene has not arrived");
+        app.world_mut().resource_mut::<Assets<Scene>>().insert(late.id(), Scene::new(World::new())).unwrap();
+        app.update();
+        app.update();
+        assert!(is_made(&mut app));
+    }
     use bevy::asset::{io::Reader, AssetLoader, LoadContext};
     use bevy::scene::ScenePlugin;
     use bevy::ecs::system::RunSystemOnce;
