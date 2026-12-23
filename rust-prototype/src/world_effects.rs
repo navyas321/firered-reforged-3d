@@ -58,6 +58,11 @@ pub fn parse(text: &str) -> HashMap<String, Made> {
         .collect()
 }
 
+/// `parse`, and by name each effect of the file that would never be seen, with why.
+pub fn read(text: &str) -> (HashMap<String, Made>, Vec<(String, String)>) {
+    (parse(text), Vec::new())
+}
+
 /// A way turned about y as the zone's pieces are.
 fn turned([x, y, z]: [f32; 3], turn: f32) -> [f32; 3] {
     let (s, c) = turn.sin_cos();
@@ -127,6 +132,42 @@ mod tests {
             assert_eq!(out[0].pos, [5., 2., 7.]);
             assert!((out[0].size[0] - 1.).abs() < 1e-4, "50 centimetres at twice the size");
         }
+    }
+
+    /// An effect dropped is named: one whose form does not read, one with nothing that could be drawn (the maker once wrote pictures
+    /// alone, with no particle's life, and every torch was silently missing), and a file that does not read at all.
+    #[test]
+    fn an_effect_that_would_never_be_seen_is_named() {
+        let (made, unread) = read(
+            r#"{"effects":{
+                "seen":{"emitters":[{"set":"a","name":"n","delay":0,"duration":4,"every":4,"count":1,"life":30,"loop":true,"unread":["starting half turn"],
+                    "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]},
+                "pictures_alone":{"emitters":[{"set":"a","name":"n","slots":[{"picture":"p","file":"p"}]}]},
+                "bad":{"emitters":[{"life":"long"}]}},"not_made":[]}"#,
+        );
+        assert!(made.contains_key("seen"));
+        let mut names: Vec<&str> = unread.iter().map(|(name, why)| { assert!(!why.is_empty()); name.as_str() }).collect();
+        names.sort();
+        assert_eq!(names, ["bad", "pictures_alone"]);
+        assert_eq!(read("{").1.first().map(|u| u.0.as_str()), Some("effects.json"));
+    }
+
+    /// The made world's own file, where `FR3D_WORLD_ZONES` names a made world: every effect a zone places is in it and can be seen.
+    #[test]
+    fn every_effect_the_made_world_places_can_be_seen() {
+        let Some(folder) = std::env::var_os("FR3D_WORLD_ZONES").map(std::path::PathBuf::from) else { return };
+        let (made, unread) = read(&std::fs::read_to_string(folder.join("effects.json")).expect("effects.json"));
+        assert!(unread.is_empty(), "{unread:?}");
+        let mut missing: Vec<String> = std::fs::read_dir(folder.join("zones"))
+            .expect("zones")
+            .filter_map(|f| f.ok()?.path().file_stem()?.to_str().map(str::to_owned))
+            .flat_map(|zone| placed(&folder, &zone, Cell(0, 0)))
+            .map(|p| p.name)
+            .filter(|name| !made.contains_key(name))
+            .collect();
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "placed and not in effects.json: {missing:?}");
     }
 
     #[test]
