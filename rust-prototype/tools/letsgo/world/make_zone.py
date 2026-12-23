@@ -1294,6 +1294,8 @@ def make_world(romfs, world, work, log=print):
                 if placed_ or tops:
                     write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}))).encode())
                     files.update(['models/%s.json' % name], used)
+                # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
+                gf2glb.clear_caches()
                 if goes_on.on():
                     goes_on.record_model(world, name, held[name], files)
                 if files:
@@ -1302,6 +1304,7 @@ def make_world(romfs, world, work, log=print):
             except Exception as e:
                 if stopped.not_the_maps(e):
                     raise
+                gf2glb.clear_caches()
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
     return made
 
