@@ -1,6 +1,7 @@
 """A gate Let's Go's ground is walked round is widened to the gap (D-1546's path check, LEAKS): the fewest cells that part a way from
 what FireRed keeps behind the gate, near the gate, added to what shuts there and opens with it."""
 import json
+import itertools
 import os
 from collections import deque
 
@@ -167,7 +168,9 @@ def widen_one(case):
         if got is None:
             left.append("no cells part %s from the other ways" % ", ".join(members[i]))
             continue
-        for ident, reaching in sorted(case["things"].items()):  # what FireRed reaches from this side stays on it
+        # where only people hold it the gap stays one gap, as few cells as part the ways: things are moved to it, it is not drawn round them
+        moved = case["things"].items() if take or held_by_nothing else ()
+        for ident, reaching in sorted(moved):  # what FireRed reaches from this side stays on it
             if not set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
                 continue
             own_side = mine | ({tuple(layer["cells"][ident])} & floor)
@@ -175,7 +178,7 @@ def widen_one(case):
             kept = cut(floor - more, own_side, others, {c: w for c, w in weight.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
             if kept is not None:
                 mine, got = own_side, kept
-        for ident, reaching in sorted(case["things"].items()):  # what FireRed keeps from this side and Let's Go already has beyond the gap
+        for ident, reaching in sorted(moved):  # what FireRed keeps from this side and Let's Go already has beyond the gap
             if set(members[i]) & reaching or ident in case["people"] or ident.startswith(("trigger", "warp")):
                 continue
             x, y = layer["cells"][ident]
@@ -195,14 +198,23 @@ def widen_one(case):
         was = [tuple(layer["cells"][i]) for i in case["people"]]
         cannot = left + ["a gap of %d cells and %d to stand in it" % (len(gaps), len(case["people"]))]
         gaps.sort(key=lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in was))  # they stand nearest where they stood
-        # a wall never goes: with them gone and the gate open, all that was walked from a way still is, and every thing still touched
-        walls = set(gaps[len(case["people"]):])
+        # a wall never goes: with them gone and the gate open, every way and thing walked to from a way still is (bare ground may be lost)
         full = (case["floor"] | set(was)) - {c for c, what in stood.items() if what}
-        things = [tuple(c) for i, c in layer["cells"].items() if i not in case["people"]]
-        for mine in cells:
-            before, after = _flood(full, mine, pads), _flood(full - walls, mine, pads)
-            if walls and (before - walls - after or any(_touches(t, before) and not _touches(t, after) for t in things)):
-                return cannot
+        wanted = [tuple(c) for i, c in layer["cells"].items() if i not in case["people"]] + sorted(at_ways)
+        before = [_flood(full, mine, pads) for mine in cells]
+
+        def keeps(held):
+            walls = set(gaps) - set(held)
+            for mine, was_ in zip(cells, before):
+                after = _flood(full - walls, mine, pads)
+                if any(_touches(t, was_) and not _touches(t, after) for t in wanted):
+                    return False
+            return True
+
+        held = next((list(h) for h in itertools.combinations(gaps, min(len(case["people"]), len(gaps))) if keeps(h)), None)  # nearest first
+        if held is None:
+            return cannot
+        gaps = held + [c for c in gaps if c not in held]
         for ident, cell in zip(case["people"], gaps):
             layer["cells"][ident] = list(cell)
         # the rest of the gap is shut for good: FireRed's way is as wide as those who hold it, and stays open when they leave

@@ -223,3 +223,18 @@ def test_no_wall_is_built_that_shuts_something_for_good():
     one = case("flute", room, {"cells": {"npc:1": [3, 0]}}, {"warp:0,1": (0, 1), "warp:6,0": (6, 0), "warp:6,2": (6, 2)}, {}, people=["npc:1"])
     left = close.widen([one])
     assert "blocked" not in one["layer"] and left and "a gap of" in left[0][2] and one["layer"]["cells"]["npc:1"] == [3, 0]
+
+
+def test_bare_ground_a_wall_shuts_in_is_no_loss_but_a_thing_on_it_is():
+    """Route 12: the wall on the rest of the gap leaves a corner nobody can walk to. The holder takes the cell the corner hangs on
+    where something stands there."""
+    room = floor("...",
+                 "...",
+                 "...") | {(1, 3)}
+    ways = {"warp:0,1": (0, 1), "warp:2,1": (2, 1)}
+    bare = case("flute", room, {"cells": {"npc:1": [1, 0]}}, ways, {}, people=["npc:1"])
+    bare["ways"] = {"warp:0,1": {(0, 0), (0, 1), (0, 2)}, "warp:2,1": {(2, 0), (2, 1), (2, 2)}}
+    assert close.widen([bare]) == [] and bare["layer"]["cells"]["npc:1"] == [1, 0] and [1, 2] in [b["cell"] for b in bare["layer"]["blocked"]]
+    held = case("flute", room, {"cells": {"npc:1": [1, 0], "hidden:1,3": [1, 3]}}, ways, {}, people=["npc:1"])
+    held["ways"] = bare["ways"]
+    assert close.widen([held]) == [] and held["layer"]["cells"]["npc:1"] == [1, 2], "he stands where the item behind stays reached"
