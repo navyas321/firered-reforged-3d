@@ -1878,3 +1878,46 @@ def test_the_island_caves_wear_the_rock_the_design_names_by_place():
         table = json.load(f)
     assert 'cave_cerulean' in table['made'] and table['kinds']['cave_cerulean']['rock']['from'] == 't004d0103'
     assert table['kinds']['mountain']['rock']['from'] == 'r023d0101'
+
+
+def test_a_forest_of_one_material_gives_one_bush_of_its_commonest_cut_and_nothing_hung_above_it():
+    """Viridian Forest's canopy (tree08_01) is loose clusters at many heights; a hedge made of every cluster near the first would hang in the
+    air. The wall is one cluster of the shape the forest repeats most."""
+    def at(x, y, size):
+        return [(x, y, 0), (x + size, y, 0), (x, y, size)]
+    column = [(1300, 100, 0), (1340, 100, 0), (1300, 600, 40)]      # tall and narrow, and a leaf (40 units): neither is a bush
+    points = at(0, 500, 40) + at(100, 300, 100) + at(500, 100, 100) + at(900, 200, 100) + column + column
+    attrs = [dict(type=0, fmt=0, count=3)]
+    data = b''.join(struct.pack('<3f', *p) for p in points)
+    mesh_ = dict(attrs=attrs, data=data, polys=[dict(material=0, faces=list(range(len(points))))])
+    model = dict(textures=[], materials=[dict(name='leaf', maps=[])], groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh_])
+    tree, _, low = make_zone.one_tree(model, 'leaf', 'leaf')
+    assert tree['meshes'][0]['polys'][0]['faces'] == [3, 4, 5] and low == 300 / make_zone.UNITS
+
+
+def test_altering_cave_and_dunsparce_tunnel_wear_their_caves_rock_and_the_safari_houses_have_fire_red_s_furniture():
+    for name, kind, zone in (('altering_cave', 'cave_moon', 'r004d0101'), ('three_island_dunsparce_tunnel', 'cave_diglett', 'r011d0101')):
+        assert make_zone.dress_kind(dict(zone=name, kind='cave')) == kind
+        with open(make_zone.DRESS, encoding='utf-8') as f:
+            table = json.load(f)
+        assert kind in table['made'] and table['kinds'][kind]['rock']['from'] == zone
+
+    class Pieces:
+        size = {}
+
+        def part(self, zone, word):
+            self.size[word] = [1.0, 1.0]
+            return word, set(), 1.0, False
+
+        def by_rule(self, kind, length=1):
+            self.size[kind] = [1.0, 1.0]
+            return kind, set(), 0, True
+    cells = ['#' * 13] * 11
+    said = []
+    of = lambda room: make_zone.furnished(dict(zone=room, width=13, height=11, cells=cells), Pieces(), said.append)
+    for side in ('center', 'east', 'north', 'west'):
+        rows, _, taken = of('safari_%s_rest_house' % side)
+        assert sum(r['model'] == 'plant01' for r in rows) == 4 and sum(r['model'] == 'chair08_1' for r in rows) == 4
+        assert {(x, 6) for x in range(8, 13)} | {(8, z) for z in (7, 8, 9)} | {(10, 8), (11, 7), (12, 9)} <= taken
+    rows, _, taken = of('safari_secret_house')
+    assert sum(r['model'] == 'pc01_' for r in rows) == 2 and {(3, 5), (9, 5), (0, 9), (12, 5)} <= taken and not said

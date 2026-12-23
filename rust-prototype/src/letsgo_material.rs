@@ -194,6 +194,23 @@ mod light_pool_tests {
         assert!(lights_only(mode) && !whole, "added with its alpha, on top of the floor");
         assert!(!lights_only(AlphaMode::Mask(0.5)) && !lights_only(AlphaMode::Blend));
     }
+
+    #[test]
+    fn a_material_with_a_blend_we_do_not_know_is_drawn_with_its_own_and_said() {
+        let (mode, whole, said) = drawn_blend(&serde_json::json!({"blend": "screen"}), AlphaMode::Mask(0.5));
+        assert_eq!((mode, whole), (AlphaMode::Mask(0.5), false));
+        assert!(said.is_some_and(|s| s.contains("screen")), "and the log names the blend");
+    }
+}
+
+/// The blend a material is drawn with (`lg_blend`), its own alpha mode where the file says none; and, where it says one we do not know, its
+/// own alpha mode again (the nearest known) with what was said, for the log: no part of a room is hidden for it.
+fn drawn_blend(lg: &serde_json::Value, own: AlphaMode) -> (AlphaMode, bool, Option<String>) {
+    match lg_blend(lg) {
+        Ok(Some((mode, whole))) => (mode, whole, None),
+        Ok(None) => (own, false, None),
+        Err(e) => (own, false, Some(e)),
+    }
 }
 
 /// The one place both paths of `swap` (made and cached) give a card's entity its missing shadow.
@@ -813,6 +830,17 @@ pub(super) fn held_files<'a>(residency: &'a crate::models::SceneResidency, roots
     residency.handles.values().flatten().chain(residency.ahead.values().flatten()).chain(roots).filter_map(file_of).collect()
 }
 
+/// A picture whose file failed to load: something is put in its place to draw with.
+pub(super) fn stand_in_for_lost_pictures(mut failed: MessageReader<bevy::asset::AssetLoadFailedEvent<Image>>, mut images: ResMut<Assets<Image>>) {
+    // A material waits for each of its pictures before it is drawn at all: one that never comes left its meshes out for good.
+    for lost in failed.read() {
+        if images.get(lost.id).is_none() {
+            eprintln!("[TEXTURE] {}: failed to load: drawn white", lost.path);
+            let _ = images.insert(lost.id, Image::default());
+        }
+    }
+}
+
 /// Takes and holds the textures of every glTF file whose scene is held (the maps' resident scenes and every spawned scene),
 /// and lets a file's go once none of its scenes is held. Runs in `PreUpdate` after Bevy handles the loaded assets and before
 /// it removes the ones let go, so a texture let go in the frame its file lands is still there to keep.
@@ -1064,7 +1092,7 @@ pub(super) fn swap(
     (shading, look, mut owners): (Res<CharShading>, Res<LookPass>, ResMut<LgOwners>),
     mut glb: ResMut<GlbTextures>,
     mut cache: Local<HashMap<AssetId<StandardMaterial>, (Handle<FieldMaterial>, u32, u32)>>,
-    mut tick: Local<u32>,
+    (mut tick, mut odd_blends): (Local<u32>, Local<HashMap<String, u32>>),
 ) {
     let _slow = Timed::new("letsgo_swap");
     // A scene let go (BL-3287) takes its glTF materials with it; the field material made from one is let go with it, or
@@ -1189,19 +1217,16 @@ pub(super) fn swap(
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
         }
-        match lg_blend(lg) {
-            Ok(None) => {}
-            Ok(Some((mode, colour_added_whole))) => {
-                std.alpha_mode = mode;
-                if colour_added_whole {
-                    std.base_color.set_alpha(0.);
-                }
-            }
-            Err(e) => {
-                error!("{path}: {e}: the mesh is not drawn");
-                c.entity(entity).try_insert((LgSeen, Visibility::Hidden));
-                continue;
-            }
+        let (mode, colour_added_whole, unknown) = drawn_blend(lg, std.alpha_mode);
+        std.alpha_mode = mode;
+        if colour_added_whole {
+            std.base_color.set_alpha(0.);
+        }
+        if let Some(e) = unknown {
+            let file = path.path().to_string_lossy().into_owned();
+            let so_far = odd_blends.entry(file.clone()).or_insert(0);
+            *so_far += 1;
+            error!("[blend] {file}: {e}: drawn with its own alpha mode ({so_far} such materials of this file so far)");
         }
         // Use the importer's cutout threshold as the material's own Mask cutoff, so
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
@@ -1382,6 +1407,7 @@ pub(super) fn record_made_water(
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     mut made: ResMut<MadeWater>,
+    materials: Option<Res<Assets<FieldMaterial>>>,
 ) {
     for (entity, field, standard) in &new {
         let mut at = entity;
@@ -1403,8 +1429,23 @@ pub(super) fn record_made_water(
             c.entity(entity).try_insert(bevy::light::NotShadowReceiver);
         }
         note_made_water(&mut made, &path, field.map(|h| &h.0), standard.map(|h| &h.0));
+        if let Some((h, m)) = field.and_then(|h| Some((&h.0, materials.as_ref()?.get(&h.0)?))) {
+            note_zone_water(&mut made, &path, h, m.extension.p.kind);
+        }
     }
 }
+/// The water of a made zone's own model (`<world>/models/<zone>.glb`), for the sea carried past its `sea` sides.
+pub(super) fn note_zone_water(made: &mut MadeWater, path: &str, field: &Handle<FieldMaterial>, kind: u32) {
+    let file = std::path::Path::new(path);
+    if kind != KIND_WATER || file.parent().and_then(|p| p.file_name()) != Some("models".as_ref()) {
+        return;
+    }
+    // (a layout's own model, `<zone>@<form>.glb`, is the same zone's water)
+    if let Some(zone) = file.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split('@').next()) {
+        made.sea.entry(zone.to_string()).or_insert_with(|| field.clone());
+    }
+}
+
 /// berry-pond-again: notes the material of a made water file's mesh: a sheet's field material, a bed's own material (a made bed has no Let's Go extras, so `swap` never
 /// marks it and it keeps the glTF's standard material: it is noted when it is spawned, not only when `swap` marks it). First one of a map wins.
 pub(super) fn note_made_water(made: &mut MadeWater, path: &str, field: Option<&Handle<FieldMaterial>>, standard: Option<&Handle<StandardMaterial>>) {
@@ -1932,8 +1973,7 @@ pub(super) fn fade(
     }
     *strength = if *strength < goal { (*strength + step).min(goal) } else { (*strength - step).max(goal) };
     // Idle: nothing to fade now and nothing was the frame before (indoors, in a battle, off): no work at all.
-    // (The battle's strip is cleared of encounter grass on a made zone too: that presses the ground under the fighters, not a view of RED.)
-    let clearing = battle.active && super::battle_stage::world_battle();
+    let clearing = !made && battle.active && super::battle_stage::world_battle();
     if *strength == 0. && before == 0. && !clearing && last.is_none_or(|l| l.a.w == 0. && l.d.w == 0.) {
         return;
     }
@@ -2765,6 +2805,24 @@ mod tests {
     #[test]
     fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
         use super::*;
+
+    /// BUG-7a1f75ef: a material whose picture never comes is never made ready, so its mesh is never drawn.
+    #[test]
+    fn a_picture_that_never_comes_still_leaves_something_to_draw_with() {
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin::default())).init_asset::<Image>().add_systems(Update, stand_in_for_lost_pictures);
+        let server = app.world().resource::<AssetServer>().clone();
+        let lost: Handle<Image> = server.load("no/such/picture.png");
+        for _ in 0..1000 {
+            app.update();
+            if app.world().resource::<Assets<Image>>().get(&lost).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(matches!(server.load_state(&lost), bevy::asset::LoadState::Failed(_)), "the file is not there");
+        assert!(app.world().resource::<Assets<Image>>().get(&lost).is_some(), "and there is a picture to draw with");
+    }
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
@@ -2814,7 +2872,7 @@ mod tests {
     fn a_made_zone_is_never_faded_whatever_the_player_stands_behind() {
         use super::*;
         let present = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let line_of = |map: &str, zone: bool, at: (f32, f32), battle: bool| {
+        let line_of = |map: &str, zone: bool, at: (f32, f32)| {
             let mut world = present.clone();
             if zone {
                 let m = world.maps.iter_mut().find(|m| m.id == map).unwrap();
@@ -2843,11 +2901,7 @@ mod tests {
                 dirty: false,
             })
             .insert_resource(prefs)
-            .insert_resource({
-                let mut screen = crate::battle_screen::Screen::new(false);
-                screen.active = battle;
-                screen
-            })
+            .insert_resource(crate::battle_screen::Screen::new(false))
             .init_resource::<Time<Real>>()
             .init_resource::<super::FadeLine>()
             .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
@@ -2863,18 +2917,12 @@ mod tests {
             app.world().resource::<super::FadeLine>().0
         };
         for (map, at) in [("lab", (8., 4.)), ("lab", (10., 4.)), ("bedroom", (6., 7.)), ("pallet", (16., 9.))] {
-            let line = line_of(map, true, at, false);
+            let line = line_of(map, true, at);
             assert_eq!((line.a.w, line.c.w, line.d.w, line.f.w), (0., 0., 0., 0.), "{map} {at:?}: nothing is thinned");
             assert!(line.others.iter().all(|o| o.w == 0.), "{map} {at:?}: nor before anyone else");
         }
-        assert_eq!(line_of("pallet", false, (16., 9.), false).a.w, 1., "an old map out of doors fades as before");
-        assert_eq!(line_of("bedroom", false, (6., 7.), false).a.w, 0., "and its rooms do not, as before");
-        // A battle on the world presses the encounter grass flat along its strip (BS-2) on a made zone as on an old map, so nobody stands
-        // to the knees in it: that is no see-through of the player's (BUG-cf3ef9c5).
-        crate::battle_stage::set_world_battle_for_test(true);
-        let line = line_of("route1", true, (12., 8.), true);
-        crate::battle_stage::set_world_battle_for_test(false);
-        assert_eq!((line.a.w, line.c.w, line.d.w), (0., super::CLEAR_HALF_WIDTH, 1.), "nothing fades, the strip's grass is cleared");
+        assert_eq!(line_of("pallet", false, (16., 9.)).a.w, 1., "an old map out of doors fades as before");
+        assert_eq!(line_of("bedroom", false, (6., 7.)).a.w, 0., "and its rooms do not, as before");
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(!shader.contains("fade_data.f.w") && !shader.contains("fn window("), "no rule of a made zone's own is left in the shader");
     }
@@ -4835,6 +4883,19 @@ mod made_water_look_tests {
         assert!(!look_pictures_loaded(&look(Some(h.clone())), &images), "a picture still loading");
         let _ = images.insert(h.id(), Image::default());
         assert!(look_pictures_loaded(&look(Some(h)), &images));
+    }
+
+    #[test]
+    fn the_sea_carried_past_a_zone_s_edge_wears_the_zone_s_own_water() {
+        let mut materials = Assets::<FieldMaterial>::default();
+        let (sheet, band) = (materials.add(look(None)), materials.add(look(None)));
+        let mut made = MadeWater::default();
+        note_zone_water(&mut made, "world/pieces/rock.glb", &sheet, KIND_WATER);
+        note_zone_water(&mut made, "world/models/route19.glb", &band, KIND_WAVE);
+        assert!(made.sea_of("rock").is_none() && made.sea_of("route19").is_none(), "a piece's water and a band are no sea");
+        note_zone_water(&mut made, "world/models/route19.glb", &sheet, KIND_WATER);
+        note_zone_water(&mut made, "world/models/route20@low.glb", &sheet, KIND_WATER);
+        assert_eq!((made.sea_of("route19"), made.sea_of("route20")), (Some(&sheet), Some(&sheet)));
     }
 
     /// The sheet laid for a map that borrows a donor's water is dressed plain first; it takes the donor's look when it is recorded AND its pictures are in, not before.

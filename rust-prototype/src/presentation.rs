@@ -6370,14 +6370,15 @@ fn the_cameras_own_angle_is_written_once() {
 #[cfg(test)]
 #[test]
 fn a_made_zone_s_camera_is_let_s_go_s() {
-    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_FOV, CAMERA_PITCH, camera_boom, camera_fov, camera_pitch};
+    use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_FOV, CAMERA_PITCH, camera_boom, camera_fov, camera_pitch, view_of};
     let degrees = std::f32::consts::PI / 180.;
     for (made, down, boom, lens) in [(Some(false), 32. * degrees, 10.5, 34.5 * degrees), (Some(true), 26. * degrees, 6., 34.5 * degrees), (None, CAMERA_PITCH, CAMERA_BOOM, CAMERA_FOV)] {
-        assert_eq!((camera_boom(CAMERA_BOOM, made), camera_fov(made)), (boom, lens), "{made:?}");
+        let made_view = view_of("route1", made);
+        assert_eq!((camera_boom(CAMERA_BOOM, made_view), camera_fov(made_view)), (boom, lens), "{made:?}");
         for turn in [0., 0.1] {
-            assert!((camera_pitch(CAMERA_PITCH + turn, made) - (down + turn)).abs() < 1e-5, "{made:?}");
+            assert!((camera_pitch(CAMERA_PITCH + turn, made_view) - (down + turn)).abs() < 1e-5, "{made:?}");
         }
-        assert!((camera_boom(CAMERA_BOOM + 2., made) - (boom + 2.)).abs() < 1e-5, "a tall mount's longer boom is as much longer");
+        assert!((camera_boom(CAMERA_BOOM + 2., made_view) - (boom + 2.)).abs() < 1e-5, "a tall mount's longer boom is as much longer");
     }
 }
 
@@ -6446,6 +6447,23 @@ pub(super) fn eased_view(world: &firered_native_prototype::World, map: &str, sce
         boom = boom.min(longest + (b - longest) * w);
     }
     (lifted, boom.max(MIN_BOOM))
+}
+
+/// D-1561: the camera's angle on a made zone: raised only while the eye or the near end of its line would be inside something solid
+/// (`tops`: the highest solid point over each cell). Its distance is kept, and what only stands between it and RED moves nothing.
+pub(super) fn out_of_solid(tops: &std::collections::HashMap<Cell, f32>, target: Vec3, angle: f32, pitch: f32, boom: f32) -> f32 {
+    const STEPS: usize = 14;
+    (0..=STEPS)
+        .map(|k| pitch + (PITCH_MOST - pitch).max(0.) * k as f32 / STEPS as f32)
+        .find(|&lifted| {
+            let direction = boom_direction(angle, lifted);
+            [0., 0.5, 1.].iter().all(|back| {
+                let point = target + direction * (boom - back);
+                tops.get(&Cell(point.x.round() as i32, point.z.round() as i32)).is_none_or(|&top| point.y > top)
+            })
+        })
+        // (under something higher than the steepest angle clears: the steepest)
+        .unwrap_or(pitch.max(PITCH_MOST))
 }
 
 /// Where the camera's eye is: `boom` from `target` along `direction`, never under the ground there (`ground_at` x z) nor
@@ -6995,9 +7013,27 @@ pub(super) fn rebuild(
     if zone {
         for (id, offset) in std::iter::once((m.id.clone(), Cell::default())).chain(m.joined.iter().cloned()) {
             ORIGIN.with(|v| v.set(Vec3::new(offset.0 as f32, 0., offset.1 as f32)));
-            let ponds = super::zone_scene::water(s.world.map(&id));
+            let mut ponds = super::zone_scene::water(s.world.map(&id));
+            // FORM.md's `water`: a zone whose model holds its water gets no sheet and no shore ring from the game.
+            let folder = zones.as_ref().and_then(|zones| zones.0.as_ref()).map(|(folder, _)| folder);
+            let drawn = s.world.laid.as_deref().map_or_else(|| vec![(id.clone(), Cell::default())], |laid| laid.drawn(&id, Cell::default()));
+            let holding: Vec<&String> = drawn.iter().map(|(zone, _)| zone).filter(|zone| folder.is_some_and(|f| firered_native_prototype::world_zone::holds_water(f, zone, s.world.map(&id).layout_showing()))).collect();
+            if !holding.is_empty() {
+                let zone_of = |x: i32, z: i32| s.world.laid.as_deref().map_or(id.as_str(), |laid| laid.file_at(&id, Cell(x, z)).0);
+                ponds.iter_mut().for_each(|(_, cells)| cells.retain(|&(x, z)| !holding.iter().any(|held| held.as_str() == zone_of(x, z))));
+                ponds.retain(|(_, cells)| !cells.is_empty());
+            }
             let donor = zone_water_donor(&id, &scenery.scenes);
             spawn_pond_sheets(&mut c, &a, &mut meshes, &ponds, donor, "zone");
+            // FORM.md's `sea`: the sides that end in water with nothing past them.
+            if let Some(folder) = folder {
+                let sides: Vec<_> = drawn.iter().flat_map(|(zone, _)| firered_native_prototype::world_zone::sea(folder, zone)).collect();
+                if let Some(out) = super::zone_scene::sea_out(s.world.map(&id), &sides) {
+                    // The sea carried past a zone's side wears that zone's own water, where its model holds it.
+                    let own = drawn.iter().map(|(zone, _)| zone).find(|zone| holding.contains(zone) && !firered_native_prototype::world_zone::sea(folder, zone).is_empty());
+                    spawn_pond_sheets(&mut c, &a, &mut meshes, &[out], own.map_or(donor, |zone| zone.as_str()), "zone");
+                }
+            }
             for (level, cells) in &ponds {      // the pale shore line along the bank: the donor's foam look, hidden until it is drawn
                 c.spawn((geo(), Mesh3d(meshes.add(pond_foam_mesh(cells, *level))), MeshMaterial3d(a.colors[WATER].clone()), Visibility::Hidden, NotShadowCaster,
                          OuterFoam { map: donor.to_string() }, Transform::from_translation(origin())));
@@ -7066,8 +7102,10 @@ pub(super) fn rebuild(
     let room = rooms.look(m).filter(|_| preferences.letsgo_scenery);
     let plan = m.indoor.then(|| room.as_ref().map(|(_, p)| p.clone()).unwrap_or_else(|| firered_native_prototype::rooms::plan(m)));
     let people = firered_native_prototype::people_models::table();
+    // A thing the made zone's own piece stands for is drawn by that piece alone (zone_scene::show_things).
+    let stood = zones.as_ref().filter(|_| zone).map(|z| super::zone_scene::stood_for(z, m, s.world.laid.as_deref(), field.line_map(&m.id))).unwrap_or_default();
     for n in &m.npcs {
-        if n.invisible {
+        if n.invisible || stood.contains(&n.local_id) && !people.is_person(&n.graphics) {
             continue;
         }
         if !people.is_person(&n.graphics) {
@@ -7165,7 +7203,7 @@ pub(super) fn animate(
     mut close: ResMut<CameraClose>,
     mut view: ResMut<super::world_shots::ViewOverride>,
     exhibit: Res<super::exhibit::View>,
-    catalog: Res<models::Catalog>,
+    (catalog, solid): (Res<models::Catalog>, Option<Res<super::zone_scene::ZoneSolid>>),
 ) {
     // A script's turn of the camera (world_shots::ViewOverride::cut): taken this frame, with no easing.
     let cut = std::mem::take(&mut view.cut);
@@ -7180,8 +7218,10 @@ pub(super) fn animate(
     let (frame_height, frame_boom) = (frame_height + firered_native_prototype::flight::lift_m(&s.game), frame_boom + sky_boom);
     // A made zone's camera is Let's Go's, a room's (Some(true)) or the open air's.
     let made = (!s.world.map(&s.game.map).heights.is_empty()).then_some(s.world.map(&s.game.map).indoor);
-    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, made) + sky_pitch;
-    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, made);
+    // How this place is seen (riding::view_of): its own row where one was measured, else its kind's.
+    let row = firered_native_prototype::riding::view_of(&s.game.map, made);
+    let pitch = firered_native_prototype::riding::camera_pitch(p.pitch, row) + sky_pitch;
+    let frame_boom = firered_native_prototype::riding::camera_boom(frame_boom, row);
     if shift.is_changed() {
         // Crossing into a connected map re-bases coordinates; carry the camera across.
         if let Some(t) = rig.0.as_mut() {
@@ -7318,7 +7358,11 @@ pub(super) fn animate(
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
         let letsgo = p.letsgo_scenery && !scenery.scenes.is_empty();
-        let (lifted, distance) = eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom);
+        // D-1561: in a made zone's open air the camera keeps its distance whatever stands behind RED; on any made zone it rises out of what
+        // it would stand inside.
+        let open_air = made == Some(false);
+        let (lifted, distance) = if open_air { (pitch, frame_boom) } else { eased_view(&s.world, &s.game.map, &scenery, letsgo, target, angle, pitch, frame_boom) };
+        let lifted = solid.as_deref().filter(|_| made.is_some()).map_or(lifted, |solid| out_of_solid(&solid.tops, target, angle, lifted, distance));
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(angle, pitch + rig.3);
@@ -7330,7 +7374,7 @@ pub(super) fn animate(
             }
         }
         // While it is still being lifted the boom is what that way gives.
-        let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
+        let distance = if open_air { distance } else { distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM)) };
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
         let (distance, reset) = match view.boom { Some(b) => (b, true), None => (distance, reset) };
         let boom = if reset || distance < rig.1 { distance } else { rig.1 + (distance - rig.1) * (1. - (-3.5 * dt).exp()) };
@@ -7347,7 +7391,7 @@ pub(super) fn animate(
         let right = camera.0.right();
         camera.0.translation += right * pan_x - Vec3::Y * pan_y;
         *camera.1 = Projection::Perspective(PerspectiveProjection {
-            fov: firered_native_prototype::riding::camera_fov(made),
+            fov: firered_native_prototype::riding::camera_fov(row),
             near: 0.05,
             ..default()
         });
@@ -7355,7 +7399,7 @@ pub(super) fn animate(
         view.seen = Some(super::world_shots::SeenCamera::of(
             &camera.0,
             target + shake,
-            firered_native_prototype::riding::camera_fov(made),
+            firered_native_prototype::riding::camera_fov(row),
             (boom, view.boom.unwrap_or(frame_boom)),
             (pitch + rig.3, pitch),
         ));
@@ -11462,5 +11506,35 @@ mod sway_seen_tests {
         let mut want = vec![seen, loading];
         want.sort();
         assert_eq!(swayed, want);
+    }
+}
+
+#[cfg(test)]
+mod solid_camera_tests {
+    use super::*;
+
+    #[test]
+    fn a_place_measured_otherwise_than_its_kind_has_its_own_view() {
+        use firered_native_prototype::riding::view_of;
+        let deck = view_of("ssanne_deck", Some(true)).unwrap();
+        assert_eq!((deck.pitch.to_degrees().round(), deck.boom), (48., 13.7), "the ship's deck is looked down on from high and far");
+        assert_eq!(view_of("viridian_forest", Some(false)), view_of("route1", Some(false)), "no row before a measurement");
+        assert_eq!(view_of("ssanne_deck", None), None, "the old maps keep their own camera");
+    }
+
+    /// D-1561: Route 1's tree. Inside a crown the camera keeps its distance and looks from higher up; a cliff that only hides RED moves it not.
+    #[test]
+    fn the_camera_rises_out_of_a_solid_thing_and_is_not_moved_by_one_that_only_hides_him() {
+        let target = Vec3::new(5., 1.15, 5.);
+        let (pitch, boom) = (0.55, 10.5);
+        let eye = |pitch: f32| target + boom_direction(0., pitch) * boom;
+        let under = Cell(eye(pitch).x.round() as i32, eye(pitch).z.round() as i32);
+        let crown: std::collections::HashMap<Cell, f32> = (-1..=1).map(|d| (Cell(under.0, under.1 + d), eye(pitch).y + 0.5)).collect();
+        let raised = out_of_solid(&crown, target, 0., pitch, boom);
+        assert!(raised > pitch, "the angle is raised: {raised}");
+        let at = eye(raised);
+        assert!(crown.get(&Cell(at.x.round() as i32, at.z.round() as i32)).is_none_or(|top| at.y > *top), "and the eye is out: {at:?}");
+        let cliff = [(Cell(5, 8), 4.)].into();
+        assert_eq!(out_of_solid(&cliff, target, 0., pitch, boom), pitch, "hidden is not inside");
     }
 }
