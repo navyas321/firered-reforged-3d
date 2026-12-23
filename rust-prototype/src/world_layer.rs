@@ -1596,6 +1596,13 @@ mod tests {
                         }
                     }
                 }
+                // A heal place on a laid place wakes him on that zone (D-1538); one on a place with no layer is only said.
+                for (index, heal) in present.respawns.iter().enumerate() {
+                    match heal.map.as_deref().filter(|m| laid_places(&world).contains(m)) {
+                        Some(place) => faults.extend(world.respawn(index as u16 + 1).err().map(|e| format!("{place}: {e}"))),
+                        None => eprintln!("heal place {} on {:?}: no layer", index + 1, heal.map),
+                    }
+                }
                 eprintln!("{} places laid", laid_places(&world).len());
             }
         }
