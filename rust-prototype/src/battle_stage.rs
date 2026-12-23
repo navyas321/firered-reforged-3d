@@ -1856,9 +1856,30 @@ pub(super) fn camera(
     // (the director's `View::Ball`); the flight, a send-out and a return keep the wide view.
     if director.player.view == Some(super::battle_director::View::Ball) && director.player.ball.is_some() {
         if let Some((_, b)) = ball.iter().find(|(p, _)| p.0 == 0) {
-            let (eye, aim) = catch_view(frame.to_stage(b.translation), STAGE + MAIN_EYE, safe_bottom());
+            let ball = frame.to_stage(b.translation);
+            let (mut eye, mut aim) = catch_view(ball, STAGE + MAIN_EYE, safe_bottom());
+            let mut fov = CATCH_FOV_DEGREES.to_radians();
+            // The arena's catch has Let's Go's own camera for the ball's fall, shakes and click, where Setup made it; a break-out, the
+            // world's floor and BATTLE CAMERA STATIC keep the close view above.
+            let own = director.player.ball_clip.filter(|_| !battle_strip::in_world() && director.player.battle_camera).and_then(|(clip, t)| {
+                use super::battle_director::BallClip;
+                let name = match clip {
+                    BallClip::Fall => "catch_fall",
+                    BallClip::Rock(n) => ["catch_rock1", "catch_rock2", "catch_rock3"][usize::from(n.min(2))],
+                    BallClip::Click => "catch_click",
+                    _ => return None,
+                };
+                let track = stages.views.iter().find(|c| c.name == name)?;
+                let spot = ball - Vec3::Y * BALL_RADIUS;
+                Some(battle_waiting::at_ball(track, t * track.fps, spot.to_array(), (STAGE + MAIN_EYE - ball).to_array()))
+            });
+            if let Some(p) = own {
+                eye = Vec3::from(p.eye);
+                aim = eye + Vec3::from(p.forward);
+                fov = p.fov;
+            }
             *camera.0 = Transform::from_translation(world(eye)).looking_at(world(aim), Vec3::Y);
-            *camera.1 = Projection::Perspective(PerspectiveProjection { fov: CATCH_FOV_DEGREES.to_radians(), near: 0.01, far: 600., ..default() });
+            *camera.1 = Projection::Perspective(PerspectiveProjection { fov, near: 0.01, far: 600., ..default() });
             return;
         }
     }
@@ -1970,11 +1991,14 @@ pub(super) fn camera(
     }
     // Between moves the arena plays Let's Go's own waiting clips, where Setup made them (D-1564 is the decision; our arc stands in without
     // them, on the world's floor, and with BATTLE CAMERA STATIC). The clip's clock runs where the arc's does, and holds with it.
+    // While the battle waits the clip wins over the arc's lean; at a faint or a catch the arc's closer view has the camera and the
+    // clip starts again after it.
+    let event = state.arc.answer.closer_on();
     let clip = if battle_strip::in_world() || !director.player.battle_camera {
         None
     } else {
         let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
-        wait.pose(wait_clips, wait_ok, if running { dt } else { 0. })
+        wait.beside(event, wait_clips, wait_ok, if running { dt } else { 0. })
     };
     // A send-out, and a legendary's arrival, have Let's Go's own camera: it cuts there, told from the Pokemon it is about.
     let own = (!battle_strip::in_world() && director.player.battle_camera).then(|| {

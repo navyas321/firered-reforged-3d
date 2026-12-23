@@ -182,6 +182,16 @@ pub fn at(clip: &Clip, frame: f32) -> Pose {
     Pose { eye: std::array::from_fn(|a| mix(clip.position[i][a], clip.position[j][a])), forward: turned(clip.rotation[i], [0., 0., -1.]), fov }
 }
 
+/// A catch's view at `frame` of its clip: the clip stands on the spot the ball lands on (`ground`), turned about so its camera
+/// is on the side `toward` points to from the ball.
+pub fn at_ball(clip: &Clip, frame: f32, ground: [f32; 3], toward: [f32; 3]) -> Pose {
+    let pose = at(clip, frame);
+    let yaw = toward[0].atan2(toward[2]);
+    let turn = [0., (yaw / 2.).sin(), 0., (yaw / 2.).cos()];
+    let eye = turned(turn, pose.eye);
+    Pose { eye: std::array::from_fn(|a| ground[a] + eye[a]), forward: turned(turn, pose.forward), fov: pose.fov }
+}
+
 /// The clip that starts a battle.
 const FIRST: &str = "w_f_default";
 
@@ -257,6 +267,16 @@ pub struct Waiting {
 }
 
 impl Waiting {
+    /// The waiting clip beside the battle's own answers: while `event` (a faint or a catch) has the camera there is no clip, and it
+    /// starts again after it. A lean is no event: the clip goes on over it.
+    pub fn beside(&mut self, event: bool, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
+        if event {
+            *self = Waiting::default();
+            return None;
+        }
+        self.pose(clips, ok, dt)
+    }
+
     /// `dt` seconds on, where the camera is, of the clips that may be played (`ok`, by `keeps`); None without a table or with none that may.
     pub fn pose(&mut self, clips: &[Clip], ok: &[bool], dt: f32) -> Option<Pose> {
         let may = |i: usize| i < clips.len() && ok.get(i) == Some(&true);
@@ -294,6 +314,52 @@ mod tests {
         };
         let clips = [clip("w_f_default", &["w_f_default", "w_f_101"], 0.), clip("w_f_101", &["w_f_101"], 10.), clip("w_f_102", &["w_f_102"], 20.)];
         parse(&format!(r#"{{"format":1,"clips":[{}]}}"#, clips.join(",")))
+    }
+
+    /// `secs` of battle in frames of a twentieth: the answer's own frame, then the waiting clip beside it. The last pose.
+    fn run(answer: &mut crate::battle_camera::Answer, wait: &mut Waiting, clips: &[Clip], secs: f32) -> Option<Pose> {
+        let mut last = None;
+        for _ in 0..(secs * 20.).round() as usize {
+            answer.frame(0.05, 10., 40., |_| true);
+            last = wait.beside(answer.closer_on(), clips, &[true; 3], 0.05);
+        }
+        last
+    }
+
+    #[test]
+    fn a_waiting_clip_goes_on_over_a_lean() {
+        let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
+        run(&mut answer, &mut wait, &clips, 0.25);
+        answer.cue(crate::battle_camera::Cue::Acts { foe: true });
+        let pose = run(&mut answer, &mut wait, &clips, 0.25).expect("the clip plays on");
+        assert!((pose.eye[0] - 2.).abs() < 0.01 || (pose.eye[0] - 1.).abs() < 0.01, "half a second into the first clip: {:?}", pose.eye);
+    }
+
+    #[test]
+    fn a_faint_takes_the_camera_from_a_waiting_clip_which_then_starts_again() {
+        let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
+        run(&mut answer, &mut wait, &clips, 0.5);
+        answer.cue(crate::battle_camera::Cue::Falls);
+        assert!(run(&mut answer, &mut wait, &clips, 0.25).is_none(), "the faint's closer view has the camera");
+        assert!(run(&mut answer, &mut wait, &clips, 1.5).is_none(), "and keeps it while it eases back");
+        run(&mut answer, &mut wait, &clips, 3.);
+        assert!(!answer.closer_on());
+        answer.cue(crate::battle_camera::Cue::Falls);
+        run(&mut answer, &mut wait, &clips, 0.25);
+        answer.cue(crate::battle_camera::Cue::Menu);
+        let pose = (0..60).find_map(|_| run(&mut answer, &mut wait, &clips, 0.05)).expect("the clip comes back");
+        assert!(pose.eye[0] < 0.5 && wait.now == Some(0), "from its own start: {:?}", pose.eye);
+    }
+
+    #[test]
+    fn a_catch_takes_the_camera_from_a_waiting_clip_which_then_starts_again() {
+        let (clips, mut answer, mut wait) = (made_up(), crate::battle_camera::Answer::default(), Waiting::default());
+        run(&mut answer, &mut wait, &clips, 0.5);
+        answer.cue(crate::battle_camera::Cue::Caught);
+        assert!(run(&mut answer, &mut wait, &clips, 0.25).is_none());
+        answer.cue(crate::battle_camera::Cue::Menu);
+        let pose = (0..60).find_map(|_| run(&mut answer, &mut wait, &clips, 0.05)).expect("the clip comes back");
+        assert!(pose.eye[0] < 0.5 && wait.now == Some(0), "{:?}", pose.eye);
     }
 
     #[test]
@@ -382,6 +448,19 @@ mod tests {
         arena.position = vec![[0., 1., 9.]];
         let (clips, ok) = fitted(&[arena], &both, safe);
         assert_eq!((clips[0].position[0], ok[0]), ([0., 1., 9.], true));
+    }
+
+    #[test]
+    fn a_catchs_camera_stands_on_the_balls_spot_on_the_side_of_the_players_camera() {
+        // Made up: 1.4 m in front of the spot and 0.2 up, looking back at it.
+        let clip = &parse_views(r#"{"format":1,"clips":[],"views":[{"name":"catch_rock1","fps":60,"avoid":[],"fov":0.5,"position":[[0,0.2,1.4],[0,0.2,1.0]],"rotation":[[0,0,0,1],[0,0,0,1]]}]}"#)[0];
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5);
+        let pose = at_ball(clip, 0., [3., 1., 5.], [0., 0., 2.]);
+        assert!(near(pose.eye, [3., 1.2, 6.4]) && near(pose.forward, [0., 0., -1.]) && pose.fov == 0.5, "{pose:?}");
+        // The player's camera off to +x: the clip is turned a quarter about the spot (the height of `toward` does not count).
+        let pose = at_ball(clip, 0., [3., 1., 5.], [4., 9., 0.]);
+        assert!(near(pose.eye, [4.4, 1.2, 5.]) && near(pose.forward, [-1., 0., 0.]), "{pose:?}");
+        assert!((at_ball(clip, 1., [3., 1., 5.], [0., 0., 1.]).eye[2] - 6.).abs() < 1e-5);
     }
 
     #[test]
