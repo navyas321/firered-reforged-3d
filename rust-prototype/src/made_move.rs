@@ -159,6 +159,16 @@ pub enum Blend {
     Multiply,
 }
 
+/// A child emitter's parent (its place in the file's list), the share of each of that one's particles' lives at which this one
+/// starts from it, and what it takes over then (`rotation`, `colour`, `size`).
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct BornOf {
+    pub emitter: usize,
+    pub at: f32,
+    pub inherit: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct Emitter {
@@ -217,6 +227,8 @@ pub struct Emitter {
     pub mix: bool,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
+    /// A child emitter: whose particles bear it.
+    pub born_of: Option<BornOf>,
     pub picture: Option<Picture>,
     /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
     pub mesh: Option<MeshData>,
@@ -578,7 +590,7 @@ fn along_path(path: &[[f32; 4]], age: f32) -> [f32; 3] {
 
 /// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
 /// (their number, when born). `at` gives where the emitter stands at a frame.
-fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3]) -> Vec<(u32, f32)> {
+fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f32; 3], keep: f32) -> Vec<(u32, f32)> {
     let mut out = Vec::new();
     let end = frame.min(last.max(start));
     let end = if e.again { end } else { end.min(start + e.duration) };
@@ -592,7 +604,7 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
         let way = (0..3).map(|i| (there[i] - was[i]).powi(2)).sum::<f32>().sqrt() / UNIT * e.per_unit;
         while (fired as f32) + 1. <= gone + way + 1e-3 && (fired as usize) < 10 * MOST {
             let born = before + (now - before) * ((fired as f32 + 1. - gone) / way).clamp(0., 1.);
-            if frame - born < e.life {
+            if frame - born < keep {
                 out.push((90_000 + fired, born));
             }
             fired += 1;
@@ -604,18 +616,18 @@ fn trail(e: &Emitter, start: f32, frame: f32, last: f32, at: &dyn Fn(f32) -> [f3
 
 /// The particles an emitter that starts at `start` has fired by `frame` and that may still live, as (their number, when born).
 /// Nothing is fired after `last`.
-fn births(e: &Emitter, start: f32, frame: f32, last: f32) -> Vec<(u32, f32)> {
+fn births(e: &Emitter, start: f32, frame: f32, last: f32, keep: f32) -> Vec<(u32, f32)> {
     let cycle = if e.again && e.duration > 0. { e.duration } else { f32::INFINITY };
     let until = frame.min(last.max(start));
     let mut out = Vec::new();
-    let mut c = if cycle.is_finite() { ((frame - start - e.life) / cycle).floor().max(1.) as u32 - 1 } else { 0 };
+    let mut c = if cycle.is_finite() { ((frame - start - keep) / cycle).floor().max(1.) as u32 - 1 } else { 0 };
     loop {
         let base = if c == 0 { start } else { start + c as f32 * cycle };
         if base > until {
             break;
         }
         let mut fire = |index: u32, born: f32, count: u32| {
-            if born <= until && frame - born < e.life {
+            if born <= until && frame - born < keep {
                 out.extend((0..count).map(|i| (c * 100_000 + index + i, born)));
             }
         };
@@ -1195,70 +1207,143 @@ impl Made {
                 if last < s.to && last <= s.at + e.delay {
                     continue;
                 }
-                self.emit(frame, s, n, e, &origin, last, &mut out);
+                self.emit(frame, s, n, emitters, &origin, last, &mut out);
             }
         }
         out
     }
 
-    fn emit(&self, frame: f32, s: &Step, n: usize, e: &Emitter, origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
-        let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
+    /// How large an emitter is made at a frame (`now`: the frame being drawn).
+    fn emitter_scale(&self, s: &Step, when: f32, now: f32) -> [f32; 3] {
+        let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+        match self.followed("particle", s.handle, now).filter(|p| p.on_scale != 0) {
+            Some(p) => {
+                let model = self.along("model_scale", p.model as u32, now, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+                std::array::from_fn(|a| own[a] * model[a])
+            }
+            None => own,
+        }
+    }
+
+    fn goes_with(&self, s: &Step, e: &Emitter, frame: f32) -> bool {
+        e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame)
+    }
+
+    /// Where a particle of `e` born at `born` (its own numbers `r`) is at frame `when`, in the world. `now`: the frame drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn flight(&self, s: &Step, e: &Emitter, r: &dyn Fn(u32) -> f32, born: f32, origin: &dyn Fn(f32) -> ([f32; 3], f32), when: f32, now: f32) -> [f32; 3] {
+        let follows = self.goes_with(s, e, now);
+        let scale = self.emitter_scale(s, if follows { when } else { born }, now);
+        let age = when - born;
+        // Where it is born and the way out of the emitter, the same all its life.
+        let own = [r(1), r(2), r(3), r(10)];
+        let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
+        // Where on the shape, and its speed out of it, turn with the shape.
+        let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
+        let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
+        if e.tilt != [0.; 3] {
+            (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
+        }
+        // The share of its speed this particle keeps, and the way straight out from the emitter.
+        let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
+        let from_middle = if start == [0.; 3] { way } else { start };
+        let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+        // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
+        let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
+        let (run, fell) = travel(e.drag, age);
+        // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
+        let moved = along_path(&e.path, if follows { when } else { born } - s.at - e.delay);
+        let mut own: [f32; 3] = std::array::from_fn(|a| {
+            let speed = out_of[a] * keeps + e.direction[a] * e.push;
+            start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
+        });
+        if orbit != [0.; 3] {
+            own = tilted(own, orbit.map(|v| v * age));
+        }
+        let local: [f32; 3] = std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell));
+        let (world, yaw) = origin(if follows { when } else { born });
+        Anchor { pos: world, yaw }.place(local)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit(&self, frame: f32, s: &Step, n: usize, emitters: &[Emitter], origin: &dyn Fn(f32) -> ([f32; 3], f32), last: f32, out: &mut Vec<Sprite>) {
+        let e = &emitters[n];
+        let mut alive = 0;
+        // A child of an emitter that is no child itself is born from that one's particles; any other fires of itself.
+        let born_of = e.born_of.as_ref().and_then(|of| Some((of, emitters.get(of.emitter)?))).filter(|(of, parent)| of.emitter != n && parent.born_of.is_none());
+        let Some((of, parent)) = born_of else {
+            let mut fired = births(e, s.at + e.delay, frame, last, e.life);
+            fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0, e.life));
+            self.particles(frame, s, n, e, fired, origin, &|_| ([1.; 4], 0., 1.), &mut alive, out);
+            return;
+        };
+        // The parent's particles, those gone too for as long as a child of theirs may still be seen.
+        let keep = parent.life + e.life + e.duration;
+        let mut held = births(parent, s.at + parent.delay, frame, last, keep);
+        held.extend(trail(parent, s.at + parent.delay, frame, last, &|f| origin(f).0, keep));
+        for (index, born) in held {
+            let pr = |d: u32| roll(s.handle, of.emitter as u32, index, d);
+            let life = parent.life * (1. - parent.life_random * pr(0));
+            let (start, end) = (born + life * of.at + e.delay, born + life);
+            if life <= 0. || start > frame {
+                continue;
+            }
+            // Born with its parent's particle it stops with it; born at its death it runs its own time.
+            let until = if of.at < 1. { end } else { f32::INFINITY };
+            if start > until {
+                continue;
+            }
+            let at = |when: f32| self.flight(s, parent, &pr, born, origin, when, frame);
+            let there = |when: f32| (at(when.min(end)), origin(when.min(end)).1);
+            let mut fired = births(e, start, frame, until, e.life);
+            fired.extend(trail(e, start, frame, until, &at, e.life));
+            for particle in &mut fired {
+                particle.0 = particle.0.wrapping_add(index.wrapping_mul(1_000_003));
+            }
+            let takes = |what: &str| of.inherit.iter().any(|t| t == what);
+            // What the parent's particle is like as a child's is born.
+            let taken = |when: f32| {
+                let t = ((when - born) / life).clamp(0., 1.);
+                let bright = if parent.bright > 0. { parent.bright } else { 1. };
+                let colour = if takes("colour") {
+                    let [r, g, b] = [1, 2, 3].map(|a| at_keys(&parent.colour, t, a, 1.) * at_keys(&parent.tint, t, a, 1.) * bright);
+                    [r, g, b, at_keys(&parent.alpha, t, 1, 1.) * at_keys(&parent.tint_alpha, t, 1, 1.)]
+                } else {
+                    [1.; 4]
+                };
+                let turn = if takes("rotation") {
+                    let spin = parent.spin + (pr(11) - 0.5) * parent.spin_random;
+                    parent.turn_random * pr(9) + parent.rotation * (1. - parent.rotation_random * pr(12)) + spin * travel(parent.spin_drag, when - born).0
+                } else {
+                    0.
+                };
+                let size = if takes("size") { at_keys(&parent.grow, t, 1, 1.) } else { 1. };
+                (colour, turn, size)
+            };
+            self.particles(frame, s, n, e, fired, &there, &taken, &mut alive, out);
+        }
+    }
+
+    /// The particles of emitter `n` born at `fired`, as they are drawn; `taken` gives what one born at a frame takes over from a
+    /// parent (its colour to multiply by, its turn to add).
+    #[allow(clippy::too_many_arguments)]
+    fn particles(&self, frame: f32, s: &Step, n: usize, e: &Emitter, fired: Vec<(u32, f32)>, origin: &dyn Fn(f32) -> ([f32; 3], f32), taken: &dyn Fn(f32) -> ([f32; 4], f32, f32), alive: &mut usize, out: &mut Vec<Sprite>) {
+        let follows = self.goes_with(s, e, frame);
         // A particle that goes with its emitter is as large as that is made now; one left where it was born keeps the size the
         // emitter had then, so a stream that grows as it goes is thin at its start and wide at its end.
-        let scale_at = |when: f32| {
-            let own = self.along("particle_scale", s.handle, when, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
-            match self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
-                Some(p) => {
-                    let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
-                    std::array::from_fn(|a| own[a] * model[a])
-                }
-                None => own,
-            }
-        };
-        let now = scale_at(frame);
-        let mut alive = 0;
-        let mut fired = births(e, s.at + e.delay, frame, last);
-        fired.extend(trail(e, s.at + e.delay, frame, last, &|f| origin(f).0));
+        let now = self.emitter_scale(s, frame, frame);
         for (index, born) in fired {
             let r = |d: u32| roll(s.handle, n as u32, index, d);
             let life = e.life * (1. - e.life_random * r(0));
             let age = frame - born;
-            if life <= 0. || age >= life || alive >= MOST {
+            if life <= 0. || age >= life || *alive >= MOST {
                 continue;
             }
-            alive += 1;
+            *alive += 1;
             let t = age / life;
-            let scale: [f32; 3] = if follows { now } else { scale_at(born) };
-            // Where it is born and the way out of the emitter, the same all its life.
-            let own = [r(1), r(2), r(3), r(10)];
-            let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
-            // Where on the shape, and its speed out of it, turn with the shape.
-            let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
-            let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
-            if e.tilt != [0.; 3] {
-                (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
-            }
-            // The share of its speed this particle keeps, and the way straight out from the emitter.
-            let keeps = e.speed_share.map_or(1., |low| low + (1. - low) * r(15));
-            let from_middle = if start == [0.; 3] { way } else { start };
-            let far = from_middle.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
-            // Unity's axes are mirrored as the game's points are: x turns over, and with it the turns about y and z.
-            let (velocity, orbit) = ([-e.velocity[0], e.velocity[1], e.velocity[2]], [e.orbit[0], -e.orbit[1], -e.orbit[2]]);
-            let place = |age: f32| {
-                let (run, fell) = travel(e.drag, age);
-                // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
-                let moved = along_path(&e.path, if follows { born + age } else { born } - s.at - e.delay);
-                let mut own: [f32; 3] = std::array::from_fn(|a| {
-                    let speed = out_of[a] * keeps + e.direction[a] * e.push;
-                    start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + velocity[a] * age + from_middle[a] / far * e.radial * age
-                });
-                if orbit != [0.; 3] {
-                    own = tilted(own, orbit.map(|v| v * age));
-                }
-                let local: [f32; 3] = std::array::from_fn(|a| scale[a] * (moved[a] + own[a] + e.fall[a] * fell));
-                let (world, yaw) = origin(if follows { born + age } else { born });
-                Anchor { pos: world, yaw }.place(local)
-            };
+            let scale: [f32; 3] = if follows { now } else { self.emitter_scale(s, born, frame) };
+            let (over, turned, sized) = taken(born);
+            let place = |age: f32| self.flight(s, e, &r, born, origin, born + age, frame);
             let pos = place(age);
             // The way it flies, from a frame of its own path.
             let flight: Option<([f32; 3], f32)> = (e.draw == "stretched").then(|| {
@@ -1267,7 +1352,7 @@ impl Made {
                 let far = way.iter().map(|v| v * v).sum::<f32>().sqrt();
                 (far > 1e-5).then(|| (way.map(|v| v / far), far))
             }).flatten();
-            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT;
+            let grown = |a: usize| e.size[a] * (1. - e.size_random[a] * r(7)) * at_keys(&e.grow, t, a + 1, 1.) * scale[a] * UNIT * sized;
             let bright = if e.bright > 0. { e.bright } else { 1. };
             // Where in its keys a particle reads its colours, and its share between the two ends of a colour said as two.
             let (at, share) = (if e.colour_pick { r(14) } else { t }, r(13));
@@ -1282,7 +1367,7 @@ impl Made {
             };
             let tinted_by: [f32; 3] = std::array::from_fn(|i| colour(&e.tint, &e.tint_low, i + 1));
             let own: [f32; 3] = std::array::from_fn(|i| colour(&e.colour, &e.colour_low, i + 1) * bright * tinted_by[i]);
-            let rgba = [own[0], own[1], own[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) }];
+            let rgba = [own[0] * over[0], own[1] * over[1], own[2] * over[2], if e.solid { 1. } else { alpha(&e.alpha, &e.alpha_low) * alpha(&e.tint_alpha, &e.tint_alpha_low) } * over[3]];
             let cell = e.picture.as_ref().map_or(0, |p| {
                 let cells = (p.across * p.down).max(1);
                 let any = (r(8) * cells as f32) as u32 % cells;
@@ -1302,7 +1387,7 @@ impl Made {
                 }
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
-            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
+            let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0 + turned;
             // The material's word says whether the second colour is used; without it, a mask picture's or a mixing material's.
             let (combine, used) = match e.combine.as_str() {
                 "add" => (Combine::Add, true),
@@ -1311,7 +1396,7 @@ impl Made {
                 _ => (Combine::Mix, e.mix || e.picture.as_ref().is_some_and(|p| p.linear)),
             };
             let second = (used && !e.colour_2.is_empty())
-                .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i]))
+                .then(|| std::array::from_fn(|i| colour(&e.colour_2, &e.colour_2_low, i + 1) * bright * tinted_by[i] * over[i]))
                 .filter(|c: &[f32; 3]| if combine == Combine::Add { c.iter().any(|a| *a > 0.02) } else { c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02) });
             // Nothing to add, or nothing that differs, leaves the first colour times the picture, or the mix of one colour.
             let combine = if combine == Combine::Add && second.is_none() { Combine::Product } else { combine };
@@ -2463,6 +2548,42 @@ mod tests {
         assert_eq!((m.camera(5.).smooth, m.camera(25.).smooth), (false, true));
         assert!(m.shake(1.) > 0. && m.shake(3.) > 0. && m.shake(5.) < 0. && m.shake(9.) > 0.);
         assert_eq!((m.shake_axis(5.), m.shake_axis(50.)), (2, 0));
+    }
+
+    /// A particle that flies along +x at a tenth of a metre a frame, and its child emitter.
+    fn parent_and(child: &str) -> Made {
+        let text = r#"{"format":1,"move":{"rate":60,"end":90,"steps":[{"at":0,"to":60,"do":"particle","handle":1,"file":"f"}]},"files":{"f":[
+            {"count":1,"life":20,"push":10,"direction":[1,0,0],"size":[1,1,1],"colour":[[0,1,0,0]]},CHILD]}}"#;
+        Made::parse(&text.replace("CHILD", child)).expect("the made-up move reads")
+    }
+
+    /// Where the child's particles are along x at a frame, in order.
+    fn trail_at(m: &Made, frame: f32) -> Vec<f32> {
+        let mut out: Vec<f32> = m.sprites(frame, |_, _| Anchor { pos: [0.; 3], yaw: 0. }).iter().filter(|s| s.emitter == 1).map(|s| (s.pos[0] * 100.).round() / 100.).collect();
+        out.sort_by(f32::total_cmp);
+        out
+    }
+
+    #[test]
+    fn a_child_emitter_is_born_where_its_parent_particle_is_as_it_goes() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":0},"count":1,"every":5,"duration":20,"life":30,"size":[1,1,1]}"#);
+        assert_eq!(trail_at(&m, 15.), [0., 0.5, 1., 1.5]);
+        // Its particles outlive the parent's, which is gone at 20 and bears no more.
+        assert_eq!(trail_at(&m, 25.), [0., 0.5, 1., 1.5]);
+    }
+
+    #[test]
+    fn a_child_emitter_starts_at_its_share_of_the_parents_life() {
+        let m = parent_and(r#"{"born_of":{"emitter":0,"at":1},"count":1,"every":50,"duration":20,"life":30,"size":[1,1,1]}"#);
+        assert!(trail_at(&m, 19.).is_empty());
+        assert_eq!(trail_at(&m, 30.), [2.]);
+    }
+
+    #[test]
+    fn a_child_emitter_takes_its_parents_colour_where_it_says_so() {
+        let of = |child: &str| parent_and(child).sprites(5., anchor).into_iter().find(|s| s.emitter == 1).expect("a child").rgba;
+        assert_eq!(of(r#"{"born_of":{"emitter":0,"inherit":["colour"]},"count":1,"life":30,"size":[1,1,1]}"#)[..3], [1., 0., 0.]);
+        assert_eq!(of(r#"{"born_of":{"emitter":0},"count":1,"life":30,"size":[1,1,1]}"#)[..3], [1., 1., 1.]);
     }
 
     #[test]

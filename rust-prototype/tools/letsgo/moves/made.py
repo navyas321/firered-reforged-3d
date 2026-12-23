@@ -229,6 +229,8 @@ DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alph
                    'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
         'velocity', 'radial', 'orbit', 'turn3', 'speed_share', 'solid', 'premultiplied')
+# Whether the player bears a child emitter's particles from its parent's (moves/FORM.md, `born_of`).
+PLAYS_CHILDREN = True
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
 
@@ -312,6 +314,8 @@ def lacks(move, files, models, states=None):
             if e.get('shape') == 'mesh':
                 out.add('born on a ' + e['shape'])
             out |= not_drawn(e)
+            if 'born_of' in e and not PLAYS_CHILDREN:
+                out.add('a child emitter is not played')
     shown = [files[s['file']] for s in move['steps'] if s['do'] == 'particle' and s['file'] in files]
     if shown and not any(shown) and not models:
         out.add('none of its effects are in the game')
