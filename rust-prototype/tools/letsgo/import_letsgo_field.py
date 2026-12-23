@@ -9126,7 +9126,9 @@ def over_neighbour_pass(out, manifest, maps_, mids, log=print):
 def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
     """one-island-rock-house: a building of one map that stands out over its neighbour is not run through by the neighbour's made rock. For every made map (`mids`,
     or every map of `manifest`) the rock of its ground file under the plan of a connected map's buildings is cut away, as under its own (sevii_ground). The buildings'
-    files are only read. The entries' hashes are set."""
+    files are only read. The entries' hashes are set. A map writes its own ground file alone, so the maps go to all workers; the hashes and the lines are taken in the
+    maps' own order."""
+    units, entries = [], {}
     for mid in sorted(manifest):
         if (mids is not None and mid not in mids) or mid not in maps_:
             continue
@@ -9134,7 +9136,7 @@ def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
         entry = [e for e in manifest[mid]['scenes'] if os.path.basename(e['path']) == os.path.basename(ground)]
         if not entry or not os.path.exists(ground):
             continue
-        fm, plan = maps_[mid], []
+        fm, beside = maps_[mid], []
         for c in fm.get('connections') or ():
             nb = maps_.get(c['map'])
             if nb is None or c['map'] not in manifest:
@@ -9144,13 +9146,36 @@ def under_neighbour_buildings(out, manifest, maps_, mids, log=print):
             for e in manifest[c['map']]['scenes']:
                 f = os.path.join(out, os.path.basename(e['path']))
                 if e.get('building') and os.path.exists(f):
-                    plan += [(n, mat, [(v[0] + dx, v[1], v[2] + dz) for v in t]) for n, mat, t in world_fit.glb_triangles(f, materials=True)]
-        plan = world_fit.building_plan(plan)
-        cut = fence_run.cut_samples(ground, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')) if plan else 0
+                    beside.append((f, dx, dz))
+        if beside:
+            units.append((out, mid, ground, beside))
+            entries[mid] = entry[0]
+    for mid, cut, sha in par.run_ordered(under_neighbour_unit, units, memory=True, gate='under', longest_first=under_neighbour_size, unit_key=under_neighbour_key):
         if cut:
-            with open(ground, 'rb') as fh:
-                entry[0]['sha256'] = hashlib.sha256(fh.read()).hexdigest()
+            entries[mid]['sha256'] = sha
             log(f"{mid}: made rock: {cut} triangle(s) under a neighbour's building cut away")
+
+
+def under_neighbour_unit(unit):
+    """One map of `under_neighbour_buildings` in a worker process: (map, triangles cut, sha256 of the ground file as left or None)."""
+    _, mid, ground, beside = unit
+    plan = []
+    for f, dx, dz in beside:
+        plan += [(n, mat, [(v[0] + dx, v[1], v[2] + dz) for v in t]) for n, mat, t in world_fit.glb_triangles(f, materials=True)]
+    plan = world_fit.building_plan(plan)
+    cut = fence_run.cut_samples(ground, plan, lambda own: own.startswith('sevii_') and not own.startswith('sevii_floor')) if plan else 0
+    if not cut:
+        return mid, 0, None
+    with open(ground, 'rb') as fh:
+        return mid, cut, hashlib.sha256(fh.read()).hexdigest()
+
+
+def under_neighbour_size(unit):
+    return os.path.getsize(unit[2]) + sum(os.path.getsize(f) for f, _, _ in unit[3])
+
+
+def under_neighbour_key(unit):
+    return 'under:' + unit[1]
 
 
 def border_key(unit):
