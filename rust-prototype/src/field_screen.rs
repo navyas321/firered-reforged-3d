@@ -1049,6 +1049,18 @@ impl Field {
                 break;
             }
         }
+        // A loaded save's people, once the map's own entry has made them (FireRed's continue restores its object events whole and runs
+        // no OnTransition after them), and before anyone looks for the player.
+        if address.is_none() {
+            if let Some((of, people)) = session.loaded_standing.take() {
+                if of == self.actors.map {
+                    let here = simulation.world.map(&of);
+                    self.actors.stand(&people, |c| here.terrain_walkable(c) || firered_native_prototype::surfable_behavior(here.behavior(c)));
+                    self.actors.sync(&mut simulation.world, &session.state);
+                    simulation.dirty = true;
+                }
+            }
+        }
         let cell = (map.clone(), simulation.game.position);
         // FireRed's order (field_control_avatar.c ProcessPlayerFieldInput 209-227): CheckForTrainersWantingBattle first, then the OnFrame
         // table (TryRunOnFrameMapScript), then the step's coord events (TryStartStepBasedScript): a trainer who sees the player on a
@@ -4517,6 +4529,9 @@ pub(super) fn update(
     ) {
         session.error = format!("Original map scene unavailable: {e}");
         return;
+    }
+    if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
+        session.standing = (field.actors.map.clone(), field.actors.standing());
     }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {

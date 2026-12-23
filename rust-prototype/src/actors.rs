@@ -794,10 +794,20 @@ impl Actors {
     }
     /// The people on the map as they stand now, for a save.
     pub fn standing(&self) -> Vec<Standing> {
-        Vec::new()
+        self.actors
+            .iter()
+            .filter(|a| a.present && a.object.local_id != crate::teleporter_scene::LOCALID_CAMERA)
+            .map(|a| Standing { local_id: a.object.local_id, at: a.at, facing: a.facing, home: a.home })
+            .collect()
     }
     /// Lays a save's people over the map's, where the cell is still one to stand on (`walked`): else they stay at their places.
-    pub fn stand(&mut self, _saved: &[Standing], _walked: impl Fn(Cell) -> bool) {}
+    pub fn stand(&mut self, saved: &[Standing], walked: impl Fn(Cell) -> bool) {
+        for a in &mut self.actors {
+            if let Some(s) = saved.iter().find(|s| s.local_id == a.object.local_id).filter(|s| walked(s.at)) {
+                (a.at, a.facing, a.home) = (s.at, s.facing, s.home);
+            }
+        }
+    }
     /// How many bows a script's movement has made this person take (0 for nobody).
     pub fn bows_of(&self, id: u16) -> u32 {
         self.actors.iter().find(|a| a.object.local_id == id).map_or(0, |a| a.bows)

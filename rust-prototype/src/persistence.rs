@@ -453,6 +453,7 @@ fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
     saved.state.events.flag_clear(firered_native_prototype::safari::SAFARI_MODE_FLAG);
     (saved.state.safari_balls, saved.state.safari_steps) = (0, 0);
     saved.actors.clear();
+    saved.standing.clear();
     saved.exploration_fixture = Position { map, cell, facing, running_shoes: saved.exploration_fixture.running_shoes, mount: None };
     saved.rehomed = true;
     Ok(())
@@ -842,6 +843,8 @@ impl Session {
             }
         }
         self.autosave = self.state.rules().autosave();
+        self.standing = Default::default();
+        self.loaded_standing = (!saved.standing.is_empty()).then(|| (game.map.clone(), saved.standing));
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
         Ok(())
@@ -873,6 +876,11 @@ impl Session {
     fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
         encode(&self.save_record(game)?)
     }
+    /// The people a save made in `map` keeps: the loaded save's while the field has not made them yet, else as they stand.
+    fn standing_in(&self, map: &str) -> Vec<firered_native_prototype::actors::Standing> {
+        let (of, people) = self.loaded_standing.as_ref().unwrap_or(&self.standing);
+        if of == map { people.clone() } else { Vec::new() }
+    }
     /// What `save_bytes` writes down, not yet written down.
     fn save_record(&mut self, game: &Game) -> Result<Save, String> {
         // QuestLog_CutRecording: the scene under way is kept as it stands, with the save (quest_log.c SaveQuestLogData).
@@ -892,7 +900,7 @@ impl Session {
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
-            standing: Vec::new(),
+            standing: self.standing_in(&game.map),
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
             rehomed: false,
         };
@@ -995,7 +1003,7 @@ impl Session {
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
-            standing: Vec::new(),
+            standing: self.standing_in(&game.map),
             manual: None,
             rehomed: false,
         }
@@ -1006,6 +1014,8 @@ impl Session {
     fn content_mark(&self, game: &Game) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let mut save = self.save_of(game, 0);
+        // People walk and turn by themselves: that is no change the player made.
+        save.standing.clear();
         save.state.play_seconds = 0;
         // The game's clock counts up like the play time: it is not a change the player made.
         save.state.day_time = 0;
