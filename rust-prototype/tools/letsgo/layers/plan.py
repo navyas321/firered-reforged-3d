@@ -236,8 +236,9 @@ def _lay(key, place, table, zone_id, data, firered, field):
     blocked += [(c, "fence") for c in sorted(drops)]  # seen as a low fence one hops: the maker has no ledge piece, and nothing shuts unseen
     zone["walked"] -= set(drops)
     walls = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#" and (part is None or inside((x, z)))} - {c for c, _ in blocked} - set(stands) - set(made.trees)
+    blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
-    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed)
+    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank)
     zone["walked"] |= set(pushed)
     opened += pushed
     for ident, cell in set_on.items():

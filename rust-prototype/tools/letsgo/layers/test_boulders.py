@@ -63,3 +63,12 @@ def test_one_who_stands_on_the_floor_is_no_floor_and_the_way_round_him_is_opened
     opened = []
     goals, got, bad, acts = boulders.lay(fr, ground, cells, [], None, {(x, 1) for x in range(6)}, opened)
     assert not bad and opened and set(opened) <= {(x, 1) for x in range(6)} and got["hole:5,0"] == (5, 0)
+
+
+def test_where_walls_alone_do_not_do_it_the_blank_beside_the_floor_is_walked_too():
+    """Victory Road 2F: the cells beside the switch are no part of Let's Go's room."""
+    fr = {"tiles": [[0] * 6] * 2, "cells": [0] * 12, "behaviors": [0, 0, 0, 0, 0, boulders.HOLE] + [0] * 6,
+          "npcs": [{"local_id": 1, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_PUSHABLE_BOULDER"}], "warps": [{"at": [0, 0]}], "coords": []}
+    opened = []
+    goals, got, bad, acts = boulders.lay(fr, {(0, 0), (1, 0), (2, 0), (3, 0), (5, 0)}, {"npc:1": [2, 0], "warp:0,0": [0, 0]}, [], None, set(), opened, {(4, 0)})
+    assert not bad and opened == [(4, 0)] and got["hole:5,0"] == (5, 0)
