@@ -202,3 +202,15 @@ def test_with_no_bare_wall_a_hung_thing_goes_over_a_shelf_not_over_a_window_or_a
                  {"name": "made_obj/icebox02", "cells": [[c, 0] for c in range(7)]}]
     got, _ = acts.lay(room({(2, 0): 0x85}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
     assert got == [{"cell": [4, 1], "behavior": 0x85}]
+
+
+def test_a_telephone_hangs_on_a_wall():
+    """Silph Co.: the wall phone floated over a desk."""
+    assert 0x96 in acts.HUNG
+
+
+def test_grass_is_never_laid_on_a_door_s_or_a_warp_s_cell():
+    """Rock Tunnel's mouth and four more doors lay under tall grass."""
+    place = {"tiles": [[0] * 3], "behaviors": [2, 2, 2]}
+    zone = {"doors": [{"cells": [[0, 0]]}], "grass": []}
+    assert acts.grass(place, zone, {(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)}, [((0, 0), (0, 0))], {(1, 0)}) == [[2, 0], [3, 0], [4, 0]][:3]

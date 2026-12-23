@@ -60,6 +60,10 @@ fn shot_pose(shot: Option<Shot>, anchor: impl Fn(usize, u32) -> Anchor, own: (Ve
 #[derive(Component)]
 pub(super) struct MadeSprite;
 
+/// A sprite of an effect that stands in the made world (`world_effects_draw`), which the battle's moves leave alone.
+#[derive(Component, Clone, Copy)]
+pub(super) struct InWorld;
+
 /// A sprite that wears the two-colour material (beside `MadeSprite`, its own set of entities).
 #[derive(Component)]
 pub(super) struct MadeTwo;
@@ -185,12 +189,12 @@ pub(super) struct Made {
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
-pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
+pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, root: &str, picture: &made_move::Picture) -> Handle<Image> {
     // Its stored values as they are: a mask's, and every picture whose colours are screen values.
     let linear = picture.linear || picture.screen;
-    let path = format!("letsgo_effects/{}", picture.file);
+    let path = format!("{root}/{}", picture.file);
     kit.external
-        .entry(format!("made:{}", picture.file))
+        .entry(format!("made:{path}"))
         .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
         .clone()
 }
@@ -248,12 +252,12 @@ pub(super) fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Made>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
     // In pairs: a system takes sixteen at most.
     (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
     (mut live_two, mut live_bend): (
-        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>,
-        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), With<MadeBend>>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>, Without<InWorld>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), (With<MadeBend>, Without<InWorld>)>,
     ),
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -375,13 +379,25 @@ pub(super) fn draw(
     }
 
     // The particles, on the entities of the frame before as far as they go.
-    let turned = camera.0.rotation;
+    let drawn = m.sprites(frame, anchor).into_iter().map(|s| (s, &m.files));
+    lay(&mut c, &mut kit, &server, &mut meshes, &mut materials, (&mut *twos, &mut *bends), &mut made, "letsgo_effects", drawn, camera.0.rotation, live.iter_mut(), live_two.iter_mut(), live_bend.iter_mut(), ());
+}
+
+/// What a particle's entity is asked for by the query that moves it again.
+type Held<'w, M> = (Entity, Mut<'w, Transform>, Mut<'w, MeshMaterial3d<M>>, Mut<'w, Visibility>, Mut<'w, Mesh3d>);
+
+/// Lays `sprites`, each with the emitters of its file, on the entities of the frame before (`live`) as far as they go; new ones are
+/// spawned with `mark` beside them and those left over are hidden. `root`: the asset folder their pictures' paths start from.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lay<'w, 'a, T: Bundle + Clone>(c: &mut Commands, kit: &mut Kit, server: &AssetServer, meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>,
+    (twos, bends): (&mut Assets<TwoColour>, &mut Assets<Bend>), made: &mut Made, root: &str,
+    sprites: impl Iterator<Item = (made_move::Sprite, &'a std::collections::HashMap<String, Vec<made_move::Emitter>>)>, eye: Quat,
+    mut entities: impl Iterator<Item = Held<'w, StandardMaterial>>, mut entities_two: impl Iterator<Item = Held<'w, TwoColour>>,
+    mut entities_bend: impl Iterator<Item = Held<'w, Bend>>, mark: T) {
+    let turned = eye;
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
-    let mut entities = live.iter_mut();
-    let mut entities_two = live_two.iter_mut();
-    let mut entities_bend = live_bend.iter_mut();
-    for s in m.sprites(frame, anchor) {
-        let Some(emitter) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
+    for (s, files) in sprites {
+        let Some(emitter) = files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
         let strip = !s.strip.is_empty();
         let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
@@ -407,7 +423,7 @@ pub(super) fn draw(
                 .bends
                 .entry((picture.file.clone(), s.cell, step[3]))
                 .or_insert_with(|| {
-                    let map = image_of(&mut kit, &server, picture);
+                    let map = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let bending = Bending { strength: Vec4::new(x, y, (f32::from(step[3]) / 16.).min(1.), 0.), cell: Vec4::new(corner.x, corner.y, size.x, size.y) };
                     bends.add(Bend { bending, map })
@@ -421,7 +437,7 @@ pub(super) fn draw(
                     *seen = Visibility::Visible;
                 }
                 None => {
-                    c.spawn((MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                    c.spawn((mark.clone(), MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
                 }
             }
             continue;
@@ -446,7 +462,7 @@ pub(super) fn draw(
                 .two
                 .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay))
                 .or_insert_with(|| {
-                    let image = image_of(&mut kit, &server, picture);
+                    let image = image_of(kit, server, root, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
@@ -462,7 +478,7 @@ pub(super) fn draw(
                     *seen = Visibility::Visible;
                 }
                 None => {
-                    c.spawn((MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                    c.spawn((mark.clone(), MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
                 }
             }
             continue;
@@ -471,7 +487,7 @@ pub(super) fn draw(
             .materials
             .entry((picture.file.clone(), s.cell, step, s.blend))
             .or_insert_with(|| {
-                let image = image_of(&mut kit, &server, picture);
+                let image = image_of(kit, server, root, picture);
                 let (size, corner) = cell_of(picture, s.cell);
                 let [mut r, mut g, mut b, a] = step.map(|v| f32::from(v) / 16.);
                 if s.screen {
@@ -506,7 +522,7 @@ pub(super) fn draw(
                 c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
             }
             None => {
-                c.spawn((MadeSprite, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                c.spawn((mark.clone(), MadeSprite, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
         }
     }
