@@ -101,7 +101,7 @@ def opened(place, field):
     later = {e["at"] for e in anchors.events(place) if e["kind"] == "warp" and e.get("arrival")}
     if not later or not field:
         return set()
-    return {cell for cell, bits in walks.read(place, field).tiles.items() if cell in later and 0 in bits}
+    return {cell for cell, bits in walks.read(place, field).tiles.items() if cell in later and bits}  # its door set, whatever its collision
 
 
 def zone(place, dress, sizes=None, inside=(), opened=()):
@@ -132,10 +132,10 @@ def _plan(place, made):
     return anchors.Anchored(cells, {s["event"]: s["id"] for s in made["spots"] if "event" in s}, [])
 
 
-def opened_of(place, field):
+def opened_of(place, field, doors=()):
     """What opens each cell the place's on-load script shuts (walks.opened), where it has one."""
     label = "%s_OnLoad" % place.get("source")
-    return walks.opened(field, label, zone_form.fr_grid(place)[0]) if label in field["labels"] else {}
+    return walks.opened(field, label, zone_form.fr_grid(place)[0], doors) if label in field["labels"] else {}
 
 
 def _scripted(place, made, field):
@@ -147,7 +147,9 @@ def _scripted(place, made, field):
     # The grid being FireRed's, what a script sets or opens stands on its own cell, wall or not.
     laid = laid._replace(named=[[c[0], c[1], c[0], c[1]] for c in sorted({(n[0], n[1]) for n in laid.named})])
     walked = zone_form.fr_grid(place)[0]
-    return laid, gates.started(gates.lay(found.tiles, laid.named, made, walked, place.get("tilesets"), opened_of(place, field), exact=True), laid.named, walked)
+    doors = opened(place, field)
+    tiles = {c: {0} if c in doors else bits for c, bits in found.tiles.items()}  # a way that appears is shut until it does
+    return laid, gates.started(gates.lay(tiles, laid.named, made, walked, place.get("tilesets"), opened_of(place, field, doors), exact=True), laid.named, walked)
 
 
 HOLES = {"icefall_cave_b1f": "icefall_cave_1f"}  # a floor fallen to -> the floor above it (FireRed's hole warps)

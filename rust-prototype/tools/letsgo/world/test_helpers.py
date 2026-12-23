@@ -71,6 +71,7 @@ def test_a_helper_s_model_is_the_game_s_own_of_that_pokemon(tmp_path, monkeypatc
 
     def convert(pack, out, **how):
         asked.update(how, pack=pack)
+        asked["new"] = not __import__("os").path.exists(how["texdir"])      # the real convert exports the pictures only into a folder that is not there yet
         open(out, 'wb').write(skinned_glb())
     monkeypatch.setattr(make_zone.gfpak, 'read', lambda path: [])
     monkeypatch.setattr(make_zone.import_letsgo_pokemon, 'clips_for', lambda pack, files=None: {'Idle': 'wait', 'Walk': 'walk'})
@@ -80,3 +81,4 @@ def test_a_helper_s_model_is_the_game_s_own_of_that_pokemon(tmp_path, monkeypatc
     assert uri.startswith('pieces/') and (world / uri).read_bytes() == made_helpers.still(skinned_glb())
     assert pictures == [] and missing == [] and asked['clips'] == {'Idle': 'wait'}
     assert asked['size_rule'] is make_zone.import_letsgo_pokemon.drawn_height
+    assert asked['new'], 'a folder made ahead stays empty: six maps stopped on a missing eye picture'
