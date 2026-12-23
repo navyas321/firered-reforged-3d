@@ -640,3 +640,18 @@ def test_a_materials_picture_is_placed_as_its_scale_offset_and_wrap_say():
     assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (0, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 0, 255]
     assert [bd_particles.placed(half, (2.0, 1.0), (0.0, 0.0), (1, 1)).getpixel((x, 0)) for x in range(4)] == [0, 255, 255, 255]
     assert bd_particles.placed(quarter, (1.0, 1.0), (0.0, 0.0), (2, 2)) is quarter
+
+
+def test_a_colour_the_file_holds_no_number_for_holds_its_move():
+    """Two of Brilliant Diamond's emitters hold "not a number" for one channel of the second colour: the made file held it too and
+    the game could not read the file (number 440). No number is made up: the move keeps our look, and the maker writes none."""
+    import json
+    broken = {'minMaxState': 0, 'maxColor': {'r': 0.4, 'g': float('nan'), 'b': 1.0, 'a': 1.0}}
+    e = bd_particles.emitter('made', system(CustomDataModule={'enabled': True, 'color1': broken}))
+    assert 'colour state' in e['unread']
+    json.dumps([e[k] for k in e if k.startswith(('colour', 'alpha', 'tint'))], allow_nan=False)
+
+
+def test_a_flipbook_whose_picture_the_material_scales_holds_its_move():
+    """How a flipbook's cell and the picture's scale meet is not read."""
+    assert 'picture scale' in bd_particles.HOLDS
