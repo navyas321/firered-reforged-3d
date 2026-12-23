@@ -590,16 +590,32 @@ fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result
 }
 
 /// FORM.md's `gates`: a gate's cell that FireRed's own layout draws shut is shut until its script opens it, whatever the zone's grid
-/// says there (a script that only opens would else find the way open already).
+/// says there (a script that only opens would else find the way open already). A cell of a gate that no script names (the path check's
+/// wider cells, layers/close.py) goes with a named cell of its row, else with the layer's first named gate cell, which it was added to.
 fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
     let width = map.width();
-    for &cell in layer.gates.iter().flat_map(|g| &g.cells) {
-        let drawn_shut = layer.named.iter().find(|n| (n[2], n[3]) == (cell.0, cell.1)).is_some_and(|n| !firered.terrain_walkable(Cell(n[0], n[1])));
-        if drawn_shut && map.in_bounds(cell) {
+    let named = |c: Cell| layer.named.iter().find(|n| (n[2], n[3]) == (c.0, c.1)).map(|n| Cell(n[0], n[1]));
+    let first = |g: &Gate| g.cells.iter().copied().find(|&c| named(c).is_some());
+    for gate in &layer.gates {
+        let lead = first(gate).or_else(|| layer.gates.iter().find_map(first));
+        for &cell in &gate.cells {
+            if !map.in_bounds(cell) {
+                continue;
+            }
             let i = cell.1 as usize * width + cell.0 as usize;
-            map.cells[i] |= BLOCKED;
-            for alt in &mut map.alt_layouts {
-                alt.cells[i] |= BLOCKED;
+            let from = match (named(cell), lead) {
+                (Some(from), _) => from,
+                (None, Some(lead)) if map.cells[i] & BLOCKED == 0 => {
+                    map.followers.push((lead, cell));
+                    named(lead).unwrap_or(lead)
+                }
+                _ => continue,
+            };
+            if !firered.terrain_walkable(from) {
+                map.cells[i] |= BLOCKED;
+                for alt in &mut map.alt_layouts {
+                    alt.cells[i] |= BLOCKED;
+                }
             }
         }
     }
