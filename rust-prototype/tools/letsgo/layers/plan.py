@@ -9,6 +9,7 @@ import acts
 import boulders
 import alias
 import anchors
+import bands
 import centre
 import doors
 import floors
@@ -197,10 +198,15 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for row in (r for r in file["rows"] if r.get("event") in leads and "cell" in r and tuple(r["cell"]) not in doored):  # a row's way with no door there
         doors_made.append({"cell": tuple(row["cell"]), "to": leads[row["event"]], "event": row["event"]})
     doors.unled(place, zone, made.cells, doors_made, table.zones_of, {e["id"] for e in found if e.get("arrival")})
+    doors.marked(place, doors_made)
     pc = centre.lay(place, zone, made)
     if pc:
         zone["walked"] -= {pc["cell"]}
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
+    banded = bands.lay(place, zone, made, walked, fr_from, zone_from, ledges)  # a road's check lines cut it wall to wall
+    used = {c for line in banded for c in line["cells"]}
+    ids = {i for line in banded for i in line["events"]}
+    triggers = banded + [dict(t, cells=[c for c in t["cells"] if c not in used] or t["cells"]) for t in triggers if not ids & set(t["events"])]
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     found_walks = walks.read(place, field) if field else walks.Found([], [], {})
     laid = walks.lay(found_walks, place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
@@ -235,7 +241,12 @@ def _lay(key, place, table, zone_id, data, firered, field):
                                  [tuple(d["arrive"]) for d in data[zone_id].get("doors", []) if d.get("arrive")] + [tuple(c) for j in data[zone_id].get("joins", []) for c in j.get("cells", [])])
     blocked += [(c, "fence") for c in sorted(drops)]  # seen as a low fence one hops: the maker has no ledge piece, and nothing shuts unseen
     zone["walked"] -= set(drops)
-    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field)
+    walls = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#" and (part is None or inside((x, z)))} - {c for c, _ in blocked} - set(stands) - set(made.trees)
+    blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
+    pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
+    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank)
+    zone["walked"] |= set(pushed)
+    opened += pushed
     for ident, cell in set_on.items():
         if ident.startswith("trigger"):  # a floor switch: its event goes with it
             made.cells[ident] = cell
@@ -243,13 +254,32 @@ def _lay(key, place, table, zone_id, data, firered, field):
                 if ident in line["events"]:
                     line["cells"] = [list(cell)] if len(line["events"]) == 1 else line["cells"]
     faults += ["%s: no boulder can be pushed there" % n for n in unsolved]
-    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, dict(checks.faces(place, zone, made, walked), **served), doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters + [{"cell": list(c), "behavior": fr_drops.BEHAVIORS[w]} for c, w in sorted(drops.items())], answers[1], gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), laid.named, walked), shown,
+    answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}, **{"counter:%d" % n: tuple(c["cell"]) for n, c in enumerate(counters)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
+    turned = dict(checks.faces(place, zone, made, walked), **served)
+    seen = checks.sight(place, zone, made, turned, walked, (walls | blank) - set(stands))  # Mt. Moon B2F: a wall right before a trainer
+    zone["walked"] |= set(seen)
+    opened += [c for c in seen if c not in opened]
+    ways = {made.cells[e["id"]] for e in anchors.events(place) if e["kind"] == "warp" and e["id"] in made.cells} | {tuple(d["cell"]) for d in doors_made}
+    ways |= {tuple(d["arrive"]) for other in data.values() for d in other.get("doors", []) if d.get("to") == zone_id and d.get("arrive")}
+    tall = [c for c in tall if tuple(c) not in ways]
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters + [{"cell": list(c), "behavior": fr_drops.BEHAVIORS[w]} for c, w in sorted(drops.items())], answers[1], gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), laid.named, walked), shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
-                                   + [((n[0], n[1]), (n[2], n[3])) for n in laid.named])[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
+                                   + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
+                                   ways)[:max(0, place["behaviors"].count(acts.TALL_GRASS) - len(tall))],
                  land, acts.currents(place, data[zone_id]["cells"], part),
                  acts.currents_stopped(place, data[zone_id]["cells"], part))
+
+
+def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=None):
+    """A zone's `shut` cells (a gym's free collision nobody comes to: Cerulean's is its pool) are walked only where without them the place has
+    a fault: Cinnabar's quiz walls, and no other gym's today."""
+    lay = lay or _lay
+    if data[zone_id].get("shut"):
+        got = lay(key, place, table, zone_id, dict(data, **{zone_id: {k: v for k, v in data[zone_id].items() if k != "shut"}}), firered, field)
+        if not isinstance(got, tuple) and not got.faults:
+            return got
+    return lay(key, place, table, zone_id, data, firered, field)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -273,7 +303,7 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             continue
         for zone_id in zone_ids:
             key = name if len(zone_ids) == 1 else name + "@" + zone_id
-            got = _lay(key, cut[zone_id], table, zone_id, data, firered, field)
+            got = opened_where_needed(key, cut[zone_id], table, zone_id, data, firered, field)
             if isinstance(got, Place):
                 places[key] = got
             else:

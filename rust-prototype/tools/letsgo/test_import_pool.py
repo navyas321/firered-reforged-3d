@@ -778,7 +778,8 @@ def test_preflight_names_every_file_the_chosen_stages_read():
                 assert script in miss[0], (what, script, miss)   # the kit and the rooms both read buildmodel.gfpak: named once, for the first stage
             if what not in roots:
                 # a run of only the stages that never read it does not need it
-                others = [st for st in stages if what not in [w for _, w in all_.READS.get(st[0], [])]]
+                # a stage that reads a file inside this folder reads the folder too: taken away, it takes that file (make_romfs)
+                others = [st for st in stages if not any(isinstance(w, str) and (w == what or w.startswith(what + '/')) for _, w in all_.READS.get(st[0], []))]
                 assert all_.romfs_misses(root, others) == [], (what, all_.romfs_misses(root, others))
 
 

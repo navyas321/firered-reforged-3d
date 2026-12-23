@@ -972,6 +972,13 @@ struct Scenes {
     scenes: std::collections::BTreeMap<String, Recipe>,
 }
 
+/// Whether the scene's recipe says it begins by walking into a trigger line (its `about`).
+pub fn walks_into_line(spec: &str) -> bool {
+    let Some((file, id)) = spec.rsplit_once('#') else { return false };
+    let list = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Scenes>(&text).ok());
+    list.and_then(|l| l.scenes.get(id).map(|r| r.about.contains("walk into the line"))).unwrap_or(false)
+}
+
 /// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
 /// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
 pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
