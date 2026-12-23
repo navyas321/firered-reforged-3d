@@ -837,7 +837,7 @@ def asked_of(world, zone):
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
-    doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
+    doors = [('door', d['cell']) for d in layer.get('doors_made', []) if d.get('mark', True)]
     gates = [('gate', g) for g in layer.get('gates', [])]
     answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
     shut = [b for each in [layer] + layer.get('also', []) for b in each.get('blocked', [])]

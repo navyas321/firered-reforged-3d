@@ -202,3 +202,8 @@ def test_with_no_bare_wall_a_hung_thing_goes_over_a_shelf_not_over_a_window_or_a
                  {"name": "made_obj/icebox02", "cells": [[c, 0] for c in range(7)]}]
     got, _ = acts.lay(room({(2, 0): 0x85}), grid, [], {}, {"warp:3,4": (3, 4)}, FLOOR, (3, 4), (3, 4), None, furniture)
     assert got == [{"cell": [4, 1], "behavior": 0x85}]
+
+
+def test_a_telephone_hangs_on_a_wall():
+    """Silph Co.: the wall phone floated over a desk."""
+    assert 0x96 in acts.HUNG

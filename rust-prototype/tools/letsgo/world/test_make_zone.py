@@ -1540,3 +1540,13 @@ def test_a_place_the_design_names_a_set_for_wears_it_on_floor_and_shut_cells():
 
     out, _ = make_zone.made_blocked([dict(cell=[1, 1], what='boulder_bank')], dict(zone='mt_ember_exterior', kind='route'), Pieces(), print)
     assert [r['model'] for r in out] == ['pieces/%s.glb' % table['places']['mt_ember_exterior']]
+
+
+def test_a_thing_whose_kind_the_room_holds_is_not_made_again(tmp_path):
+    """Marts: FireRed's tools stood as toolboxes beside Let's Go's own shelves of goods."""
+    from world import made_furniture
+    room = {"furniture": [{"name": "made/shelf01", "cells": [[5, 0]]}]}
+    assert made_furniture.lacking([{"cell": [1, 0], "behavior": 0x81}, {"cell": [2, 0], "behavior": 0x9F}, {"cell": [3, 0], "behavior": 0x82}], room) == []
+    (tmp_path / "layers").mkdir()
+    (tmp_path / "layers" / "z.json").write_text(json.dumps({"doors_made": [{"cell": [1, 1]}, {"cell": [2, 1], "mark": False}]}))
+    assert make_zone.asked_of(str(tmp_path), "z") == [("door", [1, 1])]

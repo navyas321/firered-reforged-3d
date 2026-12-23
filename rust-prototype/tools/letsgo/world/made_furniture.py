@@ -35,7 +35,7 @@ def lacking(asked, zone):
         if a['behavior'] == 0x80:      # a counter the layers say: Let's Go's own, nothing to make
             continue
         theirs = acts.of_kind(a['behavior'], zone.get('spots', []), zone.get('furniture', ()))
-        if cell not in theirs and not (theirs and a['behavior'] in acts.HUNG | acts.SMALL):      # a room with its own is not given a second
+        if not theirs:      # a room with its own is not given a second (marts' tools, shelves, computers)
             out.setdefault(cell, a['behavior'])
     # FireRed's hung thing two cells wide is one thing
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
