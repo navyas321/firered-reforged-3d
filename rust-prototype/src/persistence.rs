@@ -92,6 +92,9 @@ struct Save {
     actors: std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     #[serde(default)]
     actor_initialized: bool,
+    /// The people of the map saved in, where they stood and faced. Empty in older saves and then not written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    standing: Vec<firered_native_prototype::actors::Standing>,
     /// The manual save the game was last saved to (1 to 3), so a game loaded from the AUTOSAVE saves back to
     /// its own (the launcher design, H-9). Missing in saves made before 0.7.0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,6 +111,10 @@ pub(super) struct Session {
     pub(super) actors:
         std::collections::HashMap<String, Vec<firered_native_prototype::actors::Template>>,
     pub(super) actor_initialized: bool,
+    /// The people of the map as they stand (the map's id, them): what a save writes.
+    pub(super) standing: (String, Vec<firered_native_prototype::actors::Standing>),
+    /// A loaded save's people, until the field has made that map's and laid them over.
+    pub(super) loaded_standing: Option<(String, Vec<firered_native_prototype::actors::Standing>)>,
     path: PathBuf,
     pub(super) active: bool,
     /// The game was an old save turned into a story save at load (`to_story`): the card is up once, in the field.
@@ -446,6 +453,7 @@ fn rehome(saved: &mut Save, world: &World) -> Result<(), String> {
     saved.state.events.flag_clear(firered_native_prototype::safari::SAFARI_MODE_FLAG);
     (saved.state.safari_balls, saved.state.safari_steps) = (0, 0);
     saved.actors.clear();
+    saved.standing.clear();
     saved.exploration_fixture = Position { map, cell, facing, running_shoes: saved.exploration_fixture.running_shoes, mount: None };
     saved.rehomed = true;
     Ok(())
@@ -667,6 +675,8 @@ impl Session {
             box_naming: None,
             converted: false,
             rehomed: false,
+            standing: Default::default(),
+            loaded_standing: None,
             new_world: world.laid.is_some(),
             autosave_kept: false,
         };
@@ -835,6 +845,8 @@ impl Session {
             }
         }
         self.autosave = self.state.rules().autosave();
+        self.standing = Default::default();
+        self.loaded_standing = (!saved.standing.is_empty()).then(|| (game.map.clone(), saved.standing));
         self.actors = saved.actors;
         self.actor_initialized = saved.actor_initialized;
         Ok(())
@@ -866,6 +878,11 @@ impl Session {
     fn save_bytes(&mut self, game: &Game) -> Result<Vec<u8>, String> {
         encode(&self.save_record(game)?)
     }
+    /// The people a save made in `map` keeps: the loaded save's while the field has not made them yet, else as they stand.
+    fn standing_in(&self, map: &str) -> Vec<firered_native_prototype::actors::Standing> {
+        let (of, people) = self.loaded_standing.as_ref().unwrap_or(&self.standing);
+        if of == map { people.clone() } else { Vec::new() }
+    }
     /// What `save_bytes` writes down, not yet written down.
     fn save_record(&mut self, game: &Game) -> Result<Save, String> {
         // QuestLog_CutRecording: the scene under way is kept as it stands, with the save (quest_log.c SaveQuestLogData).
@@ -885,6 +902,7 @@ impl Session {
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
+            standing: self.standing_in(&game.map),
             manual: super::files::manual_of(&self.path).map(|n| n as u8),
             rehomed: false,
         };
@@ -987,6 +1005,7 @@ impl Session {
             exploration_fixture: position,
             actors: self.actors.clone(),
             actor_initialized: self.actor_initialized,
+            standing: self.standing_in(&game.map),
             manual: None,
             rehomed: false,
         }
@@ -997,6 +1016,8 @@ impl Session {
     fn content_mark(&self, game: &Game) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let mut save = self.save_of(game, 0);
+        // People walk and turn by themselves: that is no change the player made.
+        save.standing.clear();
         save.state.play_seconds = 0;
         // The game's clock counts up like the play time: it is not a change the player made.
         save.state.day_time = 0;
@@ -1700,6 +1721,66 @@ pub(crate) mod tests {
     }
 
     // ---- FREE PLAY removal, step 4: the conversion (D-1178, D-1183) ----
+
+    fn standing_person() -> firered_native_prototype::actors::Standing {
+        firered_native_prototype::actors::Standing { local_id: 1, at: Cell(7, 15), facing: Cell(1, 0), home: Cell(6, 15) }
+    }
+
+    /// A game of pallet saved with one person standing out of his place: the file's text and the folder.
+    fn saved_with_a_person(people: Vec<firered_native_prototype::actors::Standing>) -> (serde_json::Value, std::path::PathBuf, firered_native_prototype::TestPath) {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-standing-{}", firered_native_prototype::test_run_id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let save = dir.join("native-state.json");
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::new_game(save.clone(), &mut game, &world);
+        session.standing = ("pallet".into(), people);
+        session.save_now(&game).unwrap();
+        (serde_json::from_slice(&std::fs::read(&save).unwrap()).unwrap(), save, dir)
+    }
+
+    fn loaded(save: std::path::PathBuf) -> Session {
+        let world = world();
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(save, true, &mut game, &world);
+        assert_eq!(session.error, "");
+        session
+    }
+
+    #[test]
+    fn a_save_keeps_where_each_person_stands_and_faces() {
+        let (_, save, _dir) = saved_with_a_person(vec![standing_person()]);
+        assert_eq!(loaded(save).loaded_standing, Some(("pallet".into(), vec![standing_person()])));
+    }
+
+    /// A save of 1.4.1 has no such field: nobody is laid anywhere, and a save with nobody to keep writes no field.
+    #[test]
+    fn a_save_with_no_standing_loads_as_before() {
+        let (written, save, _dir) = saved_with_a_person(Vec::new());
+        assert!(written.get("standing").is_none(), "nothing kept is not written");
+        assert_eq!(loaded(save).loaded_standing, None);
+    }
+
+    /// A build without the field reads a save that has it: it ignores a field it does not know (the save's format number is the same),
+    /// and the save with the field stripped is the older one.
+    #[test]
+    fn an_older_build_reads_a_save_with_standing() {
+        let (mut written, _, _dir) = saved_with_a_person(vec![standing_person()]);
+        assert_eq!(written["save_format"], SAVE_FORMAT, "not raised: an older build refuses a newer format");
+        written["a_field_of_a_later_build"] = written["standing"].clone();
+        serde_json::from_value::<Save>(written.clone()).expect("an unknown field is ignored");
+        written.as_object_mut().unwrap().remove("standing");
+        assert!(serde_json::from_value::<Save>(written).unwrap().standing.is_empty());
+    }
+
+    #[test]
+    fn a_re_homed_save_keeps_no_one_s_old_place() {
+        let (mut written, _, _dir) = saved_with_a_person(Vec::new());
+        written["standing"] = serde_json::to_value(vec![standing_person()]).unwrap();
+        let mut saved: Save = serde_json::from_value(written).unwrap();
+        rehome(&mut saved, &world()).unwrap();
+        assert!(saved.standing.is_empty());
+    }
 
     fn fixture(name: &str) -> Save {
         read_save(&std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name), &Data::source(), &world()).unwrap()
