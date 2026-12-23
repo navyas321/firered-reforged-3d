@@ -2807,12 +2807,14 @@ mod tests {
         put(&old, "made/pictures/bd-flame.png", "p");
         put(&old, "made/pictures/smoke.png", "old");
         put(&old, "made/models/bd-wheel.glb", "m");
+        put(&old, "made/sounds/bd-7.wav", "s");
+        put(&old, "made/sounds/lg-7.wav", "old");
         put(&new, "made/53.json", "new");
         assert_eq!(super::keep_bdsp_moves(&old, &new), Ok(1));
-        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/53.json"] {
+        for kept in ["made/172.json", "made/pictures/bd-flame.png", "made/models/bd-wheel.glb", "made/sounds/bd-7.wav", "made/53.json"] {
             assert!(new.join(kept).is_file(), "{kept}");
         }
-        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists(), "what Let's Go made is made again, not carried");
+        assert!(!new.join("made/26.json").exists() && !new.join("made/pictures/smoke.png").exists() && !new.join("made/sounds/lg-7.wav").exists(), "what Let's Go made is made again, not carried");
         // No folder yet (the first effects import): nothing to keep.
         assert_eq!(super::keep_bdsp_moves(&dir.join("none"), &new), Ok(0));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2967,6 +2969,14 @@ mod tests {
         let (commands, result, _) = run_bd_stage("moves-only", Some(40 << 30), Some(vec!["moves".into()]), |_, _, _| Ok(vec![]));
         assert!(result.is_ok() && commands.len() == 2, "{commands:?}");
         assert!(commands.iter().all(|c| c.split(' ').any(|a| a == "--moves") && !c.contains("--kinds")), "{commands:?}");
+    }
+
+    /// The moves' own sounds: every helper is told where Setup's decoder lies (a helper that finds none there makes no sounds).
+    #[test]
+    fn every_helper_is_told_where_the_sound_decoder_lies() {
+        let cmd = super::python_cmd(Path::new("made-up"), "tools/letsgo/bdsp_import.py");
+        let told = cmd.get_envs().find(|(k, _)| *k == "FR3D_VGMSTREAM").and_then(|(_, v)| v);
+        assert_eq!(told.map(PathBuf::from), Some(Path::new("made-up").join("importer/vgmstream/vgmstream-cli.exe")));
     }
 
     /// D-1454: both ways of making the models are told to record what is whole and to take up what a stopped Setup made.
