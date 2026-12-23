@@ -182,6 +182,7 @@ use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
+mod scene_chain;
 mod welcome_screen;
 mod option_screen;
 mod pokedex_screen;

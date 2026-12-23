@@ -1,0 +1,130 @@
+//! `--scene <list>#<id>,<id>,...` or `<list>#@<file of ids>`: story scenes played one after another in one game start. A scene is PLAYED
+//! when a script of it has run, ended, and the screen has stayed still; its picture is written (`<id>.png`) and a line logged, and PAGE
+//! DOWN builds the next (also at any time, to leave a scene). One that is not over within `FRAMES` frames is named with the command it
+//! stands at, pictured and left by itself. Both go to `scenes-played` beside the list.
+
+/// The frames a scene has: at 60 a second, ten minutes, for a battle played by hand.
+pub(super) const FRAMES: u32 = 36_000;
+/// The frames with no script, battle or line before a scene that ran is over.
+const STILL: u32 = 90;
+/// The frames between a scene's picture and the next one's building: the picture is of the scene left.
+const LEAVE: u32 = 10;
+
+/// What one frame of the game shows the chain.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Frame<'a> {
+    /// The place is taken in: a script that runs before is its way in, not the scene.
+    pub ready: bool,
+    /// A script, a battle or a trainer's sighting is under way.
+    pub script: bool,
+    /// Something is still on screen (a line, a held player).
+    pub busy: bool,
+    /// PAGE DOWN.
+    pub next: bool,
+    /// The script and command the game stands at.
+    pub at: &'a str,
+}
+
+/// What the chain asks of the game this frame.
+#[derive(Default, PartialEq, Debug)]
+pub(super) struct Asked {
+    /// A line for the log; the picture `<id>.png` is taken with it.
+    pub ended: Option<(String, String)>,
+    /// The scene to build now.
+    pub build: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Chain {
+    ids: Vec<String>,
+    at: usize,
+    limit: u32,
+    frames: u32,
+    still: u32,
+    started: bool,
+    /// The scene is over and waits for PAGE DOWN.
+    over: bool,
+    /// Frames until the next scene is built.
+    leaving: u32,
+    played: usize,
+    stuck: usize,
+}
+
+/// The list file and the scene ids of `--scene`'s value.
+pub(super) fn spec(value: &str) -> Result<(String, Vec<String>), String> {
+    let (file, ids) = value.rsplit_once('#').ok_or("the form is --scene <list file>#<scene id>[,<id>...]")?;
+    let ids = match ids.strip_prefix('@') {
+        Some(list) => std::fs::read_to_string(list).map_err(|e| format!("the id list {list} could not be read: {e}"))?,
+        None => ids.to_owned(),
+    };
+    let ids: Vec<String> = ids.split(|c: char| c == ',' || c.is_whitespace()).filter(|i| !i.is_empty()).map(str::to_owned).collect();
+    if ids.is_empty() {
+        return Err(format!("{value} names no scene"));
+    }
+    Ok((file.to_owned(), ids))
+}
+
+impl Chain {
+    pub fn new(ids: Vec<String>, limit: u32) -> Self {
+        Self { ids, limit, ..Default::default() }
+    }
+
+    /// How the list went.
+    pub fn tally(&self) -> String {
+        format!("{} scenes: {} played, {} stuck", self.ids.len(), self.played, self.stuck)
+    }
+
+    pub fn frame(&mut self, f: Frame) -> Asked {
+        Asked::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `frames` frames of the same picture; what was asked, in order.
+    fn run(chain: &mut Chain, frames: u32, f: Frame) -> Vec<Asked> {
+        (0..frames).map(|_| chain.frame(f)).filter(|a| *a != Asked::default()).collect()
+    }
+    fn ended(id: &str, line: &str) -> Asked {
+        Asked { ended: Some((id.into(), line.into())), build: None }
+    }
+    fn build(id: &str) -> Asked {
+        Asked { ended: None, build: Some(id.into()) }
+    }
+
+    /// Three made-up scenes in one game start: one plays and waits for PAGE DOWN, one never ends and is named and left by itself, one
+    /// plays; a script of the way in is not the scene.
+    #[test]
+    fn three_scenes_play_in_one_start_and_the_stuck_one_is_named_and_left() {
+        let mut chain = Chain::new(vec!["a".into(), "b".into(), "c".into()], 1000);
+        let idle = Frame { ready: true, ..Default::default() };
+        let script = Frame { ready: true, script: true, at: "Lab_Scene+0x12", ..Default::default() };
+        let next = Frame { next: true, ..idle };
+        assert_eq!(run(&mut chain, 50, Frame { ready: false, script: true, ..Default::default() }), []);
+        assert_eq!(run(&mut chain, 200, idle), [], "nothing of the scene has run");
+        assert_eq!(run(&mut chain, 100, script), []);
+        assert_eq!(run(&mut chain, 100, Frame { busy: true, ..idle }), [], "a line is still up");
+        assert_eq!(run(&mut chain, 200, idle), [ended("a", "a: played")]);
+        assert_eq!(run(&mut chain, 1, next), []);
+        assert_eq!(run(&mut chain, 20, idle), [build("b")]);
+        assert_eq!(run(&mut chain, 1100, script), [ended("b", "b: stuck at Lab_Scene+0x12"), build("c")]);
+        assert_eq!(run(&mut chain, 100, script), []);
+        assert_eq!(run(&mut chain, 200, idle), [ended("c", "c: played")]);
+        assert_eq!(run(&mut chain, 1, next), []);
+        assert_eq!(run(&mut chain, 2000, idle), [], "no more scenes, and nothing is stuck");
+        assert_eq!(chain.tally(), "3 scenes: 2 played, 1 stuck");
+    }
+
+    #[test]
+    fn the_ids_are_a_comma_list_or_a_file_of_them() {
+        assert_eq!(spec("x/y.json#a,b").unwrap(), ("x/y.json".into(), vec!["a".into(), "b".into()]));
+        let list = std::env::temp_dir().join(format!("fr3d-scene-ids-{}.txt", std::process::id()));
+        std::fs::write(&list, "a\nb, c\n").unwrap();
+        let got = spec(&format!("y.json#@{}", list.display()));
+        std::fs::remove_file(&list).unwrap();
+        assert_eq!(got.unwrap().1, ["a", "b", "c"]);
+        assert!(spec("y.json#").is_err() && spec("y.json").is_err());
+    }
+}
