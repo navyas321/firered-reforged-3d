@@ -67,8 +67,9 @@ A reader passes over keys and kinds it does not know.
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
-| `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model |
+| `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model (`model` -1: the model lets it go, and it stays where it then was) |
 | `model_light` | handle, `dir` | the direction a model is lit from |
+| `model_config` | handle, file | which animation settings the model uses; its own, named as the model is made, is what its .glb does already |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays; a state is a motion named after the model, held in its .glb (`states`: model to motions, in the .glb's order) |
 | `cry` | who | the Pokemon's voice, its cry (Let's Go's 0x74, likely) |
 | `model_light` | handle, dir | the way the light on that effect model travels, in the move's own frame; two of one frame: the main one and a second (a reading); all nothing: the scene's own light again |
@@ -77,6 +78,9 @@ A reader passes over keys and kinds it does not know.
 | `blur_on`, `blur` | visible; pos, weight, samples | the picture smeared out from `pos` (0 to 1, from the bottom left): Brilliant Diamond's radial blur (a reading) |
 | `background` | visible | the arena behind, hidden: painted black under the move's own screen colour (a reading) |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
+
+A move's file also holds `looks`: for each of its models' .glb, the materials the game draws unshaded, by name (`rim`: the colour added at the edge; `power`; `inner`: added where the surface faces the eye instead). Let's Go's effect shaders with a white shadow colour are these (`made.look_of`); a material not named is drawn as any other model's.
+
 
 ## What the form does not carry yet
 - A particle file's own emitters (how its particles are born, move and fade): the step says which file, when, where and how big.
@@ -112,6 +116,9 @@ not give, or the reader does not know in that game, is left out.
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
 | `follows` | the particles move with the emitter |
+| `distorts` | Brilliant Diamond: the material bends what is behind it (`_Distortion` 1); it is given no picture and so draws nothing |
+| `mesh` | Brilliant Diamond: each particle is drawn as this mesh (`pos`, `uv`, `tris`), `size` times, lying as the game made it, turned about the upright |
+| `path` | Let's Go: the emitter moves of itself, `[frame, x, y, z]` keys from its start (its `EAET` part) |
 | `mix` | Brilliant Diamond: the material mixes `colour` and `colour_2` by the picture (`_ColorTextureExpression` 2: the first times the picture plus the second times one less it) |
 | `colour`, `colour_2` | `[[time, r, g, b], ...]` over a life (time 0 to 1); values may pass 1 (Let's Go: an emitter without keys has its one `colour` and `alpha` here, at time 0) |
 | `alpha`, `alpha_2` | `[[time, a], ...]` |

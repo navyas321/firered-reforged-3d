@@ -22,6 +22,7 @@ STAGES = ('kit', 'battle', 'spawns')
 WHOLE_GROUP = {
     'rooms-wear-the-walls-firered-draws': "the skirting, the lifts' colours and the hung things are read by rule in every room",
     'bd-trainer-classes-people': "Brilliant Diamond's areas are national numbers; the row adds trainers' bodies, which no number names",
+    'bd-blink': 'nine species in ten blink: every species has its eyes read by the one new rule, so all are made again',
     'the-lab-and-centers-are-their-own-rooms': "the floor and wall pictures of every room are read by one new rule, so every room's are made again",
 }
 

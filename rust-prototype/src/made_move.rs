@@ -46,11 +46,13 @@ pub struct Step {
     pub toward: usize,
     /// A special turn's spot (1: the middle of the other side).
     pub spot: u32,
-    /// The effect model (its handle) a particle is sent to.
-    pub model: u32,
+    /// The effect model (its handle) a particle is sent to or goes with; -1 on a follow step: that one lets it go.
+    pub model: i32,
     /// A Pokemon's clip by the game's number.
     pub motion: u32,
     pub offset: [f32; 3],
+    /// A follow step: where the model's named point stands, a frame a place from the step's start (the last one stays).
+    pub point: Vec<[f32; 3]>,
     /// Per cent of the way a travel goes (0: not said, all of it).
     pub rate: f32,
     /// How a change runs from `at` to `to`: 0 even, any other number eased (which curve each is, is not known).
@@ -63,6 +65,8 @@ pub struct Step {
     pub dir: [f32; 3],
     /// The motion a model is asked for (`model_state`), by name.
     pub state: String,
+    /// A sound's event, as the move asks for it.
+    pub cue: String,
     /// A sound's own waves (made by Setup from the game's banks; by path once read from a folder).
     pub waves: Vec<String>,
     /// The radial blur's takes (`blur`).
@@ -160,6 +164,8 @@ pub struct Emitter {
     /// Where particles are born (moves/FORM.md, `shape`; empty: a filled ball), and radians of the round ones (0: all the way).
     pub shape: String,
     pub arc: f32,
+    /// A donut: units from its ring to the skin of its tube.
+    pub tube: f32,
     /// A cone: radians its sides lean from its axis (+z), units it is filled along the axis, the share of the radius in from
     /// the edge that is empty, and how the whole shape is turned (radians about x, y and z).
     pub angle: f32,
@@ -189,6 +195,18 @@ pub struct Emitter {
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
     pub picture: Option<Picture>,
+    /// Brilliant Diamond: each particle is drawn as this mesh, `size` times, lying as the game made it.
+    pub mesh: Option<MeshData>,
+    /// Let's Go: the emitter's own movement, keys of (frame from its start, x, y, z).
+    pub path: Vec<[f32; 4]>,
+}
+
+/// A mesh particle's mesh: points in the player's space, the picture's points from its top, triangles three numbers each.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MeshData {
+    pub pos: Vec<[f32; 3]>,
+    pub uv: Vec<[f32; 2]>,
+    pub tris: Vec<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -215,6 +233,25 @@ struct File {
     /// The motions, in the .glb's order, of each model that holds more than its own.
     #[serde(default)]
     states: HashMap<String, Vec<String>>,
+    /// Of each .glb, the materials the game draws unshaded, by their names.
+    #[serde(default)]
+    looks: HashMap<String, HashMap<String, Look>>,
+}
+
+/// An effect model's material as the game draws it: unshaded, its own colour and picture, and `rim` added where the surface
+/// turns from the eye (`inner`: where it faces it), falling off by `power`.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Look {
+    pub rim: [f32; 3],
+    pub power: f32,
+    #[serde(default)]
+    pub inner: bool,
+}
+
+/// The look of the material a .glb calls `material`: the converter's own name for a see-through one carries `__blend` after
+/// the game's.
+pub fn look_in(looks: &HashMap<String, Look>, material: &str) -> Option<Look> {
+    looks.get(material.strip_suffix("__blend").unwrap_or(material)).copied()
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +265,7 @@ pub struct Made {
     pub models: HashMap<String, String>,
     animated: Vec<String>,
     states: HashMap<String, Vec<String>>,
+    looks: HashMap<String, HashMap<String, Look>>,
 }
 
 /// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
@@ -385,6 +423,15 @@ fn birth(shape: &str, arc: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
     }
 }
 
+/// Where in a donut's tube a particle is born (`tube` as a share of the ring's radius), and the way it flies: out of the tube.
+fn donut(arc: f32, tube: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
+    let round = r[1] * if arc > 0. { arc } else { std::f32::consts::TAU };
+    let (up, out) = (r[0] * std::f32::consts::TAU).sin_cos();
+    let way = [round.sin() * out, up, round.cos() * out];
+    let k = tube * r[2].sqrt();
+    ([round.sin() + way[0] * k, up * k, round.cos() + way[2] * k], way)
+}
+
 /// Where in a cone's mouth a particle is born, in shares of the radius, and the way it flies: further from the middle leans
 /// further out, the edge by the whole angle. The mouth faces +z.
 fn cone(arc: f32, angle: f32, hollow: f32, r: [f32; 4]) -> ([f32; 3], [f32; 3]) {
@@ -420,6 +467,19 @@ fn at_keys<const N: usize>(keys: &[[f32; N]], t: f32, value: usize, none: f32) -
         }
     }
     keys[keys.len() - 1][value]
+}
+
+/// Where an emitter's own movement has it `age` frames from its start: even between keys, the first before them and the
+/// last after (a path marked to go round again is not: a reading).
+fn along_path(path: &[[f32; 4]], age: f32) -> [f32; 3] {
+    let place = |k: &[f32; 4]| [k[1], k[2], k[3]];
+    let Some(after) = path.iter().position(|k| k[0] > age) else { return path.last().map_or([0.; 3], place) };
+    if after == 0 {
+        return place(&path[0]);
+    }
+    let (a, b) = (path[after - 1], path[after]);
+    let k = (age - a[0]) / (b[0] - a[0]);
+    std::array::from_fn(|i| a[i + 1] + (b[i + 1] - a[i + 1]) * k)
 }
 
 /// The particles fired by the way an emitter has gone, one each time it has gone another `1 / per_unit` units, as
@@ -504,7 +564,7 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states })
+        Ok(Made { rate, end, steps, hits, files: file.files, models: file.models, animated: file.animated, states: file.states, looks: file.looks })
     }
 
     /// The frames the look of the engine's hit number `turn` plays: the whole move, or a chain attack's window for that hit (the last
@@ -650,6 +710,20 @@ impl Made {
             out.extend(s.waves.iter().map(|w| ((s.at - from) / self.rate, w.clone())));
         }
         Some(out).filter(|o| !o.is_empty())
+    }
+
+    /// The game's log lines for hit `turn`'s own waves: the move's sound event, the wave's file and the frame it starts at.
+    pub fn wave_lines(&self, move_id: &str, turn: u8) -> Vec<String> {
+        let (from, to) = self.span(turn);
+        let steps = self.steps.iter().filter(|s| s.what == "sound" && s.at >= from && s.at <= to);
+        steps
+            .flat_map(|s| {
+                s.waves.iter().map(move |w| {
+                    let file = w.rsplit(['/', '\\']).next().unwrap_or(w);
+                    format!("[move-sound] {move_id}: event {} wave {file} at frame {} ({:.2} s in)", s.cue, s.at, (s.at - from) / self.rate)
+                })
+            })
+            .collect()
     }
 
     /// The Pokemon's voice in hit `turn`'s look, as (seconds in, who: 0 the user, 1 the target).
@@ -806,6 +880,11 @@ impl Made {
         now
     }
 
+    /// The materials of the model `glb` that are not drawn as any other model's, by their names (`look_in`).
+    pub fn looks(&self, glb: &str) -> HashMap<String, Look> {
+        self.looks.get(glb).cloned().unwrap_or_default()
+    }
+
     /// The files a look of this move draws: its particles' pictures (each once) and its models' .glb files. The battle asks for
     /// them when it sees the move among a battler's, so none is still loading when its step comes.
     pub fn files_drawn(&self) -> (Vec<&Picture>, Vec<&str>) {
@@ -904,7 +983,14 @@ impl Made {
                 Some("_move") if s.relative != 0 => Anchor { pos: now.unwrap_or(user.pos), yaw }.place(s.pos),
                 Some("_move") => field.place(s.pos),
                 // To a model: where that one stands at this frame (its node is not read).
-                Some("_to_model") => self.placed("model", s.model, s.at, anchor).0,
+                Some("_to_model") => self.placed("model", s.model as u32, s.at, anchor).0,
+                // Let go by its model: it stays where it was with that one then.
+                Some("_follow_model") if s.model < 0 => {
+                    let before = self.steps.iter().take_while(|p| !std::ptr::eq(*p, s));
+                    let Some(p) = before.filter(|p| p.what == s.what && p.handle == handle && p.model >= 0 && p.on_pos != 0).last() else { continue };
+                    let (at, facing) = self.placed("model", p.model as u32, s.at, anchor);
+                    Anchor { pos: at, yaw: facing }.place(self.beside(p, s.at, s.at))
+                }
                 _ => continue,
             };
             let from = now.unwrap_or(to);
@@ -913,15 +999,23 @@ impl Made {
         }
         // A particle that goes with a model stands where that one does at every frame, `offset` beside it, from its step on.
         if let Some(p) = self.followed(kind, handle, frame).filter(|p| p.on_pos != 0) {
-            let (at, facing) = self.placed("model", p.model, frame, anchor);
-            return (Anchor { pos: at, yaw: facing }.place(p.offset), if p.on_turn != 0 { facing } else { yaw });
+            let (at, facing) = self.placed("model", p.model as u32, frame, anchor);
+            return (Anchor { pos: at, yaw: facing }.place(self.beside(p, frame, frame)), if p.on_turn != 0 { facing } else { yaw });
         }
         (now.unwrap_or(user.pos), yaw)
     }
 
+    /// Where a follower stands from its model at `frame`: its step's offset and, where it names a point of the model, that
+    /// point, as large as the model is then made.
+    fn beside(&self, p: &Step, frame: f32, scaled: f32) -> [f32; 3] {
+        let Some(point) = p.point.get((frame - p.at).max(0.) as usize).or(p.point.last()) else { return p.offset };
+        let size = self.along("model_scale", p.model as u32, scaled, |q| q.scale.unwrap_or([1.; 3]), [1.; 3]);
+        std::array::from_fn(|a| p.offset[a] + point[a] * size[a])
+    }
+
     /// The step by which the particle `handle` goes with a model at `frame`.
     fn followed(&self, kind: &str, handle: u32, frame: f32) -> Option<&Step> {
-        self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame)
+        self.steps.iter().rev().find(|p| kind == "particle" && p.what == "particle_follow_model" && p.handle == handle && p.at <= frame).filter(|p| p.model >= 0)
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -976,7 +1070,7 @@ impl Made {
         let follows = e.follows || self.steps.iter().any(|p| p.what == "particle_follow" && p.handle == s.handle && p.on != 0 && p.at <= frame);
         let mut scale = self.along("particle_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
         if let Some(p) = self.followed("particle", s.handle, frame).filter(|p| p.on_scale != 0) {
-            let model = self.along("model_scale", p.model, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
+            let model = self.along("model_scale", p.model as u32, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]);
             scale = std::array::from_fn(|a| scale[a] * model[a]);
         }
         let mut alive = 0;
@@ -993,7 +1087,7 @@ impl Made {
             let t = age / life;
             // Where it is born and the way out of the emitter, the same all its life.
             let own = [r(1), r(2), r(3), r(10)];
-            let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else { birth(&e.shape, e.arc, own) };
+            let (from, way) = if e.shape == "cone" { cone(e.arc, e.angle, e.hollow, own) } else if e.shape == "donut" { donut(e.arc, e.tube / e.radius[0].max(1e-3), own) } else { birth(&e.shape, e.arc, own) };
             // Where on the shape, and its speed out of it, turn with the shape.
             let mut start: [f32; 3] = std::array::from_fn(|a| from[a] * e.radius[a] + way[a] * e.length * r(11));
             let mut out_of: [f32; 3] = way.map(|w| w * e.speed);
@@ -1001,9 +1095,11 @@ impl Made {
                 (start, out_of) = (tilted(start, e.tilt), tilted(out_of, e.tilt));
             }
             let (run, fell) = travel(e.drag, age);
+            // Where the emitter itself has moved to: by the particle's birth, or by now where the particle goes with it.
+            let moved = along_path(&e.path, if follows { frame } else { born } - s.at - e.delay);
             let local: [f32; 3] = std::array::from_fn(|a| {
                 let speed = out_of[a] + e.direction[a] * e.push;
-                scale[a] * (start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
+                scale[a] * (moved[a] + start[a] + (r(4 + a as u32) - 0.5) * e.position_random + speed * run + e.fall[a] * fell)
             });
             let (world, yaw) = origin(if follows { frame } else { born });
             let pos = Anchor { pos: world, yaw }.place(local);
@@ -1146,6 +1242,7 @@ mod tests {
         let wave = |n: u32| dir.join("letsgo_effects").join(format!("made/sounds/lg-{n}.wav")).to_string_lossy().into_owned();
         assert_eq!(found["MOVE_JUMP_KICK"].own_sounds(0), Some(vec![(0., wave(1)), (0.5, wave(2)), (0.5, wave(3))]));
         assert_eq!(found["MOVE_FLAMETHROWER"].own_sounds(0), None);
+        assert_eq!(found["MOVE_JUMP_KICK"].wave_lines("MOVE_JUMP_KICK", 0)[1], "[move-sound] MOVE_JUMP_KICK: event b wave lg-2.wav at frame 30 (0.50 s in)");
         // Said once, as the folder is read: the one that lacks a wave, not the whole one.
         assert!(found["MOVE_FLAMETHROWER"].sounds_unmade() && !found["MOVE_JUMP_KICK"].sounds_unmade() && !made().sounds_unmade());
         assert_eq!(made().own_sounds(0), None, "a move with no sound of its own");
@@ -1283,6 +1380,25 @@ mod tests {
         assert!(of(0., 3).iter().all(|p| p[1].abs() < 1e-4 && out(p) <= 0.1001) && of(0., 3).iter().any(|p| out(p) < 0.08));
         // An arc of one radian from straight ahead (the user's ahead is -z), towards its -x.
         assert!(of(0., 4).iter().all(|p| p[2] < -0.05 && p[0] <= 1e-4), "{:?}", of(0., 4));
+    }
+
+    /// A move whose one particle file holds `emitter`, started on the user at frame 0.
+    fn lone(emitter: &str) -> Made {
+        Made::parse(&format!(
+            r#"{{"format":1,"move":{{"rate":30,"end":100,"steps":[{{"at":0,"to":50,"do":"particle","handle":1,"file":"f"}},
+              {{"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]}}]}},"files":{{"f":[{emitter}]}}}}"#
+        ))
+        .expect("the made-up move reads")
+    }
+
+    #[test]
+    fn particles_of_a_donut_are_born_in_the_tube_round_its_ring() {
+        let m = lone(r#"{"count":40,"life":50,"size":[5,5,5],"shape":"donut","radius":[100,100,100],"tube":25,"speed":10}"#);
+        let from = anchor(0, 0);
+        let at: Vec<[f32; 3]> = m.sprites(0., anchor).iter().map(|s| std::array::from_fn(|a| s.pos[a] - from.pos[a])).collect();
+        let out = |p: &[f32; 3]| p[0].hypot(p[2]);
+        assert!(at.iter().all(|p| (out(p) - 1.).hypot(p[1]) <= 0.2501), "{at:?}");
+        assert!(at.iter().any(|p| p[1].abs() > 0.05) && at.iter().any(|p| out(p) < 0.95) && at.iter().any(|p| out(p) > 1.05), "{at:?}");
     }
 
     #[test]
@@ -1672,6 +1788,45 @@ mod tests {
         assert!((at(&with, 30.).size[0] - 2. * at(&without, 30.).size[0]).abs() < 1e-4);
     }
 
+    /// A particle its model lets go (no model: -1) stays where that one stood then, while the model goes on.
+    #[test]
+    fn a_particle_its_model_lets_go_stays_where_it_was() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":0,"do":"particle_place","handle":1,"who":0,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"offset":[0,0,0]},
+                {"at":10,"to":10,"do":"particle_follow_model","handle":1,"model":-1,"on_pos":1,"offset":[0,0,0]},
+                {"at":20,"to":20,"do":"model_move","handle":19,"pos":[900,0,0],"relative":0}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let at = |f: f32| m.sprites(f, anchor)[0].pos;
+        assert!((at(5.)[2] + 2.).abs() < 1e-4, "with the model, which is not drawn: {:?}", at(5.));
+        assert!((at(30.)[2] + 2.).abs() < 1e-4 && at(30.)[0].abs() < 1e-4, "{:?}", at(30.));
+    }
+
+    /// A particle that follows a named point of a model stands where the point does: a place a frame from its step, as large as
+    /// the model is made.
+    #[test]
+    fn a_particle_follows_the_point_of_the_model_it_names() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":200,"steps":[
+                {"at":0,"to":100,"do":"model","handle":19,"file":"m"},
+                {"at":0,"to":0,"do":"model_place","handle":19,"who":1,"node":2,"pos":[0,0,0]},
+                {"at":0,"to":0,"do":"model_scale","handle":19,"scale":[2,2,2]},
+                {"at":0,"to":100,"do":"particle","handle":1,"file":"f"},
+                {"at":0,"to":100,"do":"particle_follow_model","handle":1,"model":19,"on_pos":1,"offset":[0,0,0],
+                 "point":[[0,100,0],[0,200,0]]}]},
+              "files":{"f":[{"count":1,"every":10,"duration":40,"life":100,"size":[50,50,50],"follows":true}]},"models":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let up = |f: f32| m.sprites(f, anchor)[0].pos[1] - anchor(1, 0).pos[1];
+        assert!((up(0.) - 2.).abs() < 1e-4 && (up(30.) - 4.).abs() < 1e-4, "{} {}", up(0.), up(30.));
+    }
+
     /// A shake with no shot of the move's own still holds the camera, so that it is seen.
     #[test]
     fn a_shake_with_no_shot_of_the_moves_own_still_holds_the_camera() {
@@ -1767,6 +1922,38 @@ mod tests {
         assert_eq!((none.files_drawn().0.len(), none.files_drawn().1.len()), (0, 0));
     }
 
+    #[test]
+    fn an_effect_models_material_is_drawn_by_the_look_the_move_holds() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{},"looks":{"models/a.glb":{"glowing":{"rim":[1,2,0],"power":3}}}}"#,
+        )
+        .expect("the made-up move reads");
+        let look = Some(Look { rim: [1., 2., 0.], power: 3., inner: false });
+        let looks = m.looks("models/a.glb");
+        assert_eq!((look_in(&looks, "glowing"), look_in(&looks, "glowing__blend"), look_in(&looks, "plain")), (look, look, None));
+        assert!(m.looks("models/b.glb").is_empty());
+    }
+
+    #[test]
+    fn a_mesh_particles_mesh_is_read_with_its_emitter() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":10,"steps":[]},"files":{"f":[
+                {"count":1,"life":1,"mesh":{"pos":[[1,0,0],[0,0,1],[0,0,0]],"uv":[[0,0],[1,0],[0,1]],"tris":[0,1,2]}},{"count":1,"life":1}]}}"#,
+        )
+        .expect("the made-up move reads");
+        let mesh = m.files["f"][0].mesh.as_ref().expect("its mesh");
+        assert_eq!((mesh.pos.len(), mesh.uv[1], mesh.tris.as_slice()), (3, [1., 0.], &[0, 1, 2][..]));
+        assert!(m.files["f"][1].mesh.is_none());
+    }
+
+    #[test]
+    fn an_emitter_that_moves_of_itself_leaves_each_particle_where_it_then_was() {
+        let m = lone(r#"{"count":1,"every":10,"duration":30,"life":100,"size":[5,5,5],"path":[[0,0,400,0],[20,0,0,0]]}"#);
+        let high = |f: f32| m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MIN, f32::max) - m.sprites(f, anchor).iter().map(|s| s.pos[1]).fold(f32::MAX, f32::min);
+        // Born at 0, 10 and 20: four metres above the last one, then two.
+        assert!((high(10.) - 2.).abs() < 1e-3 && (high(25.) - 4.).abs() < 1e-3, "{} {}", high(10.), high(25.));
+    }
+
     /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.
     #[test]
     fn a_move_takes_a_shadow_away_and_gives_it_back() {
@@ -1777,6 +1964,104 @@ mod tests {
         )
         .expect("the made-up move reads");
         assert_eq!((m.shadows_off(5.), m.shadows_off(20.), m.shadows_off(45.)), ([false; 2], [false, true], [false; 2]));
+    }
+
+    /// The sources the player is made of, each without its tests: a step it takes is named in one of them.
+    fn player_sources() -> String {
+        [include_str!("made_move.rs"), include_str!("made_play.rs"), include_str!("made_light.rs"), include_str!("move_screen.rs"), include_str!("move_look.rs"), include_str!("feedback.rs"), include_str!("battle_director.rs")]
+            .map(|text| text.split("#[cfg(test)]").next().unwrap_or_default())
+            .concat()
+    }
+
+    /// What the player would not take of the made file `path` of a made folder `effects`: (the causes, each once; the files it
+    /// is and names). Only names and paths are returned: nothing of the move read is held past the call.
+    fn faults_of(effects: &std::path::Path, path: &std::path::Path, sources: &str) -> (std::collections::BTreeSet<String>, Vec<std::path::PathBuf>) {
+        let (mut faults, mut used) = (std::collections::BTreeSet::new(), vec![path.to_path_buf()]);
+        let made = match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| Made::parse(&t)) {
+            Ok(made) => made,
+            Err(e) => {
+                faults.insert(format!("does not read: {e}"));
+                return (faults, used);
+            }
+        };
+        for s in &made.steps {
+            if !sources.contains(&format!("\"{}\"", s.what)) {
+                faults.insert(format!("a step the player does not name: {}", s.what));
+            }
+            if s.at < 0. || s.at > made.end || s.to < s.at {
+                faults.insert(format!("a step out of the move's length: {}", s.what));
+            }
+            if s.what == "particle" && !made.files.contains_key(&s.file) {
+                faults.insert("a particle file that is not in the made file".to_string());
+            }
+            if s.what == "model" && !made.models.contains_key(&s.file) {
+                faults.insert("a model step with no model made".to_string());
+            }
+            if s.what == "sound" && s.waves.is_empty() {
+                faults.insert("a sound with no wave".to_string());
+            }
+            used.extend(s.waves.iter().map(|w| effects.join(w)));
+        }
+        let (pictures, models) = made.files_drawn();
+        used.extend(pictures.iter().map(|p| p.file.as_str()).chain(models).map(|f| effects.join(f)));
+        for file in used.iter().filter(|f| !f.is_file()) {
+            let kind = file.extension().map_or_else(String::new, |x| x.to_string_lossy().into_owned());
+            faults.insert(format!("a {kind} file named and not there"));
+        }
+        (faults, used)
+    }
+
+    /// Every made file in a folder FR3D_MADE_MOVES names (`<it>/letsgo_effects/made`, a run of Setup's stages on the player's own
+    /// files with every gated move; skipped without it) is one the player takes: it reads; each step is named by the player and
+    /// lies within the move; every picture, model and sound it names is in the folder. One line a failed move with its causes,
+    /// then the moves by cause.
+    #[test]
+    fn every_made_move_of_a_named_folder_is_one_the_player_takes() {
+        let Some(root) = std::env::var_os("FR3D_MADE_MOVES") else { return };
+        let effects = std::path::PathBuf::from(root).join("letsgo_effects");
+        let sources = player_sources();
+        let mut made: Vec<(u32, std::path::PathBuf)> = std::fs::read_dir(effects.join("made"))
+            .expect("the made folder")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .filter_map(|p| Some((p.file_stem()?.to_str()?.parse().ok()?, p)))
+            .collect();
+        made.sort();
+        let (mut used, mut by_cause, mut failed) = (std::collections::BTreeSet::new(), std::collections::BTreeMap::new(), 0);
+        for (number, path) in &made {
+            let (faults, files) = faults_of(&effects, path, &sources);
+            used.extend(files);
+            if !faults.is_empty() {
+                failed += 1;
+                println!("move {number}: {}", faults.iter().map(String::as_str).collect::<Vec<_>>().join("; "));
+                for cause in faults {
+                    *by_cause.entry(cause).or_insert(0) += 1;
+                }
+            }
+        }
+        let bytes: u64 = used.iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len()).sum();
+        println!("{} made moves, {failed} fail; the {} files they are and name: {:.1} MB", made.len(), used.len(), bytes as f64 / 1e6);
+        for (cause, moves) in &by_cause {
+            println!("{moves} moves: {cause}");
+        }
+        assert!(!made.is_empty() && failed == 0, "{failed} of {} made moves fail", made.len());
+    }
+
+    /// The faults of a made-up made file are named, each once, and a whole one has none.
+    #[test]
+    fn the_folder_check_names_each_fault_of_a_made_file() {
+        let effects = std::env::temp_dir().join(format!("fr3d-made-check-{}", std::process::id()));
+        std::fs::create_dir_all(effects.join("made")).expect("a folder of the test's own");
+        let check = |name: &str, steps: &str| {
+            let path = effects.join("made").join(name);
+            std::fs::write(&path, format!(r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{steps}]}},"files":{{}}}}"#)).expect("written");
+            faults_of(&effects, &path, &player_sources()).0.into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(check("1.json", r#"{"at":1,"to":1,"do":"knock_back","who":1}"#), Vec::<String>::new());
+        let bad = r#"{"at":1,"to":1,"do":"no_such_step"},{"at":90,"to":90,"do":"knock_back"},{"at":2,"to":2,"do":"sound"},{"at":3,"to":3,"do":"sound","waves":["made/none.wav"]}"#;
+        assert_eq!(check("2.json", bad), ["a sound with no wave", "a step out of the move's length: knock_back", "a step the player does not name: no_such_step", "a wav file named and not there"]);
+        let _ = std::fs::remove_dir_all(&effects);
     }
 
     /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts

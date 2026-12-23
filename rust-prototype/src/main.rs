@@ -1470,6 +1470,7 @@ fn main() {
         .add_systems(Startup, letsgo_material::lowered_shader)
         // A made move's two-colour particles.
         .add_plugins(made_material::plugin())
+        .add_plugins(made_material::glow_plugin())
         .add_plugins(made_light::plugin())
         .add_systems(Startup, made_light::setup)
         .add_systems(Update, made_light::apply.after(made_play::draw))
@@ -1679,6 +1680,7 @@ fn main() {
         .add_systems(Update, move_look::models_on_look.after(move_look::body))
         .add_systems(Update, made_play::draw.after(battle_stage::camera).before(move_screen::update))
         .add_systems(Update, made_play::pose.after(made_play::draw))
+        .add_systems(Update, made_play::glow.before(letsgo_material::swap))
         // The screen's feedback of a made move (feedback.rs).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<feedback::FeedbackMaterial>::default())
         .add_systems(Startup, feedback::setup)

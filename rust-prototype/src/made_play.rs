@@ -2,13 +2,17 @@
 //! its particles as flat pictures turned to the camera, each laid on as its emitter says. Our look's pieces, shots and camera path stand aside for it
 //! (move_look.rs, battle_stage.rs).
 use super::made_light;
-use super::made_material::{Particle, TwoColour};
+use super::letsgo_material::LgSeen;
+use super::made_material::{Glow, Glowing, Particle, TwoColour};
+use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
 use super::{battle_director, battle_screen, battle_stage, models};
+use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
-use firered_native_prototype::made_move::{self, Anchor, Blend, Shot};
+use bevy::mesh::{Indices, PrimitiveTopology};
+use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
 
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
 pub(super) fn anchor_at(spot: Vec3, side: usize, height: f32, node: u32) -> Anchor {
@@ -51,6 +55,48 @@ pub(super) struct MadeModel {
     /// That motion's animation, where the model has one, and where that stands (seconds).
     clip: Option<(Handle<AnimationGraph>, AnimationNodeIndex)>,
     secs: f32,
+    /// Its materials that are drawn unshaded.
+    looks: HashMap<String, Look>,
+}
+
+/// Gives an effect model's unshaded materials their own drawing, ahead of the swap that would light them as a Pokemon's
+/// (the model's parts come with its scene, a few frames after it).
+pub(super) fn glow(
+    mut c: Commands,
+    models_up: Query<(Entity, &MadeModel)>,
+    children: Query<&Children>,
+    parts: Query<(&MeshMaterial3d<StandardMaterial>, &GltfMaterialName), Without<LgSeen>>,
+    standard: Res<Assets<StandardMaterial>>,
+    mut glows: ResMut<Assets<Glow>>,
+) {
+    for (root, model) in &models_up {
+        if model.looks.is_empty() {
+            continue;
+        }
+        for part in children.iter_descendants(root) {
+            let Ok((worn, name)) = parts.get(part) else { continue };
+            let (Some(look), Some(base)) = (made_move::look_in(&model.looks, &name.0), standard.get(&worn.0)) else { continue };
+            let cut = match base.alpha_mode {
+                AlphaMode::Mask(cut) => cut,
+                _ => 0.,
+            };
+            let glowing = Glowing {
+                colour: LinearRgba::from(base.base_color).to_vec4(),
+                rim: Vec3::from(look.rim).extend(look.power),
+                mode: Vec4::new(cut, if look.inner { 1. } else { 0. }, 0., 0.),
+            };
+            let glow = glows.add(Glow { glowing, picture: base.base_color_texture.clone(), alpha: base.alpha_mode });
+            c.entity(part).try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert((MeshMaterial3d(glow), LgSeen, bevy::light::NotShadowCaster));
+        }
+    }
+}
+
+/// A mesh particle's mesh for the renderer; it is lit by nothing, so it has no normals.
+fn particle_mesh(data: &made_move::MeshData) -> Mesh {
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.pos.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uv.clone())
+        .with_inserted_indices(Indices::U32(data.tris.clone()))
 }
 
 /// Holds each effect model's own animation at its step's moment: the players come with the scene, a few frames after it.
@@ -80,6 +126,8 @@ pub(super) fn pose(
 #[derive(Default)]
 pub(super) struct Made {
     quad: Option<Handle<Mesh>>,
+    /// The meshes of mesh particles, by particle file and emitter.
+    meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
     two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend), Handle<TwoColour>>,
 }
@@ -123,9 +171,9 @@ pub(super) fn draw(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Made>,
     mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeModel>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<MadeSprite>, Without<MadeTwo>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>)>,
     mut twos: ResMut<Assets<TwoColour>>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility), With<MadeTwo>>,
+    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), With<MadeTwo>>,
     mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut pokemon: Query<&mut models::Character>,
@@ -133,6 +181,7 @@ pub(super) fn draw(
     if !screen.active {
         made.materials.clear();
         made.two.clear();
+        made.meshes.clear();
     }
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
@@ -220,7 +269,8 @@ pub(super) fn draw(
                 let path = format!("letsgo_effects/{}", s.file);
                 let clip = s.secs.map(|_| motion(&s.file, s.clip));
                 let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(path));
-                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.) }, SceneRoot(scene), place, made_light::Lit(s.light)));
+                let looks = m.looks(&s.file);
+                c.spawn((MadeModel { handle: s.handle, file: s.file, motion: s.clip, clip, secs: s.secs.unwrap_or(0.), looks }, SceneRoot(scene), place, made_light::Lit(s.light)));
             }
         }
     }
@@ -231,12 +281,20 @@ pub(super) fn draw(
     let mut entities = live.iter_mut();
     let mut entities_two = live_two.iter_mut();
     for s in m.sprites(frame, anchor) {
-        let Some(picture) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)).and_then(|e| e.picture.as_ref()) else { continue };
+        let Some(emitter) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
+        let Some(picture) = emitter.picture.as_ref() else { continue };
         let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
         if step[3] == 0 {
             continue;
         }
-        let place = Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) };
+        // A sprite faces the eye; a mesh lies as it was made and turns about the upright.
+        let (shape, place) = match &emitter.mesh {
+            Some(data) => (
+                made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
+                Transform { translation: Vec3::from(s.pos), rotation: Quat::from_rotation_y(s.turn), scale: Vec3::splat(s.size[0]) },
+            ),
+            None => (quad.clone(), Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) }),
+        };
         // Two colours are laid on by the own material; subtracting and multiplying ones keep their one colour.
         if let Some(second) = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) {
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
@@ -254,13 +312,14 @@ pub(super) fn draw(
                 })
                 .clone();
             match entities_two.next() {
-                Some((_, mut transform, mut worn, mut seen)) => {
+                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
                     *transform = place;
                     worn.0 = material;
+                    drawn.0 = shape;
                     *seen = Visibility::Visible;
                 }
                 None => {
-                    c.spawn((MadeSprite, MadeTwo, Mesh3d(quad.clone()), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                    c.spawn((MadeSprite, MadeTwo, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
                 }
             }
             continue;
@@ -292,20 +351,21 @@ pub(super) fn draw(
             })
             .clone();
         match entities.next() {
-            Some((_, mut transform, mut worn, mut seen)) => {
+            Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
                 *transform = place;
                 worn.0 = material;
+                drawn.0 = shape;
                 *seen = Visibility::Visible;
             }
             None => {
-                c.spawn((MadeSprite, Mesh3d(quad.clone()), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                c.spawn((MadeSprite, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
             }
         }
     }
-    for (_, _, _, mut seen) in entities {
+    for (_, _, _, mut seen, _) in entities {
         *seen = Visibility::Hidden;
     }
-    for (_, _, _, mut seen) in entities_two {
+    for (_, _, _, mut seen, _) in entities_two {
         *seen = Visibility::Hidden;
     }
 }

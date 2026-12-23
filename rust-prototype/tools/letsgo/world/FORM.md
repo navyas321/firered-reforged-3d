@@ -13,7 +13,7 @@ All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `as
 | `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
 | `models/<zone>.glb` | world maker | the zone's model |
 | `models/<zone>.anim.json` | world maker | if the zone's source moves its materials: the game's scene animation file (`scene_anim.rs`: `frames`, `fps`, `materials`), naming only materials `models/<zone>.glb` wears |
-| `models/<zone>.json` | world maker | if the maker places shared pieces or has tops to say: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}], "tops": [[x, z, h]]}`. `tops` (absent when none): each shut cell the model has a flat face over, 0.1 to 1.5 cells above its floor, with the highest one's height in hundredths of a cell: where a FireRed thing on furniture stands |
+| `models/<zone>.json` | world maker | if the maker places shared pieces or has tops to say: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}], "tops": [[x, z, h]]}`. `sea` (absent when none): the sides of an outdoor zone that end in water with nothing past them, a list of the words `north`, `south`, `west`, `east`, each once, in that order: `"sea": ["south", "east"]`. It is the one key the game reads for this: for each side named it carries the zone's water sheet on from that whole edge (`north`: z = 0; `south`: z = `height`; `west`: x = 0; `east`: x = `width`, in the zone's cells, x east and z south) out to the horizon, at the sheet's own level; two named sides that meet take the corner between them too. Ground carried past an open side is among `pieces`. `tops` (absent when none): each shut cell the model has a flat face over, 0.1 to 1.5 cells above its floor, with the highest one's height in hundredths of a cell: where a FireRed thing on furniture stands |
 | `models/<zone>.json`, a piece with `"gate": [[x, z], ...]` | world maker | a gate that is a thing of the zone: the piece stands while one of those cells is shut and is not drawn when all are open; no layer row is needed. A gate built into `models/<zone>.glb` cannot be opened: it is made a piece |
 | `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 
@@ -110,6 +110,8 @@ an id stays the same from one making to the next. `cell` of a spot may be blocke
 `{"format": 1, "sets": {"<name>": {"ambient": [[r, g, b], x4], "directed": [{"color": [r, g, b], "toward": [x, y, z]}, x4],
 "shadow": {"color": [r, g, b], "toward": [x, y, z]}}}}`. `toward` is the way the light travels, a unit vector in the zone's
 directions. A material picks one of the four by its light number.
+
+An added room's zone file also says `tileset`: FireRed's second tileset of the place (`pokemon_center`, `mart`, `generic_building_1`...), by which the maker chooses the room's walls (dress.json `room_sets`).
 
 ## The layers' part: `layers/<zone>.json` (seat 3, `tools/letsgo/layers/plan.py`)
 What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.

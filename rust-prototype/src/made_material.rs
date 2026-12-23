@@ -3,9 +3,10 @@
 //! name this mix (first times the picture plus second times one less the picture); for Let's Go's it is what their two-channel
 //! masks suggest, not read.
 use bevy::asset::uuid_handle;
-use bevy::pbr::{Material, MaterialPlugin};
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
 use bevy::shader::{Shader, ShaderRef};
 
 const SHADER: Handle<Shader> = uuid_handle!("2f8a6d51-7c34-4b0e-9d18-5a63c2e91b47");
@@ -58,10 +59,83 @@ impl Material for TwoColour {
     fn alpha_mode(&self) -> AlphaMode {
         if self.particle.added.x > 0.5 { AlphaMode::Add } else { AlphaMode::Blend }
     }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // A mesh particle is seen from both sides.
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
+}
+
+const GLOW_SHADER: Handle<Shader> = uuid_handle!("b3d07c19-5a4e-4f86-a2c1-8e7f04d9a6b2");
+
+const GLOW_WGSL: &str = r#"
+#import bevy_pbr::forward_io::VertexOutput
+#import bevy_pbr::mesh_view_bindings::view
+
+struct Glow { colour: vec4<f32>, rim: vec4<f32>, mode: vec4<f32> };
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> p: Glow;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var picture: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var picture_sampler: sampler;
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    var colour = p.colour;
+#ifdef VERTEX_UVS_A
+    colour = colour * textureSample(picture, picture_sampler, in.uv);
+#endif
+    if (colour.a < p.mode.x) {
+        discard;
+    }
+    let facing = abs(dot(normalize(in.world_normal), normalize(view.world_position - in.world_position.xyz)));
+    let edge = pow(clamp(select(1.0 - facing, facing, p.mode.y > 0.5), 0.0, 1.0), p.rim.w);
+    return vec4<f32>(colour.rgb + p.rim.rgb * edge, colour.a);
+}
+"#;
+
+#[derive(Clone, Debug, ShaderType)]
+pub(super) struct Glowing {
+    pub colour: Vec4,
+    /// The colour added at the edge; w: how fast it falls off.
+    pub rim: Vec4,
+    /// x: the alpha under which nothing is drawn; y above a half: the rim lights where the surface faces the eye instead.
+    pub mode: Vec4,
+}
+
+/// An effect model's unshaded material (made_move.rs, `Look`): its own colour and picture, and a light on its edge.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub(super) struct Glow {
+    #[uniform(0)]
+    pub glowing: Glowing,
+    #[texture(1)]
+    #[sampler(2)]
+    pub picture: Option<Handle<Image>>,
+    pub alpha: AlphaMode,
+}
+
+impl Material for Glow {
+    fn fragment_shader() -> ShaderRef {
+        GLOW_SHADER.into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha
+    }
+
+    fn specialize(_: &MaterialPipeline, descriptor: &mut RenderPipelineDescriptor, _: &MeshVertexBufferLayoutRef, _: MaterialPipelineKey<Self>) -> Result<(), SpecializedMeshPipelineError> {
+        // Both sides are drawn, as the models' flat parts want (made_light.rs).
+        descriptor.primitive.cull_mode = None;
+        Ok(())
+    }
 }
 
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "made_two_colour.wgsl"));
+    let _ = shaders.insert(GLOW_SHADER.id(), Shader::from_wgsl(GLOW_WGSL, "made_glow.wgsl"));
+}
+
+pub(super) fn glow_plugin() -> MaterialPlugin<Glow> {
+    MaterialPlugin::<Glow>::default()
 }
 
 pub(super) fn plugin() -> MaterialPlugin<TwoColour> {
