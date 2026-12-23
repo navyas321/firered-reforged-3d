@@ -196,13 +196,12 @@ On a PlayStation controller, Cross, Circle, Square and Triangle stand for A, B, 
 Each version's changes are in its [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest). Coming:
 
 - **A real world:** Let's Go's scenery on the last places drawn in plain blocks or built from simple pieces, and Let's Go's own buildings where another place's stand in.
-- **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
 
 ## Known problems
 
 **What doesn't work yet?**
 
-- The quest log is coming in a later version.
+- The quest log does not note everything yet: a change in your party's order, what you do at a PC, field moves and some first visits are missing.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

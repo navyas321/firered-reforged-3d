@@ -114,7 +114,7 @@ def coming_problem(text):
     return None
 
 
-assert len(readme_coming()) == 2, 'the README has two coming lines'
+assert readme_coming(), 'the README has a coming line'
 assert coming_problem("x\n### What's coming\n\n" + '\n'.join(readme_coming()) + '\n') is None
 assert 'no line about fix releases' in coming_problem("x\n### What's coming\n\n- **Fix releases** keep going until every known problem is fixed.\n" + '\n'.join(readme_coming()) + '\n')
 assert 'word for word' in coming_problem("x\n### What's coming\n\n- one\n- two\n")
