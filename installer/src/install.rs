@@ -2156,6 +2156,8 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // folder when one of its two groups is made and the other kept.
             cx.mark("Let's Go: copying what the game has now, for the scripts to run over");
             cx.activity("Reading what the game already has", None);
+            let clear_scenery = clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts);
+            let clear_rooms = made("letsgo_rooms") && plan.rooms.is_none();
             for (folder, needed) in [("letsgo", writes_letsgo || made("letsgo_people")), ("models", made("letsgo_people") != made("letsgo_pokemon"))] {
                 let have = dir.join("assets").join(folder);
                 if needed && have.is_dir() && !(went_on && folder == "letsgo") {
@@ -2176,7 +2178,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
             // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
             if !went_on {
-                clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref(), &plan.scripts), made("letsgo_rooms") && plan.rooms.is_none())
+                clear_made(&assets.join("letsgo"), clear_scenery, clear_rooms)
                     .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
             }
         }
