@@ -18,9 +18,9 @@ def firered(name, door_to, npcs=()):
     return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0] * 20, "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
-def world(tmp_path, arrive=(2, 2), field=None, coords=()):
+def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=()):
     put(tmp_path / "rows" / "made001.json", {"zone": "made001", "firered": "made_town", "from": "made_house", "rows": []})
-    put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": []})
+    put(tmp_path / "rows" / "made002.json", {"zone": "made002", "firered": "made_house", "from": "made_town", "rows": list(rows)})
     put(tmp_path / "lg" / "zones" / "made001.json", made_zone("made001", "made002", list(arrive), [{"id": "made001:a:0", "kind": "a", "cell": [1, 1]}]))
     put(tmp_path / "lg" / "zones" / "made002.json", made_zone("made002", "made001", [2, 2]))
     fr = [firered("made_town", "made_house"), firered("made_house", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])]
@@ -48,7 +48,7 @@ def test_the_anchored_cells_are_written_a_file_a_zone(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": [],
-                    "triggers": [], "walks": [], "named": []}
+                    "triggers": [], "walks": [], "named": [], "stands": []}
 
 
 def test_the_walks_and_the_lines_are_laid_with_the_places(tmp_path):
@@ -68,3 +68,12 @@ def test_a_rows_file_without_from_takes_the_places_first_way_into_the_table(tmp_
     assert plan.come_from(fr, {"made_house": "made002", "made_road": "made003"}) == "made_house"
     assert plan.come_from(fr, {"made_road": "made003"}) == "made_road"
     assert plan.come_from(fr, {}) is None
+
+
+def test_a_made_stand_is_a_blocked_cell_the_maker_is_told_of(tmp_path):
+    got = world(tmp_path, rows=[{"event": "npc:1", "cell": [3, 1], "stand": "small stand, made"}])
+    house = got.places["made_house"]
+    assert house.anchored.cells["npc:1"] == (3, 1) and house.stands == [(3, 1)]
+    assert house.faults == []
+    plan.write(got, str(tmp_path / "lg"))
+    assert json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))["stands"] == [[3, 1]]

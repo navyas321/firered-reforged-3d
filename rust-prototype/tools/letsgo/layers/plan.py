@@ -21,6 +21,7 @@ class Place(NamedTuple):
     triggers: list
     walks: list
     named: list
+    stands: list  # cells a row puts a made stand on (seat 2 makes it): blocked, with a thing on it
 
 
 class Plan(NamedTuple):
@@ -69,6 +70,8 @@ def run(folder, firered, rows=alias.ROWS, field=None):
             not_made.append("%s (%s)" % (name, zone_id))
             continue
         zone = zone_form.zone(data[zone_id])
+        stands = sorted(tuple(r["cell"]) for r in file["rows"] if r.get("stand"))
+        zone["walked"] -= set(stands)
         walked, ledges = zone_form.fr_grid(place)
         fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = zone_form.entrance(zone, table.zone_of.get(source))
@@ -78,7 +81,7 @@ def run(folder, firered, rows=alias.ROWS, field=None):
         triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
         faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
         laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-        places[name] = Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named)
+        places[name] = Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands)
     return Plan(places, _door_faults(data), alias.hand_rows(table), not_made)
 
 
@@ -88,7 +91,8 @@ def write(got, folder):
     for name, p in got.places.items():
         made = {"format": 1, "zone": p.zone, "firered": name, "cells": {k: list(v) for k, v in sorted(p.anchored.cells.items())},
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
-                "triggers": p.triggers, "walks": p.walks, "named": p.named}
+                "triggers": p.triggers, "walks": p.walks, "named": p.named,
+                "stands": [list(c) for c in p.stands]}
         with open(os.path.join(folder, "layers", p.zone + ".json"), "w", encoding="utf-8") as f:
             json.dump(made, f)
 

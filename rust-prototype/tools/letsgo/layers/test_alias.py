@@ -42,6 +42,6 @@ def test_wave_0s_table_is_six_places():
 def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
     table = alias.read(alias.ROWS)
     lab = table.files["t001r0301"]["rows"]
-    assert [r["event"] for r in lab if "event" in r] == ["npc:5", "npc:6", "npc:7"], "the three balls, on Oak's table"
+    assert [r["event"] for r in lab if "event" in r] == ["npc:5", "npc:6", "npc:7", "npc:9", "npc:10"], "the three balls at the table, the two POKeDEXes on the desk (D-1528)"
     assert [r["walk"] for r in lab if "walk" in r] == ["PalletTown_ProfessorOaksLab_Movement_OakEnter"]
-    assert alias.hand_rows(table) == 4 <= 10
+    assert alias.hand_rows(table) == 6 <= 10
