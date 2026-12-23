@@ -565,24 +565,22 @@ pub(super) fn play_machines(field: Option<Res<super::field_screen::Field>>, mut 
     *was = heals;
 }
 
-/// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
-const AT_DOOR: f32 = 1.2;
-
-/// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
-/// out of the way.
+/// A door's leaf shuts the doorway but while the player walks in or out through it, as FireRed's door: one with a motion swings or
+/// slides open and back, one without is taken out of the way.
 pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
     mut players: Query<(&mut AnimationPlayer, &LeafNode)>, clips: Option<Res<Assets<AnimationClip>>>) {
-    let at = Vec2::new(s.displayed.x, s.displayed.z);
+    use firered_native_prototype::door_anim::Door;
     for (e, leaf, mut visibility) in &mut leaves {
-        let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        let door = s.game.door_moving(&|c| leaf.cells.contains(&c));
+        let opening = matches!(door, Door::Opening(_) | Door::Open);
         let Some(motion) = &leaf.motion else {
-            visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+            visibility.set_if_neq(if door != Door::Closed { Visibility::Hidden } else { Visibility::Inherited });
             continue;
         };
         let end = clips.as_ref().and_then(|all| all.get(motion)).map_or(f32::INFINITY, |clip| clip.duration());
         for part in children.iter_descendants(e) {
             if let Ok((mut player, node)) = players.get_mut(part) {
-                swing(&mut player, node.0, near, end);
+                swing(&mut player, node.0, opening, end);
             }
         }
     }
