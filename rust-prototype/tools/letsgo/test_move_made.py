@@ -379,3 +379,25 @@ def test_a_cut_alpha_holds_no_move():
 def test_setup_makes_every_move_the_gate_passes():
     """A move plays as its own game made it, with that game's sounds, only where Setup made it: every move with nothing left out."""
     assert made.SETUP_MOVES == 'gated'
+
+
+def test_as_shipped_a_passing_move_is_made_and_a_held_one_keeps_our_look(tmp_path):
+    """The switch as Setup has it: 45 has nothing left out and is made; 46 has a record nobody reads, so no file is written for it and the
+    player plays our look."""
+    from test_move_lg import record, timeline
+    waza = tmp_path / 'waza'
+    (waza / 'sequence').mkdir(parents=True)
+    for number, data in ((45, timeline(record(30, 30, 10, 0x14, (0, 41)))), (46, timeline(record(5, 5, 1, 0x1b, (1,))))):
+        (waza / 'sequence' / ('ew%03d.bseq' % number)).write_bytes(data)
+    out = tmp_path / 'out'
+    assert made.make(str(waza), str(out), {'particles': {}, 'models': {}, 'moves': {'45': {}, '46': {}}}) == [45]
+    assert sorted(p.name for p in (out / 'made').glob('*.json')) == ['45.json']
+
+
+def test_setup_has_a_row_for_each_games_moves():
+    """Setup makes a finished install's moves again only where a row says the stage changed."""
+    recipes = os.path.join(os.path.dirname(__file__), '..', '..', '..', 'installer', 'recipes')
+    for group, row, areas in (('letsgo_effects', 'moves-all-gated', 'all'), ('bdsp_pokemon', 'moves-all-gated-bd', ['moves'])):
+        with open(os.path.join(recipes, group, row + '.json'), encoding='utf-8') as f:
+            r = json.load(f)
+        assert (r['id'], r['areas'], r['at']) == (row, areas, '2.0.0')
