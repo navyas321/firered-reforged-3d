@@ -1312,6 +1312,8 @@ pub(super) struct Player {
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
     pub fading_in: bool,
+    /// What the battle has told the camera's answer so far, oldest first (battle_camera.rs `Answer`; the stage hears each once).
+    pub answered: Vec<firered_native_prototype::battle_camera::Cue>,
     /// The player has chosen at least once: the opening is over (`OPENING_LINE_SECS` no longer holds a line).
     turns_begun: bool,
     /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
@@ -1667,6 +1669,10 @@ impl Player {
             (false, _) => &[1],
         }
     }
+    /// Nothing moves on until the player does: the command menu, a page or box that waits for a button, or nothing left to play.
+    pub fn waits_for_the_player(&self) -> bool {
+        self.idle_or_done() || self.waiting_for_button() || self.choosing()
+    }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
@@ -1919,7 +1925,25 @@ impl Player {
             self.shot = Some(Shot { weights, mods, amount, side, target, swing: 0. });
         }
     }
+    /// What the beat tells the camera's answer (`answered`).
+    fn tell(&mut self, beat: &Beat) {
+        use firered_native_prototype::battle_camera::Cue;
+        let foe = |side: usize| side & 1 == 1;
+        let cue = match beat {
+            Beat::MoveLook { side, plays: true, .. } => Cue::Acts { foe: foe(*side) },
+            // (a Pokemon that is away is not shown being hit: `apply`)
+            Beat::Act(Act::Hit { side }) if !self.held_gone[*side] => Cue::Hit { foe: foe(*side) },
+            Beat::Act(Act::Faint { .. }) => Cue::Falls,
+            Beat::Recall(side, _) => Cue::Switch { foe: foe(*side) },
+            Beat::Click => Cue::Caught,
+            Beat::Choose => Cue::Menu,
+            _ => return,
+        };
+        self.answered.push(cue);
+    }
+
     fn apply(&mut self, beat: Beat) {
+        self.tell(&beat);
         match beat {
             // ML-5: the look begins: the attacker's clip (what Act::Attack asks of the stage), the move's own sounds and the look's
             // own clock, which runs on whatever beat is playing (the engine's hit starts at its hit frame, not at the look's end).
@@ -2250,6 +2274,9 @@ impl Player {
                 match self.queue.pop_front() {
                     Some(b) if b.instant() => self.apply(b),
                     next => {
+                        if let Some(b) = &next {
+                            self.tell(b);
+                        }
                         self.current = next;
                         break;
                     }
@@ -5324,6 +5351,26 @@ RATTATA") } else { name.to_string() };
         assert!((ACT_MAX_SECS..ACT_MAX_SECS + 0.1).contains(&t), "{t}");
     }
 
+    /// The battle sends the camera its cues as its beats come up: a move's start names the one who acts, the hit the one hit, then a
+    /// faint, and the command menu; a side is a foe by its number (a double's battlers 1 and 3).
+    #[test]
+    fn a_move_s_start_and_its_hit_send_the_camera_their_cues() {
+        use firered_native_prototype::battle_camera::Cue;
+        for (user, hit) in [(0, 1), (3, 2)] {
+            let mut p = Player::default();
+            p.begin(vec![
+                Beat::MoveLook { side: user, target: hit, move_id: "MOVE_TACKLE".into(), class: AttackClass::Physical, at_self: false, plays: true, charging: false, turn: 0, size: 1 },
+                Beat::Act(Act::Hit { side: hit }),
+                Beat::Act(Act::Faint { side: hit }),
+                Beat::Choose,
+            ]);
+            for _ in 0..120 {
+                p.step(1. / 60., false, false);
+            }
+            assert_eq!(p.answered, [Cue::Acts { foe: user & 1 == 1 }, Cue::Hit { foe: hit & 1 == 1 }, Cue::Falls, Cue::Menu]);
+        }
+    }
+
     /// A bar runs at FireRed's pace and the number follows it: 100 HP down to 40 is 60 frames, one HP a frame, and
     /// holding confirm changes nothing.
     #[test]
@@ -5494,6 +5541,16 @@ RATTATA") } else { name.to_string() };
     /// The camera is the row's (ML-5) and what ends a look gives back the view the battle had: a look on the user alone keeps the attack's
     /// side view while it plays and, cut by another beat (a switch, here) or ended, the view returns; a look that lands on the target
     /// holds both Pokemon and the view returns the same way.
+    #[test]
+    fn the_command_menu_is_waiting_for_the_player() {
+        let mut p = Player::default();
+        p.current = Some(Beat::Choose);
+        assert!(p.waits_for_the_player(), "the buttons are up");
+        p.current = Some(Beat::Recall(0, 4));
+        assert!(!p.waits_for_the_player(), "a beat that plays");
+        assert!(Player::default().waits_for_the_player(), "nothing left to play");
+    }
+
     #[test]
     fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
         let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 };

@@ -227,6 +227,9 @@ struct ArcState {
     /// The arc's own clock and how fast it runs now (0 to 1: eased in over two seconds after it stopped).
     t: f32,
     speed: f32,
+    /// The wide view's answer to the battle, and how many of the director's cues it has heard.
+    answer: battle_camera::Answer,
+    heard: usize,
 }
 
 impl StageState {
@@ -1867,13 +1870,35 @@ pub(super) fn camera(
         None if holds => 0.,
         None => battle_camera::arc_degrees(state.arc.t, far),
     };
+    // The wide view answers the battle (design 2.0.0 section 11, B): a lean toward the one who acts, closer for a faint or a catch,
+    // never outside the arc the table allows nor faster than it.
+    let cues = &director.player.answered;
+    if state.arc.heard > cues.len() {
+        state.arc.heard = 0; // another battle: the director began again
+        state.arc.answer = Default::default();
+    }
+    for cue in &cues[state.arc.heard..] {
+        state.arc.answer.cue(*cue);
+    }
+    state.arc.heard = cues.len();
+    let (degrees, share) = if pin.is_none() && !holds && !keep_wide {
+        let arc = &mut state.arc;
+        let table = &arc.table;
+        arc.answer.frame(dt, degrees, far, |share| {
+            let (eye, look) = arc_view(table, layout, degrees, share - 1., &subjects);
+            fits(eye, look, &subjects, cards.as_ref())
+        })
+    } else {
+        (degrees, 1.)
+    };
     // With no room for an arc the distance breathes by three percent over sixteen seconds (BC-4).
     let breath = if far > 0. { 0. } else { battle_camera::BREATH * 0.5 * (1. - (std::f32::consts::TAU * state.arc.t / battle_camera::BREATH_SECS).cos()) };
+    let breath = (1. + breath) * share - 1.;
     let (eye, look) = arc_view(&state.arc.table, layout, degrees, breath, &subjects);
     let (mut eye, mut look) = (eye, look);
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
-        let part = camera_measure::part_of(moving, director.player.idle_or_done() || director.player.waiting_for_button());
+        let part = camera_measure::part_of(moving, director.player.waits_for_the_player());
         if let Some((part, seen)) = state.measure.frame(dt, degrees, part) {
             say_measured(&state, layout.double, &part, seen);
         }
