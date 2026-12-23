@@ -1603,3 +1603,10 @@ def test_a_lone_mound_of_icefall_wears_a_seafoam_rock_on_the_floor(tmp_path):
     assert rows[0]['at'] == [2.5, -0.25, 2.5] and rows[0]['scale'] == [0.5, 0.5, 0.5]
     assert make_zone.floored(cells, taken)[2] == '#...#'
     assert make_zone.mounds(zone, 'cave', Pieces(), lambda line: None) == ([], set(), set())
+
+
+def test_the_two_rooms_door_and_escalator_have_their_let_s_go_piece_on_fire_red_s_cells():
+    with open(make_zone.DRESS, encoding='utf-8') as f:
+        rows = json.load(f)['furnished']
+    assert [(r['from'], r['cells'], r.get('turn')) for r in rows['two_island_game_corner'] if r['part'] == 'door01_t007r0401'] == [('t007r0401', [5, 1, 1, 0], 270)]
+    assert [(r['from'], r['cells']) for r in rows['one_island_center'] if r['part'] == 'stairsup_1'] == [('t011r0402', [0, 4, 2, 3])]
