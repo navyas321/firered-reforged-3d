@@ -386,6 +386,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::SaveQuestion => match button {
+            B::RightTrigger2 => vec![super::team_screen::NICKNAME_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             // SAVE's save to write (H-6): LB and RB, as Q and E.
@@ -406,6 +407,8 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::StartMenu => match button {
+            // RT: the HELP SYSTEM, FireRed's R button (help_screen::over_screens).
+            B::RightTrigger2 => vec![super::team_screen::NICKNAME_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::Backspace],
             B::West => vec![KeyCode::KeyT],
@@ -449,6 +452,7 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             _ => vec![],
         },
         Ctx::Boxes => match button {
+            B::RightTrigger2 => vec![super::team_screen::NICKNAME_KEY],
             B::South => vec![KeyCode::Space],
             B::East => vec![KeyCode::ShiftLeft],
             B::LeftTrigger => vec![KeyCode::KeyQ],
@@ -594,7 +598,10 @@ pub(super) fn context(
     team: &super::team_screen::Team,
     page_waits: bool,
 ) -> Ctx {
-    if p.menu {
+    if menu.help_showing {
+        // the HELP SYSTEM is up over whatever it was opened on: the directions, A and B
+        Ctx::List { back: true, direct: false }
+    } else if p.menu {
         Ctx::Menu
     } else if launcher.asking() {
         // The launcher's questions and RETURN TO TITLE's, as SAVE's: B and Menu never answer YES.
