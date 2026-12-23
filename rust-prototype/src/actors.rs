@@ -95,7 +95,7 @@ impl Map {
             return Ok(Some((from, facing)));
         }
         line.sort_by_key(|c| ((c.0 - ahead.0).abs() + (c.1 - ahead.1).abs(), c.1, c.0));
-        Ok(line.iter().find_map(|at| [facing, NORTH, SOUTH, WEST, EAST].into_iter().map(|d| (Cell(at.0 - d.0, at.1 - d.1), d)).find(|(stand, _)| walked(*stand) && !line.contains(stand))))
+        Ok(line.iter().find_map(|at| [facing, NORTH, SOUTH, WEST, EAST].into_iter().map(|d| (Cell(at.0 - d.0, at.1 - d.1), d)).find(|(stand, _)| walked(*stand) && !line.contains(stand) && !self.objects.iter().any(|o| o.at == *stand && o.here(state)))))
     }
     /// The object a drawn person is: by local id, else by cell and script (the exploration fixture).
     pub fn object_of(&self, n: &Npc) -> Option<&Object> {
