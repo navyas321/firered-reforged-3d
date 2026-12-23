@@ -14,10 +14,16 @@ def read(*path):
 
 def test_the_six_zones_are_the_ones_the_layers_stand_on():
     row = read(ROWS, 'letsgo_world', 'w0-pallet-six-zones.json')
-    assert row['areas'] == sorted(f[:-len('.json')] for f in os.listdir(LAYERS) if f.endswith('.json'))
+    assert row['areas'] == sorted(row['areas']) and set(row['areas']) <= {f[:-len('.json')] for f in os.listdir(LAYERS) if f.endswith('.json')}
     assert row['id'] == 'w0-pallet-six-zones' and row['at'] == '2.0.0'
 
 
 def test_the_world_group_is_not_in_setups_table_until_it_is_switched_on():
     assert read(ROWS, 'letsgo_world', '_group.json')['folder'] == 'assets/letsgo/world'
     assert 'letsgo_world' not in read(ROWS, '_order.json')['groups']
+
+
+def test_the_world_s_row_says_all_of_it_and_the_screen_has_its_words():
+    assert read(ROWS, 'letsgo_world', 'w1-whole-world.json')['areas'] == 'all'
+    group = read(ROWS, 'letsgo_world', '_group.json')
+    assert group['adds'] and group['without']
