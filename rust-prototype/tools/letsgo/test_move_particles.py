@@ -492,3 +492,13 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
         assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
                                  'world': True, 'dies': True, 'inherit': True}, tag
+
+
+def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
+    """The world's effects (a torch, a mist) stand for good: one burst every `every` frames with no end."""
+    on = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', on), on)
+    assert (e['loop'], e['every'], e['duration']) == (True, 6, 6)
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', once), once)
+    assert 'loop' not in e and e['duration'] == 30
