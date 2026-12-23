@@ -36,6 +36,31 @@ pub fn queue_bag_use(events: &mut Vec<(u16, Vec<u16>)>, item: u16, section: u8) 
     }
 }
 
+/// The party's order was switched from its card (party_menu.c SetSwitchedPartyOrderQuestLogEvent).
+pub fn party_order(first: u16, second: u16) -> (u16, Vec<u16>) {
+    let _ = (first, second);
+    (0, Vec::new())
+}
+
+/// A Pokemon put somewhere in the PC (pokemon_storage_system_tasks.c, SetPCUsedQuestLogEvent's table). A place is a box's number, or None for the party; `moved` is the
+/// species in hand, `there` the one it changes places with. None where FireRed tells nothing: a change of places inside the party.
+pub fn box_event(from: Option<u8>, to: Option<u8>, moved: u16, there: Option<u16>) -> Option<(u16, Vec<u16>)> {
+    let _ = (from, to, moved, there);
+    None
+}
+
+/// The key item FireRed tells when it first comes to hand (item.c AddBagItem); the map section is filled where it is told (`with_section`).
+pub fn story_item(item: u16) -> Option<(u16, Vec<u16>)> {
+    let _ = item;
+    None
+}
+
+/// The words of a queued event, with the map section of where the player stands for those that carry it. None: not told here (the TOWN MAP outside the rival's house).
+pub fn with_section(id: u16, words: &[u16], map: &str, section: u8) -> Option<Vec<u16>> {
+    let _ = (id, map, section);
+    Some(words.to_vec())
+}
+
 /// A held item moved between the bag, the party and the PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
@@ -229,6 +254,34 @@ mod tests {
 
     fn sec(map: &str) -> u8 {
         u8::try_from(map.len()).unwrap() // a stand-in section that differs per map
+    }
+
+    #[test]
+    fn a_switch_of_the_partys_order_and_what_the_pc_does_with_a_pokemon_are_told_as_fire_red_words_them() {
+        assert_eq!(party_order(1, 4), (ev::SWITCHED_PARTY_ORDER, vec![1, 4]));
+        // deposited, withdrawn, moved within a box and to another
+        assert_eq!(box_event(None, Some(2), 1, None), Some((ev::DEPOSITED_MON_PC, vec![1, 2])));
+        assert_eq!(box_event(Some(3), None, 1, None), Some((ev::WITHDREW_MON_PC, vec![1, 3])));
+        assert_eq!(box_event(Some(1), Some(1), 16, None), Some((ev::MOVED_MON_WITHIN_BOX, vec![16, 1])));
+        assert_eq!(box_event(Some(1), Some(2), 16, None), Some((ev::MOVED_MON_BETWEEN_BOXES, vec![16, 1 | (2 << 8)])));
+        // changes of places: the one in the box is named first
+        assert_eq!(box_event(Some(1), Some(1), 1, Some(4)), Some((ev::SWITCHED_MONS_WITHIN_BOX, vec![4, 1, 1])));
+        assert_eq!(box_event(Some(1), Some(2), 1, Some(4)), Some((ev::SWITCHED_MONS_BETWEEN_BOXES, vec![1, 4, 1 | (2 << 8)])));
+        assert_eq!(box_event(Some(6), None, 1, Some(4)), Some((ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![1, 4, 6])));
+        assert_eq!(box_event(None, Some(6), 1, Some(4)), Some((ev::SWITCHED_PARTY_MON_FOR_PC_MON, vec![4, 1, 6])));
+        assert_eq!(box_event(None, None, 1, Some(4)), None);
+        assert_eq!(box_event(Some(1), Some(1), 0, None), None, "nothing in hand");
+    }
+
+    #[test]
+    fn a_story_item_and_a_first_arrival_carry_the_map_section_of_where_they_happen() {
+        assert_eq!(story_item(360), Some((ev::OBTAINED_STORY_ITEM, vec![360, 0])));
+        assert_eq!(story_item(13), None, "a POTION is no story");
+        assert_eq!(with_section(ev::OBTAINED_STORY_ITEM, &[360, 0], "cerulean_bike_shop", 3), Some(vec![360, 3]));
+        assert_eq!(with_section(ev::OBTAINED_STORY_ITEM, &[361, 0], "rival_home", 0), Some(vec![361, 0]));
+        assert_eq!(with_section(ev::OBTAINED_STORY_ITEM, &[361, 0], "viridian", 1), None, "the TOWN MAP is told only where DAISY gives it");
+        assert_eq!(with_section(ev::ARRIVED, &[0], "viridian", 1), Some(vec![1]));
+        assert_eq!(with_section(ev::USED_ITEM, &[13, 4, 0xFFFF], "viridian", 1), Some(vec![13, 4, 0xFFFF]));
     }
 
     #[test]
