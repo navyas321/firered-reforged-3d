@@ -222,3 +222,23 @@ def test_a_triangle_is_tried_only_against_the_made_edges_whose_band_it_could_lie
     assert len(tried) <= 8, len(tried)
     del tried[:]
     assert shore.drop_behind(wall[1], edges) == 0 and not tried, 'a wall far from every edge is tried against none'
+
+
+def test_a_made_face_asks_only_the_walls_beside_it_for_one_that_rises(monkeypatch):
+    """Setup's water step (owner 12-22): every made face of a map was tried against every steep triangle of it (Route 23: 24 x 160 cells)."""
+    rows = ['........................'] * 2 + ['....WWWWWWWW............'] * 150 + ['........................'] * 8
+    # walls all over the land, and on the water's west side (the line x = 3.5 of the shore) walls that rise from 0.3 over it
+    walls = [((x, -1.0, z), (x, 0.0, z + 0.2), (x, 0.0, z)) for x in (15.0, 18.0, 21.0) for z in [k * 0.2 for k in range(800)]]
+    rising = [((3.4, -0.4, z), (3.4, 2.0, z + 0.9), (3.4, 2.0, z)) for z in (20.0, 71.0)]
+    monkeypatch.setattr(shore, '_walls', lambda files: list(walls + rising))
+    tried = []
+    real = shore._side_pieces
+    monkeypatch.setattr(shore, '_side_pieces', lambda e, tri, top: tried.append(1) or real(e, tri, top))
+    got = run_plan(rows, scene('big', tops=[('soil05_com', (0, 0))]), land_of(rows, 'soil05_com'), lift=[((3, 20), 0.4), ((3, 71), 0.4)])
+    made = [e for e in got['edges'] if e['source'] == 'made']
+    assert len(made) > 300, len(made)
+    assert any(max(e['tops']) == -0.4 for e in made), 'a face under a rising wall ends at its foot'
+    assert len(tried) <= 3 * len(made), (len(tried), len(made))
+    monkeypatch.setattr(shore, '_walls_beside', lambda index, e: walls + rising)      # the answer of trying every wall
+    every = run_plan(rows, scene('big', tops=[('soil05_com', (0, 0))]), land_of(rows, 'soil05_com'), lift=[((3, 20), 0.4), ((3, 71), 0.4)])
+    assert [(e['a'], e['b'], e['source'], e['tops']) for e in every['edges']] == [(e['a'], e['b'], e['source'], e['tops']) for e in got['edges']]

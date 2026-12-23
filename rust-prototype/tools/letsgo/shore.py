@@ -196,6 +196,26 @@ def _walls(files):
                 yield t
 
 
+def _wall_cells(walls):
+    """{cell: [steep triangle]} by the whole part of each triangle's middle."""
+    out = {}
+    for t in walls:
+        out.setdefault((math.floor((t[0][0] + t[1][0] + t[2][0]) / 3), math.floor((t[0][2] + t[1][2] + t[2][2]) / 3)), []).append(t)
+    return out
+
+
+def _walls_beside(index, e):
+    """Every wall of `index` (`_wall_cells`) that `_side_pieces` could call 'rises' for `e`: all its corners stand between 0.1 on the water side and SIDE_REACH on
+    the land side of the edge's line, and its middle lies along the edge, so its middle is in that rectangle."""
+    (ax, az), (bx, bz), (dx, dz) = e['a'], e['b'], e['d']
+    if dx and dz:
+        return []
+    xs = (ax - 0.1 * dx, ax + wet_rules.SIDE_REACH * dx) if dx else (ax, bx)
+    zs = (az - 0.1 * dz, az + wet_rules.SIDE_REACH * dz) if dz else (az, bz)
+    return [t for x in range(math.floor(min(xs) - 0.01), math.floor(max(xs) + 0.01) + 1)
+            for z in range(math.floor(min(zs) - 0.01), math.floor(max(zs) + 0.01) + 1) for t in index.get((x, z), ())]
+
+
 def _grounds(files):
     """(material, triangle) of the files' flat ground."""
     for f in files:
@@ -257,10 +277,10 @@ def plan(fm, files, heights, levels, land, eased=None, decked=None, island=False
                     e['tops'] = [round(s[1], 3)] * 2
     _one_quay(edges)
     made = [e for e in edges if e['source'] == 'made']
-    walls = list(_walls(files))
+    walls = _wall_cells(_walls(files)) if made else {}
     for e in made:
         top = max(e['tops'])
-        feet = [min(p[1] for p in t) for t in walls if _side_pieces(e, t, top) == 'rises']
+        feet = [min(p[1] for p in t) for t in _walls_beside(walls, e) if _side_pieces(e, t, top) == 'rises']
         if feet and min(feet) > levels[e['water']] + 0.02:      # the face ends at the foot of the cliff or wall that stands over it
             e['tops'] = [min(v, round(min(feet), 3)) for v in e['tops']]
     meet = {}
