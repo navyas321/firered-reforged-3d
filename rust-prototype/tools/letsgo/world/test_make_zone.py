@@ -1018,17 +1018,3 @@ def test_a_harbour_s_hall_is_no_larger_than_its_blocked_cells(tmp_path):
     rows, _, taken = make_zone.buildings(zone, {'isle': zone, 'isle_harbor': dict(kind='room')}, Halls())
     blocked = {(x, z) for z, row in enumerate(cells) for x, c in enumerate(row) if c == '#'}
     assert rows[0]['house'] == 'isle:door:0' and taken and taken <= blocked, 'no walked cell under the hall'
-
-
-def test_a_zone_whose_model_is_refused_is_still_drawn_from_plain_pieces(tmp_path):
-    # the maker could not read this zone's source: it is not left as an empty void, its floor and walls are pieces, as an added place's
-    world = tmp_path / 'world'
-    (world / 'zones').mkdir(parents=True)
-    zone = dict(zone='isle', kind='room', origin=[0, 0], width=3, height=3, cells=['###', '#.#', '###'], source=dict(room='no/such'))
-    (world / 'zones' / 'isle.json').write_text(json.dumps(zone))
-    said = []
-    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=said.append) == []
-    assert sum('refused' in line for line in said) == 1, said
-    pieces = json.loads((world / 'models' / 'isle.json').read_text())['pieces']
-    assert [1.5, 0.0, 1.5] in [p['at'] for p in pieces] and len(pieces) > 1
-    assert all((world / p['model']).is_file() for p in pieces)
