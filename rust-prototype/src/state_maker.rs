@@ -32,6 +32,9 @@ use std::path::{Path, PathBuf};
 pub struct Recipe {
     #[serde(default)]
     pub about: String,
+    /// The girl's game (Oak's GIRL): none says the boy's.
+    #[serde(default)]
+    pub girl: bool,
     /// The leg this state is the start of.
     #[serde(default)]
     pub leg: String,
@@ -240,6 +243,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         (seed.apply.clone(), Some(seed))
     };
     let mut recipe = Recipe {
+        girl: false,
         about: format!("{} of {file}", if seed.is_some() { "seed" } else { "leg" }),
         leg: id.to_string(),
         seed: 1,
@@ -845,6 +849,10 @@ fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: 
     }
     if let Some(level) = recipe.lead_level {
         maker.lead_to(level)?;
+    }
+    if recipe.girl {
+        maker.session.state.girl = true;
+        maker.changes.push("the girl".into());
     }
     if let Some(money) = recipe.money {
         maker.session.state.money = money;
