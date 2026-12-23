@@ -807,27 +807,9 @@ impl Maker<'_> {
 
 /// Makes the state and returns the line that says what was made.
 #[allow(clippy::too_many_arguments)]
-fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
-    check_out(from, out)?;
-    let recipe = route_recipe(recipe_spec, from != "new", world)?;
-    let fast = match team {
-        Some("fast") => Some(fast_plan(recipe_spec, from != "new")?),
-        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
-        None => None,
-    };
-    // The game's own load, or a new Story game as NEW GAME starts one.
-    let mut game = Game::new(world, "pallet");
-    let mut session = if from == "new" {
-        game = Game::new_game(world, intro);
-        Session::new_game_made(&mut game, world, recipe.seed)?
-    } else {
-        let session = Session::open_with_seed(PathBuf::from(from), true, &mut game, world, recipe.seed);
-        if !session.error.is_empty() || !Path::new(from).is_file() {
-            return Err(format!("the state in {from} could not be read ({})", session.error));
-        }
-        session
-    };
-    let mut maker = Maker { session: &mut session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+/// The recipe applied to the game and its session with the game's own functions: what changed, a line each.
+fn apply(recipe: &Recipe, fast: Option<&FastPlan>, session: &mut Session, game: &mut Game, world: &World) -> Result<Vec<String>, String> {
+    let mut maker = Maker { session, world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
     if let Some(kind) = &recipe.starter {
         let var = starter::var_of(kind).ok_or_else(|| format!("{kind} is not a starter"))?;
         let actors = actors::Data::source();
@@ -837,7 +819,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     for step in &recipe.steps {
         maker.step(step)?;
     }
-    if let Some(plan) = &fast {
+    if let Some(plan) = fast {
         maker.fast(plan)?;
     } else if let Some(gives) = &recipe.party {
         maker.party(gives)?;
@@ -870,7 +852,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     // Where the player stands: a cell the game's own terrain lets him stand on (the load asks the same).
     if let Some(place) = &recipe.place {
         let map = world.maps.iter().find(|m| m.id == place.map).ok_or_else(|| format!("{} is no map", place.map))?;
+        // On a made world FireRed's cell is the made world's own.
         let cell = Cell(place.cell[0], place.cell[1]);
+        let cell = world.laid.as_ref().map_or(cell, |laid| laid.cell(map, cell));
         if !map.terrain_walkable(cell) {
             return Err(format!("{} {cell:?} is not a cell to stand on", place.map));
         }
@@ -888,6 +872,30 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     session.follow_rules();
     let data = &session.data;
     session.state.heal_party(data)?;
+    Ok(changes)
+}
+
+fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
+    check_out(from, out)?;
+    let recipe = route_recipe(recipe_spec, from != "new", world)?;
+    let fast = match team {
+        Some("fast") => Some(fast_plan(recipe_spec, from != "new")?),
+        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
+        None => None,
+    };
+    // The game's own load, or a new Story game as NEW GAME starts one.
+    let mut game = Game::new(world, "pallet");
+    let mut session = if from == "new" {
+        game = Game::new_game(world, intro);
+        Session::new_game_made(&mut game, world, recipe.seed)?
+    } else {
+        let session = Session::open_with_seed(PathBuf::from(from), true, &mut game, world, recipe.seed);
+        if !session.error.is_empty() || !Path::new(from).is_file() {
+            return Err(format!("the state in {from} could not be read ({})", session.error));
+        }
+        session
+    };
+    let changes = apply(&recipe, fast.as_ref(), &mut session, &mut game, world)?;
     session.write_made(out, &game)?;
     let marker = serde_json::json!({
         "made_by": "state-maker",
@@ -904,11 +912,27 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
 }
 
+/// A list of scene starts: `{"scenes": {"<id>": <recipe>}}`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenes {
+    scenes: std::collections::BTreeMap<String, Recipe>,
+}
+
 /// A start at a story scene: `--scene <list>#<id>`, the list a file `{"scenes": {"<id>": <recipe>}}`. The game starts on a new game's
 /// state with the recipe applied (the state-maker's own steps) at the recipe's place; nothing is read from or written to a save.
 pub fn scene(spec: &str, game: &mut Game, world: &World, intro: &Intro) -> Result<Session, String> {
-    let _ = (spec, intro);
-    Session::new_game_made(game, world, 0)
+    let (file, id) = spec.rsplit_once('#').ok_or("the form is --scene <list file>#<scene id>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("the scene list {file} could not be read: {e}"))?;
+    let list: Scenes = serde_json::from_str(&text).map_err(|e| format!("{file} is not a scene list: {e}"))?;
+    let recipe = list.scenes.get(id).ok_or_else(|| format!("{file} has no scene {id}"))?;
+    let mut made = Game::new_game(world, intro);
+    made.door_cells = std::mem::take(&mut game.door_cells);
+    let mut session = Session::new_game_made(&mut made, world, recipe.seed)?;
+    apply(recipe, None, &mut session, &mut made, world)?;
+    session.active = false;
+    *game = made;
+    Ok(session)
 }
 
 #[cfg(test)]
