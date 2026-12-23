@@ -5,6 +5,7 @@ import sys
 
 from PIL import Image
 
+import made_ground
 import sinnoh_dress
 from test_make_zone import box_of
 
@@ -162,3 +163,18 @@ def test_a_grade_b_room_stands_the_set_s_own_pillar_on_each_cell_shut_inside_it(
     assert not [p for p in wall[1] if 3 < p[0] < 4 and 2 < p[2] < 3] and not [p for p in wall[1] if p == (3, 1.2, 2)], 'no block under it'
     bare = sinnoh_dress.tiled(dict(zone='c', cells=cells), pieces[:2], meshes.__getitem__)
     assert any(p == (3, 1.2, 2) for p in bare[1][1]), 'a set with no pillar keeps the block'
+
+
+def test_the_second_dress_has_the_first_dresss_walls_in_the_sets_pictures():
+    """A place with levels keeps them in the second dress: its floor lies at the cell's heights and every side of the first dress's made ground is
+    there, in the set's floor and wall pictures."""
+    zone = dict(zone='c', kind='cave', cells=['##', '..', '..'], walls=['rr', '  ', '  '], heights=[[100] * 2, [100] * 2, [50] * 2])
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2)]
+    out = {o[0]['name']: o for o in sinnoh_dress.tiled(zone, pieces, MESHES.__getitem__)}
+    floor, wall = out['m_P_D_004_Floor_01_1F_02'], out['m_P_D_004_Wall_01_1F_02']
+    assert {p[1] for p in floor[1]} == {1.0, 0.5}      # both levels, under the walked cells
+    faces = made_ground.faces(zone, {'r': 1.2})
+    asked = {tuple(map(tuple, q)) for role in ('wall', 'lid') for q in faces.get(role, ())}
+    got = {tuple(map(tuple, wall[1][i:i + 4])) for i in range(0, len(wall[1]), 4)}
+    assert got == asked and any(len({p[1] for p in q}) > 1 for q in got)
+    assert max(p[1] for p in wall[1]) == 2.2      # a mass stands its height over the floor beside it

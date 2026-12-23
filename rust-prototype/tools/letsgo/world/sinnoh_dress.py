@@ -13,6 +13,7 @@ import tempfile
 
 import made_buildings
 import made_gates
+import made_ground
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
@@ -130,16 +131,31 @@ def tiled(zone, pieces, mesh_of):
         walls = [c for c in walls if c not in free]
         for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
             out += stood_on(own[n % len(own)], x, z)
-    for role, where, low, high in (('floor', open_, -0.02, 0.0), ('wall', walls, 0.0, 1.2)):
+    # the first dress's made ground (made_ground.py) in the set's two pictures: a level's floor under the walked cells, a mass on every shut
+    # cell that is no prop's, every side between two heights
+    laid = [''.join('.' if (x, z) in free and own else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
+    shapes = made_ground.faces(dict(zone, cells=laid, walls=[''.join('r' if c == '#' else ' ' for c in row) for row in laid]), {'r': 1.2})
+    drawn = set(walls) | near      # past the outline nothing is drawn (black, as before)
+
+    def beside(quad):
+        x, z = (sum(p[i] for p in quad) / 4 for i in (0, 2))
+        flat = len({p[1] for p in quad}) == 1
+        ways = [(0, 0)] if flat else [(-0.2, 0), (0.2, 0)] if quad[0][0] == quad[1][0] else [(0, -0.2), (0, 0.2)]
+        return any((math.floor(x + dx), math.floor(z + dz)) in drawn for dx, dz in ways)
+    for role, roles in (('floor', [r for r in shapes if r not in ('wall', 'lid', 'shore')]), ('wall', [r for r in ('wall', 'lid', 'shore') if r in shapes])):
         material, repeat = worn[role]
         positions, normals, uvs, triangles = [], [], [], []
-        for x, z in where:
-            for normal, corners in made_gates.faces(x, x + 1, low, high, z, z + 1):
-                at = len(positions)
-                positions += corners
-                normals += [normal] * 4
-                uvs += [(repeat * u, repeat * v) for u, v in ((0, 0), (1, 0), (1, 1), (0, 1))]
-                triangles += [(at, at + 1, at + 2), (at, at + 2, at + 3)]
+        for quad in (q for r in roles for q in shapes[r] if beside(q)):
+            u, v = [quad[1][i] - quad[0][i] for i in range(3)], [quad[2][i] - quad[0][i] for i in range(3)]
+            normal = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+            length = math.sqrt(sum(n * n for n in normal)) or 1.0
+            flat = len({p[1] for p in quad}) == 1
+            along, top = 0 if quad[0][0] != quad[1][0] else 2, max(p[1] for p in quad)
+            at = len(positions)
+            positions += [tuple(p) for p in quad]
+            normals += [tuple(n / length for n in normal)] * 4
+            uvs += [(repeat * p[0], repeat * p[2]) if flat else (repeat * p[along], repeat * (top - p[1])) for p in quad]
+            triangles += [(at, at + 1, at + 2), (at, at + 2, at + 3)]
         out.append((material, positions, normals, uvs, triangles))
     return out
 
