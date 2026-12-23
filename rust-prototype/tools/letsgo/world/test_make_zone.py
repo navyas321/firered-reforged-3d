@@ -292,6 +292,21 @@ def test_a_clump_of_tall_grass_stands_on_every_cell_of_its_patch(tmp_path, monke
     assert [p['at'] for p in placed] == [[0.5, 0.0, 0.5], [1.5, 1.0, 0.5], [2.5, 2.0, 0.5]]      # each cell once, on its floor
 
 
+def test_a_zone_made_again_drops_the_list_the_dress_kept_of_its_old_one(tmp_path, monkeypatch):
+    """The Sinnoh dress starts every run from <zone>.letsgo.json: one kept from an earlier make would put back the old pieces."""
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    (world / 'models').mkdir()
+    for kept in ('A.letsgo.json', 'A@open.letsgo.json', 'AB.letsgo.json'):
+        (world / 'models' / kept).write_text('{"pieces": []}')
+    spot = dict(id='A:plant:0', kind='plant', cell=[0, 0], at=[9, 9, 9], model='enc', cells=[[0, 0]])
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=1, height=1, heights=[[0]], spots=[spot])))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
+    assert sorted(f.name for f in (world / 'models').glob('*.letsgo.json')) == ['AB.letsgo.json'], "another zone's is its own"
+
+
 def test_a_door_s_leaf_stands_as_a_piece_that_names_its_door(tmp_path, monkeypatch):
     model, settings, _ = made_up()
     monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))

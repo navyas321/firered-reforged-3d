@@ -1313,6 +1313,14 @@ def bare(world, name, zone, log):
         log('world: %s has no plain pieces either: %s: %s' % (name, type(e).__name__, e))
 
 
+def forget_kept(world, name):
+    """A zone made anew drops the lists the Sinnoh dress kept of its old one (<zone>[@form].letsgo.json): it starts every run from them."""
+    models = os.path.join(world, 'models')
+    for file in os.listdir(models) if os.path.isdir(models) else []:
+        if file.endswith('.letsgo.json') and file[:-len('.letsgo.json')].split('@')[0] == name:
+            os.remove(os.path.join(models, file))
+
+
 def make_world(romfs, world, work, log=print):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
@@ -1347,6 +1355,7 @@ def make_world(romfs, world, work, log=print):
             continue
         for name in left:
             try:
+                forget_kept(world, name)
                 files = set()
                 own, built = model if key else None, []
                 if key:
