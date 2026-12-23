@@ -1562,6 +1562,9 @@ fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
     // A stop for memory or a full disk is no fault of the player's files: it says what it was and what to do.
     let cause = stop.and_then(|s| s.cause.as_deref()).unwrap_or_default();
     let building = area.unwrap_or("Let's Go");
+    if stop.and_then(|s| s.script.as_deref()) == Some(WORLD_SCRIPT) && cause.starts_with("FileNotFoundError") {
+        return "A file the world is made from is missing from your Let's Go game. Check that the game and its update are complete, then run Setup again.".to_string();
+    }
     if cause.starts_with("MemoryError") || cause.contains("ran out of memory") {
         return format!("Setup ran out of memory while building the {building}. Close other programs and run Setup again.").replace("the Let's Go.", "Let's Go.");
     }
@@ -1609,7 +1612,8 @@ const EXIT_STOPPED: i32 = 3;
 
 /// The areas of `group` the helper named as stopped: the rooms importer says step "rooms", every other step is the scenery's.
 fn stopped_of(group: &str, stopped: &[(String, String)]) -> Vec<String> {
-    stopped.iter().filter(|(_, step)| (step == "rooms") == (group == "letsgo_rooms")).filter(|_| group == "letsgo_rooms" || group == "letsgo_scenery").map(|(name, _)| name.clone()).collect()
+    let of = |step: &str| if step == "rooms" { "letsgo_rooms" } else if step == "world" || step.starts_with("world ") { "letsgo_world" } else { "letsgo_scenery" };
+    stopped.iter().filter(|(_, step)| of(step) == group).map(|(name, _)| name.clone()).collect()
 }
 
 /// The (map, step) a "STOPPED MAP <map>: step <step>: <error>" line names.
@@ -2293,6 +2297,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             crate::goes_on::begin(work, dir, s);
         }
         let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
+        world_areas(&mut cmd, groups);
         bd_for_world(&mut cmd, bd.map(|bd| (bd.game.path.as_path(), bd.update.as_ref().map(|u| u.path.as_path()), bd.keys.path.as_path())), scripts);
         // import_all.py prints "== <script>" as it starts each of its stages.
         // The bar of this step only grows (setup-map-count): a line without a count, or a pass that counts from 1 again, never moves it back.
@@ -2574,6 +2579,15 @@ fn bd_for_world(cmd: &mut std::process::Command, bd: Option<BdFiles>, scripts: &
     cmd.env("FR3D_BD_GAME", game).env("FR3D_BD_KEYS", keys);
     if let Some(update) = update {
         cmd.env("FR3D_BD_UPDATE", update);
+    }
+}
+
+/// The places an update's world rows name (`areas`, zone names): the stage forgets their records and makes them again. A row that says "all" names
+/// none: the stage then makes what differs from what it made before.
+fn world_areas(cmd: &mut std::process::Command, groups: &[crate::notes::Recipe]) {
+    cmd.env_remove("FR3D_LETSGO_WORLD_AREAS");
+    if let Some(areas) = groups.iter().find(|g| g.group == "letsgo_world").and_then(|g| g.areas.as_ref()).filter(|a| !a.is_empty()) {
+        cmd.env("FR3D_LETSGO_WORLD_AREAS", areas.join(","));
     }
 }
 
@@ -4555,6 +4569,39 @@ mod tests {
         assert_eq!(handed(Some(bd), &world), ["FR3D_BD_GAME=bd.nsp", "FR3D_BD_KEYS=prod.keys"]);
         assert!(handed(Some(bd), &["import_letsgo_field.py"]).is_empty());
         assert!(handed(None, &world).is_empty());
+    }
+
+    #[test]
+    fn an_updates_world_row_hands_the_stage_its_places_alone() {
+        let row = |group: &str, areas: Option<Vec<&str>>| {
+            let mut r = crate::notes::recipes().remove(0);
+            r.group = group.into();
+            r.areas = areas.map(|a| a.into_iter().map(String::from).collect());
+            r
+        };
+        let handed = |groups: &[crate::notes::Recipe]| {
+            let mut cmd = std::process::Command::new("x");
+            super::world_areas(&mut cmd, groups);
+            cmd.get_envs().filter_map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())).collect::<Vec<_>>()
+        };
+        assert_eq!(handed(&[row("letsgo_world", Some(vec!["road001", "town001"]))]), ["road001,town001"]);
+        assert!(handed(&[row("letsgo_world", None)]).is_empty());
+        assert!(handed(&[row("letsgo_rooms", Some(vec!["road001"]))]).is_empty());
+    }
+
+    #[test]
+    fn a_refused_place_of_the_world_is_noted_for_the_world_and_not_for_the_scenery() {
+        let stopped: Vec<(String, String)> = vec![("town001".into(), "world".into()), ("villa".into(), "world dress".into()), ("pewter".into(), "borders".into())];
+        assert_eq!(super::stopped_of("letsgo_world", &stopped), ["town001", "villa"]);
+        assert_eq!(super::stopped_of("letsgo_scenery", &stopped), ["pewter"]);
+        assert!(super::stopped_of("letsgo_rooms", &stopped).is_empty());
+    }
+
+    #[test]
+    fn a_missing_game_file_stops_the_world_in_the_players_words() {
+        let stop = Stop { script: Some("import_letsgo_world.py".into()), cause: Some("FileNotFoundError: [Errno 2] No such file".into()), ..Default::default() };
+        let said = letsgo_stop_message(Some(&stop), &["import_letsgo_world.py"]);
+        assert_eq!(said, "A file the world is made from is missing from your Let's Go game. Check that the game and its update are complete, then run Setup again.");
     }
 
     #[test]

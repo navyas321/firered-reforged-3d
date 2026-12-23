@@ -195,6 +195,16 @@ SCREEN = ("world: step 1 of 5: Reading the world from your Let's Go",
 UNDRESSED = "world: step 5 of 5: The added places keep Let's Go's look (no Brilliant Diamond files)"
 
 
+def forget(world, areas):
+    """The places an update's recipe row names (`areas`: zone names with commas; installer/src/install.rs `world_areas`) are made again: their
+    records go. The maker takes every other place a record holds as it is, unless its zone file, what the layers ask of it or make_zone.MADE
+    changed."""
+    for name in filter(None, (areas or '').split(',')):
+        record = os.path.join(world, '.made', name + '.json')
+        if os.path.isfile(record):
+            os.remove(record)
+
+
 def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), second=None, only=None):
     """The world under `out`/world; `second`: Brilliant Diamond's unpacked files, where the player has them. Returns the zones that could not
     be made."""
@@ -219,6 +229,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     room()
     add_places(world, data, say)
     say(SCREEN[3])
+    forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []
 
     def log(line):

@@ -240,3 +240,25 @@ def test_the_fifth_step_says_when_there_is_no_brilliant_diamond(tmp_path, monkey
     stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([]))
     assert "world: step 5 of 5: The added places keep Let's Go's look (no Brilliant Diamond files)" in said
 
+
+def test_the_mark_is_written_after_the_last_step(tmp_path):
+    out = game(tmp_path)
+    mark = os.path.join(out, 'world', 'whole')
+
+    def dress(second, world, say):
+        assert not os.path.exists(mark), 'the last step runs with no mark standing'
+        return []
+    steps = fakes([])[:4] + (dress,)
+    stage.make('romfs', out, say=lambda line: None, steps=steps)
+    assert os.path.isfile(mark)
+
+
+def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path, monkeypatch):
+    out = game(tmp_path)
+    records = os.path.join(out, 'world', '.made')
+    os.makedirs(records)
+    for name in ('a', 'b', 'c'):
+        open(os.path.join(records, name + '.json'), 'w').close()
+    monkeypatch.setenv('FR3D_LETSGO_WORLD_AREAS', 'a,c,gone')
+    stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+    assert os.listdir(records) == ['b.json']
