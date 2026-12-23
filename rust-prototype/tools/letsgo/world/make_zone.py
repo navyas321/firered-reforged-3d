@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 49
+MADE = 50
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn (Viridian Forest's shade card is written, marked to cast alone: `SHADE_CARD`)
 SKIPPED = gf2glb.SKIP_SHADERS
@@ -353,13 +353,58 @@ def game_blends(lg, made):
         made.pop('alphaCutoff', None)
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False):
+# What makes ground; how near its cell's height a face is the ground walked on, and how far above it one hides the player. Cells.
+GROUND_SHADERS = ('FieldGroundShader', 'FieldCliffShader', 'FieldRockShader')
+AT_WALK, OVERHEAD = 0.3, 0.9
+
+
+def walk_of(zones, zone):
+    """{(x, z) in the area's cells: height in Let's Go units}: the walked cells of every zone of `zone`'s area."""
+    return {(z['origin'][0] + x, z['origin'][1] + y): z['heights'][y][x] for z in zones.values() if z.get('area') == zone.get('area') and 'heights' in z
+            for y, row in enumerate(z.get('cells', [])) for x, c in enumerate(row) if c not in '# '}
+
+
+def middle_of(area, tri):
+    """(the walk cell under the triangle's middle, the middle's height) in Let's Go units and cells."""
+    mid = [sum(area[v][c] for v in tri) / 3 for c in range(3)]
+    return (math.floor(mid[0] / UNITS), math.floor(mid[2] / UNITS)), mid[1]
+
+
+def ground_at_walk(model, walk):
+    """The walked cells whose own ground the model draws at their height: a ground, cliff or rock face covers the cell's middle there."""
+    found = set()
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        polys = [p for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith(GROUND_SHADERS)]
+        if not polys:
+            continue
+        area = stood_all(model['bones'], group['bone'], gf2glb.decode_vertices(mesh)[1][0])
+        for poly in polys:
+            for t in range(0, len(poly['faces']) - 2, 3):
+                (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (area[v] for v in poly['faces'][t:t + 3])
+                d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+                if not d:
+                    continue
+                for x in range(math.ceil(min(ax, bx, cx) / UNITS - 0.5), math.floor(max(ax, bx, cx) / UNITS - 0.5) + 1):
+                    for z in range(math.ceil(min(az, bz, cz) / UNITS - 0.5), math.floor(max(az, bz, cz) / UNITS - 0.5) + 1):
+                        if (x, z) not in walk:
+                            continue
+                        px, pz = (x + 0.5) * UNITS, (z + 0.5) * UNITS
+                        u = ((bz - cz) * (px - cx) + (cx - bx) * (pz - cz)) / d
+                        v = ((cz - az) * (px - cx) + (ax - cx) * (pz - cz)) / d
+                        if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 and abs(u * ay + v * by + (1 - u - v) * cy - walk[x, z]) <= AT_WALK * UNITS:
+                            found.add((x, z))
+    return found
+
+
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False, walk=None):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
     each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
     pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first set is written as 1 - V, as glTF counts it, of every
-    material the game does not turn itself (`game_turns`)."""
+    material the game does not turn itself (`game_turns`). `walk` (walk_of): the area's walked cells and their heights: ground drawn
+    overhead of one that has its ground at the walk is left out (`ground_at_walk`)."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -549,6 +594,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
         return cards[index]
 
     on = laid_on(model)
+    floored_ = ground_at_walk(model, walk) if walk else set()
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -581,6 +627,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom
                 mid = [sum(area[v][c] for v in tri) / 3 / UNITS for c in (0, 2)]
                 if not takes(boxes, zone, *mid):
                     continue
+                if floored_ and shader.startswith(GROUND_SHADERS):      # ground overhead of a walked cell hides who walks it
+                    cell_, high = middle_of(area, tri)
+                    if cell_ in floored_ and high - walk[cell_] > OVERHEAD * UNITS:
+                        continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
                 first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
@@ -2682,7 +2732,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                         if area not in waters:
                             waters[area] = water_of(romfs, area, work)
                         whole, wears = with_water(own, materials, texdir, waters[area], boxes[name])
-                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion)
+                    data, missing = zone_glb(whole, wears, pictures, name, boxes, motion=motion, walk=walk_of(zones, zones[name]))
                     write(os.path.join(world, 'models', name + '.glb'), data)
                     files.update(['models/%s.glb' % name], worn(data))
                     files.update(moving(romfs, json.loads(key), os.path.join(world, 'models', name + '.glb'), log, carried=bool(motion)))
