@@ -6115,8 +6115,11 @@ pub(super) const MIN_BOOM: f32 = 2.2;
 /// Where a made room's camera looks, `goal` held so the picture stops at the side walls: the floor runs from `west` to `east` (cells) and the
 /// picture is `half` cells to each side of where it looks.
 pub(super) fn held_in_room(goal: Vec3, west: i32, east: i32, half: f32) -> Vec3 {
-    let _ = (west, east, half);
-    goal
+    // (the wall itself, and a little past it, may show)
+    const PAST: f32 = 1.25;
+    let (low, high) = (west as f32 - PAST + half, east as f32 + PAST - half);
+    let x = if low <= high { goal.x.clamp(low, high) } else { (west + east) as f32 / 2. };
+    Vec3 { x, ..goal }
 }
 /// How high a made room's walls are drawn, as far as the boom cares.
 const ROOM_WALL: f32 = 2.8;
@@ -7307,6 +7310,16 @@ pub(super) fn animate(
         // FireRed's flat one); a script's camera object is looked at alone.
         let paired = pair.map(|(at, _)| head_of(&scenery, p.letsgo_scenery, &s.game.map, at));
         let goal = scripted.unwrap_or_else(|| trainer.or(paired).map_or(red, |t| sighting_goal(red, t)));
+        let goal = match made {
+            Some(true) => {
+                let m = s.world.map(&s.game.map);
+                let floor = (0..m.height() as i32).flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y))).filter(|c| m.terrain_walkable(*c));
+                let (west, east) = floor.fold((i32::MAX, i32::MIN), |(w, e), c| (w.min(c.0), e.max(c.0)));
+                let half = frame_boom * (firered_native_prototype::riding::camera_fov(made) / 2.).tan() * 16. / 9.;
+                if west <= east { held_in_room(goal, west, east, half) } else { goal }
+            }
+            _ => goal,
+        };
         // While it shows a trainer, the camera turns (eased) and never cuts.
         let reset = cut || (!look.1 && rig.0.is_none_or(|t| t.distance(goal) > 3.));
         let rate = if look.1 { 4. } else { 14. };
