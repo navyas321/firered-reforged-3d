@@ -335,6 +335,7 @@ impl Zone {
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
         (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
+        map.arenas = self.arenas_by_cell(width, height);
         for (name, form) in &self.forms {
             let shaped = Zone { cells: form.cells.clone(), forms: Default::default(), ..self.clone() }.map(all)?;
             if (shaped.width(), shaped.height()) != (map.width(), map.height()) {
@@ -344,6 +345,25 @@ impl Zone {
                 terrains: shaped.terrains, encounter_types: shaped.encounter_types });
         }
         Ok(map)
+    }
+}
+
+impl Zone {
+    /// The arenas of the zone's cells, from its floor kinds.
+    fn arenas_by_cell(&self, width: usize, height: usize) -> crate::Arenas {
+        let mut names = vec![String::new()];
+        let mut cells = vec![0u8; width * height];
+        for (y, row) in self.floor.iter().take(height).enumerate() {
+            for (x, c) in row.chars().take(width).enumerate() {
+                let Some(name) = self.floor_kinds.get(c.to_string().as_str()).and_then(|kind| self.arenas.get(kind)) else { continue };
+                let at = names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    names.push(name.clone());
+                    names.len() - 1
+                });
+                cells[y * width + x] = u8::try_from(at).unwrap_or(0);
+            }
+        }
+        crate::Arenas { names, cells, water: self.arenas.get("~").cloned(), other: self.arena.clone() }
     }
 }
 

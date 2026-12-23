@@ -140,9 +140,10 @@ fn trainer_height(head: Option<f32>) -> f32 {
 
 #[derive(Resource, Default)]
 pub(super) struct Stages {
-    scenes: HashMap<String, Handle<Scene>>,
+    /// Each arena's file, by its name: loaded by the battle that stands in it, and dropped with the stage.
+    files: HashMap<String, String>,
     by_map: HashMap<String, String>,
-    sky: Option<Handle<Scene>>,
+    sky: Option<String>,
 }
 #[derive(Component)]
 pub(super) struct StagePart;
@@ -234,36 +235,35 @@ impl StageState {
     }
 }
 
-pub(super) fn setup(mut c: Commands, server: Res<AssetServer>) {
+pub(super) fn setup(mut c: Commands) {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/battle/battle.json");
     let manifest = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-    c.insert_resource(read_stages(&manifest.unwrap_or_default(), &server));
+    c.insert_resource(read_stages(&manifest.unwrap_or_default()));
     c.insert_resource(StageState::default());
     c.insert_resource(Hands::default());
     c.insert_resource(Heads::default());
 }
 
-/// The arenas battle.json lists.
-fn read_stages(manifest: &serde_json::Value, server: &AssetServer) -> Stages {
+/// The arenas battle.json lists: the files' names only.
+fn read_stages(manifest: &serde_json::Value) -> Stages {
     let mut stages = Stages::default();
     for (name, entry) in manifest.as_object().into_iter().flatten() {
         let Some(file) = entry["path"].as_str() else { continue };
-        let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.to_owned()));
         if name == "btl_sky" {
-            stages.sky = Some(scene);
+            stages.sky = Some(file.to_owned());
             continue;
         }
         for m in entry["maps"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
             stages.by_map.insert(m.to_owned(), name.clone());
         }
-        stages.scenes.insert(name.clone(), scene);
+        stages.files.insert(name.clone(), file.to_owned());
     }
     stages
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
-    p.battle_3d && !stages.scenes.is_empty()
+    p.battle_3d && !stages.files.is_empty()
 }
 
 /// The versus shot's backdrop: speed lines in FireRed's fire colours where the place's scenery would be (BL-3233).
@@ -822,6 +822,7 @@ pub(super) fn update(
     catalog: Res<models::Catalog>,
     mut marker: Query<(&mut Transform, &mut Visibility), (With<TargetMarker>, Without<StagePart>)>,
     mut part_vis: Query<&mut Visibility, (With<StagePart>, Without<TargetMarker>)>,
+    server: Res<AssetServer>,
 ) {
     // The versus shot stands in a set of its own (`backdrop`): the stage's scenery is not drawn while it is on.
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
@@ -877,19 +878,17 @@ pub(super) fn update(
         let set = map.map_or(FarSet::Outdoor, far_set);
         // A made zone's arena is chosen by the place, an old map's by battle.json; None: the far set.
         let arena = match map {
-            Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.scenes.contains_key(n)),
+            Some(map) if !on_the_field(map) => made_arena(map, s.game.position.1 as usize * map.width() + s.game.position.0 as usize, s.game.surf.is_some(), |n| stages.files.contains_key(n)),
             _ if set != FarSet::Outdoor => None,
             _ => Some(stages.by_map.get(&s.game.map).cloned().unwrap_or_else(|| "btl_N_grass".into())),
         };
         if state.world.is_none() && arena.is_none() {
             spawn_far_set(&mut c, &mut meshes, &mut materials, set);
         } else if let (None, Some(name)) = (state.world, arena) {
-            let scene = stages.scenes.get(&name).or_else(|| stages.scenes.values().next()).cloned();
-            if let Some(scene) = scene {
+            let file = stages.files.get(&name).or_else(|| stages.files.values().next());
+            for file in file.into_iter().chain(&stages.sky) {
+                let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
                 c.spawn((StagePart, SceneRoot(scene), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
-            }
-            if let Some(sky) = stages.sky.clone() {
-                c.spawn((StagePart, SceneRoot(sky), Transform::from_translation(STAGE).with_scale(Vec3::splat(LG_SCALE))));
             }
         }
         state.spawned = true;
@@ -2451,33 +2450,10 @@ pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
 }
 
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
-pub(super) fn made_arena(map: &firered_native_prototype::Map, _cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
-    // A gym's and the League's rooms have arenas of their own, named for their city or their member (tokiwa: Viridian).
-    let room = match map.id.as_str() {
-        "viridian_gym" => "btl_N_tokiwa",
-        "pewter_gym" => "btl_N_nibi",
-        "cerulean_gym" => "btl_N_hanada",
-        "vermilion_gym" => "btl_N_kuchiba",
-        "celadon_gym" => "btl_N_tamamushi",
-        "fuchsia_gym" => "btl_N_sekichiku",
-        "saffron_gym" => "btl_N_yamabuki",
-        "cinnabar_gym" => "btl_N_guren",
-        "league_lorelei" => "btl_N_kanna",
-        "league_bruno" => "btl_N_shiba",
-        "league_agatha" => "btl_N_kikuko",
-        "league_lance" => "btl_N_wataru",
-        "league_champion" => "btl_N_champion",
-        _ => "",
-    };
-    // Else by the kind of place; the first that the install holds. (battle.json's own maps are the old maps' rule.)
-    let of_kind: &[&str] = match far_set(map) {
-        FarSet::Room => &[room],
-        FarSet::Cave => &["btl_N_cave"],
-        FarSet::Outdoor if surfing => &["btl_N_sea", "btl_N_pond", "btl_N_grass"],
-        FarSet::Outdoor if map.map_type == "MAP_TYPE_TOWN" => &["btl_N_road", "btl_N_grass"],
-        FarSet::Outdoor => &["btl_N_grass"],
-    };
-    of_kind.iter().find(|n| made(n)).map(|n| n.to_string())
+pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
+    let ground = map.arenas.at(cell, surfing).filter(|n| made(n)).or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
+    // Out of doors with neither made: grass. A room or a cave then takes its far set, never grass under a roof.
+    ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
 }
 
 /// What the far stage is made of when no row fits a map: a cave's rock, a building's walls, or the outdoor stage (BS-3, 0.17.2: never the
@@ -2909,7 +2885,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default())).init_asset::<Scene>();
         let server = app.world().resource::<AssetServer>().clone();
         let manifest = serde_json::json!({"btl_N_grass": {"path": "letsgo/battle/btl_N_grass.glb", "maps": []}});
-        let _stages = read_stages(&manifest, &server);
+        let _stages = read_stages(&manifest);
         assert!(server.get_handle::<Scene>(bevy::gltf::GltfAssetLabel::Scene(0).from_asset("letsgo/battle/btl_N_grass.glb")).is_none());
     }
     use bevy::ecs::system::RunSystemOnce;

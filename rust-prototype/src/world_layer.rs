@@ -597,6 +597,7 @@ fn append(first: &mut Map, second: Map, by: Cell) {
     let mut tiles = vec![" ".repeat(width); height];
     let mut cells = vec![BLANK; width * height];
     let (mut behaviors, mut encounters, mut heights) = (vec![0; width * height], vec![0; width * height], vec![0.; width * height]);
+    let mut arenas = crate::Arenas { names: vec![String::new()], cells: vec![0; width * height], water: first.arenas.water.clone().or_else(|| second.arenas.water.clone()), other: first.arenas.other.clone().or_else(|| second.arenas.other.clone()) };
     for (map, down) in [(&*first, 0), (&second, by.1 as usize)] {
         let w = map.width();
         for y in 0..map.height() {
@@ -606,9 +607,18 @@ fn append(first: &mut Map, second: Map, by: Cell) {
             behaviors[to..to + w].copy_from_slice(&map.behaviors[from..from + w]);
             encounters[to..to + w].copy_from_slice(&map.encounter_types[from..from + w]);
             heights[to..to + w].copy_from_slice(&map.heights[from..from + w]);
+            for x in 0..w {
+                let Some(name) = map.arenas.cells.get(from + x).and_then(|i| map.arenas.names.get(usize::from(*i))).filter(|n| !n.is_empty()) else { continue };
+                let at = arenas.names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    arenas.names.push(name.clone());
+                    arenas.names.len() - 1
+                });
+                arenas.cells[to + x] = u8::try_from(at).unwrap_or(0);
+            }
         }
     }
     (first.tiles, first.cells, first.behaviors, first.encounter_types, first.heights) = (tiles, cells, behaviors, encounters, heights);
+    first.arenas = arenas;
     let (one, two) = (first.id.clone(), second.id);
     first.warps.extend(second.warps.into_iter().map(|mut w| {
         moved(&mut w.at, by);
@@ -1006,6 +1016,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
+        new.arenas = std::mem::take(&mut map.arenas);
         (new.terrains, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
         // The zone's forms are the place's other layouts, under FireRed's numbers (a script sets one by number or by name).
         new.alt_layouts = std::mem::take(&mut map.alt_layouts);
