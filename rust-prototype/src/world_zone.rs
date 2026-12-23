@@ -588,11 +588,22 @@ pub fn wet_cells(file: &Path) -> std::collections::HashSet<Cell> {
     // A model is read once: every rebuild of the scenery asks.
     static READ: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::collections::HashSet<Cell>>>> = std::sync::OnceLock::new();
     let mut read = READ.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    read.entry(file.to_path_buf()).or_insert_with(|| std::fs::read(file).ok().and_then(|glb| under_water(&glb)).unwrap_or_default()).clone()
+    read.entry(file.to_path_buf()).or_insert_with(|| {
+        // A model's points are its zone's cells (FORM.md): a cell's middle is half past its number.
+        let mut wet = std::collections::HashSet::new();
+        for (kind, t) in std::fs::read(file).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default() {
+            if matches!(kind, 5 | 6) {
+                under(&t, 0.5, |cell, _| {
+                    wet.insert(cell);
+                });
+            }
+        }
+        wet
+    }).clone()
 }
 
-/// `wet_cells` of a GLB's bytes; None where it is not one. A model's points are its zone's cells (FORM.md), its nodes unmoved.
-fn under_water(glb: &[u8]) -> Option<std::collections::HashSet<Cell>> {
+/// The triangles of a GLB's bytes, each with its material's Let's Go kind, where its nodes stand them; None where it is not one.
+fn model_triangles(glb: &[u8]) -> Option<Vec<(u64, [[f32; 3]; 3])>> {
     let word = |at: usize| Some(u32::from_le_bytes(glb.get(at..at + 4)?.try_into().ok()?) as usize);
     let long = word(12)?;
     let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + long)?).ok()?;
@@ -605,44 +616,96 @@ fn under_water(glb: &[u8]) -> Option<std::collections::HashSet<Cell>> {
         let apart = view["byteStride"].as_u64().map_or(size, |s| s as usize);
         Some((from as usize, apart, a["count"].as_u64()? as usize, a["componentType"].as_u64()?))
     };
-    let mut wet = std::collections::HashSet::new();
-    for primitive in json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten()) {
-        let kind = primitive["material"].as_u64().and_then(|m| json["materials"][m as usize]["extras"]["lg"]["kind"].as_u64());
-        if !matches!(kind, Some(5 | 6)) {
-            continue;
-        }
-        let (from, apart, count, _) = values(&primitive["attributes"]["POSITION"], 12)?;
-        let float = |at: usize| Some(f32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?));
-        let points = (0..count).map(|i| Some((float(from + i * apart)?, float(from + i * apart + 8)?))).collect::<Option<Vec<_>>>()?;
-        let order: Vec<usize> = match values(&primitive["indices"], 0) {
-            Some((from, _, count, kind)) => {
-                let size = match kind { 5121 => 1, 5123 => 2, _ => 4 };
-                (0..count).map(|i| bin.get(from + i * size..from + (i + 1) * size).map(|b| b.iter().rev().fold(0, |n, b| n << 8 | usize::from(*b)))).collect::<Option<_>>()?
+    let float = |at: usize| Some(f32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?));
+    let nodes = json["nodes"].as_array()?;
+    let child: std::collections::HashSet<u64> = nodes.iter().flat_map(|n| n["children"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64)).collect();
+    // Each node with what its parents did to a point, innermost first.
+    let mut open: Vec<(usize, Vec<usize>)> = (0..nodes.len()).filter(|i| !child.contains(&(*i as u64))).map(|i| (i, Vec::new())).collect();
+    let mut out = Vec::new();
+    while let Some((i, above)) = open.pop() {
+        let node = nodes.get(i)?;
+        let mut chain = vec![i];
+        chain.extend(&above);
+        open.extend(node["children"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_u64).map(|c| (c as usize, chain.clone())));
+        let Some(mesh) = node["mesh"].as_u64() else { continue };
+        let stood = |mut p: [f32; 3]| {
+            for &n in &chain {
+                let number = |key: &str, k: usize, or: f32| nodes[n][key][k].as_f64().map_or(or, |v| v as f32);
+                let v: [f32; 3] = std::array::from_fn(|k| p[k] * number("scale", k, 1.));
+                let q: [f32; 4] = std::array::from_fn(|k| number("rotation", k, if k == 3 { 1. } else { 0. }));
+                let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                let u = [q[0], q[1], q[2]];
+                let t = cross(u, v).map(|c| 2. * c);
+                let s = cross(u, t);
+                p = std::array::from_fn(|k| v[k] + q[3] * t[k] + s[k] + number("translation", k, 0.));
             }
-            None => (0..count).collect(),
+            p
         };
-        for triangle in order.chunks_exact(3) {
-            let [a, b, c] = [points.get(triangle[0])?, points.get(triangle[1])?, points.get(triangle[2])?];
-            let low = |f: fn(&(f32, f32)) -> f32| f(a).min(f(b)).min(f(c)).floor() as i32;
-            let high = |f: fn(&(f32, f32)) -> f32| f(a).max(f(b)).max(f(c)).ceil() as i32;
-            for z in low(|p| p.1)..high(|p| p.1) {
-                for x in low(|p| p.0)..high(|p| p.0) {
-                    let (px, pz) = (x as f32 + 0.5, z as f32 + 0.5);
-                    let side = |p: &(f32, f32), q: &(f32, f32)| (q.0 - p.0) * (pz - p.1) - (q.1 - p.1) * (px - p.0);
-                    let sides = [side(a, b), side(b, c), side(c, a)];
-                    if sides.iter().all(|s| *s >= 0.) || sides.iter().all(|s| *s <= 0.) {
-                        wet.insert(Cell(x, z));
-                    }
+        for primitive in json["meshes"][mesh as usize]["primitives"].as_array().into_iter().flatten() {
+            let kind = primitive["material"].as_u64().and_then(|m| json["materials"][m as usize]["extras"]["lg"]["kind"].as_u64()).unwrap_or(0);
+            let (from, apart, count, _) = values(&primitive["attributes"]["POSITION"], 12)?;
+            let points = (0..count).map(|i| Some(stood([float(from + i * apart)?, float(from + i * apart + 4)?, float(from + i * apart + 8)?]))).collect::<Option<Vec<_>>>()?;
+            let order: Vec<usize> = match values(&primitive["indices"], 0) {
+                Some((from, _, count, kind)) => {
+                    let size = match kind { 5121 => 1, 5123 => 2, _ => 4 };
+                    (0..count).map(|i| bin.get(from + i * size..from + (i + 1) * size).map(|b| b.iter().rev().fold(0, |n, b| n << 8 | usize::from(*b)))).collect::<Option<_>>()?
+                }
+                None => (0..count).collect(),
+            };
+            for t in order.chunks_exact(3) {
+                out.push((kind, [*points.get(t[0])?, *points.get(t[1])?, *points.get(t[2])?]));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The cells whose middle (`middle` past the whole number) lies under the triangle, each with the triangle's height there.
+fn under(t: &[[f32; 3]; 3], middle: f32, mut mark: impl FnMut(Cell, f32)) {
+    let low = |k: usize| (t[0][k].min(t[1][k]).min(t[2][k]) - middle).ceil() as i32;
+    let high = |k: usize| (t[0][k].max(t[1][k]).max(t[2][k]) - middle).floor() as i32;
+    for z in low(2)..=high(2) {
+        for x in low(0)..=high(0) {
+            let (px, pz) = (x as f32 + middle, z as f32 + middle);
+            let side = |p: &[f32; 3], q: &[f32; 3]| (q[0] - p[0]) * (pz - p[2]) - (q[2] - p[2]) * (px - p[0]);
+            let sides = [side(&t[1], &t[2]), side(&t[2], &t[0]), side(&t[0], &t[1])];
+            let whole: f32 = sides.iter().sum();
+            if whole != 0. && (sides.iter().all(|s| *s >= 0.) || sides.iter().all(|s| *s <= 0.)) {
+                mark(Cell(x, z), (0..3).map(|i| sides[i] * t[i][1]).sum::<f32>() / whole);
+            }
+        }
+    }
+}
+
+/// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
+pub fn solid_tops(folder: &Path, placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
+    // Water, its foam, the sky, fire and gas are not solid.
+    let mut read: std::collections::HashMap<&str, Vec<(u64, [[f32; 3]; 3])>> = Default::default();
+    let mut tops = std::collections::HashMap::new();
+    let mut mark = |cell: Cell, height: f32| {
+        let top = tops.entry(cell).or_insert(height);
+        *top = f32::max(*top, height);
+    };
+    for p in placed {
+        let triangles = read.entry(&p.file).or_insert_with(|| std::fs::read(folder.join(&p.file)).ok().and_then(|glb| model_triangles(&glb)).unwrap_or_default());
+        let (sin, cos) = p.turn.sin_cos();
+        for (_, t) in triangles.iter().filter(|(kind, _)| !matches!(kind, 5 | 6 | 7 | 9 | 10)) {
+            let t = t.map(|v| {
+                let [x, y, z]: [f32; 3] = std::array::from_fn(|k| v[k] * p.scale[k]);
+                [x * cos + z * sin + p.at[0], y + p.at[1], z * cos - x * sin + p.at[2]]
+            });
+            under(&t, 0., &mut mark);
+            // What stands upright covers no cell's middle: its edges say where it is.
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let steps = (((b[0] - a[0]).hypot(b[2] - a[2]) * 2.).ceil() as usize).max(1);
+                for i in 0..=steps {
+                    let at: [f32; 3] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 / steps as f32);
+                    mark(Cell(at[0].round() as i32, at[2].round() as i32), at[1]);
                 }
             }
         }
     }
-    Some(wet)
-}
-
-/// The highest solid point over each cell of what `placed` stands (tiles, in the drawn place's frame).
-pub fn solid_tops(_folder: &Path, _placed: &[Placed]) -> std::collections::HashMap<Cell, f32> {
-    Default::default()
+    tops
 }
 
 /// Whether a GLB holds a motion of its own.

@@ -240,6 +240,28 @@ fn leaf_ready(event: On<bevy::scene::SceneInstanceReady>, leaves: Query<&ZoneLea
 #[derive(Component)]
 pub(super) struct LeafNode(AnimationNodeIndex);
 
+/// How high each cell of the drawn place is solid (D-1561, the camera's rule), measured from what is drawn when the place changes.
+#[derive(Resource, Default)]
+pub(super) struct ZoneSolid {
+    pub tops: std::collections::HashMap<Cell, f32>,
+    read: Option<(String, Option<String>)>,
+}
+
+pub(super) fn zone_solid(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, mut solid: ResMut<ZoneSolid>) {
+    let map = s.world.map(&s.game.map);
+    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path()).filter(|_| !map.heights.is_empty());
+    let place = folder.map(|_| (map.id.clone(), map.layout_showing().map(str::to_owned)));
+    if solid.read == place {
+        return;
+    }
+    solid.tops = folder.map_or_else(Default::default, |folder| {
+        let drawn = s.world.laid.as_deref().map_or_else(|| vec![(map.id.clone(), Cell::default())], |laid| laid.drawn(&map.id, Cell::default()));
+        let placed: Vec<_> = drawn.iter().flat_map(|(zone, by)| drawing(folder, zone, *by).unwrap_or_default()).collect();
+        firered_native_prototype::world_zone::solid_tops(folder, &placed)
+    });
+    solid.read = place;
+}
+
 /// The way the drawn zone's light travels, where the player stands on a made zone.
 #[derive(Resource, Default)]
 pub(super) struct ZoneSun(pub Option<Vec3>, pub bool);
