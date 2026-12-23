@@ -50,12 +50,14 @@ pub(super) fn water(m: &firered_native_prototype::Map) -> Vec<(f32, Vec<(i32, i3
 
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
-pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map) {
+pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) {
     let Some((folder, name)) = &zones.0 else { return };
     let mut shown = vec![(m.id.clone(), Cell::default())];
     shown.extend(m.joined.iter().cloned());
     for (zone, offset) in shown {
-        match drawing(folder, &zone, offset) {
+        // A laid zone goes by FireRed's id in the game; its files by its own name.
+        let made = laid.and_then(|l| l.zone_of(&zone)).unwrap_or(&zone);
+        match drawing(folder, made, offset) {
             Err(e) => error!("zone {zone}: {e}"),
             Ok(placed) => {
                 for p in placed {

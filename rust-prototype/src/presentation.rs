@@ -6926,7 +6926,7 @@ pub(super) fn rebuild(
         ORIGIN.with(|v| v.set(Vec3::ZERO));
     }
     if let (true, Some(zones)) = (zone, &zones) {
-        super::zone_scene::spawn(&mut c, &server, zones, m);
+        super::zone_scene::spawn(&mut c, &server, zones, m, s.world.laid.as_deref());
     }
     // RC-14: no sky outside an indoor map, built room or not: black outside it (the map's own indoor mark decides,
     // FireRed's MAP_TYPE_INDOOR). No outdoor sun colour there, nor under the ground (MC-7).
