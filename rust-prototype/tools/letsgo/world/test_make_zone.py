@@ -1979,3 +1979,24 @@ def test_a_model_without_indices_is_read_as_its_corners_in_order():
     data = struct.pack('<III', 0x46546C67, 2, 28 + len(head) + 36) + struct.pack('<II', len(head), 0x4E4F534A) + head + struct.pack('<II', 36, 0x004E4942) + binary
     ((_, corners),) = make_zone.made_triangles(data)
     assert corners == [(0, 0, 0), (256, 0, 0), (0, 0, 256)]
+
+
+def test_a_picture_already_written_for_one_zone_is_not_encoded_again_for_the_next(tmp_path, monkeypatch):
+    """Every place encoded its area's pictures anew, most of step 4's minutes. The same pixels and sampler give the same file."""
+    from PIL import Image
+    world = tmp_path / 'world'
+    for folder in ('one', 'two'):
+        (tmp_path / folder).mkdir()
+        Image.new('RGBA', (8, 8), (10, 200, 30, 255)).save(tmp_path / folder / 'leaf.png')
+    real, encoded = make_zone.mips.picture, []
+
+    def counted(data, name=''):
+        encoded.append(name)
+        return real(data, name)
+    monkeypatch.setattr(make_zone.mips, 'picture', counted)
+    first = make_zone.Pictures(str(world), str(tmp_path / 'one')).uri('leaf', {'wrap': 1})
+    again = make_zone.Pictures(str(world), str(tmp_path / 'two')).uri('leaf', {'wrap': 1})
+    other = make_zone.Pictures(str(world), str(tmp_path / 'two')).uri('leaf', {'wrap': 2})
+    assert first == again != other and (world / first).read_bytes() == real((tmp_path / 'two' / 'leaf.png').read_bytes()) and len(encoded) == 2
+    (world / first).unlink()      # a world folder emptied since: the file is written again
+    assert make_zone.Pictures(str(world), str(tmp_path / 'one')).uri('leaf', {'wrap': 1}) == first and (world / first).is_file()
