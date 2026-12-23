@@ -2848,3 +2848,31 @@ def test_an_added_room_stands_made_walls_over_its_outline_and_a_sill_to_the_sout
     corners = [c for _, three in make_zone.made_triangles((tmp_path / pieces[0]['model']).read_bytes()) for c in three]
     assert max(c[1] for c in corners if c[2] < 2.5) == 2.0      # north, east and west: the donor wall's height
     assert max(c[1] for c in corners if c[2] >= 4 - 1e-6 and 1 < c[0] < 4) == pytest.approx(0.24)      # the south: the sill
+
+
+def test_each_ground_role_wears_one_donor_and_a_kind_without_a_row_wears_the_floor(tmp_path, monkeypatch):
+    worn_by = []
+    monkeypatch.setattr(make_zone.made_ground, 'model_of', lambda shapes, wear, donor: worn_by.append((donor, sorted(shapes), dict(wear))))
+    monkeypatch.setattr(make_zone, 'made_piece', lambda world, model, donor, zone: (dict(model='piece'), set()))
+    floor, rock, sand = [('floor',), ('rock',), ('sand',)]
+    dress = dict(ground=[(floor, dict(ground=1)), (rock, dict(wall=2, lid=2, shore=2, stairs=2)), (sand, dict(sand=3))])
+    zone = dict(kind='route', cells=['#..'], walls=['r  '], floor=[' sk'], floor_kinds={'s': 'sand', 'k': 'plank'})
+    make_zone.ground_of_place(str(tmp_path), zone, dress)
+    got = {donor: wear for donor, _, wear in worn_by}
+    assert got['sand'] == {'sand': 3} and got['floor'] == {'plank': 1} and set(got['rock']) == {'lid', 'wall'}
+
+
+def test_the_ground_kinds_are_read_from_their_donors_to_the_end(tmp_path, monkeypatch):
+    """A kind's own donor has no sand cells: the sand comes from `ground_from`'s donor, and ice with no sheet of its own is made and worn."""
+    model, settings, _ = made_up()
+    model['materials'][0]['name'] = settings[0]['name'] = 'cliff_sand'
+    texdir = folder(tmp_path / 'tex', brick=(90, 60, 40, 255))
+    (tmp_path / 'zones').mkdir()
+    for name in ('road001', 'road020', 'cave01'):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], source=dict(pack='made/up'), floor=[], floor_kinds={})))
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (model, settings, texdir))
+    table = dict(ground_from=dict(sand={'from': 'road020', 'material': 'cliff_sand'}, ice={'from': 'cave01', 'material': 'cliff', 'sheet': True}))
+    got = make_zone.kind_ground('romfs', str(tmp_path), str(tmp_path), dict({'from': 'road001'}, floor='grass'), table)
+    roles = {role: donor for donor, wear in got for role in wear}
+    assert set(roles) == {'sand', 'ice', 'thin_ice'} and roles['ice'] is roles['thin_ice']
+    assert roles['ice'][0]['materials'][0]['name'] == 'ice_made' and roles['sand'][0]['materials'][0]['name'] == 'cliff_sand'
