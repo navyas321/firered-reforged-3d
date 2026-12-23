@@ -48,6 +48,10 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 
 - A row of ledges ends square where you cannot walk on, with no thin wedge.
 
+**Maps: ground**
+
+- Rock and road edges laid on the ground are drawn over it, never level with it.
+
 **Maps: caves**
 
 - Where a cave's way in has no stone gate, there is now a black doorway in the rock.
