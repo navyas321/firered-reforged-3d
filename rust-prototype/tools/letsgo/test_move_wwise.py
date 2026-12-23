@@ -92,6 +92,25 @@ def test_a_made_move_carries_its_own_sounds_where_the_banks_are_given(tmp_path):
     assert (tmp_path / 'made' / 'sounds' / 'bd-7.wav').read_bytes() == b'w'
 
 
+def test_every_move_setup_makes_has_its_own_waves_on_disk_each_at_its_effects_frame(tmp_path):
+    # A picture of a move says nothing of its sound, so the made files are held to it: a move whose sound does not come is not
+    # made, and every made one names waves that are there after the clean-up, each from the frame its effect file says.
+    from moves import made
+    heard = lambda cue, frame: {'Macro': {'Name': 'Sound3DPostEvent', 'Values': [{'Name': 'event', 'Values': [cue]}]}, 'IsActive': True,
+                                'StartFrame': frame, 'EndFrame': frame, 'group': 1}
+    files = {5: [heard('one', 4), heard('two', 37)], 6: [heard('one', 0), heard('nobody', 9)]}
+    table = wwise.Banks([bank(event('one', 10), action(10, 20), sound(20, 7), event('two', 11), action(11, 21), sound(21, 8),
+                              media=[(7, b'w'), (8, b'x')])])
+    done = made.make_bd(files.__getitem__, None, str(tmp_path), moves=(5, 6), gated=True,
+                        sounds=(table, lambda data, out: bool(open(out, 'wb').write(data))))
+    assert done == [5] and not (tmp_path / 'made' / '6.json').exists()
+    made.prune(str(tmp_path), 'bdsp', set(done))
+    for number in done:
+        steps = json.load(open(tmp_path / 'made' / ('%d.json' % number)))['move']['steps']
+        assert [s['at'] for s in steps] == [command['StartFrame'] for command in files[number]]
+        assert all(s['waves'] and all((tmp_path / wave).is_file() for wave in s['waves']) for s in steps)
+
+
 def test_a_folder_of_banks_and_loose_waves_is_read_and_only_where_setup_brings_a_decoder(tmp_path, monkeypatch):
     folder = tmp_path / 'banks' / 'deep'
     folder.mkdir(parents=True)
