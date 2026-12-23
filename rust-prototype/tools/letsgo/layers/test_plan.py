@@ -1,6 +1,8 @@
 """The six-places step run to its end on a made-up world and two made-up FireRed places."""
 import json
 
+import pytest
+
 import plan
 
 
@@ -148,3 +150,19 @@ def test_two_places_on_one_zone_are_each_laid_on_their_part(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     out = json.loads((tmp_path / "lg" / "layers" / "made007.json").read_text(encoding="utf-8"))
     assert out["firered"] == "made_north" and [a["firered"] for a in out["also"]] == ["made_south"]
+
+
+def test_a_cell_firered_blocks_and_lets_go_leaves_open_is_blocked_with_what_the_row_names(tmp_path):
+    got = world(tmp_path, rows=[{"cell": [1, 1], "blocked": "boulder"}])
+    house = got.places["made_house"]
+    assert house.blocked == [((1, 1), "boulder")]
+    assert house.anchored.cells["npc:1"] != (1, 1), "nobody stands in the blocked cell"
+    assert got.hand_rows == 1
+    plan.write(got, str(tmp_path / "lg"))
+    made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
+    assert made["blocked"] == [{"cell": [1, 1], "what": "boulder"}]
+
+
+def test_a_blocked_cell_must_name_something_the_maker_can_stand_there(tmp_path):
+    with pytest.raises(ValueError, match="made002.*'hedge'"):
+        world(tmp_path, rows=[{"cell": [1, 1], "blocked": "hedge"}])

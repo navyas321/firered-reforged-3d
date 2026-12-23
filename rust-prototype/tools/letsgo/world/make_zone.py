@@ -389,20 +389,25 @@ def triangles(model, origin):
 # than the cell, then shrunk evenly to fit; when it has none (the stand), built by rule in the material of what stands beside it (stand.py).
 THINGS = {'tree': ('iaigiri_tree01.gfbmdl', None),                        # a cut tree (`trees`)
           'pc': ('pc_machine.gfbmdl', ('com_pc', 'b2dc425fa7c75d1e')),    # the computer and its desk (`pc`), not the healing balls or the wall
-          'door': ('town008_door03.gfbmdl', None)}                       # a door one cell wide (`doors_made`), its back to the wall north
+          'door': ('town008_door03.gfbmdl', None),                       # a door one cell wide (`doors_made`), its back to the wall north
+          'boulder': ('kairiki_rock.gfbmdl', None)}                      # a rock pushed by strength (`blocked`)
 
 
 def asked_of(world, zone):
-    """[(what, cell)] that layers/<zone>.json asks to be made: `stands`, `trees` (cells), `doors_made` ({cell, to, event}) and `pc` ({cell, from}
-    or null)."""
+    """[(what, cell)] that layers/<zone>.json asks to be made, for both places of a zone that holds two (`also`): `stands`, `trees` (cells),
+    `blocked` ({cell, what}), `doors_made` ({cell, to, event}) and `pc` ({cell, from} or null)."""
     path = os.path.join(world, 'layers', zone + '.json')
     if not os.path.isfile(path):
         return []
     with open(path, encoding='utf-8') as f:
         layer = json.load(f)
-    pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
-    doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
-    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc
+    asked = []
+    for part in [layer] + layer.get('also', []):
+        asked += [('stand', c) for c in part.get('stands', [])] + [('tree', c) for c in part.get('trees', [])]
+        asked += [(b['what'], b['cell']) for b in part.get('blocked', [])]
+        asked += [('door', d['cell']) for d in part.get('doors_made', [])]
+        asked += [('pc', part['pc']['cell'])] if part.get('pc') else []
+    return asked
 
 
 def footprint(model):

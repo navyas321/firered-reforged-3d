@@ -29,6 +29,7 @@ class Place(NamedTuple):
     faces: dict  # trainers turned: event -> side
     doors_made: list  # FireRed ways with no Let's Go door (doors.py): {"cell", "to", "event"}
     pc: object  # a Center's made PC {"cell", "from"}, else None
+    blocked: list  # (cell, what): cells a row shuts that FireRed blocks and Let's Go leaves open; the maker stands `what` there
 
 
 class Plan(NamedTuple):
@@ -53,6 +54,10 @@ def _door_faults(zones):
             if not any(d["to"] == data["zone"] for d in to["doors"]):
                 faults.append("%s leads to %s, which has no door back" % (door["id"], door["to"]))
     return faults
+
+
+# What a row may name in a blocked cell: each is a thing the maker has (make_zone.THINGS).
+BLOCKED_WITH = ("tree", "boulder")
 
 
 def come_from(place, zone_of, made=None):
@@ -85,7 +90,13 @@ def _lay(key, place, table, zone_id, data, firered, field):
         zone = dict(zone, walked={c for c in zone["walked"] if inside(c)}, water={c for c in zone["water"] if inside(c)},
                     spots=[s for s in zone["spots"] if inside(s["cell"])])
     stands = sorted(tuple(r["cell"]) for r in file["rows"] if r.get("stand"))
-    zone["walked"] -= set(stands)
+    blocked = sorted((tuple(r["cell"]), r["blocked"]) for r in file["rows"] if r.get("blocked"))
+    for cell, what in blocked:
+        if what not in BLOCKED_WITH:
+            raise ValueError("%s: a row blocks a cell with %r, which the maker cannot stand there (%s)" % (zone_id, what, ", ".join(BLOCKED_WITH)))
+    shut = set(stands) | {cell for cell, _ in blocked}
+    zone["walked"] -= shut
+    zone["water"] -= shut
     walked, ledges = zone_form.fr_grid(place)
     if "walked_part" in place:
         x0, y0, x1, y1 = place["walked_part"]
@@ -122,7 +133,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     triggers = lines.lay(place, zone, made, walked, fr_from, zone_from, ledges)
     faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers, floors.reach(data, zone_id, zone_from))
     laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()})
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named, stands, checks.faces(place, zone, made, walked), doors_made, pc and {k: list(v) for k, v in pc.items()}, blocked)
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):
@@ -163,6 +174,8 @@ def write(got, folder):
                 "spots": p.anchored.spot_of, "unplaced": p.anchored.unplaced,
                 "triggers": p.triggers, "walks": p.walks, "named": p.named,
                 "stands": [list(c) for c in p.stands], "trees": [list(c) for c in p.anchored.trees], "faces": p.faces, "doors_made": [dict(d, cell=list(d["cell"])) for d in p.doors_made], "pc": p.pc}
+        if p.blocked:
+            made["blocked"] = [{"cell": list(c), "what": w} for c, w in p.blocked]
         if p.zone in zones:  # the zone's second FireRed place
             zones[p.zone].setdefault("also", []).append(made)
         else:
