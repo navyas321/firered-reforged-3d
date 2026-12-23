@@ -64,6 +64,12 @@ def unnamed(fm):
                    if 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] not in 'WX' and got[z * w + x] & 0x3FF >= SECOND and got[z * w + x] & 0x3FF not in named})
 
 
+def maps(world, harbours=()):
+    """The maps with a deck, for the Setup row (design 5): every outdoor map, and every map of `harbours` (open sky, though FireRed calls it indoors), where
+    `cells` is not empty."""
+    return [mid for mid, fm in world.items() if (mid in harbours or not fm.get('indoor')) and fm.get('cells') and cells(fm)]
+
+
 def runs(got):
     """Touching deck cells are one deck: [set of cells], by each run's first cell."""
     left, out = set(got), []

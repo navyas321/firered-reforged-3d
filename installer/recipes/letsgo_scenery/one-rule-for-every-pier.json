@@ -1,0 +1,23 @@
+{
+  "id": "one-rule-for-every-pier",
+  "areas": [
+    "vermilion",
+    "ssanne_exterior",
+    "route12",
+    "route13",
+    "one_island",
+    "two_island",
+    "bond_bridge",
+    "three_isle_port",
+    "four_island",
+    "five_island",
+    "six_island",
+    "seven_island",
+    "sevault_canyon_entrance",
+    "navel_rock_exterior",
+    "birth_island_exterior"
+  ],
+  "changes": "Every pier, quay and jetty is made by one rule: the whole width FireRed draws is deck, wood stands on posts, stone has a closed wall and a kerb, and no lawn or paving lies on the planks",
+  "gains": "whole piers that meet the land, with water under the wooden ones",
+  "at": "1.4.2"
+}
