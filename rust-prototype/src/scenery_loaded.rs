@@ -36,6 +36,8 @@ pub(super) struct SceneryLoaded {
     /// One line per scenery.json entry of the map in view, with its state (`entry_line`): worked out only while pictures are being shot, so a picture that
     /// shows less than it should names which state lied.
     pub entries: Vec<String>,
+    /// The made zones' models and pieces of the place that are in the world.
+    pub made_zone: usize,
     /// tour-log: what the mesh nodes shown in the pictured maps lack (worked out only while pictures are being shot; `tour_counts`).
     pub tour: TourCounts,
     /// The scenes whose mesh nodes lost a material, already named in the log: (map, scene, nodes), so each state is said once.
@@ -80,8 +82,8 @@ fn swap_waiting<'a>(names: impl Iterator<Item = Option<&'a str>>) -> Option<Stri
 /// One scenery.json entry of a map and what state it stands in, for the log of a shot: the file, whether it loaded with what it needs, whether its scene
 /// entity was made, whether it is shown, and how many of its meshes have not been given their Let's Go material (the sea's FieldMaterial, a hedge's leaves).
 /// Whether a scene root's scene is in the world. Its `SceneInstance` comes with the root, before the file has arrived.
-pub(super) fn made(instance: Option<&SceneInstance>, _spawner: &bevy::scene::SceneSpawner) -> bool {
-    instance.is_some()
+pub(super) fn made(instance: Option<&SceneInstance>, spawner: &bevy::scene::SceneSpawner) -> bool {
+    instance.is_some_and(|i| spawner.instance_is_ready(**i))
 }
 
 pub(super) fn entry_line(map: &str, i: usize, file: &str, loaded: bool, made: Option<bool>, unswapped: Option<usize>) -> String {
@@ -465,8 +467,8 @@ pub(super) fn track(
     (uploads, mip): (Option<Res<super::gpu_uploads::GpuUploads>>, Option<Res<letsgo_material::MipWork>>),
     (field, session): (Res<field_screen::Field>, Res<persistence::Session>),
     scenes: Query<(&presentation::LetsGoScene, Option<&scenery_fit::Fitted>, &Visibility, Has<Children>)>,
-    roots: Query<(&SceneRoot, Has<SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>, Has<super::zone_scene::ZonePiece>)>,
-    (pieces, zone_pieces): (Query<&presentation::MapPiece>, Query<&super::zone_scene::ZonePiece>),
+    roots: Query<(&SceneRoot, Option<&SceneInstance>, Option<&presentation::MapPiece>, Option<&presentation::LetsGoScene>, Has<super::zone_scene::ZonePiece>)>,
+    (pieces, zone_pieces, spawner): (Query<&presentation::MapPiece>, Query<(&super::zone_scene::ZonePiece, Option<&SceneInstance>)>, Res<bevy::scene::SceneSpawner>),
     deferred: Query<(), (With<presentation::Deferred>, Without<presentation::AheadPiece>)>,
     listing: (
         Option<Res<super::world_shots::WorldShots>>,
@@ -646,13 +648,14 @@ pub(super) fn track(
     }
     // Whatever else `rebuild` made for the place: something stands, nothing waits for its scene, every scene is instanced.
     let tag = presentation::map_tag(&map);
-    if !pieces.iter().any(|p| p.0 == tag) && !zone_pieces.iter().any(|z| z.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
+    if !pieces.iter().any(|p| p.0 == tag) && !zone_pieces.iter().any(|(z, _)| z.0 == tag) && !scenes.iter().any(|(sc, ..)| sc.0 == map) {
         waiting.push("nothing of the place is drawn yet".to_string());
     }
     if !deferred.is_empty() {
         waiting.push(format!("{} pieces waiting for their scene", deferred.iter().count()));
     }
-    for (root, instanced, piece, scene, zone_piece) in &roots {
+    for (root, instance, piece, scene, zone_piece) in &roots {
+        let instanced = made(instance, &spawner);
         // People's models and the like carry no map's mark: the title and the fade wait for those on their own.
         if instanced || !(scene.is_some() || zone_piece || piece.is_some_and(|p| p.0 != 0)) {
             continue;
@@ -666,6 +669,7 @@ pub(super) fn track(
             waiting.push(format!("{path} (not instanced)"));
         }
     }
+    out.made_zone = zone_pieces.iter().filter(|(z, instance)| z.0 == tag && made(*instance, &spawner)).count();
     let loaded = waiting.is_empty() && failed.is_empty();
     if listing && out.entries != entries {
         out.entries = entries;
