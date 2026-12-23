@@ -3,7 +3,7 @@
 //! (move_look.rs, battle_stage.rs).
 use super::made_light;
 use super::letsgo_material::LgSeen;
-use super::made_material::{Glow, Glowing, Particle, TwoColour};
+use super::made_material::{Bend, Bending, Glow, Glowing, Particle, TwoColour};
 use bevy::gltf::GltfMaterialName;
 use super::move_kit::Kit;
 use super::*;
@@ -12,6 +12,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
 use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
 
 /// A Pokemon's point in the world: `spot` where it stands, `side` whose it is, `height` its model's.
@@ -32,6 +33,10 @@ pub(super) struct MadeSprite;
 /// A sprite that wears the two-colour material (beside `MadeSprite`, its own set of entities).
 #[derive(Component)]
 pub(super) struct MadeTwo;
+
+/// A sprite that bends what is behind it (the same way).
+#[derive(Component)]
+pub(super) struct MadeBend;
 
 /// An effect model of a made move's, by the step that holds it.
 #[derive(Component)]
@@ -118,6 +123,7 @@ pub(super) struct Made {
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
     two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend), Handle<TwoColour>>,
+    bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
@@ -158,28 +164,33 @@ pub(super) fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Made>,
-    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeModel>)>,
-    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>)>,
-    mut twos: ResMut<Assets<TwoColour>>,
-    mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), With<MadeTwo>>,
-    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>, Without<MadeModel>)>,
+    mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility, &mut Mesh3d), (With<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
+    // In pairs: a system takes sixteen at most.
+    (mut twos, mut bends): (ResMut<Assets<TwoColour>>, ResMut<Assets<Bend>>),
+    (mut live_two, mut live_bend): (
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility, &mut Mesh3d), (With<MadeTwo>, Without<MadeBend>)>,
+        Query<(Entity, &mut Transform, &mut MeshMaterial3d<Bend>, &mut Visibility, &mut Mesh3d), With<MadeBend>>,
+    ),
+    mut models_up: Query<(Entity, &mut MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>, Without<MadeBend>)>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut pokemon: Query<&mut models::Character>,
 ) {
     if !screen.active {
         made.materials.clear();
         made.two.clear();
+        made.bends.clear();
         made.meshes.clear();
     }
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
-    let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
+    let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m.seen_by(l.side))));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
         for mut ch in &mut pokemon {
             if ch.pace != 1. || ch.lean != 0. || ch.veiled {
                 (ch.pace, ch.lean, ch.veiled) = (1., 0., false);
             }
         }
-        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
+        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(live_bend.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
             c.entity(e).despawn();
         }
         return;
@@ -215,7 +226,12 @@ pub(super) fn draw(
     let pose = |shot: Option<Shot>| {
         shot.map_or((eye, eye + forward * AHEAD_M, lens), |s| {
             let a = anchor(s.who, s.node);
-            (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), if s.fov > 0. { s.fov.to_radians() } else { lens })
+            let fov = if s.fov > 0. { s.fov.to_radians() } else { lens };
+            if s.own {
+                let by = |offset| Vec3::from(a.place(offset)) - Vec3::from(a.place([0.; 3]));
+                return (eye + by(s.eye), eye + forward * AHEAD_M + by(s.look), fov);
+            }
+            (Vec3::from(a.place(s.eye)), Vec3::from(a.place(s.look)), fov)
         })
     };
     // With no shot of its own, a shake moves the battle's camera (both ends of the lerp are that one).
@@ -273,6 +289,7 @@ pub(super) fn draw(
     let quad = made.quad.get_or_insert_with(|| meshes.add(Rectangle::new(1., 1.))).clone();
     let mut entities = live.iter_mut();
     let mut entities_two = live_two.iter_mut();
+    let mut entities_bend = live_bend.iter_mut();
     for s in m.sprites(frame, anchor) {
         let Some(emitter) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
@@ -288,6 +305,31 @@ pub(super) fn draw(
             ),
             None => (quad.clone(), Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) }),
         };
+        // What bends the scene behind it shows no colour of its own.
+        if let Some([x, y]) = emitter.bend {
+            let material = made
+                .bends
+                .entry((picture.file.clone(), s.cell, step[3]))
+                .or_insert_with(|| {
+                    let map = image_of(&mut kit, &server, picture);
+                    let (size, corner) = cell_of(picture, s.cell);
+                    let bending = Bending { strength: Vec4::new(x, y, (f32::from(step[3]) / 16.).min(1.), 0.), cell: Vec4::new(corner.x, corner.y, size.x, size.y) };
+                    bends.add(Bend { bending, map })
+                })
+                .clone();
+            match entities_bend.next() {
+                Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+                    *transform = place;
+                    worn.0 = material;
+                    drawn.0 = shape;
+                    *seen = Visibility::Visible;
+                }
+                None => {
+                    c.spawn((MadeSprite, MadeBend, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));
+                }
+            }
+            continue;
+        }
         // Two colours are laid on by the own material; subtracting and multiplying ones keep their one colour.
         if let Some(second) = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) {
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
@@ -360,5 +402,30 @@ pub(super) fn draw(
     }
     for (_, _, _, mut seen, _) in entities_two {
         *seen = Visibility::Hidden;
+    }
+    for (_, _, _, mut seen, _) in entities_bend {
+        *seen = Visibility::Hidden;
+    }
+}
+
+/// How much a luminance of 50, the most a move asks, adds to the bloom's strength. A stand-in: the game's scale is not read.
+const GLARE_AT_50: f32 = 0.4;
+
+/// The screen's glow while a move sets it: the camera's own bloom is changed and given back. With bloom switched off in the
+/// settings there is none to change.
+pub(super) fn glare(director: Res<super::battle_director::Director>, screen: Res<super::battle_screen::Screen>, mut cameras: Query<&mut Bloom>, mut own: Local<Option<Bloom>>) {
+    let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
+    let set = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).and_then(|m| m.seen_by(l.side).glare(m.frame(l.turn, l.t))));
+    for mut bloom in &mut cameras {
+        let Some((share, luminance, threshold)) = set else {
+            if let Some(was) = own.take() {
+                *bloom = was;
+            }
+            continue;
+        };
+        let was = own.get_or_insert_with(|| bloom.clone()).clone();
+        bloom.intensity = was.intensity + share * (luminance / 50. * GLARE_AT_50 - was.intensity);
+        bloom.prefilter.threshold = was.prefilter.threshold + share * (threshold - was.prefilter.threshold);
+        bloom.composite_mode = BloomCompositeMode::Additive;
     }
 }

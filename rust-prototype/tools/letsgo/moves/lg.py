@@ -33,6 +33,23 @@ def _name(record, size=256):
     return text.rsplit('/', 1)[-1] if text else None
 
 
+# Readings from the files alone, each OFF: what a record's words would mean, not seen in the game. A look that confirms one
+# turns it on by adding its number to CONFIRMED, and nothing else.
+#   0x56, words (1, m, 0, f, 0) on a model's track, one instant as the model appears: how the model is drawn (m 0, 5 or 15; f 0
+#     or 1). Confirmed only if the look shows nothing of it that the player lacks.
+#   0x69, words (a number 0 to 2, 0), on a model's track beside its size: how fast the model's own motion plays.
+#   0x1b, one word, 0 early in a move and 1 at its end: the others shown again.
+#   'side', the numbers 20 and 21 on the tracks: what stands at one frame with both is mirrored in the second (angles and places
+#     with their signs turned, a particle file named _Reverse), and stands beside the numbers 110 to 113, so it is a thing of its
+#     own: by the user's side. That 20 is the player's and 21 the foe's is the reading.
+READINGS = {
+    0x56: lambda words, handle: dict(do='model_mode', handle=handle, mode=words[1], on=words[3]),
+    0x69: lambda words, handle: dict(do='model_speed', handle=handle, speed=_num(words[0])),
+    0x1b: lambda words, handle: dict(do='visible_others', visible=words[0]),
+}
+CONFIRMED = ()
+
+
 def step(record):
     """The step of one record, or None when it has no name."""
     base = {'at': record.start, 'to': record.end}
@@ -42,6 +59,8 @@ def step(record):
     camera = timeline.text_at(record.params)
     if camera and camera.startswith(timeline.CAMERA_DIR):
         return dict(base, do='camera_file', file=camera[len(timeline.CAMERA_DIR):])
+    if record.op in CONFIRMED:
+        return dict(base, likely=True, **READINGS[record.op](timeline.words(record.params), record.track & 0xFFFF))
     kind = form.BY_OP.get(record.op)
     if kind is None:
         return None
@@ -74,6 +93,17 @@ def step(record):
 CHAIN = 0xbc
 
 
+def by_side(steps):
+    """Marks each pair of steps numbered 20 and 21 with the side of the user it plays for; a step with no partner plays for both."""
+    for second in [s for s in steps if s.get('variant') == 21]:
+        first = next((s for s in steps if s.get('variant') == 20
+                      and all(s.get(k) == second.get(k) for k in ('do', 'at', 'handle'))), None)
+        if first:
+            for user, one in enumerate((first, second)):
+                del one['variant']
+                one['user'] = user
+
+
 def read(data, number):
     """The move of a timeline's bytes. lg_timeline.TimelineError when the file does not read."""
     _, last, records = timeline.parse(data)
@@ -92,6 +122,8 @@ def read(data, number):
             unread.append(('0x%02x' % record.op, record.start))
         else:
             steps.append(made)
+    if 'side' in CONFIRMED:
+        by_side(steps)
     move = form.move(number, 'letsgo', last, steps, unread)
     if hits:
         move['hits'] = hits

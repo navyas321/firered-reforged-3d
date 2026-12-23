@@ -217,10 +217,10 @@ def split(numbers, lets_go_has, diamond_has):
 
 
 # What the game's player does with a step (src/made_move.rs, src/made_play.rs), and what the battle's own stands in for.
-PLAYED = frozenset('camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
+PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos camera_shake particle particle_place particle_move particle_scale particle_turn '
                    'particle_turn_to particle_follow particle_shake particle_stop particle_auto_turn particle_to_model particle_follow_model model model_place model_move model_scale model_turn '
                    'model_visible screen_colour screen_colour_on fade_in fade_out visible visible_others visible_all turn scale tint move_to move_pos feedback feedback_on '
-                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible'.split())
+                   'move_back move_back_all shake attack_motion motion_speed trainers gauge gauges knock_back turn_to cry float blur blur_on background model_light tint_particles shadow_visible glare'.split())
 STOOD_IN = frozenset(('damage',))
 # Records with nothing to show.
 NOTHING = frozenset(('0x78', 'EffStencilBufferDisable', 'EffStencilBufferEnable', 'DprCameraGroundCheckFlg', 'SpecialDynamicResolution'))
@@ -340,7 +340,7 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 continue
             move = bd.convert(commands, number)
             files, images = {}, {}
-            models, animated = {}, []
+            models, animated, glbs = {}, [], {}
             for step in move['steps']:
                 if step['do'] != 'model' or not model or step['file'] in models:
                     continue
@@ -357,8 +357,10 @@ def make_bd(sequence, system, out_dir, moves=BD_MOVES, model=None, sounds=None, 
                 with open(os.path.join(out_dir, rel), 'wb') as f:
                     f.write(made[0])
                 models[step['file']] = rel
+                glbs[step['file']] = made[0]
                 if made[1]:
                     animated.append(rel)
+            points.bake_glb(move, glbs)
             if sounds:
                 wwise.give_waves(move, *sounds, out_dir, 'bd')
             for step in move['steps']:

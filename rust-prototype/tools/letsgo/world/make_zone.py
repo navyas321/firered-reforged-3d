@@ -46,7 +46,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 35
+MADE = 36
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -231,6 +231,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         else:
             first = gf2glb.tex_name(model, source, sampler) if sampler else None
         lg = gf2glb.lg_extras(shim, model, source, shader, pictures.texdir, first)
+        ground = shader.startswith('FieldGroundShader')
+        if ground and lg['tex'][1] >= 0 and lg['tex'][4] >= 0:
+            lg['mix'] = 1      # Let's Go lays GrassTex02 over the first grass by GrassBlendTex (the game: letsgo_material::ground_mix)
         if scenery_kinds.is_foliage(source['name']):
             lg['foliage'] = 1
         for slot in mips.RAMP_SLOTS.get(lg['kind'], ()):      # a light ramp is read clamped: a texture of its own, the picture's other wearers keep theirs
@@ -359,6 +362,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 if (mid_, 'soil') not in made:
                     layer = dict(j['materials'][mid_], name=j['materials'][mid_]['name'] + '_soil', alphaMode='BLEND')
                     layer.pop('alphaCutoff', None)
+                    lg = {k: v for k, v in layer['extras']['lg'].items() if k != 'mix'}
+                    if lg['tex'][3] >= 0 and lg['tex'][4] >= 0:
+                        lg['mix'] = 2      # the soil's own second picture, GroundTex02
+                    layer['extras'] = dict(layer['extras'], lg=lg)
                     if opened_by(index):
                         lg = layer['extras']['lg']
                         mask_at = next(m_['texture'] for m_ in layer['extras']['lg_world']['maps'] if m_['slot'] == 'BlendTex')
@@ -552,11 +559,11 @@ class Pieces:
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
         self.low = {}       # a part's piece: how high its foot is in the room it is cut from
 
-    def by_rule(self, kind):
+    def by_rule(self, kind, length=1):
         """A thing of our own making (made_gates.parts), as part() gives one: it hangs at its wall."""
-        key = ('by rule', kind)
+        key = ('by rule', kind) if length == 1 else ('by rule', kind, length)
         if key not in self.made:
-            shape, settings, folder = made_gates.own(kind, 1)
+            shape, settings, folder = made_gates.own(kind, length)
             data, _ = zone_glb(shape, settings, Pictures(self.world, folder), 'piece', {'piece': (0, 0, 1, 1)})
             shutil.rmtree(folder, ignore_errors=True)
             uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
@@ -621,6 +628,28 @@ class Pieces:
                     if leaf:
                         leaf = leaf['model'], [leaf['at'][0] - x - 0.5, leaf['at'][1] - ground, leaf['at'][2] - z - 0.5], leaf['turn']
                     self.made[key] = uri, worn(data), covers, -ground, leaf
+        return self.made[key]
+
+    def doorway(self, zone='road002_2', material='doorway01_com'):
+        """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
+        lies; None where the world or the model has none."""
+        key = ('doorway', zone, material)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                found = one_piece(model, material)
+                if found:
+                    cut, (mx, mz), low = found
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), -low
         return self.made[key]
 
     def piece(self, name, parts=None, opens=False):
@@ -782,6 +811,9 @@ def free_place(cells, covers, want, taken, from_z=None):
     return best[1], best[2], best[0][0]
 
 
+WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
+
+
 def buildings(zone, zones, pieces, log=print):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`)."""
@@ -829,6 +861,22 @@ def buildings(zone, zones, pieces, log=print):
             at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
             rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
+    # a way through nothing else stands at (an arrow door): Let's Go's dark doorway beyond each of its cells, open to the cell
+    housed = {row.get('house') for row in rows}
+    for door in zone.get('doors', []):
+        if door.get('dir') not in WAYS or door['id'] in housed or not door.get('cells'):
+            continue
+        found = pieces.doorway()
+        if not found:
+            log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
+            continue
+        uri, pictures, lift = found
+        dx, dz = WAYS[door['dir']]
+        turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
+        for x, z in door['cells']:
+            height = heights[z][x] / UNITS if heights else 0.0
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift, 4), z + 0.5 + dz], turn=turn, scale=[1, 1, 1], way=door['id']))
+        files |= {uri, *pictures}
     # FireRed's roof and house-wall cells no door's building covers are a building too, one with no door: scenery
     walls = zone.get('walls') or []
     roof = {(x, z) for z, row in enumerate(walls) for x, c in enumerate(row) if c == 'h'}
@@ -869,6 +917,11 @@ def dressed(zone, dress, taken=()):
     for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
         kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
+        if kind == 'path' and dress.get('path_sides'):      # its strips on the sides that meet grass: a neighbour in the zone that is no path and no water
+            sides = sum(1 << i for i, (dx, dz) in enumerate(made_land.PATH_SIDES)
+                        if 0 <= z + dz < len(cells) and 0 <= x + dx < len(cells[z + dz]) and cells[z + dz][x + dx] != '~'
+                        and zone['floor_kinds'].get(zone['floor'][z + dz][x + dx]) != 'path')
+            model = dress['path_sides'].get(sides, model)
         out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     edges, walls = dress.get('edges', {}), zone.get('walls')
     if not walls and dress.get('rock') and edges:      # a cave: every shut cell is rock
@@ -944,6 +997,14 @@ def goods(zone, pieces, log):
         out += [dict(model=uri, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[scale, scale, scale]) for x, z in cells]
         files |= {uri, *used}
         taken |= set(cells)
+    # two poles in a row carry the stall's cloth over the two rows behind them (FireRed's awning); it takes no cell
+    poles = sorted((z, x) for z, row in enumerate(zone.get('walls') or []) for x, c in enumerate(row) if c == 'i')
+    for (z, x), (other_z, other_x) in zip(poles[::2], poles[1::2]):
+        if z != other_z:
+            continue
+        uri, used, _, _ = pieces.by_rule('awning', other_x - x + 1)
+        out.append(dict(model=uri, at=[(x + other_x + 1) / 2, height(x, z), z - 0.25], turn=0, scale=[1, 1, 1]))
+        files |= {uri, *used}
     return out, files, taken
 
 
@@ -1044,6 +1105,51 @@ def one_tree(model, trunk, crown):
     return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
 
 
+def one_piece(model, material):
+    """(the faces of the smallest run of `material`'s triangles that share corners, as a model of their own, its middle (x, z) in cells, its
+    lowest height), from a model with many such in one mesh; None where it has none."""
+    index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
+    faces = []      # (mesh, poly, face corners, points in cells)
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        if not any(p['material'] == index for p in mesh['polys']):
+            continue
+        _, cols = gf2glb.decoded(mesh)
+        for k, poly in enumerate(mesh['polys']):
+            if poly['material'] == index:
+                for t in range(0, len(poly['faces']) - 2, 3):
+                    face = poly['faces'][t:t + 3]
+                    faces.append((group['mesh'], k, list(face), [[c / UNITS for c in placed(model['bones'], group['bone'], cols[0][v][:3])] for v in face]))
+    near = lambda p: tuple(round(c, 2) for c in p)
+    at = {}
+    for n, f in enumerate(faces):
+        for p in f[3]:
+            at.setdefault(near(p), []).append(n)
+    runs, seen = [], set()
+    for start in range(len(faces)):
+        if start in seen:
+            continue
+        run, todo = {start}, [start]
+        while todo:
+            for p in faces[todo.pop()][3]:
+                for n in at[near(p)]:
+                    if n not in run:
+                        run.add(n)
+                        todo.append(n)
+        seen |= run
+        runs.append(run)
+    if not runs:
+        return None
+    one = [faces[n] for n in sorted(min(runs, key=len))]
+    points = [p for f in one for p in f[3]]
+    mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
+    kept = {}
+    for mesh_, poly, face, _ in one:
+        kept.setdefault((mesh_, poly), []).extend(face)
+    meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
+    return dict(model, meshes=meshes), (round(mx, 4), round(mz, 4)), round(min(p[1] for p in points), 4)
+
+
 def dress_kind(zone):
     """Which row of dress.json's `kinds` an added place wears: a room by FireRed's second tileset (`tileset`, table `room_sets`), else its kind."""
     kind = zone.get('kind')
@@ -1084,6 +1190,19 @@ def kind_dress(romfs, world, work, kind):
         uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(world, uris[part]), data)
         files |= {uris[part], *worn(data)}
+    road = index[entry['floor']]
+    source = model['materials'][road]
+    if 'path' in uris and (source.get('shader') or '').startswith('FieldGroundShader') and any(m_[0] == 'BlendTex' for m_ in source['maps']) \
+            and source['values'].get('UV_tex02') == 2:      # the path's edges: the floor's own two layers, the soil opened along each grass side
+        k = repeat_of(triangles(model, (0, 0)), road)
+        sides = {}
+        for mask in range(1, 16):
+            tile = made_land.path_tile(road, model['textures'], model['materials'], mask, k)
+            data, _ = zone_glb(tile, settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+            sides[mask] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+            write(os.path.join(world, sides[mask]), data)
+            files |= {sides[mask], *worn(data)}
+        extra['path_sides'] = sides
     if 'tree' in entry:
         found = one_tree(model, entry['tree']['trunk'], entry['tree']['crown'])
         if not found:
@@ -1095,7 +1214,7 @@ def kind_dress(romfs, world, work, kind):
         files |= {uris['wall'], *worn(data)}
         wide = footprint(tree)
         scale = min(1, round(1.5 / wide, 4)) if wide else 1      # a crown may lean a quarter cell over its neighbours
-        extra = dict(wall_scale=scale, wall_lift=round(-low * scale, 4))
+        extra.update(wall_scale=scale, wall_lift=round(-low * scale, 4))
         edges = {}
         for letter, asked in table.get('edges', {}).items():
             if 'from' not in asked:      # ground alone: what stands there is another rule's (a building's front)
@@ -1430,6 +1549,55 @@ def place(zone, pieces, log, shut=None):
     return out, files
 
 
+def made_triangles(data, at=(0, 0, 0), turn=0, scale=(1, 1, 1)):
+    """(shader, three (x, y, z) in cells) of a made .glb's triangles, stood as a piece's row stands it (scaled, turned anticlockwise seen from
+    above, moved to `at`)."""
+    size = struct.unpack_from('<I', data, 12)[0]
+    j, binary = json.loads(data[20:20 + size]), data[28 + size:]
+
+    def values(index):
+        a = j['accessors'][index]
+        view = j['bufferViews'][a['bufferView']]
+        kind, width = {5121: ('B', 1), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}[a['componentType']]
+        n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+        start, step = view.get('byteOffset', 0) + a.get('byteOffset', 0), view.get('byteStride') or n * width
+        return [struct.unpack_from('<%d%s' % (n, kind), binary, start + k * step) for k in range(a['count'])]
+    cos, sin = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    for node in j.get('nodes', []):
+        if 'mesh' not in node:
+            continue
+        off = node.get('translation', (0, 0, 0))
+        for prim in j['meshes'][node['mesh']]['primitives']:
+            material = j['materials'][prim['material']] if 'material' in prim else {}
+            shader = ((material.get('extras') or {}).get('lg') or {}).get('shader') or ''
+            points = []
+            for p in values(prim['attributes']['POSITION']):
+                x, y, z = ((p[i] + off[i]) * scale[i] for i in range(3))
+                points.append((at[0] + x * cos + z * sin, at[1] + y, at[2] - x * sin + z * cos))
+            order = [v[0] for v in values(prim['indices'])]
+            for t in range(0, len(order) - 2, 3):
+                yield shader, [points[i] for i in order[t:t + 3]]
+
+
+def solid_of(world, zone, model, rows):
+    """`solid` of a zone's models/<zone>.json (stand.solids): its own model (`model`, a path in the world folder, or None) and every placed
+    piece of `rows`."""
+    read = {}
+
+    def data(uri):
+        if uri not in read:
+            with open(os.path.join(world, uri), 'rb') as f:
+                read[uri] = f.read()
+        return read[uri]
+
+    def every():
+        if model:
+            yield from made_triangles(data(model))
+        for row in rows:
+            yield from made_triangles(data(row['model']), row['at'], row.get('turn', 0), row.get('scale', (1, 1, 1)))
+    return stand.solids(zone['cells'], zone.get('heights'), every()) if zone.get('cells') else []
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -1551,7 +1719,8 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     placed_, worn_dress, taken = placed_ + houses + stall, worn_dress | their_files | stall_files, set(taken) | stocked
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=other['cells']), dress, taken) + placed_
-                        write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())
+                        solid = solid_of(world, dict(zone, cells=other['cells']), None, of_form)
+                        write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form, **({'solid': solid} if solid else {}))).encode())
                         files.add('models/%s@%s.json' % (name, form))
                     placed_, used = dressed(zone, dress, taken) + placed_, used | worn_dress
                 tops = stand.tops(triangles(own, zone['origin']), zone['cells'], zone.get('heights')) if key and zone.get('cells') else []
@@ -1565,8 +1734,10 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if tile:
                         out_there, sea = carried(zone, under, tile)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
-                if placed_ or tops or sea:
-                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}))).encode())
+                solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
+                if placed_ or tops or sea or solid:
+                    write(os.path.join(world, 'models', name + '.json'), json.dumps(dict(pieces=placed_, **({'tops': tops} if tops else {}), **({'sea': sea} if sea else {}),
+                                                                                        **({'solid': solid} if solid else {}))).encode())
                     files.update(['models/%s.json' % name], used)
                 elif os.path.isfile(os.path.join(world, 'models', name + '.json')):      # the plain pieces of a run that could not make it
                     os.remove(os.path.join(world, 'models', name + '.json'))

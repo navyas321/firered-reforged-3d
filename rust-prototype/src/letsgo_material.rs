@@ -229,6 +229,7 @@ pub(super) struct LgParams {
     tune: Vec4,
     /// x: how far the lit colour is mixed to white (0 none, 1 all white). Only the evolution scene sets it (`set_white`).
     /// y: on the sky dome only, how much of the stars shows (0 to 1, TD-7; `tint_skies` sets it from the hour).
+    /// w: on a made world's ground, which second picture is laid over the first (`ground_mix`: 0 none).
     white: Vec4,
     /// A stat change's stripes (FireRed's StatsChangeAnimation) over a character: x how much they show (0 none, 1 all), y how far they
     /// have scrolled (metres), z the length of one tile (metres), w 1 for the downward arrows. The three colours: the field, the
@@ -1230,7 +1231,7 @@ pub(super) fn swap(
                     scroll_a: Vec4::new(sc(0), sc(1), sc(2), sc(3)),
                     scroll_b: Vec4::new(sc(4), sc(5), sc(6), sc(7)),
                     tune: if kind == KIND_CHAR && shading.letsgo { CHAR_TUNE } else { TUNE },
-                    white: Vec4::ZERO,
+                    white: Vec4::new(0., 0., 0., ground_mix(lg)),
                     stripe: Vec4::ZERO,
                     stripe_field: Vec4::ZERO,
                     stripe_edge: Vec4::ZERO,
@@ -1556,6 +1557,16 @@ fn soil_mask(lg: &serde_json::Value) -> f32 {
 /// 2.0.0: what `rim.w` carries for a made world's material: 1 its soil layer's mask (soil_mask), 2 Let's Go's object shading (`toon`).
 fn own_shading(lg: &serde_json::Value) -> f32 {
     if lg["toon"].as_u64() == Some(1) { 2. } else { soil_mask(lg) }
+}
+
+/// 2.0.0, BUG-352e0dbe: Let's Go's ground lays a second picture over the first by its blend picture (GrassBlendTex, slot 4): a made world's
+/// grass layer says 1 (GrassTex02, slot 1), its soil layer 2 (GroundTex02, slot 3) (make_zone: `mix`). Carried in `white.w`, which nothing else writes.
+fn ground_mix(lg: &serde_json::Value) -> f32 {
+    match lg["mix"].as_u64() {
+        Some(1) => 1.,
+        Some(2) => 2.,
+        _ => 0.,
+    }
 }
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
@@ -4732,6 +4743,22 @@ mod soil_mask_tests {
         let shader = include_str!("../shaders/letsgo_field.wgsl");
         assert!(shader.contains("if (lg.kind == 1u && lg.rim.w > 0.5) {"));
         assert!(shader.contains("pbr_input.material.base_color.a *= 1.0 - textureSample(t5_tex, t5_smp, in.uv_b).a;"));
+    }
+}
+
+#[cfg(test)]
+mod ground_mix_tests {
+    use super::*;
+
+    /// Pallet's lawn was one pale picture: Let's Go lays GrassTex02 over GrassTex01 (GroundTex02 over GroundTex01 in the soil) by GrassBlendTex.
+    #[test]
+    fn a_made_world_s_ground_lays_its_second_picture_by_its_blend_picture() {
+        let of = |v: serde_json::Value| ground_mix(&v);
+        assert_eq!((of(serde_json::json!({"mix": 1})), of(serde_json::json!({"mix": 2})), of(serde_json::json!({}))), (1., 2., 0.));
+        let shader = include_str!("../shaders/letsgo_field.wgsl");
+        assert!(shader.contains("if (lg.kind == 1u && lg.white.w > 0.5) {"), "only a ground that says so");
+        assert!(shader.contains("srgb_encode(textureSample(t4_tex, t4_smp, in.world_position.xz * GROUND_MIX_SCALE).rgb).r"), "the blend picture's own value");
+        assert!(shader.contains("second = textureSample(t1_tex, t1_smp, in.uv).rgb;") && shader.contains("second = textureSample(t3_tex, t3_smp, in.uv).rgb;"));
     }
 }
 

@@ -71,6 +71,7 @@ def emitter(name, t, material=None):
             e['bright'] = _n(material['_ColorScale'])
     if (material or {}).get('_Distortion') == 1:        # it bends what is behind it: its picture is no colour of its own
         e['distorts'] = True
+        e['bend'] = [_n(material.get('_DistortionStrengthX', 0.0)), _n(material.get('_DistortionStrengthY', 0.0))]
     # what the shader makes of the picture and the two colours: 2 is the first where it is light and the second where dark
     expression = (material or {}).get('_ColorTextureExpression')
     turn = _ends(start['startRotation'])
@@ -230,7 +231,11 @@ def read(data, shared=(), images=None):
         floats = dict(tree['m_SavedProperties']['m_Floats'])
         pointer = main_texture(tree)
         texture = bundles.ref(material, pointer) if pointer and images is not None else None
-        if texture:
+        if texture and floats.get('_Distortion') == 1:      # an offset map: its values as they are, no colour made of them
+            held = texture.read()
+            picture, linear = held.m_Name + '-bend', True
+            images.setdefault(picture, held.image)
+        elif texture:
             held = texture.read()
             suffix, image = picture_of(held.image, floats)
             more, layers = layers_of(bundles, material, tree, floats)
@@ -249,7 +254,7 @@ def read(data, shared=(), images=None):
         if fires(made):
             if mesh:
                 made['mesh'] = mesh
-            if picture and not made.get('distorts'):
+            if picture:
                 made['texture'] = picture
                 if linear:
                     made['linear'] = True

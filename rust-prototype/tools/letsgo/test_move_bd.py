@@ -119,3 +119,9 @@ def test_a_models_animation_settings_file_is_read():
     move = bd.convert([command(2, 'ModelCreate', group=3, file='x/made_hand'), command(2, 'ModelSetAnimationConfig', group=3, file='anm/made_hand.gfbanmcfg')], 9)
     assert move['unread'] == [] and form.check(move) == []
     assert move['steps'][1] == {'at': 2, 'to': 2, 'do': 'model_config', 'handle': 3, 'file': 'anm/made_hand.gfbanmcfg'}
+
+
+def test_the_screens_glow_keeps_its_strength_and_threshold():
+    move = bd.convert([command(12, 'EffGlareControl', end=21, move='0', reset='0', luminance='20.000000', threshold='0.800000')], 7)
+    assert move['steps'] == [{'at': 12, 'to': 21, 'do': 'glare', 'luminance': 20.0, 'threshold': 0.8, 'reset': 0}]
+    assert not move.get('unread')
