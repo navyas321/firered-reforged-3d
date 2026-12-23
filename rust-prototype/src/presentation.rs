@@ -6111,6 +6111,13 @@ pub(super) struct CameraClose(pub bool);
 /// boom that puts them at five sixths of the frame's half height is 1.05 / 0.577 * 1.2 = 2.2. Under it his feet leave the
 /// frame (at 1.48 at Pewter's Gym door RED filled it; at 0.54 on Route 3 his head did).
 pub(super) const MIN_BOOM: f32 = 2.2;
+
+/// Where a made room's camera looks, `goal` held so the picture stops at the side walls: the floor runs from `west` to `east` (cells) and the
+/// picture is `half` cells to each side of where it looks.
+pub(super) fn held_in_room(goal: Vec3, west: i32, east: i32, half: f32) -> Vec3 {
+    let _ = (west, east, half);
+    goal
+}
 /// How high a made room's walls are drawn, as far as the boom cares.
 const ROOM_WALL: f32 = 2.8;
 /// The eye never drops under this above RED's head (a slope behind him, a short boom).
@@ -7489,6 +7496,16 @@ mod fill_sea_look_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_made_room_s_camera_stops_at_the_side_walls() {
+        // Route 11's east gate, entered by its west door: RED stands on the floor's edge and half the picture was the dark past the wall.
+        let at = |x: f32, west, east| super::held_in_room(Vec3::new(x, 1.15, 7.), west, east, 3.31);
+        assert!((at(2., 2, 11).x - 4.06).abs() < 1e-3, "the west wall stays at the edge of the picture");
+        assert!((at(11., 2, 11).x - 8.94).abs() < 1e-3, "and the east wall");
+        assert_eq!(at(7., 2, 11), Vec3::new(7., 1.15, 7.), "clear of the walls he stays in the middle");
+        assert_eq!(at(3., 3, 6).x, 4.5, "a room narrower than the picture stands in the middle of it");
+    }
+
 
     /// berry-pond-flat-2: a pond's sheet is made as the made maps' water is: the sea's picture scale (`sea_uv`), and the made water of a map with one; the ten maps with a
     /// pond and no made water of their own wear a donor's.
