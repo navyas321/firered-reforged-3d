@@ -1124,6 +1124,27 @@ mod tests {
     }
 
     #[test]
+    fn each_hit_of_a_chain_attack_plays_its_own_window() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":90,"hits":[[0,39],[40,69]],"steps":[
+                {"at":6,"to":6,"do":"attack_motion","who":0},{"at":9,"to":9,"do":"knock_back","who":1},
+                {"at":45,"to":45,"do":"attack_motion","who":0},{"at":55,"to":55,"do":"knock_back","who":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} {b}");
+        // The first hit: its window. The last one defined runs to the move's end, and a later hit plays it again.
+        for (turn, from, secs, hit, attack) in [(0, 0., 39., 9., 6.), (1, 40., 50., 15., 5.), (2, 40., 50., 15., 5.)] {
+            near(m.frame(turn, 0.), from);
+            near(m.secs(turn), secs / 30.);
+            near(m.hit_secs(turn), hit / 30.);
+            near(m.attack_secs(turn), attack / 30.);
+        }
+        let plain = Made::parse(r#"{"format":1,"move":{"rate":30,"end":90,"steps":[]},"files":{}}"#).expect("reads");
+        near(plain.frame(2, 1.), 30.);
+        near(plain.secs(2), 3.);
+    }
+
+    #[test]
     fn a_camera_eases_where_its_step_says_and_a_shake_swings_as_often_as_it_says() {
         let m = Made::parse(
             r#"{"format":1,"move":{"rate":60,"end":60,"steps":[
