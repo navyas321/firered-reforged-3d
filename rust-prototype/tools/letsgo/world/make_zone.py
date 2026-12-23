@@ -2053,6 +2053,14 @@ def undrawn(zone, drawn, layers):
     return [''.join(' ' if c == '.' and (x, z) not in drawn and (x, z) not in named else c for x, c in enumerate(row)) for z, row in enumerate(zone['cells'])]
 
 
+BACKDROP = 'bm_combg'      # Let's Go's black plane under and over what a room does not show
+
+
+def ground_drawn(model, origin):
+    """The cells a room's own model draws something under, its black backdrop not counted."""
+    return skirt.covered(t for t in triangles(model, origin) if not model['materials'][t[0]]['name'].startswith(BACKDROP))
+
+
 def zones_of(world):
     """{zone: its file} of the made world's zones folder."""
     top = os.path.join(world, 'zones')
@@ -2227,7 +2235,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if os.path.isfile(path):
                         with open(path, encoding='utf-8') as f:
                             layer = json.load(f)
-                    rows = undrawn(zone, skirt.covered(triangles(own, zone['origin'])), [layer] + layer.get('also', []))
+                    rows = undrawn(zone, ground_drawn(own, zone['origin']), [layer] + layer.get('also', []))
                     if rows != zone['cells']:
                         write(os.path.join(world, 'zones', name + '.json'), json.dumps(dict(zone, cells=rows)).encode())
                 # what gf2glb has read of this zone's models is let go: it holds every decoded mesh, and the whole world is one process
