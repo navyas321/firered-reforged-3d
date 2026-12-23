@@ -1667,6 +1667,10 @@ impl Player {
             (false, _) => &[1],
         }
     }
+    /// Nothing moves on until the player does: the command menu, a page or box that waits for a button, or nothing left to play.
+    pub fn waits_for_the_player(&self) -> bool {
+        self.idle_or_done() || self.waiting_for_button()
+    }
     /// Waiting for the player's choice (the buttons are up).
     pub fn choosing(&self) -> bool {
         matches!(self.current, Some(Beat::Choose))
@@ -5477,6 +5481,16 @@ RATTATA") } else { name.to_string() };
     /// The camera is the row's (ML-5) and what ends a look gives back the view the battle had: a look on the user alone keeps the attack's
     /// side view while it plays and, cut by another beat (a switch, here) or ended, the view returns; a look that lands on the target
     /// holds both Pokemon and the view returns the same way.
+    #[test]
+    fn the_command_menu_is_waiting_for_the_player() {
+        let mut p = Player::default();
+        p.current = Some(Beat::Choose);
+        assert!(p.waits_for_the_player(), "the buttons are up");
+        p.current = Some(Beat::Recall(0, 4));
+        assert!(!p.waits_for_the_player(), "a beat that plays");
+        assert!(Player::default().waits_for_the_player(), "nothing left to play");
+    }
+
     #[test]
     fn a_look_gives_back_the_view_when_it_ends_or_is_cut() {
         let look = |id: &str| Beat::MoveLook { side: 0, target: 1, move_id: id.into(), class: AttackClass::Status, at_self: true, plays: true, charging: false, turn: 0, size: 1 };

@@ -1871,7 +1871,7 @@ pub(super) fn camera(
     let (mut eye, mut look) = (eye, look);
     if camera_measure::on() {
         let moving = director.player.look.as_ref().map(|l| l.move_id.as_str());
-        let part = camera_measure::part_of(moving, director.player.idle_or_done() || director.player.waiting_for_button());
+        let part = camera_measure::part_of(moving, director.player.waits_for_the_player());
         if let Some((part, seen)) = state.measure.frame(dt, degrees, part) {
             say_measured(&state, layout.double, &part, seen);
         }
