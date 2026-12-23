@@ -87,6 +87,16 @@ pub struct Gate {
     pub turn: f32,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Current {
+    North,
+    South,
+    East,
+    West,
+    Waterfall,
+}
+
 /// What the game reads of `layers/<zone>.json`.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Layer {
@@ -116,6 +126,15 @@ pub struct Layer {
     pub grass: Vec<Cell>,
     #[serde(default)]
     pub blocked: Vec<Shut>,
+    /// FireRed land with something on it where the zone has sea (FORM.md): walked ground, reached by surfing to it.
+    #[serde(default)]
+    pub land: Vec<Cell>,
+    /// FORM.md's `currents`: the water cells FireRed forces a surfer on, `[x, z, way]`. The zone's first form only.
+    #[serde(default)]
+    pub currents: Vec<(i32, i32, Current)>,
+    /// The currents the stopped form keeps (FireRed's `current_stopped` layout), as `currents`.
+    #[serde(default)]
+    pub currents_stopped: Vec<(i32, i32, Current)>,
     #[serde(default)]
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
@@ -235,6 +254,14 @@ impl World {
     /// FireRed's cell `at` of `place` as a cell of this world: on a laid zone the zone's, by the layer's anchors.
     pub fn zone_cell(&self, place: &str, at: Cell) -> Cell {
         self.laid.as_ref().map_or(at, |laid| laid.exact(place, at))
+    }
+
+    /// The cell a script's `setmetatile` sets: on a laid place only a cell the layer names.
+    pub fn script_cell(&self, place: &str, at: Cell) -> Option<Cell> {
+        match self.laid.as_ref().and_then(|laid| laid.known.get(place)) {
+            Some(known) => known.iter().find(|(from, _)| *from == at).map(|(_, to)| *to),
+            None => Some(at),
+        }
     }
 
     /// The cell a fall from `place` takes with it: FireRed's for the player's own, which the floor below lays on its zone (warphole lands
@@ -501,6 +528,25 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         let i = index(map, act.cell)?;
         map.behaviors[i] = act.behavior;
     }
+    // FireRed's land that the maker stands up out of the zone's sea: dry ground, before the grass that may stand on it.
+    for &at in &layer.land {
+        let i = index(map, at)?;
+        (map.cells[i], map.behaviors[i], map.encounter_types[i]) = ((u16::from(crate::surf::LAND)) << 12, 0, 0);
+        map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
+    }
+    // The water FireRed forces a surfer on: its own cell of that behaviour, whatever the zone wrote there.
+    for &(x, z, way) in &layer.currents {
+        let i = index(map, Cell(x, z))?;
+        let behavior = match way {
+            Current::East => 0x50,
+            Current::West => 0x51,
+            Current::North => 0x52,
+            Current::South => 0x53,
+            Current::Waterfall => crate::MB_WATERFALL,
+        };
+        (map.cells[i], map.behaviors[i], map.encounter_types[i]) = (1 << 12, behavior, 2);
+        map.tiles[z as usize].replace_range(x as usize..=x as usize, "W");
+    }
     // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
     for &at in &layer.grass {
         let i = index(map, at)?;
@@ -545,17 +591,55 @@ fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result
     Ok(())
 }
 
+/// FORM.md's `gates`: a gate's cell that FireRed's own layout draws shut is shut until its script opens it, whatever the zone's grid
+/// says there (a script that only opens would else find the way open already). A cell of a gate that no script names (the path check's
+/// wider cells, layers/close.py) goes with a named cell of its row, else with the layer's first named gate cell, which it was added to.
+fn shut_gates(map: &mut Map, layer: &Layer, firered: &Map) {
+    let width = map.width();
+    let named = |c: Cell| layer.named.iter().find(|n| (n[2], n[3]) == (c.0, c.1)).map(|n| Cell(n[0], n[1]));
+    let first = |g: &Gate| g.cells.iter().copied().find(|&c| named(c).is_some());
+    for gate in &layer.gates {
+        let lead = first(gate).or_else(|| layer.gates.iter().find_map(first));
+        for &cell in &gate.cells {
+            if !map.in_bounds(cell) {
+                continue;
+            }
+            let i = cell.1 as usize * width + cell.0 as usize;
+            let from = match (named(cell), lead) {
+                (Some(from), _) => from,
+                (None, Some(lead)) if map.cells[i] & BLOCKED == 0 => {
+                    map.followers.push((lead, cell));
+                    named(lead).unwrap_or(lead)
+                }
+                _ => continue,
+            };
+            if !firered.terrain_walkable(from) {
+                map.cells[i] |= BLOCKED;
+                for alt in &mut map.alt_layouts {
+                    alt.cells[i] |= BLOCKED;
+                }
+            }
+        }
+    }
+}
+
+/// FireRed's name for Seafoam's layouts with the current stopped.
+const STOPPED: &str = "current_stopped";
+
 /// What the layer stands stands in every form of the place.
 fn stand_things_on_forms(map: &mut Map, layer: &Layer) -> Result<(), String> {
     fn swap(map: &mut Map, alt: &mut crate::AltLayout) {
         std::mem::swap(&mut map.tiles, &mut alt.tiles);
         std::mem::swap(&mut map.cells, &mut alt.cells);
         std::mem::swap(&mut map.behaviors, &mut alt.behaviors);
+        std::mem::swap(&mut map.encounter_types, &mut alt.encounter_types);
     }
     let mut forms = std::mem::take(&mut map.alt_layouts);
     for alt in &mut forms {
+        // A form's currents are stopped: all of them, or those FireRed's stopped layout keeps.
+        let currents = if alt.name == STOPPED { layer.currents_stopped.clone() } else { Vec::new() };
         swap(map, alt);
-        stand_things(map, layer)?;
+        stand_things(map, &Layer { currents, ..layer.clone() })?;
         swap(map, alt);
     }
     map.alt_layouts = forms;
@@ -599,6 +683,7 @@ fn append(first: &mut Map, second: Map, by: Cell) {
     let mut tiles = vec![" ".repeat(width); height];
     let mut cells = vec![BLANK; width * height];
     let (mut behaviors, mut encounters, mut heights) = (vec![0; width * height], vec![0; width * height], vec![0.; width * height]);
+    let mut arenas = crate::Arenas { names: vec![String::new()], cells: vec![0; width * height], water: first.arenas.water.clone().or_else(|| second.arenas.water.clone()), other: first.arenas.other.clone().or_else(|| second.arenas.other.clone()) };
     for (map, down) in [(&*first, 0), (&second, by.1 as usize)] {
         let w = map.width();
         for y in 0..map.height() {
@@ -608,9 +693,18 @@ fn append(first: &mut Map, second: Map, by: Cell) {
             behaviors[to..to + w].copy_from_slice(&map.behaviors[from..from + w]);
             encounters[to..to + w].copy_from_slice(&map.encounter_types[from..from + w]);
             heights[to..to + w].copy_from_slice(&map.heights[from..from + w]);
+            for x in 0..w {
+                let Some(name) = map.arenas.cells.get(from + x).and_then(|i| map.arenas.names.get(usize::from(*i))).filter(|n| !n.is_empty()) else { continue };
+                let at = arenas.names.iter().position(|n| n == name).unwrap_or_else(|| {
+                    arenas.names.push(name.clone());
+                    arenas.names.len() - 1
+                });
+                arenas.cells[to + x] = u8::try_from(at).unwrap_or(0);
+            }
         }
     }
     (first.tiles, first.cells, first.behaviors, first.encounter_types, first.heights) = (tiles, cells, behaviors, encounters, heights);
+    first.arenas = arenas;
     let (one, two) = (first.id.clone(), second.id);
     first.warps.extend(second.warps.into_iter().map(|mut w| {
         moved(&mut w.at, by);
@@ -637,7 +731,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).for_each(|c| moved(c, by));
+    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).chain(&mut other.land).for_each(|c| moved(c, by));
     other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut other.pc {
         moved(&mut pc.cell, by);
@@ -669,6 +763,10 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
     layer.grass.extend(other.grass);
+    layer.land.extend(other.land);
+    other.currents.iter_mut().chain(&mut other.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
+    layer.currents.extend(other.currents);
+    layer.currents_stopped.extend(other.currents_stopped);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
     other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
@@ -894,7 +992,10 @@ fn old_ways(world: &mut World, laid: &Laid, present: &World, old: &[String]) {
             }
             let behavior = template.behaviors.get(warp.at.1 as usize * template.width() + warp.at.0 as usize).copied();
             let i = at.1 as usize * map.width() + at.0 as usize;
-            map.behaviors[i] = behavior.filter(|b| crate::warp_tile(*b)).unwrap_or(0x60);
+            // (a way on a current cell keeps the current: FireRed's own cell there is no warp tile either)
+            if crate::surf::current_direction(map.behaviors[i]).is_none() {
+                map.behaviors[i] = behavior.filter(|b| crate::warp_tile(*b)).unwrap_or(0x60);
+            }
             map.warps.push(crate::Warp { at, map: warp.map.clone(), to: warp.to, source_index: map.warps.len(), to_indoor: None });
             map.door_faces.push(crate::NORTH);
         }
@@ -1014,6 +1115,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             (map.spawn, std::mem::take(&mut map.tiles), std::mem::take(&mut map.cells), std::mem::take(&mut map.behaviors), std::mem::take(&mut map.encounter_types));
         (new.warps, new.door_faces, new.connections, new.joined, new.heights) =
             (std::mem::take(&mut map.warps), std::mem::take(&mut map.door_faces), std::mem::take(&mut map.connections), std::mem::take(&mut map.joined), std::mem::take(&mut map.heights));
+        new.arenas = std::mem::take(&mut map.arenas);
         (new.terrains, new.border, new.tilesets, new.props, new.dynamic_warps) = Default::default();
         // The zone's forms are the place's other layouts, under FireRed's numbers (a script sets one by number or by name).
         new.alt_layouts = std::mem::take(&mut map.alt_layouts);
@@ -1022,8 +1124,25 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         }
         (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
+        if !layer.currents.is_empty() {
+            for a in place.alt_layouts.iter().filter(|a| a.name == STOPPED) {
+                if !new.alt_layouts.iter().any(|made| made.name == a.name) {
+                    new.alt_layouts.push(crate::AltLayout { name: a.name.clone(), id: a.id, tiles: new.tiles.clone(), cells: new.cells.clone(),
+                        behaviors: new.behaviors.clone(), terrains: new.terrains.clone(), encounter_types: new.encounter_types.clone() });
+                }
+            }
+        }
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
+        shut_gates(&mut new, layer, place);
+        // Where a place is entered with no cell named stands on no shut gate: the walked cell nearest it (a world is refused for a blocked one).
+        if !new.terrain_walkable(new.spawn) && layer.gates.iter().any(|g| g.cells.contains(&new.spawn)) {
+            let (at, width) = (new.spawn, new.width() as i32);
+            let open = (0..new.cells.len() as i32).map(|i| Cell(i % width, i / width)).filter(|c| new.terrain_walkable(*c));
+            if let Some(near) = open.min_by_key(|c| (c.0 - at.0).abs() + (c.1 - at.1).abs()) {
+                new.spawn = near;
+            }
+        }
         // A lift's doors lead where the ride says (`Map::dynamic_warps`, no warp of the zone's): they stay, on their cells of the zone,
         // with FireRed's own behaviour (the mat one walks out over).
         for at in &place.dynamic_warps {
@@ -1109,6 +1228,20 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A place cut in two zones keeps each half's arenas on its own cells.
+    #[test]
+    fn two_zones_laid_as_one_keep_their_arenas() {
+        let half = |name: &str| {
+            let mut map = Map::empty("half", vec![".".into()], Cell(0, 0));
+            map.heights = vec![0.];
+            map.arenas = crate::Arenas { names: vec![String::new(), name.into()], cells: vec![1], water: None, other: None };
+            map
+        };
+        let mut whole = half("btl_N_grass");
+        append(&mut whole, half("btl_N_cave"), Cell(0, 3));
+        assert_eq!((whole.arenas.at(0, false), whole.arenas.at(3, false), whole.arenas.at(1, false)), (Some("btl_N_grass"), Some("btl_N_cave"), None));
+    }
     use crate::world_zone::{Door, Join, PlaceSource, Zone, ZonePlaces};
     use serde_json::json;
 
@@ -1237,6 +1370,77 @@ mod tests {
         assert_eq!(at(1, 2).0, 0, "no wild on a way out");
         let world = cave(0x02);
         assert_eq!(world.map("house").encounter_type(Cell(0, 0)), 0, "tall grass is the zone's own to say");
+    }
+
+    /// FORM.md's `land`: what the maker stands up out of the sea is walked, and grass on it is met on foot.
+    #[test]
+    fn a_layer_s_land_in_the_sea_is_walked_ground() {
+        let (mut zones, mut layers, present) = made();
+        let house = zones.maps.iter_mut().find(|m| m.id == "mh").unwrap();
+        for i in [0, 4] {
+            (house.cells[i], house.behaviors[i], house.encounter_types[i]) = (1 << 12, 0x15, 2);
+        }
+        layers[1].land = vec![Cell(0, 0), Cell(0, 1)];
+        layers[1].grass = vec![Cell(0, 0)];
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let house = world.map("house");
+        let at = |c: Cell| (house.elevation(c), house.behavior(c), house.encounter_type(c));
+        assert_eq!((at(Cell(0, 0)), at(Cell(0, 1))), ((3, 0x02, 1), (3, 0, 0)));
+    }
+
+    /// FORM.md's `currents`: each cell answers as FireRed's cell of that behaviour, and the other form (the currents stopped) has none.
+    #[test]
+    fn a_layer_s_currents_carry_a_surfer_in_the_first_form_only() {
+        let mut floor = zone("mt", &["~~~~~#", "......"]);
+        floor.forms.insert("doubles".into(), crate::world_zone::Form { cells: vec!["~~~~~#".into(), "......".into()] });
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower",
+            "currents": [[0, 0, "north"], [1, 0, "south"], [2, 0, "east"], [3, 0, "west"], [4, 0, "waterfall"], [5, 0, "south"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "doubles", "id": 366, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut map = world.map("tower").clone();
+        let pushed = |m: &Map| (0..6).map(|x| (m.behavior(Cell(x, 0)), m.elevation(Cell(x, 0)), m.terrain_walkable(Cell(x, 0)))).collect::<Vec<_>>();
+        let water = |b: u16| (b, 1, true);
+        assert_eq!(pushed(&map), [water(0x52), water(0x53), water(0x50), water(0x51), water(crate::MB_WATERFALL), water(0x53)]);
+        assert_eq!(map.encounter_type(Cell(5, 0)), 2, "the water's own Pokemon, also where the zone had it shut");
+        map.set_layout_named(Some("doubles"));
+        assert!(pushed(&map).iter().all(|c| crate::surf::current_direction(c.0).is_none()), "{:?}", pushed(&map));
+    }
+
+    /// Seafoam's boulders: the script sets the stopped layout, which keeps only FireRed's own remaining currents; with no form of the
+    /// zone's own the game makes it.
+    #[test]
+    fn the_stopped_current_s_layout_is_made_where_the_zone_has_none() {
+        let floor = zone("mt", &["~~", ".."]);
+        let zones = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([{"zone": "mt", "firered": "tower",
+            "currents": [[0, 0, "north"], [1, 0, "north"]], "currents_stopped": [[1, 0, "north"]]}])).unwrap();
+        let mut tower = place("tower", json!([]), json!([]));
+        tower["warps"] = json!([]);
+        tower["alt_layouts"] = json!([{"name": "current_stopped", "id": 279, "tiles": [], "cells": [], "behaviors": [], "encounter_types": []}]);
+        let present: World = serde_json::from_value(json!({"maps": [tower], "respawns": []})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let mut map = world.map("tower").clone();
+        let pushed = |m: &Map| [0, 1].map(|x| crate::surf::current_direction(m.behavior(Cell(x, 0))).is_some());
+        assert_eq!(pushed(&map), [true, true]);
+        assert!(map.set_layout(279), "the script's layout is there");
+        assert_eq!(pushed(&map), [false, true]);
+        assert_eq!((map.elevation(Cell(0, 0)), map.encounter_type(Cell(0, 0))), (1, 2), "still water");
+    }
+
+    /// A script's cell that the layer does not name is not set: its place is not known.
+    #[test]
+    fn a_script_s_cell_with_no_name_is_nowhere() {
+        let (zones, layers, present) = made();
+        let mut layers = layers;
+        layers[0].named = vec![[8, 0, 3, 3]];
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        assert_eq!(world.script_cell("town", Cell(8, 0)), Some(Cell(3, 3)));
+        assert_eq!(world.script_cell("town", Cell(9, 0)), None);
+        assert_eq!(world.script_cell("elsewhere", Cell(9, 0)), Some(Cell(9, 0)), "a place that is not laid keeps FireRed's own");
     }
 
     #[test]

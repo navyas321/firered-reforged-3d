@@ -140,6 +140,8 @@ pub(super) struct Field {
     name: String,
     /// The speaker follows the script (`SPEAKER_FROM_SCRIPT`): each person it moves or turns becomes the one named.
     name_auto: bool,
+    /// The places already named in the log for a script's cell their layer does not name.
+    unnamed: std::collections::HashSet<String>,
     pub(super) waiting: Option<Host>,
     /// D-570(2): the closing card (closing_card.rs) is shown after the credits' last page when armed; `card` is the seconds it has been on screen.
     card_armed: bool,
@@ -516,6 +518,7 @@ impl Field {
             before: None,
             name: String::new(),
             name_auto: false,
+            unnamed: Default::default(),
             waiting: None,
             card_armed: false,
             card: None,
@@ -1105,6 +1108,10 @@ impl Field {
             }
         }
         Ok(())
+    }
+    /// The map's people and triggers, for `--scene`'s first step.
+    pub(super) fn line_map(&self, map: &str) -> Option<&firered_native_prototype::actors::Map> {
+        self.actor_data.maps.get(map)
     }
     /// Whether a coordinate trigger or a trainer's sight waits on the cell he stands on.
     fn waits_here(&self, simulation: &Simulation, session: &Session) -> bool {
@@ -5719,8 +5726,11 @@ pub(super) fn update(
                     Host::SetMetatile { x, y, metatile, impassable } => {
                         let here = simulation.game.map.clone();
                         // On a laid zone the cell is the zone's; only whether it blocks tells there (it has no metatiles).
-                        let cell = on_zone(&simulation.world, &here, x, y);
-                        if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == here) {
+                        let cell = simulation.world.script_cell(&here, firered_native_prototype::Cell(i32::from(x), i32::from(y)));
+                        if cell.is_none() && field.unnamed.insert(here.clone()) {
+                            warn!("{here}: a script sets the cell ({x}, {y}), which its layer does not name: not set");
+                        }
+                        if let (Some(cell), Some(m)) = (cell, simulation.world.maps.iter_mut().find(|m| m.id == here)) {
                             m.set_metatile(cell, metatile, impassable);
                             simulation.dirty = true;
                         }
