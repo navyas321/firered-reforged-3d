@@ -405,22 +405,26 @@ mod room_view_tests {
 
     /// Let's Go's camera in Rocket Hideout and Silph Co. is measured from its pictures: 48 degrees down from 9 cells; a house's from 26
     /// and 6.
-    /// A gym's camera is the middle reading of Let's Go's own gym pictures, down angle and distance each by itself. (It was one
-    /// Vermilion picture with a talk box up, 20 degrees and 6.9 cells: a talk camera stands lower and nearer than the walking one.)
-    /// Fuchsia's and Celadon's pictures are talk and battle shots with no floor to read, and are not among them.
+    /// Each gym is seen as its own Let's Go picture is, where one is held at full size with a floor to read; a gym with none takes the
+    /// middle of those. A thumbnail's reading is no measurement.
     #[test]
-    fn a_gym_is_seen_from_the_middle_of_let_s_go_s_gym_pictures() {
-        // (picture, degrees down, cells from the player)
-        let read: [(&str, f32, f32); 5] = [("Vermilion", 20., 6.9), ("Viridian", 21., 8.5), ("Pewter", 30., 8.5), ("Cerulean", 34.5, 11.4), ("Cinnabar", 36., 9.)];
+    fn a_gym_is_seen_from_its_own_let_s_go_picture_or_the_gyms_middle_one() {
+        // (gym, degrees down, cells from the player): the picture read
+        let read: [(&str, f32, f32); 3] = [
+            ("pewter_gym", 30., 8.5),      // serebii's 31-gym: the two side walls
+            ("cerulean_gym", 34.5, 11.4),  // serebii's 32-gym: the pool's tiles
+            ("vermilion_gym", 20., 6.9),   // the official site's gym picture and serebii's 33-gym, the floor's tiles: they agree
+        ];
         let middle = |of: fn(&(&str, f32, f32)) -> f32| {
             let mut all = read.iter().map(of).collect::<Vec<_>>();
             all.sort_by(f32::total_cmp);
             all[all.len() / 2]
         };
-        let (pitch, boom) = (middle(|r| r.1), middle(|r| r.2));
-        for place in ["pewter_gym", "cerulean_gym", "vermilion_gym", "celadon_gym", "fuchsia_gym", "saffron_gym", "cinnabar_gym", "viridian_gym"] {
-            let view = view_of(place, Some(true)).unwrap();
-            assert_eq!((view.pitch.to_degrees().round(), view.boom, view.measured), (pitch, boom, true), "{place}");
+        let none = ["celadon_gym", "fuchsia_gym", "saffron_gym", "cinnabar_gym", "viridian_gym"].map(|gym| (gym, middle(|r| r.1), middle(|r| r.2)));
+        for (gym, degrees, cells) in read.into_iter().chain(none) {
+            let view = view_of(gym, Some(true)).unwrap();
+            assert!((view.pitch.to_degrees() - degrees).abs() < 0.01, "{gym}: {} degrees", view.pitch.to_degrees());
+            assert_eq!((view.boom, view.measured), (cells, true), "{gym}");
         }
         assert_eq!(view_of("viridian_gym", Some(false)), view_of("route1", Some(false)), "a gym's row is for rooms");
     }
