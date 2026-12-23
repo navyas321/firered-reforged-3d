@@ -4531,7 +4531,7 @@ pub(super) fn update(
         return;
     }
     if session.loaded_standing.is_none() && prefs.actor_scenes && prefs.field_scripts {
-        session.standing = (field.actors.map.clone(), field.actors.standing());
+        session.standing = (field.actors.map.clone(), field.actors.where_they_stand());
     }
     // The after-whiteout scene starts once the whiteout's lines are read (BL-2959).
     if simulation.game.dialogue.is_none() && !simulation.game.busy() && simulation.game.pending_script.is_none() {

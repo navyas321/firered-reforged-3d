@@ -793,7 +793,7 @@ impl Actors {
             .collect()
     }
     /// The people on the map as they stand now, for a save.
-    pub fn standing(&self) -> Vec<Standing> {
+    pub fn where_they_stand(&self) -> Vec<Standing> {
         self.actors
             .iter()
             .filter(|a| a.present && a.object.local_id != crate::teleporter_scene::LOCALID_CAMERA)
