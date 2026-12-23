@@ -2924,3 +2924,22 @@ def test_a_lift_wears_the_wall_of_the_room_behind_its_door_and_another_room_keep
     assert asked == [{'from': 't_shop', 'material': 'wall'}] and dress['room_wall'] == 'own'      # the kind's own row is not written over
     for name in ('y_elevator', 'z_elevator', 't_shop'):      # a donor with no such wall, no donor at all, no lift
         assert make_zone.lift_dress('', '', '', name, zones, dress) is dress
+
+
+def test_only_makes_the_named_places_again_though_their_records_hold_them(tmp_path, monkeypatch, capsys):
+    """A mend of the maker's code changes nothing a record knows of: naming a place drops its record, and no other place is made."""
+    model, settings, boxes = made_up()
+    reads = []
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: reads.append(source) or (model, settings, folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    monkeypatch.setenv('FIRERED_LETSGO_ROMFS', 'no romfs')
+    (tmp_path / 'zones').mkdir()
+    for name, box in boxes.items():
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(origin=list(box[:2]), width=box[2], height=box[3], source=dict(pack='made/up'))))
+    assert make_zone.main([str(tmp_path)]) == 0
+    other = (tmp_path / '.made' / 'A.json').stat().st_mtime_ns
+    capsys.readouterr()
+    assert make_zone.main([str(tmp_path), '--only', 'B']) == 0 and len(reads) == 2      # read again for B alone
+    assert make_zone.main([str(tmp_path), '--only', 'B']) == 0 and len(reads) == 3      # and again: its record goes first
+    assert (tmp_path / '.made' / 'A.json').stat().st_mtime_ns == other and (tmp_path / '.made' / 'B.json').is_file()
+    assert make_zone.main([str(tmp_path), '--only']) == 2 and make_zone.main([str(tmp_path), '--only', ',']) == 2

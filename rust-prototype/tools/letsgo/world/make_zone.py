@@ -3200,16 +3200,24 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
 
 
 def main(argv):
-    """python world/make_zone.py <world folder>: the models of every zone file of that folder (the reader's), from Let's Go's files at
-    FIRERED_LETSGO_ROMFS. The folder is the one argument: a game's <game>/assets/letsgo/world as well as a developer's own."""
-    if len(argv) != 1:
+    """python world/make_zone.py <world folder> [--only zone,zone]: the models of every zone file of that folder (the reader's), from
+    Let's Go's files at FIRERED_LETSGO_ROMFS. A game's <game>/assets/letsgo/world as well as a developer's own. --only: those places'
+    records go and they alone are made, so that a mend of the maker's own code (no record knows of it) reaches them."""
+    only = None
+    if len(argv) == 3 and argv[1] == '--only':
+        argv, only = argv[:1], [name for name in argv[2].split(',') if name]
+    if len(argv) != 1 or only == []:
         print(main.__doc__)
         return 2
     work = os.path.join(argv[0], '.work')
     os.makedirs(work, exist_ok=True)
     said = []
+    for name in only or ():
+        record = os.path.join(argv[0], '.made', name + '.json')
+        if os.path.isfile(record):
+            os.remove(record)
     try:
-        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)))
+        make_world(os.environ['FIRERED_LETSGO_ROMFS'], argv[0], work, log=lambda line: (said.append(line), print(line, flush=True)), only=only)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return 1 if any(' refused: ' in line for line in said) else 0
