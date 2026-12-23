@@ -799,7 +799,8 @@ mod tests {
         // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
         let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
         zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
-        zones.push(("good", zones[zones.len() - 1].1.clone()));
+        let again = zones[zones.len() - 1].1.clone();
+        zones.push(("good", again));
         // Two grids joined over one another that both hold a cell: the first listed goes, and the other's join to it with it.
         let joined = |id: &str, to: &str, side: &str, x: i32| room(id, &format!(r#", "joins": [{{"to": "{to}", "side": "{side}", "offset": [{x}, 0]}}]"#));
         zones.push(("over", joined("over", "under", "east", 1)));
