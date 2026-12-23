@@ -783,7 +783,6 @@ type BdRunner<'a> = dyn FnMut(&mut Ctx, &mut std::process::Command) -> Result<Ve
 
 /// The arguments that name Brilliant Diamond's files and the work folder, for the reading and for the unpack alike. The keys go by path only.
 fn bd_sources(cmd: &mut std::process::Command, bd: &Bdsp, bdwork: &Path) {
-    cmd.env("FR3D_LETSGO_GOES_ON", "1");      // the importer records each kind that is whole and takes it up (goes_on.py)
     let path_arg = |cmd: &mut std::process::Command, name: &str, path: &Path| {
         let mut a = std::ffi::OsString::from(format!("--{name}="));
         a.push(path);
