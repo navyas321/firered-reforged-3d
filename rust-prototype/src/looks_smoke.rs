@@ -146,7 +146,7 @@ impl Kind {
 
 /// Whether a picture run writes the move's words into the box for a look played this way (the box else keeps the real turn's).
 fn says_words(kind: Kind) -> bool {
-    matches!(kind, Kind::Plain)
+    !matches!(kind, Kind::Cut)
 }
 
 #[derive(Resource, Default)]
