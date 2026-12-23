@@ -269,8 +269,8 @@ fn read_stages(manifest: &serde_json::Value) -> Stages {
 }
 
 /// The scenes of an arena's battle: the arena and, under an open sky only, the sky (never a sky in a room or under the ground).
-fn stage_scenes<'a>(stages: &'a Stages, name: &str, set: FarSet) -> impl Iterator<Item = &'a String> {
-    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter().chain(stages.sky.iter().filter(move |_| set == FarSet::Outdoor))
+fn stage_scenes<'a>(stages: &'a Stages, name: &str, _set: FarSet) -> impl Iterator<Item = &'a String> {
+    stages.files.get(name).or_else(|| stages.files.values().next()).into_iter().chain(&stages.sky)
 }
 
 pub(super) fn enabled(p: &Preferences, stages: &Stages) -> bool {
