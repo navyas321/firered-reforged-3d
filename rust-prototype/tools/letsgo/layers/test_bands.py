@@ -64,3 +64,17 @@ def test_a_check_s_guard_stands_before_his_own_line():
     lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
     z = [line["cells"][0][1] for line in lines]
     assert z[1] < made.cells["npc:5"][1] < z[0], (z, made.cells["npc:5"])
+
+
+def test_a_thing_moved_into_its_band_lands_dry_where_firered_has_it_on_land():
+    """Route 23's Marsh guard was put on the water nearest him; the shore rule then carried him back beyond his line."""
+    walked = {(x, z) for x in range(8) for z in range(30)}
+    water = {(x, z) for x in range(8) for z in range(10, 13)}
+    zone = {"walked": walked - water, "water": water, "spots": []}
+    p = place({1: (2, 8)})
+    p["cells"], p["tiles"] = [0] * 80, [[0] * 4] * 20
+    cells = {"npc:1": (2, 11)}  # the plan has him on the water, beyond the line he stands behind
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    assert made.cells["npc:1"] not in water, made.cells["npc:1"]

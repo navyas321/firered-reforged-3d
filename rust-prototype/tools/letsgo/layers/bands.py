@@ -78,9 +78,12 @@ def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None
         cell = plan.cells[ident]
         low, high = rows[k - 1] if k else None, rows[k] if k < len(rows) else None
         fits = lambda c: (low is None or sign * c[axis] > low) and (high is None or sign * c[axis] < high)
-        if fits(cell) or ident.startswith("warp:"):
+        # FireRed's water under it, or the water the plan has where FireRed says nothing: one on land is never left on water (acts.ashore would
+        # carry it off its band)
+        x, y = things[ident]
+        water = place["terrains"][y * len(place["tiles"][0]) + x] == 2 if place.get("terrains") else False
+        if ident.startswith("warp:") or fits(cell) and (water or cell not in zone.get("water", set())):
             continue
-        water = cell in zone.get("water", set())
         free = [c for c in ground - taken if fits(c)]
         if free:
             new = min(free, key=lambda c: ((c in zone.get("water", set())) != water, abs(c[0] - cell[0]) + abs(c[1] - cell[1]), c[1], c[0]))
