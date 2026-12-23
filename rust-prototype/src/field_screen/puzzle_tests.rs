@@ -362,7 +362,8 @@ fn each_kind_of_gate_is_shut_and_opened_by_firered_s_own_condition_on_a_made_zon
         ("VermilionCity_Gym", (5, 6), 0x264, 1, false, true),          // the electric beams, both switches found
         ("CinnabarIsland_Gym", (17, 9), 0x267, 1, false, true),        // a quiz's barrier
         ("PokemonLeague_LoreleisRoom", (6, 2), 0x4B8, 1, false, true), // a League door
-        ("ViridianCity_Mart", (1, 4), 0x829, 1, false, true),          // the counter the parcel's errand opens
+        // The counter the errand takes away: the cell is shut in FireRed's own layout too (its script only draws it), so never walked.
+        ("ViridianCity_Mart", (1, 4), 0x829, 1, false, false),
         ("SilphCo_3F", (20, 12), 0x27D, 1, false, true),               // a card key's door (open in the layout, shut by the script)
         ("PokemonMansion_1F", (31, 18), 0x26C, 1, true, false),        // a switch's gate, shut by the switch
         ("VictoryRoad_1F", (12, 14), 0x4064, 100, false, true),        // a rock barrier a boulder's switch lifts

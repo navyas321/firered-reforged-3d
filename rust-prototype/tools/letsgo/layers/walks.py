@@ -171,9 +171,10 @@ def _block(data, names, at):
         at += 1 + SIZE[name]
 
 
-def opened(field, label, walked):
+def opened(field, label, walked, doors=()):
     """What a map's on-load script shuts and opens: {cell: what is true when it is open}: a flag ({"flag", "set"}), a variable
-    ({"var", "op", "value"}) or trainers beaten ({"trainers"}: a count the script makes of them). `walked`: the template's walked cells."""
+    ({"var", "op", "value"}) or trainers beaten ({"trainers"}: a count the script makes of them). `walked`: the template's walked cells.
+    `doors`: the ways' cells: a tile set there under a check is the door itself, whatever its collision."""
     data = bytes(field["bytes"])
     names = [h.replace("ScrCmd_", "") for h in field["handlers"]]
     check, counted, out = None, {}, {}
@@ -191,7 +192,7 @@ def opened(field, label, walked):
                     counted.setdefault(value(0), []).append(check[1])
                 elif inner == "setmetatile":
                     cell, shut = (value(0), value(2)), value(6) == 1
-                    if shut != (cell in walked):
+                    if shut != (cell in walked) and cell not in doors:
                         continue  # it changes the picture, not the way
                     if check[0] == "var":
                         op = OPS[code]
@@ -201,7 +202,7 @@ def opened(field, label, walked):
                         if check[1] in counted and op == "==" and len(counted[check[1]]) == check[2]:
                             got = {"trainers": counted[check[1]]}
                     else:
-                        is_set = (code == 1) != shut
+                        is_set = (code == 1) != (shut and cell not in doors)
                         got = {"flag": check[1], "set": is_set} if check[0] == "flag" else {"trainers": [check[1]]}
                     out[cell] = got
     return out

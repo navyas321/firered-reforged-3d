@@ -215,6 +215,7 @@ pub mod answers;
 pub mod letsgo_dress;
 pub mod battle_camera;
 pub mod camera_measure;
+pub mod battle_waiting;
 pub mod made_move;
 pub mod big_moments;
 pub mod surface_guard;
@@ -259,6 +260,7 @@ pub mod starter;
 pub mod metatile_scripts;
 pub mod made_grids;
 pub mod world_layer;
+pub mod world_effects;
 pub mod world_zone;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

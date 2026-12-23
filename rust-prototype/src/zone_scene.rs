@@ -4,7 +4,7 @@ use super::Simulation;
 use bevy::gltf::GltfAssetLabel;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
-use firered_native_prototype::world_zone::{drawing, gate_pieces, leaves, removable, Side};
+use firered_native_prototype::world_zone::{Heard, drawing, gate_pieces, leaves, removable, Side};
 use std::path::{Path, PathBuf};
 
 /// Where the made world lies: on disk, and as the asset server names it. None with the zones off, or the folder outside the assets.
@@ -144,6 +144,17 @@ pub(super) fn not_placed(pieces: &Query<(&ZonePiece, Option<&bevy::scene::SceneI
 #[derive(Component)]
 pub(super) struct ZoneShip(pub f32);
 
+/// The zones that are drawn where the player stands in `m`, each with where it lies from it.
+pub(super) fn shown(m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>) -> Vec<(String, Cell)> {
+    let mut places = vec![(m.id.clone(), Cell::default())];
+    places.extend(m.joined.iter().cloned());
+    // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
+    match laid {
+        Some(laid) => places.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
+        None => places,
+    }
+}
+
 /// A zone's own drawing: its model and pieces, and those of the zones that meet it. `presentation::rebuild` asks for it in place of
 /// everything it builds from FireRed's cells, after it has cleared what stood before.
 pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, m: &firered_native_prototype::Map, laid: Option<&firered_native_prototype::world_layer::Laid>,
@@ -152,13 +163,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     // A gate with a model is the zone's own object, which stands there as a piece.
     let gates: Vec<_> = laid.into_iter().flat_map(|l| l.gates(&m.id)).filter(|g| g.model.is_some())
         .map(|g| (Vec3::from(firered_native_prototype::world_zone::placed(g.at)), g.cells.clone())).collect();
-    let mut shown = vec![(m.id.clone(), Cell::default())];
-    shown.extend(m.joined.iter().cloned());
-    // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
-    let shown: Vec<(String, Cell)> = match laid {
-        Some(laid) => shown.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
-        None => shown,
-    };
+    let shown = shown(m, laid);
     // Two places of one zone are drawn by the same model: once.
     let mut seen = std::collections::HashSet::new();
     for (zone, offset) in shown.into_iter().filter(|s| seen.insert(s.clone())) {
@@ -185,6 +190,7 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     error!("zone {zone}: its removable things: {e}");
                     Vec::new()
                 });
+                let sky = firered_native_prototype::world_zone::light(folder, &zone).as_deref() == Some("default");
                 let barred: Vec<_> = gate_pieces(folder, &zone, offset).unwrap_or_else(|e| {
                     error!("zone {zone}: its gates: {e}");
                     Vec::new()
@@ -229,6 +235,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                     }
                     if ship.as_ref() == Some(&p.file) {
                         root.insert((ZoneShip(p.at[0]), Visibility::default()));
+                    }
+                    if sky {
+                        root.insert(UnderSky);
                     }
                     if let Some((_, cells)) = gate {
                         root.insert(ZoneGate(cells.clone()));
@@ -296,6 +305,10 @@ pub(super) fn show_things(s: Res<Simulation>, field: Res<super::field_screen::Fi
         }
     }
 }
+
+/// A model or piece of a zone under the open sky: Let's Go's cloud shadows fall on it (letsgo_material::swap).
+#[derive(Component)]
+pub(super) struct UnderSky;
 
 /// A gate's model as it stands: the cells it shuts, in the drawn place's frame.
 #[derive(Component)]
@@ -451,6 +464,24 @@ pub(super) fn zone_fog(mut c: Commands, fog: Res<ZoneFog>, camera: Query<(Entity
             }
         }
     }
+}
+
+/// The sounds of the zone the player stands in, each as loud as it is where the player is; none in a battle.
+pub(super) fn zone_sounds(s: Res<Simulation>, zones: Option<Res<ZoneScenes>>, battle: Res<super::battle_screen::Screen>, mut sound: ResMut<super::sound_device::SoundPlayer>,
+    mut read: Local<Option<(String, Vec<Heard>)>>) {
+    let folder = zones.as_ref().and_then(|z| z.0.as_ref()).map(|(folder, _)| folder.as_path());
+    let map = s.world.map(&s.game.map);
+    let heard: Vec<(PathBuf, f32)> = folder.filter(|_| !map.heights.is_empty() && !battle.active).map(|folder| {
+        let cell = Cell(s.displayed.x.round() as i32, s.displayed.z.round() as i32);
+        let (zone, own) = s.world.laid.as_deref().map_or((map.id.as_str(), cell), |laid| laid.file_at(&map.id, cell));
+        if read.as_ref().is_none_or(|r| r.0 != zone) {
+            *read = Some((zone.to_owned(), firered_native_prototype::world_zone::sounds(folder, zone)));
+        }
+        let by = Cell(cell.0 - own.0, cell.1 - own.1);
+        let (x, z) = (s.displayed.x - by.0 as f32, s.displayed.z - by.1 as f32);
+        read.iter().flat_map(|r| &r.1).map(|h| (h.wave.clone(), h.gain(x, z))).collect()
+    }).unwrap_or_default();
+    sound.sounds.ambient(&heard);
 }
 
 /// The healing machine's steps on the player its model came with.
@@ -655,6 +686,19 @@ mod tests {
 
     /// The maker stands Let's Go's door leaf as a piece that names its door (FORM.md); its own clip moves bones no made model has, so the
     /// game takes it out of the doorway while the player is at the door.
+    #[test]
+    fn only_a_zone_under_the_open_sky_marks_its_model_and_pieces_for_the_clouds() {
+        for (light, marked) in [("default", 2), ("room", 0), ("dungeon", 0)] {
+            let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |_, world| {
+                std::fs::create_dir_all(world.join("zones")).unwrap();
+                std::fs::write(world.join("zones").join("pallet.json"), format!(r#"{{"light": "{light}"}}"#)).unwrap();
+                std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [{"model": "pieces/tree.glb", "at": [8.5, 0, 4.5]}]}"#).unwrap();
+            });
+            let w = app.world_mut();
+            assert_eq!(w.query_filtered::<(), (With<SceneRoot>, With<UnderSky>)>().iter(w).count(), marked, "{light}");
+        }
+    }
+
     #[test]
     fn a_doors_leaf_is_out_of_the_way_while_the_player_is_at_the_door() {
         use crate::{Simulation, presentation};

@@ -487,8 +487,34 @@ def test_a_lets_go_trail_part_is_a_trail_as_long_as_it_says():
     assert 'trail' not in lg_particles.read(plain)[0]
     for tag, size, at, frames, share in ((b'EP02', 44, 0x14, 10, 0.25), (b'EP03', 132, 0x18, 100, 1.0)):
         body = bytearray(size)
-        struct.pack_into('<I', body, at, frames)
+        # A float: how every trail part of the game's files holds it (it was written here as a whole number, which the reader took).
+        struct.pack_into('<f', body, at, frames)
         made = lg_particles.read(with_part(plain, tag, body))[0]
         assert made['trail_part'] == tag.decode()
         assert made['trail'] == {'life': share, 'width': 1.0, 'colour': [[0.0, 1.0, 1.0, 1.0]], 'alpha': [[0.0, 1.0]],
                                  'world': True, 'dies': True, 'inherit': True}, tag
+
+
+def test_a_lets_go_emitter_not_marked_to_fire_once_goes_on_every_so_often():
+    """The world's effects (a torch, a mist) stand for good: one burst every `every` frames with no end."""
+    on = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', on), on)
+    assert (e['loop'], e['every'], e['duration']) == (True, 6, 6)
+    once = block(floats=[(0x800, 1.0)], ints=[(0x7fc, 30), (0x808, 5)], bytes_=[(0x7f0, 1)])
+    e = lg_particles.kept_going(lg_particles.emitter('made', once), once)
+    assert 'loop' not in e and e['duration'] == 30
+
+
+def test_a_lets_go_emitters_byte_says_how_its_cards_stand():
+    draw = lambda kind: lg_particles.emitter('made', block(bytes_=[(0x8aa, kind)], floats=[(0x9c0, 1.0), (0x9c4, 8.0)])).get('draw')      # a long card
+    assert [draw(k) for k in (0, 2, 4, 5)] == [None, 'upright', 'flat', 'stretched']      # 5: its long side lies along its flight
+    assert draw(3) is None                                                                # not known: faces the eye
+
+
+def test_a_square_card_that_goes_along_its_flight_keeps_facing_the_eye():
+    # A stream of flames was seen right with square cards standing upright to the eye (no turn of their own, the along-the-flight byte):
+    # turned to lie along the flight they would show their sheet on its side. Only a card longer than wide says its own direction.
+    def draw(size):
+        return lg_particles.emitter('made', block(bytes_=[(0x8aa, 5)], floats=[(0x9c0 + 4 * i, v) for i, v in enumerate(size)])).get('draw')
+    assert draw((5.0, 5.0, 5.0)) is None
+    assert draw((1.0, 8.0, 1.0)) == 'stretched'

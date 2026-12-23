@@ -71,6 +71,7 @@ def test_a_helper_s_model_is_the_game_s_own_of_that_pokemon(tmp_path, monkeypatc
 
     def convert(pack, out, **how):
         asked.update(how, pack=pack)
+        asked["new"] = not __import__("os").path.exists(how["texdir"])      # the real convert exports the pictures only into a folder that is not there yet
         open(out, 'wb').write(skinned_glb())
     monkeypatch.setattr(make_zone.gfpak, 'read', lambda path: [])
     monkeypatch.setattr(make_zone.import_letsgo_pokemon, 'clips_for', lambda pack, files=None: {'Idle': 'wait', 'Walk': 'walk'})
@@ -80,3 +81,37 @@ def test_a_helper_s_model_is_the_game_s_own_of_that_pokemon(tmp_path, monkeypatc
     assert uri.startswith('pieces/') and (world / uri).read_bytes() == made_helpers.still(skinned_glb())
     assert pictures == [] and missing == [] and asked['clips'] == {'Idle': 'wait'}
     assert asked['size_rule'] is make_zone.import_letsgo_pokemon.drawn_height
+    assert asked['new'], 'a folder made ahead stays empty: six maps stopped on a missing eye picture'
+
+
+def test_the_world_stage_makes_a_zone_with_a_placed_pokemon_to_its_end(tmp_path, monkeypatch):
+    """A Center's Chansey: the maker handed the game's import a picture folder it had made already, the export left it empty, and the map stopped
+    on the eye picture (six maps of the whole world)."""
+    import os
+
+    import bntx
+    romfs, world = tmp_path / 'romfs', tmp_path / 'world'
+    (romfs / 'bin' / 'archive' / 'pokemon').mkdir(parents=True)
+    (romfs / 'bin' / 'archive' / 'pokemon' / 'pm0113_00.gfpak').write_bytes(b'')
+    (world / 'zones').mkdir(parents=True)
+    (tmp_path / 'work').mkdir()
+    spot = dict(id='z:helper:1', kind='helper', cell=[2, 2], at=[2.5, 0.0, 2.5], model='pm0113_00', turn=0)
+    (world / 'zones' / 'z.json').write_text(json.dumps(dict(zone='z', origin=[0, 0], width=6, height=6, source=dict(pack='made/up'), spots=[spot])))
+    pictures = tmp_path / 'tex'
+    pictures.mkdir()
+    empty = dict(textures=[], materials=[], groups=[], bones=[], meshes=[])
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (empty, [], str(pictures)))
+    monkeypatch.setattr(make_zone.gfpak, 'read', lambda path: [('eye.bntx', b'BNTX')])
+    monkeypatch.setattr(make_zone.import_letsgo_pokemon, 'clips_for', lambda pack, files=None: {'Idle': 'wait'})
+    # the reader of one picture file alone is made up; the once-only export into a folder is the real one
+    monkeypatch.setattr(bntx, 'export', lambda data, out: (os.makedirs(out, exist_ok=True), open(os.path.join(out, 'eye_col.png'), 'wb').close()))
+
+    def convert(pack, out, texdir=None, files=None, **how):
+        bntx.export_once([d for _, d in files], texdir)
+        open(os.path.join(texdir, 'eye_col.png'), 'rb').close()      # as the eye's two pictures are laid into one
+        open(out, 'wb').write(skinned_glb())
+    monkeypatch.setattr(make_zone.char2glb, 'convert', convert)
+    said = []
+    assert make_zone.make_world(str(romfs), str(world), str(tmp_path / 'work'), log=said.append) == ['z'], said
+    rows = json.loads((world / 'models' / 'z.json').read_text())['pieces']
+    assert any(p['model'].startswith('pieces/') for p in rows), (rows, said)

@@ -1,0 +1,137 @@
+//! Let's Go's environment effects in the made world (torches, mists, drips, a fountain's jet): a zone file names where they stand
+//! (`effects`, FORM.md) and `effects.json` holds each one's emitters, in the made moves' own form, so the moves' particle player
+//! plays them: going on for as long as the zone is drawn.
+
+use crate::made_move::{Anchor, Made, Sprite};
+use crate::Cell;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+
+/// Frames a second of Let's Go's particle numbers, as its moves' are played.
+const RATE: f32 = 60.;
+
+/// One effect of a zone: which, where on the ground of the drawn place, its turn about y (radians) and its size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub name: String,
+    pub at: [f32; 3],
+    pub turn: f32,
+    pub scale: [f32; 3],
+}
+
+/// The effects `zones/<zone>.json` places, the zone lying `offset` cells from the one that is drawn. One that carries a condition mark
+/// is left out: what sets it is not read.
+pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
+    let Ok(text) = std::fs::read_to_string(folder.join("zones").join(format!("{zone}.json"))) else { return Vec::new() };
+    let Ok(zone) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let three = |v: &Value| serde_json::from_value::<[f32; 3]>(v.clone()).ok();
+    zone["effects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e.get("when").is_none())
+        .filter_map(|e| {
+            let at = three(&e["at"])?;
+            Some(Placed {
+                name: e["name"].as_str()?.to_owned(),
+                at: crate::world_zone::placed([at[0] + offset.0 as f32, at[1], at[2] + offset.1 as f32]),
+                turn: (e["turn"].as_f64().unwrap_or(0.) as f32).to_radians(),
+                scale: three(&e["scale"]).unwrap_or([1.; 3]),
+            })
+        })
+        .collect()
+}
+
+/// `effects.json`: a player for each effect it can read, by name. Each is a move of one particle step that has no end.
+pub fn parse(text: &str) -> HashMap<String, Made> {
+    let Ok(file) = serde_json::from_str::<Value>(text) else { return HashMap::new() };
+    file["effects"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, effect)| {
+            let made = json!({"format": 1, "move": {"rate": RATE, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
+                "files": {name.as_str(): effect["emitters"]}});
+            Some((name.clone(), Made::parse(&made.to_string()).ok()?))
+        })
+        .collect()
+}
+
+/// A way turned about y as the zone's pieces are.
+fn turned([x, y, z]: [f32; 3], turn: f32) -> [f32; 3] {
+    let (s, c) = turn.sin_cos();
+    [x * c + z * s, y, z * c - x * s]
+}
+
+/// The particles of one placed effect `secs` after it was first drawn.
+pub fn sprites(made: &Made, secs: f32, place: &Placed) -> Vec<Sprite> {
+    let stand = |p: [f32; 3]| {
+        let way = turned(std::array::from_fn(|a| p[a] * place.scale[a]), place.turn);
+        std::array::from_fn(|a| place.at[a] + way[a])
+    };
+    let mut out = made.sprites(secs * RATE, |_, _| Anchor { pos: [0.; 3], yaw: 0. });
+    for s in &mut out {
+        s.pos = stand(s.pos);
+        s.size = s.size.map(|v| v * place.scale[0]);
+        s.turn += place.turn;
+        s.along = s.along.map(|way| turned(way, place.turn));
+        s.turn3 = s.turn3.map(|[x, y, z]| [x, y + place.turn, z]);
+        s.strip.iter_mut().for_each(|(at, _)| *at = stand(*at));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(zone: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("world-effects-{}-{zone}", std::process::id()));
+        std::fs::create_dir_all(dir.join("zones")).expect("folder");
+        std::fs::write(
+            dir.join("zones/made.json"),
+            r#"{"effects":[{"name":"a","file":"made.ptcl","at":[2,1,3],"turn":90,"scale":[2,2,2]},{"name":"b","file":"made.ptcl","at":[0,0,0],"turn":0,"scale":[1,1,1],"when":"00000000000000ff"}]}"#,
+        )
+        .expect("file");
+        dir
+    }
+
+    fn torch() -> HashMap<String, Made> {
+        parse(
+            r#"{"effects":{"a":{"emitters":[{"delay":0,"duration":10,"every":10,"count":1,"life":10,"loop":true,"size":[50,50,50],"radius":[0,0,0],
+                "position_random":0,"speed":0,"push":0,"direction":[0,1,0],"follows":true,
+                "picture":{"file":"pictures/p.png","across":1,"down":1,"frames":1}}]}},"pictures":{},"not_made":[]}"#,
+        )
+    }
+
+    #[test]
+    fn a_zone_places_its_effects_where_its_file_says_and_leaves_out_the_conditional_ones() {
+        let dir = folder("places");
+        let found = placed(&dir, "made", Cell(10, 20));
+        std::fs::remove_dir_all(&dir).expect("gone");
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].name.as_str(), found[0].at, found[0].scale), ("a", crate::world_zone::placed([12., 1., 23.]), [2.; 3]));
+        assert!((found[0].turn - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!(placed(&dir, "none", Cell(0, 0)).is_empty());
+    }
+
+    #[test]
+    fn an_effect_goes_on_and_stands_where_it_was_placed_at_its_size() {
+        let made = torch();
+        let place = Placed { name: "a".into(), at: [5., 2., 7.], turn: 0., scale: [2.; 3] };
+        // An hour on it still burns: one particle every ten frames that lives ten.
+        for secs in [0.05, 1., 3600.] {
+            let out = sprites(&made["a"], secs, &place);
+            assert_eq!(out.len(), 1, "at {secs}");
+            assert_eq!(out[0].pos, [5., 2., 7.]);
+            assert!((out[0].size[0] - 1.).abs() < 1e-4, "50 centimetres at twice the size");
+        }
+    }
+
+    #[test]
+    fn a_table_that_does_not_read_gives_no_effect() {
+        assert!(parse("{").is_empty());
+        assert!(parse(r#"{"effects":{"a":{"emitters":3}}}"#).is_empty());
+    }
+}
