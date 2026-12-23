@@ -175,6 +175,6 @@ def test_a_current_the_layer_lays_carries_one_way_on_the_plan():
 def test_a_ledge_the_layer_lays_is_jumped_one_way_on_the_plan():
     maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
     zones = {"z": zone("z", [".", ".", "."])}
-    layer = {"zone": "z", "firered": "a", "cells": {}, "blocked": [{"cell": [0, 1], "what": "ledge"}], "acts": [{"cell": [0, 1], "behavior": 0x3B}]}
+    layer = {"zone": "z", "firered": "a", "cells": {}, "blocked": [{"cell": [0, 1], "what": "fence"}], "acts": [{"cell": [0, 1], "behavior": 0x3B}]}
     grids = held.plan_world(maps, zones, [layer], set())[0]["z"]
     assert (0, 2) in held.anchors.distances(grids[0], (0, 0), grids[1]) and (0, 0) not in held.anchors.distances(grids[0], (0, 2), grids[1])
