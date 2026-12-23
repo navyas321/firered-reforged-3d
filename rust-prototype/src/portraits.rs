@@ -57,6 +57,8 @@ enum Phase {
 pub(super) struct Portraits {
     /// Where this set's slots start among the render layers and the places far from the map (0 for the team's; the boxes' set stands after them).
     base: usize,
+    /// The save is a girl's and her model is installed: the Trainer Card's picture is hers.
+    pub girl: bool,
     /// The still pictures by team slot (filled in as each final render is copied; the cards use these
     /// through `picture`).
     pub images: Vec<Handle<Image>>,
@@ -259,9 +261,6 @@ pub(super) fn box_feed(
     boxes.set.draw_box(&mut c, &mut images, &server, &catalog, &want, &parts);
 }
 
-/// The player's model key (the Trainer Card's picture).
-const TRAINER: &str = "red";
-
 /// Where portrait `i` stands, far from every map.
 pub(super) fn origin(i: usize) -> Vec3 {
     Vec3::new(3000. + i as f32 * 20., 0., 3000.)
@@ -290,8 +289,8 @@ impl Portraits {
         let failed = std::mem::take(&mut self.failed);
         let kept = std::mem::take(&mut self.kept);
         let errors = std::mem::take(&mut self.errors);
-        let base = self.base;
-        *self = Portraits { failed, kept, errors, base, ..default() };
+        let (base, girl) = (self.base, self.girl);
+        *self = Portraits { failed, kept, errors, base, girl, ..default() };
         let mark = |c: &mut Commands, e: Entity| {
             if base > 0 { c.entity(e).try_insert(BoxPart); } else { c.entity(e).try_insert(PortraitPart); }
         };
@@ -299,8 +298,9 @@ impl Portraits {
         let mut all = keys[..keys.len().min(if base > 0 { BOX_BATCH } else { 6 })].to_vec();
         self.team = all.len();
         // RED, for the Trainer Card, drawn with the team (the same pass, one more camera).
-        if base == 0 && catalog.has(TRAINER) && !self.failed.contains(TRAINER) {
-            all.push(TRAINER.to_string());
+        let player = self.player();
+        if base == 0 && catalog.has(player) && !self.failed.contains(player) {
+            all.push(player.to_string());
         }
         for key in extra {
             if all.len() < super::dex_model::SLOT {
@@ -420,9 +420,14 @@ impl Portraits {
         (self.keys.get(i).map(String::as_str), first, d.is_some_and(|d| self.blank[d]))
     }
 
-    /// RED's picture for the Trainer Card, once his model has been drawn (None without it).
+    /// The player's model key (the Trainer Card's picture).
+    fn player(&self) -> &'static str {
+        models::player_key(self.girl, |_| true)
+    }
+
+    /// The player's picture for the Trainer Card, once his model has been drawn (None without it).
     pub fn trainer(&self) -> Option<Portrait> {
-        self.extra(TRAINER)
+        self.extra(self.player())
     }
     /// A picture drawn after the team's (RED's, or one `draw_with` asked for), once its model has been drawn.
     pub fn extra(&self, key: &str) -> Option<Portrait> {

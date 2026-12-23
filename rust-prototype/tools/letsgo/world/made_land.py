@@ -1,6 +1,7 @@
 """Land FireRed has where Let's Go's zone is all sea (R15): the cells a layer names (layers/<zone>.json `land`, cells [x, z] in water) are made
 a low islet of the zone's own ground, at the height its walked ground has, with a slope of its own sand into the water on every side that meets
 water. Built as a model of Let's Go's form, so it is drawn by the same materials as the ground around."""
+import math
 import struct
 
 import gf2glb
@@ -8,6 +9,8 @@ import gf2glb
 UNITS = 100.0
 REACH = 0.5      # cells: how far the sand runs out from the land
 UNDER = 0.4      # cells: how far under the water's height it ends
+ROUND = 0.5      # cells: the radius an outer corner of the land is rounded by
+STEPS = 4        # straight pieces to a rounded corner
 ATTR = (3, 4, 5, 6)      # the picture coordinates a ground may be read by
 
 
@@ -73,22 +76,39 @@ def islet(model, cells, zone):
     dry = lambda x, z: (x, z) in land or (0 <= z < len(walked) and 0 <= x < len(walked[z]) and walked[z][x] == '.')
 
     tris = {0: [], 1: []}      # 0 ground, 1 sand: lists of three corners
+    # a cell's corners in order round it, each with its outward signs
+    corners = ((0, 0, -1, -1), (0, 1, -1, 1), (1, 1, 1, 1), (1, 0, 1, -1))
     for x, z in sorted(land):
-        a, b, c, d = (x, top, z), (x, top, z + 1), (x + 1, top, z + 1), (x + 1, top, z)
-        tris[0] += [(a, b, c), (a, c, d)]
-        for (dx, dz), (p, q) in (((0, -1), (a, d)), ((1, 0), (d, c)), ((0, 1), (c, b)), ((-1, 0), (b, a))):
+        lines = []      # for each corner: its points in the order of the way round, one where it is square
+        for i, (cx, cz, dx, dz) in enumerate(corners):
+            if dry(x + dx, z) or dry(x, z + dz) or dry(x + dx, z + dz):
+                lines.append([(x + cx, top, z + cz)])
+                continue
+            mx, mz = x + cx - dx * ROUND, z + cz - dz * ROUND
+            turns = [math.pi / 2 * k / STEPS for k in range(STEPS + 1)]
+            if i % 2 == 1:      # the way round comes to this corner along z (odd) or along x (even), and leaves along the other
+                arc = [(mx + dx * ROUND * math.cos(t), top, mz + dz * ROUND * math.sin(t)) for t in turns]
+            else:
+                arc = [(mx + dx * ROUND * math.sin(t), top, mz + dz * ROUND * math.cos(t)) for t in turns]
+            lines.append(arc)
+            # the sand goes round it, REACH out from the arc
+            out = lambda r: (mx + (r[0] - mx) * (ROUND + REACH) / ROUND, low, mz + (r[2] - mz) * (ROUND + REACH) / ROUND)
+            for p, q in zip(arc, arc[1:]):
+                tris[1] += [(p, q, out(q)), (p, out(q), out(p))]
+        ring = [p for line in lines for p in line]
+        if len(ring) == 4:
+            tris[0] += [(ring[0], ring[1], ring[2]), (ring[0], ring[2], ring[3])]
+        else:
+            middle = (x + 0.5, top, z + 0.5)
+            tris[0] += [(middle, p, q) for p, q in zip(ring, ring[1:] + ring[:1]) if p != q]
+        for i, (dx, dz) in enumerate(((-1, 0), (0, 1), (1, 0), (0, -1))):      # the sides, each between two corners
             if dry(x + dx, z + dz):
+                continue
+            p, q = lines[i][-1], lines[(i + 1) % 4][0]
+            if p == q:
                 continue
             out = lambda r: (r[0] + dx * REACH, low, r[2] + dz * REACH)
             tris[1] += [(p, q, out(q)), (p, out(q), out(p))]
-        for dx in (-1, 1):
-            for dz in (-1, 1):      # an outer corner: the sand goes round it
-                if dry(x + dx, z) or dry(x, z + dz) or dry(x + dx, z + dz):
-                    continue
-                c0 = (x + (dx > 0), top, z + (dz > 0))
-                along_x, along_z = (c0[0] + dx * REACH, low, c0[2]), (c0[0], low, c0[2] + dz * REACH)
-                corner = (c0[0] + dx * REACH, low, c0[2] + dz * REACH)
-                tris[1] += [(c0, along_x, corner), (c0, corner, along_z)]
 
     kinds = sorted(set(ground[1]) | set(sand[1]))
     data, polys = bytearray(), []

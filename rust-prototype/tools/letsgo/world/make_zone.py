@@ -44,6 +44,8 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
+# Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
+# instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
 MADE = 35
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
@@ -1072,7 +1074,7 @@ def kind_dress(romfs, world, work, kind):
     if any(name not in index for name in wanted):
         return None
     pictures, uris, files, extra = Pictures(world, texdir), {}, set(), {}
-    for part, block in (('floor', 'dress_floor'),) + ((('wall', 'dress_wall'),) if 'wall' in entry else ()):
+    for part, block in (('floor', 'dress_floor'),) + ((('path', 'dress_floor'),) if entry.get('path') in index else ()) + ((('wall', 'dress_wall'),) if 'wall' in entry else ()):
         material = index[entry[part]]
         k = repeat_of(triangles(model, (0, 0)), material)
         blocks = [(material, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(block, 1)]
@@ -1114,7 +1116,7 @@ def kind_dress(romfs, world, work, kind):
         if made:
             extra.update(edges={'r': dict(made, top=entry['rock']['top'], **({'faces': entry['rock']['faces']} if 'faces' in entry['rock'] else {}))}, rock=True)
             files |= theirs
-    return dict(floor={'ground': uris['floor']}, wall=uris['wall'], **extra), files
+    return dict(floor={'ground': uris['floor'], **({'path': uris['path']} if 'path' in uris else {})}, wall=uris['wall'], **extra), files
 
 
 def edge_source(romfs, world, work, asked):
@@ -1451,7 +1453,7 @@ def forget_kept(world, name):
             os.remove(os.path.join(models, file))
 
 
-def make_world(romfs, world, work, log=print, only=None):
+def make_world(romfs, world, work, log=print, only=None, tick=None):
     """models/<zone>.glb for every zone file that has a `source`, and for every zone whose spots name a model its models/<zone>.json and the
     pieces. A zone a stopped run finished from the same zone file (its record in `.made`, every file at its size) is taken as it is (goes_on).
     Returns the zones made now; a zone that
@@ -1467,6 +1469,12 @@ def make_world(romfs, world, work, log=print, only=None):
     if unknown:
         raise ValueError('no such zone: %s' % ', '.join(unknown))
     made, pieces, dresses = [], Pieces(romfs, world, work), {}
+    total, passed = len(only) if only is not None else len(zones), []
+
+    def count():      # `tick(places passed, of how many)`: Setup's bar
+        passed.append(None)
+        if tick:
+            tick(len(passed), total)
     for key, boxes in sources.items():
         left = []
         for name in boxes:
@@ -1475,6 +1483,8 @@ def make_world(romfs, world, work, log=print, only=None):
             record = goes_on.read_model(world, name) if goes_on.on() else None
             if not record or record[0] != held[name]:
                 left.append(name)
+            else:
+                count()
         if not left:
             continue
         try:
@@ -1487,6 +1497,7 @@ def make_world(romfs, world, work, log=print, only=None):
             for name in left:
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
                 bare(world, name, zones[name], log)
+                count()
             continue
         for name in left:
             try:
@@ -1562,6 +1573,7 @@ def make_world(romfs, world, work, log=print, only=None):
                 log('world: %s refused: %s: %s' % (name, type(e).__name__, e))
                 if not os.path.isfile(os.path.join(world, 'models', name + '.glb')):
                     bare(world, name, zones[name], log)
+            count()
     return made
 
 
