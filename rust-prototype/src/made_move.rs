@@ -1,7 +1,7 @@
 //! A move played as its own game made it (D-1522): the file Setup makes from that game (tools/letsgo/moves/made.py, the steps of
 //! moves/FORM.md and each particle emitter's record) read, and what it shows at a frame: the camera, the sprites of its particles.
 //! Plain numbers: places are metres in the world, a Pokemon's `Anchor` turns the game's own places (x, y up, z ahead) into them.
-//! What of the game's move is not shown yet: the effect models, a picture's second colour, child emitters, and Brilliant
+//! What of the game's move is not shown yet: the effect models, second and third pictures, child emitters, and Brilliant
 //! Diamond's screen feedback and stencil.
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -116,6 +116,8 @@ pub struct Emitter {
     #[serde(rename = "loop")]
     pub again: bool,
     pub colour: Vec<[f32; 4]>,
+    /// The other end a mask picture mixes towards where it is dark (guessed from the games' two-channel masks).
+    pub colour_2: Vec<[f32; 4]>,
     pub alpha: Vec<[f32; 2]>,
     pub grow: Vec<[f32; 4]>,
     pub picture: Option<Picture>,
@@ -225,6 +227,8 @@ pub struct Sprite {
     pub cell: u32,
     pub turn: f32,
     pub blend: Blend,
+    /// The colour of the picture's dark parts, where it is another one.
+    pub second: Option<[f32; 3]>,
 }
 
 /// A number from 0 to 1 that is the same for the same particle every frame.
@@ -522,7 +526,10 @@ impl Made {
             });
             let spin = e.spin + (r(11) - 0.5) * e.spin_random;
             let turn = e.turn_random * r(9) + e.rotation * (1. - e.rotation_random * r(12)) + spin * travel(e.spin_drag, age).0;
-            out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend });
+            let second = (!e.colour_2.is_empty() && e.picture.as_ref().is_some_and(|p| p.linear))
+            .then(|| [1, 2, 3].map(|a| at_keys(&e.colour_2, t, a, 1.) * bright))
+            .filter(|c| c.iter().zip(&rgba).any(|(a, b)| (a - b).abs() > 0.02));
+        out.push(Sprite { file: s.file.clone(), emitter: n, pos, size: [grown(0), grown(1)], rgba, cell, turn, blend: e.blend, second });
         }
     }
 }
