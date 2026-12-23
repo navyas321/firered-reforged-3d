@@ -256,7 +256,10 @@ impl World {
 
     /// The cell a script's `setmetatile` sets: on a laid place only a cell the layer names.
     pub fn script_cell(&self, place: &str, at: Cell) -> Option<Cell> {
-        Some(self.zone_cell(place, at))
+        match self.laid.as_ref().and_then(|laid| laid.known.get(place)) {
+            Some(known) => known.iter().find(|(from, _)| *from == at).map(|(_, to)| *to),
+            None => Some(at),
+        }
     }
 
     /// The cell a fall from `place` takes with it: FireRed's for the player's own, which the floor below lays on its zone (warphole lands
@@ -586,19 +589,23 @@ fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result
     Ok(())
 }
 
+/// FireRed's name for Seafoam's layouts with the current stopped.
+const STOPPED: &str = "current_stopped";
+
 /// What the layer stands stands in every form of the place.
 fn stand_things_on_forms(map: &mut Map, layer: &Layer) -> Result<(), String> {
-    // The other forms have the currents stopped.
-    let layer = &Layer { currents: Vec::new(), ..layer.clone() };
     fn swap(map: &mut Map, alt: &mut crate::AltLayout) {
         std::mem::swap(&mut map.tiles, &mut alt.tiles);
         std::mem::swap(&mut map.cells, &mut alt.cells);
         std::mem::swap(&mut map.behaviors, &mut alt.behaviors);
+        std::mem::swap(&mut map.encounter_types, &mut alt.encounter_types);
     }
     let mut forms = std::mem::take(&mut map.alt_layouts);
     for alt in &mut forms {
+        // A form's currents are stopped: all of them, or those FireRed's stopped layout keeps.
+        let currents = if alt.name == STOPPED { layer.currents_stopped.clone() } else { Vec::new() };
         swap(map, alt);
-        stand_things(map, layer)?;
+        stand_things(map, &Layer { currents, ..layer.clone() })?;
         swap(map, alt);
     }
     map.alt_layouts = forms;
@@ -723,8 +730,9 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.trees.extend(other.trees);
     layer.grass.extend(other.grass);
     layer.land.extend(other.land);
-    other.currents.iter_mut().for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
+    other.currents.iter_mut().chain(&mut other.currents_stopped).for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
     layer.currents.extend(other.currents);
+    layer.currents_stopped.extend(other.currents_stopped);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
     other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
@@ -1073,6 +1081,14 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         }
         (new.tree_metatiles, new.metatile_attributes, new.shipped, new.on_layout, new.first_layout) = Default::default();
         (new.bush_metatiles, new.fence_metatiles, new.stone_metatiles) = Default::default();
+        if !layer.currents.is_empty() {
+            for a in place.alt_layouts.iter().filter(|a| a.name == STOPPED) {
+                if !new.alt_layouts.iter().any(|made| made.name == a.name) {
+                    new.alt_layouts.push(crate::AltLayout { name: a.name.clone(), id: a.id, tiles: new.tiles.clone(), cells: new.cells.clone(),
+                        behaviors: new.behaviors.clone(), terrains: new.terrains.clone(), encounter_types: new.encounter_types.clone() });
+                }
+            }
+        }
         stand_things(&mut new, layer)?;
         stand_things_on_forms(&mut new, layer)?;
         // A lift's doors lead where the ride says (`Map::dynamic_warps`, no warp of the zone's): they stay, on their cells of the zone,
