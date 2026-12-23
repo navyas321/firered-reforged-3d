@@ -4,7 +4,7 @@ What the world's maker writes on a player's machine and the game loads. A Let's 
 form. `example/` holds a made-up one (a town and one room behind its door); nothing in it is from either game.
 
 ## Files
-All under one folder, `data/lg-world/` in the game's data:
+All under one folder, `assets/letsgo/world/`, among what Setup makes (beside `assets/letsgo/rooms/`):
 
 | file | who writes it | what it holds |
 |---|---|---|
@@ -12,7 +12,8 @@ All under one folder, `data/lg-world/` in the game's data:
 | `lights.json` | world reader | the light sets |
 | `zones/<zone>.json` | world reader | one zone: grid, heights, doors, joins, spots |
 | `models/<zone>.glb` | world maker | the zone's model |
-| `textures/<name>.png` | world maker | every picture once, named by its content; models name it there |
+| `models/<zone>.json` | world maker | if the maker places shared pieces: `{"pieces": [{"model": "pieces/<hash>.glb", "at": [x, y, z], "turn": t, "scale": [x, y, z]}]}` |
+| `pieces/<hash>.glb`, `pictures/<hash>.<ext>` | world maker | every piece and picture once, named by its content; models name them there; the format is the maker's |
 
 JSON, UTF-8. A reader of these files passes over keys it does not know.
 
@@ -24,10 +25,13 @@ JSON, UTF-8. A reader of these files passes over keys it does not know.
 - Directions are `"north"` (towards z = 0), `"south"`, `"east"`, `"west"`.
 - The model's vertices are positions in cells of this zone (scale 1 unit = 1 cell, y up): the game places it at the zone's
   own zero and moves it by nothing.
+- The source files are in the area's own frame: a position `p` of this zone lies there at `(origin + p) * 100` units
+  (x and z; y is `p * 100`). The maker cuts an area's model to the zone by this.
 
 ## index.json
-`{"format": 1, "zones": ["<zone>", ...], "areas": {"<area>": ["<zone>", ...]}}`. A zone's name is Let's Go's own; an added
-zone has a name of ours. It is the place's id in the game.
+`{"format": 1, "zones": ["<zone>", ...], "areas": {"<area>": ["<zone>", ...]}, "start": {"zone": "<zone>", "cell": [x, z]}}`.
+A zone's name is Let's Go's own; an added zone has a name of ours. It is the place's id in the game. `start` is where a
+walk of the world alone begins (the bedroom).
 
 ## zones/<zone>.json
 | key | value |
@@ -45,7 +49,7 @@ zone has a name of ours. It is the place's id in the game.
 | `joins` | see below |
 | `spots` | see below |
 | `light` | a name in `lights.json` |
-| `model` | `"models/<zone>.glb"` |
+| `model` | `"models/<zone>.glb"`, from the folder above |
 | `source` | what the maker reads for the look: `{"pack": "<area>/<model>"}` or `{"room": "<folder>/<model>"}`; absent for an added zone |
 
 | character in `cells` | meaning |
@@ -56,9 +60,11 @@ zone has a name of ours. It is the place's id in the game.
 | `^` `v` `>` `<` | a ledge, jumped north, south, east, west |
 | (blank) | outside the zone: no floor, nothing there |
 
-**A door**: `{"id": "<zone>:door:<n>", "cells": [[x, z], ...], "dir": <direction or null>, "to": "<zone>", "arrive": [x, z]}`.
+**A door**: `{"id": "<zone>:door:<n>", "cells": [[x, z], ...], "dir": <direction or null>, "to": "<zone>", "arrive": [x, z],
+"face": <direction>}`.
 The door's cells are walked cells inside the grid. With a `dir` it takes one who walks that way ON a door cell (a mat at a
-room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked cell of the zone `to`.
+room's edge); with null it takes whoever steps onto the cell. `arrive` is a walked cell of the zone `to`, and `face` the
+way one faces on arriving. A mat and a step-on spot are all the kinds there are; a warp pad is a door too.
 
 **A join** (a neighbour met by an edge, same area only): `{"to": "<zone>", "side": <direction>, "offset": [dx, dz]}`.
 `offset` is the other zone's origin less this one's: cell `[x, z]` here is cell `[x - dx, z - dz]` there. Walking off the
@@ -77,7 +83,8 @@ grid on that side lands on that cell of `to`, if it is walked there. Joined grid
 | `object` | a placed thing: a cut tree, a rock, a switch door, a pad, a machine | `model`: its name |
 | `plant` | flowers and grass tufts, look only | `model` |
 
-`facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
+`object` and `plant` also carry `turn` (degrees about y, anticlockwise seen from above) and `scale` `[x, y, z]`, where the
+source gives them. `facing` is left out where the source gives none. `<n>` counts from 0 within a zone and kind, in the source's row order, so
 an id stays the same from one making to the next. `cell` of a spot may be blocked (a person behind a counter, a sign).
 
 ## lights.json

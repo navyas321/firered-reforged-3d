@@ -42,7 +42,7 @@
   [2, 1]
  ],
  "doors": [
-  {"id": "madeup_town:door:0", "cells": [[3, 4]], "dir": null, "to": "madeup_room", "arrive": [2, 3]}
+  {"id": "madeup_town:door:0", "cells": [[3, 4]], "dir": null, "to": "madeup_room", "arrive": [2, 3], "face": "north"}
  ],
  "joins": [],
  "spots": [

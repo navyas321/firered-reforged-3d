@@ -30,7 +30,7 @@
  ],
  "grass": [],
  "doors": [
-  {"id": "madeup_room:door:0", "cells": [[2, 4]], "dir": "south", "to": "madeup_town", "arrive": [3, 4]}
+  {"id": "madeup_room:door:0", "cells": [[2, 4]], "dir": "south", "to": "madeup_town", "arrive": [3, 4], "face": "south"}
  ],
  "joins": [],
  "spots": [
