@@ -481,6 +481,9 @@ impl Field {
     pub fn on(mut self, world: &firered_native_prototype::World) -> Self {
         if let Some(laid) = &world.laid {
             laid.lay_actors(&mut self.actor_data);
+            if laid.holds("safari_meadow") {
+                self.encounter_data.add_safari_meadow();
+            }
         }
         self
     }
@@ -4278,7 +4281,8 @@ pub(super) fn step_events(
             }
             // SafariZoneTakeStep (safari_zone.c 42-53; field_control_avatar.c 676, after the poison and the egg): in the Safari Zone
             // game each step counts down, and at 0 SafariZone_EventScript_TimesUp runs (the PA, then the way back to the gate).
-            if session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
+            let counted = simulation.world.laid.as_ref().is_none_or(|laid| laid.counts_steps(&simulation.game.map));
+            if counted && session.state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
                 let (left, up) = firered_native_prototype::safari::take_step(session.state.safari_steps);
                 session.state.safari_steps = left;
                 if up {

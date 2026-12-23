@@ -51,6 +51,9 @@ pub struct Pc {
 pub struct DoorMade {
     pub cell: Cell,
     pub event: String,
+    /// FireRed's place the way leads to.
+    #[serde(default)]
+    pub to: Option<String>,
 }
 
 /// A cell a row shuts with a thing the maker stands on it (`what` names it for the maker).
@@ -119,6 +122,12 @@ pub struct Layer {
     pub gates: Vec<Gate>,
     #[serde(default)]
     pub acts: Vec<Act>,
+    /// Cells of the zone that are shut as made and walked here (a place of the game's own, whose ground Let's Go walks freely).
+    #[serde(default)]
+    pub open: Vec<Cell>,
+    /// False where the Safari game counts no step (D-1507: the meadow).
+    #[serde(default)]
+    pub steps: Option<bool>,
     /// Where a thing is drawn (`npc:<local id>`, a point of the zone) when its cell's middle is not the place; it is reached from its
     /// cell all the same (D-1539).
     #[serde(default)]
@@ -193,6 +202,16 @@ impl World {
 }
 
 impl Laid {
+    /// Whether the Safari game counts a step taken on `place`.
+    pub fn counts_steps(&self, place: &str) -> bool {
+        !self.layers.iter().any(|l| l.firered == place && l.steps == Some(false))
+    }
+
+    /// Whether `place` is laid.
+    pub fn holds(&self, place: &str) -> bool {
+        self.layers.iter().any(|l| l.firered == place)
+    }
+
     /// The gates of `place`'s layer.
     pub fn gates(&self, place: &str) -> impl Iterator<Item = &Gate> {
         self.layers.iter().filter(move |l| l.firered == place).flat_map(|l| l.gates.iter())
@@ -310,6 +329,14 @@ impl Laid {
     /// Moves the actor data's people, triggers and hidden items of every laid place to the zone's cells (actors.rs keeps cells of its
     /// own). Run once on the data as its file has it.
     pub fn lay_actors(&self, data: &mut actors::Data) {
+        // A place of the game's own has nobody in it.
+        for (own, like) in OWN_PLACES.iter().filter(|p| self.holds(p.0)) {
+            if let Some(mut map) = data.maps.get(*like).cloned() {
+                map.script = String::new();
+                (map.objects, map.coords, map.hidden, map.entry_flags, map.entry_objects) = Default::default();
+                data.maps.entry((*own).to_owned()).or_insert(map);
+            }
+        }
         for layer in &self.layers {
             if let Some(map) = data.maps.get_mut(&layer.firered) {
                 lay_actors(map, layer, self.known.get(&layer.firered).map_or(&[], Vec::as_slice));
@@ -406,6 +433,11 @@ const BLANK: u16 = ((crate::surf::LAND as u16) << 12) | BLOCKED;
 fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
     let width = map.width();
     let index = |m: &Map, c: Cell| m.in_bounds(c).then(|| c.1 as usize * width + c.0 as usize).ok_or_else(|| format!("Layer {}: a thing past the zone at {c:?}", layer.zone));
+    for &at in &layer.open {
+        let i = index(map, at)?;
+        map.cells[i] &= !BLOCKED;
+        map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
+    }
     for at in layer.stands.iter().copied().chain(layer.blocked.iter().map(|b| b.cell)) {
         let i = index(map, at)?;
         map.cells[i] |= BLOCKED;
@@ -418,6 +450,35 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         let i = index(map, pc.cell)?;
         map.cells[i] |= BLOCKED;
         map.behaviors[i] = crate::MB_PC;
+    }
+    Ok(())
+}
+
+/// A place of the game's own lies on a way of FireRed's: each of its doors names one of FireRed's warps (`to`'s `event`). That warp now
+/// leads to this door, and this door back to the cell the warp stands on. The door on the place's near edge is left southward, any other
+/// northward.
+fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result<(), String> {
+    for layer in laid.layers.iter().filter(|l| OWN_PLACES.iter().any(|p| p.0 == l.firered)) {
+        let near = layer.open.iter().map(|c| c.1).max();
+        for door in &layer.doors_made {
+            let fail = |what: &str| format!("Layer {}: {what} for {:?} {}", layer.zone, door.to, door.event);
+            let to = door.to.as_deref().ok_or_else(|| fail("no place"))?;
+            let from = cell_of(&door.event).filter(|at| present.maps.iter().any(|m| m.id == to && m.warps.iter().any(|w| w.at == *at))).ok_or_else(|| fail("FireRed has no warp"))?;
+            let made = laid.layers.iter().filter(|l| l.firered == to).flat_map(|l| &l.doors_made).find(|d| d.event == door.event).map(|d| d.cell);
+            let other = world.maps.iter_mut().find(|m| m.id == to).ok_or_else(|| fail("no map"))?;
+            let at = made.unwrap_or_else(|| laid.cell(other, from));
+            let warp = other.warps.iter_mut().find(|w| w.at == at).ok_or_else(|| fail("no way laid"))?;
+            (warp.map, warp.to) = (layer.firered.clone(), door.cell);
+            let Some(map) = world.maps.iter_mut().find(|m| m.id == layer.firered) else { continue };
+            if !map.terrain_walkable(door.cell) {
+                return Err(fail("a door on a cell that is not walked"));
+            }
+            let south = Some(door.cell.1) == near;
+            let i = door.cell.1 as usize * map.width() + door.cell.0 as usize;
+            map.behaviors[i] = if south { MB_SOUTH_ARROW_WARP } else { MB_NORTH_ARROW_WARP };
+            map.warps.push(crate::Warp { at: door.cell, map: to.to_owned(), to: at, source_index: map.warps.len(), to_indoor: None });
+            map.door_faces.push(if south { NORTH } else { SOUTH });
+        }
     }
     Ok(())
 }
@@ -439,6 +500,12 @@ fn counters(map: &mut Map) {
 
 /// The blank rows between the two grids of a place Let's Go cuts in two.
 const APART: i32 = 2;
+
+/// The places of the game's own, which are none of FireRed's, each with the FireRed place whose name, music and kind of place it takes
+/// (D-1507: the Safari's first field, between the gate house and FireRed's four areas).
+pub const OWN_PLACES: [(&str, &str); 1] = [("safari_meadow", "safari_zone_center")];
+const MB_NORTH_ARROW_WARP: u16 = 0x64;
+const MB_SOUTH_ARROW_WARP: u16 = 0x65;
 
 fn moved(c: &mut Cell, by: Cell) {
     *c = Cell(c.0 + by.0, c.1 + by.1);
@@ -697,7 +764,14 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
             *to = laid.place_of(to).to_owned();
         }
         let Some(layer) = laid.layers.iter().find(|l| l.zone == zone) else { continue };
-        let place = present.maps.iter().find(|m| m.id == layer.firered).ok_or_else(|| format!("Layer {zone}: the game has no place {}", layer.firered))?;
+        let own = OWN_PLACES.iter().find(|p| p.0 == layer.firered).map(|p| p.1);
+        let like = own.unwrap_or(layer.firered.as_str());
+        let template = present.maps.iter().find(|m| m.id == like).ok_or_else(|| format!("Layer {zone}: the game has no place {like}"))?;
+        let mut place = template.clone();
+        if own.is_some() {
+            (place.id, place.npcs, place.signs) = (layer.firered.clone(), Vec::new(), Vec::new());
+        }
+        let place = &place;
         // The layer's own cells: people by their local id, the rest by the cell their id names.
         let mut known: Vec<(Cell, Cell)> = place.npcs.iter().filter_map(|n| layer.cells.get(&format!("npc:{}", n.local_id)).map(|to| (n.at, *to))).collect();
         let mut ids: Vec<(&String, &Cell)> = layer.cells.iter().collect();
@@ -752,6 +826,7 @@ pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<Str
         map.warps.push(crate::Warp { at, map: to, to: cell, source_index: map.warps.len(), to_indoor: None });
         map.door_faces.push(crate::SOUTH);
     }
+    through_own_places(&mut world, &laid, present)?;
     // Where one wakes after a heal: the laid zone's heal spot. A heal place that is not laid has none.
     world.respawns = present.respawns.iter().map(|r| {
         let mut r = r.clone();
@@ -1582,5 +1657,41 @@ mod tests {
             }
         }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// D-1507: the meadow is a place of the game's own on FireRed's way from the Safari's gate house to its first area.
+    #[test]
+    fn a_place_of_the_games_own_lies_on_firereds_way() {
+        let gate = zone("mg", &["....", "....", "....", "...."]);
+        let meadow = zone("mm", &[".###", "####", "####", "####"]);
+        let center = zone("mc", &["....", "....", "....", "...."]);
+        let zones = ZonePlaces(vec![gate, meadow, center]).world(&|_, _| true).unwrap();
+        let layers: Vec<Layer> = serde_json::from_value(json!([
+            {"zone": "mg", "firered": "safari_zone_entrance", "doors_made": [{"cell": [2, 1], "to": "safari_zone_center", "event": "warp:4,0"}]},
+            {"zone": "mm", "firered": "safari_meadow", "steps": false, "open": [[1, 0], [1, 1], [1, 2], [1, 3]],
+             "doors_made": [{"cell": [1, 3], "to": "safari_zone_entrance", "event": "warp:4,0"}, {"cell": [1, 0], "to": "safari_zone_center", "event": "warp:6,0"}]},
+            {"zone": "mc", "firered": "safari_zone_center", "cells": {"warp:6,0": [3, 2]}, "doors_made": [{"cell": [3, 2], "to": "safari_zone_entrance", "event": "warp:6,0"}]}
+        ])).unwrap();
+        let firered = |id: &str, at: i32, to: &str, lands: i32| {
+            let mut p = place(id, json!([]), json!([]));
+            p["warps"] = json!([{"at": [at, 0], "map": to, "to": [lands, 0], "source_index": 0}]);
+            p
+        };
+        let present: World = serde_json::from_value(json!({"maps": [firered("safari_zone_entrance", 4, "safari_zone_center", 6),
+            firered("safari_zone_center", 6, "safari_zone_entrance", 4)], "respawns": []})).unwrap();
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let ways = |id: &str| world.map(id).warps.iter().map(|w| (w.at, w.map.clone(), w.to)).collect::<Vec<_>>();
+        let way = |at: Cell, to: &str, lands: Cell| (at, to.to_owned(), lands);
+        assert_eq!(ways("safari_zone_entrance"), [way(Cell(2, 1), "safari_meadow", Cell(1, 3))]);
+        assert_eq!(ways("safari_meadow"), [way(Cell(1, 3), "safari_zone_entrance", Cell(2, 1)), way(Cell(1, 0), "safari_zone_center", Cell(3, 2))]);
+        assert_eq!(ways("safari_zone_center"), [way(Cell(3, 2), "safari_meadow", Cell(1, 0))]);
+        let meadow = world.map("safari_meadow");
+        assert_eq!((meadow.behavior(Cell(1, 3)), meadow.behavior(Cell(1, 0))), (0x65, 0x64), "left southward and northward");
+        assert!((0..4).all(|z| meadow.terrain_walkable(Cell(1, z))) && !meadow.terrain_walkable(Cell(2, 1)), "the open cells alone");
+        let laid = world.laid.as_deref().unwrap();
+        assert_eq!((laid.counts_steps("safari_meadow"), laid.counts_steps("safari_zone_center")), (false, true));
+        let mut data = actors::Data::source();
+        laid.lay_actors(&mut data);
+        assert!(data.maps["safari_meadow"].objects.is_empty() && data.maps["safari_meadow"].script.is_empty());
     }
 }
