@@ -194,3 +194,14 @@ def test_ice_and_thin_ice_cells_wear_the_floor_s_picture_made_a_sheet_of_ice(tmp
     with Image.open(tmp_path / 'ice_made.png') as sheet:
         r, g, b = sheet.convert('RGB').getpixel((0, 0))
         assert r > 150 and g > 170 and b > 180      # the made-up floor's (90, 80, 70) turned pale blue
+
+
+def test_a_pillar_on_a_shut_cell_of_a_high_floor_stands_on_that_floor():
+    """The free cell is drawn as floor at its height (made_ground): a pillar left at height 0 would be buried under it."""
+    cells = ['#######', '#.....#', '#..#..#', '#.....#', '#######']
+    meshes = dict(MESHES)
+    meshes[4] = plate(-0.4, 0.4, 1.5, -0.4, 0.4)
+    pieces = [piece('P_D_004_Floor_01_1F_02', 1), piece('P_D_004_Wall_01_1F_02', 2), piece('P_D_004_Piller_01', 4, at=(20, 3, 20))]
+    out = sinnoh_dress.tiled(dict(zone='c', cells=cells, heights=[[150] * 7 for _ in cells]), pieces, meshes.__getitem__)
+    stood_ = next(o for o in out if o[0]['name'] == 'm_P_D_004_Piller_01')
+    assert abs(sinnoh_dress.box(stood_[1])[0][1] - 1.5) < 1e-6

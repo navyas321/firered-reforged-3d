@@ -131,7 +131,7 @@ def tiled(zone, pieces, mesh_of):
     if own:      # a shut cell standing free in the room wears one of the set's own things, not a block
         walls = [c for c in walls if c not in free]
         for n, (x, z) in enumerate(sorted(free, key=lambda c: (c[1], c[0]))):
-            out += stood_on(own[n % len(own)], x, z)
+            out += stood_on(own[n % len(own)], x, z, zone['heights'][z][x] / make_zone.UNITS if 'heights' in zone else 0.0)
     # the first dress's made ground (made_ground.py) in the set's two pictures: a level's floor under the walked cells, a mass on every shut
     # cell that is no prop's, every side between two heights
     laid = [''.join('.' if (x, z) in free and own else c for x, c in enumerate(row)) for z, row in enumerate(cells)]
@@ -248,13 +248,13 @@ def props(pieces, mesh_of):
     return out
 
 
-def stood_on(prop, x, z):
+def stood_on(prop, x, z, floor=0.0):
     """A prop on the cell (x, z): its middle on the cell's, its foot on the floor, shrunk to the cell where it is wider."""
     positions = prop[0][1]
     low, high = box(positions)
     k = min(1.0, 1.0 / max(high[0] - low[0], high[2] - low[2], 1e-9))
     mid = (low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2
-    at = x + 0.5, 0.0, z + 0.5
+    at = x + 0.5, floor, z + 0.5
     moved = [tuple(at[i] + k * (q[i] - mid[i]) for i in range(3)) for q in positions]
     return [(m, moved, normals, uvs, triangles) for m, _, normals, uvs, triangles in prop]
 
