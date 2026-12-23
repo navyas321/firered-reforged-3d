@@ -1,5 +1,5 @@
 """The second dress: models/<zone>.sinnoh.glb of Brilliant Diamond's pieces for a place whose layer says `dress2` (layers/dress2.py). It reads the
-zone and writes neither zone nor layer nor Let's Go's model. Made so far: the sets `turnback` (the fifteen Lost Cave places, grade B: its floor and wall on the plan's shape) and `ruin_room`
+zone and writes neither zone nor layer nor Let's Go's model. Made: every set of dress2 but `villa`; all but `ruin_room` are grade B (the set's floor and wall on the plan's shape). `ruin_room`
 (the Tanoby chambers: one Sinnoh ruin room whole,
 as the shell round FireRed's walked cells; where its floor is smaller than them, as FireRed's chambers are, its floor and wall pictures on the plan's
 own shape). Not wired into Setup."""
@@ -14,7 +14,8 @@ import made_gates
 import make_zone
 
 # a set of dress2 -> its bundle (the zone table, plan-bdsp section 7); turnback: the room shape Turnback Cave repeats
-SETS = {'ruin_room': 'prefab_map/d07r0103', 'turnback': 'prefab_map/d17r0102'}
+SETS = {'ruin_room': 'prefab_map/d07r0103', 'turnback': 'prefab_map/d17r0102', 'stark': 'prefab_map/d16r0101', 'battle_tower': 'prefab_map/d31r0205',
+        'ruin_hall': 'prefab_map/d07r0101', 'icefall': 'prefab_map/d20r0102', 'spear_pillar': 'prefab_map/d05r0114', 'legend_room': 'prefab_map/d10r0502'}
 PICTURE = ('_MainTex', '_LayerTex')      # a material's picture; Sinnoh's floors and walls bind only their second layer's
 
 

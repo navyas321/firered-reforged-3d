@@ -1,10 +1,15 @@
 """The second dress of one kind of place, on a made-up Brilliant Diamond room: no game files."""
 import json
+import os
+import sys
 
 from PIL import Image
 
 import sinnoh_dress
 from test_make_zone import box_of
+
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'layers'))
+import dress2  # noqa: E402
 
 FLAT = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
 
@@ -82,3 +87,8 @@ def test_turnback_cave_dresses_a_lost_cave_on_its_own_shape_with_the_layer_pictu
     box, names = box_of(tmp_path / 'models' / 'lost.sinnoh.glb')
     assert asked == ['prefab_map/d17r0102'] and sorted(names) == ['m_P_D_021_Floor_02', 'm_P_D_021_Wall_01']
     assert abs(box[0]) < 1e-4 and abs(box[1] - 4.0) < 1e-4      # the plan's cells and the blocks beside them, not the room's 8
+
+
+def test_every_set_the_layers_name_has_its_room_but_the_villa():
+    """The villa is a house front (a piece on house cells), not a floor and a wall: no maker yet."""
+    assert {pieces for _, pieces, _ in dress2.RULES} - set(sinnoh_dress.SETS) == {'villa'}
