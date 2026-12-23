@@ -29,6 +29,27 @@ def shaper(slots):
     return second['file'] if second.get('slot') == 1 and second.get('file') and second.get('wrap') == ['clamp', 'clamp'] and one else None
 
 
+def wear(e, slots):
+    """A mesh that slides, or whose first picture tiles, wears its second picture over the first, each as it lies: the second goes
+    into the emitter's `picture` with both wraps, and a slot drawn twice across or down lies twice as often."""
+    picture = e['picture']
+    if 'mesh' not in e or not (e.get('slide') or picture.get('tiles')):
+        return
+    two = [s for s in slots[:2] if s.get('file')]
+    if len(two) == 2:
+        picture['second'] = {'file': 'pictures/%s.png' % two[1]['file'], 'across': two[1].get('across') or 1,
+                             'down': two[1].get('down') or 1, 'frames': two[1].get('frames') or 1}
+        picture.pop('mask', None)
+    if all(s.get('wrap') and None not in s['wrap'] for s in two):
+        picture['wrap'] = [s['wrap'] for s in two]
+    slide = [list(k) for k in e.get('slide') or [[1.0, 1.0, 0.0, 0.0]] * 2]
+    for k, s in zip(slide, two):
+        k[0] *= s.get('repeat', [1, 1])[0]
+        k[1] *= s.get('repeat', [1, 1])[1]
+    if slide != [[1.0, 1.0, 0.0, 0.0]] * 2:
+        e['slide'] = slide
+
+
 def merge(move, records, manifest):
     """`records` {file name: emitter records}, `manifest` effects.json's `particles` (by path under the particle folder)."""
     by_name = {rel.replace('\\', '/').rsplit('/', 1)[-1]: entry['emitters'] for rel, entry in manifest.items()}
@@ -50,6 +71,7 @@ def merge(move, records, manifest):
                 mask = shaper(slots)
                 if mask:
                     e['picture']['mask'] = mask
+                wear(e, slots)
             out.append(e)
         files[name] = out
     return {'format': FORMAT, 'move': move, 'files': files}
@@ -212,17 +234,25 @@ def lay(files, infos, out_dir):
             if not picture:
                 continue
             mask = picture.pop('mask', None)
-            stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
-            info = infos.get(name, {}).get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
-            if info and info['map'] != SAME:
-                os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
-                with Image.open(os.path.join(out_dir, picture['file'])) as img:
-                    mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
-                picture['file'] = 'made/pictures/%s.png' % stem
-                if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
-                    picture['linear'] = True
+            for one in (picture, picture.get('second')):
+                if one:
+                    sampled(one, infos.get(name, {}), out_dir)
             if mask:
                 shape(picture, mask, infos.get(name, {}).get(mask.split('-')[0]), out_dir)
+
+
+def sampled(one, infos, out_dir):
+    """The picture `one` as the game samples it: its own copy under made/pictures where that is not as stored."""
+    from PIL import Image
+    stem = one['file'].rsplit('/', 1)[-1][:-len('.png')]
+    info = infos.get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
+    if info and info['map'] != SAME:
+        os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+        with Image.open(os.path.join(out_dir, one['file'])) as img:
+            mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
+        one['file'] = 'made/pictures/%s.png' % stem
+        if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
+            one['linear'] = True
 
 
 def shape(picture, mask, info, out_dir):
@@ -238,6 +268,7 @@ def shape(picture, mask, info, out_dir):
     os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
     out.save(os.path.join(out_dir, rel))
     picture['file'] = rel
+
 
 def square_ends(files, out_dir):
     """Marks each trail of `files` whose picture still shows at its border (over half): the player lays the picture along the whole
@@ -301,7 +332,7 @@ PLAYED = frozenset('model_mode model_speed camera_to camera_reset camera_pos cam
 STOOD_IN = frozenset(('damage',))
 # What the game's player draws of an emitter's further keys (moves/FORM.md, "Particle files"): the words of `draw`, `combine` and a
 # sheet's `play`, and the keys themselves. A piece of the player that learns one adds its word here.
-DRAWN = frozenset(('mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
+DRAWN = frozenset(('slide', 'mesh', 'colour', 'picture', 'mix', 'add', 'tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low',
                    'colour_2_low', 'alpha_2_low', 'colour_pick', 'alpha_gain', 'alpha_cut', 'through',
                    'stretched', 'flat', 'upright', 'none', 'pivot', 'quarter', 'reversed', 'turn3', 'velocity', 'radial', 'orbit', 'speed_share', 'held', 'random', 'solid', 'premultiplied', 'frames_at', 'first_random', 'fps', 'trail'))
 ASKS = ('tint', 'tint_alpha', 'tint_low', 'tint_alpha_low', 'colour_low', 'alpha_low', 'colour_2_low', 'alpha_2_low', 'colour_pick', 'pivot',
@@ -444,8 +475,10 @@ def lacks(move, files, models, states=None, black=False, unshaded=False):
                 out.add('born on a ' + e['shape'])
             if e.get('open_card'):
                 out.add('a card open at its edge')
-            if 'mesh' in e and e.get('picture', {}).get('tiles'):
+            if 'mesh' in e and e.get('picture', {}).get('tiles') and 'second' not in e['picture']:
                 out.add('a mesh whose picture tiles')
+            if 'mesh' in e and ('slide' in e or 'second' in e.get('picture', {})) and e.get('blend') not in (None, 'over', 'add', 'screen'):
+                out.add('a sliding mesh of that blend')
             out |= not_drawn(e)
             if 'born_of' in e and not PLAYS_CHILDREN:
                 out.add('a child emitter is not played')

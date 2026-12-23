@@ -270,6 +270,13 @@ def half_turned(e):
     return e
 
 
+def cards_stand(e):
+    """Only a mesh is drawn sliding: a card's slide is left out."""
+    if 'mesh' not in e:
+        e.pop('slide', None)
+    return e
+
+
 def read(data, world=False):
     """The emitters of a particle file's bytes, in the file's order, each with its set's name. `world`: an effect that stands in the
     world, whose emitters go on (`kept_going`)."""
@@ -300,5 +307,5 @@ def read(data, world=False):
             placed[e['at']] = len(out)
             if world:
                 kept_going(made, block)
-            out.append(half_turned(made))
+            out.append(cards_stand(half_turned(made)))
     return out
