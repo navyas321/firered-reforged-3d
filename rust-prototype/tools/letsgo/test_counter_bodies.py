@@ -27,7 +27,7 @@ class NoModel:
         return None
 
 
-def made_room(tmp_path, monkeypatch, plan, walked=False, pinned=None, **room):
+def made_room(tmp_path, monkeypatch, plan, walked=False, pinned=None, wall=(None, None, 0.0), **room):
     """The rooms step's entry for a made-up room of `plan` whose Let's Go model has no part at all."""
     monkeypatch.setattr(R, "TRIM", [False])      # make_rooms leaves its flags as the last kind set them
     monkeypatch.setattr(R, "TIDY", [False])
@@ -35,7 +35,7 @@ def made_room(tmp_path, monkeypatch, plan, walked=False, pinned=None, **room):
     monkeypatch.setattr(R, "textures_for", lambda romfs, folder, work: str(tmp_path))
     for none in ("ground_texture", "base_texture", "floor_texture", "water_texture"):
         monkeypatch.setattr(R, none, lambda *a, **k: (None, None))
-    monkeypatch.setattr(R, "wall_texture", lambda *a, **k: (None, None, 0.0))
+    monkeypatch.setattr(R, "wall_texture", lambda *a, **k: wall)
     monkeypatch.setattr(R, "pillar_records", lambda own: [])
     os.makedirs(tmp_path / "romfs" / "bin" / "field" / "model")
     os.makedirs(tmp_path / "out" / "rooms")

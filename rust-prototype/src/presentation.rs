@@ -3826,6 +3826,8 @@ fn basin_quads(cells: &[Cell]) -> (Quads, Quads) {
 struct Quads {
     /// Cells to a repeat up a wall block's side (0: the same as along it).
     rows: f32,
+    /// Card 2 (DESIGN-CENTERS-1222): where the floor lies in the picture, from its bottom; a block is laid from there upward.
+    foot: f32,
     /// N1: the wall's picture is a sheet, taken once over each side of the room: [x0, z0, length along x, length along z]; none: a tile.
     sheet: Option<[f32; 4]>,
     pos: Vec<[f32; 3]>,
@@ -3888,7 +3890,8 @@ impl Quads {
         let quad = |a: Vec2, b: Vec2| [Vec3::new(a.x, 0., a.y), Vec3::new(b.x, 0., b.y), Vec3::new(b.x, h, b.y), Vec3::new(a.x, h, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
         let (from_x, per_x, from_z, per_z) = self.sheet.map_or((0., per, 0., per), |[x, z, lx, lz]| (x, lx, z, lz));
-        let uv = |along0: f32, along1: f32, from: f32, per: f32| [[(along0 - from) / per, 0.], [(along1 - from) / per, 0.], [(along1 - from) / per, -h / up], [(along0 - from) / per, -h / up]];
+        let v = -self.foot;
+        let uv = |along0: f32, along1: f32, from: f32, per: f32| [[(along0 - from) / per, v], [(along1 - from) / per, v], [(along1 - from) / per, v - h / up], [(along0 - from) / per, v - h / up]];
         match side {
             0 => self.quad(quad(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1, from_x, per_x)),
             1 => self.quad(quad(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1, from_z, per_z)),
@@ -3912,7 +3915,8 @@ impl Quads {
         let (x0, z0, x1, z1) = (r.lo[0], r.lo[1], r.hi[0], r.hi[1]);
         let side = |a: Vec2, b: Vec2| [Vec3::new(a.x, y0, a.y), Vec3::new(b.x, y0, b.y), Vec3::new(b.x, y1, b.y), Vec3::new(a.x, y1, a.y)];
         let up = if self.rows > 0. { self.rows } else { per };
-        let uv = |along0: f32, along1: f32| [[along0 / per, -y0 / up], [along1 / per, -y0 / up], [along1 / per, -y1 / up], [along0 / per, -y1 / up]];
+        let v = -self.foot;
+        let uv = |along0: f32, along1: f32| [[along0 / per, v - y0 / up], [along1 / per, v - y0 / up], [along1 / per, v - y1 / up], [along0 / per, v - y1 / up]];
         self.quad(side(Vec2::new(x0, z1), Vec2::new(x1, z1)), Vec3::Z, uv(x0, x1));
         self.quad(side(Vec2::new(x1, z0), Vec2::new(x0, z0)), Vec3::NEG_Z, uv(x1, x0));
         self.quad(side(Vec2::new(x1, z1), Vec2::new(x1, z0)), Vec3::X, uv(z1, z0));
@@ -4337,7 +4341,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         marks.spawn(c, meshes, picture.clone());
     }
     let sheet = look.wall_once.then(|| [-0.5, -0.5, m.width() as f32, m.height() as f32]);
-    let mut walls = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+    let mut walls = Quads { rows: look.wall_rows, foot: look.wall_foot, sheet, ..Default::default() };
     let (drawn, raised) = firered_native_prototype::rooms::standing_walls(m, firered_native_prototype::rooms::drawn_walls(m, &plan));
     // O6: a side of the room's own shell stands in place of that side's strip.
     let drawn: Vec<_> = drawn.into_iter().filter(|b| !look.shell.covers_wall(b.rect)).collect();
@@ -4350,7 +4354,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let cut = firered_native_prototype::rooms::cut_runs(&drawn);
     let foot = firered_native_prototype::rooms::run_ledges(&drawn, &cut);
     for ((run, boxes), ledges) in cut.into_iter().zip(&foot) {
-        let mut own = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+        let mut own = Quads { rows: look.wall_rows, foot: look.wall_foot, sheet, ..Default::default() };
         let mut sides = side_quads();
         for &i in &boxes {
             own.block_by_sides(drawn[i].rect, drawn[i].height, look.wall.1, outer(drawn[i].rect), &mut sides);
@@ -4378,7 +4382,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     }
     // The near wall stands on up from its low box, cut away while the camera is behind it (rooms::near_wall_runs).
     for run in firered_native_prototype::rooms::near_wall_runs(m, &plan, &drawn) {
-        let mut upper = Quads { rows: look.wall_rows, ..Default::default() };
+        let mut upper = Quads { rows: look.wall_rows, foot: look.wall_foot, ..Default::default() };
         upper.upper(run, firered_native_prototype::rooms::WALL_LOW, WALL_HIGH, look.wall.1);
         if let Some(e) = upper.spawn(c, meshes, look.wall.0.clone()) {
             c.entity(e).try_insert((CutWall { rect: in_world(run) }, NearWall));
@@ -4419,7 +4423,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         frame.spawn(c, meshes, trim.material.clone());
     }
     // RC-11g: the wall's foot is capped (room-low-blocks (a): in the wall's own picture, never the plain WOOD colour).
-    let mut caps = Quads { rows: look.wall_rows, sheet, ..Default::default() };
+    let mut caps = Quads { rows: look.wall_rows, foot: look.wall_foot, sheet, ..Default::default() };
     let loose: Vec<_> = drawn.iter().enumerate().filter(|(i, _)| !with_wall.contains(i)).map(|(_, b)| b.clone()).collect();
     for b in firered_native_prototype::rooms::ledge_caps(&loose) {
         caps.block(b.rect, b.height, look.wall.1);
@@ -7338,6 +7342,15 @@ mod fill_sea_look_tests {
     }
 
     /// The picture runs on from the made sheet: u = x / 6, v = -z / 6 in the map's own frame (every made `<map>_water.glb` has that rate).
+    /// DESIGN-CENTERS-1222 card 2: a face of a wall whose floor lies 0.52 up its picture is laid from there upward.
+    #[test]
+    fn a_wall_block_wears_its_sheet_from_the_foot_the_room_names() {
+        let mut q = Quads { rows: 6.06, foot: 0.52, ..Default::default() };
+        q.face(firered_native_prototype::rooms::Rect { lo: [0., 0.], hi: [1., 1.] }, 2.8, 6.06, 0);
+        let v: Vec<f32> = q.uv.iter().map(|u| -u[1]).collect();      // (from the picture's bottom)
+        assert!((v[0] - 0.52).abs() < 1e-6 && (v[2] - (0.52 + 2.8 / 6.06)).abs() < 1e-6, "{v:?}");
+    }
+
     #[test]
     fn the_sea_sheet_runs_its_picture_at_the_made_sheets_rate() {
         assert_eq!(sea_uv(0., 0.), [0., 0.]);
@@ -7608,6 +7621,7 @@ mod tests {
             floor: (Handle::default(), 1.),
             wall: (Handle::default(), 1.),
             wall_rows: 1.,
+            wall_foot: 0.,
             wall_once: false,
             wall_sides: Default::default(),
             trim: Vec::new(),

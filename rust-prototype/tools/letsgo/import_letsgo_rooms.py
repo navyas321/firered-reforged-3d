@@ -3220,11 +3220,8 @@ def repeating(faces):
     return [f for f in faces if f.picture in up and sorted(up[f.picture])[len(up[f.picture]) // 2] > 0.0]
 
 
-def wall_measure(model, texdir):
-    """What wall_texture reads of the model's wall: the area of each material, the picture's rate along an edge, the band each material's faces cover
-    (lowest and highest vertex, in the model's units), and the rates up the wall (the fourth), each face's own, read exactly (face_rates). O2: the wall
-    is what (a) is no thing, (b) lies along a side of the floor box facing the room, (c) runs along at least half of that side, of the storey one
-    stands in; with no such face, the faces at the bounds that reach four fifths of the tallest, as before. (None with no upright faces at its bounds.)"""
+def wall_kept(model, texdir):
+    """(the faces of the model's wall, the storey's top), as wall_measure reads them."""
     faces = room_shell.wall_first(wall_faces(model, texdir))
     lengths = side_lengths(model) if faces else {}
     low, top = room_shell.storey([f for f in faces if f.side and not f.thing], FLOOR_Y, UNIT)
@@ -3234,6 +3231,39 @@ def wall_measure(model, texdir):
         kept, top = [f for f in faces if f.high >= 0.8 * tallest], tallest
         kept = [f for f in kept if not f.thing] or kept      # a thing is no wall here either
         kept = repeating(kept) or kept
+    return kept, top
+
+
+def wall_foot(model, texdir, t):
+    """DESIGN-CENTERS-1222 card 2: where the floor lies in wall picture `t`: the V, from the picture's bottom, its faces wear at the floor, read on the faces
+    wall.rows is read on (the middle one of the faces that come down to the floor; a picture's repeat taken off). 0.0 with no measure."""
+    feet = []
+    for face in wall_kept(model, texdir)[0]:
+        uv = face.cols.get(3)
+        if face.picture != t or not uv or face.low > FLOOR_Y + 0.25 * UNIT:
+            continue
+        a, b, c = (face.cols[0][v][:3] for v in face.tri)
+        va, vb, vc = (uv[v][1] for v in face.tri)
+        # v over the face's plane: v = va + s * du + y * dv, s the level place along the wall
+        along = 0 if max(a[0], b[0], c[0]) - min(a[0], b[0], c[0]) >= max(a[2], b[2], c[2]) - min(a[2], b[2], c[2]) else 2
+        s1, y1, s2, y2 = b[along] - a[along], b[1] - a[1], c[along] - a[along], c[1] - a[1]
+        det = s1 * y2 - s2 * y1
+        if abs(det) < 1e-6:
+            continue
+        dy = (s1 * (vc - va) - s2 * (vb - va)) / det
+        feet.append(va + dy * (FLOOR_Y - a[1]))      # (at the face's first corner along the wall)
+    if not feet:
+        return 0.0
+    foot = sorted(feet)[len(feet) // 2] % 1.0
+    return 0.0 if foot > 0.999 else round(foot, 3)
+
+
+def wall_measure(model, texdir):
+    """What wall_texture reads of the model's wall: the area of each material, the picture's rate along an edge, the band each material's faces cover
+    (lowest and highest vertex, in the model's units), and the rates up the wall (the fourth), each face's own, read exactly (face_rates). O2: the wall
+    is what (a) is no thing, (b) lies along a side of the floor box facing the room, (c) runs along at least half of that side, of the storey one
+    stands in; with no such face, the faces at the bounds that reach four fifths of the tallest, as before. (None with no upright faces at its bounds.)"""
+    kept, top = wall_kept(model, texdir)
     area, band = {}, {}
     # the wall is the picture the faces show at RED's height, not the one with the most area (a header over it, a gallery's wall)
     at_red = [f for f in kept if f.low <= FLOOR_Y + UNIT <= f.high]
@@ -7254,6 +7284,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                 entry["wall"].setdefault("sides", {})[side] = {"texture": "letsgo/rooms/" + other, "cells": along, "rows": up}
             if is_sheet(cells):
                 entry["wall"]["once"] = True
+                foot = wall_foot(own, texdir, t)
+                if foot:
+                    entry["wall"]["foot"] = foot
             # O2: the wall's bands (a wainscot, a cornice), in every room.
             bands = wall_trim(own, texdir)
             if bands:
