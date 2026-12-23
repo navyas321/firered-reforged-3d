@@ -1927,6 +1927,8 @@ fn input(
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
+    // Seconds since the player last turned the camera; none while he never has (a picture run's own angle stands).
+    mut rested: Local<Option<f32>>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -2083,7 +2085,9 @@ fn input(
     } else {
         CursorGrabMode::None
     };
+    let mut turning = false;
     if grab && p.orbit {
+        turning = mouse.delta.x != 0.;
         p.angle -= mouse.delta.x * 0.003;
         p.pitch = (p.pitch + mouse.delta.y * 0.003).clamp(0.05, 1.2);
     }
@@ -2422,6 +2426,7 @@ fn input(
         let turn = u8::from(keys.pressed(KeyCode::KeyE)) as f32
             - u8::from(keys.pressed(KeyCode::KeyQ)) as f32;
         p.angle += turn * time.delta_secs() * 1.6;
+        turning |= turn != 0. || (p.third_person && pad.look.x != 0.);
         // Right stick looks around like the mouse (same signs), no cursor capture needed.
         if p.third_person && pad.look != Vec2::ZERO {
             p.angle -= pad.look.x * time.delta_secs() * 2.4;
@@ -2430,6 +2435,17 @@ fn input(
         if keys.just_pressed(KeyCode::KeyR) {
             p.angle = 0.;
             p.pitch = firered_native_prototype::riding::CAMERA_PITCH;
+        }
+    }
+    if turning {
+        *rested = Some(0.);
+    } else if let Some(rest) = rested.as_mut() {
+        *rest += time.delta_secs();
+    }
+    // A made zone holds the turn to an arc about Let's Go's direction (riding::made_turn).
+    if let Some(rest) = *rested {
+        if p.third_person && !s.world.map(&s.game.map).heights.is_empty() {
+            p.angle = firered_native_prototype::riding::made_turn(p.angle, rest, time.delta_secs().min(0.1));
         }
     }
     // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.

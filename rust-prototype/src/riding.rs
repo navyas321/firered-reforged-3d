@@ -203,8 +203,15 @@ pub const MADE_TURN_ARC: f32 = 45. * std::f32::consts::PI / 180.;
 /// How long after the player's last turn the camera starts back (a mouse rests between two moves).
 pub const MADE_TURN_REST: f32 = 0.6;
 /// The camera's turn on a made zone, `quiet` seconds after the player last turned it, `dt` after the frame before.
-pub fn made_turn(angle: f32, _quiet: f32, _dt: f32) -> f32 {
-    angle
+pub fn made_turn(angle: f32, quiet: f32, dt: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let near = if angle.abs() <= PI { angle } else { (angle + PI).rem_euclid(TAU) - PI };
+    let held = near.clamp(-MADE_TURN_ARC, MADE_TURN_ARC);
+    if quiet < MADE_TURN_REST {
+        return held;
+    }
+    let back = held * (-4. * dt).exp();
+    if back.abs() < 0.005 { 0. } else { back }
 }
 /// The camera's look-at point above the player's feet on foot (presentation.rs), metres.
 pub const CAMERA_TARGET: f32 = 1.15;
