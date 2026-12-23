@@ -1,0 +1,71 @@
+"""The made ground of an added place (made_ground.py), on a made-up place: a mesa of rock, a raised floor behind a ledge, rock stairs and a pond."""
+import made_ground
+
+# 6 x 4: a mass of rock north, a raised floor with a ledge and stairs down, a pond south. Heights in hundredths, as the cell table writes them.
+ZONE = {'kind': 'route', 'width': 6, 'height': 4,
+        'cells': ['##.#..', '..vv..', '......', '~~.#~~'],
+        'walls': ['rr t  ', '      ', '      ', '   r  '],
+        'heights': [[181, 181, 81, 81, 81, 81], [81, 81, 81, 81, 81, 81], [31, 31, 56, 31, 31, 31], [0, 0, 31, 31, 0, 0]],
+        'floor': ['  g gg', 'ggggss', 'ggxggg', 'ggg ss'],
+        'floor_kinds': {'g': 'grass', 's': 'sand', 'x': 'stairs'}}
+TOPS = {'r': 1.0}
+
+
+def at(faces, x, z):
+    """[(role, height)] of the flat faces lying over the point."""
+    found = []
+    for role, quads in faces.items():
+        for q in quads:
+            xs, ys, zs = zip(*q)
+            if max(ys) - min(ys) < 1e-9 and min(xs) < x < max(xs) and min(zs) < z < max(zs):
+                found.append((role, ys[0]))
+    return found
+
+
+def walls(faces):
+    for role, quads in faces.items():
+        for q in quads:
+            xs, ys, zs = zip(*q)
+            if max(ys) - min(ys) > 1e-9:
+                yield role, q
+
+
+def test_every_side_between_two_heights_is_closed():
+    faces = made_ground.faces(ZONE, TOPS)
+    wide, deep = ZONE['width'] * 2, ZONE['height'] * 2
+    high = {}
+    for j in range(deep):
+        for i in range(wide):
+            found = at(faces, (i + 0.5) / 2, (j + 0.5) / 2)
+            assert len(found) == 1, (i, j, found)      # one face over every part of every cell: no hole, nothing twice
+            high[i, j] = found[0][1]
+    assert at(faces, 0.25, 0.25) == [('lid', 2.81)] and at(faces, 3.25, 0.25) == [('grass', 0.81)]      # rock is a mass; a tree stands on ground
+    assert at(faces, 4.75, 1.25) == [('sand', 0.81)] and at(faces, 0.25, 3.25) == [('bed', -0.4)]
+    assert high[4, 4] < high[4, 5] or high[4, 5] < high[4, 4]      # the stairs' two treads
+    closed = set()
+    for role, q in walls(faces):
+        xs, ys, zs = zip(*q)
+        key = ('x', max(xs), min(zs)) if max(xs) == min(xs) else ('z', max(zs), min(xs))
+        closed.add((key, round(min(ys), 3), round(max(ys), 3)))
+    asked = 0
+    for (i, j), a in high.items():
+        for (n, key) in (((i + 1, j), ('x', (i + 1) / 2, j / 2)), ((i, j + 1), ('z', (j + 1) / 2, i / 2))):
+            b = high.get(n)
+            if b is not None and abs(a - b) > 1e-9:
+                asked += 1
+                assert (key, round(min(a, b), 3), round(max(a, b), 3)) in closed, (i, j, n, a, b)
+    assert asked > 10
+
+
+def test_a_wall_faces_the_lower_side_and_the_ground_faces_up():
+    def normal(q):
+        u, v = [q[1][i] - q[0][i] for i in range(3)], [q[2][i] - q[0][i] for i in range(3)]
+        return u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]
+    faces = made_ground.faces(ZONE, TOPS)
+    assert all(normal(q)[1] > 0 for quads in faces.values() for q in quads if len({p[1] for p in q}) == 1)
+    for role, q in walls(faces):
+        n = normal(q)
+        x, y, z = (sum(p[i] for p in q) / 4 for i in range(3))
+        out = [0.1 * (1 if c > 1e-9 else -1 if c < -1e-9 else 0) for c in n]
+        before = at(faces, x + out[0], z + out[2])
+        assert not before or before[0][1] <= min(p[1] for p in q) + 1e-9, (role, q)
