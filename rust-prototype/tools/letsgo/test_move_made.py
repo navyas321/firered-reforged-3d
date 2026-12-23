@@ -113,8 +113,8 @@ def test_only_a_whole_move_goes_on_the_widened_list():
     hit = [('camera_to', {}), ('particle', {'file': 'a'}), ('knock_back', {}), ('motion', {'motion': 16}), ('damage', {}), ('sound', {})]
     files = {'a': [{'shape': 'cone'}, {'travels': True, 'per_unit': 0.1}]}
     assert made.lacks(move(*hit, unread=['0x78', 'EffStencilBufferEnable']), files, {}) == []
-    assert made.lacks(move(('turn_to', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
-        'a model not made', 'step motion', 'step turn_to', 'unread 0x37x']
+    assert made.lacks(move(('turn_to', {}), ('float', {}), ('motion', {'motion': 7}), ('model', {'file': 'm'}), unread=['0x37x']), {}, {}) == [
+        'a model not made', 'step float', 'step motion', 'unread 0x37x']
     assert made.lacks(move(('particle', {'file': 'b'}), ('particle', {'file': 'c'})), {'c': [{'shape': 'mesh'}, {'travels': True}]}, {}) == [
         'a particle system does not read', 'born on a mesh', 'fires as it travels, spacing unknown']
 
