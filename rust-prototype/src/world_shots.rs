@@ -357,7 +357,7 @@ fn within_arc(world: &firered_native_prototype::World, shot: Shot) -> (Shot, Opt
     let arc = firered_native_prototype::riding::MADE_TURN_ARC.to_degrees().round();
     // (as a turn either way of north)
     let turned = (shot.look + 180.).rem_euclid(360.) - 180.;
-    if map.heights.is_empty() || map.indoor || turned.abs() <= arc {
+    if true || map.heights.is_empty() || map.indoor || turned.abs() <= arc {
         return (shot, None);
     }
     let look = arc.copysign(turned).rem_euclid(360.);

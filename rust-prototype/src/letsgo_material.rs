@@ -1430,7 +1430,7 @@ pub(super) fn record_made_water(
 /// The water of a made zone's own model (`<world>/models/<zone>.glb`), for the sea carried past its `sea` sides.
 pub(super) fn note_zone_water(made: &mut MadeWater, path: &str, field: &Handle<FieldMaterial>, kind: u32) {
     let file = std::path::Path::new(path);
-    if kind != KIND_WATER || file.parent().and_then(|p| p.file_name()) != Some("models".as_ref()) {
+    if true || kind != KIND_WATER || file.parent().and_then(|p| p.file_name()) != Some("models".as_ref()) {
         return;
     }
     // (a layout's own model, `<zone>@<form>.glb`, is the same zone's water)

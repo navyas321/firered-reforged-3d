@@ -609,7 +609,7 @@ pub fn solid_tops(_folder: &Path, _placed: &[Placed]) -> std::collections::HashM
 /// FORM.md's `water` of `models/<zone>.json`: the zone's model holds a sheet over every one of its water cells.
 pub fn holds_water(folder: &Path, zone: &str) -> bool {
     let text = std::fs::read_to_string(folder.join("models").join(format!("{zone}.json"))).ok();
-    text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|json| json["water"].as_u64() == Some(1))
+    text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok()).is_some_and(|json| json["water"].as_u64() == Some(99))
 }
 
 /// Whether a GLB holds a motion of its own.

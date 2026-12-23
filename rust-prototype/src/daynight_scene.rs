@@ -178,7 +178,7 @@ pub(super) fn shine(
     let l = &if zone.as_ref().is_some_and(|z| z.1) { daynight::room_light(look.0) } else { look.0 };
     let colour = |c: [f32; 3]| Color::srgb(c[0], c[1], c[2]);
     // A made zone's place may be dimmer than daylight (a cave): its sun and ambient light times the zone's level.
-    let level = zone.as_ref().and_then(|z| z.2).unwrap_or(1.) * dim.0;
+    let level = zone.as_ref().and_then(|z| z.2).map_or(1., |_| 1.) * dim.0;
     let (a_colour, a_brightness) = (colour(l.ambient_colour), l.ambient_brightness * level);
     if ambient.color != a_colour || ambient.brightness != a_brightness {
         ambient.color = a_colour;
