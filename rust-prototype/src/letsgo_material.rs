@@ -3376,14 +3376,6 @@ mod chain_tests {
         (app, dir, file, leaf, ramp)
     }
 
-    /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is
-    /// RENDER_WORLD only (the usage Bevy's extraction moves out of the main world, bevy_render 0.17.3 render_asset.rs:285-290; this app has
-    /// no render world, so the test reads the usage), it was announced once (Added, never Modified: the render world takes it once), its
-    /// chain is the game's own `build_mips` of its level 0, its filtering is the chain's (the ramp clamped by its file), and the CPU mip
-    /// queue never takes it. Then the file is read again (`AssetServer::reload`) twice: with the first copies still in the main world (each
-    /// fresh copy a `Modified`) and with them taken out first, as the game's extraction takes them (each fresh copy an `Added`); either
-    /// way each fresh copy (both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering, the ramp
-    /// clamped, by the end of the frame it arrives.
     #[test]
     fn a_picture_the_chain_is_built_for_has_its_pixels_when_the_render_world_first_takes_it() {
         // BUG-b68869bf: the render world clones a picture at the end of the frame its `Added` is sent. `images` took the pixels of one
@@ -3396,7 +3388,14 @@ mod chain_tests {
         assert!(app.world().resource::<Bare>().0.is_empty(), "pictures announced with no pixels: {:?}", app.world().resource::<Bare>().0);
     }
 
-    /// Row scenery-textures-decoded: (see below).
+    /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is
+    /// RENDER_WORLD only (the usage Bevy's extraction moves out of the main world, bevy_render 0.17.3 render_asset.rs:285-290; this app has
+    /// no render world, so the test reads the usage), it was announced once (Added, never Modified: the render world takes it once), its
+    /// chain is the game's own `build_mips` of its level 0, its filtering is the chain's (the ramp clamped by its file), and the CPU mip
+    /// queue never takes it. Then the file is read again (`AssetServer::reload`) twice: with the first copies still in the main world (each
+    /// fresh copy a `Modified`) and with them taken out first, as the game's extraction takes them (each fresh copy an `Added`); either
+    /// way each fresh copy (both worlds' usage, the file's own sampler again) is RENDER_WORLD only with the chain's filtering, the ramp
+    /// clamped, by the end of the frame it arrives.
     #[test]
     fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
         let (mut app, dir, file, leaf, ramp) = tree_app("--write", true);
