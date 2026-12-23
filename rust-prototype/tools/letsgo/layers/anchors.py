@@ -319,6 +319,29 @@ def across_counters(place, cells, spots, walked, grid, furniture, fr_walked=None
     return out
 
 
+TALL = ("shelf", "rack", "locker", "cabinet")  # words of a part that stands higher than the player
+
+
+def unhidden(place, cells, walked, furniture, movers):
+    """One a script walks (a story person) stands where the player who talks to him from the south is seen: not on a cell whose south
+    neighbour has a tall thing behind it, the camera looking north over it (BUG-794da801). Moves `cells`; -> the events moved."""
+    tall = {tuple(c) for f in furniture if any(w in f["name"].lower().split("/")[-1] for w in TALL) for c in f["cells"]}
+    hidden = lambda c: (c[0], c[1] + 1) in walked and (c[0], c[1] + 2) in tall
+    out = []
+    for n in place.get("npcs", []):
+        ident = "npc:%d" % n["local_id"]
+        here = cells.get(ident)
+        if n["local_id"] not in movers or here is None or not hidden(here):
+            continue
+        taken = {tuple(c) for i, c in cells.items() if i != ident}
+        near = [(here[0] + d, here[1]) for d in (-1, 1, -2, 2)]
+        spot = next((c for c in near if c in walked and c not in taken and (c[0], c[1] + 1) in walked and not hidden(c)), None)
+        if spot is not None:
+            cells[ident] = spot
+            out.append(ident)
+    return out
+
+
 def keepers_off(place, cells, spot_of, spots):
     """-> {event: [dx, dz]}: how far from his cell's middle a nurse or a clerk on Let's Go's own spot is drawn, where the spot is not in it
     (BUG-966780a2: a counter's middle lies on the line between two cells)."""
