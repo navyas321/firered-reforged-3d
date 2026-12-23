@@ -810,3 +810,18 @@ def test_an_object_s_material_carries_let_s_go_s_shadow_and_light_ramps(tmp_path
     assert [j['images'][j['textures'][lg['tex'][i]]['source']]['name'] for i in (3, 4)] == ['shade', 'high']
     assert [j['samplers'][j['textures'][lg['tex'][i]]['sampler']]['wrapS'] for i in (3, 4)] == [33071, 33071]
     assert 'toon' not in card['extras']['lg']
+
+
+def test_a_room_copied_under_another_name_wears_the_whole_model_and_so_does_its_source(tmp_path, monkeypatch):
+    """An added Center is Let's Go's Center under FireRed's name (layers/added/copy.py): the same source and the same cells, both with a model."""
+    maps = [('Texture01', 0)]
+    shape = dict(textures=['wood'], materials=[dict(name='s', shader='FieldObjectShader', maps=maps, switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((100, 100), (300, 100), (100, 300)))])
+    settings = [dict(name='s', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='wood', sampler={})])]
+    monkeypatch.setattr(make_zone, 'read_source', lambda romfs, source, work: (shape, settings, folder(tmp_path / 'tex', wood=(90, 60, 30, 255))))
+    (tmp_path / 'zones').mkdir()
+    for name in ('five_island_center', 't002pc01'):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, origin=[0, 0], width=4, height=4, source=dict(pack='made/up'))))
+    assert sorted(make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)) == ['five_island_center', 't002pc01']
+    for name in ('five_island_center', 't002pc01'):
+        assert box_of(tmp_path / 'models' / (name + '.glb'))[1] == ['s'], name

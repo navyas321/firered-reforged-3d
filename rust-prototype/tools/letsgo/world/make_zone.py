@@ -41,7 +41,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 24
+MADE = 25
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -60,6 +60,11 @@ def distance(box, x, z):
 def owner(boxes, x, z):
     """The zone of `boxes` ({zone: box}) that takes a triangle whose middle is (x, z): inside or nearest; of two as near, the first by name."""
     return min(sorted(boxes), key=lambda name: distance(boxes[name], x, z))
+
+
+def takes(boxes, name, x, z):
+    """Whether `name` has the triangle: it is owner()'s, or a zone of the very same box is (a room copied under another name: both have it all)."""
+    return boxes[owner(boxes, x, z)] == boxes[name]
 
 
 def _turn(rx, ry, rz, p):
@@ -312,7 +317,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             for t in range(0, len(f) - 2, 3):
                 tri = f[t:t + 3]
                 mid = [sum(area[v][c] for v in tri) / 3 / UNITS for c in (0, 2)]
-                if owner(boxes, *mid) != zone:
+                if not takes(boxes, zone, *mid):
                     continue
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
@@ -754,7 +759,7 @@ def buildings(zone, zones, pieces, log=print):
         height = heights[z][x] / UNITS if heights else 0.0
         ways = {tuple(c) for other in zone.get('doors', []) if other is not door for c in other.get('cells', [])}
         size, south = made_buildings.fit(zone.get('cells', []), (x, z), covers, leaf[1][2] if leaf else -0.5, cells | ways)
-        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size]))
+        rows.append(dict(model=uri, at=[x + 0.5, round(height + lift * size, 4), round(z + 0.5 + south, 4)], turn=0, scale=[size, size, size], house=door['id']))
         files |= {uri, *pictures}
         cells |= made_buildings.covered((x, z + south), [v * size for v in covers])
         made = leaf and pieces.piece(leaf[0], opens=True)
@@ -775,13 +780,13 @@ def dressed(zone, dress, taken=()):
     for x, z in sorted(open_, key=lambda c: (c[1], c[0])):
         kind = zone.get('floor_kinds', {}).get(zone['floor'][z][x]) if 'floor' in zone else None
         model = dress['floor'].get(kind) or next(iter(dress['floor'].values()))
-        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1]))
+        out.append(dict(model=model, at=[x + 0.5, height(x, z), z + 0.5], turn=0, scale=[1, 1, 1], dress=True))
     for z, row in enumerate(cells):
         for x, c in enumerate(row):
             if c == '#' and (x, z) not in taken and any((x + dx, z + dz) in open_ | wet for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))):
                 size = dress.get('wall_scale', 1)
                 out.append(dict(model=dress['wall'], at=[x + 0.5, round(height(x, z) + dress.get('wall_lift', 0), 4) if 'wall_lift' in dress else height(x, z), z + 0.5],
-                                turn=0, scale=[size, size, size]))
+                                turn=0, scale=[size, size, size], dress=True))
     return out
 
 
@@ -1130,7 +1135,7 @@ def make_world(romfs, world, work, log=print):
                 for gate, cells in built:
                     zone = zones[name]
                     middle = [zone['origin'][i] + sum(c[i] for c in cells) / len(cells) + 0.5 for i in (0, 1)]
-                    if owner(boxes, *middle) != name:      # of a source several zones share, the gate is its own zone's
+                    if not takes(boxes, name, *middle):      # of a source several zones share, the gate is its own zone's
                         continue
                     box = (*zone['origin'], zone['width'], zone['height'])
                     data, _ = zone_glb(gate, materials, pictures, 'piece', {'piece': box})
