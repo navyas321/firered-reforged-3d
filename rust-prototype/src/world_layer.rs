@@ -521,6 +521,19 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         (map.cells[i], map.behaviors[i], map.encounter_types[i]) = ((u16::from(crate::surf::LAND)) << 12, 0, 0);
         map.tiles[at.1 as usize].replace_range(at.0 as usize..=at.0 as usize, ".");
     }
+    // The water FireRed forces a surfer on: its own cell of that behaviour, whatever the zone wrote there.
+    for &(x, z, way) in &layer.currents {
+        let i = index(map, Cell(x, z))?;
+        let behavior = match way {
+            Current::East => 0x50,
+            Current::West => 0x51,
+            Current::North => 0x52,
+            Current::South => 0x53,
+            Current::Waterfall => crate::MB_WATERFALL,
+        };
+        (map.cells[i], map.behaviors[i], map.encounter_types[i]) = (1 << 12, behavior, 2);
+        map.tiles[z as usize].replace_range(x as usize..=x as usize, "W");
+    }
     // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
     for &at in &layer.grass {
         let i = index(map, at)?;
@@ -567,6 +580,8 @@ fn through_own_places(world: &mut World, laid: &Laid, present: &World) -> Result
 
 /// What the layer stands stands in every form of the place.
 fn stand_things_on_forms(map: &mut Map, layer: &Layer) -> Result<(), String> {
+    // The other forms have the currents stopped.
+    let layer = &Layer { currents: Vec::new(), ..layer.clone() };
     fn swap(map: &mut Map, alt: &mut crate::AltLayout) {
         std::mem::swap(&mut map.tiles, &mut alt.tiles);
         std::mem::swap(&mut map.cells, &mut alt.cells);
@@ -690,6 +705,8 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.trees.extend(other.trees);
     layer.grass.extend(other.grass);
     layer.land.extend(other.land);
+    other.currents.iter_mut().for_each(|c| (c.0, c.1) = (c.0 + by.0, c.1 + by.1));
+    layer.currents.extend(other.currents);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
     other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
