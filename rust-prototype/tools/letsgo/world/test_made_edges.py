@@ -214,3 +214,21 @@ def test_a_wall_s_length_is_cut_from_both_its_materials_floor_to_top_and_never_f
     assert found and all(at[1] <= 0 for _, at in found), 'no length made of the trim alone'
     worn = {p['material'] for m in found[0][0]['meshes'] for p in m['polys']}
     assert worn == {0, 1}, 'the wall and the trim above it in one length'
+
+
+def test_no_point_of_a_cut_lies_outside_its_length_and_height():
+    """A donor's wall is a few big triangles: kept whole by their middles, a length of two carried faces ten cells long and lost the cliff's
+    lower half (torn strips with sky under them)."""
+    corners = [(p, (0, 0, 1)) for p in ((0, 0, 5), (10, 0, 5), (10, 3, 5), (0, 0, 5), (10, 3, 5), (0, 3, 5))]
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3)]
+    mesh = dict(polys=[dict(material=0, faces=list(range(6)))], attrs=attrs, data=b''.join(struct.pack('<6f', *[v * 100 for v in p], *n) for p, n in corners))
+    model = dict(materials=[dict(name='cliff01_com', shader='FieldObjectShader')], bones=[part()], meshes=[mesh], groups=[dict(bone=0, mesh=0)])
+    found = made_edges.straights(model, at_cells(model), 'cliff0', 2, 1)
+    assert found, 'a long face still makes a length'
+    cut, (mid, level, _) = found[0]
+    assert cut['height'] == 3.0, 'the cliff taken whole, its height said'
+    out = cut['meshes'][0]
+    used = {v for p in out['polys'] for v in p['faces']}
+    points = [at_cells(model)(0, struct.unpack_from('<3f', out['data'], v * 24)) for v in used]
+    assert points and all(mid - 1 - 1e-4 <= x <= mid + 1 + 1e-4 and level - 1e-4 <= y <= level + 3 + 1e-4 for x, y, _ in points)
+    assert abs(max(x for x, _, _ in points) - min(x for x, _, _ in points) - 2) < 1e-4, 'the whole length is covered'
