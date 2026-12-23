@@ -5312,7 +5312,9 @@ mod tests {
 
     #[test]
     fn the_lifts_ride_from_and_to_floors_laid_on_made_zones() {
-        let floors = ["celadon_dept_store_1f", "celadon_dept_store_4f", "celadon_dept_store_5f", "rocket_hideout_b2f", "rocket_hideout_b4f"];
+        let floors = ["celadon_dept_store_1f", "celadon_dept_store_4f", "celadon_dept_store_5f", "rocket_hideout_b2f", "rocket_hideout_b4f",
+            // The cars too: the made world lays each as a place of FireRed's grid (layers/added), and its doors must still lead out.
+            "celadon_dept_store_elevator", "rocket_hideout_elevator", "silph_co_elevator"];
         lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)));
     }
 
