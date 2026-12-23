@@ -739,6 +739,30 @@ mod tests {
         assert_eq!(w.query::<&OuterWater>().iter(w).count(), 2, "the sheet and its bed, once");
     }
 
+    /// FORM.md's `sea` of `models/<zone>.json`: the sides that end in water with nothing past them; the game carries its water sheet
+    /// on there, and over the corner where two of them meet.
+    #[test]
+    fn a_side_that_ends_in_sea_carries_the_water_out_past_it() {
+        use crate::presentation::OuterWater;
+        let mut size = (0.0_f32, 0.0_f32);
+        let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
+            size = (pallet.width() as f32, pallet.height() as f32);
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "sea": ["south", "west"]}"#).unwrap();
+        });
+        let w = app.world_mut();
+        let sheets: Vec<(Handle<Mesh>, Vec3)> = w.query_filtered::<(&Mesh3d, &Transform), With<OuterWater>>().iter(w).map(|(m, t)| (m.0.clone(), t.translation)).collect();
+        let meshes = w.resource::<Assets<Mesh>>();
+        let points: Vec<Vec3> = sheets.iter().flat_map(|(mesh, at)| {
+            let p = meshes.get(mesh).unwrap().attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+            p.iter().map(move |p| Vec3::from(*p) + *at)
+        }).collect();
+        let far = |f: &dyn Fn(&Vec3) -> bool| points.iter().any(f);
+        assert!(far(&|p| p.z > size.1 + 30.), "out past the south side");
+        assert!(far(&|p| p.x < -30.), "out past the west side");
+        assert!(far(&|p| p.x < -30. && p.z > size.1 + 30.), "and over the corner between them");
+        assert!(!far(&|p| p.z < -1. || p.x > size.0), "not past a side that is not named");
+    }
+
     /// FORM.md's `models/<zone>.anim.json`: the zone's moving materials play on its model, as a scenery file's do.
     #[test]
     fn a_zone_s_model_plays_its_material_animation() {
