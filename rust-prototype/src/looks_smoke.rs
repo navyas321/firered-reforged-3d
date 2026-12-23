@@ -618,9 +618,9 @@ fn cost_stats(frames: &[(f32, f32, Option<f32>)]) -> serde_json::Value {
     })
 }
 
-/// The time of the frame just ended, when it is a frame of a look.
+/// The time of the frame just ended, when it is a frame of a look with one: the frame after a still's hold has none.
 fn look_frame_ms(look: bool, frame_ms: Option<f32>) -> Option<f32> {
-    look.then(|| frame_ms.expect("a frame before the look's"))
+    frame_ms.filter(|_| look)
 }
 
 #[allow(clippy::too_many_arguments)]
