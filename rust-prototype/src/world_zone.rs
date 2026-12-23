@@ -633,6 +633,7 @@ mod tests {
 
     /// Two quads of four points each, one a material, the second's node moved by `moved` ({} leaves it).
     fn made_glb(points: &[[f32; 3]; 8], kinds: [u64; 2], moved: serde_json::Value) -> std::path::PathBuf {
+        let order: [u16; 6] = [0, 1, 2, 0, 2, 3];
         let mut bin: Vec<u8> = points.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         bin.extend(order.iter().flat_map(|v| v.to_le_bytes()));
         let prim = |from: usize, material: usize| serde_json::json!({"attributes": {"POSITION": from}, "indices": 2, "material": material});
