@@ -1,4 +1,6 @@
 """The file Setup makes for a move that is played as its game made it (moves/made.py), from a made-up move: nothing is from a game."""
+import os
+
 from moves import made
 
 
@@ -19,3 +21,19 @@ def test_an_emitter_the_manifest_names_otherwise_gets_no_picture():
     out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'a'}]}, {'x/x.ptcl': {'emitters': [
         {'name': 'z', 'slots': [{'picture': 'p', 'file': 'pictures/p.png', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1}]}]}})
     assert out['files']['x.ptcl'] == [{'name': 'a'}]
+
+
+def test_a_picture_is_made_as_the_game_samples_it_and_a_colour_one_stays_the_shared_one(tmp_path):
+    from PIL import Image
+    os.makedirs(tmp_path / 'pictures')
+    Image.merge('RGBA', [Image.new('L', (2, 1), v) for v in (200, 90, 0, 255)]).save(tmp_path / 'pictures' / 'two-mm.png')
+    two = {'file': 'pictures/two-mm.png', 'across': 1, 'down': 1, 'frames': 1}
+    colour = {'file': 'pictures/whole.png', 'across': 1, 'down': 1, 'frames': 1}
+    files = {'made.ptcl': [{'name': 'a', 'picture': dict(two)}, {'name': 'b', 'picture': dict(colour)}, {'name': 'c'}]}
+    # the header's red, green, blue, alpha: 0 nothing, 1 full, 2 to 5 the stored red, green, blue, alpha
+    infos = {'made.ptcl': {'two': {'map': (2, 2, 2, 3), 'fmt': 0x1e01}, 'whole': {'map': (2, 3, 4, 5), 'fmt': 0x2006}}}
+    made.lay(files, infos, str(tmp_path))
+    a, b, c = files['made.ptcl']
+    assert a['picture'] == dict(two, file='made/pictures/two-mm.png', linear=True)
+    assert Image.open(tmp_path / 'made' / 'pictures' / 'two-mm.png').getpixel((1, 0)) == (200, 200, 200, 90)
+    assert b['picture'] == colour and 'picture' not in c

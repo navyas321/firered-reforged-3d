@@ -4,10 +4,13 @@
 import json
 import os
 
+import lg_particle
+
 from . import lg, lg_particles
 
 MOVES = (26, 53)            # the test moves (D-1522) that Let's Go has; the rest follow once these three read well
 FORMAT = 1
+SAME = (2, 3, 4, 5)         # a picture sampled as it is stored
 
 
 def merge(move, records, manifest):
@@ -30,6 +33,35 @@ def merge(move, records, manifest):
     return {'format': FORMAT, 'move': move, 'files': files}
 
 
+def mapped(img, channels):
+    """The picture as the game samples it: each of red, green, blue and alpha from where the picture's header says (0 nothing,
+    1 full, 2 to 5 the stored red, green, blue, alpha)."""
+    from PIL import Image
+    stored = img.convert('RGBA').split()
+    return Image.merge('RGBA', [Image.new('L', img.size, 255 * c) if c < 2 else stored[c - 2] for c in channels])
+
+
+def lay(files, infos, out_dir):
+    """The pictures of `files` that the game samples other than as stored (one channel as colour and alpha, two as colour and
+    alpha) get their own copy under made/pictures; `infos` {particle file: {texture: {map, fmt}}}."""
+    from PIL import Image
+    for name, emitters in files.items():
+        for e in emitters:
+            picture = e.get('picture')
+            if not picture:
+                continue
+            stem = picture['file'].rsplit('/', 1)[-1][:-len('.png')]
+            info = infos.get(name, {}).get(stem.split('-')[0])      # a stem is the texture's name, then '-' and what was done to it
+            if not info or info['map'] == SAME:
+                continue
+            os.makedirs(os.path.join(out_dir, 'made', 'pictures'), exist_ok=True)
+            with Image.open(os.path.join(out_dir, picture['file'])) as img:
+                mapped(img, info['map']).save(os.path.join(out_dir, 'made', 'pictures', stem + '.png'))
+            picture['file'] = 'made/pictures/%s.png' % stem
+            if info['fmt'] & 0xff != 6:                             # its values are not sRGB ones
+                picture['linear'] = True
+
+
 def make(waza, out_dir, manifest):
     """Writes made/<number>.json for the MOVES from the game's files under `waza`; returns the numbers made. A move whose files do
     not read is left out (it keeps our look) and said."""
@@ -38,17 +70,21 @@ def make(waza, out_dir, manifest):
         try:
             with open(os.path.join(waza, 'sequence', 'ew%03d.bseq' % number), 'rb') as f:
                 move = lg.read(f.read(), number)
-            records = {}
+            records, infos = {}, {}
             for step in move['steps']:
                 if step['do'] == 'particle' and step['file'] not in records:
                     rel = next(r for r in manifest['particles'] if r.replace('\\', '/').rsplit('/', 1)[-1] == step['file'])
                     with open(os.path.join(waza, 'particle', rel), 'rb') as f:
-                        records[step['file']] = lg_particles.read(f.read())
+                        data = f.read()
+                    records[step['file']] = lg_particles.read(data)
+                    infos[step['file']] = lg_particle.read(data)['pictures']
+            made = merge(move, records, manifest['particles'])
+            lay(made['files'], infos, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)
             continue
         os.makedirs(os.path.join(out_dir, 'made'), exist_ok=True)
         with open(os.path.join(out_dir, 'made', '%d.json' % number), 'w', encoding='utf-8', newline='\n') as f:
-            json.dump(merge(move, records, manifest['particles']), f, separators=(',', ':'))
+            json.dump(made, f, separators=(',', ':'))
         done.append(number)
     return done
