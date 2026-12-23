@@ -91,7 +91,9 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
                         root.insert(super::scene_anim::SceneAnimRoot { data: data.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
                     }
                     if let Some((_, cells)) = doors.iter().find(|(stand, _)| *stand == p.at) {
-                        root.insert(ZoneLeaf(cells.clone()));
+                        let motion = firered_native_prototype::world_zone::animated(&folder.join(&p.file))
+                            .then(|| server.load(GltfAssetLabel::Animation(0).from_asset(format!("{name}/{}", p.file))));
+                        root.insert(ZoneLeaf { cells: cells.clone(), motion }).observe(leaf_ready);
                     }
                 }
             }
@@ -116,7 +118,21 @@ pub(super) fn show_gates(s: Res<Simulation>, mut gates: Query<(&ZoneGate, &mut V
 
 /// A door's leaf as it stands in the doorway: the cells of its door, in the drawn zone's frame.
 #[derive(Component)]
-pub(super) struct ZoneLeaf(Vec<Cell>);
+pub(super) struct ZoneLeaf {
+    cells: Vec<Cell>,
+    /// The model's `open`, where Let's Go's files hold the leaf's motion.
+    motion: Option<Handle<AnimationClip>>,
+}
+
+/// A swinging leaf's model has loaded: its motion is put on the player the model came with.
+fn leaf_ready(event: On<bevy::scene::SceneInstanceReady>, leaves: Query<&ZoneLeaf>, children: Query<&Children>, players: Query<(), With<AnimationPlayer>>,
+    graphs: Option<ResMut<Assets<AnimationGraph>>>, mut c: Commands) {
+    let (Ok(ZoneLeaf { motion: Some(clip), .. }), Some(mut graphs)) = (leaves.get(event.entity), graphs) else { return };
+    for part in children.iter_descendants(event.entity).filter(|e| players.contains(*e)) {
+        let (graph, node) = AnimationGraph::from_clip(clip.clone());
+        c.entity(part).try_insert((AnimationGraphHandle(graphs.add(graph)), LeafNode(node)));
+    }
+}
 
 /// A swinging leaf's motion on the player its model came with.
 #[derive(Component)]
@@ -125,12 +141,39 @@ pub(super) struct LeafNode(AnimationNodeIndex);
 /// How near a door's cell the player is for its leaf to be out of the way, in tiles: on it or beside it.
 const AT_DOOR: f32 = 1.2;
 
-/// A door's leaf shuts the doorway until the player comes to it (the maker's piece has no bones to swing: it is taken out of the way).
-pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(&ZoneLeaf, &mut Visibility)>) {
+/// A door's leaf shuts the doorway until the player comes to it: one with a motion swings or slides open and back, one without is taken
+/// out of the way.
+pub(super) fn open_doors(s: Res<Simulation>, mut leaves: Query<(Entity, &ZoneLeaf, &mut Visibility)>, children: Query<&Children>,
+    mut players: Query<(&mut AnimationPlayer, &LeafNode)>) {
     let at = Vec2::new(s.displayed.x, s.displayed.z);
-    for (leaf, mut visibility) in &mut leaves {
-        let near = leaf.0.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
-        visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+    for (e, leaf, mut visibility) in &mut leaves {
+        let near = leaf.cells.iter().any(|c| Vec2::new(c.0 as f32, c.1 as f32).distance(at) < AT_DOOR);
+        if leaf.motion.is_none() {
+            visibility.set_if_neq(if near { Visibility::Hidden } else { Visibility::Inherited });
+            continue;
+        }
+        for part in children.iter_descendants(e) {
+            if let Ok((mut player, node)) = players.get_mut(part) {
+                swing(&mut player, node.0, near);
+            }
+        }
+    }
+}
+
+/// Plays the motion forward to open and backward from where it stands to shut.
+fn swing(player: &mut AnimationPlayer, node: AnimationNodeIndex, open: bool) {
+    let speed = if open { 1. } else { -1. };
+    match player.animation_mut(node) {
+        None if open => {
+            player.play(node);
+        }
+        Some(a) if a.speed() != speed => {
+            let at = a.seek_time().max(0.);
+            a.replay();
+            a.seek_to(at);
+            a.set_speed(speed);
+        }
+        _ => {}
     }
 }
 
