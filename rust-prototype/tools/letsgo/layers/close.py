@@ -73,7 +73,14 @@ def _holders(case):
     if case.get("gate") == kind and layer.get("gates"):
         now = [tuple(c) for g in layer["gates"] for c in g["cells"]]
         more_of = {k: v for k, v in layer["gates"][0].items() if k in ("opens", "make", "shut")}
-        return now, lambda more: layer["gates"].append(dict({"cells": [list(c) for c in more], "model": None, "make": "barrier"}, **more_of))
+
+        def add(more):  # a door leaf only where walls stand beside it: in the open the gate's new cells are a barrier
+            made = {}
+            for c in more:
+                made.setdefault(more_of.get("make", "barrier") if in_a_gap(c, case["floor"]) else "barrier", []).append(list(c))
+            layer["gates"].extend(dict(dict({"model": None}, **more_of), cells=cells, make=make) for make, cells in sorted(made.items()))
+
+        return now, add
     lines = sorted(case["lines"] & set(layer["cells"]))
     if lines:
         mine = [line for line in layer.get("triggers", []) if set(line["events"]) & case["lines"]]
@@ -198,7 +205,7 @@ def widen_one(case):
     # one side: the ways FireRed gets between, either way round (a ledge, a door cell no walk starts from) or by way of a third
     members = [{way} for way in sorted(ways)]
     for way in sorted(ways):
-        linked = set(case["connected"][way]) | {way}
+        linked = set(case["connected"][way]) | {way} | set(case.get("round", {}).get(way, ()))
         joined = [g for g in members if g & linked]
         members = [g for g in members if not g & linked] + [set().union(*joined)]
     members = sorted(sorted(g) for g in members)
@@ -213,7 +220,7 @@ def widen_one(case):
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
     near = {c for c in floor if held_by_nothing or any(abs(c[0] - x) <= NEAR and abs(c[1] - y) <= NEAR for x, y in now)} - at_ways
-    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]}
+    stay = {tuple(c) for i, c in layer["cells"].items() if i not in case["people"]} | set(case.get("steps", ()))
     shut_for_good = case.get("fr_shut", lambda c: None)
     if held_by_nothing:
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}

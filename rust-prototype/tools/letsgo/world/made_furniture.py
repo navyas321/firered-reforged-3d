@@ -41,6 +41,20 @@ def lacking(asked, zone):
     return sorted(((c, b) for c, b in out.items() if not (b in acts.HUNG and out.get((c[0] - 1, c[1])) == b)), key=lambda i: (i[0][1], i[0][0]))
 
 
+def source(behavior, cell, zone, furnished):
+    """FROM's word for what stands on `cell`. FireRed's computer is a screen on a wall only where the cell is one: with floor behind its shut
+    cells it stands on a desk in the room, so it is the computer and its desk, or nothing more where the room's own furniture (`furnished`,
+    its cells) stands there."""
+    if behavior != acts.COMPUTER:
+        return FROM.get(behavior)
+    (x, z), rows = cell, zone.get('cells', [])
+    while z and rows[z - 1][x] == '#':
+        z -= 1
+    if z and rows[z - 1][x] == '.':
+        return None if tuple(cell) in furnished else FROM[0x83]
+    return FROM[behavior]
+
+
 def lift(behavior, cell, zone, low):
     """How far a made piece is moved from the height it has in its own room (its foot `low` above that floor): a small thing with nothing
     that holds it under its cell stands on the floor."""
@@ -75,7 +89,8 @@ def face(behavior, cell, zone):
         top = z
         while top and rows[top - 1][x] == '#':
             top -= 1
-        return (0, -1), 0, min(top + 1, z)
+        if top < z and (not top or rows[top - 1][x] != '.'):      # a block with floor behind it is no wall to move back to
+            return (0, -1), 0, top + 1
     return (*open_side(rows, x, z), z)
 
 

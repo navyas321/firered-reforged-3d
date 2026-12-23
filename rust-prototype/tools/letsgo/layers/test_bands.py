@@ -50,3 +50,17 @@ def test_a_gate_house_with_two_ways_through_is_cut_only_in_the_way_the_line_stan
     cells = {"warp:0,0": (0, 0), "warp:0,3": (0, 3), "warp:8,3": (8, 3), "trigger:4,3": (4, 3), "trigger:4,4": (4, 4)}
     lines = bands.lay(p, zone, plan(cells), upper | lower, (0, 0), (0, 0))
     assert [sorted(line["cells"]) for line in lines] == [[(4, 3), (4, 4)]]
+
+
+def test_a_check_s_guard_stands_before_his_own_line():
+    """Route 23's Marsh guard stood beyond his line: talked to only after the badge he asks for."""
+    walked = {(x, z) for x in range(8) for z in range(30)}
+    zone = {"walked": walked, "water": set(), "spots": []}
+    p = place({})
+    p["npcs"] = [{"local_id": 5, "at": [2, 9], "graphics": "OBJ_EVENT_GFX_POLICEMAN", "script": "Route_EventScript_ThunderBadgeGuard"}]
+    cells = {"npc:5": (2, 3)}
+    cells.update({"trigger:%d,%d" % tuple(c["at"]): (0, 0) for c in p["coords"]})
+    made = plan(cells)
+    lines = bands.lay(p, zone, made, FR, (1, 19), (1, 29))
+    z = [line["cells"][0][1] for line in lines]
+    assert z[1] < made.cells["npc:5"][1] < z[0], (z, made.cells["npc:5"])
