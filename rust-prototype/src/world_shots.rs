@@ -350,6 +350,23 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
 /// A row with no `x` and `z` (the census: one picture of each place of a list) stands at the place's first door, the walked cell on or
 /// nearest it, and looks into the place; a quarter stands at the walked cell nearest that quarter's middle and looks north. A row whose
 /// place is none, or has no cell to stand on, is named.
+/// A made zone's open-air camera turns at most `MADE_TURN_ARC` either way (D-1557): a row that looks past it is brought to the arc's edge and
+/// said, so that no census is taken from where a player's camera never goes.
+fn within_arc(world: &firered_native_prototype::World, shot: Shot) -> (Shot, Option<String>) {
+    let map = world.map(&shot.map);
+    let arc = firered_native_prototype::riding::MADE_TURN_ARC.to_degrees().round();
+    // (as a turn either way of north)
+    let turned = (shot.look + 180.).rem_euclid(360.) - 180.;
+    if map.heights.is_empty() || map.indoor || turned.abs() <= arc {
+        return (shot, None);
+    }
+    let look = arc.copysign(turned).rem_euclid(360.);
+    // (straight behind is brought to the east edge, whichever way it was written)
+    let look = if turned == -180. { arc } else { look };
+    let said = format!("{}: look {} is past the camera's {arc} degrees out of doors, taken at {look}", shot.name, shot.look);
+    (Shot { look, ..shot }, Some(said))
+}
+
 fn stand(world: &firered_native_prototype::World, shot: &Shot) -> Result<Shot, String> {
     let map = world.maps.iter().find(|m| m.id == shot.map).ok_or_else(|| format!("{} is no place", shot.map))?;
     if !shot.auto {
@@ -562,6 +579,10 @@ pub(super) fn drive(
     // Where the row stands: its own cell, or the place's (`stand`). One whose place cannot be stood in is named and left out.
     let shot = match stand(&s.world, &shot) {
         Ok(shot) => {
+            let (shot, said) = within_arc(&s.world, shot);
+            if let Some(said) = said {
+                eprintln!("world shots: {said}");
+            }
             w.shots[w.index] = shot.clone();
             shot
         }
@@ -765,6 +786,20 @@ mod tests {
     }
 
     /// A run that left a shot out ends as failed; one that took them all ends as its pictures say.
+    #[test]
+    fn an_outdoor_made_zone_s_row_looks_no_further_than_the_camera_turns() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let row = |map: &str, look: f32| parse(&format!(r#"[{{"map": "{map}", "x": 5, "z": 5, "look": {look}, "pitch": 0.4}}]"#)).unwrap().remove(0);
+        assert_eq!(within_arc(&world, row("pallet", 180.)).0.look, 180., "an old map's camera goes round");
+        let pallet = world.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        pallet.heights = vec![0.; pallet.width() * pallet.height()];
+        for (asked, taken) in [(0., 0.), (45., 45.), (320., 320.), (90., 45.), (180., 45.), (270., 315.), (-90., 315.)] {
+            let (shot, said) = within_arc(&world, row("pallet", asked));
+            assert_eq!(shot.look, taken, "asked {asked}");
+            assert_eq!(said.is_some(), asked != taken, "asked {asked}: {said:?}");
+        }
+    }
+
     #[test]
     fn a_run_with_a_shot_left_out_ends_as_failed() {
         assert_eq!(end_code(1, AppExit::Success), AppExit::from_code(SCENE_FAILED as u8));

@@ -1734,3 +1734,42 @@ def test_a_placed_thing_whose_model_is_not_found_refuses_its_zone():
         make_zone.place(zone, Pieces(), said.append)
         hit = re.match(r'^world: (\S+) refused: (.*)$', said[0])      # the stage's own rule of a refusal (import_letsgo_world.REFUSED)
         assert hit and hit.group(1) == 'z' and 'nothing' in hit.group(2), said
+
+
+def test_a_tree_s_crown_keeps_the_normals_the_file_stores(tmp_path):
+    """BUG-557b7d3c: Let's Go's leaf normals already point out from the crown; bending them toward a centre of our own put the light table on other numbers."""
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200)):
+        data += struct.pack('<3f3f2f', x, 0.0, z, 0.6, 0.8, 0.0, 0.25, 0.75)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    source = dict(name='crown', shader='FieldTreeShader04', maps=[('Texture01', 0)], switches={}, values={}, colors={})
+    model = dict(textures=['leaf'], materials=[source], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+    settings = [dict(name='crown', shader='FieldTreeShader04', switches={}, values={}, colors={}, render={},
+                     maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', leaf=(10, 90, 9, 255)))
+    j, rows = read(make_zone.zone_glb(model, settings, pictures, 'A', {'A': (0, 0, 4, 4)})[0])
+    prim, = j['meshes'][0]['primitives']
+    assert [tuple(round(c, 3) for c in n) for n in rows(prim['attributes']['NORMAL'])] == [(0.6, 0.8, 0.0)] * 3
+
+
+def test_what_fire_red_s_scripts_make_appear_is_written_with_when_it_shows(tmp_path, monkeypatch):
+    """The Rocket Warehouse's two arrows and the network machine's Ruby, Sapphire and screens: FireRed sets their cells and nothing was drawn.
+    Each is a piece row in its zone's `shown`, not in `pieces` (which the game draws at once): the removable key's form and `shown_when`."""
+    monkeypatch.setattr(make_zone, 'read_source', lambda *a: pytest.fail('an added place reads no source'))
+    monkeypatch.setenv('FR3D_LETSGO_GOES_ON', '1')
+    (tmp_path / 'zones').mkdir()
+    (tmp_path / 'layers').mkdir()
+    for name, cells in (('rocket_warehouse', [(26, 20), (27, 20)]), ('one_island_center', [(13, 4), (14, 4), (15, 4), (16, 4)])):
+        (tmp_path / 'zones' / (name + '.json')).write_text(json.dumps(dict(zone=name, kind='room', origin=[0, 0], width=30, height=22)))
+        (tmp_path / 'layers' / (name + '.json')).write_text(json.dumps(dict(named=[[x, z, x, z] for x, z in cells])))
+    make_zone.make_world('no romfs', str(tmp_path), str(tmp_path), log=lambda line: None)
+    warehouse = json.loads((tmp_path / 'models' / 'rocket_warehouse.json').read_text())
+    assert [(r['removable'], r['at'], r['shown_when']) for r in warehouse['shown']] == [
+        ([26, 20], [26.5, 0.0, 20.5], [{'flag': 1823, 'set': True}]), ([27, 20], [27.5, 0.0, 20.5], [{'flag': 1823, 'set': True}])]
+    assert not warehouse['pieces'] and all((tmp_path / r['model']).is_file() for r in warehouse['shown'])
+    machine = json.loads((tmp_path / 'models' / 'one_island_center.json').read_text())
+    assert [(r['removable'], r['shown_when'][0]) for r in machine['shown']] == [
+        ([13, 4], {'var': 16502, 'op': '>=', 'value': 5}), ([16, 4], {'flag': 2116, 'set': True}),
+        ([14, 4], {'flag': 2116, 'set': True}), ([15, 4], {'flag': 2116, 'set': True})]
+    assert len({r['model'] for r in machine['shown']}) == 3      # a ruby, a sapphire, one lit screen twice
