@@ -83,12 +83,17 @@ pub fn ice_step(source: &str, at: Cell, state: &mut State) -> Result<IceStep, St
 
 /// `ice_step` for a map of this world: `at` is the world's own cell, on a laid zone the zone's.
 pub fn ice_step_in(world: &crate::World, map: &str, at: Cell, state: &mut State) -> Result<IceStep, String> {
-    ice_step(&world.map(map).source, at, state)
+    let Some((x, z)) = ICE_COORDS.iter().copied().find(|(x, z)| world.zone_cell(map, Cell(*x, *z)) == at) else { return Ok(IceStep::Nothing) };
+    Ok(match ice_step(&world.map(map).source, Cell(x, z), state)? {
+        IceStep::Cracks(_) => IceStep::Cracks(at),
+        IceStep::Breaks(_) => IceStep::Breaks(at),
+        IceStep::Nothing => IceStep::Nothing,
+    })
 }
 
 /// `cracked_ice` as cells of this world's `map`.
-pub fn cracked_ice_in(_world: &crate::World, _map: &str, state: &State) -> Vec<Cell> {
-    cracked_ice(state)
+pub fn cracked_ice_in(world: &crate::World, map: &str, state: &State) -> Vec<Cell> {
+    cracked_ice(state).into_iter().map(|c| world.zone_cell(map, c)).collect()
 }
 
 #[cfg(test)]

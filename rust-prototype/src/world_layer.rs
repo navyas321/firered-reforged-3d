@@ -149,6 +149,11 @@ fn walked_near(map: &Map, at: Cell) -> Option<Cell> {
 }
 
 impl World {
+    /// FireRed's cell `at` of `place` as a cell of this world: on a laid zone the zone's, by the layer's anchors.
+    pub fn zone_cell(&self, place: &str, at: Cell) -> Cell {
+        self.laid.as_ref().map_or(at, |laid| laid.exact(place, at))
+    }
+
     /// The cell a fall from `place` takes with it: FireRed's for the player's own, which the floor below lays on its zone (warphole lands
     /// on FireRed's same tile).
     pub fn falls_from(&self, place: &str, at: Cell) -> Cell {
