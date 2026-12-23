@@ -152,6 +152,8 @@ pub struct Laid {
     turned: HashMap<String, HashMap<u16, (Side, bool)>>,
     /// A place Let's Go cuts in two: its zones and where each grid lies in the place's map (`join_cut`).
     parts: HashMap<String, Vec<(String, Cell)>>,
+    /// Each of those zones' own width and height.
+    sizes: HashMap<String, (i32, i32)>,
     /// A zone that holds two places: the id each place's cells go by while they are laid, with those cells (`split_shared`).
     shared: HashMap<String, Vec<(String, [i32; 4])>>,
 }
@@ -295,8 +297,19 @@ impl Laid {
 
     /// What of `place` at `offset` is drawn from a map `own` cells wide and high that it joins.
     pub fn beside(&self, place: &str, offset: Cell, own: (i32, i32)) -> Vec<(String, Cell)> {
-        let _ = own;
-        self.drawn(place, offset)
+        let mut drawn = self.drawn(place, offset);
+        // A place Let's Go cuts in two stands as two grids one under the other, which is not where the second one lies: only the grid that
+        // meets the map (beside it, not over it) is drawn.
+        if self.parts.contains_key(place) {
+            let meets = |(zone, at): &(String, Cell)| self.sizes.get(zone).is_some_and(|&(w, h)| {
+                let reaches = at.0 <= own.0 && at.0 + w >= 0 && at.1 <= own.1 && at.1 + h >= 0;
+                reaches && !(at.0 < own.0 && at.0 + w > 0 && at.1 < own.1 && at.1 + h > 0)
+            });
+            if drawn.iter().any(meets) {
+                drawn.retain(meets);
+            }
+        }
+        drawn
     }
 
     /// The point of the zone the thing `id` of `place` is drawn at, where its layer names one.
@@ -797,7 +810,7 @@ fn split_shared(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<S
     Ok(shared)
 }
 
-fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>) -> HashMap<String, Vec<(String, Cell)>> {
+fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<String, Cell>, sizes: &mut HashMap<String, (i32, i32)>) -> HashMap<String, Vec<(String, Cell)>> {
     let mut parts: HashMap<String, Vec<(String, Cell)>> = HashMap::new();
     layers.retain(|l| world.maps.iter().any(|m| m.id == l.zone));
     let mut i = 0;
@@ -809,6 +822,8 @@ fn join_cut(world: &mut World, layers: &mut Vec<Layer>, heal: &mut HashMap<Strin
             let second = world.maps.remove(at);
             let Some(first) = world.maps.iter_mut().find(|m| m.id == one) else { continue };
             let by = Cell(0, first.height() as i32 + APART);
+            sizes.entry(one.clone()).or_insert((first.width() as i32, first.height() as i32));
+            sizes.insert(two.clone(), (second.width() as i32, second.height() as i32));
             append(first, second, by);
             for map in &mut world.maps {
                 for warp in map.warps.iter_mut().filter(|w| w.map == two) {
@@ -971,8 +986,9 @@ fn fly_spot(world: &World, laid: &Laid, center: Option<&str>, town: &str, at: Ce
 pub fn lay(zones: World, layers: Vec<Layer>, present: &World, heal: &HashMap<String, Cell>, facing: &HashMap<String, Side>) -> Result<World, String> {
     let (mut world, mut layers, mut heal) = (zones, layers, heal.clone());
     let shared = split_shared(&mut world, &mut layers, &mut heal)?;
-    let parts = join_cut(&mut world, &mut layers, &mut heal);
-    let mut laid = Laid { layers, parts, shared, ..Default::default() };
+    let mut sizes = HashMap::new();
+    let parts = join_cut(&mut world, &mut layers, &mut heal, &mut sizes);
+    let mut laid = Laid { layers, parts, sizes, shared, ..Default::default() };
     for map in &mut world.maps {
         let zone = map.id.clone();
         for warp in &mut map.warps {

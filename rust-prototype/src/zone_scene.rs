@@ -80,7 +80,10 @@ pub(super) fn spawn(c: &mut Commands, server: &AssetServer, zones: &ZoneScenes, 
     shown.extend(m.joined.iter().cloned());
     // A laid place goes by FireRed's id in the game, its files by its zones' names; one Let's Go cuts in two has both, each where it lies.
     let shown: Vec<(String, Cell)> = match laid {
-        Some(laid) => shown.iter().flat_map(|(place, offset)| laid.drawn(place, *offset)).collect(),
+        Some(laid) => shown.iter().flat_map(|(place, offset)| match *place == m.id {
+            true => laid.drawn(place, *offset),
+            false => laid.beside(place, *offset, (m.width() as i32, m.height() as i32)),
+        }).collect(),
         None => shown,
     };
     // Two places of one zone are drawn by the same model: once.
