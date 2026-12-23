@@ -2014,3 +2014,20 @@ def test_let_s_go_s_black_backdrop_is_no_ground_to_walk_on():
     assert (0, 0) in drawn and (10, 0) not in drawn
     zone = dict(cells=['.' * 12], doors=[], spots=[])
     assert make_zone.undrawn(zone, drawn, [{}])[0][10] == ' '
+
+
+def test_a_long_zone_s_model_is_all_its_packs_not_the_first(tmp_path, monkeypatch):
+    """Route 12 is three packs (`more`): only the first was drawn, so the route's middle and south were open sea under a walked boardwalk."""
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)]
+    at = lambda z: b''.join(struct.pack('<5f', dx, 0, z + dz, 0, 0) for dx, dz in ((0, 0), (100, 0), (0, 100)))
+    part_of_the_route = lambda name, z: dict(textures=[name], materials=[dict(name=name, maps=[('Texture01', 0)])], bones=[part()],
+                                             groups=[dict(bone=0, mesh=0)], meshes=[dict(attrs=attrs, data=at(z), polys=[dict(material=0, faces=[0, 1, 2])])])
+    models = {b'first': part_of_the_route('grass', 0), b'second': part_of_the_route('plank', 4200)}
+    monkeypatch.setattr(make_zone.gfpak, 'read', lambda path: [] if path.endswith('area08.gfpak') else
+                        [(0, b'first' if path.endswith('road012_00.gfpak') else b'second')])
+    monkeypatch.setattr(make_zone.gfbmdl, 'load', lambda data: dict(models[data]))
+    monkeypatch.setattr(make_zone.make_materials, 'settings', lambda data: [dict(name=data.decode())])
+    model, settings, texdir = make_zone.read_source('r', dict(pack='area08/road012_00', more=['area08/road012_2_00']), str(tmp_path))
+    drawn = {(x, z, model['materials'][m]['name']) for m, corners, _ in make_zone.triangles(model, (0, 0)) for x, z in [(int(corners[0][0]), int(corners[0][2]))]}
+    assert drawn == {(0, 0, 'grass'), (0, 42, 'plank')} and [s['name'] for s in settings] == ['first', 'second']
+    assert [model['textures'][model['materials'][g_]['maps'][0][1]] for g_ in (0, 1)] == ['grass', 'plank']
