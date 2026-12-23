@@ -1822,3 +1822,10 @@ def test_a_hung_thing_over_furniture_hangs_on_the_wall_behind_it():
     zone = {"cells": ["####", "####", "####", "...."], "furniture": [{"name": "made/tv01", "cells": [[1, 2]]}]}
     assert made_furniture.face(0x85, (1, 2), zone) == ((0, -1), 0, 1), "behind the television, on the face below the wall's own row"
     assert made_furniture.face(0x85, (2, 2), zone)[2] == 2 and made_furniture.face(0x9A, (1, 2), zone) == (*made_furniture.open_side(zone["cells"], 1, 2), 2)
+
+
+def test_a_walked_cell_with_nothing_drawn_under_it_is_shut():
+    """Cinnabar's lab: Let's Go's collision is free over black ground beside the room, and the player walked there."""
+    zone = {"cells": ["....", ".~..", "...."], "doors": [{"cells": [[0, 2]]}], "spots": [{"cell": [1, 2]}]}
+    drawn = {(0, 0), (1, 0), (0, 1), (2, 1)}
+    assert make_zone.undrawn(zone, drawn, [{"cells": {"npc:1": [2, 2]}, "open": [[3, 0]]}]) == [".. .", ".~. ", "... "]
