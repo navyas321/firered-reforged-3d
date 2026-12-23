@@ -665,3 +665,11 @@ def test_what_is_found_unread_after_an_emitter_is_read_joins_what_it_already_sai
     e = {}
     bd_particles.also_unread(e, 'picture scale')
     assert e['unread'] == ['picture scale']
+
+
+def test_a_material_that_fades_by_how_it_faces_the_eye_holds_its_move():
+    """The material says it ("on a fragment", two numbers) and does not say what the numbers are: until a picture bears a reading
+    out, the move keeps our look (numbers 184, 412, 415, 428, 542, 684)."""
+    assert bd_particles.holds('fresnel')
+    assert bd_particles.holds(*bd_particles.emitter('made', system(), {'_FresnelAlphaType': 1.0})['unread'])
+    assert 'fresnel' not in bd_particles.emitter('made', system(), {'_FresnelAlphaType': 0.0}).get('unread', ())
