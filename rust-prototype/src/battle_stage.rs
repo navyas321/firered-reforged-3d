@@ -162,7 +162,8 @@ pub(super) struct StageState {
     measure: camera_measure::Log,
     /// Let's Go's waiting clip that is playing (`battle_waiting`); a new battle starts with the first.
     wait: battle_waiting::Waiting,
-    /// Which of the clips keep this battle's Pokemon in view (`battle_waiting::keeps`), made with the arc's table.
+    /// The clips as this battle can play them and which of them it may (`battle_waiting::fitted`), made with the arc's table.
+    wait_clips: Vec<battle_waiting::Clip>,
     wait_ok: Vec<bool>,
     started: f32,
     shake: f32,
@@ -1863,9 +1864,14 @@ pub(super) fn camera(
         state.arc.mix = if state.arc.table.dist.is_empty() { 1. } else { 0. };
         state.arc.old = std::mem::replace(&mut state.arc.table, fresh);
         state.arc.key = key;
-        let battlers: Vec<([f32; 3], f32)> = subjects.iter().map(|(at, h)| ((*at - STAGE).to_array(), *h)).collect();
+        // Who stands where, facing whom: the Pokemon (the player's side has the even numbers) and the people who are on the stage.
+        let turned = |own: bool| if own { std::f32::consts::PI } else { 0. };
+        let mut battlers: Vec<battle_waiting::Battler> = subjects.iter().enumerate()
+            .map(|(b, (at, h))| battle_waiting::Battler { at: (*at - STAGE).to_array(), yaw: turned(b % 2 == 0), height: *h, own: b % 2 == 0, trainer: false }).collect();
+        battlers.extend((0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some())
+            .map(|i| battle_waiting::Battler { at: (layout.person(i) - STAGE).to_array(), yaw: turned(i == 0), height: trainer_height(heads.0[i]), own: i == 0, trainer: true }));
         let safe = battle_waiting::Safe { aspect: win_w / win_h.max(1.), bottom: safe_bottom(), cards: card_columns_for(win_w, win_h).columns };
-        state.wait_ok = stages.waiting.iter().map(|c| battle_waiting::keeps(c, &battlers, safe)).collect();
+        (state.wait_clips, state.wait_ok) = battle_waiting::fitted(&stages.waiting, &battlers, safe);
     }
     state.arc.mix = (state.arc.mix + dt / 0.5).min(1.);
     // The clock runs while the wide view is the camera's whole view; it eases in over two seconds after it stopped (BC-5).
@@ -1902,8 +1908,8 @@ pub(super) fn camera(
     let clip = if battle_strip::in_world() || !director.player.battle_camera {
         None
     } else {
-        let StageState { wait, wait_ok, .. } = &mut *state;
-        wait.pose(&stages.waiting, wait_ok, if running { dt } else { 0. })
+        let StageState { wait, wait_clips, wait_ok, .. } = &mut *state;
+        wait.pose(wait_clips, wait_ok, if running { dt } else { 0. })
     };
     if let Some(p) = clip {
         eye = STAGE + Vec3::from(p.eye);

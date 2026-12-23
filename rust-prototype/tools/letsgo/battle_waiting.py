@@ -2,8 +2,9 @@
 
 bin/battle/data_table/wait_camera.prmb is a tree of nodes (field 1: children, field 2: a value) over a list of typed values. One of its
 nodes lists the records: each names a clip (bin/battle/waza/camera/wait/<stem>.gfbcam and .gfbcama) and, last, the records that may not be
-played after it (itself and those that look alike: a reading). Only the arena's own clips (w_f_*) are written: the others stand by a
-Pokemon or a trainer, whose places in Let's Go's arena are not in the files read."""
+played after it (itself and those that look alike: a reading). Between them a record says whom the clip is by (0 the arena), the point of
+that one it is told from, and a number for each size of Pokemon. The arena's clips are placed from the arena's middle; the others from
+the one they are by, which the game carries to where its own battler stands."""
 import json
 import os
 import struct
@@ -12,11 +13,11 @@ from world import flat
 
 TABLE = ('bin', 'battle', 'data_table', 'wait_camera.prmb')
 CLIPS = ('bin', 'battle', 'waza', 'camera', 'wait')
-ARENA = 'w_f_'
+SUBJECT, ANCHOR, SIZES = 4, 5, 6         # a record's parts
 
 
 def records(b):
-    """[(clip stem, [indices of the records that may not follow])], in the table's order."""
+    """[(clip stem, [indices of the records that may not follow], subject, anchor, [size numbers])], in the table's order."""
     root = flat.table(b, flat.u32(b, 0))
     nodes, values = flat.vector(b, root[0]), flat.vector(b, root[1])
 
@@ -47,6 +48,13 @@ def records(b):
         at = flat.ref(b, held[1])
         return b[at + 4:at + 4 + flat.u32(b, at)].decode('latin-1')
 
+    def number(i):
+        """The whole number or (kind 2) the number at leaf node i; 0 where it holds none."""
+        held = value(i)
+        if not held or held[1] is None:
+            return 0
+        return round(struct.unpack_from('<f', b, held[1])[0], 4) if held[0] == 2 else struct.unpack_from('<i', b, held[1])[0]
+
     def clip(i):
         """The stem of the clip record i names, or None for a node that is no record."""
         inside = kids(i)
@@ -64,20 +72,19 @@ def records(b):
                     at = 0 if held is None or held[1] is None else struct.unpack_from('<i', b, held[1])[0]
                     if held is not None and at >= 0:
                         after.append(at)
-                out.append((clip(r), after))
+                parts = kids(r)
+                out.append((clip(r), after, int(number(parts[SUBJECT])), int(number(parts[ANCHOR])), [float(number(n)) for n in kids(parts[SIZES])]))
             return out
     raise ValueError('wait_camera.prmb: no list of records')
 
 
 def table(recs, camera):
-    """What the game reads: the arena's clips by name, each with its frames as `camera(stem)` reads them and what may not follow it."""
+    """What the game reads: the clips by name, each with its frames as `camera(stem)` reads them, whom it is by and what may not follow it."""
     clips = []
-    for stem, after in sorted(recs):
-        if not stem.startswith(ARENA):
-            continue
+    for stem, after, subject, anchor, sizes in sorted(recs):
         c = camera(stem)
         clips.append(dict(name=stem, avoid=sorted({recs[i][0] for i in after if i < len(recs)}), fps=c['fps'], fov=c['fov'],
-                          position=c['position'], rotation=c['rotation']))
+                          position=c['position'], rotation=c['rotation'], subject=subject, anchor=anchor, size=sizes))
     return {'format': 1, 'clips': clips}
 
 

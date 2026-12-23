@@ -33,8 +33,52 @@ pub struct Battler {
 
 /// The clips as this battle can play them, one for each of the table's, and whether it may: an arena clip as it is, if it keeps every
 /// Pokemon; a Pokemon's or a trainer's carried to that one's place, if it keeps that one.
-pub fn fitted(clips: &[Clip], _battlers: &[Battler], _safe: Safe) -> (Vec<Clip>, Vec<bool>) {
-    (clips.to_vec(), vec![false; clips.len()])
+pub fn fitted(clips: &[Clip], battlers: &[Battler], safe: Safe) -> (Vec<Clip>, Vec<bool>) {
+    let pokemon: Vec<([f32; 3], f32)> = battlers.iter().filter(|b| !b.trainer).map(|b| (b.at, b.height)).collect();
+    clips
+        .iter()
+        .map(|clip| {
+            if clip.subject == 0 {
+                return (clip.clone(), keeps(clip, &pokemon, safe));
+            }
+            let (trainer, side) = (clip.subject % 2 == 0, (clip.subject - 1) / 2);
+            let may = |b: &&Battler| b.trainer == trainer && (side >= 2 || b.own == (side == 0));
+            // Either side's: the foe's first, whom the player looks at.
+            let by = battlers.iter().filter(may).filter(|b| !b.own).chain(battlers.iter().filter(may).filter(|b| b.own));
+            for b in by {
+                let carried = carry(clip, b);
+                if inside(&carried, &[(b.at, b.height)], safe, false) {
+                    return (carried, true);
+                }
+            }
+            (clip.clone(), false)
+        })
+        .unzip()
+}
+
+/// The height in metres at which each size of Pokemon but the first begins (a reading: Let's Go's own sizes are not read).
+const SIZES: [f32; 3] = [0.6, 1., 1.6];
+
+/// `clip`, told from the one it is by, as it stands in the arena beside `b`.
+fn carry(clip: &Clip, b: &Battler) -> Clip {
+    let size = SIZES.iter().filter(|&&from| b.height >= from).count();
+    let far = if b.trainer || clip.size[size] <= 0. { 1. } else { clip.size[size] };
+    let rise = match clip.anchor {
+        0 => 0.,
+        3 => b.height,
+        _ => b.height / 2.,
+    };
+    let turn = [0., (b.yaw / 2.).sin(), 0., (b.yaw / 2.).cos()];
+    let mut out = clip.clone();
+    for p in &mut out.position {
+        let way = turned(turn, p.map(|v| v * far));
+        *p = [b.at[0] + way[0], b.at[1] + rise + way[1], b.at[2] + way[2]];
+    }
+    for q in &mut out.rotation {
+        let ([ax, ay, az, aw], [x, y, z, w]) = (turn, *q);
+        *q = [aw * x + ax * w + ay * z - az * y, aw * y - ax * z + ay * w + az * x, aw * z + ax * y - ay * x + az * w, aw * w - ax * x - ay * y - az * z];
+    }
+    out
 }
 
 /// One lens (radians) for the clip, or one a frame.
@@ -110,6 +154,11 @@ pub struct Safe {
 /// Whether `clip`, from its first frame to its last, keeps every battler (its feet's place, from the arena's middle, and its height) in the
 /// picture, above the text box and out from under the cards.
 pub fn keeps(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe) -> bool {
+    inside(clip, battlers, safe, true)
+}
+
+/// `keeps`, or with `head` false only the middle of each asked: a clip by one of them may come close enough to cut its head off.
+fn inside(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe, head: bool) -> bool {
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     (0..clip.position.len()).all(|i| {
         let (eye, q) = (clip.position[i], clip.rotation[i]);
@@ -127,8 +176,8 @@ pub fn keeps(clip: &Clip, battlers: &[([f32; 3], f32)], safe: Safe) -> bool {
         // The middle of its body is what must be clear (a near Pokemon's feet may run under the text box's edge, as in Let's Go);
         // its head stays in the picture.
         battlers.iter().all(|&(feet, height)| {
-            let (Some(middle), Some(head)) = (seen([feet[0], feet[1] + height / 2., feet[2]]), seen([feet[0], feet[1] + height, feet[2]])) else { return false };
-            (0. ..=1.).contains(&middle.0) && middle.1 <= safe.bottom && head.1 >= 0. && !safe.cards.iter().any(|&(l, r, b)| (l..=r).contains(&middle.0) && middle.1 < b)
+            let (Some(middle), Some(top)) = (seen([feet[0], feet[1] + height / 2., feet[2]]), seen([feet[0], feet[1] + height, feet[2]])) else { return false };
+            (0. ..=1.).contains(&middle.0) && (0. ..=safe.bottom).contains(&middle.1) && (!head || top.1 >= 0.) && !safe.cards.iter().any(|&(l, r, b)| (l..=r).contains(&middle.0) && middle.1 < b)
         })
     })
 }
