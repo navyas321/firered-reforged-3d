@@ -47,3 +47,10 @@ def test_wave_0s_hand_rows_are_the_labs_and_under_the_stop_point():
     # The design's stop point is for wave 0's six places; waves 2 and 3 have their own rows, counted per wave.
     six = ["bedroom", "home", "lab", "pallet", "rival_home", "route1"]
     assert sum(len(table.files[table.zone_of[name]]["rows"]) for name in six) == 6 <= 10
+
+
+def test_route_11_is_cut_in_two_by_lets_gos_gate():
+    """D-1577: Let's Go's own passage from Route 11 to Route 12 goes through the gate: its east door comes out on road011_2, which joins road012."""
+    table = alias.read(alias.ROWS)
+    assert table.zones_of["route11"] == ["road011_1", "road011_2"]
+    assert all(table.files[zone].get("cut") for zone in table.zones_of["route11"])

@@ -609,6 +609,19 @@ def box_of(path):
     return [f(p[i] for p in points) for i in range(3) for f in (min, max)], [m['name'] for m in j['materials']]
 
 
+def test_a_placed_object_s_picture_is_read_from_its_bottom_as_its_pack_counts_it(tmp_path, monkeypatch):
+    """BUG-ba92c067's rule in the maker: every model of the placed pack counts V from the bottom of its pictures, glTF from the top. Read as it
+    was, a made boulder was half the plain top of its picture, while the boulder the game draws from the kit was right."""
+    model = dict(textures=['rock'], materials=[dict(name='r', shader='FieldObjectShader', maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                 groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[mesh(((0, 0), (100, 0), (0, 100)))])
+    settings = [dict(name='r', shader='FieldObjectShader', switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])]
+    texdir = folder(tmp_path / 'tex', rock=(90, 90, 90, 255))
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), texdir))
+    uri = make_zone.Pieces('no romfs', str(tmp_path / 'world'), str(tmp_path)).piece('kairiki_rock.gfbmdl')[0]
+    j, rows = read((tmp_path / 'world' / uri).read_bytes())
+    assert [tuple(r) for r in rows(j['meshes'][0]['primitives'][0]['attributes']['TEXCOORD_0'])] == [(0.25, 0.25)] * 3      # the file's (0.25, 0.75)
+
+
 def test_a_beam_a_barrier_and_a_counter_let_s_go_lacks_are_made_by_rule_along_their_cells(tmp_path):
     """R15: a card door is no electric beam: each is made as FireRed draws it: two bars between two posts, a low barrier, a counter."""
     asked = [('gate', dict(cells=[[2, 3], [3, 3], [4, 3]], make='electric_beam')), ('gate', dict(cells=[[8, 7], [9, 7]], make='gym_barrier')),
@@ -1627,6 +1640,25 @@ def test_a_thing_firered_takes_away_says_the_cell_of_the_object_it_stands_for(tm
     assert taken == {'z:object:0': [1, 1], 'z:object:1': [8, 8], 'z:object:2': [3, 3]}
     rows, _ = make_zone.place(zone, Pieces(), None, taken=taken)
     assert [r.get('removable') for r in rows] == [[1, 1], [8, 8], [3, 3], None, None]
+
+
+def test_where_fire_red_lays_on_a_zone_a_tree_or_boulder_of_let_s_go_s_that_none_of_its_objects_is_does_not_stand(tmp_path):
+    """FireRed's own cut trees and boulders are drawn on their cells: Let's Go's, a cell or some cells beside, stood there for good, walked through."""
+    class Pieces:
+        def piece(self, name, parts=None, opens=False):
+            return 'pieces/a.glb', set(), []
+
+    spot = lambda i, model, cell: dict(id='z:object:%d' % i, model=model, cell=cell, at=[cell[0] + 0.5, 0, cell[1] + 0.5])
+    zone = dict(zone='z', cells=['......', '.....#'], spots=[spot(0, 'iaigiri_tree01.gfbmdl', [1, 0]), spot(1, 'iaigiri_tree02.gfbmdl', [2, 0]), spot(2, 'kairiki_rock.gfbmdl', [3, 0]),
+                                                          spot(3, 'kairiki_rock.gfbmdl', [5, 1]), spot(4, 'obj_vent01.gfbmdl', [4, 0])])
+    (tmp_path / 'layers').mkdir()
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(firered='route2', cells={'npc:1': [1, 0]})))
+    taken = make_zone.removable(str(tmp_path), zone)
+    assert make_zone.idle(str(tmp_path), zone, taken) == {'z:object:1', 'z:object:2'}      # (one on a shut cell stays as scenery)
+    rows, _ = make_zone.place(zone, Pieces(), None, taken=taken, idle=make_zone.idle(str(tmp_path), zone, taken))
+    assert [r['at'][0] for r in rows] == [1.5, 5.5, 4.5]
+    (tmp_path / 'layers' / 'z.json').write_text(json.dumps(dict(cells={})))
+    assert make_zone.idle(str(tmp_path), zone, {}) == set()      # no FireRed here: Let's Go's zone as it is
 
 
 def test_a_building_whose_door_is_shut_until_later_has_its_door_where_fire_red_s_is(tmp_path):

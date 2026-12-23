@@ -5,6 +5,7 @@ import re
 
 import anchors
 import gates as gates_of
+import ledges as fr_drops
 import collections
 
 import boulders
@@ -30,6 +31,32 @@ INTO = {"viridian_gym": "badge7", "cinnabar_gym": "secretkey"}  # doors shut by 
 GATES = [(r"^silph_co_", "cardkey"), (r"^victory_road_", "strength")]  # set-tile gates that need something; the rest open by hand
 LIFTS = {"rocket_hideout_elevator": "liftkey", "silph_co_elevator": None, "celadon_dept_store_elevator": None, "trainer_tower_elevator": None}
 STEPS = ((0, 1), (0, -1), (1, 0), (-1, 0))
+
+
+def round_ways(place, maps):
+    """The doors of `place` that FireRed joins through a gate house, outside the place (walked inside the house from one to the other: a house of
+    two corridors joins each corridor's own): {warp: {the others}}."""
+    houses = {}
+    for w in place.get("warps", []):
+        if "_gate" in w["map"] and w["map"] in maps and w.get("to") is not None:
+            houses.setdefault(w["map"], []).append(("warp:%d,%d" % tuple(w["at"]), tuple(w["to"])))
+    out = {}
+    for name, doors in houses.items():
+        house = maps[name]
+        width = len(house["tiles"][0])
+        floor = {(i % width, i // width) for i, c in enumerate(house["cells"]) if not (c >> 10) & 3} | {at for _, at in doors}
+        for door, at in doors:
+            seen, todo = {at}, [at]
+            for x, y in todo:
+                for dx, dy in STEPS:
+                    n = (x + dx, y + dy)
+                    if n in floor and n not in seen:
+                        seen.add(n)
+                        todo.append(n)
+            joined = {other for other, there in doors if other != door and there in seen}
+            if joined:
+                out[door] = joined
+    return out
 
 
 def needs(npc):
@@ -498,7 +525,7 @@ def leaks(maps, zones, layers, gates, cases=None):
             for ident in [i for i, (at, _) in targets.items() if i in own_lines or i.startswith("trigger:") and at not in opened[0]]:
                 del targets[ident]
                 reaching.pop(ident, None)
-            never = set()
+            never, rounds = set(), round_ways(place, maps)
 
             def got(far, cells):
                 if isinstance(cells, frozenset):
@@ -507,8 +534,13 @@ def leaks(maps, zones, layers, gates, cases=None):
 
             for a, (theirs, ours) in sorted(ways.items()):
                 fr_far, far = {}, {}
-                for cell in theirs:
-                    fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
+                todo, through = list(theirs), set()
+                while todo:  # and on through a gate house, from any of its doors walked to
+                    for cell in todo:
+                        fr_far.update(reach({name: (walked, ledges)}, {}, [(name, cell)]).get(name, {}))
+                    on = {b for door, others in rounds.items() if door in ways and (door == a or got(fr_far, ways[door][0])) for b in others if b in ways} - through
+                    through |= on
+                    todo = [c for b in sorted(on) for c in ways[b][0]]
                 for cell in ours:
                     far.update(reach({zone: (ground, plan_ledges)}, own, [(zone, cell)]).get(zone, {}))
                 connected[a] = {a} | {b for b, (t, _) in ways.items() if got(fr_far, t)}
@@ -531,6 +563,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 rows = zones[zone]["cells"]
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
+                    "round": rounds, "steps": fr_drops.doorsteps(zones[zone]),
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down

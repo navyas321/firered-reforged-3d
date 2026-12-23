@@ -36,6 +36,12 @@ def ways_in(zone, walked):
     return sorted(out)
 
 
+def doorsteps(zone):
+    """The cell before each cell of a door walked into one way (`dir`): nothing is stood or laid there, or the door never opens."""
+    steps = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
+    return {(x - steps[d["dir"]][0], z - steps[d["dir"]][1]) for d in zone.get("doors", []) if d.get("dir") in steps for x, z in d["cells"]}
+
+
 def _back(ledges):
     """The same ground walked backwards: each ledge jumped the other way."""
     out = anchors.Ledges({c: (-w[0], -w[1]) for c, w in ledges.items()})

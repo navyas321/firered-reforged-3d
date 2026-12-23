@@ -54,7 +54,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 41
+MADE = 42
 UNITS = 100.0                                   # Let's Go units in one cell
 # pieces that only cast a shadow are not drawn; nor is Viridian Forest's shade card, white and at the trees' height, which Let's Go projects on the
 # floor: drawn as it stands it is a pale sheet over the whole forest
@@ -297,11 +297,12 @@ def laid_on(model):
     return out
 
 
-def zone_glb(model, materials, pictures, zone, boxes, motion=None):
+def zone_glb(model, materials, pictures, zone, boxes, motion=None, v_from_bottom=False):
     """(the bytes of models/<zone>.glb, the names of the pictures it could not find). `model`: gfbmdl.load's; `materials`: make_materials.settings
     of the same file; `boxes`: {zone: (x0, z0, width, height) in the area's cells} of every zone drawn from this model. `motion` ({clip name:
     gfbanm.load of one of the model's own motion files}): the triangles go to one node per joint they are bound to, standing at the joint, and
-    each file's clip is written as the animation of that name."""
+    each file's clip is written as the animation of that name. `v_from_bottom`: the model's picture coordinates count V from the bottom of its
+    pictures (every model of the placed pack, buildmodel.gfpak), so each V of the first two sets is written as 1 - V, as glTF counts it."""
     ox, oz = boxes[zone][:2]
     j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[])], nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[],
              accessors=[], bufferViews=[])
@@ -544,7 +545,10 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                               NORMAL=acc([normals[v] for v in order], 3, target=34962))
             for kind, (name, width) in ATTRIBUTES.items():
                 if kind in cols:
-                    attributes[name] = acc([tuple(cols[kind][v][:width]) for v in order], width, target=34962)
+                    values = [tuple(cols[kind][v][:width]) for v in order]
+                    if v_from_bottom and kind in (3, 4):
+                        values = [(u, 1.0 - w) for u, w in values]
+                    attributes[name] = acc(values, width, target=34962)
             if colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
@@ -1097,7 +1101,7 @@ class Pieces:
             return None
         self.wide[name, parts] = footprint(found[0])
         motion = motions_of(self.romfs, name) if opens else None
-        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)}, motion=motion)
+        data, missing = zone_glb(*found, pictures, 'piece', {'piece': (0, 0, 1, 1)}, motion=motion, v_from_bottom=True)
         uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
         write(os.path.join(self.world, uri), data)
         self.made[key] = uri, worn(data), missing
@@ -2100,14 +2104,26 @@ def made_blocked(rows, zone, pieces, log, hops=None):
     return out, files
 
 
+def furnished_cells(zone):
+    """The cells the zone's own furniture rows (dress.json `furnished`, not those made by rule) stand on."""
+    with open(DRESS, encoding='utf-8') as f:
+        furnishing = json.load(f).get('furnished', {})
+    rows = furnishing.get(zone.get('zone'), [])
+    rows = furnishing[rows] if isinstance(rows, str) else rows
+    return {(cx, cz) for row in rows if 'rule' not in row for x, z, w, d in [row['cells']] for cx in range(x, x + w) for cz in range(z, z + d)}
+
+
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
+    furnished = furnished_cells(zone)
     for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
         if behavior in made_furniture.MADE_BY_RULE:
             made = pieces.by_rule(made_furniture.MADE_BY_RULE[behavior])
         else:
-            source = made_furniture.FROM.get(behavior)
+            source = made_furniture.source(behavior, (x, z), zone, furnished)
+            if source is None and behavior == made_furniture.acts.COMPUTER:
+                continue
             if source in THINGS:
                 stood = pieces.piece(*THINGS[source])
                 made = stood and (stood[0], stood[1], pieces.wide[THINGS[source]], False)
@@ -2236,11 +2252,25 @@ def removable(world, zone):
     return out
 
 
-def place(zone, pieces, log, shut=None, taken=None):
+def idle(world, zone, taken):
+    """The spot ids of Let's Go's cut trees and boulders that do not stand: where FireRed lays on a zone its own objects are the things, drawn on
+    its cells; one of Let's Go's that no object is (`taken`, removable) stood beside them for good and was walked through. A shut cell's stays."""
+    path = os.path.join(world, 'layers', zone['zone'] + '.json') if zone.get('zone') else ''
+    if not os.path.isfile(path) or not zone.get('cells'):
+        return set()
+    with open(path, encoding='utf-8') as f:
+        layer = json.load(f)
+    if not any(each.get('firered') for each in [layer] + layer.get('also', [])):
+        return set()
+    return {s['id'] for s in zone.get('spots', []) if str(s.get('model', '')).startswith(('iaigiri_tree', 'kairiki_rock'))
+            and s['id'] not in taken and zone['cells'][s['cell'][1]][s['cell'][0]] != '#'}
+
+
+def place(zone, pieces, log, shut=None, taken=None, idle=()):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
     out, files, stood = [], set(), set()
     for spot in zone.get('spots', []):
-        if not spot.get('model'):
+        if not spot.get('model') or spot.get('id') in idle:
             continue
         made = pieces.piece(spot['model'], opens=True)
         if made is None:
@@ -2460,7 +2490,8 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     if missing:
                         log('world: %s names picture(s) its files do not hold: %s' % (name, ', '.join(missing)))
                 shut = {g['spot']: g['cells'] for what, g in asked[name] if what == 'gate' and g.get('model') and g.get('spot')}
-                placed_, used = place(zones[name], pieces, log, shut=shut, taken=removable(world, zones[name]))
+                taken_ = removable(world, zones[name])
+                placed_, used = place(zones[name], pieces, log, shut=shut, taken=taken_, idle=idle(world, zones[name], taken_))
                 for gate, cells in built:
                     zone = zones[name]
                     middle = [zone['origin'][i] + sum(c[i] for c in cells) / len(cells) + 0.5 for i in (0, 1)]
