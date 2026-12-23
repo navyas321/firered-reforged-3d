@@ -86,6 +86,12 @@ pub struct Spot {
     pub cell: Cell,
     #[serde(default)]
     pub facing: Option<Side>,
+    /// A mover's way: 0 north, 1 south, 2 west, 3 east, 4 stops.
+    #[serde(default)]
+    pub way: u8,
+    /// A mover's kind: 0 a floor's arrow, 1 a water current, 2 ice.
+    #[serde(default, rename = "type")]
+    pub floor: u8,
 }
 
 /// One zone as `zones/<zone>.json` holds it (what the game reads of it).
@@ -154,6 +160,11 @@ pub fn read(folder: &Path) -> Result<Made, String> {
 const TALL_GRASS: u16 = 0x02;
 const DEEP_WATER: u16 = 0x12;
 const DOOR_ANY_STEP: u16 = 0x60;
+/// The other spinner tiles beside `MB_SPIN_RIGHT` (metatile_behaviors.h).
+use crate::MB_SPIN_RIGHT;
+const MB_SPIN_LEFT: u16 = 0x55;
+const MB_SPIN_UP: u16 = 0x56;
+const MB_SPIN_DOWN: u16 = 0x57;
 /// A cell's word: blocked is collision 1 (bits 10 and 11); the top four bits are FireRed's elevation, kept only for its one use left in a zone,
 /// land and water: a zone has one height a cell and its walls say where one cannot go.
 const BLOCKED: u16 = 0x0400;
@@ -209,6 +220,20 @@ impl Zone {
         for c in &self.grass {
             let i = index(*c).ok_or_else(|| format!("Zone {}: grass outside it at {c:?}", self.zone))?;
             (behaviors[i], encounters[i]) = (TALL_GRASS, 1);
+        }
+        // The moving floors, as FireRed's own (the spinner floor and the ice), so the present rules ride them. A current (type 1) is left:
+        // which way its numbers mean is not yet known.
+        for spot in self.spots.iter().filter(|s| s.kind == "mover") {
+            let Some(i) = index(spot.cell).filter(|i| walked(*i)) else { continue };
+            behaviors[i] = match (spot.floor, spot.way) {
+                (0, 0) => MB_SPIN_UP,
+                (0, 1) => MB_SPIN_DOWN,
+                (0, 2) => MB_SPIN_LEFT,
+                (0, 3) => MB_SPIN_RIGHT,
+                (0, 4) => crate::MB_STOP_SPINNING,
+                (2, _) => crate::MB_ICE,
+                _ => continue,
+            };
         }
         let (mut warps, mut faces) = (Vec::new(), Vec::new());
         for door in self.doors.iter().filter(|d| named(&d.to).is_some()) {
@@ -478,6 +503,33 @@ mod tests {
 
     fn zone(id: &str, rows: &[&str]) -> Zone {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
+    }
+
+    /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one
+    /// who steps on it its way until a stop tile, ice carries him on the way he stepped, and a current's numbers are not yet known.
+    #[test]
+    fn a_zone_s_moving_floors_carry_the_player() {
+        let mover = |cell, way, floor| Spot { id: String::new(), kind: "mover".into(), cell, way, floor };
+        let after = |spots: Vec<Spot>, from: Cell, step: Cell| {
+            let mut floor = zone("floor", &["......."; 7]);
+            floor.spots = spots;
+            let world = ZonePlaces(vec![floor]).world(&|_, _| true).unwrap();
+            let mut game = Game::new(&world, "floor");
+            (game.position, game.previous) = (from, ("floor".into(), from));
+            walk(&mut game, &world, step);
+            game.position
+        };
+        let middle = Cell(3, 3);
+        for (way, carried) in [(0, NORTH), (1, SOUTH), (2, WEST), (3, EAST)] {
+            // Stepped onto from the side, across the way the arrow points.
+            let step = if carried.0 == 0 { EAST } else { SOUTH };
+            let from = Cell(middle.0 - step.0, middle.1 - step.1);
+            let stop = middle.offset(carried).offset(carried);
+            assert_eq!(after(vec![mover(middle, way, 0), mover(stop, 4, 0)], from, step), stop, "way {way}");
+        }
+        let ice = [2, 3, 4].map(|x| mover(Cell(x, 3), 0, 2)).to_vec();
+        assert_eq!(after(ice, Cell(1, 3), EAST), Cell(5, 3), "put down on the first cell past the ice");
+        assert_eq!(after(vec![mover(middle, 0, 1)], Cell(2, 3), EAST), middle, "a current is no floor to be carried by");
     }
 
     #[test]
