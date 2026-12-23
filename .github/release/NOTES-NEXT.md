@@ -73,6 +73,12 @@ Press F8 in the game (on a controller, hold both sticks in for a second), or cho
 **Maps: trees**
 
 - On Route 17, no bare tree trunk is left where a tree's top was taken away.
+- Trees planted to fill a gap stay in their own place and no longer reach into the row beside them.
+
+**Maps: piers and bridges**
+
+- Piers, quays and jetties are built by one rule: the deck is as wide as FireRed draws it, meets the land at its height, and has no lawn, paving or loose crates on its boards. Wooden ones stand on posts over the water.
+- Nugget Bridge stands where FireRed's bridge is, so no arch is in your way beside it.
 
 **Rooms**
 
