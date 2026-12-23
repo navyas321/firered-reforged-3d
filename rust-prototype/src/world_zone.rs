@@ -483,13 +483,7 @@ pub struct ZonePlaces(pub Vec<Zone>);
 
 impl PlaceSource for ZonePlaces {
     fn world(&self, _keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String> {
-        // (one zone's fault leaves that zone out, never the world)
-        let mut maps: Vec<Map> = self.0.iter().filter_map(|z| z.map(&self.0).map_err(|e| eprintln!("zone {} left out: {e}", z.zone)).ok()).collect();
-        let sizes: std::collections::HashMap<String, (usize, usize)> = maps.iter().map(|m| (m.id.clone(), (m.width(), m.height()))).collect();
-        for m in &mut maps {
-            m.warps.retain(|w| sizes.get(&w.map).is_some_and(|&(wide, high)| w.to.0 >= 0 && w.to.1 >= 0 && (w.to.0 as usize) < wide && (w.to.1 as usize) < high));
-            m.connections.retain(|c| sizes.contains_key(&c.map));
-        }
+        let maps = self.0.iter().map(|z| z.map(&self.0)).collect::<Result<Vec<_>, _>>()?;
         let mut world = World { maps, respawns: Vec::new(), town_map: None, metatile_attributes: Default::default(), laid: None };
         let indoor: std::collections::HashMap<String, bool> = world.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
         for warp in world.maps.iter_mut().flat_map(|m| m.warps.iter_mut()) {
@@ -1445,13 +1439,15 @@ mod tests {
         assert!(!meadow.terrain_walkable(Cell(0, 0)) && !meadow.terrain_walkable(Cell(1, 0)), "its layer opens it");
     }
 
-    /// No fault in one zone's data ends the game at start: a zone with no walked cell (and none its layer opens) is left out, with
-    /// the ways to it, and the others are the world.
+    /// No fault in one zone's data ends the game at start: a zone with no walked cell (and none its layer opens) is left out as the
+    /// world is read, with the ways to it, and the others are the world.
     #[test]
     fn a_zone_with_no_walked_cell_is_left_out_of_the_world_and_the_rest_loads() {
-        let mut to_it = zone("good", &["..", ".."]);
-        to_it.doors = vec![serde_json::from_str(r#"{"id": "d", "cells": [[0, 0]], "to": "solid", "arrive": [0, 0], "face": "north"}"#).unwrap()];
-        let world = ZonePlaces(vec![to_it, zone("solid", &["##"])]).world(&|_, _| true).expect("the world is loaded");
+        let good = r###"{"zone": "good", "kind": "room", "cells": ["..", ".."], "heights": [[0, 0], [0, 0]], "doors": [{"id": "d", "cells": [[0, 0]], "to": "solid", "arrive": [0, 0], "face": "north"}]}"###;
+        let solid = r###"{"zone": "solid", "kind": "room", "cells": ["##"], "heights": [[0, 0]]}"###;
+        let made = read(&folder("solid-zone", &[("good", good.into()), ("solid", solid.into())], &[])).unwrap();
+        assert!(made.left.iter().any(|line| line.contains("solid")), "{:?}", made.left);
+        let world = ZonePlaces(made.zones).world(&|_, _| true).expect("the world is loaded");
         assert_eq!(world.maps.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["good"]);
         assert!(world.maps[0].warps.is_empty(), "no way leads to what is not there");
     }
