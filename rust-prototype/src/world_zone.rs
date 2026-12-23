@@ -24,6 +24,16 @@ pub fn setting(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
     value.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// The folder the game reads the made world from: the setting's where it names one, none where it says "0" or nothing at all, and where it is not
+/// set the world Setup makes in the game's own `assets`, when it is there.
+pub fn folder(value: Option<std::ffi::OsString>, assets: &Path) -> Option<PathBuf> {
+    match value {
+        Some(v) if v.is_empty() || v == "0" => None,
+        Some(v) => Some(PathBuf::from(v)),
+        None => Some(assets.join("letsgo").join("world")).filter(|f| f.join("index.json").is_file()),
+    }
+}
+
 /// Where the game's places come from: the one question the game asks.
 pub trait PlaceSource {
     fn world(&self, keep: &dyn Fn(&str, &Npc) -> bool) -> Result<World, String>;
@@ -892,5 +902,25 @@ mod tests {
         let error = ZonePlaces(vec![one, other]).world(&|_, _| true).unwrap_err();
         assert!(error.contains("one way") && error.contains("other way") && error.contains("both hold"), "{error}");
         assert!(read(Path::new("no-such-world")).unwrap_err().contains("index.json"));
+    }
+}
+
+#[cfg(test)]
+mod default_folder_tests {
+    use super::*;
+
+    #[test]
+    fn with_no_setting_the_made_world_setup_made_is_read() {
+        let dir = std::env::temp_dir().join(format!("fr3d-world-default-{}", std::process::id()));
+        let world = dir.join("letsgo").join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        assert_eq!(folder(None, &dir), None, "no world made: the old maps");
+        std::fs::write(world.join("index.json"), "{}").unwrap();
+        assert_eq!(folder(None, &dir), Some(world.clone()));
+        for off in ["0", ""] {
+            assert_eq!(folder(Some(off.into()), &dir), None, "{off:?}");
+        }
+        assert_eq!(folder(Some("elsewhere".into()), &dir), Some(PathBuf::from("elsewhere")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -2114,7 +2114,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     let made = |group: &str| groups.iter().any(|g| g.group == group);
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
     // Pokémon into models.
-    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms"), made("letsgo_people") || made("letsgo_pokemon"));
+    let (writes_letsgo, writes_models) = (made("letsgo_scenery") || made("letsgo_rooms") || made("letsgo_world"), made("letsgo_people") || made("letsgo_pokemon"));
     // The unpacked files kept by the last run (romfs_cache): reused when they were made from these very files, else unpacked again and kept.
     let cache = crate::romfs_cache::Cache::new(dir);
     let sources: Vec<&Path> = std::iter::once(lg.game.path.as_path()).chain(lg.update.as_ref().map(|u| u.path.as_path())).collect();
@@ -2325,9 +2325,10 @@ fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>, scripts: &
     scenery_made && field_maps.is_none() && scripts.contains(&LETSGO_SCRIPTS[0])
 }
 
-/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else.
+/// Whether the entry `name` of `assets/letsgo` belongs to a group made anew: the rooms own `rooms`, the scenery everything else but `world`,
+/// which its own stage makes again (and takes up from its records).
 fn made_anew(name: &std::ffi::OsStr, scenery: bool, rooms: bool) -> bool {
-    if name == "rooms" { rooms } else { scenery }
+    if name == "world" { false } else if name == "rooms" { rooms } else { scenery }
 }
 
 /// The people alone are made (no scenery, no rooms): their script reads the kit's pieces from `assets/letsgo` and nothing else there, and nothing of
@@ -2498,7 +2499,7 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 9] = [
+const STAGES: [(&str, &str); 10] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
@@ -2508,6 +2509,7 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_pokemon.py", "Pokémon"),
     ("import_letsgo_effects.py", "move effects and sounds"),
     ("import_letsgo_items.py", "item pictures"),
+    ("import_letsgo_world.py", "the world"),
 ];
 
 /// The command that runs the importer's scripts over the unpacked game.
@@ -2574,7 +2576,7 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
+pub const LETSGO_SCRIPTS: [&str; 10] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0, STAGES[9].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
 

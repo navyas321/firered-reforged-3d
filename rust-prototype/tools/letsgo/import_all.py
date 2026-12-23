@@ -110,6 +110,7 @@ STAGES = [
     ('import_letsgo_pokemon.py', False),
     ('import_letsgo_effects.py', 'effects'),
     ('import_letsgo_items.py', 'assets'),             # D-592: Let's Go's own item icons (assets/letsgo_items); takes the assets folder
+    ('import_letsgo_world.py', True),                # 2.0.0: the world as Let's Go made it (assets/letsgo/world); FireRed's data must stand
 ]
 
 
@@ -197,6 +198,7 @@ READS = {
     'import_letsgo_effects.py': [('dir', 'bin/battle/waza'), ('dir', 'bin/battle/waza/sequence')],
     'import_letsgo_items.py': [('file', 'bin/archive/capture/capture_game.gfpak'), ('file', 'bin/message/English/common/itemname.dat'),
                                ('file', 'bin/app/icon_item/itemdummy.arc')],
+    'import_letsgo_world.py': [('dir', 'bin/archive/field'), ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
 }
 ROOT_DIRS = ('field', 'pokemon', 'chara', 'background')   # bin/archive/<these>: what a Let's Go RomFS root has, whatever stage runs
 
