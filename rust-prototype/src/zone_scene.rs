@@ -947,6 +947,24 @@ mod tests {
         assert_eq!(left(&mut app, 7), 0, "a placed piece is not waited for");
     }
 
+    /// The word on a long darkness is in the game's own type, as every other word on the screen.
+    #[test]
+    fn a_long_darkness_says_loading_in_the_games_type() {
+        use crate::{Simulation, fade, gpu_uploads, models, ui_tokens::Fonts};
+        let (mut app, _dir) = five_frames_of_pallet_as_a_zone(Default::default());
+        let fonts = Fonts::load(&mut app.init_asset::<Font>().world_mut().resource_mut::<Assets<Font>>());
+        let bold = fonts.bold.clone();
+        app.insert_resource(fonts).init_resource::<models::MeshHandover>().init_resource::<gpu_uploads::GpuUploads>().add_systems(Update, fade::update)
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(200)));
+        app.world_mut().resource_mut::<Simulation>().went_through = true;
+        for _ in 0..20 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let said: Vec<(String, Handle<Font>)> = world.query::<(&Text, &TextFont)>().iter(world).map(|(t, f)| (t.0.clone(), f.font.clone())).filter(|(t, _)| t == "Loading").collect();
+        assert_eq!(said, [("Loading".to_string(), bold)]);
+    }
+
     /// A gym's gate: its model has the clips `start` and `end`, and `start` moves its leaves apart. It opens with `start`, shuts with
     /// `start` backwards, and stays in the picture.
     #[test]
