@@ -461,7 +461,9 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     firered_native_prototype::learn::catch_up(data, &mut saved.state);
     // A save from before the FAME CHECKER: what its story flags say it holds (fame_checker.rs, once).
     firered_native_prototype::fame_checker::catch_up_save(data, &mut saved.state);
-    if from_the_old_world {
+    // An update makes the made world again: a place it no longer has, or no longer lets one stand on, is left the same way.
+    let lost = new_world && !world.maps.iter().any(|m| m.id == saved.exploration_fixture.map && m.terrain_walkable(saved.exploration_fixture.cell));
+    if from_the_old_world || lost {
         rehome(&mut saved, world)?;
     }
     let mut actor_data = firered_native_prototype::actors::Data::source();
