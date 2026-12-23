@@ -145,3 +145,13 @@ def test_a_zone_read_alone_still_has_the_floor_that_lies_in_its_neighbours_pack(
     read.make(root, str(tmp_path / 'out'), ['west'], say=lambda m: None, start='west')
     with open(tmp_path / 'out' / 'zones' / 'west.json', encoding='utf-8') as f:
         assert json.load(f)['cells'] == ['....', '....']
+
+
+def test_a_record_whose_own_numbers_look_like_scales_is_not_taken_for_the_transform(tmp_path):
+    record = {0: madeup.place(250, 150, 52), 6: madeup.F(50), 7: madeup.F(40), 8: madeup.F(100)}
+    room = dict(folder='h01', room=True, box=(0, 0, 400, 400), lists={1: [{0: record}, {0: {0: madeup.place(0, 0)}}]})
+    root = madeup.romfs(str(tmp_path), {'room': room})
+    (_, b, rec), = source.records(root)
+    out = source.rows(b, rec, 1)
+    assert out[0]['at'] == (250.0, 52.0, 150.0)
+    assert out[1] is None, 'a row at the very zero of the files stands nowhere'
