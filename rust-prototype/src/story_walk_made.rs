@@ -200,6 +200,7 @@ fn the_collision_between_named_cells() {
         let mut parts = pair.split(':');
         let (place, a, b) = (parts.next().unwrap(), cell(parts.next().unwrap()), cell(parts.next().unwrap()));
         let map = world.map(place);
+        eprintln!("MAP {place}: {}x{}, joined {:?}; {a:?} is {:?}, {b:?} is {:?}", map.width(), map.height(), map.joined, world.destination(place, a), world.destination(place, b));
         for (from, to) in [(a, b), (b, a)] {
             let d = crate::Cell(to.0 - from.0, to.1 - from.1);
             eprintln!("PAIR {place} {from:?}->{to:?}: elevation {}->{}, walkable {}->{}, {:?}", map.elevation(from), map.elevation(to), map.terrain_walkable(from), map.terrain_walkable(to), crate::collision(&world, place, from, map.elevation(from), d));
