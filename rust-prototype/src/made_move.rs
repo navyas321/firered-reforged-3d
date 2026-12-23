@@ -136,6 +136,9 @@ struct File {
     #[serde(rename = "move")]
     made: Move,
     files: HashMap<String, Vec<Emitter>>,
+    /// The effect model Setup made whole for each name a `model` step gives.
+    #[serde(default)]
+    models: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +147,18 @@ pub struct Made {
     pub end: f32,
     steps: Vec<Step>,
     pub files: HashMap<String, Vec<Emitter>>,
+    pub models: HashMap<String, String>,
+}
+
+/// An effect model as it is drawn: whose step holds it, its file, and where, which way and how large it stands.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    pub handle: u32,
+    pub file: String,
+    pub pos: [f32; 3],
+    /// Radians about x, y and z, turned y first, then x, then z (guessed: the order is not read).
+    pub rot: [f32; 3],
+    pub scale: [f32; 3],
 }
 
 /// Where a Pokemon's point stands and which way its owner faces (radians about the up axis; 0 looks along +z).
@@ -347,7 +362,7 @@ impl Made {
             .collect();
         let mut keep = lowest.into_iter();
         steps.retain(|_| keep.next() == Some(true));
-        Ok(Made { rate, end, steps, files: file.files })
+        Ok(Made { rate, end, steps, files: file.files, models: file.models })
     }
 
     pub fn secs(&self) -> f32 {
@@ -466,6 +481,37 @@ impl Made {
             now = Some(std::array::from_fn(|i| from[i] + (to[i] - from[i]) * k));
         }
         now.unwrap_or(none)
+    }
+
+    /// The effect models standing at a frame. `anchor` as in `sprites`. One Setup did not make whole is not drawn.
+    pub fn models(&self, frame: f32, anchor: impl Fn(usize, u32) -> Anchor) -> Vec<Model> {
+        let mut out = Vec::new();
+        for s in self.steps.iter().filter(|s| s.what == "model" && s.at <= frame && frame <= s.to.max(s.at)) {
+            let Some(file) = self.models.get(&s.file) else { continue };
+            let held = |what: &'static str| self.steps.iter().rev().find(move |p| p.what == what && p.handle == s.handle && p.at <= frame);
+            if held("model_visible").is_some_and(|p| p.visible == 0) {
+                continue;
+            }
+            let yaw = held("model_place").map_or(anchor(0, 0).yaw, |p| anchor(p.who, p.node).yaw);
+            // A turn that is relative adds to the one before it.
+            let mut turn = [0.; 3];
+            for p in self.steps.iter().filter(|p| p.what == "model_turn" && p.handle == s.handle && p.at <= frame) {
+                let k = if p.to > p.at { ((frame - p.at) / (p.to - p.at)).clamp(0., 1.) } else { 1. };
+                turn = std::array::from_fn(|i| {
+                    let to = if p.relative != 0 { turn[i] + p.rot[i] } else { p.rot[i] };
+                    turn[i] + (to - turn[i]) * k
+                });
+            }
+            let [x, y, z] = turn.map(f32::to_radians);
+            out.push(Model {
+                handle: s.handle,
+                file: file.clone(),
+                pos: self.along("model_place", s.handle, frame, |p| anchor(p.who, p.node).place(p.pos), anchor(0, 0).pos),
+                rot: [x, yaw + y, z],
+                scale: self.along("model_scale", s.handle, frame, |p| p.scale.unwrap_or([1.; 3]), [1.; 3]),
+            });
+        }
+        out
     }
 
     /// Every particle alive at a frame. `anchor` gives a Pokemon's point (the user 0, the target 1; the game's node number).
@@ -756,6 +802,33 @@ mod tests {
         assert!((at(&turned, 2.)[2] - 1.2).abs() < 1e-4, "{:?}", at(&turned, 2.));
         let shaken = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},"#);
         assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && at(&shaken, 9.)[0].abs() < 1e-4);
+    }
+
+    #[test]
+    fn an_effect_model_stands_where_its_steps_place_it_grows_turns_and_goes() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":60,"end":90,"steps":[
+                {"at":10,"to":60,"do":"model","handle":3,"file":"made.gfbmdl"},
+                {"at":10,"to":60,"do":"model","handle":4,"file":"none.gfbmdl"},
+                {"at":10,"to":10,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,400,0]},
+                {"at":10,"to":10,"do":"model_scale","handle":3,"scale":[0.5,0.5,0.5]},
+                {"at":10,"to":10,"do":"model_turn","handle":3,"rot":[0,90,0]},
+                {"at":20,"to":40,"do":"model_place","handle":3,"who":1,"node":5,"pos":[0,0,0]},
+                {"at":20,"to":20,"do":"model_turn","handle":3,"rot":[0,90,0],"relative":1},
+                {"at":50,"to":50,"do":"model_visible","handle":3,"visible":0}]},
+              "files":{},"models":{"made.gfbmdl":"models/made.glb"}}"#,
+        )
+        .expect("the made-up move reads");
+        assert!(m.models(9., anchor).is_empty());
+        let at = |frame: f32| m.models(frame, anchor);
+        // Only the model Setup made: it starts 4 m over the target's point, half as large, a quarter turned.
+        assert_eq!(at(10.).len(), 1);
+        let one = &at(10.)[0];
+        assert_eq!((one.handle, one.file.as_str(), one.scale), (3, "models/made.glb", [0.5; 3]));
+        assert!((one.pos[1] - 5.).abs() < 1e-4 && (one.rot[1] - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{one:?}");
+        assert!((at(30.)[0].pos[1] - 3.).abs() < 1e-4);
+        assert!((at(45.)[0].rot[1] - std::f32::consts::PI).abs() < 1e-4);
+        assert!(at(50.).is_empty());
     }
 
     #[test]

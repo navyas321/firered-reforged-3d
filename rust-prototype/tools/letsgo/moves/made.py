@@ -35,6 +35,19 @@ def merge(move, records, manifest):
     return {'format': FORMAT, 'move': move, 'files': files}
 
 
+def models_of(move, held):
+    """{name a `model` step gives: the model's .glb} for the move's models that are whole; `held` is effects.json's `models`
+    (by stem), made from the game's model and the pictures beside it. One that lacks a picture is left out."""
+    out = {}
+    for step in move['steps']:
+        if step['do'] != 'model':
+            continue
+        model = held.get(step['file'].rsplit('/', 1)[-1].rsplit('.', 1)[0])
+        if model and model['complete']:
+            out[step['file']] = model['file']
+    return out
+
+
 def mapped(img, channels):
     """The picture as the game samples it: each of red, green, blue and alpha from where the picture's header says (0 nothing,
     1 full, 2 to 5 the stored red, green, blue, alpha)."""
@@ -142,6 +155,7 @@ def make(waza, out_dir, manifest):
                     records[step['file']] = lg_particles.read(data)
                     infos[step['file']] = lg_particle.read(data)['pictures']
             made = merge(move, records, manifest['particles'])
+            made['models'] = models_of(move, manifest.get('models', {}))
             lay(made['files'], infos, out_dir)
         except Exception as e:                          # the move keeps our look; Setup goes on
             print('  move not made:', number, type(e).__name__, e)

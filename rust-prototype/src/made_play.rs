@@ -28,6 +28,13 @@ pub(super) struct MadeSprite;
 #[derive(Component)]
 pub(super) struct MadeTwo;
 
+/// An effect model of a made move's, by the step that holds it.
+#[derive(Component)]
+pub(super) struct MadeModel {
+    handle: u32,
+    file: String,
+}
+
 /// The materials made so far in this battle, by picture, cell, colour in sixteenths and how it is laid on.
 #[derive(Default)]
 pub(super) struct Made {
@@ -74,10 +81,11 @@ pub(super) fn draw(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut made: Local<Made>,
-    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>)>,
+    mut camera: Single<(&mut Transform, &mut Projection), (With<SceneCamera>, Without<MadeSprite>, Without<MadeTwo>, Without<MadeModel>)>,
     mut live: Query<(Entity, &mut Transform, &mut MeshMaterial3d<StandardMaterial>, &mut Visibility), (With<MadeSprite>, Without<MadeTwo>)>,
     mut twos: ResMut<Assets<TwoColour>>,
     mut live_two: Query<(Entity, &mut Transform, &mut MeshMaterial3d<TwoColour>, &mut Visibility), With<MadeTwo>>,
+    mut models_up: Query<(Entity, &MadeModel, &mut Transform), (Without<MadeSprite>, Without<MadeTwo>)>,
 ) {
     if !screen.active {
         made.materials.clear();
@@ -86,7 +94,7 @@ pub(super) fn draw(
     let playing = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.);
     let playing = playing.and_then(|l| made_move::plays(&l.move_id, l.charging).map(|m| (l, m)));
     let (Some((look, m)), Some(catalog)) = (playing, catalog) else {
-        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)) {
+        for e in live.iter().map(|q| q.0).chain(live_two.iter().map(|q| q.0)).chain(models_up.iter().map(|q| q.0)) {
             c.entity(e).despawn();
         }
         return;
@@ -128,6 +136,24 @@ pub(super) fn draw(
         *camera.0 = Transform::from_translation(from.0.lerp(to.0, k) + shake).looking_at(from.1.lerp(to.1, k) + shake, Vec3::Y);
         if let Projection::Perspective(p) = &mut *camera.1 {
             p.fov = from.2 + (to.2 - from.2) * k;
+        }
+    }
+
+    // The effect models: one entity each while its step holds it. Their own animations are not played yet.
+    let standing = m.models(frame, anchor);
+    for (e, was, _) in &models_up {
+        if !standing.iter().any(|s| s.handle == was.handle && s.file == was.file) {
+            c.entity(e).despawn();
+        }
+    }
+    for s in standing {
+        let place = Transform { translation: Vec3::from(s.pos), rotation: Quat::from_euler(EulerRot::YXZ, s.rot[1], s.rot[0], s.rot[2]), scale: Vec3::from(s.scale) };
+        match models_up.iter_mut().find(|(_, was, _)| was.handle == s.handle && was.file == s.file) {
+            Some((_, _, mut transform)) => *transform = place,
+            None => {
+                let scene: Handle<Scene> = server.load(GltfAssetLabel::Scene(0).from_asset(format!("letsgo_effects/{}", s.file)));
+                c.spawn((MadeModel { handle: s.handle, file: s.file }, SceneRoot(scene), place));
+            }
         }
     }
 

@@ -18,6 +18,13 @@ def test_a_made_move_holds_its_steps_and_each_emitter_with_its_picture():
     assert 'picture' not in b and b['size'] == [1, 1, 1]
 
 
+def test_a_move_holds_the_whole_effect_models_its_steps_name():
+    move = {'steps': [{'do': 'model', 'file': 'made.gfbmdl'}, {'do': 'model', 'file': 'lacking.gfbmdl'},
+                      {'do': 'model', 'file': 'none.gfbmdl'}, {'do': 'model_place', 'handle': 1}]}
+    held = {'made': {'file': 'models/made.glb', 'complete': True}, 'lacking': {'file': 'models/lacking.glb', 'complete': False}}
+    assert made.models_of(move, held) == {'made.gfbmdl': 'models/made.glb'}
+
+
 def test_an_emitter_the_manifest_names_otherwise_gets_no_picture():
     out = made.merge({'steps': []}, {'x.ptcl': [{'name': 'a'}]}, {'x/x.ptcl': {'emitters': [
         {'name': 'z', 'slots': [{'picture': 'p', 'file': 'pictures/p.png', 'across': 1, 'down': 1, 'cells': 1, 'frames': 1}]}]}})
