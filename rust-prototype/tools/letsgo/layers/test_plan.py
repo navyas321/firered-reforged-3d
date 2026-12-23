@@ -223,3 +223,16 @@ def test_a_warp_a_row_puts_where_lets_go_has_no_door_is_a_made_door(tmp_path):
     put(tmp_path / "lg" / "zones" / "made009.json", made_zone("made009", "made001", [2, 2]))
     got = world(tmp_path, extra=[fr])
     assert got.places["made_two"].doors_made == [{"cell": (2, 1), "to": "made_attic", "event": "warp:2,0"}]
+
+
+def test_the_cells_lets_gos_story_opens_are_ground_in_the_layer(tmp_path):
+    """Cinnabar's quiz: cells free in the collision behind walls the story opens; the reader lists them as `shut`, the layer says they are ground."""
+    put(tmp_path / "rows" / "made009.json", {"zone": "made009", "firered": "made_gym", "from": "made_town", "rows": []})
+    data = dict(made_zone("made009", "made001", [2, 2]), cells=["#####", "#####", "#...#", "##.##"], shut=[[1, 1], [2, 1], [3, 1]])
+    put(tmp_path / "lg" / "zones" / "made009.json", data)
+    fr = firered("made_gym", "made_town", [{"local_id": 1, "at": [1, 1], "graphics": "OBJ_EVENT_GFX_BOY"}])
+    got = world(tmp_path, extra=[fr])
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made009.json").read_text(encoding="utf-8"))
+    assert out["open"] == [[1, 1], [2, 1], [3, 1]] and out["cells"]["npc:1"] == [1, 1]
+    assert got.places["made_gym"].faults == []

@@ -112,6 +112,7 @@ What FireRed's layer lays on a zone. All cells are the zone's `[x, z]`.
 | `faces` | `{"npc:N": "north" / "south" / "west" / "east"}`: a trainer who is turned this way whatever his spot's `facing` says (Let's Go's own would meet a wall where FireRed's sees); the loader applies it over the spot |
 | `doors_made` | `[{"cell": [x, z], "to": FireRed place, "event": "warp:x,y"}]`: FireRed ways Let's Go has no door for (a lift, a room it lacks, the way back of a one-way door): the maker stands a door on the cell (in the wall north of it), the game takes FireRed's warp there |
 | `trees` | `[[x, z], ...]`: more cut trees than FireRed has, across a way its one tree shut and Let's Go leaves wider: the maker stands `iaigiri_tree` on each, and CUT on the tree beside them takes them all |
+| `open` | `[[x, z], ...]`, only where the zone lists `shut`: those cells, ground with the layer on (FireRed's story opens what stands before them) |
 | `blocked` | `[{"cell": [x, z], "what": model}]`, only where a row shuts cells: a way FireRed shuts with one thing and Let's Go leaves wider. The cell is blocked and the maker stands `what` on it (nothing blocks unseen); extra cut trees are under `trees` instead |
 | `pc` | in a Center, `{"cell": [x, z], "from": [x, z]}`: the maker stands Let's Go's `pc_machine` on `cell` (blocked), the game opens storage for one standing on `from` and facing north; `null` elsewhere |
 
