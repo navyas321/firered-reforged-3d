@@ -816,6 +816,15 @@ impl Made {
         (pictures.into_values().collect(), models)
     }
 
+    /// Whose shadow the move has taken away at a frame: the user's, the target's (`shadow_visible`).
+    pub fn shadows_off(&self, frame: f32) -> [bool; 2] {
+        let mut off = [false; 2];
+        for s in self.steps.iter().filter(|s| s.what == "shadow_visible" && s.at <= frame) {
+            off[s.who.min(1)] = s.visible == 0;
+        }
+        off
+    }
+
     /// The lights the move has on a model at a frame (see `Model::light`), turned as the user faces. The file gives the way only:
     /// that it is the way the light travels, and that of two at one frame the second is a fill, are readings.
     fn light(&self, handle: u32, frame: f32, yaw: f32) -> Option<[[f32; 3]; 2]> {
@@ -1756,6 +1765,18 @@ mod tests {
         assert_eq!((pictures.iter().map(|p| p.file.as_str()).collect::<Vec<_>>(), models), (vec!["pictures/a.png"], vec!["models/a.glb"]));
         let none = made(String::new(), "");
         assert_eq!((none.files_drawn().0.len(), none.files_drawn().1.len()), (0, 0));
+    }
+
+    /// A shadow is gone from the step that takes it to the one that gives it back, the user's and the target's apart.
+    #[test]
+    fn a_move_takes_a_shadow_away_and_gives_it_back() {
+        let m = Made::parse(
+            r#"{"format":1,"move":{"rate":30,"end":60,"steps":[
+                {"at":10,"to":10,"do":"shadow_visible","who":1,"visible":0},
+                {"at":40,"to":40,"do":"shadow_visible","who":1,"visible":1}]},"files":{}}"#,
+        )
+        .expect("the made-up move reads");
+        assert_eq!((m.shadows_off(5.), m.shadows_off(20.), m.shadows_off(45.)), ([false; 2], [false, true], [false; 2]));
     }
 
     /// A model takes the light the move names from that frame, two of one frame being the main and the second; all nothing puts

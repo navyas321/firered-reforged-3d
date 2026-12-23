@@ -251,3 +251,7 @@ def test_a_models_light_leaves_nothing_out():
 
 def test_the_particles_tint_leaves_nothing_out():
     assert made.lacks({'steps': [{'do': 'tint_particles', 'at': 1, 'to': 1}], 'unread': []}, {}, {}) == []
+
+
+def test_a_pokemons_shadow_taken_away_leaves_nothing_out():
+    assert made.lacks({'steps': [{'do': 'shadow_visible', 'at': 1, 'to': 1, 'who': 0, 'visible': 0}], 'unread': []}, {}, {}) == []

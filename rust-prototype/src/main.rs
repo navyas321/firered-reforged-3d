@@ -1441,6 +1441,7 @@ fn main() {
         .add_plugins(made_light::plugin())
         .add_systems(Startup, made_light::setup)
         .add_systems(Update, made_light::apply.after(made_play::draw))
+        .add_systems(Update, made_light::shadows.after(made_play::draw))
         .add_systems(Startup, made_material::setup)
         // The field poison's mosaic pulse (BL-3217).
         .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<mosaic::MosaicMaterial>::default())

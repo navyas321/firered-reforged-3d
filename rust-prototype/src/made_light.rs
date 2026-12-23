@@ -1,7 +1,10 @@
 //! An effect model under the move's own light (`model_light`): the move gives the way a light travels, for that model alone, which
 //! the scene's one sun cannot do. So its meshes wear a material of their own while the light is on: the model's picture and
 //! colour, lit from the move's one or two sides. How bright each part is, is a reading (the files give no strength).
+use crate::{battle_director, battle_screen, models};
 use bevy::asset::uuid_handle;
+use bevy::light::NotShadowCaster;
+use firered_native_prototype::made_move;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin};
 use bevy::prelude::*;
@@ -129,6 +132,45 @@ pub(super) fn apply(
                     c.entity(part).try_remove::<(MeshMaterial3d<LitFrom>, Was)>().try_insert(back);
                 }
                 (None, Err(_)) => {}
+            }
+        }
+    }
+}
+
+/// On a Pokemon's mesh whose shadow a move has taken away.
+#[derive(Component)]
+pub(super) struct ShadowOff;
+
+/// Puts each battler's meshes under or out of the shadow pass, as the made move playing says (`shadow_visible`). A mesh that
+/// casts none of its own accord is left as it is.
+pub(super) fn shadows(
+    mut c: Commands,
+    screen: Res<battle_screen::Screen>,
+    director: Res<battle_director::Director>,
+    characters: Query<(Entity, &models::Character)>,
+    children: Query<&Children>,
+    meshes: Query<(Has<NotShadowCaster>, Has<ShadowOff>), With<Mesh3d>>,
+) {
+    let mut off = [false; 2];
+    if let Some(look) = director.player.look.as_ref().filter(|l| screen.active && l.delay <= 0.) {
+        if let Some(m) = made_move::plays(&look.move_id, look.charging) {
+            let sides = [look.side, if look.at_self { look.side } else { look.target }];
+            for (who, gone) in m.shadows_off(m.frame(look.turn, look.t)).into_iter().enumerate() {
+                off[sides[who].min(1)] |= gone;
+            }
+        }
+    }
+    for (root, character) in &characters {
+        let Some(side) = character.battle_side() else { continue };
+        for part in children.iter_descendants(root) {
+            match (off[side.min(1)], meshes.get(part)) {
+                (true, Ok((false, false))) => {
+                    c.entity(part).try_insert((NotShadowCaster, ShadowOff));
+                }
+                (false, Ok((_, true))) => {
+                    c.entity(part).try_remove::<(NotShadowCaster, ShadowOff)>();
+                }
+                _ => {}
             }
         }
     }
