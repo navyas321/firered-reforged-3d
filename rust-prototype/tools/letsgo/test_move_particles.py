@@ -199,3 +199,10 @@ def test_a_lets_go_emitters_one_second_colour_is_read_where_it_says_something():
     e = lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 0.25)]))
     assert e['colour_2'] == [[0.0, 1.0, 0.25, 0.0]]
     assert 'colour_2' not in lg_particles.emitter('made', block(floats=[(0x9b0, 1.0), (0x9b4, 1.0), (0x9b8, 1.0)]))     # white: the usual
+
+
+def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_bursts():
+    e = lg_particles.emitter('made', block(bytes_=[(0x7f2, 1)], floats=[(0x800, 3.0), (0x824, 4.0)]))
+    assert e['travels'] is True and e['per_unit'] == 0.25 and 'count' not in e and 'every' not in e
+    still = lg_particles.emitter('made', block(floats=[(0x800, 3.0), (0x824, 4.0)]))
+    assert still['count'] == 3.0 and 'per_unit' not in still
