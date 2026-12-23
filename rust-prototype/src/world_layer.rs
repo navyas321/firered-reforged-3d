@@ -499,6 +499,13 @@ fn stand_things(map: &mut Map, layer: &Layer) -> Result<(), String> {
         let i = index(map, act.cell)?;
         map.behaviors[i] = act.behavior;
     }
+    // FireRed's tall grass where Let's Go's zone has none: on the walked cells it names, as the zone's own (and so met and rustled).
+    for &at in &layer.grass {
+        let i = index(map, at)?;
+        if map.cells[i] & BLOCKED == 0 {
+            (map.behaviors[i], map.encounter_types[i]) = (MB_TALL_GRASS, 1);
+        }
+    }
     if let Some(pc) = &layer.pc {
         let i = index(map, pc.cell)?;
         map.cells[i] |= BLOCKED;
@@ -574,6 +581,7 @@ const APART: i32 = 2;
 /// The places of the game's own, which are none of FireRed's, each with the FireRed place whose name, music and kind of place it takes
 /// (D-1507: the Safari's first field, between the gate house and FireRed's four areas).
 pub const OWN_PLACES: [(&str, &str); 1] = [("safari_meadow", "safari_zone_center")];
+const MB_TALL_GRASS: u16 = 0x02;
 const MB_NORTH_ARROW_WARP: u16 = 0x64;
 const MB_SOUTH_ARROW_WARP: u16 = 0x65;
 
@@ -627,7 +635,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
         moved(&mut e.from, by);
         moved(&mut e.to, by);
     });
-    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).for_each(|c| moved(c, by));
+    other.triggers.iter_mut().flat_map(|t| t.cells.iter_mut()).chain(&mut other.stands).chain(&mut other.trees).chain(&mut other.grass).for_each(|c| moved(c, by));
     other.doors_made.iter_mut().for_each(|d| moved(&mut d.cell, by));
     if let Some(pc) = &mut other.pc {
         moved(&mut pc.cell, by);
@@ -658,6 +666,7 @@ fn absorb(layer: &mut Layer, mut other: Layer, by: Cell) {
     layer.triggers.extend(other.triggers);
     layer.stands.extend(other.stands);
     layer.trees.extend(other.trees);
+    layer.grass.extend(other.grass);
     other.blocked.iter_mut().for_each(|b| moved(&mut b.cell, by));
     layer.blocked.extend(other.blocked);
     other.acts.iter_mut().for_each(|a| moved(&mut a.cell, by));
