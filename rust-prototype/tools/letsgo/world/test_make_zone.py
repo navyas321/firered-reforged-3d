@@ -682,6 +682,62 @@ def test_no_ground_is_drawn_over_a_walked_cell_that_has_its_ground_at_the_walk(t
     assert drawn == [(0, 0), (1, 0), (1, 2), (2, 2), (3, 0), (3, 2)]
 
 
+def sheets(*faces):
+    """A model of triangles, each (shader, cell x, cell z, height) over the middle of its cell."""
+    shaders = sorted({f[0] for f in faces})
+    data, idx = b'', {}
+    for i, (shader, x, z, y) in enumerate(faces):
+        for c in ((100 * x + 10, y, 100 * z + 10), (100 * x + 90, y, 100 * z + 10), (100 * x + 50, y, 100 * z + 90)):
+            data += struct.pack('<3f2f', *c, 0.0, 0.0)
+        idx.setdefault(shaders.index(shader), []).extend(range(3 * i, 3 * i + 3))
+    return dict(textures=['rock'], materials=[dict(name=n, shader=n, maps=[('Texture01', 0), ('GroundTex01', 0)], switches={}, values={}, colors={}) for n in shaders],
+                groups=[dict(bone=0, mesh=0)], bones=[part()],
+                meshes=[dict(polys=[dict(material=m, faces=f) for m, f in idx.items()], attrs=[dict(type=0, fmt=0, count=3), dict(type=3, fmt=0, count=2)], data=data)])
+
+
+def test_a_cliff_over_a_neighbour_s_walked_cell_is_left_out_where_the_neighbour_s_model_draws_its_ground(tmp_path):
+    """road020's walked cells stood hidden under road020_2's cliffs: the model that draws the cliff has no ground there; the zone that walks the
+    cell has. The owner's model is asked."""
+    mine = sheets(('FieldCliffShader01', 0, 0, 200), ('FieldCliffShader01', 1, 0, 200))
+    theirs = sheets(('FieldGroundShader01', 0, 0, 0))
+    zones = {'a': dict(area='area01', origin=[0, 0], cells=['..'], heights=[[0, 0]], source=dict(pack='area01/a')),
+             'b': dict(area='area01', origin=[0, 0], cells=['..'], heights=[[0, 0]], source=dict(pack='area01/b'))}
+    walk = make_zone.walk_of(zones, zones['a'])
+    asked = []
+    below = make_zone.owners_ground(mine, walk, zones, 'a', lambda source: asked.append(source['pack']) or theirs)
+    assert below == {(0, 0)} and asked == ['area01/b']
+    settings = [dict(name=m['name'], shader=m['shader'], switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])
+                for m in mine['materials']]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    data, _ = make_zone.zone_glb(mine, settings, pictures, 'a', {'a': (0, 0, 2, 1)}, walk=walk, below=below)
+    j, rows = read(data)
+    assert [min(p[0] for p in rows(m['primitives'][0]['attributes']['POSITION'])) > 1 for m in j['meshes']] == [True]      # cell 1's alone
+
+
+def test_a_water_cell_under_a_bank_is_shut_unless_the_way_by_water_would_be_cut():
+    """A surfing player went into the shore bank Let's Go draws over its water's collision. Such a cell is shut; never where that cuts a way
+    (inside the zone, or off one of its edges), and a named cell stays: those are said."""
+    cells = ['~~~~~',
+             '~~~~~',
+             '~~#~~']
+    model = sheets(('FieldWaterShader01', 1, 0, -50), ('FieldGroundShader01', 1, 0, 0),      # a bank half a cell over its water
+                   ('FieldGroundShader01', 3, 0, -45),                                       # the water's bed or lip, under or at the surface
+                   ('FieldGroundShader01', 4, 1, 100))
+    zone = dict(zone='z', origin=[0, 0], cells=cells, doors=[], spots=[])
+    under = make_zone.under_a_bank(zone, list(make_zone.triangles(model, (0, 0))), model)
+    assert under == {(1, 0), (4, 1)}
+    rows, kept = make_zone.shut_water(cells, under, set())
+    assert rows == ['~#~~~', '~~~~#', '~~#~~'] and not kept
+    # a channel one cell wide: shutting its cell would cut it, so it stays
+    rows, kept = make_zone.shut_water(['~~~'], {(1, 0)}, set())
+    assert rows == ['~~~'] and kept == [[(1, 0)]]
+    # of a bank only the cells a way needs stay; the rest of it is shut
+    assert make_zone.shut_water(['~~~', '~~#'], {(1, 0), (1, 1)}, set()) == (['~~~', '~##'], [[(1, 0)]])
+    # the only way off an edge stays; a named cell stays
+    assert make_zone.shut_water(['##', '~#', '##'], {(0, 1)}, set()) == (['##', '~#', '##'], [[(0, 1)]])
+    assert make_zone.shut_water(['~~', '~~'], {(0, 0)}, {(0, 0)}) == (['~~', '~~'], [])
+
+
 def game_source(name):
     """The game's own source (the tests of one answer read its rules from it, so the maker's and the game's never part)."""
     with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', name), encoding='utf-8') as f:
