@@ -21,7 +21,7 @@ PLACES = dict(SIX, **MORE)
 SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
 
 
-def _zone(zone, maps, zone_of):
+def _zone(zone, maps, zone_of, wakes):
     place, kind = PLACES[zone]
     m = maps[place]
     cells = ["".join({"X": "#", "f": "#", "W": "~"}.get(c, ".") for c in row) for row in m["tiles"]]
@@ -38,7 +38,9 @@ def _zone(zone, maps, zone_of):
               "offset": [c["offset"], -len(maps[c["map"]]["tiles"]) if c["direction"] == "up" else len(cells)]}
              for c in m.get("connections", []) if c["map"] in zone_of]
     return {"format": 1, "zone": zone, "area": zone, "kind": kind, "origin": [0, 0], "width": len(cells[0]), "height": len(cells), "cells": cells,
-            "heights": [[0] * len(cells[0]) for _ in cells], "doors": list(doors.values()), "joins": joins, "spots": [], "grass": []}
+            "heights": [[0] * len(cells[0]) for _ in cells], "doors": list(doors.values()), "joins": joins, "grass": [],
+            # where one wakes after a heal, as a made zone says it: FireRed's own cell
+            "spots": [{"id": "%s:heal:0" % zone, "kind": "heal", "cell": wakes[place]}] if place in wakes else []}
 
 
 def _rows(place, maps, zone_of):
@@ -56,12 +58,14 @@ def _write(path, value):
 def make(out):
     """Writes the world into `out` (index.json, zones/, layers/) and returns lay.py's report."""
     with open(os.path.join(DATA, "world.json"), encoding="utf-8") as f:
-        maps = {m["id"]: m for m in json.load(f)["maps"]}
+        world = json.load(f)
+    maps = {m["id"]: m for m in world["maps"]}
+    wakes = {r["map"]: [r["x"], r["y"]] for r in world["respawns"]}
     zone_of = {place: zone for zone, (place, _) in PLACES.items()}
     os.makedirs(os.path.join(out, "zones"), exist_ok=True)
     with tempfile.TemporaryDirectory() as rows:
         for zone, (place, _) in PLACES.items():
-            _write(os.path.join(out, "zones", zone + ".json"), _zone(zone, maps, zone_of))
+            _write(os.path.join(out, "zones", zone + ".json"), _zone(zone, maps, zone_of, wakes))
             _write(os.path.join(rows, zone + ".json"), {"zone": zone, "firered": place, "rows": _rows(place, maps, zone_of)})
         _write(os.path.join(out, "index.json"), {"format": 1, "zones": list(PLACES), "areas": {z: [z] for z in PLACES},
                                                  "start": {"zone": "t001r0102", "cell": [6, 6]}})
