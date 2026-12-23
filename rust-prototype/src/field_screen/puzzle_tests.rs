@@ -334,15 +334,22 @@ fn the_variable_s_gates_of_lance_ember_and_the_tower_work_on_made_zones() {
         let (app, id) = enter_with("MtEmber_Exterior", 0x4076, value);
         assert_eq!(walked(&app, &id, 42, 39), open, "Mt. Ember's cave at {value}");
     }
-    // The lobby's is a temporary variable (cleared by a load): its own OnLoad script is run with it set.
+    // The lobby's is a temporary variable: OnTransition puts the player's x in it (FireRed's cell, whatever the zone's), so only one who steps out
+    // of the elevator (FireRed's (17, 8)) finds the barrier open: he walks two down through it and it shuts.
+    // (This ran the OnLoad script by hand with the variable set; the map's own OnFrame table takes that value first and clears it, so the script
+    // then found 0. The real way in runs both, in FireRed's order.)
     let (mut app, id) = enter_with("TrainerTower_Lobby", 0x400D, 0);
-    let shut = walked(&app, &id, 17, 10);
-    app.world_mut().resource_mut::<Session>().state.events.var_set(0x400D, 17).unwrap();
-    let said = run(&mut app, "TrainerTower_Lobby_OnLoad", true);
-    let m = app.world().resource::<Simulation>().world.map(&id);
-    let (cell, var) = (m.cell(Cell(17 + by.0, 10 + by.1)), app.world().resource::<Session>().state.events.var_get(0x400D));
-    let why = (said, app.world().resource::<Session>().error.clone(), app.world().resource::<Simulation>().game.map.clone(), cell, var);
-    assert!(!shut && walked(&app, &id, 17, 10), "the counter's barrier opens at 17 (was open before: {shut}): {why:?}");
+    assert!(!walked(&app, &id, 17, 10), "shut for one who did not come by the elevator");
+    let mut sim = app.world_mut().resource_mut::<Simulation>();
+    sim.game.position = Cell(17 + by.0, 8 + by.1);
+    sim.game.warps += 1;
+    let mut opened = false;
+    for _ in 0..900 {
+        key(&mut app, None);
+        opened |= walked(&app, &id, 17, 10);
+    }
+    let at = app.world().resource::<Simulation>().game.position;
+    assert_eq!((opened, walked(&app, &id, 17, 10), at), (true, false, Cell(17 + by.0, 10 + by.1)), "opened for him, walked down, shut again");
 }
 
 /// FORM.md's `gates`, each kind of them, on a zone that walks the gate's cells as Let's Go's ground does: shut and opened by FireRed's own
