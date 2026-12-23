@@ -40,26 +40,47 @@ HACTOOL = ('https://github.com/SciresM/hactool/releases/download/1.4.0/hactool-1
            '36e9a221c8a7949c86ada9388eb703c90663aedfe9f65b6032429614c5e1abe8')
 HACTOOL_LICENSE = ('https://raw.githubusercontent.com/SciresM/hactool/1.4.0/LICENSE',
                    'bde8a8c9f1fdcecaec2dd6f4733ed939a5ff2317a72126668e61ecae049eb5ab')
-# The decoder of the games' own move sounds: vgmstream-cli and the DLLs it loads, which Setup's effects step runs (install.rs names it to
-# the helpers; moves/wwise.py). Not carried while DECODER is None: a made move then keeps our sounds. To carry it: DECODER = (the address
-# of its 64-bit Windows zip, its SHA-256), and DECODER_TEXTS = [(address, SHA-256, name in licenses), ...] for the texts the notices name.
-DECODER = None
-DECODER_TEXTS = []
+# The decoder of the games' own move sounds: vgmstream-cli and the DLLs it loads, bundled as released, which Setup's effects step runs
+# (install.rs names it to the helpers; moves/wwise.py). Without it a made move keeps our sounds. The zip is pinned by SHA-256 and size.
+VGMSTREAM = 'https://raw.githubusercontent.com/vgmstream/vgmstream/r2168/'
+DECODER = ('https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-win64.zip',
+           '692d45070852a35c1fa42726aa3c9de528e44eec925d37d99b1074256b99a229', 4574355)
+# The licence texts the notices name: (address, SHA-256, name in licenses). The zip holds only vgmstream's own.
+DECODER_TEXTS = [
+    (VGMSTREAM + 'COPYING', 'fcc26d35c4c4365e31f21734f846e4ee362ff0b57ba696085605a7b4768d8763', 'vgmstream-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/ffmpeg-9.0.2.COPYING.LGPLv2.1',
+     '246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30', 'ffmpeg-COPYING.LGPLv2.1.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/opus-1.6.1-COPYING',
+     '01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551', 'opus-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/libvorbis-1.3.7.COPYING',
+     'ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a', 'libvorbis-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/libogg-1.3.5.COPYING',
+     'd2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814', 'libogg-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/mpg123-1.33.7-COPYING',
+     'c22482728a634a8dfdb4ff72a96d4c1ed64cd8f3e79335c401751ac591609366', 'mpg123-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/celt-0.6.1.COPYING',
+     '6913f9754c576d04e2c7452202aeff5910ba9b8dd29ac6949926a6d12f33c0b2', 'celt-0.6.1-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/celt-0.11.0.COPYING',
+     '6913f9754c576d04e2c7452202aeff5910ba9b8dd29ac6949926a6d12f33c0b2', 'celt-0.11.0-COPYING.txt'),
+    (VGMSTREAM + 'ext_libs/licenses/speex-1.2.1.COPYING',
+     '2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01', 'speex-COPYING.txt'),
+]
 DECODER_NOTICE = """\
-vgmstream                               ISC                 vgmstream-COPYING.txt
-                                                            (vgmstream-cli.exe and its libraries,
-                                                            run by setup to read the games' sounds)
-  FFmpeg (avcodec, avformat, avutil,    LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt
-  swresample)
-  libopus (inside FFmpeg)               BSD-3-Clause        opus-COPYING.txt
-  libvorbis, libogg                     BSD-3-Clause        libvorbis-COPYING.txt, libogg-COPYING.txt
-  mpg123                                LGPL-2.1            mpg123-COPYING.txt
-  GNU getopt (inside vgmstream-cli.exe) LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt (the same text)
+vgmstream r2168                         ISC                 vgmstream-COPYING.txt
+                                                            (vgmstream-cli.exe and its libraries, as
+                                                            released; setup runs it to read the sounds)
+  FFmpeg n9.0.2 (avcodec, avformat,     LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt
+  avutil, swresample)
+  libopus 1.6.1 (inside FFmpeg)         BSD-3-Clause        opus-COPYING.txt
+  libvorbis 1.3.7, libogg 1.3.5         BSD-3-Clause        libvorbis-COPYING.txt, libogg-COPYING.txt
+  mpg123 1.33.7                         LGPL-2.1            mpg123-COPYING.txt
+  GNU getopt (inside vgmstream-cli.exe) LGPL-2.1-or-later   ffmpeg-COPYING.LGPLv2.1.txt (the same licence)
   CELT 0.6.1 and 0.11.0                 see their files     celt-0.6.1-COPYING.txt, celt-0.11.0-COPYING.txt
-  Speex                                 BSD (Xiph)          speex-COPYING.txt
-The LGPL libraries are separate DLL files in importer/vgmstream; you may replace them with your
-own builds. Their source code, and vgmstream's, is offered on the release page this version
-came from.
+  Speex 1.2.1                           BSD (Xiph)          speex-COPYING.txt
+The LGPL libraries are separate DLL files; you may replace them with your own builds. Source code:
+  vgmstream and getopt  https://github.com/vgmstream/vgmstream/tree/r2168
+  FFmpeg                https://github.com/FFmpeg/FFmpeg/tree/n9.0.2
+  mpg123                https://sourceforge.net/projects/mpg123/files/mpg123/1.33.7/
 """
 GBA_AUDIO = ('https://github.com/mudassarzahid/gba-audio-tools.git', '45e84ba8a5a47b22e56dac7e4e87b1ac605bcb19')
 GCC = pathlib.Path(os.environ.get('MINGW_BIN', r'C:\msys64\mingw64\bin')) / 'gcc.exe'
@@ -174,7 +195,11 @@ def stage_decoder(stage):
     """importer/vgmstream: the program and its DLLs out of the pinned zip. False when none is carried."""
     if DECODER is None:
         return False
-    with zipfile.ZipFile(fetch(*DECODER)) as z:
+    url, digest, size = DECODER
+    path = fetch(url, digest)
+    if path.stat().st_size != size:
+        raise SystemExit(f'make_payload: {url} is {path.stat().st_size} bytes, not {size}')
+    with zipfile.ZipFile(path) as z:
         names = [n for n in z.namelist() if '/' not in n and n.lower().endswith(('.exe', '.dll'))]
         if 'vgmstream-cli.exe' not in names:
             raise SystemExit('make_payload: the decoder zip holds no vgmstream-cli.exe')
