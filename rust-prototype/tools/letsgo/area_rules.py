@@ -3946,10 +3946,45 @@ def cell_fit(t):
     return _fit(max(x1 - x0, z1 - z0))
 
 
-def height_kept(t):
-    """The stretch upward that leaves a tree as tall as its widest part's fit left it: what cell_fit takes for the whole tree it takes from the width alone (1.0 for
-    every other thing). The tree narrows; it does not shrink."""
-    return round(_part_fit(t) / cell_fit(t), 3) if t['kind'] == 'tree' else 1.0
+def single_trees(t):
+    """A grove is several trees in one thing, too wide to shrink to a cell (FILL_LEAST): it is planted by its single trees, each on a cell of its own. A tree here is a trunk
+    (its parts by the batched mesh's `tree`, else lying within TRUNK_APART) with the parts nearest it; a part that is itself wider than a tree may be (a sheet of leaves over
+    the whole grove) goes with none. Where the parts do not tell two trees apart the grove stays whole, and a smaller tree is asked before it."""
+    if t['kind'] != 'tree' or _fit_of_box(_stands_in(t)) >= FILL_LEAST:
+        return [t]
+    if '_singles' not in t:
+        widest = FILL_WIDEST / FILL_LEAST
+        trunks = []      # [(tag, [trunk part])]
+        for p in t['parts']:
+            if not _is_trunk(p) or _fit_of_box(p['bbox']) < FILL_LEAST:
+                continue
+            near = next((ps for tag, ps in trunks if (tag == p.get('tree') if p.get('tree') is not None else
+                         tag is None and math.dist(ps[0]['centre'], p['centre']) <= TRUNK_APART)), None)
+            if near is None:
+                trunks.append((p.get('tree'), [p]))
+            else:
+                near.append(p)
+        at = [(sum(p['centre'][0] for p in ps) / len(ps), sum(p['centre'][1] for p in ps) / len(ps)) for _, ps in trunks]
+        crowns = [[] for _ in trunks]
+        for p in t['parts']:
+            if _is_trunk(p) or len(trunks) < 2:
+                continue
+            i = min(range(len(trunks)), key=lambda i: (p.get('tree') is None or trunks[i][0] != p.get('tree'), math.dist(at[i], p['centre'])))
+            b = p['bbox']
+            if max(b[1] - at[i][0], at[i][0] - b[0], b[3] - at[i][1], at[i][1] - b[2]) <= widest / 2:
+                crowns[i].append(p)
+        out = []
+        for (_, ps), leaves, c in zip(trunks, crowns, at):
+            if leaves:
+                one = dict(kind='tree', parts=ps + leaves, centre=c, _foot={})
+                x0, x1, z0, z1 = _stands_in(one)
+                out.append(dict(one, bbox=(x0, x1, z0, z1)))
+        t['_singles'] = out or [t]
+    return t['_singles']
+
+
+def _fit_of_box(b):
+    return _fit(max(b[1] - b[0], b[3] - b[2]))
 
 
 def _part_fit(t):
@@ -3985,6 +4020,8 @@ def is_decal_part(p):
 
 FILL_WIDEST = 1.5            # R6 (0.18.0): a fill is never wider than a cell and a half: a wider one is scaled to fit its cell
 FILL_SCALES = (1.0,)          # SF-6a: a fill keeps its size: the nearest thing of its kind whose low geometry clears
+FILL_LEAST = 0.75            # a fill tree is never shrunk under this (12-22): a smaller tree of its kind is asked first, and only where there is none does it shrink further
+TRUNK_APART = 0.3            # tiles: trunk parts this near are one trunk (a grove's split into single trees)
 FILL_SHRINK = (0.75,)         # the cells one walks on; only if none can, the nearest at 0.75 (its count reported)
 
 
@@ -4194,7 +4231,7 @@ def _pool(kind, things_by_model, rocks_by_model, min_rock, posts_too=False, whol
                      and has_a_body(s[1]) and not is_cliff_face(s[1])]
             rocks = whole or rocks
         return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
-    pool = [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
+    pool = [(n, one) for n, t in sources(things_by_model, kind) for one in single_trees(t) if kind != 'tree' or is_tree_sized(one)]
     if kind == 'sign':
         pool = [s for s in pool if not is_speck(s[1])]      # fuchsia-pen-placard: the map's own too
     if kind == 'sign' and not own:
@@ -4253,9 +4290,9 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             order.setdefault(n, len(order))
         return sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
 
-    def first(candidates, scales, x, z, min_hit=None):
+    def first(candidates, scales, x, z, min_hit=None, wide=False):
         return next(((n, t, k) for n, whole in candidates for t in [planted(whole)] for k in [cell_fit(t) * f for f in scales]
-                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways, height_kept(t), min_hit)), None)
+                     if (wide or t['kind'] != 'tree' or k >= FILL_LEAST) and not blocks_walk(fm, t, x, z, k, ground, taken, ways, 1.0, min_hit)), None)
     mound_pools = {}
 
     def whole_rocks(models_):
@@ -4441,14 +4478,16 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                 intrudes = 0
                 if chosen is None:
                     chosen = first(near, FILL_SHRINK, x, z) or first(far, FILL_SHRINK, x, z)
+                    if chosen is None and kind == 'tree':      # no tree of the kind is small enough: the nearest shrinks past FILL_LEAST before a cell is left bare
+                        chosen = first(near, FILL_SCALES + FILL_SHRINK, x, z, wide=True) or first(far, FILL_SCALES + FILL_SHRINK, x, z, wide=True)
+                        shrunk = chosen is not None and chosen[2] < cell_fit(chosen[1])
                     if chosen is None:
                         out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                         continue
             name, t, k = chosen
-            ky = height_kept(t)
-            add_taken(fm, t, x, z, k, ground, taken, ways, ky)
+            add_taken(fm, t, x, z, k, ground, taken, ways)
             p = t['parts'][0]
-            out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), **(dict(stretch=ky) if ky != 1.0 else {}), source=dict(
+            out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))

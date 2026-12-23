@@ -330,10 +330,11 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     fm['cells'] = [5, 0]
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     narrow = dict(kind='tree', parts=[part('tree', (9, 9), size=0.4)], centre=(9, 9))
-    # R6 (after SF-6a): the nearest (wide) is scaled to fit its cell (at most 1.5 across: 0.54), which clears the path: it is chosen, not the narrow.
+    # R6: the nearest (wide) would have to shrink to 0.54 to fit its cell; a tree is never shrunk under 0.75 where a smaller one of its kind is there (12-22): the narrow one.
     harbour_fm = dict(fm, id='vermilion')
     out = area_rules.fill(harbour_fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
-    assert out[0]['scale'] == 0.54 and out[0]['source']['at'] == [5, 5] and not out[0]['shrunk'], out
+    assert out[0]['scale'] == 1.0 and out[0]['source']['at'] == [9, 9] and not out[0]['shrunk'], out
+    assert area_rules.fill(harbour_fm, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54, 'with no smaller tree the cell is not left bare'
     # (a tree whose body lies off its centre, over the path: it is planted on its own middle, at full size; it took the 0.75 shrink until 12-22)
     lopsided = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [])
@@ -1475,13 +1476,26 @@ def test_a_fill_tree_of_several_parts_keeps_to_a_cell_and_a_half():
     """The fill trees reached 0.41 to 0.78 into the next row, FILL_WIDEST allowing 0.25 (Route 15, maps-read): it was each part that was measured, never the tree."""
     fm = made_map(['X..'], tree_metatiles=[5])
     fm['cells'] = [5, 0, 0]
-    # two crowns 1.2 wide each, 2.4 together, round a trunk a fifth of a tile off their middle
-    grove = dict(kind='tree', parts=[part('tree', (4.6, 5), size=0.6), part('tree', (5.8, 5), size=0.6)], centre=(5, 5))
-    got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [grove])], [], lambda x, z: 0.0)[0]
+    # two crowns 1.1 wide each, 1.8 together, round a trunk a fifth of a tile off their middle: it moves to its middle, then shrinks whole
+    tree = dict(kind='tree', parts=[part('tree', (4.65, 5), size=0.55), part('tree', (5.35, 5), size=0.55)], centre=(4.8, 5))
+    got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [tree])], [], lambda x, z: 0.0)[0]
     k, (ax, az) = got['scale'], got['source']['at']
-    reach = max((ax - 4.0) * k, (6.4 - ax) * k, (az - 4.4) * k, (5.6 - az) * k)
-    assert k == 0.62 and reach <= 0.76, (k, ax, az, reach)
-    assert got['stretch'] == 1.613, "as tall as it was at full size: it narrows, it does not shrink"
+    reach = max((ax - 4.1) * k, (5.9 - ax) * k, (az - 4.45) * k, (5.55 - az) * k)
+    assert k == 0.83 and reach <= 0.76 and 'stretch' not in got, (k, ax, az, reach)
+
+
+def test_a_grove_is_planted_by_its_single_trees_and_a_tree_too_wide_gives_way_to_a_smaller_one():
+    fm = made_map(['X..'], tree_metatiles=[5])
+    fm['cells'] = [5, 0, 0]
+    ground = lambda x, z: 0.0
+    one = lambda x: [part('tree', (x, 5), ('a_tree_miki',), size=0.1), part('tree', (x + 0.02, 5), size=0.6)]
+    grove = dict(kind='tree', parts=one(3.0) + one(4.6) + one(6.2), centre=(4.6, 5))
+    got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [grove])], [], ground)[0]
+    assert got['scale'] == 1.0 and len(got['source']['parts']) == 2 and 'stretch' not in got, got
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.3)], centre=(5, 5))
+    small = dict(kind='tree', parts=[part('tree', (9, 9), size=0.5)], centre=(9, 9))
+    got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [wide, small])], [], ground)[0]
+    assert got['scale'] == 1.0 and got['source']['at'] == [9, 9], got
 
 
 def test_a_fill_tree_that_fits_stands_on_its_trunk_as_before_and_a_shadow_is_not_measured():

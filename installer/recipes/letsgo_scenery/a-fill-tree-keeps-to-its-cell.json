@@ -44,7 +44,7 @@
     "viridian_forest",
     "water_path"
   ],
-  "changes": "A tree planted on a blocked cell is measured whole, crown and all, and narrowed to a cell and a half",
+  "changes": "A tree planted on a blocked cell is measured whole: a grove is planted tree by tree, a wide tree gives way to a smaller one, and none shrinks under three quarters where a smaller one is there",
   "gains": "Trees beside a path no longer hang far over it",
   "at": "1.4.2"
 }
