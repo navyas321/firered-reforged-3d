@@ -117,7 +117,7 @@ def main(romfs):
                 by_bone[m['bones'][0]['name']] = d
         def make(name, source, make_piece):
             key = model_key(name)
-            held = model_records.kept(models, 'thing-' + key)
+            held = model_records.kept(models, 'lg-' + key)
             if held:
                 entries[key] = held
                 made.append(key)
@@ -140,7 +140,7 @@ def main(romfs):
             entry.pop('height', None)
             entry.pop('scale', None)
             entries[key] = entry
-            model_records.keep(models, 'thing-' + key, entry, [os.path.relpath(dst, models)])
+            model_records.keep(models, 'lg-' + key, entry, [os.path.relpath(dst, models)])
             made.append(key)
             print(key, 'size', info['size'])
         for name, bone in THINGS:

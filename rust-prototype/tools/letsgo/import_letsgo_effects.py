@@ -151,7 +151,7 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
         files[(name, form)] = stem
         if stem in saved:
             continue
-        held = model_records.kept(out_dir, 'picture-' + stem)
+        held = model_records.kept(os.path.dirname(out_dir), 'lg-picture-' + stem)
         if held:
             saved[stem] = held
             continue
@@ -167,7 +167,7 @@ def export_pictures(m, r, wanted, out_dir, seen, saved):
             img = shown(img, form)
         img.save(os.path.join(out_dir, stem + '.png'), compress_level=3)
         saved[stem] = dict(w=info['w'], h=info['h'])
-        model_records.keep(out_dir, 'picture-' + stem, saved[stem], [stem + '.png'])
+        model_records.keep(os.path.dirname(out_dir), 'lg-picture-' + stem, saved[stem], [os.path.basename(out_dir) + '/' + stem + '.png'])
     return files
 
 
@@ -260,7 +260,7 @@ def build(romfs, out_dir):
             for md in s['models']:
                 stem = os.path.splitext(os.path.basename(md['file']))[0]
                 if stem not in models and stem not in failed_models:
-                    held = model_records.kept(out_dir, 'effect-' + stem)
+                    held = model_records.kept(out_dir, 'lg-' + stem)
                     if held:
                         models[stem] = held
                         continue
@@ -270,7 +270,7 @@ def build(romfs, out_dir):
                         # incomplete (`complete` false) and the game must not draw it as if it were whole.
                         models[stem] = dict(file=f'models/{stem}.glb', source=md['file'], animation=md['animation'],
                                             complete=not gaps, textures_not_made=gaps)
-                        model_records.keep(out_dir, 'effect-' + stem, models[stem], [models[stem]['file']])
+                        model_records.keep(out_dir, 'lg-' + stem, models[stem], [models[stem]['file']])
                     except Exception as e:
                         failed_models.append(stem)
                         print('  model not made:', stem, type(e).__name__, e)
