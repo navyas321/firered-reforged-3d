@@ -786,6 +786,9 @@ mod tests {
             ("lonely", room("lonely", r#", "joins": [{"to": "good", "side": "east", "offset": [2, 0]}]"#), "both ways"),
             ("strange", file("strange", "moon", r#""..""#, ""), "no kind of zone"),
         ];
+        let mut bad = bad;
+        // Another layout of another size is its zone's fault too (the Trainer Tower's `forms`).
+        bad.push(("shifted", room("shifted", r#", "forms": {"doubles": {"cells": ["."]}}"#), "a height for every cell"));
         // The first listed, where the index starts, is a bad one; the good zone has a door to a bad one.
         let mut zones: Vec<(&str, String)> = bad.iter().map(|b| (b.0, b.1.clone())).collect();
         zones.push(("good", room("good", r#", "doors": [{"id": "good:door:0", "cells": [[1, 0]], "to": "odd", "arrive": [0, 0], "face": "north"}]"#)));
