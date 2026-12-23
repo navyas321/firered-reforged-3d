@@ -3,7 +3,7 @@ import anchors
 
 SIDES = {"north": (0, -1), "south": (0, 1), "west": (-1, 0), "east": (1, 0)}
 LEDGES = {"^": "north", "v": "south", ">": "east", "<": "west"}
-KINDS = {"person": "person", "trainer": "trainer", "item": "item", "a": "sign", "step": "trigger"}
+KINDS = {"person": "person", "trainer": "trainer", "item": "item", "a": "sign", "step": "trigger", "heal": "heal"}
 MODELS = {"iaigiri_tree": "cut_tree", "kairiki_rock": "boulder"}
 # FireRed: a ledge's metatile behaviour (MB_JUMP_EAST .. MB_JUMP_SOUTH) and a connection's side as world.json names it.
 FR_LEDGES = {0x38: (1, 0), 0x39: (-1, 0), 0x3A: (0, -1), 0x3B: (0, 1)}
