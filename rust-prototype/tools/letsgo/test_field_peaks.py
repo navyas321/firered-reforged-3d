@@ -87,3 +87,10 @@ def test_the_rooms_gate_starts_from_a_room_workers_measured_peak_not_from_the_fi
     assert gate.may_start(1, [Worker()], free=20 * 1024 ** 3) is False
     monkeypatch.setenv('FR3D_IMPORT_MEMORY', str(6 * 1024 ** 3))
     assert par.MemoryGate('rooms').may_start(1, [Worker()], free=10 * 1024 ** 3)
+
+
+def test_the_maps_the_follow_of_12_22_found_larger_have_their_wet_and_borders_figures():
+    """WET and BORDERS had been taken with the parse cache of that hour: four maps had none, and Route 2's passes held 1.25 and 1.5 GB more."""
+    import field_peaks
+    for m in ('route2', 'pewter', 'lavender', 'route7'):
+        assert m in field_peaks.WET and m in field_peaks.BORDERS, m
