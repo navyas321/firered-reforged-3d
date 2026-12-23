@@ -3,13 +3,20 @@ Without that word nothing here reads or writes anything: a developer's import in
 
 Rooms: a room is whole once its record is written, after all its files, by a temporary name and a rename. The record holds what the room adds to
 rooms.json and each file's size; a file that is gone or of another size means the room is made again.
-Maps: the keys the field importer already writes as each map's files are whole (map_keys.py)."""
+Maps: the keys the field importer already writes as each map's files are whole (map_keys.py).
+The steps after the maps (water, borders, walls) change the finished maps' files, so before them the whole made folder is copied into `.whole`
+beside them; a run that stopped inside those steps gets the copy back and runs them again.
+Models: record_model and read_model, the same record as a room's."""
 import json
 import os
+import shutil
 
 import map_keys
+import stopped
 
 RECORDS = '.made'
+WHOLE = '.whole'
+NOT_MAPS = (WHOLE, 'rooms', stopped.KEEP)      # top-level entries of the made folder the steps after the maps do not change
 
 
 def on():
@@ -30,6 +37,87 @@ def stage_done(carried, covered, keys, remade):
 
 def _path(dest, name):
     return os.path.join(dest, RECORDS, name + '.json')
+
+
+def record_model(folder, name, held, files):
+    """The record of one piece (a model, an effect, an item) whose files are all written. `held`: JSON of all it adds to its list, so the run that goes
+    on needs neither the game's files nor the work folder. `files`: every file it wrote, paths inside `folder`."""
+    try:
+        sizes = {f: os.path.getsize(os.path.join(folder, f)) for f in sorted(files)}
+    except OSError:      # a file it names that is not there: no record, so it is made again
+        return
+    os.makedirs(os.path.join(folder, RECORDS), exist_ok=True)
+    path = _path(folder, name)
+    with open(path + '.part', 'w', encoding='utf-8') as f:
+        json.dump({'made': held, 'sizes': sizes}, f)
+    os.replace(path + '.part', path)
+
+
+def read_model(folder, name):
+    """(held, its files) of a piece a run before finished, or None when its record is missing or unreadable, or a file does not agree with it."""
+    try:
+        with open(_path(folder, name), encoding='utf-8') as f:
+            got = json.load(f)
+        if any(os.path.getsize(os.path.join(folder, f)) != size for f, size in got['sizes'].items()):
+            return None
+        return got['made'], set(got['sizes'])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def _files(top):
+    """Every file under `top` that the steps after the maps may change, as paths with '/'."""
+    for folder, dirs, names in os.walk(top):
+        rel = os.path.relpath(folder, top)
+        if rel == '.':
+            dirs[:] = [d for d in dirs if d not in NOT_MAPS]
+        for n in names:
+            yield os.path.normpath(os.path.join(rel, n)).replace('\\', '/')
+
+
+def snapshot(dest):
+    """The made folder as it is, copied into `.whole`; the list of the copies and their sizes is written last, so a copy that stops is none."""
+    root = os.path.join(dest, WHOLE)
+    drop_snapshot(dest)
+    try:
+        sizes = {}
+        for f in _files(dest):
+            into = os.path.join(root, 'files', f)
+            os.makedirs(os.path.dirname(into), exist_ok=True)
+            shutil.copyfile(os.path.join(dest, f), into)      # a copy, not a link: some steps write a file in place
+            sizes[f] = os.path.getsize(into)
+        listed = os.path.join(root, 'sizes.json')
+        with open(listed + '.part', 'w', encoding='utf-8') as fh:
+            json.dump(sizes, fh)
+        os.replace(listed + '.part', listed)
+    except OSError as e:      # no room for it: the steps run as ever, and a stop inside them makes the maps again
+        print(f'field: no copy of the maps kept: {e}', flush=True)
+        drop_snapshot(dest)
+
+
+def restore(dest):
+    """Puts the made folder back as `snapshot` saw it. False, with nothing changed, when there is no copy or it does not agree with its list."""
+    root = os.path.join(dest, WHOLE, 'files')
+    try:
+        with open(os.path.join(dest, WHOLE, 'sizes.json'), encoding='utf-8') as fh:
+            sizes = json.load(fh)
+        if any(os.path.getsize(os.path.join(root, f)) != size for f, size in sizes.items()):
+            return False
+    except (OSError, ValueError, AttributeError):
+        return False
+    for f in [f for f in _files(dest) if f not in sizes]:
+        os.remove(os.path.join(dest, f))
+    # the list of maps not passed yet says 'passing' until it is put back, so it goes last: a stop in here puts everything back again
+    for f in sorted(sizes, key=lambda f: (f == map_keys.UNPASSED, f)):
+        into = os.path.join(dest, f)
+        os.makedirs(os.path.dirname(into), exist_ok=True)
+        shutil.copyfile(os.path.join(root, f), into + '.part')
+        os.replace(into + '.part', into)
+    return True
+
+
+def drop_snapshot(dest):
+    shutil.rmtree(os.path.join(dest, WHOLE), ignore_errors=True)
 
 
 def record(dest, name, made, files):
