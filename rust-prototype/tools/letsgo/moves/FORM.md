@@ -92,7 +92,12 @@ not give, or the reader does not know in that game, is left out.
 | `size`, `size_random` | `[x, y, z]`, and the share each may fall short |
 | `speed` | units a frame outward from its shape |
 | `push`, `direction` | Let's Go: units a frame along `direction` |
-| `gravity` | Brilliant Diamond: units a frame a frame downwards |
+| `fall` | `[x, y, z]` units a frame added to the speed each frame (falling, or rising) |
+| `drag` | Let's Go: the share of its speed a particle keeps each frame |
+| `spin`, `spin_random`, `spin_drag` | Let's Go: radians a frame, the width of the random part about it, the share kept each frame |
+| `blend` | how the picture is laid on: `over`, `add`, `subtract`, `screen`, `multiply` |
+| `bright` | the colour is multiplied by this (Let's Go: likely) |
+| `shape`, `arc` | born in a `point`, on a `circle`, in a `disc`, on a `sphere`, in a `ball`, on a `cylinder`, in a `drum`, on a `box`, in a `block`, on a `line` or `rectangle` (Brilliant Diamond also `hemisphere`, `cone`, `donut`), a `mesh`; `arc` radians of the round ones, when not the whole way |
 | `rotation`, `rotation_random`, `spin` | Brilliant Diamond: radians at birth, the share it may fall short, radians a frame |
 | `turn_random` | Let's Go: each particle starts turned by up to this many radians |
 | `radius`, `position_random` | how far about the emitter a particle is born, per axis; and a further scatter |
@@ -106,10 +111,11 @@ The pictures and their sheet of cells are read by `lg_particle.py` (Let's Go).
 ### Not read yet, and what that looks like in play
 | what | game | in play |
 |---|---|---|
-| falling (gravity) and air drag | Let's Go; drag in both | sparks and water drops fly straight and even where they arc down and slow |
-| the angle all start with, and turning over a life | Let's Go | particles that should spin as they fly stand still |
-| the shape particles are born in (ball, box, cone, ring) | both (only its radius) | a ring or a cone looks like a ball of the same size |
-| how the picture is laid on (adding light or covering), and the shader's second and third picture | both | fire and flashes look flat and darker; no moving grain in flames |
+| drag | Brilliant Diamond | sparks keep their speed |
+| the angle all particles of an emitter start with | Let's Go | a picture meant to lean stands straight |
+| turning over a life | Brilliant Diamond: only its largest, no range | all turn alike |
+| a cylinder's height, a hollow ball's or disc's thickness | both | a little thicker or thinner a cloud |
+| the shader's second and third picture, and distortion | both | no moving grain in flames, no heat shimmer |
 | the extra blocks of an emitter (random forces, pulls, fields: FRND, FSPN, FMAG, ...) | Let's Go | less jitter and swirl |
 | child emitters and emitters that start on another's particles | both | trails of sparks behind sparks are missing |
 | spacing of an emitter that fires as it travels | Let's Go | a trail may be thinner or thicker than the game's |
