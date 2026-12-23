@@ -505,6 +505,15 @@ def place(zone, pieces, log):
             stood.update((spot['model'], *c) for c in cells)
             at = [[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5] for x, z in cells]
         out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])) for a in at]
+    for door in zone.get('doors', []):      # a door's leaf, where the zone file names one: the piece says whose it is, so the game can open it
+        leaf = door.get('leaf')
+        made = leaf and pieces.piece(leaf['model'])
+        if leaf and made is None:
+            log('world: %s: no model %s, its door has no leaf' % (door['id'], leaf['model']))
+        if made:
+            uri, pictures, _ = made
+            files.update([uri], pictures)
+            out.append(dict(model=uri, at=leaf['at'], turn=leaf['turn'], scale=[1, 1, 1], door=door['id']))
     return out, files
 
 

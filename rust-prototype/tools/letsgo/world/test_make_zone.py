@@ -285,3 +285,15 @@ def test_a_clump_of_tall_grass_stands_on_every_cell_of_its_patch(tmp_path, monke
     assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
     placed = json.loads((world / 'models' / 'A.json').read_text())['pieces']
     assert [p['at'] for p in placed] == [[0.5, 0.0, 0.5], [1.5, 1.0, 0.5], [2.5, 2.0, 0.5]]      # each cell once, on its floor
+
+
+def test_a_door_s_leaf_stands_as_a_piece_that_names_its_door(tmp_path, monkeypatch):
+    model, settings, _ = made_up()
+    monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), folder(tmp_path / 'tex', brick=(1, 2, 3, 255))))
+    world = tmp_path / 'world'
+    (world / 'zones').mkdir(parents=True)
+    doors = [dict(id='A:door:0', leaf=dict(model='made_door01.gfbmdl', at=[2.5, 0.0, 2.7], turn=90.0)), dict(id='A:door:1')]
+    (world / 'zones' / 'A.json').write_text(json.dumps(dict(origin=[0, 0], width=4, height=4, doors=doors)))
+    assert make_zone.make_world('no romfs', str(world), str(tmp_path), log=lambda line: None) == ['A']
+    leaf, = json.loads((world / 'models' / 'A.json').read_text())['pieces']
+    assert (leaf['door'], leaf['at'], leaf['turn'], leaf['scale']) == ('A:door:0', [2.5, 0.0, 2.7], 90.0, [1, 1, 1])
