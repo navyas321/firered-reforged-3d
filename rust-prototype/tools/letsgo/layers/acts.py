@@ -75,6 +75,34 @@ def grass(place, zone, walked, pairs):
     return out
 
 
+# FireRed's forced water: MB_WATERFALL and the four currents (metatile_behaviors.h), by the way the game carries a surfer there
+CURRENTS = {0x13: "waterfall", 0x50: "east", 0x51: "west", 0x52: "north", 0x53: "south"}
+
+
+def currents(place, rows, part=None):
+    """A made cell has no behaviour: FireRed's water, stretched from end to end over the zone's (or its part's), says the way of each
+    water cell. -> [[x, z, way]]."""
+    width = len(place["tiles"][0])
+    ways = {(i % width, i // width): CURRENTS[b] for i, b in enumerate(place["behaviors"]) if b in CURRENTS}
+    theirs = {(i % width, i // width) for i, t in enumerate(place.get("terrains") or ()) if t == 2} | set(ways)
+    x0, z0, x1, z1 = part or (0, 0, max(map(len, rows)), len(rows))
+    ours = [(x, z) for z in range(z0, min(z1, len(rows))) for x in range(x0, min(x1, len(rows[z]))) if rows[z][x] == "~"]
+    if not ways or not ours:
+        return []
+    out = []
+    low = [min(c[k] for c in ours) for k in (0, 1)]
+    size = [max(c[k] for c in ours) - low[k] + 1 for k in (0, 1)]
+    start = [min(c[k] for c in theirs) for k in (0, 1)]
+    span = [max(c[k] for c in theirs) - start[k] + 1 for k in (0, 1)]
+    for cell in ours:
+        at = tuple(start[k] + int((cell[k] - low[k] + 0.5) * span[k] / size[k]) for k in (0, 1))
+        if at not in theirs:  # FireRed's ground there: the nearest of its water
+            at = min(theirs, key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+        if at in ways:
+            out.append([cell[0], cell[1], ways[at]])
+    return out
+
+
 def land(place, rows, cells, part=None):
     """FireRed land with something on it where Let's Go has open sea (no FireRed thing is dropped, R15): each islet of FireRed's in its own
     shape, round the plan cell of a thing on it, else as far between the zone's (or its part's) ends as it lies between FireRed's.

@@ -32,3 +32,21 @@ def test_any_other_door_is_made_in_the_wall_where_firereds_stood_from_what_is_an
     fr["npcs"] = [{"local_id": 1, "at": [6, 4]}]
     made = doors.lay(fr, {"walked": ROOM}, p, {"warp:8,1": []}, {"npc:1": (6, 4)})
     assert p.cells["warp:8,1"] == (8, 2) and made[0]["cell"] == (8, 2) and p.unplaced == []
+
+
+def test_the_two_ends_of_a_way_take_let_s_go_s_door_together():
+    """Route 16's gate: the road's lower door kept Let's Go's door and the house's upper one did, so the upper way put one out below
+    and the Fly house was never reached."""
+    def warps(*pairs):
+        return {"warps": [{"at": list(a), "map": m, "to": list(b)} for a, m, b in pairs]}
+
+    fr = {"road": dict(warps(((0, 0), "gate", (1, 0)), ((0, 9), "gate", (1, 9))), connections=[{"map": "x"}]),
+          "gate": warps(((1, 0), "road", (0, 0)), ((1, 9), "road", (0, 9)))}
+    road = ("road", {"warp:0,9": (5, 5), "warp:0,0": (5, 1)}, [{"cell": (5, 1), "to": "gate", "event": "warp:0,0"}])
+    gate = ("gate", {"warp:1,0": (2, 2), "warp:1,9": (3, 3)}, [{"cell": (3, 3), "to": "road", "event": "warp:1,9"}])
+    doors.agree([road, gate], fr)
+    assert gate[1] == {"warp:1,9": (2, 2), "warp:1,0": (3, 3)} and gate[2] == [{"cell": (3, 3), "to": "road", "event": "warp:1,0"}]
+    assert road[1] == {"warp:0,9": (5, 5), "warp:0,0": (5, 1)} and road[2][0]["event"] == "warp:0,0"
+    was = [dict(gate[1]), list(road[2])]
+    doors.agree([road, gate], fr)
+    assert [dict(gate[1]), list(road[2])] == was, "ways that agree are left"

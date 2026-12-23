@@ -116,3 +116,65 @@ def test_land_the_layer_makes_in_the_sea_is_reached_by_surf_and_walked():
     layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}, "land": [[2, 0], [3, 0]]}]
     assert (2, 0) in held.plan_world(maps, zones, layers, {"surf"})[0]["z"][0]
     assert (2, 0) in held.plan_world(maps, zones, layers, set())[0]["z"][0] and (1, 0) not in held.plan_world(maps, zones, layers, set())[0]["z"][0]
+
+
+def test_firered_s_own_counter_is_talked_across_too():
+    """51 places read as reached before FireRed, which talks across its counters: its nurses and clerks were never reached."""
+    maps = {"a": place("a", [".#."], npcs=[thing(1, 2, 0, "OBJ_EVENT_GFX_NURSE")])}
+    maps["a"]["behaviors"][1] = 0x80
+    maps["a"]["npcs"][0]["at"] = [2, 0]
+    maps["a"]["tiles"] = [[0] * 3]
+    maps["a"]["cells"] = [0, 0x400, 0x400]
+    zones = {"z": zone("z", ["..."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_trigger_buried_in_its_guard_s_wide_line_is_met_at_the_line():
+    """Route 22's gate: the plan's line is two cells deep, FireRed's own cell of it is met from beside at the start."""
+    guard = {"at": [2, 0], "script": "X_EventScript_GuardTriggerLeft"}
+    maps = {"a": place("a", ["..."], coords=[guard])}
+    zones = {"z": zone("z", ["...."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"trigger:2,0": [3, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0], [3, 0]]}]}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_trigger_of_a_line_is_met_only_on_its_own_share_of_it():
+    """The game fires cell k of a line of n cells with event k * events // n (world_layer.rs lay_actors)."""
+    guards = [{"at": [x, 0], "script": "X_EventScript_GuardTriggerLeft"} for x in (1, 2)]
+    maps = {"a": place("a", ["..."], coords=guards)}
+    zones = {"z": zone("z", ["..#.."])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"trigger:1,0": [2, 0], "trigger:2,0": [3, 0]},
+               "triggers": [{"events": ["trigger:1,0", "trigger:2,0"], "cells": [[1, 0], [3, 0]]}]}]
+    earlier, later = run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))])
+    assert ("a", "trigger:1,0") not in later and ("a", "trigger:2,0") in later
+
+
+def test_a_counter_is_talked_across_when_the_side_cell_of_the_keeper_is_shut_in():
+    """One Island's center: the nurse's side cell is walked and walled in; the game still reaches her across the counter."""
+    maps = {"a": place("a", ["....."], npcs=[thing(1, 4, 0, "OBJ_EVENT_GFX_NURSE")])}
+    zones = {"z": zone("z", [".#..#"])}
+    layers = [{"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0]}}]
+    assert run(maps, zones, layers, [("a", (0, 0)), ("z", (0, 0))]) == ({}, {})
+
+
+def test_a_current_the_layer_lays_carries_one_way_on_the_plan():
+    """Seafoam's B4F: with no current on the plan, one surfed down to the lower ladders against FireRed's."""
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", ["~~~."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"npc:1": [3, 0]}, "currents": [[1, 0, "west"]]}
+    grids = held.plan_world(maps, zones, [layer], {"surf"})[0]["z"]
+    assert (3, 0) not in held.anchors.distances(grids[0], (0, 0), grids[1])
+    assert (0, 0) in held.anchors.distances(grids[0], (3, 0), grids[1])
+    falls = dict(layer, currents=[[1, 0, "waterfall"]])
+    for have, up in (({"surf"}, False), ({"surf", "waterfall"}, True)):
+        grids = held.plan_world(maps, {"z": zone("z", [".", "~", "~"])}, [dict(falls, currents=[[0, 1, "waterfall"]])], have)[0]["z"]
+        assert ((0, 0) in held.anchors.distances(grids[0], (0, 2), grids[1])) is up
+
+
+def test_a_ledge_the_layer_lays_is_jumped_one_way_on_the_plan():
+    maps = {"a": place("a", ["..."], npcs=[thing(1, 2, 0)])}
+    zones = {"z": zone("z", [".", ".", "."])}
+    layer = {"zone": "z", "firered": "a", "cells": {}, "blocked": [{"cell": [0, 1], "what": "fence"}], "acts": [{"cell": [0, 1], "behavior": 0x3B}]}
+    grids = held.plan_world(maps, zones, [layer], set())[0]["z"]
+    assert (0, 2) in held.anchors.distances(grids[0], (0, 0), grids[1]) and (0, 0) not in held.anchors.distances(grids[0], (0, 2), grids[1])

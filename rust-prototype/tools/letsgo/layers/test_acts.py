@@ -136,3 +136,16 @@ def test_a_thing_firered_has_on_dry_land_never_stands_on_water():
     cells = {"npc:1": (4, 4), "npc:2": (6, 5), "npc:3": (1, 5)}
     acts.ashore(place, cells, rows, {(0, 5), (1, 5)})
     assert cells == {"npc:1": (0, 5), "npc:2": (6, 5), "npc:3": (1, 5)}
+
+
+def test_firered_s_currents_and_waterfall_lie_on_the_zone_s_water_as_they_lie_in_its_own():
+    """Seafoam: the made floors had no current at all. FireRed's water, stretched over the zone's, says each water cell's way."""
+    place = sea({}, [])
+    width, height = len(place["tiles"][0]), len(place["tiles"])
+    place["behaviors"] = [{(0, 0): 0x52, (1, 0): 0x50, (0, 1): 0x13}.get((i % width, i // width), 0) for i in range(width * height)]
+    place["terrains"] = [2 if (i % width, i // width) in {(0, 0), (1, 0), (0, 1), (1, 1)} else 0 for i in range(width * height)]
+    rows = ["    "] + [" ~~~~", " ~~~~", " ~~~.", " ~~~~"]
+    got = {(x, z): way for x, z, way in acts.currents(place, rows)}
+    assert got[(1, 1)] == got[(2, 2)] == "north" and got[(3, 1)] == got[(4, 2)] == "east" and got[(1, 3)] == got[(2, 4)] == "waterfall"
+    assert (4, 4) not in got and (4, 3) not in got, "still water has no way, and nothing lies on ground"
+    assert acts.currents(dict(place, behaviors=[0] * width * height), rows) == []

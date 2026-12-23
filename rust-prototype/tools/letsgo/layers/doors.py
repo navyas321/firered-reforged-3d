@@ -34,3 +34,31 @@ def lay(place, zone, plan, arrivals, ats, side=None):
             made.append({"cell": cell, "to": to, "event": ident})
         plan.unplaced.remove(ident)
     return made
+
+
+def agree(places, firered):
+    """A way's two ends take Let's Go's door together, by FireRed's own warp table: a door that is Let's Go's on one side arrives where Let's
+    Go's door arrives, so both ends must give it to the same pair of warps. Where a place's made door leads to a warp on Let's Go's door there,
+    while another of its warps to that place holds Let's Go's door here and leads to a made one, the two change cells.
+    `places`: [(FireRed id, {event: cell}, made doors)], a place cut in two twice. Rooms change before the open maps. Changes them.
+    -> [(FireRed id, event, event)] changed."""
+    named = lambda at: "warp:%d,%d" % tuple(at)
+    made = {(name, door["event"]) for name, _, doors_made in places for door in doors_made}
+    changed = []
+    for name, cells, doors_made in sorted(places, key=lambda p: (bool(firered[p[0]].get("connections")), p[0])):
+        warps = {named(w["at"]): (w["map"], named(w.get("to") or (0, 0))) for w in firered[name].get("warps", [])}
+        for door in doors_made:
+            mine = door["event"]
+            to, theirs = warps.get(mine, (None, None))
+            if (name, mine) not in made or (to, theirs) in made:
+                continue
+            other = next((b for b, (m, a) in sorted(warps.items()) if m == to and b in cells and (name, b) not in made and (to, a) in made
+                          and cells[b] != cells.get(mine)), None)
+            if other:
+                cells[mine], cells[other] = cells[other], cells[mine]
+                door["event"] = other
+                made.remove((name, mine))
+                made.add((name, other))
+                changed.append((name, mine, other, cells))
+    return changed
+
