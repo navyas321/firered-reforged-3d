@@ -108,14 +108,19 @@ fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
     for r in table["recipes"].as_array()? {
         let (Some(group), Some(folder), Some(rows)) = (r["group"].as_str(), r["folder"].as_str(), r["rows"].as_array()) else { continue };
         let folder = folder.strip_prefix("assets/").unwrap_or(folder);
-        let Ok(text) = std::fs::read_to_string(assets.join(folder).join("import.json")) else { continue };
-        let notes: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        let Some(note) = notes.as_array().into_iter().flatten().find(|n| n["group"] == group) else { continue };
+        let noted = |folder: &str, group: &str| {
+            let text = std::fs::read_to_string(assets.join(folder).join("import.json")).ok()?;
+            serde_json::from_str::<serde_json::Value>(&text).ok()?.as_array()?.iter().find(|n| n["group"] == group).cloned()
+        };
+        // 2.0.0's made world has no note in an install made before it: with Let's Go's scenery there, it holds none of its rows
+        // (Setup's own rule, notes.rs ADDED_LATER).
+        let Some(note) = noted(folder, group).or_else(|| (group == "letsgo_world" && noted("letsgo", "letsgo_scenery").is_some()).then(Default::default)) else { continue };
         let have = note["recipe"].as_u64().unwrap_or(0);
         let held: Vec<&str> = note["rows"].as_array().into_iter().flatten().filter_map(|id| id.as_str()).collect();
         // A newer version's import (a number past the last one, or a row this table does not list): no line for it.
+        // (A group born after the numbering stopped has no numbered row: its frozen number is its last one, as Setup reads it.)
         let last = rows.iter().filter_map(|row| row["was"].as_u64()).max().unwrap_or(0);
-        if have > last || held.iter().any(|id| !rows.iter().any(|row| row["id"] == *id)) {
+        if have > last.max(r["recipe"].as_u64().unwrap_or(1)) || held.iter().any(|id| !rows.iter().any(|row| row["id"] == *id)) {
             continue;
         }
         // In the table's order, which is the order the rows were added in.
@@ -327,6 +332,22 @@ mod tests {
             let gain = line.trim_start_matches("This version can add ").split(" from your own game files").next().unwrap().to_string();
             assert!(both.contains(&gain), "{g}'s gain is in {both}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2.0.0 started without the made world (its files moved, or its stage did not finish): the line names it, though no note does.
+    #[test]
+    fn the_line_names_the_made_world_an_install_with_lets_go_lacks() {
+        let table: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
+        let dir = TestPath::new(format!("fr3d-world-line-{}", test_run_id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_notes(&dir, &table, &|g, _| whole(&table, g));
+        std::fs::remove_file(dir.join("letsgo/world/import.json")).unwrap();
+        let line = still_missing(&dir).expect("the world is missing");
+        assert!(line.contains("Let's Go's whole Kanto"), "{line}");
+        std::fs::remove_file(dir.join("letsgo/import.json")).unwrap();
+        assert_eq!(still_missing(&dir), None, "no Let's Go scenery: the world is the player's to add");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,6 +1,7 @@
 """The plan checks of design 2.0.0, section 4 (test 2), for one FireRed place laid on its zone: what is wrong, one line each, or nothing.
 Not checked here: the ends of scripted walks (walks.lay checks them) and a door's two ends across zones (with the zone's form)."""
 import anchors
+import zone_form
 
 BLOCKS = ("cut_tree", "boulder")
 FACES = {"MOVEMENT_TYPE_FACE_UP": (0, -1), "MOVEMENT_TYPE_FACE_DOWN": (0, 1), "MOVEMENT_TYPE_FACE_LEFT": (-1, 0), "MOVEMENT_TYPE_FACE_RIGHT": (1, 0)}
@@ -48,11 +49,43 @@ def mute(place):
     return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if n.get("script") == "0x0" and not int(n.get("trainer_sight") or 0)}
 
 
+def felled(place, line):
+    """A road block's scene is a way's only while the way round it is shut: FireRed's cut trees then stand (Viridian's north road)."""
+    scripts = {tuple(c["at"]): c.get("script") or "" for c in place.get("coords", [])}
+    if not any("RoadBlocked" in scripts.get(tuple(e["at"]), "") for e in line):
+        return set()
+    return {tuple(n["at"]) for n in place.get("npcs", []) if str(n.get("graphics", "")).endswith("_CUT_TREE")}
+
+
+def _road(place, line):
+    """The man of a road block is put down by a script (world.json has him elsewhere): the block is the whole straight run of
+    walked cells through its trigger, the shortest one whose shutting parts the place."""
+    if len(line) != 1 or not any("RoadBlocked" in (c.get("script") or "") for c in place.get("coords", []) if tuple(c["at"]) == tuple(line[0]["at"])):
+        return set()
+    walked = zone_form.fr_grid(place)[0] - felled(place, line)
+    cell = tuple(line[0]["at"])
+
+    def parts(shut):
+        left = walked - shut
+        return bool(left) and len(anchors.distances(left, min(left), {})) < len(left)
+
+    runs = []
+    for dx, dy in ((1, 0), (0, 1)):
+        run = {cell}
+        for way in (1, -1):
+            x, y = cell
+            while (x + dx * way, y + dy * way) in walked:
+                x, y = x + dx * way, y + dy * way
+                run.add((x, y))
+        runs.append(run)
+    return next((r for r in sorted(runs, key=len) if not parts({cell}) and parts(r)), set())
+
+
 def closers(place, line):
     """FireRed's cells a trigger line closes: its own, and those of the people standing at it (Pewter's guide in the way's fourth cell)."""
     own = {e["at"] for e in line}
     by = {tuple(n["at"]) for n in place.get("npcs", []) if any(abs(n["at"][0] - x) + abs(n["at"][1] - y) == 1 for x, y in own)}
-    return own | (by if line[0]["kind"] == "trigger" else set())
+    return own | (by | _road(place, line) if line[0]["kind"] == "trigger" else set())
 
 
 def near(place, plan, ways_on, fr_walked, fr_shut, fr_entrance, entrance, fr_ledges):

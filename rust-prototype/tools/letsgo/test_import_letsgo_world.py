@@ -47,6 +47,22 @@ def test_the_reader_then_the_layers_then_the_maker_and_no_work_folder_left(tmp_p
     assert not [line for line in said if line.startswith('STOPPED')]
 
 
+def test_the_world_is_marked_whole_only_when_the_run_went_through(tmp_path):
+    out = game(tmp_path)
+    mark = os.path.join(out, 'world', 'whole')
+    stage.make('romfs', out, say=lambda line: None, steps=fakes([]))
+    assert os.path.isfile(mark)
+
+    def stops(world, data, say):
+        assert not os.path.exists(mark), 'taken away before anything of the world is written anew'
+        raise MemoryError()
+    steps = list(fakes([]))
+    steps[2] = stops
+    with pytest.raises(MemoryError):
+        stage.make('romfs', out, say=lambda line: None, steps=tuple(steps))
+    assert not os.path.exists(mark)
+
+
 def test_a_zone_refused_is_named_as_setup_names_a_stopped_map(tmp_path):
     said = []
     lines = ['world: b refused: ValueError: no floor', 'world: c made (1 files, 0 objects placed)']
@@ -275,4 +291,5 @@ def test_the_places_an_update_s_row_names_are_made_again_and_no_others(tmp_path,
 def test_a_run_of_the_world_ends_by_counting_what_is_walked_over_nothing(tmp_path):
     said = []
     stage.make('romfs', game(tmp_path), say=said.append, steps=fakes([], []))
-    assert said[-2:] == ['world: walked cells with nothing drawn under them: 0 in all', 'world: land walked with only water under it: 0 in all']
+    assert said[-3:] == ['world: walked cells with nothing drawn under them: 0 in all', 'world: land walked or not with no land drawn under it: 0 in all',
+                        'world: zones the game would refuse or choke on: 0']

@@ -2582,8 +2582,13 @@ pub(super) fn on_the_field(map: &firered_native_prototype::Map) -> bool {
 /// The arena a made zone's battle is fought in, None for the far set drawn in the game's own shapes.
 pub(super) fn made_arena(map: &firered_native_prototype::Map, cell: usize, surfing: bool, made: impl Fn(&str) -> bool) -> Option<String> {
     let ground = map.arenas.at(cell, surfing).filter(|n| made(n)).or_else(|| map.arenas.other.as_deref().filter(|n| made(n)));
-    // Out of doors with neither made: grass. A room or a cave then takes its far set, never grass under a roof.
-    ground.or_else(|| (far_set(map) == FarSet::Outdoor && made("btl_N_grass")).then_some("btl_N_grass")).map(str::to_string)
+    // Neither made: Let's Go's nearest of the place's kind that is (never grass under a roof). None of those: the far set.
+    let kin: &[&str] = match far_set(map) {
+        FarSet::Outdoor => &["btl_N_grass", "btl_N_road"],
+        FarSet::Room => &["btl_N_indoorB", "btl_N_house", "btl_N_indoorD"],
+        FarSet::Cave => &["btl_N_cave", "btl_N_caveH", "btl_N_mountain"],
+    };
+    ground.or_else(|| kin.iter().copied().find(|n| made(n))).map(str::to_string)
 }
 
 /// Holds the reveal of the stage until every scene of it is in (or has failed: a battle never waits for a file that will not come).
@@ -3033,6 +3038,23 @@ mod tests {
         assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass", "btl_N_road"]).as_deref(), Some("btl_N_road"), "the ground's is not made");
         assert_eq!(arena("MAP_TYPE_ROUTE", 0, false, &["btl_N_grass"]).as_deref(), Some("btl_N_grass"), "out of doors never the walls");
         assert_eq!(arena("MAP_TYPE_INDOOR", 0, false, &["btl_N_grass"]), None, "a room takes its far set, never grass");
+    }
+
+    /// Setup leaves out an arena it could not make: a place whose own are missing is fought in Let's Go's nearest of its kind that is
+    /// there, a room in a room's, a cave in a cave's, and only with none of those in the game's drawn far set.
+    #[test]
+    fn a_place_whose_arena_is_not_made_takes_the_nearest_of_its_kind() {
+        let arena = |kind: &str, made: &[&str]| {
+            let mut map = firered_native_prototype::Map::empty("place", vec![".".into()], firered_native_prototype::Cell(0, 0));
+            (map.map_type, map.indoor, map.heights) = (kind.into(), kind == "MAP_TYPE_INDOOR", vec![0.]);
+            map.arenas = firered_native_prototype::Arenas { names: vec![String::new(), "btl_N_nibi".into()], cells: vec![1], water: None, other: Some("btl_N_tokiwa".into()) };
+            made_arena(&map, 0, false, |n| made.contains(&n))
+        };
+        assert_eq!(arena("MAP_TYPE_INDOOR", &["btl_N_grass", "btl_N_cave", "btl_N_indoorB"]).as_deref(), Some("btl_N_indoorB"));
+        assert_eq!(arena("MAP_TYPE_INDOOR", &["btl_N_grass", "btl_N_house"]).as_deref(), Some("btl_N_house"), "the next room");
+        assert_eq!(arena("MAP_TYPE_UNDERGROUND", &["btl_N_grass", "btl_N_indoorB", "btl_N_cave"]).as_deref(), Some("btl_N_cave"));
+        assert_eq!(arena("MAP_TYPE_UNDERGROUND", &["btl_N_grass", "btl_N_mountain"]).as_deref(), Some("btl_N_mountain"), "rock, not grass");
+        assert_eq!(arena("MAP_TYPE_ROUTE", &["btl_N_cave", "btl_N_road"]).as_deref(), Some("btl_N_road"), "grass not made: the road");
     }
 
     /// A made gym or cave is fought in its arena with no sky over it.

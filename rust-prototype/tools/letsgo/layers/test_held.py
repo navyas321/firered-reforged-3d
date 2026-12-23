@@ -1,3 +1,5 @@
+import anchors
+import checks
 import close
 import held
 
@@ -269,3 +271,65 @@ def test_a_puzzle_s_boulder_holds_no_gap_either():
     assert held.holders(holed, "strength", cells) == ["npc:1"]
     holed["behaviors"][5] = 0x66
     assert held.holders(holed, "strength", cells) == []
+
+
+def test_a_line_s_cell_on_firered_s_wall_is_judged_by_crossing_not_as_a_thing_reached():
+    """A guard's line runs on into FireRed's walls (Route 23): those cells lie on Let's Go's floor, and the line is leaked only when crossed."""
+    coords = [{"at": [2, y], "script": "X_EventScript_CascadeBadgeGuard"} for y in (0, 1)]
+    maps = {"a": place("a", [".....", "##.##"], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=coords)}
+    zones = {"z": zone("z", [".....", "....."])}
+    cells = {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0], "trigger:2,1": [2, 1]}
+    maps["a"]["cells"][7] = 0x400  # (the row under the line: no floor on FireRed's side either)
+    layer = {"zone": "z", "firered": "a", "cells": cells, "triggers": [{"events": ["trigger:2,0", "trigger:2,1"], "cells": [[2, 0], [2, 1]]}]}
+    assert held.leaks(maps, zones, [layer], {}) == {} and held.story_leaks(maps, zones, [layer]) == []
+
+
+def test_a_guard_s_line_met_from_its_far_side_is_no_thing_reached_ahead():
+    """Pewter's guide: the line's own cells are the line; whether one gets past it is judged by crossing (story_leaks)."""
+    maps = {"a": place("a", ["...#."], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}], coords=[{"at": [2, 0], "script": "X_EventScript_GymGuideTrigger"}])}
+    zones = {"z": zone("z", ["....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "trigger:2,0": [2, 0]}, "triggers": [{"events": ["trigger:2,0"], "cells": [[2, 0]]}]}
+    assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_guard_reached_is_no_leak_in_himself_only_what_lies_behind_him():
+    """Saffron: the Rocket at Silph's door is met before Silph is done, as in FireRed from his own side."""
+    guard = {"local_id": 1, "at": [2, 0], "graphics": "OBJ_EVENT_GFX_BOY", "flag": "FLAG_HIDE_SAFFRON_ROCKETS"}
+    maps = {"a": place("a", ["...#."], npcs=[guard], warps=[{"at": [0, 0], "map": "b"}, {"at": [4, 0], "map": "b"}])}
+    zones = {"z": zone("z", ["....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "warp:4,0": [4, 0], "npc:1": [2, 0]}}
+    assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_thing_behind_a_tree_is_parted_from_the_only_way_when_let_s_go_is_wider():
+    """Celadon Gym: one door, the tree fills FireRed's aisle and not Let's Go's, so the Leader was walked to past it."""
+    tree = thing(1, 2, 0, "OBJ_EVENT_GFX_CUT_TREE")
+    maps = {"a": place("a", ["....."], npcs=[tree, thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": zone("z", [".....", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [2, 0], "npc:2": [4, 0]}}
+    cases = []
+    assert held.leaks(maps, zones, [layer], {}, cases) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}
+    assert close.widen(cases) == []
+    assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_thing_one_hops_to_round_the_tree_is_parted_too():
+    """Celadon Gym: Let's Go's ledge took one down to the Leader without the tree."""
+    tree = thing(1, 1, 0, "OBJ_EVENT_GFX_CUT_TREE")
+    maps = {"a": place("a", ["....."], npcs=[tree, thing(2, 4, 0)], warps=[{"at": [0, 0], "map": "b"}])}
+    zones = {"z": zone("z", [".....", "v###.", "....."])}
+    layer = {"zone": "z", "firered": "a", "cells": {"warp:0,0": [0, 0], "npc:1": [1, 0], "npc:2": [4, 0]}}
+    cases = []
+    assert held.leaks(maps, zones, [layer], {}, cases) == {("a", "cut"): ["warp:0,0 reaches npc:2"]}
+    close.widen(cases)
+    assert held.leaks(maps, zones, [layer], {}) == {}
+
+
+def test_a_road_block_whose_man_a_script_places_shuts_the_whole_way():
+    """Viridian: the old man is put down by a script, so one trigger cell parted nothing and Let's Go's north road stayed open."""
+    tree = thing(1, 5, 1, "OBJ_EVENT_GFX_CUT_TREE")
+    block = {"at": [3, 1], "script": "X_EventScript_RoadBlocked"}
+    maps = {"a": place("a", ["......", "#...#.", "......"], npcs=[tree], coords=[block])}
+    [line] = [l for l in checks._lines(anchors.events(maps["a"])) if l[0]["kind"] == "trigger"]
+    assert checks.closers(maps["a"], line) == {(1, 1), (2, 1), (3, 1)} and checks.felled(maps["a"], line) == {(5, 1)}
+    assert not any(y == 0 for _, y in anchors.distances(held.fr_world(maps, {}, set())[0]["a"][0], (0, 2), {}))

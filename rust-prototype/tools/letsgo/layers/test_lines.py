@@ -208,3 +208,13 @@ def test_two_lines_of_one_place_never_share_a_cell():
     got = lines.lay(fr, zone([]), anchors.Anchored(cells, {}, []), room(), (0, 7), (0, 7))
     first, second = [set(line["cells"]) for line in got]
     assert not first & second and first and second, got
+
+
+def test_a_step_before_a_door_is_the_step_before_that_door():
+    """Viridian's locked gym: the one step below its door was laid across another house's door, a street that parted the same."""
+    fr = place(signs=[{"at": [3, 1]}], warps=[{"at": [3, 1], "map": "b"}], coords=[{"at": [3, 2], "type": "trigger"}])
+    walked = {(3, 1), (3, 2)} | {(x, y) for x in range(8) for y in range(3, 8)}
+    plan = anchors.Anchored({"warp:3,1": (6, 1), "sign:3,1": (7, 4), "trigger:3,2": (2, 3)}, {}, [])
+    got = lines.lay(fr, zone([], walked=wall({2})), plan, walked, (0, 7), (0, 7))
+    assert got[0]["cells"] == [(6, 0), (5, 1), (7, 1), (6, 2)], got
+    assert plan.cells["sign:3,1"] == (6, 1), "the sign on the door stays on the door"

@@ -168,6 +168,23 @@ def _rewalk(layer, actor, was, to, floor):
     return bool(new)
 
 
+DOORWAY = 3  # the widest straight run of floor between walls a door is made for
+LOOSE = 4000  # a door's cell with no wall near beside it weighs as much as four in a doorway
+
+
+def in_a_gap(cell, floor):
+    """Whether walls stand at both ends of the floor's straight run through `cell`, one way or the other, a door's width apart."""
+    for dx, dy in ((1, 0), (0, 1)):
+        run = 1
+        for way in (1, -1):
+            x, y = cell[0] + way * dx, cell[1] + way * dy
+            while (x, y) in floor and run <= DOORWAY:
+                run, x, y = run + 1, x + way * dx, y + way * dy
+        if run <= DOORWAY:
+            return True
+    return False
+
+
 def widen_one(case):
     """One gate of one place: the ways FireRed keeps apart are parted on the plan, then each thing stands on its own side.
     -> ["why it is left"]."""
@@ -202,6 +219,8 @@ def widen_one(case):
         weight = {c: 1 if shut_for_good(c) else 1000 for c in near - stay}
     else:
         weight = {c: 1000 + min(abs(c[0] - x) + abs(c[1] - y) for x, y in now) for c in near - stay}  # fewest cells, then nearest the gate
+    if take and case.get("gate") == case["kind"]:  # doors: where the plan has walls beside them
+        weight = {c: w + (0 if in_a_gap(c, case["floor"]) else LOOSE) for c, w in weight.items()}
     pads = case.get("pads", ())
     through = set()  # walks between ways FireRed joins that the fewest cells would part: no cut takes them
     for _ in range(4):
@@ -236,6 +255,9 @@ def widen_one(case):
                 x, y = layer["cells"][ident]
                 beyond = others | ({(x, y), *((x + dx, y + dy) for dx, dy in STEPS)} & floor)
                 wider = cut(floor - more, mine, beyond, {c: w for c, w in free.items() if abs(c[0] - x) + abs(c[1] - y) > 1}, pads)
+                if wider is None and take and not reaching:  # behind the gate from every way, and the gate's own cells are not between
+                    far = {c: 1000 + min(abs(c[0] - a) + abs(c[1] - b) for a, b in now) for c in floor - at_ways - stay - through if abs(c[0] - x) + abs(c[1] - y) > 1}
+                    wider = cut(floor - more, mine, beyond, far, pads)
                 if wider is not None:
                     others, got = beyond, wider
             more |= got
@@ -373,6 +395,27 @@ def _orphans(case, before, after, was):
     return out
 
 
+def prune(case, added):
+    """A door stands only where it shuts something: of the gate cells the widening `added`, one whose opening lets no way walk anywhere
+    new is no door (a lone CARD KEY leaf in open floor), and goes."""
+    layer, pads = case["layer"], case.get("pads", ())
+    at = [set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells)) for cells in case["ways"].values()]
+
+    def reach():
+        open_floor = case["floor"] - _shut(case, layer)
+        return [_flood(open_floor, cells & open_floor, pads) for cells in at]
+
+    for cell in sorted(added):
+        before, held = reach(), [list(g["cells"]) for g in layer.get("gates", [])]
+        for gate in layer.get("gates", []):
+            gate["cells"] = [c for c in gate["cells"] if tuple(c) != cell]
+        if any(after - {cell} != was for after, was in zip(reach(), before)):
+            for gate, cells in zip(layer["gates"], held):
+                gate["cells"] = cells
+    if "gates" in layer:
+        layer["gates"] = [g for g in layer["gates"] if g["cells"]]
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
@@ -389,6 +432,9 @@ def widen(cases):
             orphaned = _orphans(case, before, case["layer"], was)
             lost = _lost(case, case["layer"], was) - had
             if not orphaned and not lost and (not first or case["layer"] != before):
+                if case.get("gate") == case["kind"]:
+                    old = {tuple(c) for g in before.get("gates", []) for c in g["cells"]}
+                    prune(case, {tuple(c) for g in case["layer"].get("gates", []) for c in g["cells"]} - old)
                 out += [(case["place"], case["kind"], one) for one in why]
                 break
             first = first or set(orphaned or {i for _, i in lost})
