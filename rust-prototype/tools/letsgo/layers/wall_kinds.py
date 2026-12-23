@@ -36,7 +36,20 @@ LOOKED_AT = {('secondary/fuchsia_city', 0x304): 'b', ('secondary/sevii_islands_1
              **{('secondary/sevii_islands_45', m): 'r' for m in (0x307, 0x281)},
              **{('primary/general', m): 't' for m in (0x1b,)},
              **{('secondary/sevii_islands_67', m): 't' for m in (0x363, 0x364, 0x365)},
-             **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)}}
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x340, 0x343)},
+             # a market's awning, a shop with a blue roof, the pillar at Memorial Pillar, Trainer Tower's foot, a ruin's door, more Sevii houses
+             **{('secondary/fuchsia_city', m): 'h' for m in (0x2c7, 0x2d1, 0x2d3, 0x2d7)},
+             **{('secondary/sevii_islands_67', m): 'h' for m in (0x34b, 0x31b, 0x2c3)},
+             **{('primary/general', m): 'h' for m in (0x3b, 0x18f)},
+             **{('secondary/sevii_islands_67', m): 'r' for m in (0x2bf, 0x2c6, 0x2cb, 0x2cd, 0x315, 0x33c, 0x33e, 0x32e, 0x367)},
+             **{('primary/general', m): 'r' for m in (0x133,)},
+             **{('secondary/sevii_islands_123', m): 'h' for m in (0x31f, 0x383, 0x38b, 0x2b0, 0x2b2, 0x283, 0x284, 0x285, 0x289, 0x28a, 0x28d, 0x295, 0x299, 0x29a, 0x29d, 0x2e9, 0x2ea, 0x2ed)},
+             **{('secondary/sevii_islands_123', m): 'f' for m in (0x32a,)},
+             **{('secondary/sevii_islands_123', m): 't' for m in (0x311,)},
+             **{('secondary/sevii_islands_45', m): 'h' for m in (0x284, 0x30b, 0x2c3, 0x2a8, 0x2a9, 0x2aa, 0x2ab, 0x2b0, 0x2b3, 0x2b8, 0x2ba, 0x2bb, 0x2f0, 0x2f2, 0x28b, 0x28c, 0x2fd, 0x2ff, 0x310, 0x313, 0x30d, 0x30e, 0x30f)},
+             **{('secondary/sevii_islands_45', m): 'r' for m in (0x2c8, 0x2c9, 0x2d0, 0x2d1, 0x2d8, 0x2d9)},
+             **{('secondary/sevii_islands_45', m): 'w' for m in (0x30a,)},
+             **{('secondary/sevii_islands_67', m): 't' for m in (0x310, 0x313)}}
 
 
 def of(place, cells):
