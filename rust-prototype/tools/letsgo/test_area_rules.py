@@ -334,10 +334,10 @@ def test_a_fill_stays_off_the_cells_one_walks_on():
     harbour_fm = dict(fm, id='vermilion')
     out = area_rules.fill(harbour_fm, [[0.0, 0.0]], [('own', [wide, narrow])], [])
     assert out[0]['scale'] == 0.54 and out[0]['source']['at'] == [5, 5] and not out[0]['shrunk'], out
-    # (a thing whose body lies off its centre, over the path: scaling it to fit its cell does not move it off: it takes the 0.75 shrink, counted, never full size on a cell one walks on)
+    # (a tree whose body lies off its centre, over the path: it is planted on its own middle, at full size; it took the 0.75 shrink until 12-22)
     lopsided = dict(kind='tree', parts=[part('tree', (6.0, 5), size=0.4)], centre=(5, 5))
     out = area_rules.fill(fm, [[0.0, 0.0]], [('own', [lopsided])], [])
-    assert out[0]['scale'] == 0.75 and out[0]['shrunk'], out
+    assert out[0]['scale'] == 1.0 and not out[0]['shrunk'] and out[0]['source']['at'] == [6.0, 5], out
 
 
 def test_nothing_covers_a_way_in():
@@ -1469,3 +1469,25 @@ def test_every_tree_cell_of_fire_reds_takes_a_tree_and_not_the_nearer_hedge():
     hedge, big = tree(1, 0.4, (0.5, 0.0)), tree(2, 2.8, (9.0, 9.0))
     out = area_rules.fill(fm, [[0.0, 0.0]], [('road016_2_00', [hedge, big])], [], ground=lambda x, z: 0.0)
     assert [f['source']['first'] for f in out] == [2, 2], out
+
+
+def test_a_fill_tree_of_several_parts_keeps_to_a_cell_and_a_half():
+    """The fill trees reached 0.41 to 0.78 into the next row, FILL_WIDEST allowing 0.25 (Route 15, maps-read): it was each part that was measured, never the tree."""
+    fm = made_map(['X..'], tree_metatiles=[5])
+    fm['cells'] = [5, 0, 0]
+    # two crowns 1.2 wide each, 2.4 together, round a trunk a fifth of a tile off their middle
+    grove = dict(kind='tree', parts=[part('tree', (4.6, 5), size=0.6), part('tree', (5.8, 5), size=0.6)], centre=(5, 5))
+    got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [grove])], [], lambda x, z: 0.0)[0]
+    k, (ax, az) = got['scale'], got['source']['at']
+    reach = max((ax - 4.0) * k, (6.4 - ax) * k, (az - 4.4) * k, (5.6 - az) * k)
+    assert k == 0.62 and reach <= 0.76, (k, ax, az, reach)
+    assert got['stretch'] == 1.613, "as tall as it was at full size: it narrows, it does not shrink"
+
+
+def test_a_fill_tree_that_fits_stands_on_its_trunk_as_before_and_a_shadow_is_not_measured():
+    fm = made_map(['X..'], tree_metatiles=[5])
+    fm['cells'] = [5, 0, 0]
+    shadow = dict(part('walk', (5, 5), ('tree_shadow',), size=1.3), key=(9, 9))
+    tree = dict(kind='tree', parts=[part('tree', (5.1, 5), size=0.6), shadow], centre=(5, 5))
+    got = area_rules.fill(fm, [[0.0, 1.0, 1.0]], [('own', [tree])], [], lambda x, z: 0.0)[0]
+    assert got['scale'] == 1.0 and got['source']['at'] == [5, 5], got

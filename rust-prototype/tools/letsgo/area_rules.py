@@ -3919,9 +3919,44 @@ def turn_thing(t, quarters):
     return dict(t, parts=parts, _foot={})
 
 
+def _stands_in(t):
+    """The box (x0, x1, z0, z1) of a thing as it stands: every part but its shadow on the ground."""
+    boxes = [p['bbox'] for p in t['parts'] if p.get('kind') != 'walk'] or [p['bbox'] for p in t['parts']]
+    return min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes)
+
+
+def planted(t):
+    """A tree as a fill plants it: on its own middle where its trunks' middle would put more of it than FILL_WIDEST's half to one side (it moves; its crown is several
+    parts, round a trunk that need not be in the middle of them)."""
+    if t['kind'] != 'tree':
+        return t
+    if '_planted' not in t:
+        x0, x1, z0, z1 = _stands_in(t)
+        cx, cz = t['centre']
+        over = max(cx - x0, x1 - cx, cz - z0, z1 - cz) > FILL_WIDEST / 2 + 0.01
+        t['_planted'] = dict(t, centre=((x0 + x1) / 2, (z0 + z1) / 2), _foot={}) if over else t
+    return t['_planted']
+
+
 def cell_fit(t):
-    """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes."""
-    side = max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts'])
+    """R6: the scale that makes a thing at most FILL_WIDEST cells across (1.0 when it already is): the widest side of its parts' boxes, a tree's of them all together."""
+    if t['kind'] != 'tree':
+        return _part_fit(t)
+    x0, x1, z0, z1 = _stands_in(t)
+    return _fit(max(x1 - x0, z1 - z0))
+
+
+def height_kept(t):
+    """The stretch upward that leaves a tree as tall as its widest part's fit left it: what cell_fit takes for the whole tree it takes from the width alone (1.0 for
+    every other thing). The tree narrows; it does not shrink."""
+    return round(_part_fit(t) / cell_fit(t), 3) if t['kind'] == 'tree' else 1.0
+
+
+def _part_fit(t):
+    return _fit(max(max(p['bbox'][1] - p['bbox'][0], p['bbox'][3] - p['bbox'][2]) for p in t['parts']))
+
+
+def _fit(side):
     return 1.0 if side <= FILL_WIDEST else round(FILL_WIDEST / side, 2)
 
 
@@ -4219,8 +4254,8 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
         return sorted(pool, key=lambda s: (order[s[0]], math.hypot(s[1]['centre'][0] - x, s[1]['centre'][1] - z)))
 
     def first(candidates, scales, x, z, min_hit=None):
-        return next(((n, t, k) for n, t in candidates for k in [cell_fit(t) * f for f in scales]
-                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways, 1.0, min_hit)), None)
+        return next(((n, t, k) for n, whole in candidates for t in [planted(whole)] for k in [cell_fit(t) * f for f in scales]
+                     if not blocks_walk(fm, t, x, z, k, ground, taken, ways, height_kept(t), min_hit)), None)
     mound_pools = {}
 
     def whole_rocks(models_):
@@ -4410,9 +4445,10 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
                         out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
                         continue
             name, t, k = chosen
-            add_taken(fm, t, x, z, k, ground, taken, ways)
+            ky = height_kept(t)
+            add_taken(fm, t, x, z, k, ground, taken, ways, ky)
             p = t['parts'][0]
-            out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), source=dict(
+            out.append(dict(cell=[x, z], kind=kind, scale=k, shrunk=shrunk, intrudes=intrudes, **(dict(mound_fallback=True) if (x, z) in mound else {}), **(dict(stretch=ky) if ky != 1.0 else {}), source=dict(
                 model=name, group=p['key'][0], first=p['key'][1], at=[round(t['centre'][0], 2), round(t['centre'][1], 2)],
                 parts=[list(q['key']) for q in t['parts']],
                 low=round(min(v[1] for q in t['parts'] for _, tri in q['tris'] for v in tri), 3), **({'slice': True} if t.get('slice') else {}))))
