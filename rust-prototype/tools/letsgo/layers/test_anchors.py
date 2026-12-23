@@ -391,3 +391,13 @@ def test_fire_red_s_fossils_go_onto_let_s_go_s_fossil_pieces_and_miguel_beside_t
     assert anchors.fossils(fr, cells, spots, walked) == ["npc:1", "npc:2", "npc:3"]
     assert cells == {"npc:1": (6, 2), "npc:2": (7, 2), "npc:3": (6, 6)}
     assert anchors.fossils(fr, dict(cells), [], walked) == []
+
+
+def test_fire_red_s_old_amber_goes_onto_let_s_go_s_amber_piece():
+    """Pewter's museum: the thing to take lay across the room and Let's Go's amber stood in its case for good, as no FireRed object stood for it."""
+    fr = place(npcs=[npc(3, (3, 5), graphics="OBJ_EVENT_GFX_SCIENTIST"), npc(4, (4, 5), graphics="OBJ_EVENT_GFX_OLD_AMBER")])
+    spots = [{"kind": "object", "model": "obj_amber01.gfbmdl", "cell": [7, 2]}]
+    walked = {(x, y) for x in range(10) for y in range(10)}
+    cells = {"npc:3": (7, 3), "npc:4": (0, 7)}
+    assert anchors.fossils(fr, cells, spots, walked) == ["npc:4"]
+    assert cells == {"npc:3": (7, 3), "npc:4": (7, 2)}

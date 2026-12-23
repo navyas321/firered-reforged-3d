@@ -189,7 +189,10 @@ READS = {
     'import_letsgo_field.py': [('dir', 'bin/archive/field')],
     'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
     'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
-    'import_letsgo_battle.py': [('dir', 'bin/archive/background')],
+    'import_letsgo_battle.py': [('dir', 'bin/archive/background'), ('file', 'bin/battle/data_table/wait_camera.prmb'),
+                                ('dir', 'bin/battle/waza/camera/wait'),
+                                ('dir', 'bin/battle/waza/camera/ball'), ('dir', 'bin/battle/waza/camera/toujou')]
+                               + [('file', 'bin/battle/waza/sequence/ee%d.bseq' % n) for n in (330, 410, 420, 450, 460)],
     'import_letsgo_spawns.py': [('any', ('bin/field/param/encount/encount_data_p.bin', 'bin/field/param/encount/encount_data_e.bin')),
                                 ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
     'import_letsgo_trainers.py': [('dir', 'bin/archive/chara/data/tr'), ('dir', 'bin/archive/chara/data/ob')],
