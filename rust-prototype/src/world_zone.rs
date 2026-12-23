@@ -584,60 +584,8 @@ pub fn motions(file: &Path) -> Vec<String> {
 
 /// The cells of a zone over which its model holds water of its own (a material of Let's Go's water or wave kind): the middle of the cell
 /// lies under one of its triangles.
-pub fn wet_cells(file: &Path) -> std::collections::HashSet<Cell> {
-    // A model is read once: every rebuild of the scenery asks.
-    static READ: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::collections::HashSet<Cell>>>> = std::sync::OnceLock::new();
-    let mut read = READ.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    read.entry(file.to_path_buf()).or_insert_with(|| std::fs::read(file).ok().and_then(|glb| under_water(&glb)).unwrap_or_default()).clone()
-}
-
-/// `wet_cells` of a GLB's bytes; None where it is not one. A model's points are its zone's cells (FORM.md), its nodes unmoved.
-fn under_water(glb: &[u8]) -> Option<std::collections::HashSet<Cell>> {
-    let word = |at: usize| Some(u32::from_le_bytes(glb.get(at..at + 4)?.try_into().ok()?) as usize);
-    let long = word(12)?;
-    let json: serde_json::Value = serde_json::from_slice(glb.get(20..20 + long)?).ok()?;
-    let bin = glb.get(28 + long..)?;
-    // Where an accessor's values start, how far apart they stand and how many they are.
-    let values = |accessor: &serde_json::Value, size: usize| {
-        let a = &json["accessors"][accessor.as_u64()? as usize];
-        let view = &json["bufferViews"][a["bufferView"].as_u64()? as usize];
-        let from = view["byteOffset"].as_u64().unwrap_or(0) + a["byteOffset"].as_u64().unwrap_or(0);
-        let apart = view["byteStride"].as_u64().map_or(size, |s| s as usize);
-        Some((from as usize, apart, a["count"].as_u64()? as usize, a["componentType"].as_u64()?))
-    };
-    let mut wet = std::collections::HashSet::new();
-    for primitive in json["meshes"].as_array()?.iter().flat_map(|m| m["primitives"].as_array().into_iter().flatten()) {
-        let kind = primitive["material"].as_u64().and_then(|m| json["materials"][m as usize]["extras"]["lg"]["kind"].as_u64());
-        if !matches!(kind, Some(5 | 6)) {
-            continue;
-        }
-        let (from, apart, count, _) = values(&primitive["attributes"]["POSITION"], 12)?;
-        let float = |at: usize| Some(f32::from_le_bytes(bin.get(at..at + 4)?.try_into().ok()?));
-        let points = (0..count).map(|i| Some((float(from + i * apart)?, float(from + i * apart + 8)?))).collect::<Option<Vec<_>>>()?;
-        let order: Vec<usize> = match values(&primitive["indices"], 0) {
-            Some((from, _, count, kind)) => {
-                let size = match kind { 5121 => 1, 5123 => 2, _ => 4 };
-                (0..count).map(|i| bin.get(from + i * size..from + (i + 1) * size).map(|b| b.iter().rev().fold(0, |n, b| n << 8 | usize::from(*b)))).collect::<Option<_>>()?
-            }
-            None => (0..count).collect(),
-        };
-        for triangle in order.chunks_exact(3) {
-            let [a, b, c] = [points.get(triangle[0])?, points.get(triangle[1])?, points.get(triangle[2])?];
-            let low = |f: fn(&(f32, f32)) -> f32| f(a).min(f(b)).min(f(c)).floor() as i32;
-            let high = |f: fn(&(f32, f32)) -> f32| f(a).max(f(b)).max(f(c)).ceil() as i32;
-            for z in low(|p| p.1)..high(|p| p.1) {
-                for x in low(|p| p.0)..high(|p| p.0) {
-                    let (px, pz) = (x as f32 + 0.5, z as f32 + 0.5);
-                    let side = |p: &(f32, f32), q: &(f32, f32)| (q.0 - p.0) * (pz - p.1) - (q.1 - p.1) * (px - p.0);
-                    let sides = [side(a, b), side(b, c), side(c, a)];
-                    if sides.iter().all(|s| *s >= 0.) || sides.iter().all(|s| *s <= 0.) {
-                        wet.insert(Cell(x, z));
-                    }
-                }
-            }
-        }
-    }
-    Some(wet)
+pub fn wet_cells(_file: &Path) -> std::collections::HashSet<Cell> {
+    Default::default()
 }
 
 /// How high each cell of the drawn zones is solid: what the maker says (FORM.md's `solid` of `models/<zone>.json`, or of the shown layout's
