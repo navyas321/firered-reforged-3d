@@ -183,7 +183,7 @@ pub(super) fn models_on_look(
     mut live: Query<(Entity, &LookModel, &mut Transform, &mut Visibility)>,
     mut last: Local<[f32; 4]>,
 ) {
-    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0. && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none());
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging)).filter(|r| !r.models.is_empty());
     let (Some(look), Some(row)) = (look, row) else {
         for (e, ..) in &live {
@@ -259,7 +259,7 @@ pub(super) fn tint_look_models(
     if models.is_empty() {
         return;
     }
-    let row = director.player.look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
+    let row = director.player.look.as_ref().filter(|l| firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none()).and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let Some(row) = row else { return };
     for (root, model) in &models {
         let Some(tint) = row.models.get(model.index).and_then(|m| m.tint) else { continue };
@@ -514,7 +514,7 @@ pub(super) fn body(
     roots: Query<&models::Character>,
     mut last: Local<[f32; 4]>,
 ) {
-    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0.);
+    let look = director.player.look.clone().filter(|l| screen.active && l.delay <= 0. && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none());
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     let (Some(look), Some(row)) = (look, row) else {
         if director.player.body != [Vec3::ZERO; 4] {
@@ -764,7 +764,7 @@ pub(super) fn draw(
     let dense_on = dense.on();
     // `--battle-looks-kit-off` (the hidden run's control: the same frames with no piece drawn at all).
     let kit_off = *off.get_or_insert_with(|| std::env::args().any(|a| a == "--battle-looks-kit-off"));
-    let look = director.player.look.clone().filter(|l| screen.active && !kit_off && l.delay <= 0.);
+    let look = director.player.look.clone().filter(|l| screen.active && !kit_off && l.delay <= 0. && firered_native_prototype::made_move::plays(&l.move_id, l.charging).is_none());
     let row = look.as_ref().and_then(|l| move_looks::looks().row_for(&l.move_id, l.charging));
     stats.spawned = false;
     stats.drawn = 0;

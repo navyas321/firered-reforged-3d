@@ -24,6 +24,7 @@ import bntx  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbanm  # noqa: E402
 import gfbmdl  # noqa: E402
+from PIL import Image, ImageChops
 import gfpak  # noqa: E402
 import goes_on  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
@@ -209,7 +210,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         maps = [dict(slot=m['slot'], name=m['picture'], sampler=m['sampler'], texture=texture(m['picture'], wraps_of(m['sampler'])) if m['picture'] else -1)
                 for m in s['maps']]
         shim = Textures(pictures.texdir, lambda name: texture(name, worn.get(name, (10497, 10497))))
-        if sampler == 'TREE':
+        if cards.get(index) and sampler == cards[index][0]:
+            first = sampler      # a baked picture, not a slot of the material's
+        elif sampler == 'TREE':
             first = gf2glb.tree_texture(model, source, pictures.texdir)
         else:
             first = gf2glb.tex_name(model, source, sampler) if sampler else None
@@ -219,7 +222,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         for slot in mips.RAMP_SLOTS.get(lg['kind'], ()):      # a light ramp is read clamped: a texture of its own, the picture's other wearers keep theirs
             if lg['tex'][slot] >= 0:
                 lg['tex'][slot] = texture(j['images'][j['textures'][lg['tex'][slot]]['source']]['name'], (mips.CLAMP_TO_EDGE,) * 2)
-        base = texture(first, worn.get(first, (10497, 10497))) if first else -1
+        pane = glass_picture(source, pictures.texdir, first)
+        base = texture(pane, worn.get(first, (10497, 10497))) if pane else -1
         switches, values = said(s, 'switches'), said(s, 'values')
         mask = bool(switches.get('DiscardEnable') or switches.get('TextureAlphaTestEnable') or values.get('BlendMode', 0) == 5)
         pbr = dict(metallicFactor=0.0, roughnessFactor=1.0)
@@ -259,6 +263,20 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         j['materials'].append(out)
         return made[index, sampler]
 
+    cards = {}      # source material -> (the baked picture of its shape, the mask's reader for a soft edge) or None
+
+    def card(index):
+        """A grass card's shape is in a second picture, read by the second coordinates (gf2glb.decoration_texture, the released importer's
+        rule): the grass picture itself has no alpha, so without it every tuft and fringe is a solid flat card."""
+        if index not in cards:
+            source = model['materials'][index]
+            bake = None
+            if (source['shader'] or '') in gf2glb.GRASS_CARD_SHADERS:
+                bake = gf2glb.decoration_texture(model, source, pictures.texdir)
+            soft = bake and bake.endswith('__maskmean')
+            cards[index] = bake and (bake, gf2glb.mask_alpha_at(os.path.join(pictures.texdir, bake + '.png')) if soft else None)
+        return cards[index]
+
     for group in model['groups']:
         mesh = model['meshes'][group['mesh']]
         n, cols = gf2glb.decode_vertices(mesh)
@@ -295,6 +313,9 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 up = sum(normals[v][1] for v in tri) / 3
                 ground = shader.startswith('FieldGroundShader')
                 first = gf2glb.choose(shader, source, model, up, 0.0)[0]      # the ground: the grass under every face
+                shape = card(poly['material']) if 4 in cols else None
+                if shape and not (shape[1] and gf2glb.split_mask_card(tri, lambda v: cols[4][v], shape[1])[0]):
+                    first = shape[0]      # (a soft edge's inside is plain ground, laid as it was)
                 joint = leaf_bone(cols, tri) if jointed else None
                 prims.setdefault((poly['material'], first, False, joint), []).extend(tri)
                 if ground and colours and max(colours[v][0] for v in tri) > 0.02:      # D-505: the soil over it, by the soil weight at each vertex
@@ -313,6 +334,8 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
             if colours:
                 attributes['COLOR_0'] = acc([(*colours[v][:3], max(0.0, min(1.0, colours[v][0])) if soil else colours[v][3]) for v in order], 4,
                                             target=34962)
+            if card(index) and first == card(index)[0]:
+                attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
             mid_ = material(index, first)
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
@@ -400,6 +423,24 @@ def motions_of(romfs, model):
             with open(os.path.join(folder, f), 'rb') as fh:
                 out[m.group(1) or m.group(2) or m.group(3) or 'open'] = gfbanm.load(fh.read())
     return out
+
+
+def glass_picture(source, shim_dir, picture):
+    """The name of a window pane's baked picture, or `picture` itself. Let's Go's window shader colours the glass with the material's Color02
+    and lays its picture (a pale streak and rim on black) over that as light; the picture alone is a black pane."""
+    colour = source['colors'].get('Color02')
+    path = os.path.join(shim_dir, (picture or '') + '.png')
+    if source['shader'] != 'FieldWindowShader' or colour is None or not os.path.isfile(path):
+        return picture
+    rgb = tuple(round(max(0.0, min(1.0, v)) * 255) for v in colour[:3])
+    name = '%s__%02x%02x%02x__glass' % (picture, *rgb)
+    if not os.path.isfile(os.path.join(shim_dir, name + '.png')):
+        with Image.open(path) as pane:
+            pane = pane.convert('RGBA')
+        out = ImageChops.add(Image.new('RGB', pane.size, rgb), pane.convert('RGB')).convert('RGBA')
+        out.putalpha(pane.getchannel('A'))
+        gf2glb.save_picture(out, os.path.join(shim_dir, name + '.png'))
+    return name
 
 
 def read_source(romfs, source, work):

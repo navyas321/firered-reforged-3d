@@ -63,8 +63,9 @@ def _reaches(floor, frame):
 
 
 def shut(name, g, walked):
-    """A gym's cells that are free in the collision and are not come to: behind walls its story may open."""
-    if not re.match(r'[a-z]\d{3}gym', name):
+    """A gym's cells that are free in the collision and are not come to: behind walls its story may open. So are GO Park's: its files give no way
+    in, and the layer that makes it the Safari's first field opens it."""
+    if not re.match(r'[a-z]\d{3}gym|gogo_park', name):
         return []
     return [[x, z] for z, row in enumerate(g['free']) for x, free in enumerate(row) if free and (x, z) not in walked]
 

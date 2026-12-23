@@ -139,3 +139,12 @@ def test_brilliant_diamonds_falling_shape_and_blend():
     e = bd_particles.emitter('made', t, {'_DestColor': 1.0, '_ColorScale': 1.5})
     assert e['fall'] == [0.0, 1.0, 0.0] and (e['shape'], e['arc'], e['blend'], e['bright']) == ('circle', 1.5708, 'add', 1.5)
     assert bd_particles.emitter('made', system(), {'_DestColor': 10.0})['blend'] == 'over'
+
+
+def test_a_lets_go_emitter_without_colour_keys_has_the_one_colour_and_alpha_written_beside_them():
+    floats = [(0x9a0, 1.0), (0x9a4, 0.5), (0x9a8, 0.25), (0x9ac, 0.75)]
+    e = lg_particles.emitter('made', block(floats=floats))
+    assert e['colour'] == [[0.0, 1.0, 0.5, 0.25]] and e['alpha'] == [[0.0, 0.75]]
+    keyed = floats + [(0x3c0 + 4 * i, v) for i, v in enumerate((0.0, 1.0, 0.0, 0.5))] + [(0x440 + 4 * i, v) for i, v in enumerate((0.2, 0.0, 0.0, 0.0))]
+    e = lg_particles.emitter('made', block(floats=keyed, ints=[(0x60, 1), (0x64, 1)]))
+    assert e['colour'] == [[0.5, 0.0, 1.0, 0.0]] and e['alpha'] == [[0.0, 0.2]]
