@@ -167,7 +167,8 @@ def test_cull_mode_two_is_both_sides_and_a_cut_out_is_a_mask(tmp_path):
     j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'CullMode': 2.0})
     assert j['materials'][0]['doubleSided'] and 'alphaMode' not in j['materials'][0]
     j, _ = draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')], values={'DiscardValuie': 0.3}, switches={'DiscardEnable': True})
-    assert (j['materials'][0]['alphaMode'], j['materials'][0]['alphaCutoff']) == ('MASK', 0.3) and j['materials'][0]['extras']['lg']['discard'] == 0.3
+    # the file's discard value is kept; the cut is written at the height the game draws it (0.35 at the least): one answer
+    assert (j['materials'][0]['alphaMode'], j['materials'][0]['alphaCutoff']) == ('MASK', 0.35) and j['materials'][0]['extras']['lg']['discard'] == 0.3
     assert not draws(tmp_path, 'FieldObjectShader', [('Texture01', 'a')])[0]['materials'][0]['doubleSided']
 
 
@@ -645,6 +646,68 @@ def test_no_placed_material_is_turned_both_by_the_maker_and_by_the_game(tmp_path
         game = shader.startswith(family) and kind in (0, gf2glb.KIND_TREE, gf2glb.KIND_BLEND2)
         maker = v == 0.25
         assert maker != game and v in (0.25, 0.75), (shader, kind, v)
+
+
+def game_source(name):
+    """The game's own source (the tests of one answer read its rules from it, so the maker's and the game's never part)."""
+    with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', name), encoding='utf-8') as f:
+        return f.read()
+
+
+def test_the_second_coordinates_are_written_as_the_file_has_them_by_every_maker(tmp_path, monkeypatch):
+    """One answer: the game's shader reads the second set as the file has it and turns it itself where a picture is read from its bottom (the
+    tree's ramp: 1 - uv_b.y). The maker turned it too for the placed pack's models, never for an area's."""
+    data = b''
+    for x, z in ((0, 0), (100, 0), (0, 100)):
+        data += struct.pack('<3f3f2f2f', x, 0.0, z, 0.0, 1.0, 0.0, 0.25, 0.75, 0.25, 0.75)
+    attrs = [dict(type=0, fmt=0, count=3), dict(type=1, fmt=0, count=3), dict(type=3, fmt=0, count=2), dict(type=4, fmt=0, count=2)]
+    for i, shader in enumerate(('FieldObjectShader', 'FieldTreeShader02', 'FieldGroundShader01', 'FieldRockShader', 'PokeDefaultShader')):
+        model = dict(textures=['leaf'], materials=[dict(name='r', shader=shader, maps=[('Texture01', 0)], switches={}, values={}, colors={})],
+                     groups=[dict(bone=0, mesh=0)], bones=[part()], meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2])], attrs=attrs, data=data)])
+        settings = [dict(name='r', shader=shader, switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='leaf', sampler={})])]
+        (tmp_path / str(i)).mkdir()
+        texdir = folder(tmp_path / str(i) / 'tex', leaf=(90, 90, 90, 255))
+        monkeypatch.setattr(make_zone, 'read_placed', lambda romfs, work: (lambda name: (model, settings), texdir))
+        uri = make_zone.Pieces('no romfs', str(tmp_path / str(i) / 'world'), str(tmp_path / str(i))).piece('tree.gfbmdl')[0]
+        j, rows = read((tmp_path / str(i) / 'world' / uri).read_bytes())
+        attributes = j['meshes'][0]['primitives'][0]['attributes']
+        assert [tuple(r) for r in rows(attributes['TEXCOORD_1'])] == [(0.25, 0.75)] * 3, shader
+
+
+def test_the_maker_writes_no_blend_or_cut_the_game_answers_otherwise(tmp_path):
+    """One answer for a material's blend and its cut's height: where the game decides (water is never cut into holes; BlendMode 5 is blended on
+    the laid-on cards, water, foam and flame; a cut is at the file's discard value between 0.35 and 0.6) the maker writes what the game does."""
+    rule = game_source('letsgo_material.rs')
+    assert 'matches!(kind, KIND_BLEND2 | KIND_WATER | KIND_WAVE | KIND_FIRE)' in rule
+    assert 'kind == KIND_WATER && matches!(mode, AlphaMode::Mask(_))' in rule
+    assert 'clamp(0.0, 0.6).max(if discard > 0. { 0.35 }' in rule
+    cases = [(shader, values, switches) for shader in ('FieldGroundShader01', 'FieldObjectShader', 'FieldGrassShader02', 'FieldWaterShader01',
+                                                       'FieldWaterShader02', 'FieldTreeShader02')
+             for values, switches in (({}, {'DiscardEnable': True}), ({'DiscardValuie': 0.2}, {'DiscardEnable': True}),
+                                      ({'DiscardValuie': 0.9}, {'DiscardEnable': True}), ({'BlendMode': 5}, {}))]
+    for i, (shader, values, switches) in enumerate(cases):
+        (tmp_path / str(i)).mkdir()
+        j, _ = draws(tmp_path / str(i), shader, [('Texture01', 'sheet')], values=values, switches=switches)
+        for material in j['materials']:
+            lg, mode = material['extras']['lg'], material.get('alphaMode')
+            kind, discard = lg['kind'], lg.get('discard', 0.0)
+            game = mode
+            if kind == gf2glb.KIND_WATER and game == 'MASK':
+                game = 'BLEND'
+            if lg.get('blend5') and kind in (gf2glb.KIND_BLEND2, gf2glb.KIND_WATER, gf2glb.KIND_WAVE, 9):
+                game = 'BLEND'
+            assert mode == game, (shader, values, kind, mode)
+            if mode == 'MASK' and discard > 0:
+                assert material['alphaCutoff'] == pytest.approx(min(max(discard, 0.35), 0.6)), (shader, values, material['alphaCutoff'])
+
+
+def test_the_game_reads_the_maker_s_sides_and_shadows_and_answers_neither_again(tmp_path):
+    """Two more answers with one place each. Both sides: the maker's (the game reads doubleSided off the file and sets none). Shadows: the
+    maker's switches, each of which the game reads."""
+    drawn = game_source('letsgo_material.rs')
+    assert not re.search(r'\.double_sided\s*=[^=]|cull_mode\s*=[^=]', drawn)
+    switched = game_source('world_material.rs')
+    assert 'v["lg"]["no_cast"]' in switched and 'v["lg"]["no_receive"]' in switched and 'lg["caster"]' in drawn
 
 
 def test_a_beam_a_barrier_and_a_counter_let_s_go_lacks_are_made_by_rule_along_their_cells(tmp_path):
