@@ -1542,8 +1542,8 @@ fn own_water(lg: &serde_json::Value) -> u32 {
 
 /// 2.0.0: a made world's material says its draw priority (make_zone: `priority`, 1 to 3): of two surfaces lying in one place the higher is drawn
 /// over the lower, and of two blended ones it is drawn after. As `depth_bias`, which is both. No other import says it.
-fn priority_bias(_lg: &serde_json::Value) -> f32 {
-    0.
+fn priority_bias(lg: &serde_json::Value) -> f32 {
+    lg["priority"].as_u64().unwrap_or(0) as f32
 }
 
 /// Whether a tree is drawn from its second picture as a colour ramp, read by height: a Let's Go broadleaf tree
