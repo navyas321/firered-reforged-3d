@@ -10,6 +10,11 @@ const STILL: u32 = 90;
 /// The frames between a scene's picture and the next one's building: the picture is of the scene left.
 const LEAVE: u32 = 10;
 
+use super::{Preferences, Simulation, battle_screen, field_screen, persistence, state_maker, welcome_screen};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use std::path::PathBuf;
+
 /// What one frame of the game shows the chain.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Frame<'a> {
@@ -75,7 +80,119 @@ impl Chain {
     }
 
     pub fn frame(&mut self, f: Frame) -> Asked {
-        Asked::default()
+        let mut asked = Asked::default();
+        if self.leaving > 0 {
+            self.leaving -= 1;
+            if self.leaving == 0 {
+                asked.build = self.ids.get(self.at).cloned();
+            }
+            return asked;
+        }
+        let Some(id) = self.ids.get(self.at).cloned() else { return asked };
+        if self.over {
+            if f.next {
+                self.leave();
+            }
+            return asked;
+        }
+        self.frames += 1;
+        self.started |= f.ready && f.script;
+        self.still = if self.started && f.ready && !f.script && !f.busy { self.still + 1 } else { 0 };
+        if self.still >= STILL {
+            self.over = true;
+            self.played += 1;
+            asked.ended = Some((id.clone(), format!("{id}: played")));
+        } else if f.next || self.frames >= self.limit {
+            let how = if f.next { "left" } else { "stuck" };
+            let at = if !self.started { "never started" } else if f.at.is_empty() { "no script" } else { f.at };
+            self.stuck += 1;
+            asked.ended = Some((id.clone(), format!("{id}: {how} at {at}")));
+            self.leave();
+        }
+        asked
+    }
+
+    /// The scene could not be built: on to the next.
+    fn refused(&mut self) {
+        self.stuck += 1;
+        self.leave();
+    }
+
+    fn leave(&mut self) {
+        self.at += 1;
+        (self.frames, self.still, self.started, self.over) = (0, 0, false, false);
+        if self.at < self.ids.len() {
+            self.leaving = LEAVE;
+        }
+    }
+}
+
+/// The scenes of this game start, where `--scene` asked for some.
+#[derive(Resource)]
+pub(super) struct Running(pub Option<Scenes>);
+
+pub(super) struct Scenes {
+    chain: Chain,
+    file: String,
+    out: PathBuf,
+}
+
+impl Scenes {
+    /// The scenes `--scene`'s value names, and the first one's own spec (the game starts on it).
+    pub fn new(value: &str) -> Result<(Self, String), String> {
+        let (file, ids) = spec(value)?;
+        let out = std::path::Path::new(&file).parent().unwrap_or(std::path::Path::new(".")).join("scenes-played");
+        std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+        let first = format!("{file}#{}", ids[0]);
+        Ok((Self { chain: Chain::new(ids, FRAMES), file, out }, first))
+    }
+
+    fn log(&self, line: &str) {
+        use std::io::Write;
+        eprintln!("[scene] {line}");
+        if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(self.out.join("scenes.log")) {
+            let _ = writeln!(log, "{line}");
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drive(
+    mut running: ResMut<Running>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut s: ResMut<Simulation>,
+    mut session: ResMut<persistence::Session>,
+    mut field: ResMut<field_screen::Field>,
+    mut battle: ResMut<battle_screen::Screen>,
+    mut p: ResMut<Preferences>,
+    welcome: Res<welcome_screen::WelcomeScreen>,
+    mut commands: Commands,
+) {
+    let Some(scenes) = running.0.as_mut() else { return };
+    let at = field.standing_at();
+    let asked = scenes.chain.frame(Frame {
+        ready: !field.entering() && !s.dirty,
+        script: field.active() || field.sighting() || battle.active,
+        busy: field.entering() || s.game.script_locked || s.game.dialogue.is_some(),
+        next: keys.just_pressed(KeyCode::PageDown),
+        at: &at,
+    });
+    if let Some((id, line)) = asked.ended {
+        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(scenes.out.join(format!("{id}.png"))));
+        scenes.log(&line);
+        scenes.log(&scenes.chain.tally());
+    }
+    let Some(id) = asked.build else { return };
+    let world = s.world.clone();
+    match state_maker::scene(&format!("{}#{id}", scenes.file), &mut s.game, &world, welcome.intro()) {
+        Ok(made) => {
+            *session = made;
+            super::swap_in(&mut p, &mut s, &mut field, &mut battle, &mut session);
+        }
+        Err(e) => {
+            scenes.log(&format!("{id}: refused: {e}"));
+            scenes.chain.refused();
+        }
     }
 }
 

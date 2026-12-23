@@ -333,6 +333,19 @@ fn play_the_story(p: &mut Preferences) {
     (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
 }
 
+/// A session just made takes the game's place (a load, a new game, the next scene): the field, the battle and the walk begin again.
+fn swap_in(p: &mut Preferences, s: &mut Simulation, field: &mut field_screen::Field, battle: &mut battle_screen::Screen, session: &mut persistence::Session) {
+    play_the_story(p);
+    field.reset_world(s);
+    *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
+    battle.active = false;
+    s.free = firered_native_prototype::free::Controller::new(&s.game);
+    s.free_vector = [0., 0.];
+    let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+    s.place(&map, cell, Some(facing));
+    s.dirty = true;
+}
+
 /// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
 /// waits for an effect has none up (FireRed's closemessage and the message box exist only while a message is printed).
 fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Session, _field: &field_screen::Field) -> bool {
@@ -805,6 +818,15 @@ fn main() {
     }
     // `--scene <list>#<id>`: the game at a story scene's start, its scripts and scenes on as a player has them.
     let scene_start = args.iter().position(|a| a == "--scene").and_then(|i| args.get(i + 1)).cloned();
+    // A comma list (or a file of ids) plays in this one start (scene_chain.rs): the game starts on the first.
+    let (scenes, scene_start) = match scene_start.as_deref().map(scene_chain::Scenes::new) {
+        Some(Ok((scenes, first))) => (Some(scenes), Some(first)),
+        Some(Err(e)) => {
+            eprintln!("[scene] refused: {e}");
+            firered_native_prototype::log_out::exit(1)
+        }
+        None => (None, None),
+    };
     if scene_smoke || scene_start.is_some() || args.iter().any(|a| a == "--actor-scenes") {
         prefs.actor_scenes = true;
         prefs.field_scripts = true;
@@ -1658,6 +1680,8 @@ fn main() {
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
         .insert_resource(walk_check::Walk::from_args(&args))
+        .insert_resource(scene_chain::Running(scenes))
+        .add_systems(Update, scene_chain::drive)
         .insert_resource(long_run::LongRun::from_args(&args))
         .add_systems(PreUpdate, long_run::drive.after(gamepad::translate))
         .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
@@ -1937,15 +1961,7 @@ fn input(
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
-            play_the_story(&mut p);
-            field.reset_world(&mut s);
-            *field = field_screen::Field::new(session.state.rng.next16()).on(&s.world);
-            battle.active = false;
-            s.free = firered_native_prototype::free::Controller::new(&s.game);
-            s.free_vector = [0., 0.];
-            let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
-            s.place(&map, cell, Some(facing));
-            s.dirty = true;
+            swap_in(&mut p, &mut s, &mut field, &mut battle, &mut session);
             // An old save turned into a story save says so, in the field's text box, waiting for A.
             if let Some(pages) = session.converted_card() {
                 s.game.dialogue = Some((String::new(), pages, 0));
