@@ -449,3 +449,12 @@ def test_a_door_gate_widened_onto_open_floor_is_a_barrier_there_not_a_door_leaf(
     assert close.widen([one]) == []
     made = {tuple(c): g["make"] for g in layer["gates"][1:] for c in g["cells"]}
     assert made and all(make == "barrier" or close.in_a_gap(c, room) for c, make in made.items()), made
+
+
+def test_a_thing_on_land_a_gate_moves_to_its_side_stays_on_land():
+    """Route 12: a widened gate put a cut tree on the water, and it needed SURF."""
+    one = case("cut", ROOM, {"trees": [[3, 1]], "cells": {"npc:2": [0, 1]}}, {"warp:0,0": (0, 0), "warp:6,0": (6, 0)},
+               {"npc:2": ["warp:6,0"]}, water={(4, 0), (4, 1), (4, 2)})
+    assert close.widen([one]) == []
+    at = tuple(one["layer"]["cells"]["npc:2"])
+    assert at not in one["water"] and at[0] > 3, at

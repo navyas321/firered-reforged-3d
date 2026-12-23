@@ -1,5 +1,6 @@
 """The layers' step over the aliased places: read each zone and its FireRed place, anchor, check, count. Run:
 python plan.py <the made world's folder (assets/letsgo/world)> <world.json> <field.json>"""
+import collections
 import json
 import os
 import sys
@@ -14,7 +15,6 @@ import centre
 import doors
 import floors
 import gates
-import ledges as fr_drops
 import checks
 import lines
 import meadow
@@ -230,18 +230,14 @@ def _lay(key, place, table, zone_id, data, firered, field):
     for ident in anchors.off_furniture(place, made.cells, zone["walked"], data[zone_id]["cells"], data[zone_id].get("furniture", ()), tuple(zone_from), held,
                                        set(served) | set(led), data[zone_id]["spots"]):
         made.spot_of.pop(ident, None)
+    for ident in anchors.workable(place, made.cells, zone["walked"], tuple(zone_from), held, set(served) | set(led)):
+        made.spot_of.pop(ident, None)
     unmatched = []
     shown = anchors.on_points(place, made.cells, data[zone_id].get("furniture", ()), unmatched)
     # the furniture's end: shut as the table it was, where the thing is drawn on that cell (drawn on a neighbour's, its own is bare floor)
     for cell in sorted({(int(at[0]), int(at[2])) for at in shown.values()} & zone["walked"]):
         blocked.append((cell, "what the thing lies on"))
         zone["walked"] -= {cell}
-    fr_pairs = [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
-    drops, _ = fr_drops.lay(ledges, fr_pairs, zone["walked"], zone["ledges"], tuple(zone_from),
-                                 list(made.cells.values()) + [tuple(d["cell"]) for d in doors_made] + sorted(fr_drops.doorsteps(data[zone_id])),
-                                 fr_drops.ways_in(data[zone_id], zone["walked"]))
-    blocked += [(c, "fence") for c in sorted(drops)]  # seen as a low fence one hops: the maker has no ledge piece, and nothing shuts unseen
-    zone["walked"] -= set(drops)
     walls = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#" and (part is None or inside((x, z)))} - {c for c, _ in blocked} - set(stands) - set(made.trees)
     blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
@@ -263,7 +259,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     ways = {made.cells[e["id"]] for e in anchors.events(place) if e["kind"] == "warp" and e["id"] in made.cells} | {tuple(d["cell"]) for d in doors_made}
     ways |= {tuple(d["arrive"]) for other in data.values() for d in other.get("doors", []) if d.get("to") == zone_id and d.get("arrive")}
     tall = [c for c in tall if tuple(c) not in ways]
-    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters + [{"cell": list(c), "behavior": fr_drops.BEHAVIORS[w]} for c, w in sorted(drops.items())], answers[1], gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), laid.named, walked), shown,
+    return Place(zone_id, anchors.events(place), made, faults + laid.faults + unmatched, triggers, laid.walks, laid.named, stands, turned, doors_made, pc and {k: list(v) for k, v in pc.items()}, [{"cell": list(c), "what": w} for c, w in blocked], tuple(fr_from), [list(c) for c in opened], part, answers[0] + holes + [a for a in acts.falls(place, made.cells) if a not in holes] + counters, answers[1], gates.started(gates.lay(found_walks.tiles, laid.named, data[zone_id], walked, place.get("tilesets"), opened_of(place, field)), laid.named, walked), shown,
                  tall + acts.grass(place, data[zone_id], zone["walked"] - {tuple(c) for c in held} - {tuple(c) for c in tall},
                                    [(tuple(e["at"]), tuple(made.cells[e["id"]])) for e in anchors.events(place) if e["id"] in made.cells]
                                    + [((n[0], n[1]), (n[2], n[3])) for n in laid.named],
@@ -272,15 +268,72 @@ def _lay(key, place, table, zone_id, data, firered, field):
                  acts.currents_stopped(place, data[zone_id]["cells"], part))
 
 
+LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
+
+
+def _from_doors(zone):
+    """-> the zone's shut cells, its floor, and of every cell one can come to from its doors: how many shut cells that takes, and the way."""
+    shut = {tuple(c) for c in zone.get("shut", ())}
+    grid = zone.get("cells", ())
+    ledge = {(x, z): LEDGE[c] for z, row in enumerate(grid) for x, c in enumerate(row) if c in LEDGE}  # walked its one way
+    floor = ({(x, z) for z, row in enumerate(grid) for x, c in enumerate(row) if c == "."} | set(ledge)) - shut
+    around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS]
+    doors = [tuple(c) for d in zone.get("doors", []) for c in d["cells"]]
+    cost, back = {}, {}
+    queue = collections.deque()
+    for c in [n for d in doors for n in [d] + around(d) if n in floor]:
+        cost[c] = 0
+        queue.append(c)
+    while queue:  # 0-1: a shut cell costs one, floor none
+        at = queue.popleft()
+        for c in around(at):
+            step = 1 if c in shut else 0
+            way = (c[0] - at[0], c[1] - at[1])
+            if ledge.get(at, way) != way or ledge.get(c, way) != way:
+                continue
+            if (c in floor or c in shut) and cost[at] + step < cost.get(c, len(shut) + 1):
+                cost[c], back[c] = cost[at] + step, at
+                queue.append(c) if step else queue.appendleft(c)
+    return shut, floor, cost, back
+
+
+def needed(laid, zone):
+    """The fewest of the zone's `shut` cells that bring every person, trigger, warp and door of a lay within walking of the zone's doors."""
+    shut, floor, cost, back = _from_doors(zone)
+    around = lambda c: [(c[0] + dx, c[1] + dy) for dx, dy in anchors.STEPS]
+    doors = [tuple(c) for d in zone.get("doors", []) for c in d["cells"]]
+    things = [tuple(c) for i, c in getattr(laid.anchored, "cells", {}).items() if i.startswith(("npc:", "trigger:", "warp:"))]
+    out = set()
+    for thing in things + doors + [tuple(d["cell"]) for d in laid.doors_made]:
+        ends = [c for c in ([thing] if thing in shut or thing in floor else around(thing)) if c in cost]
+        at = min(ends, key=lambda c: (cost[c], c[1], c[0]), default=None)
+        while at is not None:
+            if at in shut:
+                out.add(at)
+            at = back.get(at)
+    return sorted(out)
+
+
 def opened_where_needed(key, place, table, zone_id, data, firered, field, lay=None):
-    """A zone's `shut` cells (a gym's free collision nobody comes to: Cerulean's is its pool) are walked only where without them the place has
-    a fault: Cinnabar's quiz walls, and no other gym's today."""
+    """A zone's `shut` cells (a gym's free collision nobody comes to: Cerulean's is its pool) stay shut, but for the fewest that lead to a
+    FireRed person, trigger, warp or door standing on or behind them (Cinnabar's quiz walls); never the whole room."""
     lay = lay or _lay
-    if data[zone_id].get("shut"):
-        got = lay(key, place, table, zone_id, dict(data, **{zone_id: {k: v for k, v in data[zone_id].items() if k != "shut"}}), firered, field)
-        if not isinstance(got, tuple) and not got.faults:
+    zone = data[zone_id]
+    if zone.get("shut") and zone.get("doors") and not zone.get("joins"):  # floor no door ever leads to is nobody's standing ground
+        come = _from_doors(zone)[2]
+        zone = dict(zone, cells=["".join("#" if c == "." and (x, z) not in come else c for x, c in enumerate(row)) for z, row in enumerate(zone["cells"])])
+        data = dict(data, **{zone_id: zone})
+    got = lay(key, place, table, zone_id, data, firered, field)
+    if not zone.get("shut") or not isinstance(got, Place):
+        return got
+    rest = {k: v for k, v in zone.items() if k != "shut"}
+    opened = set(needed(got, zone))
+    while True:  # laid with fewer cells a person may stand elsewhere: until what he needs is open (it only grows)
+        cells = [list(c) for c in sorted(opened)]
+        got = lay(key, place, table, zone_id, dict(data, **{zone_id: dict(rest, shut=cells) if cells else rest}), firered, field)
+        if not isinstance(got, Place) or set(needed(got, zone)) <= opened:
             return got
-    return lay(key, place, table, zone_id, data, firered, field)
+        opened |= set(needed(got, zone))
 
 
 def run(folder, firered, rows=alias.ROWS, field=None):

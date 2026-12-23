@@ -563,7 +563,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 rows = zones[zone]["cells"]
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
-                    "round": rounds, "steps": fr_drops.doorsteps(zones[zone]),
+                    "round": rounds, "water": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "~"}, "steps": fr_drops.doorsteps(zones[zone]),
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
                     "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down

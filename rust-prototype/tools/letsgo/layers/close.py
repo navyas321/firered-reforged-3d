@@ -344,7 +344,8 @@ def widen_one(case):
         if not fits:
             left.append("%s has no cell on its own side" % ident)
         else:
-            fits.sort(key=lambda c: (abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
+            water = case.get("water", set())  # one on land stays on land where its side has any
+            fits.sort(key=lambda c: ((c in water) != (at in water), abs(c[0] - at[0]) + abs(c[1] - at[1]), c[1], c[0]))
             cell = next((c for c in fits if ident not in walkers or _rewalk(layer, int(ident[4:]), at, c, case["floor"] | set(now))), None)
             if cell is None:
                 left.append("%s walks and stands on the wrong side" % ident)
