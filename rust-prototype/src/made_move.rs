@@ -2901,6 +2901,23 @@ mod tests {
         assert!((of(r#","rotation":3.1416"#) - std::f32::consts::PI).abs() < 1e-3);
     }
 
+    /// A camera file's particle that no Pokemon places stands in the lens's own space: so far ahead of the camera, wherever the Pokemon are.
+    #[test]
+    fn a_camera_files_particle_stands_before_the_lens() {
+        let of = |file: &str, how: &str| {
+            let text = format!(
+                r#"{{"format":1,"move":{{"rate":30,"end":60,"steps":[{{"at":0,"to":60,"do":"particle","handle":1,"file":"{file}"}},
+                  {{"at":0,"to":0,"do":"{how}","handle":1,"who":1,"node":2,"pos":[0,0,16],"relative":1}}]}},"files":{{"{file}":[{{"count":1,"life":20,"size":[1,1,1]}}]}}}}"#
+            );
+            let s = Made::parse(&text).expect("the made-up move reads").sprites(0., anchor).remove(0);
+            (s.lens, s.pos)
+        };
+        assert_eq!(of("ew000_cam.ptcl", "particle_move"), (true, [0., 0., 0.16]));
+        assert_eq!(of("ew000_cam_line.ptcl", "particle_move"), (true, [0., 0., 0.16]));
+        assert!(!of("ew000_hit.ptcl", "particle_move").0);
+        assert!(!of("ew000_cam.ptcl", "particle_place").0);
+    }
+
     #[test]
     fn a_cut_emitters_sprites_say_their_alpha_is_cut() {
         let of = |more: &str| brilliant(&format!(r#"{{"count":1,"life":20,"size":[1,1,1],"alpha":[[0,0.5]]{more}}}"#)).sprites(0., anchor)[0].cut;

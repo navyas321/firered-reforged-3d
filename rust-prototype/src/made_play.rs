@@ -572,6 +572,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_stands_before_the_lens_goes_with_the_camera() {
+        // The camera looks along +x from (1, 2, 3): ahead of it is +x, its right is +z.
+        let camera = Transform::from_xyz(1., 2., 3.).looking_to(Vec3::X, Vec3::Y);
+        let (mut pos, mut along, mut strip) = ([0.1, 0.2, 0.5], Some([0., 0., 1.]), vec![([0., 0., 1.], [1.; 4])]);
+        through_lens(&mut pos, &mut along, &mut strip, &camera);
+        let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4);
+        assert!(near(pos, [1.5, 2.2, 3.1]), "{pos:?}");
+        assert!(near(along.expect("it flies"), [1., 0., 0.]), "{along:?}");
+        assert!(near(strip[0].0, [2., 2., 3.]), "{strip:?}");
+    }
+
+    #[test]
     fn a_number_stands_at_the_models_own_point_of_its_name() {
         let (spot, own) = (Vec3::new(1., 0., 2.), Vec3::new(1., 1.6, 0.9));
         assert_eq!(anchor_at(spot, 0, 2., 2, Some(own)).pos, own.to_array());
