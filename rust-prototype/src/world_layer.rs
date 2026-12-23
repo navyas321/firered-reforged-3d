@@ -116,6 +116,9 @@ pub struct Layer {
     pub grass: Vec<Cell>,
     #[serde(default)]
     pub blocked: Vec<Shut>,
+    /// FireRed land with something on it where the zone has sea (FORM.md): walked ground, reached by surfing to it.
+    #[serde(default)]
+    pub land: Vec<Cell>,
     #[serde(default)]
     pub doors_made: Vec<DoorMade>,
     #[serde(default)]
@@ -1219,6 +1222,22 @@ mod tests {
         assert_eq!(at(1, 2).0, 0, "no wild on a way out");
         let world = cave(0x02);
         assert_eq!(world.map("house").encounter_type(Cell(0, 0)), 0, "tall grass is the zone's own to say");
+    }
+
+    /// FORM.md's `land`: what the maker stands up out of the sea is walked, and grass on it is met on foot.
+    #[test]
+    fn a_layer_s_land_in_the_sea_is_walked_ground() {
+        let (mut zones, mut layers, present) = made();
+        let house = zones.maps.iter_mut().find(|m| m.id == "mh").unwrap();
+        for i in [0, 4] {
+            (house.cells[i], house.behaviors[i], house.encounter_types[i]) = (1 << 12, 0x15, 2);
+        }
+        layers[1].land = vec![Cell(0, 0), Cell(0, 1)];
+        layers[1].grass = vec![Cell(0, 0)];
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let house = world.map("house");
+        let at = |c: Cell| (house.elevation(c), house.behavior(c), house.encounter_type(c));
+        assert_eq!((at(Cell(0, 0)), at(Cell(0, 1))), ((3, 0x02, 1), (3, 0, 0)));
     }
 
     #[test]
