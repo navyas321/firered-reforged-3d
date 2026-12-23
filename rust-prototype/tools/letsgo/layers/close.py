@@ -192,7 +192,6 @@ def widen_one(case):
         held_by_nothing, now, take = True, [], None
         floor = case["floor"] | set(got[0])
     stood = {w: set().union(set(), *(({c} & floor) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & floor) for c in ways[w])) for w in ways}  # a door cell: before it
-    at_way = stood
     cells = [set().union(set(), *(stood[w] for w in g)) for g in members]
     apart = [set().union(*(c for j, c in enumerate(cells) if j != i), set()) for i in range(len(cells))]
     at_ways = set().union(*cells) if cells else set()
@@ -265,18 +264,14 @@ def widen_one(case):
         gaps.sort(key=lambda c: min(abs(c[0] - x) + abs(c[1] - y) for x, y in was))  # they stand nearest where they stood
         # a wall never goes: with them gone and the gate open, every way and thing walked to from a way still is (bare ground may be lost)
         full = (case["floor"] | set(was)) - {c for c, what in stood.items() if what}
-        # a side keeps all but what FireRed never joins to it, whatever is held: that was never walked to from here, so it is no loss
-        apart_for_good = [{w for w in ways if all((a, w) in never or (w, a) in never for a in g)} for g in members]
-        wanted = [[tuple(c) for i, c in layer["cells"].items() if i not in case["people"] and i not in apart_for_good[k] and i not in case.get("mute", ())
-                   and not (i in case["things"] and set(case["things"][i]) <= apart_for_good[k])]
-                  + sorted(c for w in ways if w not in apart_for_good[k] for c in at_way[w]) for k in range(len(members))]
+        wanted = [tuple(c) for i, c in layer["cells"].items() if i not in case["people"]] + sorted(at_ways)
         before = [_flood(full, mine, pads) for mine in cells]
 
         def keeps(held):
             walls = set(gaps) - set(held)
-            for mine, was_, theirs in zip(cells, before, wanted):
+            for mine, was_ in zip(cells, before):
                 after = _flood(full - walls, mine, pads)
-                if any(_touches(t, was_) and not _touches(t, after) for t in theirs):
+                if any(_touches(t, was_) and not _touches(t, after) for t in wanted):
                     return False
             return True
 

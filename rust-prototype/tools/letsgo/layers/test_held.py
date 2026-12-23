@@ -333,36 +333,3 @@ def test_a_road_block_whose_man_a_script_places_shuts_the_whole_way():
     [line] = [l for l in checks._lines(anchors.events(maps["a"])) if l[0]["kind"] == "trigger"]
     assert checks.closers(maps["a"], line) == {(1, 1), (2, 1), (3, 1)} and checks.felled(maps["a"], line) == {(5, 1)}
     assert not any(y == 0 for _, y in anchors.distances(held.fr_world(maps, {}, set())[0]["a"][0], (0, 2), {}))
-
-
-def test_a_join_whose_edge_firered_keeps_in_two_parts_is_two_ways():
-    """Cerulean's north edge: the west stretch leads to the cave, the east one to Route 9; as one way they made the town one side."""
-    tree = thing(1, 2, 2, "OBJ_EVENT_GFX_CUT_TREE")
-    maps = {"a": place("a", ["..#..", "..#..", "....."], npcs=[tree, thing(2, 0, 2), thing(3, 4, 2)], warps=[{"at": [4, 1], "map": "b"}])}
-    maps["a"]["connections"] = [{"direction": "up", "map": "n", "offset": 0}]
-    zones = {"z": dict(zone("z", ["..#..", ".....", "....."]), joins=[{"side": "north", "to": "n", "offset": [0, -3]}])}
-    layer = {"zone": "z", "firered": "a", "cells": {"warp:4,1": [4, 1], "npc:1": [2, 2], "npc:2": [0, 2], "npc:3": [4, 2]}}
-    cases = []
-    found = held.leaks(maps, zones, [layer], {}, cases)[("a", "cut")]
-    assert any("north join" in one and one.endswith("npc:2") for one in found) and any("north join" in one and one.endswith("npc:3") for one in found), found
-    close.widen(cases)
-    assert held.leaks(maps, zones, [layer], {}) == {}
-
-
-def test_a_pocket_of_an_edge_with_nothing_in_it_is_no_way():
-    """A corner of the edge walled off with no door or thing in it (Cerulean's east edge has two of one cell): LG's street is not put on it."""
-    maps = {"a": place("a", [".#...", "##...", "....."], npcs=[thing(1, 2, 0)], warps=[{"at": [4, 2], "map": "b"}])}
-    maps["a"]["connections"] = [{"direction": "up", "map": "n", "offset": 0}]
-    zones = {"z": dict(zone("z", [".....", ".....", "....."]), joins=[{"side": "north", "to": "n", "offset": [0, -3]}])}
-    layer = {"zone": "z", "firered": "a", "cells": {"warp:4,2": [4, 2], "npc:1": [2, 0]}}
-    assert held._edge_ways("north", {(0, 0), (2, 0), (3, 0), (4, 0)}, {(x, 0) for x in range(5)}, held.fr_world(maps, {}, set())[0]["a"][0], {}, [(2, 0), (4, 2)]) == {
-        "the north join": ([(2, 0), (3, 0), (4, 0)], [(x, 0) for x in range(5)])}
-
-
-def test_an_edge_the_zone_keeps_in_one_stretch_is_the_part_firereds_street_is_on():
-    """Cerulean: Let's Go's north join is one bridge; FireRed's cave stretch beside it is a corner its plan has no join for."""
-    maps = {"a": place("a", ["..#...", "..#...", "......"])}
-    walked = held.fr_world(maps, {}, set())[0]["a"][0]
-    walled = {c for c in walked if c[1] < 2 or c[0] > 2} | set()
-    got = held._edge_ways("north", {(0, 0), (1, 0), (3, 0), (4, 0), (5, 0)}, {(x, 0) for x in range(6)}, {c for c in walled if c[1] < 2}, {}, [(0, 1), (4, 1)])
-    assert got == {"the north join": ([(3, 0), (4, 0), (5, 0)], [(x, 0) for x in range(6)])}

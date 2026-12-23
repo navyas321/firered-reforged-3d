@@ -453,58 +453,6 @@ def late(maps, zones, layers):
     return {key: step for key, step in later.items() if key not in mute}
 
 
-def _walked_over(other, offset, side, theirs):
-    """The edge cells that are a way over: the next map walks on the cell that faces them. A pocket of this map's edge that meets
-    the next map's trees joins nothing. All of them where the next map is not read or none would be left."""
-    if not other or not other.get("cells"):
-        return set(theirs)
-    width, height = len(other["tiles"][0]), len(other["tiles"])
-
-    def over(x, y):
-        x, y = {"north": (x - offset, height - 1), "south": (x - offset, 0), "west": (width - 1, y - offset), "east": (0, y - offset)}[side]
-        return 0 <= x < width and 0 <= y < height and not (other["cells"][y * width + x] >> 10) & 3
-
-    return {c for c in theirs if over(*c)} or set(theirs)
-
-
-def _edge_ways(side, theirs, ours, walked, ledges, events):
-    """A join is as many ways as FireRed's edge has parts that do not walk to one another (Cerulean's north: the cave's stretch and
-    Route 9's); each of the zone's cells on it goes with the part lying as far along FireRed's edge. -> {name: (theirs, ours)}."""
-    name = "the %s join" % side
-    theirs, ours = sorted(theirs), sorted(ours)
-    reach_of = {c: anchors.distances(walked, c, ledges) for c in theirs}
-    parts = []
-    for cell in theirs:
-        met = [p for p in parts if any(o in reach_of[cell] or cell in reach_of[o] for o in p)]
-        parts = [p for p in parts if p not in met] + [sorted([cell, *(c for p in met for c in p)])]
-    named = [p for p in parts if any(anchors._met(reach_of[c], e) < anchors.FAR for c in p for e in events)]
-    if named and len(named) < len(parts):  # a corner walled off with nothing in it is no way
-        theirs, parts = sorted(c for p in named for c in p), named
-    if len(parts) < 2 or not ours:
-        return {name: (theirs, ours)}
-    axis = 0 if side in ("north", "south") else 1
-    stretches = []
-    for cell in sorted(ours, key=lambda c: c[axis]):
-        if stretches and cell[axis] - stretches[-1][-1][axis] <= 1:
-            stretches[-1].append(cell)
-        else:
-            stretches.append([cell])
-    parts = sorted(parts)
-    mine = [[] for _ in parts]
-    if len(stretches) < 2:  # the zone has one way over: it is the one FireRed's street is on
-        mine[max(range(len(parts)), key=lambda k: len(reach_of[parts[k][0]]))] = ours
-    else:  # each of the zone's stretches goes with the part lying as far along FireRed's edge
-        low, span = min(c[axis] for c in theirs), max(c[axis] for c in theirs) - min(c[axis] for c in theirs)
-        start, wide = min(c[axis] for c in ours), max(1, max(c[axis] for c in ours) - min(c[axis] for c in ours))
-        for stretch in stretches:
-            at = low + (sum(c[axis] for c in stretch) / len(stretch) - start) * span / wide
-            mine[min(range(len(parts)), key=lambda k: min(abs(c[axis] - at) for c in parts[k]))] += stretch
-    named = [(p, sorted(m)) for p, m in zip(parts, mine) if m]
-    if len(named) == 1:
-        return {name: named[0]}
-    return {"%s %d" % (name, k + 1): pair for k, pair in enumerate(named)}
-
-
 def leaks(maps, zones, layers, gates, cases=None):
     """Each gate of a place alone, shut with all else held: what FireRed does not reach from one of the place's ways and the plan does.
     -> {(place, need): ["<way> reaches <thing>"]}. A way is a door or a join; the plan is walked on the place's own zone."""
@@ -539,8 +487,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 if side in joined:
                     theirs = checks.edge(walked, side, len(place["tiles"][0]), len(place["tiles"]))
                     ours = checks.edge(ground, side, width, len(zones[zone]["cells"]))
-                    theirs = _walked_over(maps.get(c.get("map")), c.get("offset", 0), side, theirs)
-                    ways.update(_edge_ways(side, theirs, ours, walked, ledges, [tuple(e["at"]) for e in anchors.events(place)]))
+                    ways["the %s join" % side] = (sorted(theirs), sorted(ours))
             # a tree, rock, boulder or guard reached from its other side opens nothing by itself: what lies behind it is the leak
             rocks = {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if needs(n) == kind}
             targets = {ident: (at, events[(name, ident)][1]) for (p, ident), (_, at) in fr_events.items() if (name, ident) in events and ident not in checks.mute(place) and ident not in rocks}
@@ -591,6 +538,6 @@ def leaks(maps, zones, layers, gates, cases=None):
                     + [((c[0] - d[0], c[1] - d[1]), (c[0] + d[0], c[1] + d[1])) for c, d in plan_ledges.items()],  # a ledge hopped is a way through too
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},
                     "lines": {"trigger:%d,%d" % tuple(t["at"]) for t in place.get("coords", []) if line_needs(t.get("script")) == kind},
-                    "people": holders(place, kind, layer["cells"]), "mute": checks.mute(place),
+                    "people": holders(place, kind, layer["cells"]),
                     "gate": gate_needs(name)})
     return out
