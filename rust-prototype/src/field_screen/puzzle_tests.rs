@@ -225,8 +225,8 @@ fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);
         if made {
-            let mut sim = app.world_mut().resource_mut::<Simulation>();
-            sim.world = firered_native_prototype::made_grids::laid(&sim.world, &[&id], Cell(0, 0));
+            let laid = firered_native_prototype::made_grids::laid(&app.world().resource::<Simulation>().world, &[&id], Cell(0, 0));
+            app.world_mut().resource_mut::<Simulation>().world = laid;
             enter_again(&mut app);
         }
         assert_eq!(cells_off(&app, &id, s.closed), Vec::<String>::new(), "{}: the barrier is up on entering", s.script);
