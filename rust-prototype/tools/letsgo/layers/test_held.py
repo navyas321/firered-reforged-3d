@@ -229,3 +229,26 @@ def test_a_boulder_puzzle_one_cannot_solve_is_a_leak_by_its_own_name():
     layer = {"zone": "z", "firered": "a", "cells": {"npc:1": [2, 0], "warp:0,0": [0, 0]}, "acts": [{"cell": [5, 0], "behavior": 0x66}]}
     assert held.puzzles({"a": fr}, {"z": zone("z", ["......", "######"])}, [layer]) == []
     assert held.puzzles({"a": fr}, {"z": zone("z", ["....#.", "######"])}, [layer]) == [("a", 1, 0)]
+
+
+def test_a_puzzle_s_boulders_are_no_things_a_gate_moves():
+    """Seafoam B3F: the current's gate, widened, carried all six boulders off their push ways."""
+    stone = thing(1, 2, 0, "OBJ_EVENT_GFX_PUSHABLE_BOULDER")
+    holed = place("a", ["......"], npcs=[stone])
+    holed["behaviors"][5] = 0x66
+    assert held.puzzle_stones(holed) == {"npc:1"}
+    switched = place("a", ["......"], npcs=[stone])
+    switched["coords"] = [{"at": [1, 0], "script": "X_FloorSwitch"}]
+    assert held.puzzle_stones(switched) == {"npc:1"}
+    assert held.puzzle_stones(place("a", ["......"], npcs=[stone])) == set(), "a boulder in the way of a road is a gate's own thing"
+
+
+def test_a_zone_the_game_would_refuse_is_named():
+    door = {"id": "z:door:0", "cells": [[1, 0]], "to": "y"}
+    shut = dict(zone("z", [".#."]), doors=[door])
+    water = dict(zone("w", ["~~"]), doors=[dict(door, cells=[[0, 0]])])
+    sunk = dict(zone("s", ["##"]), doors=[])
+    opened = {"zone": "o", "firered": "a", "open": [[0, 0]]}
+    zones = {"z": shut, "w": water, "s": sunk, "o": dict(zone("o", ["##"]), doors=[]), "park": dict(zone("park", ["##"]), doors=[])}
+    got = held.refused(zones, [{"zone": "s", "firered": "a"}, opened])
+    assert got == [("s", "no cell of it is walked"), ("w", "no cell of it is walked"), ("z", "a door on a cell that is neither walked nor water")]

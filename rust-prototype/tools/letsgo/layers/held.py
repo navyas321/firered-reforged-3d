@@ -5,6 +5,8 @@ import re
 
 import anchors
 import gates as gates_of
+import collections
+
 import boulders
 import checks
 import zone_form
@@ -350,6 +352,28 @@ def story_leaks(maps, zones, layers):
     return out
 
 
+def refused(zones, layers):
+    """The zones the game leaves out (world_zone.rs), which show FireRed's old map that no walking edge joins to a made one: -> [(zone, why)].
+    A zone with no door and no FireRed place is nobody's way."""
+    opens = collections.Counter(layer["zone"] for layer in layers for _ in layer.get("open", []))
+    ours = {layer["zone"] for layer in layers}
+    out = []
+    for name, data in zones.items():
+        cells = data.get("cells", [])
+        at = lambda x, y: cells[y][x] if 0 <= y < len(cells) and 0 <= x < len(cells[y]) else " "
+        if any(at(*c) not in ".~" for door in data.get("doors", []) for c in door["cells"]):
+            out.append((name, "a door on a cell that is neither walked nor water"))
+        elif (name in ours or data.get("doors")) and not opens[name] and not any(c in "." for row in cells for c in row):
+            out.append((name, "no cell of it is walked"))
+    return sorted(out)
+
+
+def puzzle_stones(place):
+    """The boulders of a place with a floor switch or a hole: they stand where their push way starts and no gate moves them."""
+    goals = boulders.HOLE in place.get("behaviors", ()) or any("Switch" in (c.get("script") or "") for c in place.get("coords", []))
+    return {"npc:%d" % n["local_id"] for n in place.get("npcs", []) if goals and n.get("graphics", "").endswith("PUSHABLE_BOULDER")}
+
+
 def puzzles(maps, zones, layers):
     """Each STRENGTH puzzle FireRed's grid solves and the zone's floor does not, with whoever stands on it: -> [(place, FireRed's switches and
     holes reached, the zone's)]. A barrier counts as open: the switches open them."""
@@ -480,7 +504,7 @@ def leaks(maps, zones, layers, gates, cases=None):
                 cases.append({
                     "place": name, "kind": kind, "layer": layer, "floor": set(ground), "connected": connected, "never": never,
                     "ways": {a: {tuple(c) for c in ours if tuple(c) in ground} for a, (_, ours) in ways.items()},
-                    "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"]},
+                    "things": {ident: found for ident, found in reaching.items() if ident in layer["cells"] and ident not in puzzle_stones(place)},
                     # the zone's own doors (pads): from a cell of one, or beside it, to where it sets the player down
                     "pads": [((c[0] + dx, c[1] + dz), tuple(at)) for cells, _, at in own[zone] for c in cells for dx, dz in ((0, 0), *STEPS) if (c[0] + dx, c[1] + dz) in ground],
                     "walls": {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"},

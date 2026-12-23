@@ -301,3 +301,14 @@ def test_no_furniture_of_fire_red_s_answers_on_the_counter_one_stands_behind(tmp
     got = plan.run(str(tmp_path / "lg"), {m["id"]: m for m in (firered("made_town", "made_house"), fr)}, str(tmp_path / "rows"), None)
     acts_ = got.places["made_house"].acts
     assert [a["behavior"] for a in acts_ if a["cell"] == (2, 1) or a["cell"] == [2, 1]] == [128], acts_
+
+
+def test_a_trainer_s_row_is_walked_as_far_as_fire_red_s_trainer_sees():
+    """Mt. Moon B2F: the Rocket stood with a wall of Let's Go's room right before him and never saw anyone."""
+    import anchors
+    import checks
+    place = {"npcs": [{"local_id": 7, "at": [0, 0], "movement": "MOVEMENT_TYPE_FACE_DOWN", "trainer_sight": "3"}]}
+    zone = {"walked": {(5, 2)}, "water": set(), "spots": []}
+    fr_walked = {(0, y) for y in range(1, 3)}
+    got = checks.sight(place, zone, anchors.Anchored({"npc:7": (5, 0)}, {}, []), {}, fr_walked, {(5, 1), (5, 3)})
+    assert got == [(5, 1)], "two cells, FireRed's reach; the cell walked already is left"
