@@ -263,6 +263,21 @@ def falls(fm):
     return out
 
 
+def open_falls(fm, ground):
+    """The falls of an outdoor map that one walks round (`falls` raises none of them): no water lies higher than other water, but the cells are
+    FireRed's falling water, not ground. Each group as a flat sheet of `wet_rules.write_fall`, at `ground(x, z)` of its first cell."""
+    import area_rules
+    raised_ = {c for f in falls(fm) for c in f['cells']}
+    w = len(fm['tiles'][0])
+    fallen = {(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row) if c != 'X' and fm['behaviors'][z * w + x] == area_rules.MB_WATERFALL}
+    out = []
+    for group in sorted(area_rules.patches(fallen - raised_), key=min):
+        z0, z1 = min(z for _, z in group), max(z for _, z in group)
+        y = ground(*min(group))
+        out.append(dict(cells=group, north=z0 - 0.5, south=z1 + 0.5, head=y, foot=y))
+    return out
+
+
 def raised(p, plans):
     """The plan `p` with the floor above each fall of `plans` at the fall's head (a copy); the foot is the level south of the fall."""
     top = dict(p['top'])
