@@ -112,7 +112,14 @@ pub fn screen_context(s: &Screens) -> Option<u8> {
     } else if s.boxes {
         BILLS_PC
     } else if s.item_pc {
-        if s.home { BEDROOM_PC_ITEMS } else { PLAYERS_PC_ITEMS }
+        match (s.mailbox, s.home) {
+            (false, false) => PLAYERS_PC_ITEMS,
+            (false, true) => BEDROOM_PC_ITEMS,
+            (true, false) => PLAYERS_PC_MAILBOX,
+            (true, true) => BEDROOM_PC_MAILBOX,
+        }
+    } else if s.pc_menu {
+        PC
     } else if let Some(page) = s.summary {
         [POKEMON_INFO, POKEMON_SKILLS, POKEMON_MOVES][page.min(2)]
     } else if s.team_menu {

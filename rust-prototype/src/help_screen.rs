@@ -184,6 +184,12 @@ pub(super) fn over_screens(
         save: menu.open && menu.asking.is_some(),
         boxes: boxes.open,
         item_pc: field.item_pc.is_some(),
+        mailbox: {
+            use firered_native_prototype::item_pc::Phase;
+            field.item_pc.as_ref().is_some_and(|f| matches!(f.phase, Phase::Mailbox(..) | Phase::MailMenu(..) | Phase::MailMove(..) | Phase::MailRead(..) | Phase::MailGive(..)))
+        },
+        // "Which PC should be accessed?": the list up is the PC's own (pc_menu::menu), by its rows
+        pc_menu: field.choice().is_some_and(|list| list.rows == firered_native_prototype::pc_menu::menu(&session.state).rows),
         home: s.world.map(&s.game.map).source.starts_with("PalletTown_PlayersHouse"),
         new_game: welcome.welcome.is_some(),
         battle: waiting.then(|| if battle.battle.safari.is_some() { h::SAFARI_BATTLE } else if battle.battle.double { h::TRAINER_BATTLE_DOUBLE } else if battle.battle.is_wild { h::WILD_BATTLE } else { h::TRAINER_BATTLE_SINGLE }),
