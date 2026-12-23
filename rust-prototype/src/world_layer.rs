@@ -1588,6 +1588,23 @@ mod tests {
         assert_eq!((laid.file_at("town", Cell(3, 2)), laid.file_at("town", Cell(1, 6))), (("mt", Cell(3, 2)), ("mr", Cell(1, 0))));
     }
 
+    /// The two zones of a place Let's Go cuts in two lie over each other in part, and each draws only its own land there: with their grids
+    /// stood apart, each is still drawn beside the other where it really lies (Route 23 (11, 166): grass and rocks over the sky).
+    #[test]
+    fn each_part_of_a_cut_place_still_draws_the_other_where_it_really_lies() {
+        let (mut zones, mut layers, present) = made();
+        for (one, other, by) in [("mt", "mr", Cell(0, -1)), ("mr", "mt", Cell(0, 1))] {
+            zones.maps.iter_mut().find(|m| m.id == one).unwrap().joined.push((other.into(), by));
+        }
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let laid = world.laid.as_deref().unwrap();
+        // The second grid begins six rows down; the lone zone lies one row above the town's, the town's one row below the lone one's.
+        let drawn: Vec<_> = laid.drawn("town", Cell(10, 0)).into_iter().map(|(zone, at)| (zone, at.0, at.1)).collect();
+        assert_eq!(drawn, [("mt", 10, 0), ("mr", 10, 6), ("mr", 10, -1), ("mt", 10, 7)].map(|(z, x, y)| (z.to_owned(), x, y)));
+        assert!(world.map("town").joined.is_empty(), "nothing to walk into: the parts are one map");
+    }
+
     /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.
     #[test]
     fn a_layer_the_game_cannot_lay_is_named_and_left_out() {
