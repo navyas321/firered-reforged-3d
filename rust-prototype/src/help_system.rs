@@ -99,6 +99,12 @@ pub struct Screens {
     pub pc_menu: bool,
     /// The player stands in his own house (the bedroom's PC).
     pub home: bool,
+    /// The team screen at its list.
+    pub team_list: bool,
+    /// The OPTION panel.
+    pub options: bool,
+    /// A naming screen.
+    pub naming: bool,
     /// Oak's welcome of a new game.
     pub new_game: bool,
     /// A battle waiting for the player's choice, by its context.
@@ -172,6 +178,10 @@ mod tests {
         let none = Screens::default();
         assert_eq!(screen_context(&none), None);
         let at = |s: Screens| screen_context(&s);
+        assert_eq!(at(Screens { team_list: true, ..none }), Some(PARTY_MENU));
+        assert_eq!(at(Screens { options: true, ..none }), Some(OPTIONS));
+        assert_eq!(at(Screens { naming: true, ..none }), Some(NAMING_SCREEN));
+        assert_eq!(at(Screens { naming: true, new_game: true, ..none }), Some(NAMING_SCREEN), "the welcome's own name entry");
         assert_eq!(at(Screens { bag: true, ..none }), Some(BAG));
         assert_eq!(at(Screens { team_menu: true, ..none }), Some(PARTY_MENU));
         for (page, want) in [(0, POKEMON_INFO), (1, POKEMON_SKILLS), (2, POKEMON_MOVES)] {

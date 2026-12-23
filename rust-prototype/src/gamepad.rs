@@ -2212,6 +2212,8 @@ mod tests {
     fn every_screen_maps_the_documented_buttons() {
         use KeyCode as K;
         // The boxes (BL-3259): B is back, not A; LB and RB change the box.
+        assert_eq!(map(Ctx::Menu, B::LeftTrigger2), [K::F1], "LT: HELP over the OPTION panel");
+        assert_eq!(map(Ctx::Welcome, B::LeftTrigger2), [K::F1], "LT: HELP over the welcome's naming screen");
         assert_eq!(map(Ctx::Boxes, B::South), [K::Space]);
         assert_eq!(map(Ctx::Boxes, B::East), [K::ShiftLeft]);
         assert_eq!(map(Ctx::Boxes, B::LeftTrigger), [K::KeyQ]);

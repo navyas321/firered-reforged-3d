@@ -116,6 +116,10 @@ pub(super) fn open_from_menu(mut screen: ResMut<HelpScreen>, mut menu: ResMut<su
     menu.help_showing = true;
 }
 
+/// The HELP key that every screen leaves free (LT on a controller): the only one on the team's list, the OPTION panel and the naming screen, where
+/// F and RT already do something (NICKNAME, FULLSCREEN, a letter).
+pub(super) const HELP_KEY: KeyCode = KeyCode::F1;
+
 /// The help's button over a screen: opens the help in that screen's context and takes the press. Returns whether it opened.
 pub(super) fn open_over(screen: &mut HelpScreen, keys: &mut ButtonInput<KeyCode>, up: &super::help_system::Screens) -> bool {
     let button = super::team_screen::NICKNAME_KEY;
@@ -191,6 +195,9 @@ pub(super) fn over_screens(
         // "Which PC should be accessed?": the list up is the PC's own (pc_menu::menu), by its rows
         pc_menu: field.choice().is_some_and(|list| list.rows == firered_native_prototype::pc_menu::menu(&session.state).rows),
         home: s.world.map(&s.game.map).source.starts_with("PalletTown_PlayersHouse"),
+        team_list: false,
+        options: false,
+        naming: false,
         new_game: welcome.welcome.is_some(),
         battle: waiting.then(|| if battle.battle.safari.is_some() { h::SAFARI_BATTLE } else if battle.battle.double { h::TRAINER_BATTLE_DOUBLE } else if battle.battle.is_wild { h::WILD_BATTLE } else { h::TRAINER_BATTLE_SINGLE }),
     };
@@ -325,6 +332,22 @@ mod tests {
         keys.press(crate::team_screen::NICKNAME_KEY);
         assert!(!open_over(&mut s, &mut keys, &ctx::Screens::default()));
         assert!(keys.just_pressed(crate::team_screen::NICKNAME_KEY));
+    }
+
+    #[test]
+    fn where_f_already_does_something_the_help_has_its_own_key() {
+        for up in [ctx::Screens { team_list: true, ..Default::default() }, ctx::Screens { options: true, ..Default::default() }, ctx::Screens { naming: true, ..Default::default() }] {
+            let mut s = HelpScreen::default();
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(crate::team_screen::NICKNAME_KEY);
+            assert!(!open_over(&mut s, &mut keys, &up) && keys.just_pressed(crate::team_screen::NICKNAME_KEY), "F stays the screen's own: {up:?}");
+            keys.press(HELP_KEY);
+            assert!(open_over(&mut s, &mut keys, &up), "{up:?}");
+        }
+        let mut s = HelpScreen::default();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(HELP_KEY);
+        assert!(open_over(&mut s, &mut keys, &ctx::Screens { bag: true, ..Default::default() }), "the HELP key works on the other screens too");
     }
 
     #[test]
