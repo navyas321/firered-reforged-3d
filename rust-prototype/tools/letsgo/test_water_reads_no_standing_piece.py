@@ -52,3 +52,41 @@ def test_the_water_steps_readers_parse_no_standing_piece(tmp_path, monkeypatch):
     monkeypatch.setattr(world_fit, '_read_triangles', lambda *a, **k: made_of.extend(real(*a, **k)) or real(*a, **k))
     got = (list(shore._walls([path])), list(shore._grounds([path])), wet_rules.GroundAt([path]).at(0.2, 0.7), wet_rules.bank_triangles([path])[0])
     assert got == want and made_of and not [r for r in made_of if 'tree' in r[1]]
+
+
+def test_a_map_with_no_water_past_its_edge_reads_no_file_for_what_it_draws_there(monkeypatch):
+    monkeypatch.setattr(wet_rules, 'drawn_past', lambda *a: (_ for _ in ()).throw(AssertionError('every triangle of the map was read')))
+    fm = dict(tiles=['....', '.WW.'], connections=[])
+    assert wet_rules.past_levels(fm, {}, ['no.glb'], dict(water=None), {}) == {}
+
+
+def test_late_bare_reads_no_piece_it_could_not_count_as_ground(tmp_path, monkeypatch):
+    """The late bare pass laid every triangle of a map's trees over the sample grid, to ask only where ground is."""
+    import harbour_rules
+    import late_bare
+    path = made(tmp_path)
+    fm = dict(tiles=['....'] * 4, cells=[0] * 16, behaviors=[0] * 16)
+    holes = [['0'] * 16 for _ in range(16)]
+    full = late_bare.plan([path], fm, holes, 4)
+    read = []
+    real = harbour_rules.triangles_uv
+    monkeypatch.setattr(harbour_rules, 'triangles_uv', lambda *a, **k: read.extend(real(*a, **k)) or real(*a, **k))
+    assert late_bare.plan([path], fm, holes, 4) == full and len(read) == 6, len(read)
+    assert late_bare.never_ground('tree001_newsha|t', False)
+    assert not late_bare.never_ground('shadowtable02_t|grass01_r020d01', False), 'a shadow table over a grass picture is a floor'
+    assert not late_bare.never_ground('sea_com|s', False) and not late_bare.never_ground(GROUND, False)
+
+
+def test_far_reach_reads_the_ground_only(tmp_path, monkeypatch):
+    import far_reach
+    path = made(tmp_path)
+    full = far_reach.measure([path], 1, 1)
+    read = []
+    real = world_fit._read_triangles
+    def counted(*a, **k):
+        got = real(*a, **k)
+        read.extend(got)
+        return got
+    monkeypatch.setattr(world_fit, '_read_triangles', counted)
+    assert far_reach.measure([path], 1, 1) == full
+    assert read and not [r for r in read if not far_reach._ground_name(r[1])]
