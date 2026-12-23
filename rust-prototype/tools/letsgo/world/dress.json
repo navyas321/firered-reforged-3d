@@ -1,0 +1,14 @@
+{
+  "about": "The dress of the places Let's Go lacks (design-2.0.0-places.md section 2): which of Let's Go's pieces each kind of place wears. `from` a Let's Go zone, `floor` and `wall` its materials. The maker reads the kinds in `made`; the others are named, not yet made.",
+  "made": ["cave"],
+  "kinds": {
+    "cave": {"from": "r010d0101", "floor": "greenblend01_com", "wall": "cliff002_01_r020d01_grd004"},
+    "room": {"from": "t001r0101", "floor": "floor01_t001r01", "wall": "wall01_t001r01"},
+    "route": {"from": "road001", "floor": "grass01_com_soil01_com", "wall": "tree001_newsha1"},
+    "town": {"from": "road001", "floor": "grass01_com_soil01_com", "wall": "tree001_newsha1"},
+    "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "wall": "cliff03_com_grass01"}
+  },
+  "door": "town008_door03.gfbmdl",
+  "props": {"cut_tree": "iaigiri_tree01.gfbmdl", "boulder": "kairiki_rock.gfbmdl"},
+  "second": "the 58's Brilliant Diamond dress (layers `dress2`, second-dress-58-1223.md) is not read by this table"
+}

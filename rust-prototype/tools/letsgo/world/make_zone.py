@@ -31,6 +31,7 @@ import goes_on  # noqa: E402
 from import_letsgo_kit import leaf_bone  # noqa: E402
 import made_gates  # noqa: E402
 import make_materials  # noqa: E402
+from world import made_furniture  # noqa: E402
 import material_anim  # noqa: E402
 import mips  # noqa: E402
 import scenery_kinds  # noqa: E402
@@ -39,7 +40,7 @@ import stopped  # noqa: E402
 
 PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
-MADE = 15
+MADE = 17
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -519,6 +520,31 @@ class Pieces:
         self.romfs, self.world, self.work, self.made, self.source = romfs, world, work, {}, None
         self.wide = {}      # (name, parts): the made model's widest ground extent, in cells
 
+    def part(self, zone, word):
+        """(the piece's path, its pictures, its width in cells, whether it hangs) of the part named `word` of a Let's Go zone's room model,
+        about its own middle at the height it has there; None where the world or the model holds none."""
+        key = ('part', zone, word)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                cut = made_furniture.part_of(model, word)
+                points = [c for _, corners, _ in triangles(cut, (0, 0)) for c in corners]
+                if points:
+                    low = [min(p[i] for p in points) for i in range(3)]
+                    high = [max(p[i] for p in points) for i in range(3)]
+                    box = ((low[0] + high[0]) / 2, (low[2] + high[2]) / 2, 1, 1)
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': box})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), footprint(cut), low[1] > 0.5
+        return self.made[key]
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
@@ -594,7 +620,8 @@ def asked_of(world, zone):
     pc = [('pc', layer['pc']['cell'])] if layer.get('pc') else []
     doors = [('door', d['cell']) for d in layer.get('doors_made', [])]
     gates = [('gate', g) for g in layer.get('gates', [])]
-    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates
+    answers = [('act', a) for each in [layer] + layer.get('also', []) for a in each.get('acts', [])]
+    return [('stand', c) for c in layer.get('stands', [])] + [('tree', c) for c in layer.get('trees', [])] + doors + pc + gates + answers
 
 
 # Let's Go's own gates built into an area's model (the hideout's, the Mansion's, Silph's shutters, the League's gate): their floor strips are floor.
@@ -670,6 +697,51 @@ def plain_dress(world):
         write(os.path.join(world, uris[kind]), data)
         files |= {uris[kind], *worn(data)}
     return dict(floor={'ground': uris['dress_floor']}, wall=uris['dress_wall']), files
+
+
+DRESS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dress.json')      # which of Let's Go's pieces each kind of added place wears
+
+
+def repeat_of(triangles_, material):
+    """How many times `material`'s picture goes over one cell (the middle of its faces' ratios), 1 where none says."""
+    said_ = []
+    for m, (a, b, c), (p, q, r) in triangles_:
+        if m == material:
+            e, f = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+            area = math.sqrt((e[1] * f[2] - e[2] * f[1]) ** 2 + (e[2] * f[0] - e[0] * f[2]) ** 2 + (e[0] * f[1] - e[1] * f[0]) ** 2)
+            picture = abs((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]))
+            if area > 1e-6 and picture > 1e-9:
+                said_.append(math.sqrt(picture / area))
+    return round(sorted(said_)[len(said_) // 2], 4) if said_ else 1.0
+
+
+def kind_dress(romfs, world, work, kind):
+    """(the dress of `kind` of added place, its files) from dress.json: a floor tile and a wall block wearing the named Let's Go zone's own
+    materials; None where the table makes no dress for the kind or the world lacks what it names."""
+    with open(DRESS, encoding='utf-8') as f:
+        table = json.load(f)
+    entry = table['kinds'].get(kind) if kind in table['made'] else None
+    path = entry and os.path.join(world, 'zones', entry['from'] + '.json')
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        source = json.load(f).get('source')
+    if not source:
+        return None
+    model, settings, texdir = read_source(romfs, source, work)
+    index = {m['name']: i for i, m in enumerate(model['materials'])}
+    if entry['floor'] not in index or entry['wall'] not in index:
+        return None
+    pictures, uris, files = Pictures(world, texdir), {}, set()
+    for part, block in (('floor', 'dress_floor'), ('wall', 'dress_wall')):
+        material = index[entry[part]]
+        k = repeat_of(triangles(model, (0, 0)), material)
+        blocks = [(material, b, (0.0, 0.0, k, k)) for _, b in made_gates.parts(block, 1)]
+        data, _ = zone_glb(made_gates.built(block, blocks, model['textures'], model['materials']), settings, pictures, 'piece', {'piece': (0, 0, 1, 1)})
+        uris[part] = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+        write(os.path.join(world, uris[part]), data)
+        files |= {uris[part], *worn(data)}
+    return dict(floor={'ground': uris['floor']}, wall=uris['wall']), files
 
 
 def footprint(model):
@@ -749,7 +821,21 @@ def gate_pieces(gate, zone, pieces, log):
 def make_things(asked, zone, model, materials, pictures, pieces, world, log):
     """(the pieces of models/<zone>.json, their files) for what the layers ask to be made in a zone."""
     out, files = [], set()
+    for (x, z), behavior in made_furniture.lacking([a for what, a in asked if what == 'act'], zone):
+        made = behavior in made_furniture.FROM and pieces.part(*made_furniture.FROM[behavior])
+        if not made:
+            log('world: %s: nothing made for the answering furniture 0x%x at %s' % (zone.get('zone'), behavior, [x, z]))
+            continue
+        uri, used, wide, hung = made
+        (dx, dz), turn = made_furniture.open_side(zone.get('cells', []), x, z)
+        edge = 0.5 if hung else 0.0      # what hangs stands at its wall's face, not inside the wall
+        scale = min(1, round(1 / wide, 4)) if wide else 1
+        floor = zone['heights'][z][x] / 100 if 'heights' in zone else 0.0
+        out.append(dict(model=uri, at=[x + 0.5 + dx * edge, floor, z + 0.5 + dz * edge], turn=turn, scale=[scale, scale, scale]))
+        files.update([uri], used)
     for what, cell in asked:
+        if what == 'act':
+            continue
         if what == 'gate':
             if cell.get('model'):      # it is the zone's own object spot: place() names its cells on that spot's piece
                 continue
@@ -845,7 +931,7 @@ def make_world(romfs, world, work, log=print):
     for name, zone in zones.items():
         source = json.dumps(zone['source'], sort_keys=True) if zone.get('source') else None
         sources.setdefault(source, {})[name] = (*zone['origin'], zone['width'], zone['height'])
-    made, pieces = [], Pieces(romfs, world, work)
+    made, pieces, dresses = [], Pieces(romfs, world, work), {}
     for key, boxes in sources.items():
         left = []
         for name in boxes:
@@ -895,7 +981,9 @@ def make_world(romfs, world, work, log=print):
                 placed_, used = placed_ + things, used | theirs
                 zone = zones[name]
                 if not key and zone.get('cells'):      # a place Let's Go lacks: its floor and walls are pieces
-                    dress, worn_dress = plain_dress(world)
+                    if zone.get('kind') not in dresses:
+                        dresses[zone.get('kind')] = kind_dress(romfs, world, work, zone.get('kind')) or plain_dress(world)
+                    dress, worn_dress = dresses[zone.get('kind')]
                     for form, other in zone.get('forms', {}).items():      # another layout of the floor: models/<zone>@<form>.json
                         of_form = dressed(dict(zone, cells=other['cells']), dress) + placed_
                         write(os.path.join(world, 'models', '%s@%s.json' % (name, form)), json.dumps(dict(pieces=of_form)).encode())

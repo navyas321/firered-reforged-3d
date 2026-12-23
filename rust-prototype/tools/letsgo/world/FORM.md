@@ -176,4 +176,5 @@ A place that is a Let's Go room of its kind (a Sevii Center, Mart or plain house
 4. A wall piece in every `#` cell that touches a floor cell by a side; `#` further in is left empty.
 5. Water (`~`), ledges, grass and the spots' own things are not the floor's: water the game's, grass and things by their spots as in every zone.
 6. A zone with `forms` has, for each, `models/<zone>@<form>.json`: the same pieces laid on that form's cells; the game draws it while the floor script has set that layout.
+7. Which of Let's Go's pieces a kind wears is `dress.json`: made so far for `cave` (Rock Tunnel's floor and rock wall); every other kind wears the plain tile and block until its dress is made.
 To check in the game's code (seat of the game): that a zone with no `models/<zone>.glb` is drawn from its pieces.
