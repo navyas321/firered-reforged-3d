@@ -424,7 +424,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                     room = gate.may_start(len(running), [r[5] for r in running.values()], figure=gate.figure_for(*parts[j]),
                                           running_figures=[gate.figure_for(*parts[k]) for k in running], paired=True)
                 if not room:
-                    break
+                    continue      # a later map that fits starts in its place; this one starts when it fits, at the latest when nothing runs
                 pending.remove(j)
                 start(j)
             stamp[1], stamp[2] = why_held(), len(running)
