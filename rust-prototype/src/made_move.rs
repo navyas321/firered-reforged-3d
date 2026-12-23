@@ -233,6 +233,8 @@ pub struct Emitter {
     /// Radians at birth, and the share they may fall short.
     pub rotation: f32,
     pub rotation_random: f32,
+    /// Let's Go: `[times across, times down, across a frame, down a frame]` of the first two pictures (`laid`); empty: once, still.
+    pub slide: Vec<[f32; 4]>,
     /// Brilliant Diamond: particles a frame where it fires steadily, bursts after the first (`[frame, count]`), and whether it
     /// starts over.
     pub rate: f32,
@@ -484,6 +486,15 @@ pub struct Camera {
     pub to: Option<Shot>,
     pub k: f32,
     pub smooth: bool,
+}
+
+/// How the first two pictures of `slide` lie at `age` frames: `[times across, times down, slid across, slid down]`, the slide kept
+/// within two pictures, so that a mirrored wrap comes round as well as a repeated one.
+pub fn laid(slide: &[[f32; 4]], age: f32) -> [[f32; 4]; 2] {
+    std::array::from_fn(|i| {
+        let [across, down, x, y] = slide.get(i).copied().unwrap_or([1., 1., 0., 0.]);
+        [across, down, (x * age).rem_euclid(2.), (y * age).rem_euclid(2.)]
+    })
 }
 
 /// One particle as it is drawn.
