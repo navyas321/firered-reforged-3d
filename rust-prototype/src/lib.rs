@@ -257,6 +257,7 @@ pub mod safari;
 mod water_rule;
 pub mod starter;
 pub mod metatile_scripts;
+pub mod made_grids;
 pub mod world_layer;
 pub mod world_zone;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
@@ -5306,8 +5307,18 @@ mod tests {
     /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
     #[test]
     fn the_stores_lift_and_the_hideouts_lift_ride_the_one_mechanism() {
+        lifts_ride(world());
+    }
+
+    #[test]
+    fn the_lifts_ride_from_and_to_floors_laid_on_made_zones() {
+        let floors = ["celadon_dept_store_1f", "celadon_dept_store_4f", "celadon_dept_store_5f", "rocket_hideout_b2f", "rocket_hideout_b4f"];
+        lifts_ride(crate::made_grids::laid(&world(), &floors, Cell(1, 1)));
+    }
+
+    /// The scripts' own floor cells are FireRed's: on a laid floor they are moved as the field moves them (`World::zone_cell`).
+    fn lifts_ride(world: World) {
         use crate::field::{Data as FieldData, Host, Step, Vm};
-        let world = world();
         let (field, core, actors) = (FieldData::source(), crate::core::Data::source(), crate::actors::Data::source());
         let mut state = crate::core::State::new(&core, 1, 2);
         // A script as the field runs it: the lift's specials and `setdynamicwarp` as the field answers them, the list answered by `row`.
@@ -5324,7 +5335,9 @@ mod tests {
                         state.events.var_set(crate::choice_list::VAR_RESULT, row).unwrap();
                     }
                     Step::Host(Host::DynamicWarp { map, x, y }) => {
-                        game.dynamic_warp = Some((actors.map_id(map).unwrap().to_string(), Cell(i32::from(x), i32::from(y))));
+                        let floor = actors.map_id(map).unwrap().to_string();
+                        let cell = world.zone_cell(&floor, Cell(i32::from(x), i32::from(y)));
+                        game.dynamic_warp = Some((floor, cell));
                     }
                     Step::Host(Host::Special { name, destination }) => {
                         let map = game.dynamic_warp.as_ref().map(|(m, _)| m.as_str());

@@ -111,6 +111,9 @@ pub struct Layer {
     pub stands: Vec<Cell>,
     #[serde(default)]
     pub trees: Vec<Cell>,
+    /// FireRed's tall grass laid on a zone where Let's Go has none (Route 21 north): met and rustling as the zone's own.
+    #[serde(default)]
+    pub grass: Vec<Cell>,
     #[serde(default)]
     pub blocked: Vec<Shut>,
     #[serde(default)]
@@ -1197,6 +1200,16 @@ mod tests {
         assert_eq!(at(1, 2).0, 0, "no wild on a way out");
         let world = cave(0x02);
         assert_eq!(world.map("house").encounter_type(Cell(0, 0)), 0, "tall grass is the zone's own to say");
+    }
+
+    #[test]
+    fn a_layer_s_tall_grass_is_met_as_the_zone_s_own() {
+        let (zones, mut layers, present) = made();
+        layers[1].grass = vec![Cell(0, 0)];
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let house = world.map("house");
+        let at = |c: Cell| (house.behavior(c), house.encounter_type(c));
+        assert_eq!((at(Cell(0, 0)), at(Cell(1, 0))), ((0x02, 1), (0, 0)));
     }
 
     #[test]

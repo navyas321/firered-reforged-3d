@@ -213,8 +213,22 @@ fn every_quiz_door_of_the_cinnabar_gym_opens_by_the_right_answer_or_the_trainer(
 /// switch runs it) opens it, sets the floor's variable to 100, and the barrier stays open on entering again.
 #[test]
 fn every_floor_switch_of_victory_road_opens_its_barrier_and_keeps_it_open() {
+    floor_switches(false);
+}
+
+#[test]
+fn a_floor_switch_opens_its_barrier_on_a_made_zone_and_keeps_it_open_on_entering_again() {
+    floor_switches(true);
+}
+
+fn floor_switches(made: bool) {
     for s in FLOOR_SWITCHES {
         let (mut app, id) = rig_on(s.map);
+        if made {
+            let mut sim = app.world_mut().resource_mut::<Simulation>();
+            sim.world = firered_native_prototype::made_grids::laid(&sim.world, &[&id], Cell(0, 0));
+            enter_again(&mut app);
+        }
         assert_eq!(cells_off(&app, &id, s.closed), Vec::<String>::new(), "{}: the barrier is up on entering", s.script);
         assert_ne!(var(&app, s.var), 100);
         run(&mut app, s.script, true);

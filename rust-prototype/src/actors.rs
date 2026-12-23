@@ -2577,12 +2577,24 @@ mod tests {
     /// with the badge but no Pokemon that knows CUT, the script ends at FireRed's one refusal.
     #[test]
     fn cut_on_a_tree_runs_the_script_removes_the_tree_for_the_visit_and_the_map_brings_it_back() {
+        cut_on(World::load(&crate::game_data("world.json")).unwrap(), Data::source(), Cell(0, 0));
+    }
+
+    #[test]
+    fn cut_on_a_made_zone_takes_the_tree_for_the_visit_and_entering_again_brings_it_back() {
+        let by = Cell(1, 1);
+        let world = crate::made_grids::laid(&World::load(&crate::game_data("world.json")).unwrap(), &["vermilion"], by);
+        let mut data = Data::source();
+        world.laid.as_deref().expect("laid").lay_actors(&mut data);
+        cut_on(world, data, by);
+    }
+
+    /// Vermilion's tree, `by` cells further than FireRed's on a made zone.
+    fn cut_on(world: World, data: Data, by: Cell) {
         use crate::field::{Host, Step};
-        let world = World::load(&crate::game_data("world.json")).unwrap();
-        let data = Data::source();
         let scripts = Scripts::source();
         let core = crate::core::Data::source();
-        let tree_cell = Cell(19, 24);
+        let tree_cell = Cell(19, 24).offset(by);
         // One visit: A on the tree; the party and the badge as given; yes to the question. Returns what the script did.
         struct Visit {
             asked: bool,
@@ -2645,7 +2657,7 @@ mod tests {
             mon.nickname = Some("SKY".into());
             state.party = vec![mon];
             let mut game = Game::new(&world, "vermilion");
-            game.position = Cell(19, 25);
+            game.position = Cell(19, 25).offset(by);
             game.facing = NORTH;
             game.field_scripts = true;
             let mut actors = Actors::default();
