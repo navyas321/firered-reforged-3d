@@ -1207,12 +1207,12 @@ def goods(zone, pieces, log):
     return out, files, taken
 
 
-def carried(zone, under, tile):
+def carried(zone, under, tile, zones=None):
     """(pieces, the sides that are water) of an outdoor zone's ground carried past its open edges (skirt.py); `under`: the cells its own model's
     ground covers, `tile`: the piece of one cell of ground."""
     if 'width' not in zone or 'height' not in zone:
         return [], []
-    cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under))
+    cells, sea = skirt.skirt(zone, skirt.open_sides(zone, under, zones), zones=zones)
     return [dict(model=tile, at=[x + 0.5, y, z + 0.5], turn=0, scale=[1, 1, 1]) for x, z, y in cells], sea
 
 
@@ -2001,7 +2001,7 @@ def make_world(romfs, world, work, log=print, only=None, tick=None):
                     else:
                         tile, theirs = next(iter(dress['floor'].values())), worn_dress
                     if tile:
-                        out_there, sea = carried(zone, under, tile)
+                        out_there, sea = carried(zone, under, tile, zones)
                         placed_, used = placed_ + out_there, used | (theirs if out_there else set())
                 solid = solid_of(world, zone, 'models/%s.glb' % name if key else None, placed_)      # D-1561
                 if placed_ or tops or sea or solid or water:
