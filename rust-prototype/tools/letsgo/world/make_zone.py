@@ -628,6 +628,28 @@ class Pieces:
                     self.made[key] = uri, worn(data), covers, -ground, leaf
         return self.made[key]
 
+    def doorway(self, zone='road002_2', material='doorway01_com'):
+        """(the piece of one of Let's Go's dark doorways, its pictures, the lift that stands its foot on the ground): open to the south as it
+        lies; None where the world or the model has none."""
+        key = ('doorway', zone, material)
+        if key not in self.made:
+            self.made[key] = None
+            path = os.path.join(self.world, 'zones', zone + '.json')
+            source = None
+            if os.path.isfile(path):
+                with open(path, encoding='utf-8') as f:
+                    source = json.load(f).get('source')
+            if source:
+                model, materials, texdir = read_source(self.romfs, source, self.work)
+                found = one_piece(model, material)
+                if found:
+                    cut, (mx, mz), low = found
+                    data, _ = zone_glb(cut, materials, Pictures(self.world, texdir), 'piece', {'piece': (mx, mz, 1, 1)})
+                    uri = 'pieces/%s.glb' % hashlib.sha256(data).hexdigest()[:24]
+                    write(os.path.join(self.world, uri), data)
+                    self.made[key] = uri, worn(data), -low
+        return self.made[key]
+
     def piece(self, name, parts=None, opens=False):
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
@@ -787,6 +809,9 @@ def free_place(cells, covers, want, taken, from_z=None):
     return best[1], best[2], best[0][0]
 
 
+WAYS = dict(north=(0, -1), south=(0, 1), west=(-1, 0), east=(1, 0))      # the way an arrow door is walked through
+
+
 def buildings(zone, zones, pieces, log=print):
     """(the piece rows of the added town's or route's buildings, their files, the cells they cover): one for each door that leads into a room,
     of the kind the room is (made_buildings.kind_of, dress.json's `buildings`)."""
@@ -834,6 +859,22 @@ def buildings(zone, zones, pieces, log=print):
             at = [round(x + 0.5 + leaf[1][0] * size, 4), round(height + leaf[1][1] * size, 4), round(z + 0.5 + south + leaf[1][2] * size, 4)]
             rows.append(dict(model=made[0], at=at, turn=leaf[2], scale=[size, size, size], door=door['id']))
             files |= {made[0], *made[1]}
+    # a way through nothing else stands at (an arrow door): Let's Go's dark doorway beyond each of its cells, open to the cell
+    housed = {row.get('house') for row in rows}
+    for door in zone.get('doors', []):
+        if door.get('dir') not in WAYS or door['id'] in housed or not door.get('cells'):
+            continue
+        found = pieces.doorway()
+        if not found:
+            log('world: %s: no doorway is cut: the way through %s stands bare' % (zone['zone'], door['id']))
+            continue
+        uri, pictures, lift = found
+        dx, dz = WAYS[door['dir']]
+        turn = next(t for side, t in made_edges.SIDES if side == (-dx, -dz))
+        for x, z in door['cells']:
+            height = heights[z][x] / UNITS if heights else 0.0
+            rows.append(dict(model=uri, at=[x + 0.5 + dx, round(height + lift, 4), z + 0.5 + dz], turn=turn, scale=[1, 1, 1], way=door['id']))
+        files |= {uri, *pictures}
     # FireRed's roof and house-wall cells no door's building covers are a building too, one with no door: scenery
     walls = zone.get('walls') or []
     roof = {(x, z) for z, row in enumerate(walls) for x, c in enumerate(row) if c == 'h'}
@@ -1052,6 +1093,51 @@ def one_tree(model, trunk, crown):
         kept.setdefault((mesh_, poly), []).extend(face)
     meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
     return dict(model, meshes=meshes), (mx, mz), min(p[1] for f in one for p in f[4])
+
+
+def one_piece(model, material):
+    """(the faces of the smallest run of `material`'s triangles that share corners, as a model of their own, its middle (x, z) in cells, its
+    lowest height), from a model with many such in one mesh; None where it has none."""
+    index = next((i for i, m in enumerate(model['materials']) if m['name'] == material), None)
+    faces = []      # (mesh, poly, face corners, points in cells)
+    for group in model['groups']:
+        mesh = model['meshes'][group['mesh']]
+        if not any(p['material'] == index for p in mesh['polys']):
+            continue
+        _, cols = gf2glb.decoded(mesh)
+        for k, poly in enumerate(mesh['polys']):
+            if poly['material'] == index:
+                for t in range(0, len(poly['faces']) - 2, 3):
+                    face = poly['faces'][t:t + 3]
+                    faces.append((group['mesh'], k, list(face), [[c / UNITS for c in placed(model['bones'], group['bone'], cols[0][v][:3])] for v in face]))
+    near = lambda p: tuple(round(c, 2) for c in p)
+    at = {}
+    for n, f in enumerate(faces):
+        for p in f[3]:
+            at.setdefault(near(p), []).append(n)
+    runs, seen = [], set()
+    for start in range(len(faces)):
+        if start in seen:
+            continue
+        run, todo = {start}, [start]
+        while todo:
+            for p in faces[todo.pop()][3]:
+                for n in at[near(p)]:
+                    if n not in run:
+                        run.add(n)
+                        todo.append(n)
+        seen |= run
+        runs.append(run)
+    if not runs:
+        return None
+    one = [faces[n] for n in sorted(min(runs, key=len))]
+    points = [p for f in one for p in f[3]]
+    mx, mz = ((min(p[i] for p in points) + max(p[i] for p in points)) / 2 for i in (0, 2))
+    kept = {}
+    for mesh_, poly, face, _ in one:
+        kept.setdefault((mesh_, poly), []).extend(face)
+    meshes = [dict(mesh, polys=[dict(p, faces=kept[i, k]) for k, p in enumerate(mesh['polys']) if (i, k) in kept]) for i, mesh in enumerate(model['meshes'])]
+    return dict(model, meshes=meshes), (round(mx, 4), round(mz, 4)), round(min(p[1] for p in points), 4)
 
 
 def dress_kind(zone):

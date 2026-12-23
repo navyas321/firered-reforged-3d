@@ -1274,3 +1274,30 @@ def test_the_route_s_dress_makes_a_path_tile_for_every_set_of_grass_sides(tmp_pa
     dress, files = make_zone.kind_dress('romfs', str(tmp_path), str(tmp_path), 'route')
     assert sorted(dress['path_sides']) == list(range(1, 16)) and len(set(dress['path_sides'].values())) == 15
     assert set(dress['path_sides'].values()) <= files and dress['wall_scale'] == 1
+
+
+def test_a_way_through_with_no_building_gets_let_s_go_s_doorway_behind_its_cell():
+    """22 arrow doors of the added towns and routes stood as bare openings: a dark doorway of Let's Go's stands beyond the cell, open to it."""
+    zone = dict(zone='isle', kind='route', cells=['.' * 8] * 8, heights=[[50] * 8] * 8, doors=[
+        dict(id='isle:door:0', cells=[[3, 6], [4, 6]], dir='south', to='far'),
+        dict(id='isle:door:1', cells=[[1, 3]], dir='west', to='far'),
+        dict(id='isle:door:2', cells=[[5, 2]], dir=None, to='far')])
+
+    class Doors:
+        def doorway(self):
+            return 'pieces/frame.glb', {'pictures/dark.ktx2'}, 0.1
+    rows, files, taken = make_zone.buildings(zone, {'isle': zone, 'far': dict(kind='route')}, Doors())
+    assert [(r['at'], r['turn'], r['way']) for r in rows] == [([3.5, 0.6, 7.5], 180, 'isle:door:0'), ([4.5, 0.6, 7.5], 180, 'isle:door:0'),
+                                                             ([0.5, 0.6, 3.5], 90, 'isle:door:1')]
+    assert files == {'pieces/frame.glb', 'pictures/dark.ktx2'} and not taken
+
+
+def test_one_piece_is_the_smallest_run_of_a_material_s_faces_that_share_corners():
+    data = b''
+    for x, z in ((100, 100), (200, 100), (100, 200), (900, 900), (1000, 900), (900, 1000), (1000, 1000)):
+        data += struct.pack('<3f', x, 30.0, z)
+    model = dict(materials=[dict(name='doorway01_com')], textures=[], groups=[dict(bone=0, mesh=0)], bones=[part()],
+                 meshes=[dict(polys=[dict(material=0, faces=[0, 1, 2, 3, 4, 5, 4, 6, 5])], attrs=[dict(type=0, fmt=0, count=3)], data=data)])
+    found, (mx, mz), low = make_zone.one_piece(model, 'doorway01_com')
+    assert found['meshes'][0]['polys'][0]['faces'] == [0, 1, 2] and (mx, mz, low) == (1.5, 1.5, 0.3)
+    assert make_zone.one_piece(model, 'no_such') is None
