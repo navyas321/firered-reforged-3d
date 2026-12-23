@@ -914,6 +914,13 @@ mod tests {
         assert_eq!((laid.file_at("town", Cell(3, 2)), laid.file_at("town", Cell(1, 6))), (("mt", Cell(3, 2)), ("mr", Cell(1, 0))));
     }
 
+    /// FORM.md's `gates` with no model: the maker stands what `make` names and says no `at`; the layer is read all the same.
+    #[test]
+    fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
+        let row: Layer = serde_json::from_value(json!({"zone": "mt", "firered": "town", "gates": [{"cells": [[1, 1]], "model": null, "make": "rock_barrier"}]})).unwrap();
+        assert_eq!(row.gates.len(), 1);
+    }
+
     /// FORM.md's `blocked`: a way FireRed shuts with one thing and Let's Go leaves open is shut, in a cut place's second grid too.
     #[test]
     fn a_cell_a_row_shuts_is_not_walked() {
