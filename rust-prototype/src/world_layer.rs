@@ -985,6 +985,34 @@ mod tests {
             way("beat 6 the rival's line", ("lab", inside), "lab", Some(coord.at));
         }
         way("beat 6 out again", ("lab", inside), "pallet", None);
+        // Oak cannot be walked around: with his two scripts' cells shut there is no way from the door to Pallet's north edge (a
+        // neighbouring trigger of another script in his line leaves a gap in it).
+        let pallet = world.map("pallet");
+        let oaks: Vec<&actors::Coord> = actors.maps["pallet"].coords.iter().filter(|c| c.script.contains("OakTrigger")).collect();
+        let shut: std::collections::HashSet<Cell> = oaks.iter().map(|c| c.at).collect();
+        let cells = (0..pallet.height() as i32).flat_map(|y| (0..pallet.width() as i32).map(move |x| Cell(x, y)));
+        let north = cells.filter(|c| pallet.terrain_walkable(*c)).map(|c| c.1).min().expect("Pallet is walked");
+        let (mut seen, mut next) = (std::collections::HashSet::from([outside]), vec![outside]);
+        while let Some(at) = next.pop() {
+            for step in [crate::NORTH, SOUTH, crate::EAST, crate::WEST] {
+                let to = at.offset(step);
+                if pallet.terrain_walkable(to) && !shut.contains(&to) && seen.insert(to) {
+                    next.push(to);
+                }
+            }
+        }
+        if let Some(gap) = seen.iter().filter(|c| c.1 == north).min_by_key(|c| c.0) {
+            missing.push(format!("beat 4 Oak's line: walked around, out north at {gap:?}"));
+        }
+        // And on every cell of it he comes to stand beside the player (FireRed's own two approaches, by their offsets in field.json).
+        let oak = actors.maps["pallet"].objects.iter().find(|o| o.local_id == 3).expect("Oak").at;
+        for coord in &oaks {
+            let approach = if coord.script.contains("Left") { 23870 } else { 23879 };
+            let end = laid.walk(&world, "pallet", 3, approach, oak, pallet.elevation(oak)).and_then(|way| way.last().copied());
+            if end.is_none_or(|e| (e.0 - coord.at.0).abs() + (e.1 - coord.at.1).abs() != 1) {
+                missing.push(format!("beat 4 Oak's approach for the cell {:?}: he stops at {end:?}", coord.at));
+            }
+        }
         for place in ["pallet", "lab", "home", "rival_home"] {
             for walk in laid.layers.iter().filter(|l| l.firered == place).flat_map(|l| &l.walks).filter(|w| w.kind != "still") {
                 for end in &walk.ends {
