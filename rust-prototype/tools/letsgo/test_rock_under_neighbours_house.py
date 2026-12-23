@@ -26,7 +26,7 @@ def test_the_neighbours_made_rock_under_a_house_over_the_border_is_cut_away():
     assert [m for m in mids if m[0] > 4.0 and m[1] < 0.4] and [m for m in mids if 1.6 < m[0] < 3.4 and m[1] > 0.6], 'the rock beside the house stays'
     assert manifest['a']['scenes'][0]['sha256'] != 'old'
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'import_letsgo_field.py'), encoding='utf-8') as f:
-        assert '    under_neighbour_buildings(out, manifest, maps_, mids, log=log)' in f.read(), 'the border step runs it'
+        assert "    water_clock('neighbour buildings', lambda: under_neighbour_buildings(out, manifest, maps_, mids, log=log), log)" in f.read(), 'the border step runs it'
 
 
 def test_under_one_islands_house_no_rock_face_is_left_above_the_floor_and_the_cliff_beside_it_stays():

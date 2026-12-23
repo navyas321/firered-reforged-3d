@@ -11,7 +11,7 @@ import world_fit  # noqa: E402
 DOOR = world_fit.MB_CAVE_DOOR
 
 
-def made_fm(behaviour=DOOR, rows=('#####', '##.##', '.....')):
+def made_fm(behaviour=DOOR, rows=('XXXXX', 'XX.XX', '.....')):   # (world.json's letters: X blocked, . open, W water)
     w, h = len(rows[0]), len(rows)
     behaviours = [0] * (w * h)
     behaviours[1 * w + 2] = behaviour
@@ -27,7 +27,7 @@ def test_a_door_in_a_notch_of_the_rock_faces_the_way_one_walks_in_from():
 
 def test_only_a_cave_door_walled_on_three_sides_is_a_notch():
     assert gate_opening.notch(made_fm(behaviour=0), (2, 1)) is None
-    assert gate_opening.notch(made_fm(rows=('#####', '#...#', '.....')), (2, 1)) is None, 'open ground, not a notch'
+    assert gate_opening.notch(made_fm(rows=('XXXXX', 'X...X', '.....')), (2, 1)) is None, 'open ground, not a notch'
 
 
 def test_the_step_writes_a_black_doorway_for_each_way_in_no_building_stands_at(tmp_path):
