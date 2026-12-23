@@ -390,4 +390,14 @@ def test_a_wall_between_two_floor_levels_is_never_opened():
     """Seafoam and Victory Road: a cell opened for a boulder's way joined the floor at 100 to the floor at 0: a step and a push went through."""
     import plan
     zone = {"cells": [".#.", "###", ".#."], "heights": [[0, 0, 100], [100, 0, 100], [0, 0, 75]]}
-    assert plan.level_walls(zone) == {(1, 0)}, "0 beside 100; the ledge column between 100 and 100, and a slope's 75 to 0, are no level apart"
+    assert plan.level_walls(zone) == {(1, 0)}, "0 beside 100; a slope's 75 to 0 is no level apart"
+    two = {"cells": [".# .", "####"], "heights": [[0, 0, 0, 100], [0, 0, 0, 0]]}
+    assert plan.joins_levels(two, {(1, 0), (2, 0)}) and not plan.joins_levels(two, {(1, 0)}), "two opened cells side by side join them too"
+
+
+def test_no_boulder_way_is_opened_from_one_floor_level_to_another():
+    import boulders
+    ground, opened = {(0, 0), (1, 0), (3, 0)}, []
+    boulders.place_goals(ground, [(1, 0)], {"hole:3,0": (3, 0)}, {"hole:3,0"}, {"hole:3,0": (3, 0)}, [(0, 0)], shut={(2, 0)}, opened=opened,
+                         joins=lambda cells: (2, 0) in cells)
+    assert opened == [] and (2, 0) not in ground

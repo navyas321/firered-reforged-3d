@@ -1,6 +1,7 @@
 """The layers' step over the aliased places: read each zone and its FireRed place, anchor, check, count. Run:
 python plan.py <the made world's folder (assets/letsgo/world)> <world.json> <field.json>"""
 import collections
+import functools
 import json
 import os
 import sys
@@ -241,7 +242,8 @@ def _lay(key, place, table, zone_id, data, firered, field):
     walls = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == "#" and (part is None or inside((x, z)))} - {c for c, _ in blocked} - set(stands) - set(made.trees) - level_walls(data[zone_id])
     blank = {(x, z) for z, row in enumerate(data[zone_id]["cells"]) for x, c in enumerate(row) if c == " " and (part is None or inside((x, z)))}
     pushed = []  # walls of the zone that are walked here: a boulder's push way (D-1546)
-    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank)
+    goals, set_on, unsolved, holes = boulders.lay(place, zone["walked"], made.cells, laid.named, field, walls, pushed, blank,
+                                                  functools.partial(joins_levels, data[zone_id]))
     zone["walked"] |= set(pushed)
     opened += pushed
     for ident, cell in set_on.items():
@@ -254,6 +256,7 @@ def _lay(key, place, table, zone_id, data, firered, field):
     answers = acts.lay(place, ground, data[zone_id]["spots"], made.spot_of, {**made.cells, **{"held:%d" % n: c for n, c in enumerate(held)}, **{"counter:%d" % n: tuple(c["cell"]) for n, c in enumerate(counters)}}, walked, fr_from, zone_from, pc, data[zone_id].get("furniture", ()))
     turned = dict(checks.faces(place, zone, made, walked), **served)
     seen = checks.sight(place, zone, made, turned, walked, (walls | blank) - set(stands) - level_walls(data[zone_id]))  # Mt. Moon B2F: a wall right before a trainer
+    seen = [] if joins_levels(data[zone_id], set(seen) | set(pushed)) else seen
     zone["walked"] |= set(seen)
     opened += [c for c in seen if c not in opened]
     ways = {made.cells[e["id"]] for e in anchors.events(place) if e["kind"] == "warp" and e["id"] in made.cells} | {tuple(d["cell"]) for d in doors_made}
@@ -274,18 +277,28 @@ LEDGE = {">": (1, 0), "<": (-1, 0), "v": (0, 1), "^": (0, -1)}
 LEVEL = 100  # the heights' unit: one floor above another (a slope or stair goes by quarters)
 
 
-def level_walls(zone):
-    """The shut cells that lie between floor at two levels: opened, they would be walked as a way from one to the other."""
+def joins_levels(zone, cells):
+    """Would the shut `cells`, walked, be a way from floor at one level to floor at another (side by side ones counted as one opening)?"""
     grid, heights = zone.get("cells", ()), zone.get("heights")
-    out = set()
-    for z, row in enumerate(grid) if heights else ():
-        for x, c in enumerate(row):
-            if c != "#":
-                continue
-            beside = [heights[z + dz][x + dx] for dx, dz in anchors.STEPS if 0 <= z + dz < len(grid) and 0 <= x + dx < len(row) and grid[z + dz][x + dx] == "."]
-            if beside and max(beside) - min(beside) >= LEVEL:
-                out.add((x, z))
-    return out
+    left = {tuple(c) for c in cells}
+    while heights and left:
+        group, seen = [left.pop()], []
+        for x, z in group:
+            for dx, dz in anchors.STEPS:
+                c = (x + dx, z + dz)
+                if c in left:
+                    left.remove(c)
+                    group.append(c)
+                elif 0 <= c[1] < len(grid) and 0 <= c[0] < len(grid[c[1]]) and grid[c[1]][c[0]] == ".":
+                    seen.append(heights[c[1]][c[0]])
+        if seen and max(seen) - min(seen) >= LEVEL:
+            return True
+    return False
+
+
+def level_walls(zone):
+    """The shut cells that alone lie between floor at two levels."""
+    return {(x, z) for z, row in enumerate(zone.get("cells", ())) for x, c in enumerate(row) if c == "#" and joins_levels(zone, [(x, z)])}
 
 
 def _from_doors(zone):
