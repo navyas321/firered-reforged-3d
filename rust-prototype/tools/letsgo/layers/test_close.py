@@ -385,3 +385,16 @@ def test_a_gate_widened_to_the_gap_stands_at_a_new_game_as_the_gate_does():
                {"warp:0,0": (0, 0), "warp:6,0": (6, 0)}, {}, gate="cardkey")
     close._holders(one)[1]([(3, 1)])
     assert [g["shut"] for g in one["layer"]["gates"]] == [True, True]
+
+
+def test_a_gate_cell_that_shuts_nothing_is_no_door():
+    """Silph Co: single CARD KEY cells laid in open floor stood as door leaves with no wall beside them; only a cell that parts something stays."""
+    room = floor("...#...",
+                 ".......",
+                 "...#...")
+    one = case("cardkey", room, {"cells": {}, "gates": [{"cells": [[3, 1], [5, 1]], "make": "shutter"}]}, {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}, {}, gate="cardkey")
+    close.prune(one, {(3, 1), (5, 1)})
+    assert one["layer"]["gates"] == [{"cells": [[3, 1]], "make": "shutter"}]
+    one = case("cardkey", room, {"cells": {}, "gates": [{"cells": [[5, 1]], "make": "shutter"}]}, {"warp:0,1": (0, 1), "warp:6,1": (6, 1)}, {}, gate="cardkey")
+    close.prune(one, {(5, 1)})
+    assert one["layer"]["gates"] == []

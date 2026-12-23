@@ -113,11 +113,16 @@ def _before_the_door(line, parted, others, plan, walked):
     """A line that is only the step before one door (Viridian's locked gym) is the steps before that door in the zone: a street that
     parts the same is another place, with other doors on it. -> the cells, or None: the line is not such a one."""
     doors = [e for e in others if e["kind"] == "warp" and all(abs(e["at"][0] - t["at"][0]) + abs(e["at"][1] - t["at"][1]) == 1 for t in line)]
-    if len(doors) != 1 or parted != {doors[0]["id"]} or doors[0]["id"] not in plan.cells:
+    on_it = {e["id"] for e in others if len(doors) == 1 and e["at"] == doors[0]["at"]}  # the gym's sign hangs on its door
+    if len(doors) != 1 or doors[0]["id"] not in parted or parted - on_it or doors[0]["id"] not in plan.cells:
         return None
     x, y = plan.cells[doors[0]["id"]]
-    taken = {plan.cells[e["id"]] for e in others if e["id"] in plan.cells}
-    return sorted(({(x + dx, y + dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))} & walked) - taken, key=lambda c: (c[1], c[0])) or None
+    for ident in on_it - {doors[0]["id"]}:  # what hangs on the door in FireRed hangs on it here
+        if ident in plan.cells:
+            plan.cells[ident] = (x, y)
+            plan.spot_of.pop(ident, None)
+    # a person standing on one of them does not leave it out: the line is there when he is gone
+    return sorted({(x + dx, y + dy) for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0))} & walked, key=lambda c: (c[1], c[0])) or None
 
 
 def lay(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None):

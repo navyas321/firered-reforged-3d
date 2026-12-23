@@ -376,6 +376,27 @@ def _orphans(case, before, after, was):
     return out
 
 
+def prune(case, added):
+    """A door stands only where it shuts something: of the gate cells the widening `added`, one whose opening lets no way walk anywhere
+    new is no door (a lone CARD KEY leaf in open floor), and goes."""
+    layer, pads = case["layer"], case.get("pads", ())
+    at = [set().union(set(), *(({c} & case["floor"]) or ({(c[0] + dx, c[1] + dy) for dx, dy in STEPS} & case["floor"]) for c in cells)) for cells in case["ways"].values()]
+
+    def reach():
+        open_floor = case["floor"] - _shut(case, layer)
+        return [_flood(open_floor, cells & open_floor, pads) for cells in at]
+
+    for cell in sorted(added):
+        before, held = reach(), [list(g["cells"]) for g in layer.get("gates", [])]
+        for gate in layer.get("gates", []):
+            gate["cells"] = [c for c in gate["cells"] if tuple(c) != cell]
+        if any(after - {cell} != was for after, was in zip(reach(), before)):
+            for gate, cells in zip(layer["gates"], held):
+                gate["cells"] = cells
+    if "gates" in layer:
+        layer["gates"] = [g for g in layer["gates"] if g["cells"]]
+
+
 def widen(cases):
     """held.leaks' cases, each widened in its layer. -> [(place, kind, why)] left open."""
     out = []
@@ -392,6 +413,9 @@ def widen(cases):
             orphaned = _orphans(case, before, case["layer"], was)
             lost = _lost(case, case["layer"], was) - had
             if not orphaned and not lost and (not first or case["layer"] != before):
+                if case.get("gate") == case["kind"]:
+                    old = {tuple(c) for g in before.get("gates", []) for c in g["cells"]}
+                    prune(case, {tuple(c) for g in case["layer"].get("gates", []) for c in g["cells"]} - old)
                 out += [(case["place"], case["kind"], one) for one in why]
                 break
             first = first or set(orphaned or {i for _, i in lost})
