@@ -141,7 +141,7 @@ BLENDS = {(5, 1, 0): ('add', None), (5, 10, 0): ('over', None), (5, 1, 2): ('sub
           (4, 1, 0): ('screen', None), (1, 0, 0): ('over', 'solid'), (1, 10, 0): ('over', 'premultiplied'), (1, 1, 0): ('add', 'solid')}
 # What the reader does not read, by name. HOLDS: the move keeps our look (moves/made.py `lacks`). Every other name is only said.
 HOLDS = ('colour state', 'combine', 'blend pair', 'render mode', 'sheet grid', 'sheet time', 'sub-emitter', 'trail', 'primitive colour',
-         'primitive alpha', 'alpha expression', 'fresnel')
+         'primitive alpha', 'alpha expression', 'fresnel', 'starting half turn')
 # The names a material's keywords may carry (the shader's own): these start the ones whose number is read, or asks nothing we miss...
 KEYWORD_STARTS = ('_ALPHAEXPRESSION_', '_ALPHAPRIMITIVE', '_COLORPRIMITIVE', '_ALPHATEXTURE', '_COLORTEXTURE', '_MULTITEXTUREMODE_',
                   '_DISTORTION_', '_FRESNELALPHATYPE_', '_SOFTPARTICLESENABLED_', '_MESHENABLED_', '_MULCOLORENABLED_', '_ALPHATEST_',
@@ -320,6 +320,8 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['fall'] = fall
     if material:
         e['blend'] = 'add' if material.get('_DestColor') == 1.0 else 'over'
+        if material.get('_ZTest') == 0:          # Unity's depth test switched off: laid over whatever stands before it
+            e['through'] = True
         pair = (int(material.get('_SrcColor', 5)), int(material.get('_DestColor', 10)), int(material.get('_BlendOpColor', 0)))
         if pair in BLENDS:
             e['blend'], also = BLENDS[pair]
@@ -369,9 +371,11 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         e['alpha_gain'] = True
     elif said == 2:                     # ComboAMinusOneMinusA0MulTwo: read as the shader's other expressions, Mul before Minus
         e['alpha_cut'] = True
+    elif said in (3, 4):                # ComboAMinusA0MulA1, ClampComboAMinusA0MulFourMulA1: the pictures' alpha less the first
+        e['alpha_erode'] = 4 if said == 4 else 1        # colour's (four times over in 4), times the second's (the game's keys: A0 grows)
     elif said:
         e['unread'].add('alpha expression')
-    if expression in (0, 1) and said != 1:
+    if expression in (0, 1) and said not in (1, 3, 4):
         for k in ('alpha_2', 'alpha_2_low'):
             e.pop(k, None)
     # A combiner is not drawn yet: its stand-in is the first picture whole times the first colour.
@@ -381,7 +385,7 @@ def emitter(name, t, material=None, renderer=None, picture=None):
         if combiner.startswith('dissolve'):
             e['combine'] = 'picture'
             e.pop('mix', None)
-            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut'):    # the first alpha alone
+            for k in ('colour_2', 'colour_2_low', 'alpha_2', 'alpha_2_low', 'alpha_gain', 'alpha_cut', 'alpha_erode'):    # the first alpha alone
                 e.pop(k, None)
     renderer_said(e, renderer or {})
     if start.get('rotation3D') and e.get('draw') == 'mesh':      # Unity's own three, in its order (z, x, y): the player mirrors them
