@@ -28,7 +28,7 @@ def _reaches(walked, ledges, shut, start, cell):
 
 def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=None, triggers=()):
     found = anchors.events(place)
-    walked, there, here = zone["walked"], tuple(zone_entrance), tuple(fr_entrance)
+    walked, there, here = zone["walked"] | zone.get("water", set()), tuple(zone_entrance), tuple(fr_entrance)  # water is SURF's way (FireRed's own walked cells hold it)
     ledges = zone.get("ledges")
     faults = ["%s has no cell" % ident for ident in plan.unplaced]
     placed = [e for e in found if e["id"] in plan.cells]

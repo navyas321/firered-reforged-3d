@@ -11,11 +11,13 @@ FR_SIDES = {"up": "north", "down": "south", "left": "west", "right": "east"}
 
 
 def zone(data):
-    walked, ledges = set(), {}
+    walked, ledges, water = set(), {}, set()
     for z, line in enumerate(data["cells"]):
         for x, c in enumerate(line):
             if c == ".":
                 walked.add((x, z))
+            elif c == "~":
+                water.add((x, z))
             elif c in LEDGES:
                 ledges[(x, z)] = SIDES[LEDGES[c]]
     spots = []
@@ -29,7 +31,7 @@ def zone(data):
                 spot["facing"] = SIDES[s["facing"]]
             spots.append(spot)
     spots += [{"id": d["id"], "kind": "warp", "cell": tuple(d["cells"][0]), "cells": [tuple(c) for c in d["cells"]], "to": d["to"]} for d in data["doors"]]
-    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "ledges": ledges, "spots": spots, "joins": data["joins"]}
+    return {"id": data["zone"], "width": data["width"], "height": len(data["cells"]), "walked": walked, "water": water, "ledges": ledges, "spots": spots, "joins": data["joins"]}
 
 
 def _edge(walked, side):

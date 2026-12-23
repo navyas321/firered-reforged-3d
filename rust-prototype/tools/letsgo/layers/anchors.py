@@ -90,7 +90,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
             cells[ident] = tuple(row["cell"])
     used = set(spot_of.values())
     here = distances(fr_walked, tuple(fr_entrance), fr_ledges)
-    there = distances(zone["walked"], tuple(zone_entrance), zone.get("ledges"))
+    there = distances(zone["walked"] | zone.get("water", set()), tuple(zone_entrance), zone.get("ledges"))
 
     def met(e):
         return (_met(here, e["at"]), e["at"][1], e["at"][0])

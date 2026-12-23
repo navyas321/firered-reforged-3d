@@ -27,6 +27,7 @@ class Plan(NamedTuple):
     places: dict  # FireRed place -> Place
     doors: list  # faults of the zones' doors
     hand_rows: int
+    not_made: list  # aliased places whose zone (or the zone they are entered from) is not made yet
 
 
 def _door_faults(zones):
@@ -56,13 +57,19 @@ def run(folder, firered, rows=alias.ROWS, field=None):
     table = alias.read(rows)
     data = {}
     for zone in table.files:
-        with open(os.path.join(folder, "zones", zone + ".json"), encoding="utf-8") as f:
-            data[zone] = json.load(f)
-    places = {}
+        path = os.path.join(folder, "zones", zone + ".json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                data[zone] = json.load(f)
+    places, not_made = {}, []
     for name, zone_id in table.zone_of.items():
-        place, zone, file = firered[name], zone_form.zone(data[zone_id]), table.files[zone_id]
-        walked, ledges = zone_form.fr_grid(place)
+        place, file = firered[name], table.files[zone_id]
         source = file.get("from") or come_from(place, table.zone_of)
+        if zone_id not in data or (source and table.zone_of.get(source) not in data):
+            not_made.append("%s (%s)" % (name, zone_id))
+            continue
+        zone = zone_form.zone(data[zone_id])
+        walked, ledges = zone_form.fr_grid(place)
         fr_from = zone_form.fr_entrance(place, source, walked)
         zone_from = zone_form.entrance(zone, table.zone_of.get(source))
         if fr_from is None or zone_from is None:
@@ -72,7 +79,7 @@ def run(folder, firered, rows=alias.ROWS, field=None):
         faults = checks.check(place, zone, made, walked, fr_from, zone_from, ledges, triggers)
         laid = walks.lay(walks.read(place, field), place, zone, made, file["rows"]) if field else walks.Laid([], [], [])
         places[name] = Place(zone_id, anchors.events(place), made, faults + laid.faults, triggers, laid.walks, laid.named)
-    return Plan(places, _door_faults(data), alias.hand_rows(table))
+    return Plan(places, _door_faults(data), alias.hand_rows(table), not_made)
 
 
 def write(got, folder):
@@ -96,6 +103,8 @@ def report(got):
             out.append("  walk lists: %d" % len(p.walks))
         out += ["  " + fault for fault in p.faults]
     out += ["door: " + fault for fault in got.doors]
+    if got.not_made:
+        out.append("not made yet: %d places" % len(got.not_made))
     out.append("hand rows: %d (over 10 is a stop point)" % got.hand_rows)
     return "\n".join(out)
 
