@@ -45,22 +45,31 @@ pub fn placed(folder: &Path, zone: &str, offset: Cell) -> Vec<Placed> {
 
 /// `effects.json`: a player for each effect it can read, by name. Each is a move of one particle step that has no end.
 pub fn parse(text: &str) -> HashMap<String, Made> {
-    let Ok(file) = serde_json::from_str::<Value>(text) else { return HashMap::new() };
-    file["effects"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(name, effect)| {
-            let made = json!({"format": 1, "move": {"rate": RATE, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
-                "files": {name.as_str(): effect["emitters"]}});
-            Some((name.clone(), Made::parse(&made.to_string()).ok()?))
-        })
-        .collect()
+    read(text).0
 }
 
 /// `parse`, and by name each effect of the file that would never be seen, with why.
 pub fn read(text: &str) -> (HashMap<String, Made>, Vec<(String, String)>) {
-    (parse(text), Vec::new())
+    let (mut players, mut unread) = (HashMap::new(), Vec::new());
+    let file = match serde_json::from_str::<Value>(text) {
+        Ok(file) => file,
+        Err(e) => return (players, vec![("effects.json".to_owned(), e.to_string())]),
+    };
+    for (name, effect) in file["effects"].as_object().into_iter().flatten() {
+        let made = json!({"format": 1, "move": {"rate": RATE, "end": 1e9, "steps": [{"at": 0, "to": 1e9, "do": "particle", "handle": 1, "file": name}]},
+            "files": {name.as_str(): effect["emitters"]}});
+        match Made::parse(&made.to_string()) {
+            Ok(player) => {
+                // (a particle that lives no frame, or has no picture, is never drawn)
+                if !player.files.values().flatten().any(|e| e.life > 0. && e.picture.is_some()) {
+                    unread.push((name.clone(), "no emitter has both a particle's life and a picture".to_owned()));
+                }
+                players.insert(name.clone(), player);
+            }
+            Err(e) => unread.push((name.clone(), e)),
+        }
+    }
+    (players, unread)
 }
 
 /// A way turned about y as the zone's pieces are.
