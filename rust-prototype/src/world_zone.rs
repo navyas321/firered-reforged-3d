@@ -9,6 +9,15 @@ use std::path::{Path, PathBuf};
 /// The setting that turns the world's zones on: the folder the made world lies in (assets/letsgo/world). Unset or empty: off.
 pub const SETTING: &str = "FR3D_WORLD_ZONES";
 
+/// The form's cell (c, r) covers c to c + 1; the game's cell (x, z) is centred on (x, z). A zone's model and pieces are placed this far off
+/// their own zero, on both axes (the files stay as they are).
+pub const CELL_SHIFT: f32 = -0.5;
+
+/// Where a point of a zone's files stands in the game (`at`: x, y up, z, in cells).
+pub fn placed(at: [f32; 3]) -> [f32; 3] {
+    [at[0] + CELL_SHIFT, at[1], at[2] + CELL_SHIFT]
+}
+
 /// The setting's value as `setting` gives it (the process's, or a test's).
 pub fn setting(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
     value.filter(|v| !v.is_empty()).map(PathBuf::from)
@@ -176,7 +185,8 @@ impl Zone {
             for c in row.chars() {
                 let (word, behavior, encounter, tile) = match c {
                     '.' => (LAND, 0, 0, '.'),
-                    '#' | ' ' => (LAND | BLOCKED, 0, 0, 'X'),
+                    '#' => (LAND | BLOCKED, 0, 0, 'X'),
+                    ' ' => (LAND | BLOCKED, 0, 0, ' '),
                     '~' => (WATER, DEEP_WATER, 2, 'W'),
                     '^' => (LAND | BLOCKED, 0x3a, 0, 'X'),
                     'v' => (LAND | BLOCKED, 0x3b, 0, 'X'),
@@ -206,21 +216,31 @@ impl Zone {
                 faces.push(door.face.step());
             }
         }
-        let mut connections = Vec::new();
+        let (mut connections, mut joined) = (Vec::new(), Vec::new());
         for join in &self.joins {
             let Some(other) = named(&join.to) else { continue };
             let [dx, dz] = join.offset;
-            // The game crosses at the edge: the neighbour has to begin where this zone ends.
-            let (flush, along, direction) = match join.side {
-                Side::North => (dz == -(other.cells.len() as i32), dx, "up"),
-                Side::South => (dz == height as i32, dx, "down"),
-                Side::West => (dx == -(other.cells.first().map_or(0, |r| r.len()) as i32), dz, "left"),
-                Side::East => (dx == width as i32, dz, "right"),
-            };
-            if !flush {
-                return Err(format!("Zone {}: the join to {} does not meet it edge to edge", self.zone, join.to));
+            if !other.joins.iter().any(|back| back.to == self.zone && back.offset == [-dx, -dz]) {
+                return Err(format!("Zones {} and {}: the join is not written both ways", self.zone, join.to));
             }
+            // Grids may lie over one another; a cell of the area is in one of the two and blank in the other.
+            let theirs = |c: Cell| other.cells.get(usize::try_from(c.1 - dz).ok()?)?.chars().nth(usize::try_from(c.0 - dx).ok()?);
+            for (z, row) in self.cells.iter().enumerate() {
+                for (x, mine) in row.chars().enumerate() {
+                    let at = Cell(x as i32, z as i32);
+                    if mine != ' ' && theirs(at).is_some_and(|t| t != ' ') {
+                        return Err(format!("Zones {} and {}: both hold the cell {at:?} of {}", self.zone, join.to, self.zone));
+                    }
+                }
+            }
+            let (along, direction) = match join.side {
+                Side::North => (dx, "up"),
+                Side::South => (dx, "down"),
+                Side::West => (dz, "left"),
+                Side::East => (dz, "right"),
+            };
             connections.push(Connection { direction: direction.into(), offset: along, map: join.to.clone() });
+            joined.push((join.to.clone(), Cell(dx, dz)));
         }
         let kind = match self.kind.as_str() {
             "town" => "MAP_TYPE_TOWN",
@@ -232,7 +252,7 @@ impl Zone {
         let mut map = Map::empty(&self.zone, tiles, Cell((spawn % width) as i32, (spawn / width) as i32));
         (map.cells, map.behaviors, map.encounter_types) = (cells, behaviors, encounters);
         (map.map_type, map.indoor) = (kind.into(), kind == "MAP_TYPE_INDOOR");
-        (map.warps, map.door_faces, map.connections) = (warps, faces, connections);
+        (map.warps, map.door_faces, map.connections, map.joined) = (warps, faces, connections, joined);
         map.heights = self.heights.iter().flatten().map(|h| *h as f32 / 100.).collect();
         Ok(map)
     }
@@ -425,14 +445,45 @@ mod tests {
         assert_eq!(height_at(&Map::test_grid(2, 2, |_| false), 0., 0.), None);
     }
 
+    /// Two grids lying over one another, each cell in one of them: the step off a zone's own cells, blank or past the grid, is the other's.
+    #[test]
+    fn a_join_of_grids_that_lie_over_one_another_is_crossed_at_a_blank() {
+        let mut west = zone("west", &["..  ", "....", "..  "]);
+        let mut east = zone("east", &["....", "  ..", "...."]);
+        west.joins = vec![Join { to: "east".into(), side: Side::East, offset: [2, 0] }];
+        east.joins = vec![Join { to: "west".into(), side: Side::West, offset: [-2, 0] }];
+        let world = ZonePlaces(vec![west, east]).world(&|_, _| true).unwrap();
+        assert_eq!(world.destination("west", Cell(2, 0)), Some(("east".into(), Cell(0, 0))), "a blank cell of this grid");
+        assert_eq!(world.destination("west", Cell(4, 1)), Some(("east".into(), Cell(2, 1))), "past the grid");
+        assert_eq!(world.destination("east", Cell(1, 1)), Some(("west".into(), Cell(3, 1))));
+        let there = walk_to(&world, ("west", Cell(0, 0)), "east", Cell(3, 2));
+        assert_eq!((there.map.as_str(), there.position), ("east", Cell(3, 2)));
+    }
+
+    /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.
+    #[test]
+    fn a_step_between_two_heights_is_walked_and_a_model_stands_half_a_cell_off() {
+        let mut slope = zone("slope", &[".."]);
+        slope.heights = vec![vec![0, 100]];
+        let world = ZonePlaces(vec![slope]).world(&|_, _| true).unwrap();
+        assert_eq!(collision(&world, "slope", Cell(0, 0), 3, EAST), Collision::None);
+        assert_eq!((placed([0., 0., 0.]), placed([2.5, 1., 3.5])), ([-0.5, 0., -0.5], [2., 1., 3.]), "a cell's middle in the files is the game's whole cell");
+    }
+
     #[test]
     fn a_zone_that_does_not_hold_together_is_named() {
         let mut short = zone("short", &["..", ".."]);
         short.heights.pop();
         assert!(ZonePlaces(vec![short]).world(&|_, _| true).unwrap_err().contains("short"));
-        let mut apart = zone("apart", &[".."]);
-        apart.joins = vec![Join { to: "apart too".into(), side: Side::East, offset: [5, 0] }];
-        assert!(ZonePlaces(vec![apart, zone("apart too", &[".."])]).world(&|_, _| true).unwrap_err().contains("apart too"));
+        let mut one = zone("one way", &[".."]);
+        one.joins = vec![Join { to: "other way".into(), side: Side::East, offset: [2, 0] }];
+        let error = ZonePlaces(vec![one.clone(), zone("other way", &[".."])]).world(&|_, _| true).unwrap_err();
+        assert!(error.contains("one way") && error.contains("other way") && error.contains("both ways"), "{error}");
+        one.joins[0].offset = [1, 0];
+        let mut other = zone("other way", &[".."]);
+        other.joins = vec![Join { to: "one way".into(), side: Side::West, offset: [-1, 0] }];
+        let error = ZonePlaces(vec![one, other]).world(&|_, _| true).unwrap_err();
+        assert!(error.contains("one way") && error.contains("other way") && error.contains("both hold"), "{error}");
         assert!(read(Path::new("no-such-world")).unwrap_err().contains("index.json"));
     }
 }
