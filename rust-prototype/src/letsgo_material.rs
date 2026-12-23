@@ -360,6 +360,8 @@ impl LgExt {
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(LgKey)]
 pub(super) struct LgExt {
+    /// Let's Go's forest shade card: it casts its shadow and is not itself drawn (`only_casts`). No flag bit is left for it.
+    caster: bool,
     #[uniform(100)]
     p: LgParams,
     #[texture(101)]
@@ -392,11 +394,12 @@ pub(super) struct LgExt {
 pub(super) struct LgKey {
     decal: bool,
     lowered: bool,
+    caster: bool,
 }
 
 impl From<&LgExt> for LgKey {
     fn from(e: &LgExt) -> Self {
-        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0 }
+        LgKey { decal: e.p.flags & F_DECAL != 0, lowered: e.p.flags & F_LOWERED != 0, caster: e.caster }
     }
 }
 
@@ -487,6 +490,26 @@ fn is_overlay_decal(kind: u32, blend5: bool, mode: AlphaMode) -> bool {
 /// the coplanar surface everywhere (a blended one still writes no depth).
 const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
 
+/// make_zone's `lg.caster`: a card that only casts a shadow.
+fn caster_says(lg: &serde_json::Value) -> bool {
+    lg["caster"].as_u64() == Some(1)
+}
+
+/// A shade card's pipelines: a pass with a colour to write (the camera's) writes neither colour nor depth; the sun's shadow pass, depth
+/// alone, is left as it is, so the card's cut-out picture throws its flecks.
+fn only_casts(descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor) {
+    let Some(fragment) = descriptor.fragment.as_mut() else { return };
+    if fragment.targets.iter().all(Option::is_none) {
+        return;
+    }
+    for target in fragment.targets.iter_mut().flatten() {
+        target.write_mask = bevy::render::render_resource::ColorWrites::empty();
+    }
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = false;
+    }
+}
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
@@ -501,6 +524,9 @@ impl MaterialExtension for LgExt {
         // (the forward pass, the shadows and the depth prepass alike)
         if key.bind_group_data.lowered {
             descriptor.vertex.shader = LOWERED;
+        }
+        if key.bind_group_data.caster {
+            only_casts(descriptor);
         }
         if key.bind_group_data.decal {
             if let Some(depth) = descriptor.depth_stencil.as_mut() {
@@ -1249,6 +1275,7 @@ pub(super) fn swap(
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
+                caster: caster_says(lg),
                 p: LgParams {
                     kind,
                     flags,
@@ -1519,6 +1546,7 @@ pub(super) fn pool_water(
             field.add(FieldMaterial {
                 base: StandardMaterial { base_color: Color::srgba(0.55, 0.85, 0.92, 0.8), perceptual_roughness: 0.3, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
                 extension: LgExt {
+                    caster: false,
                     p: LgParams {
                         kind: KIND_WATER,
                         flags: F_POOL | if p.letsgo_shading { F_ON } else { 0 },
@@ -4690,6 +4718,23 @@ mod made_rock_tests {
         let handle = app.world().get::<MeshMaterial3d<FieldMaterial>>(e).expect("a field material: the fade still thins it").0.clone();
         let made = app.world().resource::<Assets<FieldMaterial>>().get(&handle).unwrap();
         assert_eq!((made.base.base_color.to_linear(), made.base.reflectance, made.base.double_sided), (LinearRgba::BLACK, 0., true));
+    }
+
+    /// Viridian Forest's floor lay as bright as a lawn: Let's Go's shade card hangs over the trees and only casts, its holes the sun's flecks.
+    #[test]
+    fn a_shade_card_casts_its_shadow_and_is_not_drawn() {
+        use bevy::render::render_resource::{ColorTargetState, ColorWrites, CompareFunction, DepthStencilState, FragmentState, RenderPipelineDescriptor, TextureFormat};
+        assert!(LgKey::from(&LgExt { caster: caster_says(&serde_json::json!({"caster": 1})), ..Default::default() }).caster);
+        assert!(!caster_says(&serde_json::json!({})));
+        let depth = DepthStencilState { format: TextureFormat::Depth32Float, depth_write_enabled: true, depth_compare: CompareFunction::Greater, stencil: default(), bias: default() };
+        let drawn = |colour: bool| {
+            let targets = if colour { vec![Some(ColorTargetState { format: TextureFormat::Rgba16Float, blend: None, write_mask: ColorWrites::ALL })] } else { Vec::new() };
+            let mut d = RenderPipelineDescriptor { fragment: Some(FragmentState { targets, ..Default::default() }), depth_stencil: Some(depth.clone()), ..Default::default() };
+            only_casts(&mut d);
+            (d.fragment.unwrap().targets.into_iter().flatten().map(|t| t.write_mask).collect::<Vec<_>>(), d.depth_stencil.unwrap().depth_write_enabled)
+        };
+        assert_eq!(drawn(true), (vec![ColorWrites::empty()], false), "the camera sees nothing of it");
+        assert_eq!(drawn(false), (vec![], true), "the sun's shadow pass writes its depth");
     }
 
     /// Rule C (BUG-74a32a17): made rock that carries its ground is lowered and not thinned; the rule of the vertex stage, held here as the shader writes it.
