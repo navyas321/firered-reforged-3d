@@ -404,28 +404,6 @@ mod tests {
         assert_eq!(stood(&mut app), [false], "opened: it is gone");
     }
 
-    /// A zone model of faces that look up, one square of 0.8 tiles at each `(cell, height)`.
-    fn faces(file: &Path, at: &[(Cell, f32)]) {
-        let points: Vec<[f32; 3]> = at.iter().flat_map(|(c, y)| {
-            let (x, z) = (c.0 as f32 + 0.5, c.1 as f32 + 0.5);
-            [[-0.4, -0.4], [-0.4, 0.4], [0.4, 0.4], [-0.4, -0.4], [0.4, 0.4], [0.4, -0.4]].map(|[dx, dz]| [x + dx, *y, z + dz])
-        }).collect();
-        let bin: Vec<u8> = points.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
-        let mut json = format!(r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"byteLength":{len}}}],"bufferViews":[{{"buffer":0,"byteLength":{len}}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{n},"type":"VEC3"}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}}}}]}}]}}"#, len = bin.len(), n = points.len());
-        while json.len() % 4 != 0 {
-            json.push(' ');
-        }
-        let mut glb = b"glTF".to_vec();
-        for n in [2, (28 + json.len() + bin.len()) as u32, json.len() as u32, 0x4E4F_534A] {
-            glb.extend(n.to_le_bytes());
-        }
-        glb.extend(json.as_bytes());
-        glb.extend((bin.len() as u32).to_le_bytes());
-        glb.extend(0x004E_4942u32.to_le_bytes());
-        glb.extend(bin);
-        std::fs::write(file, glb).unwrap();
-    }
-
     /// D-1539: a thing on a cell that holds furniture stands on the model's top there, not inside it on the floor; what hangs well above
     /// (a shelf, a lamp) is not the top.
     #[test]
@@ -433,7 +411,7 @@ mod tests {
         use crate::presentation;
         let table = Cell(3, 4);
         let (mut app, _dir) = five_frames_of_pallet_shaped(Default::default(), |pallet, world| {
-            faces(&world.join("models").join("pallet.glb"), &[(table, 0.), (table, 0.49), (table, 2.0)]);
+            std::fs::write(world.join("models").join("pallet.json"), r#"{"pieces": [], "tops": [[3, 4, 49]]}"#).unwrap();
             let width = pallet.width();
             let mut ball = pallet.npcs[0].clone();
             (ball.graphics, ball.local_id, ball.at, ball.invisible) = ("OBJ_EVENT_GFX_ITEM_BALL".into(), 90, table, false);
