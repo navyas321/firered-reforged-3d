@@ -1861,6 +1861,29 @@ mod tests {
         assert_eq!(stood(Cell(1, 6)), [("mr", 0, 6), ("mt", 0, 5)].map(|(z, x, y)| (z.to_owned(), x, y)));
     }
 
+    /// Route 2 into Pewter: each half of a place stood apart meets its own neighbours, and both neighbours may lie over the rows between
+    /// the halves. A step across a half's edge leads to that half's neighbour, and one from a neighbour into that half alone.
+    #[test]
+    fn a_stacked_half_is_crossed_into_its_own_neighbour_only() {
+        let (mut zones, mut layers, present) = made();
+        let more = ZonePlaces(vec![zone("mv", &["...", "...", "..."]), zone("mn", &["...", "...", "..."])]).world(&|_, _| true).unwrap();
+        zones.maps.extend(more.maps);
+        let join = |zones: &mut World, from: &str, to: &str, at: Cell| zones.maps.iter_mut().find(|m| m.id == from).unwrap().joined.push((to.into(), at));
+        // The upper half's neighbour lies under it, the lower half's over it: both cover the rows 4 and 5 between them.
+        join(&mut zones, "mt", "mv", Cell(0, 3));
+        join(&mut zones, "mv", "mt", Cell(0, -3));
+        join(&mut zones, "mr", "mn", Cell(0, -3));
+        join(&mut zones, "mn", "mr", Cell(0, 3));
+        layers.push(serde_json::from_value(json!({"zone": "mr", "firered": "town"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let goes = |from: &str, at: Cell| world.destination(from, at).map(|(to, cell)| (to, cell.0, cell.1));
+        assert_eq!(goes("town", Cell(1, 5)), Some(("mn".into(), 1, 2)), "north out of the lower half");
+        assert_eq!(goes("town", Cell(1, 4)), Some(("mv".into(), 1, 1)), "south out of the upper half");
+        assert_eq!(goes("mn", Cell(1, 3)), Some(("town".into(), 1, 6)), "back into the lower half");
+        assert_eq!(goes("mv", Cell(1, -1)), Some(("town".into(), 1, 2)), "back into the upper half");
+        assert_eq!(goes("mn", Cell(3, -2)), None, "the lower half's neighbour never leads into the upper half");
+    }
+
     /// D-1543 for the layers: a row the game cannot lay is named and left out; the other rows are laid.
     #[test]
     fn a_layer_the_game_cannot_lay_is_named_and_left_out() {
