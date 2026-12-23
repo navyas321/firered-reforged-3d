@@ -145,6 +145,9 @@ def test_brilliant_diamonds_falling_shape_and_blend():
 def test_a_brilliant_diamond_cone_gives_its_angle_its_filling_and_how_it_is_turned():
     shape = {'enabled': True, 'type': 8, 'angle': 90.0, 'radiusThickness': 0.25, 'length': 2.0, 'm_Rotation': {'x': -90.0, 'y': 0.0, 'z': 0.0},
              'arc': {'value': 360.0}, 'radius': {'value': 1.0}, 'm_Scale': {'x': 1, 'y': 1, 'z': 1}}
+    ring = dict(shape, type=17, donutRadius=0.25)
+    e = bd_particles.emitter('made', system(ShapeModule=ring))
+    assert (e['shape'], e['tube']) == ('donut', 25.0)
     e = bd_particles.emitter('made', system(ShapeModule=shape))
     assert (e['shape'], e['angle'], e['hollow'], e['length'], e['tilt']) == ('cone', 1.5708, 0.75, 200.0, [-1.5708, 0.0, 0.0])
     e = bd_particles.emitter('made', system(ShapeModule=dict(shape, type=4, m_Rotation={'x': 0.0, 'y': 0.0, 'z': 0.0})))
@@ -211,3 +214,33 @@ def test_a_lets_go_emitter_that_fires_as_it_travels_has_its_spacing_and_no_burst
 def test_lets_gos_follow_byte_says_all_none_or_the_place():
     # 1 is what nearly every emitter that leaves a trail has: its particles stay where they were born (a reading).
     assert [lg_particles.emitter('made', block(bytes_=[(0x753, n)]))['follows'] for n in (0, 1, 2)] == [True, False, True]
+
+
+def test_a_distorting_material_draws_no_picture_of_its_own():
+    assert bd_particles.emitter('made', system(), {'_Distortion': 1.0})['distorts'] is True
+    assert 'distorts' not in bd_particles.emitter('made', system(), {'_Distortion': 0.0})
+    assert 'distorts' not in bd_particles.emitter('made', system())
+
+
+def test_a_mesh_particles_mesh_is_held_in_our_space():
+    mesh = bd_particles.mesh_of([(1.0, 2.0, 3.0), (0.0, 0.0, 0.0), (0.5, 0.0, 0.0)], [(0.0, 0.25), (1.0, 0.0), (0.5, 1.0)], [(0, 1, 2)])
+    assert mesh == {'pos': [[-1.0, 2.0, 3.0], [0.0, 0.0, 0.0], [-0.5, 0.0, 0.0]],          # mirrored across x, as the models are
+                    'uv': [[0.0, 0.75], [1.0, 1.0], [0.5, 0.0]], 'tris': [0, 2, 1]}      # up from the top; wound the other way
+
+
+def test_lets_gos_emitter_that_moves_keeps_its_keys():
+    keys = struct.pack('<III', 1, 2, 0) + struct.pack('<8f', 400.0, 400.0, 0.0, 0.0, 0.0, 0.0, 0.0, 24.0)
+    assert lg_particles.path_of(keys) == [[0.0, 400.0, 400.0, 0.0], [24.0, 0.0, 0.0, 0.0]]
+    assert lg_particles.path_of(keys[:20]) == []
+
+
+def test_a_materials_further_pictures_multiply_the_first_tiled_as_they_are_scaled():
+    from PIL import Image
+    first = Image.new('RGBA', (4, 1), (200, 100, 50, 255))
+    second = Image.new('RGBA', (2, 1), (255, 255, 255, 255))
+    second.putpixel((1, 0), (0, 255, 0, 51))
+    made = bd_particles.combined(first, [(second, (2.0, 1.0))])
+    assert [made.getpixel((x, 0)) for x in range(4)] == [(200, 100, 50, 255), (0, 100, 0, 51)] * 2
+    floats = {'_ColorTexture1BlendType': 0.0, '_ColorTexture2BlendType': 1.0}
+    assert bd_particles.multiplied(floats) == ['_Texture1']          # an added layer is not read
+    assert bd_particles.multiplied({}) == []

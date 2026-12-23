@@ -294,3 +294,37 @@ def test_a_showcase_two_deep_with_no_spot_behind_it_takes_him_inside_it():
     dx, dy = anchors.SIDE_STEPS[got["npc:1"]]
     x, y = cells["npc:1"]
     assert (x + dx, y + dy) in {(2, 3), (3, 3)} and (x + 2 * dx, y + 2 * dy) in walked, "across the case, one cell"
+
+
+def lab(cells_of):
+    """Balls in a row on the lab's table, its three pedestals the holder's points."""
+    fr = place(npcs=[npc(i, c, graphics="OBJ_EVENT_GFX_ITEM_BALL") for i, c in enumerate(cells_of, 1)])
+    points = [[15.19, 0.52, 11.51], [15.84, 0.52, 11.51], [16.52, 0.52, 11.51]]
+    table = {"name": "made/balltable7", "cells": [[14, 11], [15, 11], [16, 11], [17, 11]], "at": [15.86, 0.5, 11.53], "points": points}
+    return fr, {"npc:%d" % i: c for i, c in enumerate(cells_of, 1)}, [table], points
+
+
+def test_a_row_takes_its_holder_s_points_unchanged():
+    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
+    faults = []
+    assert anchors.on_points(fr, cells, furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
+
+
+def test_fewer_things_take_the_nearest_points_and_more_things_are_named():
+    fr, cells, furniture, points = lab([(15, 11), (16, 11)])
+    assert anchors.on_points(fr, cells, furniture, []) == {"npc:1": points[0], "npc:2": points[2]}
+    fr, cells, furniture, points = lab([(14, 11), (15, 11), (16, 11), (17, 11)])
+    faults = []
+    got = anchors.on_points(fr, cells, furniture, faults)
+    assert [got.get("npc:%d" % i) for i in (1, 2, 3, 4)].count(None) == 1 and sorted(got.values()) == points
+    assert len(faults) == 1 and "balltable7" in faults[0] and "4 things, 3 points" in faults[0]
+
+
+def test_a_floor_s_own_stands_are_not_where_things_lie():
+    """The lab: the room's floor has stands of its own all over and covers more of the row than the ball table."""
+    fr, cells, furniture, points = lab([(15, 11), (16, 11), (17, 11)])
+    floor = {"name": "made/floor01", "cells": [[x, y] for x in range(10, 20) for y in range(9, 14)], "at": [15.0, 0.1, 11.0],
+             "points": [[15.5, 0.12, 11.5], [16.5, 0.12, 11.5], [17.5, 0.12, 11.5]]}
+    faults = []
+    assert anchors.on_points(fr, cells, [floor] + furniture, faults) == {"npc:1": points[0], "npc:2": points[1], "npc:3": points[2]} and faults == []
+    assert anchors.on_points(fr, cells, [floor], faults) == {} and faults == []
