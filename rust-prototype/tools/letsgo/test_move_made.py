@@ -452,3 +452,23 @@ def test_a_trail_on_a_picture_solid_to_its_edge_holds_its_move(tmp_path):
         files = of('faded', blend)
         made.square_ends(files, str(tmp_path))
         assert made.lacks(move, files, {}) == [], blend
+
+
+def test_setup_makes_no_move_the_game_does_not_have(monkeypatch):
+    """FireRed's moves end at 354: a later move's files and sounds would lie in the game folder and never play."""
+    monkeypatch.setattr(made, 'SETUP_MOVES', 'gated')
+    assert made.bd_numbers(['ew000', 'ew354', 'ew355', 'ew742'], lets_go=set()) == (354,)
+    assert made.of_the_game([0, 1, 354, 355, 585]) == [1, 354]
+
+
+def test_a_sound_no_made_move_plays_is_taken_away(tmp_path):
+    """A held move's waves are written while it is read; only the made moves' stay, and another game's are left alone."""
+    sounds = tmp_path / 'made' / 'sounds'
+    sounds.mkdir(parents=True)
+    for name in ('lg-1.wav', 'lg-2.wav', 'bd-3.wav'):
+        (sounds / name).write_bytes(b'x')
+    for number, wave in ((1, 'made/sounds/lg-1.wav'), (2, 'made/sounds/lg-2.wav')):
+        step = {'do': 'sound', 'waves': [wave]}
+        (tmp_path / 'made' / ('%d.json' % number)).write_text(json.dumps({'move': {'game': 'letsgo', 'steps': [step]}}), encoding='utf-8')
+    made.prune(str(tmp_path), 'letsgo', {1})
+    assert sorted(p.name for p in sounds.iterdir()) == ['bd-3.wav', 'lg-1.wav']
