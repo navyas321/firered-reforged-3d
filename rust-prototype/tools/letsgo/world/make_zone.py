@@ -365,12 +365,15 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                 and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
             lg['tex'][1] = texture(second['picture'], wraps_of(second['sampler']))
             lg['mix'] = 3      # laid over the first by its own alpha at the second coordinates (the Center counter's gold ball)
-        # A wall's trim: the second picture, laid over the first by its own alpha at the second coordinates (TextureBlend, type 2, a reading of
-        # the type: every such picture is a flat colour with its shape in the alpha). Slot 2 (letsgo_field.wgsl).
+        # A second picture at slot 2 (letsgo_field.wgsl), at the second coordinates, as strongly as its own alpha says. Type 2 multiplies the
+        # first (dirt and shadow sheets, white where they say nothing); type 1 is light on black and is added (`mix` 4: a gate house's window
+        # light, the Mansion carpet's glow). Both are readings of the types.
         trim = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
         if (trim and shader.startswith('FieldObjectShader') and lg['kind'] == gf2glb.KIND_PLAIN and switches.get('TextureBlend')
-                and values.get('TextureBlendType') == 2 and values.get('Tex02_UV') == 1):
+                and values.get('TextureBlendType') in (1, 2) and values.get('Tex02_UV') == 1):
             lg['tex'][2] = texture(trim['picture'], wraps_of(trim['sampler']))
+            if values['TextureBlendType'] == 1:
+                lg['mix'] = 4
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
