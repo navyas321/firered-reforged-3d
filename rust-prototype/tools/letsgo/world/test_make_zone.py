@@ -1753,6 +1753,25 @@ def test_a_tree_s_crown_keeps_the_normals_the_file_stores(tmp_path):
     assert [tuple(round(c, 3) for c in n) for n in rows(prim['attributes']['NORMAL'])] == [(0.6, 0.8, 0.0)] * 3
 
 
+def test_an_object_s_second_picture_lies_over_its_first(tmp_path):
+    """wall-ornaments-missing: a wall's trim is its second picture, laid over the first by its own alpha at the second coordinates
+    (TextureBlend, type 2). The maker names it in slot 2; anything else keeps the slot empty."""
+    maps = [('Texture01', 'wall'), ('Texture02', 'trim')]
+    on, over = {'TextureBlend': True}, {'TextureBlendType': 2, 'Tex02_UV': 1}
+
+    def slot(folder_name, shader, switches, values):
+        (tmp_path / folder_name).mkdir()
+        j, _ = draws(tmp_path / folder_name, shader, maps, switches=switches, values=values)
+        i = j['materials'][0]['extras']['lg']['tex'][2]
+        return None if i < 0 else j['images'][j['textures'][i]['source']]['name']
+
+    assert slot('wall', 'FieldObjectShader', on, over) == 'trim'
+    assert slot('glow', 'FieldObjectShader_Emission', on, over) == 'trim'
+    assert slot('off', 'FieldObjectShader', {}, over) is None, 'the switch off'
+    assert slot('other', 'FieldObjectShader', on, dict(over, TextureBlendType=1)) is None, 'another kind of blend'
+    assert slot('first', 'FieldObjectShader', on, dict(over, Tex02_UV=0)) is None, 'read at the first coordinates'
+
+
 def test_what_fire_red_s_scripts_make_appear_is_written_with_when_it_shows(tmp_path, monkeypatch):
     """The Rocket Warehouse's two arrows and the network machine's Ruby, Sapphire and screens: FireRed sets their cells and nothing was drawn.
     Each is a piece row in its zone's `shown`, not in `pieces` (which the game draws at once): the removable key's form and `shown_when`."""
