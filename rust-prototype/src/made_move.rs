@@ -961,7 +961,10 @@ mod tests {
         let turned = made(r#"{"at":0,"to":0,"do":"particle_turn","handle":1,"rot":[0,180,0]},"#);
         assert!((at(&turned, 2.)[2] - 1.2).abs() < 1e-4, "{:?}", at(&turned, 2.));
         let shaken = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},"#);
-        assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && at(&shaken, 9.)[0].abs() < 1e-4);
+        // Born while the emitter is off to one side, a particle stays there; one that follows is back once the shake ends.
+        assert!((at(&shaken, 0.)[0].abs() - 0.1).abs() < 1e-4 && (at(&shaken, 9.)[0].abs() - 0.1).abs() < 1e-4, "{:?}", at(&shaken, 9.));
+        let both = made(r#"{"at":0,"to":8,"do":"particle_shake","handle":1,"srate":10,"erate":10},{"at":0,"to":0,"do":"particle_follow","handle":1,"on":1,"node":2},"#);
+        assert!(at(&both, 9.)[0].abs() < 1e-4, "{:?}", at(&both, 9.));
     }
 
     #[test]
