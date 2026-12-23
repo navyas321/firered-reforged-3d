@@ -684,6 +684,34 @@ mod tests {
         Zone { zone: id.into(), kind: "route".into(), cells: rows.iter().map(|r| r.to_string()).collect(), heights: rows.iter().map(|r| vec![50; r.len()]).collect(), ..Default::default() }
     }
 
+    /// A bank more than a metre over the water is none: no surfer gets on from it or off onto it (the Cycling Road's deck over the sea).
+    #[test]
+    fn surf_is_got_on_and_off_at_a_low_bank_only() {
+        let who = crate::surf::Surfer { species: 131, slot: 0, pid: 0 };
+        for (deck, low) in [(100, true), (103, false), (200, false)] {
+            let mut shore = zone("shore", &[".~"]);
+            shore.heights = vec![vec![deck, 0]];
+            let world = ZonePlaces(vec![shore]).world(&|_, _| true).unwrap();
+            let mut game = Game::new(&world, "shore");
+            (game.position, game.facing) = (Cell(0, 0), EAST);
+            game.elevation = world.map("shore").elevation(game.position);
+            assert_eq!(game.start_surf(&world, who), low, "on from a bank {deck} cm up");
+            (game.surf, game.motion, game.position, game.facing) = (Some(who), None, Cell(1, 0), WEST);
+            game.elevation = world.map("shore").elevation(game.position);
+            assert_eq!(game.stop_surfing(&world, WEST), low, "off onto a bank {deck} cm up");
+        }
+    }
+
+    /// A ledge with no cell to land on is a wall: nobody is jumped into the rock behind it.
+    #[test]
+    fn a_ledge_with_nowhere_to_land_is_a_wall() {
+        let world = ZonePlaces(vec![zone("drop", &["...", "vvv", ".#v", ".#."])]).world(&|_, _| true).unwrap();
+        let at = |x, y| collision(&world, "drop", Cell(x, y), 3, SOUTH);
+        assert_eq!(at(0, 0), Collision::Ledge);
+        assert_eq!(at(1, 0), Collision::Impassable, "a blocked landing");
+        assert_eq!(at(2, 0), Collision::Impassable, "a ledge under a ledge");
+    }
+
     /// FORM.md's movers, the arrows' numbers as seen in Let's Go (0 north, 1 south, 2 west, 3 east, 4 stop): an arrow floor carries the one
     /// who steps on it its way until a stop tile, ice carries him on the way he stepped, and a current's numbers are not yet known.
     #[test]
