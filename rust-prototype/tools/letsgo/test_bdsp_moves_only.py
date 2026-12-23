@@ -32,3 +32,30 @@ def test_the_moves_only_reading_takes_the_moves_files_and_nothing_else(tmp_path)
     game = Game(moves + [ASSETS + 'Dpr/masterdatas', ASSETS + 'Pokemon Database/x'])
     bdsp_import.read_in_place('n', 'k', str(tmp_path), opener=lambda *a, **k: game, error=OSError, moves_only=True)
     assert sorted(game.asked) == sorted(moves)
+
+
+def test_where_setup_brings_the_decoder_the_banks_and_the_moves_own_waves_are_read_too(tmp_path, monkeypatch):
+    from moves import wwise
+    from test_move_wwise import action, bank, event, sound
+    folder = made.BD_BANKS + '/'
+    names = [folder + 'a.bnk', folder + '7.wem', folder + '8.wem']
+    command = {'Macro': {'Name': 'Sound3DPostEvent', 'Values': [{'Name': 'event', 'Values': ['one']}]}, 'IsActive': True,
+               'StartFrame': 4, 'EndFrame': 4, 'group': 1}
+
+    class Sounds(Game):
+        def materialize(self, paths, dest):
+            for p in paths:
+                out = tmp_path.joinpath('romfs', *p.split('/'))
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(bank(event('one', 10), action(10, 20), sound(20, 7)) if p.endswith('.bnk') else b'w')
+            return 0
+
+    game = Sounds(names)
+    exe = tmp_path / 'decoder.exe'
+    exe.write_bytes(b'')
+    monkeypatch.delenv(wwise.DECODER, raising=False)
+    assert made.needed_bd(game) == [] and made.needed_bd_waves(game, str(tmp_path / 'romfs'), lambda n: [command]) == []
+    monkeypatch.setenv(wwise.DECODER, str(exe))
+    assert made.needed_bd(game) == [folder + 'a.bnk']
+    game.materialize(made.needed_bd(game), None)
+    assert made.needed_bd_waves(game, str(tmp_path / 'romfs'), lambda n: [command]) == [folder + '7.wem']
