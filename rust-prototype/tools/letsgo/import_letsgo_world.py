@@ -29,6 +29,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)      # before the importer's own modules: Setup starts a stage isolated (test_isolated_start.py)
+import arenas  # noqa: E402
 import par  # noqa: E402
 import stopped  # noqa: E402
 for folder in ('layers', 'world'):
@@ -228,6 +229,7 @@ def make(romfs, out, say=print, steps=(reader, layers, added, maker, dress), sec
     say(SCREEN[2])
     room()
     add_places(world, data, say)
+    arenas.name_zones(world, arenas.read(romfs))      # where each place's battles are fought, for every zone read and added
     say(SCREEN[3])
     forget(world, os.environ.get('FR3D_LETSGO_WORLD_AREAS'))
     refused = []

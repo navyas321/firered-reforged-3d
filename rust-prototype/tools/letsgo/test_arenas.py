@@ -134,3 +134,19 @@ def test_every_arena_the_ground_names_is_made_and_one_that_cannot_be_does_not_st
         made = json.load(f)
     assert sorted(made) == sorted(set(battle.STAGES) | {'btl_N_cave'})
     assert made['btl_N_cave']['maps'] == [] and made['btl_N_grass']['maps'] == battle.STAGES['btl_N_grass']
+
+
+def test_the_world_stage_writes_the_arenas_into_every_zone_it_read_and_added(tmp_path, monkeypatch):
+    import import_letsgo_world as stage
+    out = tmp_path / 'assets' / 'letsgo'
+    out.mkdir(parents=True)
+    (tmp_path / 'data').mkdir()
+    for name in ('world.json', 'field.json'):
+        (tmp_path / 'data' / name).write_text('{}')
+    monkeypatch.setattr(arenas, 'read', lambda romfs: TABLE)
+
+    def added(world, data, say):
+        zone(world, 'one_island', kind='town', floor_kinds={'f': 'a_piece'}, floor=['f'], cells=['.'])
+    steps = (lambda *a: None, lambda world, data: 'laid', added, lambda *a: None, lambda *a, **k: [])
+    stage.make('romfs', str(out), say=lambda line: None, steps=steps)
+    assert read(out / 'world', 'one_island')['arena'] == 'btl_N_grass'
