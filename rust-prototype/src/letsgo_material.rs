@@ -590,7 +590,7 @@ impl GlbTextures {
             match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
                 Some(info) => {
                     held += 1;
-                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() });
+                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, uris: info.uris, ..default() });
                 }
                 None if self.infos.failed.contains_key(&f) => {}
                 None => {
@@ -702,6 +702,8 @@ struct HeldFile {
     /// of the file need be spawned to know them).
     named: Vec<usize>,
     ramps: Vec<usize>,
+    /// The picture each texture names by uri (`GlbInfo::uris`, `picture_of`).
+    uris: Vec<Option<String>>,
     /// The file's textures are registered in `LgImages` (`register`).
     registered: bool,
     /// Textures whose load failed: over, not waited for (ssanne-deck-pictures), named once on stderr.
@@ -780,18 +782,25 @@ fn texture_source(file: Option<&HeldFile>, waiting: bool, i: usize) -> Tex {
 /// A texture of `file` without a read: the handle the file's read holds, or one let go but not yet removed (asked for again
 /// it is kept). None when neither: asking for it by label would read the whole file.
 /// Whether the load of texture `i` of `file` has failed (the file's read landed without it, or the label is not in the file).
-fn texture_failed(server: &AssetServer, file: &str, i: usize) -> bool {
-    let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
-    server.get_path_id(label).is_some_and(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Failed(_))))
+fn texture_failed(server: &AssetServer, picture: bevy::asset::AssetPath<'static>) -> bool {
+    server.get_path_id(picture).is_some_and(|id| matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Failed(_))))
 }
 
-fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Image>> {
-    let label = GltfAssetLabel::Texture(i).from_asset(file.to_owned());
+fn take_texture(server: &AssetServer, label: bevy::asset::AssetPath<'static>) -> Option<Handle<Image>> {
     if let Some(h) = server.get_handle::<Image>(label.clone()) {
         return Some(h);
     }
     let id = server.get_path_id(label.clone())?;
     matches!(server.get_load_state(id), Some(bevy::asset::LoadState::Loaded)).then(|| server.load(label))
+}
+
+/// The asset path of texture `i` of the glb `file`: the picture the file names by `uri` (rooms-pictures-once: one file that many glbs name,
+/// resolved as Bevy's glTF reader resolves it, so it is the one asset that reader asked for), else the file's own label for it.
+fn picture_of(file: &str, uris: &[Option<String>], i: usize) -> bevy::asset::AssetPath<'static> {
+    match uris.get(i) {
+        Some(Some(uri)) => bevy::asset::AssetPath::from(file.to_owned()).resolve_embed(uri).unwrap_or_else(|_| GltfAssetLabel::Texture(i).from_asset(file.to_owned())),
+        _ => GltfAssetLabel::Texture(i).from_asset(file.to_owned()),
+    }
 }
 
 /// The glb files whose scenes are held: the maps' resident scenes, the files asked ahead of a border (`SceneResidency::ahead`: their
@@ -853,11 +862,12 @@ pub(super) fn hold_textures(
         let lost_now = file.lost.clone();
         let mut failed_now = Vec::new();
         let mut took = 0;
+        let uris = &file.uris;
         for (i, slot) in file.tex.iter_mut().enumerate().filter(|(i, s)| s.is_none() && !lost_now.contains(i)) {
             asked += 1;
-            *slot = take_texture(&server, f, i);
+            *slot = take_texture(&server, picture_of(f, uris, i));
             took += usize::from(slot.is_some());
-            if slot.is_none() && texture_failed(&server, f, i) {
+            if slot.is_none() && texture_failed(&server, picture_of(f, uris, i)) {
                 failed_now.push(i);
             }
         }
@@ -895,6 +905,8 @@ pub(super) struct GlbInfo {
     count: usize,
     named: Vec<usize>,
     ramps: Vec<usize>,
+    /// For each texture, the uri of its picture when the file names one (`pictures_once.py`); None for a picture inside the file.
+    uris: Vec<Option<String>>,
 }
 pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     use std::io::Read;
@@ -913,6 +925,9 @@ pub(super) fn glb_info(path: &std::path::Path) -> Result<GlbInfo, String> {
     f.read_exact(&mut json).map_err(|e| format!("{}: cannot read its JSON chunk: {e}", path.display()))?;
     let v = serde_json::from_slice::<serde_json::Value>(&json).map_err(|e| format!("{}: its JSON chunk does not parse: {e}", path.display()))?;
     let mut info = GlbInfo { count: v["textures"].as_array().map_or(0, |a| a.len()), ..default() };
+    info.uris = v["textures"].as_array().into_iter().flatten()
+        .map(|t| t["source"].as_u64().and_then(|s| v["images"][s as usize]["uri"].as_str()).map(str::to_owned))
+        .collect();
     for m in v["materials"].as_array().into_iter().flatten() {
         let mut lg = &m["extras"]["lg"];
         let parsed;
@@ -1105,6 +1120,7 @@ pub(super) fn swap(
         let key = path.to_string();
         let waiting = glb.waiting.contains(&key);
         let file = glb.files.get_mut(&key);
+        let uris = file.as_ref().map(|f| f.uris.clone()).unwrap_or_default();
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([lg["cloud"].as_i64().unwrap_or(-1)]).collect();
         let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
@@ -1116,7 +1132,7 @@ pub(super) fn swap(
         let mut got: Vec<Option<Handle<Image>>> = wanted.iter().zip(found).map(|(&i, t)| match t? {
             Tex::Held(h) => Some(h),
             Tex::Gone => None,
-            _ => Some(crate::models::load_glb(&server, GltfAssetLabel::Texture(i as usize).from_asset(path.clone()))),
+            _ => Some(crate::models::load_glb(&server, picture_of(&key, &uris, i as usize))),
         }).collect();
         let cloud = got.pop().flatten();
         let tex = got;
@@ -1978,9 +1994,7 @@ pub(super) fn arrived_with_chain(
         if !again && lg_images.done.contains(id) && !lg_images.from_file.contains(id) {
             continue;
         }
-        let from_glb = server.get_path(*id).is_some_and(|p| {
-            p.path().extension().is_some_and(|e| e == "glb") && p.label().is_some_and(|l| l.starts_with("Texture"))
-        });
+        let from_glb = server.get_path(*id).is_some_and(|p| comes_with_chain(&p));
         if !from_glb {
             continue;
         }
@@ -1998,6 +2012,15 @@ pub(super) fn arrived_with_chain(
         lg_images.clamped.insert(*id);
         lg_images.gpu.insert(*id);
         lg_images.from_file.insert(*id);
+    }
+}
+
+/// Whether the picture at `path` is one the importers write with its chain: a glb's own texture, or a .ktx2 file a glb names.
+fn comes_with_chain(path: &bevy::asset::AssetPath) -> bool {
+    match path.path().extension() {
+        Some(e) if e == "glb" => path.label().is_some_and(|l| l.starts_with("Texture")),
+        Some(e) => e == "ktx2",
+        None => false,
     }
 }
 
@@ -3361,6 +3384,45 @@ mod chain_tests {
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
+    }
+
+    /// rooms-pictures-once: a glb whose pictures were moved into one folder (`pictures_once.py`) names them by uri; the game takes each by the
+    /// picture's own path (there is no `#Texture` label for it), and it leaves main memory as a picture inside a glb does.
+    #[test]
+    fn a_picture_named_by_uri_is_taken_by_its_own_path() {
+        let (mut app, dir, _file, _leaf, _ramp) = tree_app("--write", true);
+        std::fs::create_dir_all(dir.join("once")).expect("the test makes its own folder");
+        std::fs::copy(dir.join("tree.glb"), dir.join("once/tree.glb")).expect("the test copies the file it made");
+        let made = std::process::Command::new("python")
+            .args(["-I", "tools/letsgo/pictures_once.py"])
+            .arg(dir.join("once"))
+            .current_dir(firered_native_prototype::PROJECT_ROOT)
+            .output()
+            .expect("python runs the pass");
+        assert!(made.status.success(), "the pass ran: {}", String::from_utf8_lossy(&made.stderr));
+        let info = super::glb_info(&dir.join("once/tree.glb")).expect("the converted file reads");
+        assert!(info.uris.len() == 2 && info.uris.iter().all(Option::is_some), "both pictures are named by uri: {:?}", info.uris);
+        // Bevy's own picture reader, which the glTF reader asks for a picture it names by uri (the game has it from ImagePlugin).
+        app.register_asset_loader(bevy::image::ImageLoader::new(bevy::image::CompressedImageFormats::NONE));
+        let server = app.world().resource::<AssetServer>().clone();
+        let file: Handle<Gltf> = server.load("once/tree.glb");
+        let paths: Vec<_> = (0..2).map(|i| super::picture_of("once/tree.glb", &info.uris, i)).collect();
+        for _ in 0..600 {
+            app.update();
+            if paths.iter().all(|p| server.get_handle::<Image>(p.clone()).is_some_and(|h| matches!(server.get_load_state(&h), Some(LoadState::Loaded)))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        app.update();
+        for p in &paths {
+            let h = super::take_texture(&server, p.clone()).unwrap_or_else(|| panic!("{p} is held by the path the glb names: {:?}", server.load_state(&file)));
+            let picture = app.world().resource::<Assets<Image>>().get(&h).expect("it is in the main world until the render world takes it");
+            assert_eq!(picture.asset_usage, RenderAssetUsages::RENDER_WORLD, "{p} leaves main memory");
+            assert!(picture.texture_descriptor.mip_level_count > 1, "{p} came with its chain");
+        }
+        drop(app);
+        let _ = std::fs::remove_dir_all(&*dir);
     }
 
     /// Row scenery-textures-decoded: a picture written by the importers now arrives with its chain. In the frame it arrives it is

@@ -48,6 +48,7 @@ import material_anim  # noqa: E402
 import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
+import pictures_once  # noqa: E402
 import room_cover  # noqa: E402
 import own_room
 import room_shell  # noqa: E402
@@ -8674,6 +8675,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     for room, why in end_checks({"rooms": {r["map"]: manifest["rooms"][r["map"]] for r in rows if r["map"] in manifest["rooms"]}}):      # the rooms this run made: a kept one is as the game has it
         log(f"STOP {room}: {why}")
         ROOM_STOPS.append((room, why))
+    log(f"rooms: {pictures_once.share(dest)} file(s) now name their pictures in pictures/")      # D-1496: after all that reads or edits a room's files
     log(f"rooms: pieces squeezed past a half on an axis (width, depth; height kept): {len(scaled)} {scaled}")
     changed = [(n, before, t) for n, t, before in walls if before and before != t]
     log(f"rooms: wall pictures by shape: {len(walls)} rooms; differing from the part called wall: {len(changed)} {changed}; "

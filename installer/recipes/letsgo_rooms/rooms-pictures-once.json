@@ -1,0 +1,9 @@
+{
+ "id": "rooms-pictures-once",
+ "areas": [
+  "PalletTown_PlayersHouse_2F"
+ ],
+ "changes": "Each picture the rooms use is stored once, not once in every piece that wears it",
+ "gains": "less disk and far less memory for the rooms",
+ "at": "1.4.2"
+}
