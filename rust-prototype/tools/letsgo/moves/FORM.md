@@ -24,7 +24,9 @@ A reader passes over keys and kinds it does not know.
 - `node`: the game's own number of the place on a Pokemon. `pos`, `offset`, `look`: `[x, y, z]` in the game's units (both games
   write the same scale). `rate`: per cent.
 - `handle`: ties a particle's or a model's steps to it, within this move.
-- `variant`: Let's Go gives some steps twice at one frame with two numbers (112, 113); which setting each is for is not known.
+- `variant`: Let's Go gives some steps twice at one frame with two numbers (112 and 113, 110 and 111, 20 and 21, 10 and 13). A player takes
+  the lower number: Brilliant Diamond's camera of the same move is that one (where the two differ, 112 matched in 37 of 57 and 113 in 14
+  of 58). What makes Let's Go take the other is not in the files.
 - A key the game's record does not give is left out.
 
 | `do` | keys | what |
@@ -62,6 +64,8 @@ A reader passes over keys and kinds it does not know.
 | `particle_turn_to`, `particle_follow`, `particle_shake` | handle and as above | it faces, follows, shakes |
 | `model` | handle, file | an effect model starts |
 | `model_place`, `model_move`, `model_scale`, `model_turn`, `model_visible` | handle and as the particle's | |
+| `particle_to_model`, `particle_follow_model` | handle, `model`, `on_pos`, `on_turn`, `on_scale`, `offset` | it goes to a model; it moves with a model |
+| `model_light` | handle, `dir` | the direction a model is lit from |
 | `model_state`, `model_clip` | handle, file or state or index | which animation it plays |
 | `sound` | cue | the game's sound at this frame: a time mark only, the sound itself is not taken |
 
