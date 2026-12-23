@@ -52,7 +52,7 @@ PICTURES = 'pictures'
 # What this maker makes, counted: raised when what it writes changes, so a later Setup makes finished zones again (their records hold it).
 # Raising it makes EVERY place again (about 28 minutes of a player's update). A change that shows only in some places names them in its row
 # instead (installer/recipes/letsgo_world, FORM.md "Recipe rows") and leaves this number.
-MADE = 36
+MADE = 39
 UNITS = 100.0                                   # Let's Go units in one cell
 SKIPPED = gf2glb.SKIP_SHADERS                   # pieces that only cast a shadow: not drawn
 WRAP = {0: 10497, 1: 33071, 2: 33648}           # Let's Go's wrap: repeat, clamp, mirror
@@ -142,6 +142,15 @@ def said(s, key):
 def blends(name):
     """A cut-out that is blended by its own alpha and not cut: glass, a light card, a shadow picture (the scenery's and the rooms' rules)."""
     return scenery_kinds.is_glass(name) or scenery_kinds.is_soft_card(name) or scenery_kinds.is_shadow_decal(name)
+
+
+def has_clear_part(path):
+    """Whether the picture at `path` is see-through somewhere: only such a second picture says by itself where it covers the first."""
+    from PIL import Image
+    if not os.path.isfile(path):
+        return False
+    with Image.open(path) as image:
+        return image.convert('RGBA').getchannel('A').getextrema()[0] < 16
 
 
 # The render state a material keeps in its own fields (make_materials.RENDER), by the setting that says the same.
@@ -265,6 +274,18 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                     lg['tex'][at] = texture(ramps[slot]['picture'], (mips.CLAMP_TO_EDGE,) * 2)
             lit = s['colors'].get('lightColor') if switches.get('LightDir_Hilight') else None
             lg.update(toon=1, deep_color=list(lit[:3]) if lit else [0.0, 0.0, 0.0])
+        glow = s['colors'].get('EmissionColor')      # Let's Go's emission (the Center's golden screen, crystals, lamps): its picture and colour
+        lamp = next((m for m in s['maps'] if m['slot'] == 'EmissionMap' and m['picture']), None)
+        if shader == 'FieldObjectShader_Emission' and lamp and glow and any(glow[:3]):
+            at = texture(lamp['picture'], wraps_of(lamp['sampler']))
+            if at >= 0:      # its strength up to the colour itself: more is bloom, which the game has not
+                strength = min(1.0, values.get('Emissive_Intensity', 1.0))
+                out.update(emissiveTexture=dict(index=at), emissiveFactor=[round(min(1.0, v) * strength, 4) for v in glow[:3]])
+        second = next((m for m in s['maps'] if m['slot'] == 'Texture02' and m['picture']), None)
+        if (second and lg['kind'] == gf2glb.KIND_PLAIN and shader.startswith('FieldObjectShader') and switches.get('TextureBlend')
+                and values.get('TextureBlendType', 0) == 0 and values.get('Tex02_UV') == 1 and has_clear_part(os.path.join(pictures.texdir, second['picture'] + '.png'))):
+            lg['tex'][1] = texture(second['picture'], wraps_of(second['sampler']))
+            lg['mix'] = 3      # laid over the first by its own alpha at the second coordinates (the Center counter's gold ball)
         normal = next((m for m in s['maps'] if m['slot'] == 'NormalMap' and m['picture']), None)
         if normal and switches.get('NormalMap') and lg['kind'] != gf2glb.KIND_WATER:      # water reads its own through extras.lg
             at = texture(normal['picture'], wraps_of(normal['sampler']), linear=True)
@@ -317,8 +338,7 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
         normals = [placed(bones, group['bone'], v[:3], direction=True) for v in cols[1]] if 1 in cols else [(0.0, 1.0, 0.0)] * n
         colours = [tuple(c / 255.0 for c in v[:4]) for v in cols[7]] if 7 in cols else None
         tree = {v for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '').startswith('FieldTreeShader') for v in p['faces']}
-        if tree:
-            normals = gf2glb.canopy_normals(area, normals, tree)      # a crown shades as one soft mass (ours, design 9b)
+        if tree:      # BUG-557b7d3c: the crown keeps the file's own normals (they already point out from it); only its colours are looked at
             if colours:      # D-505: a tree's black vertex with alpha 0 paints nothing; S-27: a ramp-drawn tree takes no vertex colour
                 ramp = {v for p in mesh['polys'] if (model['materials'][p['material']]['shader'] or '') in ('FieldTreeShader04', 'FieldTreeShader05')
                         for v in p['faces']}
@@ -367,6 +387,11 @@ def zone_glb(model, materials, pictures, zone, boxes, motion=None):
                                             target=34962)
             if card(index) and first == card(index)[0]:
                 attributes['TEXCOORD_0'] = attributes['TEXCOORD_1']
+            source = model['materials'][index]
+            if (first in ('CliffTex01', 'Rock_tex') and (source['shader'] or '').startswith(('FieldCliffShader', 'FieldRockShader'))
+                    and source['values'].get('Tex01_UV', 0) == 1 and 4 in cols):
+                # BUG-b9977181: a wall's picture is laid by the side set at every corner (turned over, as the game reads it), never by the ground's
+                attributes['TEXCOORD_0'] = acc([(cols[4][v][0], 1.0 - cols[4][v][1]) for v in order], 2, target=34962)
             mid_ = material(index, first)
             if soil and opened_by(index):
                 attributes['TEXCOORD_1'] = acc([(cols[5][v][0], 1.0 - cols[5][v][1]) for v in order], 2, target=34962)
@@ -679,6 +704,10 @@ def read_placed(romfs, work):
     return get, out
 
 
+# an added place's cut tree and boulder (layers/added/make.py MODELS) -> the placed model of the files that is one (dress.json `props`)
+KIND_MODELS = {'iaigiri_tree': 'iaigiri_tree01.gfbmdl', 'kairiki_rock': 'kairiki_rock.gfbmdl'}
+
+
 class Pieces:
     """Every placed object's model once, as pieces/<its content>.glb: its own frame, in cells, its pictures in the folder all models share."""
 
@@ -805,6 +834,7 @@ class Pieces:
         """(the piece's path in the world folder, the pictures it names, the pictures it misses), or None when the files hold no model `name`.
         `parts`: the beginnings of the names of the parts taken, all when None. `opens`: with the model's own motion files, where the files hold
         them (a door's leaf, a machine)."""
+        name = KIND_MODELS.get(name, name)      # an added place names the kind; the files hold the model under its own name
         key = (name, parts, opens) if parts or opens else name
         if key in self.made:
             return self.made[key]
@@ -1807,7 +1837,7 @@ def place(zone, pieces, log, shut=None, taken=None):
             continue
         made = pieces.piece(spot['model'], opens=True)
         if made is None:
-            log('world: %s: no model %s, not placed' % (spot['id'], spot['model']))
+            log('world: %s refused: no model %s, %s not placed' % (zone.get('zone'), spot['model'], spot['id']))
             continue
         uri, pictures, missing = made
         if missing:
@@ -1826,7 +1856,7 @@ def place(zone, pieces, log, shut=None, taken=None):
         leaf = door.get('leaf')
         made = leaf and pieces.piece(leaf['model'], opens=True)
         if leaf and made is None:
-            log('world: %s: no model %s, its door has no leaf' % (door['id'], leaf['model']))
+            log('world: %s refused: no model %s, %s has no leaf' % (zone.get('zone'), leaf['model'], door['id']))
         if made:
             uri, pictures, _ = made
             files.update([uri], pictures)
