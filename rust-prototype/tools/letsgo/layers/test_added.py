@@ -256,3 +256,26 @@ def test_a_door_s_cell_is_walked_though_fire_red_s_door_metatile_is_blocked():
         cells[warp["at"][1] * width + warp["at"][0]] |= 0x400
     got = make.zone(fr, {"floor": "f", "light": "l"})
     assert got["doors"] and all(got["cells"][y][x] == "." and got["floor"][y][x] != " " for d in got["doors"] for x, y in d["cells"])
+
+
+def test_every_warp_s_cell_is_walked_one_only_arrived_on_too():
+    """Three doors of the made world landed one in a wall."""
+    width = len(PLACE["tiles"][0])
+    fr = dict(PLACE, cells=[c | 0x400 for c in PLACE["cells"]])
+    got = make.zone(fr, {"floor": "f", "light": "l"})
+    assert all(got["cells"][w["at"][1]][w["at"][0]] in ".~" for w in fr["warps"]), width
+
+
+def test_a_door_to_a_place_let_s_go_has_leads_to_its_zone(tmp_path):
+    """Celadon's prize room: its door named FireRed's `celadon`, no zone, and the game dropped it: who walked in stayed."""
+    (tmp_path / "zones").mkdir()
+    (tmp_path / "layers").mkdir()
+    door = {"id": "r:door:0", "cells": [[4, 8]], "dir": "south", "to": "celadon", "arrive": [39, 20], "face": "south"}
+    files = {"zones/town007": {"zone": "town007", "cells": ["...", ".#.", "..."], "doors": []},
+             "zones/r": {"zone": "r", "cells": ["..."], "doors": [door]},
+             "layers/town007": {"zone": "town007", "firered": "celadon", "cells": {"warp:39,20": [1, 0]}}}
+    for name, data in files.items():
+        (tmp_path / (name + ".json")).write_text(json.dumps(data))
+    make.retarget(str(tmp_path), ["r"])
+    got = json.loads((tmp_path / "zones" / "r.json").read_text())["doors"][0]
+    assert (got["to"], got["arrive"]) == ("town007", [1, 0])
