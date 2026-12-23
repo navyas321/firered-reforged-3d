@@ -811,6 +811,15 @@ mod tests {
         assert!(world.map("good").warps.is_empty(), "a door to a zone left out is left out");
     }
 
+    /// No zone of the folder can be read (no index: Setup stopped before it): the old places stand, whole.
+    #[test]
+    fn a_world_folder_with_nothing_in_it_leaves_the_old_places() {
+        let present = crate::game_data("world.json");
+        let old = places(None, &present, &|_, n| n.always_there()).unwrap();
+        let through = places(Some(Path::new("no-such-world")), &present, &|_, n| n.always_there()).unwrap();
+        assert_eq!(through.maps.iter().map(|m| &m.id).collect::<Vec<_>>(), old.maps.iter().map(|m| &m.id).collect::<Vec<_>>());
+    }
+
     /// One height a cell: the walk rules read none of it (a wall says where one cannot go), so a step up or down is walked.
     #[test]
     fn a_step_between_two_heights_is_walked_and_a_model_stands_half_a_cell_off() {

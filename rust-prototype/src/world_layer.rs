@@ -1119,6 +1119,28 @@ mod tests {
         }
     }
 
+    /// D-1543, a world half made (Setup stopped half way): a place whose zone is not there stands as its old map, the ways between it
+    /// and the laid places taken to the laid cells; a way to a place that is neither is left out.
+    #[test]
+    fn a_place_with_no_zone_stands_as_its_old_map() {
+        let (zones, mut layers, mut present) = made();
+        let mut cellar = present.maps[1].clone();
+        cellar.id = "cellar".into();
+        cellar.warps[0] = crate::Warp { at: Cell(1, 0), map: "town".into(), to: Cell(8, 0), source_index: 0, to_indoor: None };
+        present.maps.push(cellar);
+        present.maps[0].warps[0] = crate::Warp { at: Cell(8, 0), map: "cellar".into(), to: Cell(1, 0), source_index: 0, to_indoor: None };
+        present.respawns[2].map = Some("cellar".into());
+        layers.push(serde_json::from_value(json!({"zone": "not made", "firered": "cellar"})).unwrap());
+        let world = lay(zones, layers, &present, &HashMap::new(), &HashMap::new()).unwrap();
+        let cellar = world.map("cellar");
+        assert!(cellar.heights.is_empty(), "the old map");
+        assert_eq!(cellar.warps.iter().map(|w| (w.map.as_str(), w.to)).collect::<Vec<_>>(), [("town", Cell(3, 3))]);
+        let way = world.map("town").warps.iter().find(|w| w.map == "cellar").expect("the laid place's way down");
+        assert_eq!((way.at, way.to), (Cell(3, 3), Cell(1, 0)));
+        assert_eq!(world.respawn(3).unwrap(), ("cellar".into(), Cell(1, 1)), "its heal place is the old one");
+        assert!(world.maps.iter().all(|m| m.warps.iter().all(|w| w.map != "elsewhere")));
+    }
+
     /// FORM.md's `gates` with no model: the maker stands what `make` names and says no `at`; the layer is read all the same.
     #[test]
     fn a_gate_with_no_model_is_read_without_a_place_to_stand_it() {
