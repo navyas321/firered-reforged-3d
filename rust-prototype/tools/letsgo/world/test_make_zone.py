@@ -2943,3 +2943,17 @@ def test_only_makes_the_named_places_again_though_their_records_hold_them(tmp_pa
     assert make_zone.main([str(tmp_path), '--only', 'B']) == 0 and len(reads) == 3      # and again: its record goes first
     assert (tmp_path / '.made' / 'A.json').stat().st_mtime_ns == other and (tmp_path / '.made' / 'B.json').is_file()
     assert make_zone.main([str(tmp_path), '--only']) == 2 and make_zone.main([str(tmp_path), '--only', ',']) == 2
+
+
+def test_a_place_with_laid_grass_and_a_gate_makes_both(tmp_path, monkeypatch):
+    """The grass's piece is chosen under a name of its own: the gate after it is still made from the zone's model (none for an added place)."""
+    given = []
+    monkeypatch.setattr(make_zone, 'made_gate', lambda gate, zone, model, materials, pictures, world: given.append(model) or ([], set()))
+
+    class Pieces:
+        def piece(self, model, opens=False):
+            return 'pieces/grass.glb', set(), []
+
+    zone = dict(zone='meadow', kind='route', cells=['...'], heights=[[0, 0, 0]])
+    make_zone.make_things([('grass', [1, 0]), ('gate', dict(cells=[[2, 0]], make='barrier'))], zone, None, None, None, Pieces(), str(tmp_path), lambda line: None)
+    assert given == [None]
