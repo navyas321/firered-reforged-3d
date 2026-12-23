@@ -17,6 +17,9 @@ class Anchored:
     trees: list = field(default_factory=list)  # cells of more cut trees than FireRed has, where its one tree's way is wider (lines.py)
 
 
+WARP_TILES = set(range(0x60, 0x70)) | {0x71}
+
+
 def events(place):
     """The events of a FireRed place (a map of world.json): {id, kind, at, to (a warp's destination)}. A cell's second trigger is the same cell."""
     out, seen = [], set()
@@ -31,8 +34,18 @@ def events(place):
         add("npc:%d" % n["local_id"], kind, n["at"])
     for key, prefix, kind in (("signs", "sign", "sign"), ("hidden_items", "hidden", "item"), ("coords", "trigger", "trigger"), ("warps", "warp", "warp")):
         for e in place.get(key, []):
+            if key == "warps" and str(e.get("map")).endswith("_center_2f"):  # the upper floors are left out of the game (the owner, 12-23)
+                continue
             if key != "coords" or e.get("type", "trigger") == "trigger":
                 add("%s:%d,%d" % (prefix, e["at"][0], e["at"][1]), kind, e["at"], to=e.get("map"))
+    # FireRed takes a player only from a warp tile (lib.rs warp_tile): a warp with no such tile at its door is only arrived at.
+    if "behaviors" in place and "tiles" in place:
+        width = len(place["tiles"][0])
+        warps = [e for e in out if e["kind"] == "warp"]
+        for door in _doors(warps):
+            if not any(place["behaviors"][e["at"][1] * width + e["at"][0]] in WARP_TILES for e in door):
+                for e in door:
+                    e["arrival"] = True
     return out
 
 
@@ -137,7 +150,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
     used |= {s["id"] for s in spots.values() if not any((s["cell"][0] + dx, s["cell"][1] + dy) in ground for dx, dy in ((0, 0),) + STEPS)}  # off the floor
     free = sorted((s for s in spots.values() if s["id"] not in used), key=lambda s: (_met(there, s["cell"]), s["cell"][1], s["cell"][0]))
     open_events = sorted((e for e in all_events if e["id"] not in cells and e["id"] not in {r["event"] for r in beside}), key=met)
-    doors = sorted(_doors([e for e in open_events if e["kind"] == "warp"]), key=lambda d: min(map(met, d)))
+    doors = sorted(_doors([e for e in open_events if e["kind"] == "warp" and not e.get("arrival")]), key=lambda d: min(map(met, d)))
     placed = {}
     for to in dict.fromkeys(d[0]["to"] for d in doors):
         want = (alias or {}).get(to) or ()
@@ -166,7 +179,7 @@ def anchor(place, zone, fr_entrance, zone_entrance, fr_walked, rows=(), alias=No
         if e["id"] in cells:
             continue
         cell = None
-        if e["kind"] != "warp" and landmarks:  # a door is a real door of the zone, or a hand row
+        if (e["kind"] != "warp" or e.get("arrival")) and landmarks:  # a door is a real door of the zone, or a hand row
             by = min(landmarks, key=lambda o: abs(o["at"][0] - e["at"][0]) + abs(o["at"][1] - e["at"][1]))
             want = (cells[by["id"]][0] + e["at"][0] - by["at"][0], cells[by["id"]][1] + e["at"][1] - by["at"][1])
             cell = _free(zone["walked"], taken, want)

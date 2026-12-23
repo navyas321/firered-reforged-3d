@@ -61,7 +61,7 @@ def check(place, zone, plan, fr_walked, fr_entrance, zone_entrance, fr_ledges=No
     reached = [e for e in placed if _reaches(walked, ledges, set(), there, plan.cells[e["id"]])]
     # FireRed's own other ways in: a part of a floor walked to only by its own ladder is reached from there.
     ways = [(e["at"], plan.cells[e["id"]]) for e in placed if e["kind"] == "warp"]
-    for e in (e for e in placed if e not in reached):
+    for e in (e for e in placed if e not in reached and not e.get("arrival")):  # where one only lands is not walked to
         if not _reaches(fr_walked, fr_ledges, set(), here, e["at"]) and any(
                 _reaches(fr_walked, fr_ledges, set(), at, e["at"]) and _reaches(walked, ledges, set(), cell, plan.cells[e["id"]]) for at, cell in ways):
             continue

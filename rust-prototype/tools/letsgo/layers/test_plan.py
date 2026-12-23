@@ -15,7 +15,7 @@ def made_zone(name, door_to, arrive, spots=()):
 
 
 def firered(name, door_to, npcs=()):
-    return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0] * 20, "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
+    return {"id": name, "tiles": ["aaaaa"] * 4, "cells": [0x3000] * 20, "behaviors": [0x69 if i == 17 else 0 for i in range(20)], "npcs": list(npcs), "warps": [{"at": [2, 3], "map": door_to}]}
 
 
 def world(tmp_path, arrive=(2, 2), field=None, coords=(), rows=(), extra=(), town_doors=()):
@@ -52,7 +52,7 @@ def test_the_anchored_cells_are_written_a_file_a_zone(tmp_path):
     plan.write(got, str(tmp_path / "lg"))
     made = json.loads((tmp_path / "lg" / "layers" / "made002.json").read_text(encoding="utf-8"))
     assert made == {"format": 1, "zone": "made002", "firered": "made_house", "cells": {"npc:1": [1, 1], "warp:2,3": [2, 3]}, "spots": {"warp:2,3": "made002:door:0"}, "unplaced": [],
-                    "triggers": [], "walks": [], "named": [], "stands": [], "trees": [], "faces": {}, "pc": None}
+                    "triggers": [], "walks": [], "named": [], "stands": [], "trees": [], "faces": {}, "doors_made": [], "pc": None}
 
 
 def test_the_walks_and_the_lines_are_laid_with_the_places(tmp_path):
@@ -132,3 +132,19 @@ def test_a_room_with_no_door_back_is_come_into_where_the_other_sides_door_puts_o
     fr = firered("made_hall", "made_town")
     got = world(tmp_path, extra=[fr], town_doors=[{"id": "made001:door:1", "cells": [[1, 2]], "dir": None, "to": "made005", "arrive": [2, 2]}])
     assert "made_hall" in got.places and got.no_way == []
+
+
+def test_two_places_on_one_zone_are_each_laid_on_their_part(tmp_path):
+    put(tmp_path / "rows" / "made007.json", {"zone": "made007", "firered": "made_north", "also": ["made_south"], "rows": []})
+    data = made_zone("made007", "made001", [2, 2])
+    data.update(height=8, cells=["#####", "#...#", "#...#", "#...#", "#...#", "#...#", "#...#", "##.##"])
+    data["joins"] = [{"to": "made001", "side": "north"}]
+    put(tmp_path / "lg" / "zones" / "made007.json", data)
+    north = dict(firered("made_north", "made_town"), warps=[], connections=[{"map": "made_town", "direction": "up"}, {"map": "made_south", "direction": "down"}])
+    south = dict(firered("made_south", "made_town", [{"local_id": 1, "at": [2, 1], "graphics": "OBJ_EVENT_GFX_BOY"}]), warps=[], connections=[{"map": "made_north", "direction": "up"}])
+    got = world(tmp_path, extra=[north, south])
+    assert {"made_north", "made_south"} <= set(got.places), got.no_way
+    assert got.places["made_south"].anchored.unplaced or got.places["made_south"].anchored.cells
+    plan.write(got, str(tmp_path / "lg"))
+    out = json.loads((tmp_path / "lg" / "layers" / "made007.json").read_text(encoding="utf-8"))
+    assert out["firered"] == "made_north" and [a["firered"] for a in out["also"]] == ["made_south"]

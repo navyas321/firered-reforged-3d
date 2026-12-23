@@ -32,3 +32,11 @@ def test_a_join_across_the_places_length_says_nothing_of_the_cut():
     zones = {"a": zone("a", 30, "z_side"), "b": zone("b", 10, "z_south")}
     got = split.parts(place, ["a", "b"], zones, {"z_side": "made_side", "z_south": "made_south"})
     assert got["a"]["walked_part"] == (0, 0, 10, 30) and "made_side" in [c["map"] for c in got["a"]["connections"]]
+
+
+def test_two_places_on_one_zone_share_it_along_their_way():
+    """Route 21: FireRed's north and south are Let's Go's one zone; the north one comes first, each as long as its own."""
+    north = {"tiles": [[0] * 10] * 30, "connections": [{"map": "made_south", "direction": "down"}]}
+    south = {"tiles": [[0] * 10] * 10, "connections": [{"map": "made_north", "direction": "up"}]}
+    got = split.shared({"made_south": south, "made_north": north}, {"width": 12, "cells": ["." * 12] * 80})
+    assert got == {"made_north": (0, 0, 12, 60), "made_south": (0, 60, 12, 80)}

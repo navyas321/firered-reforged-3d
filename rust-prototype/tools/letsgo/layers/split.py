@@ -31,3 +31,24 @@ def parts(place, zone_ids, zones, place_of):
                             connections=[c for c in place.get("connections", []) if c["direction"] != gone],
                             **{k: [e for e in place.get(k, []) if low <= e["at"][axis] < high] for k in EVENTS})
     return out
+
+
+def shared(places, zone):
+    """Two FireRed places on one zone (Route 21): {name: (x0, z0, x1, z1)}, one after the other along the way their connections
+    point, each as long as its own length is of the two."""
+    (a, first), (b, second) = places.items()
+    side = next((c["direction"] for c in first.get("connections", []) if c["map"] == b and c["direction"] in ALONG), None)
+    if side is None:
+        return None
+    axis, far = ALONG[side]
+    if not far:  # `b` lies before `a`
+        a, first, b, second = b, second, a, first
+    length = lambda p: len(p["tiles"][0]) if axis == 0 else len(p["tiles"])
+    size = [zone["width"], len(zone["cells"])]
+    cut = round(size[axis] * length(first) / (length(first) + length(second)))
+    out = {}
+    for name, low, high in ((a, 0, cut), (b, cut, size[axis])):
+        box = [0, 0, size[0], size[1]]
+        box[axis], box[axis + 2] = low, high
+        out[name] = tuple(box)
+    return out
