@@ -738,6 +738,25 @@ def test_a_water_cell_under_a_bank_is_shut_unless_the_way_by_water_would_be_cut(
     assert make_zone.shut_water(['~~', '~~'], {(0, 0)}, {(0, 0)}) == (['~~', '~~'], [])
 
 
+def test_the_bank_is_left_out_over_a_water_cell_that_cannot_be_shut(tmp_path):
+    """The water cells a way needs, or a layer names, stay open under their bank: the bank's ground is left out over those cells alone, so a
+    surfer is seen there; its water stays, and the bank beside them."""
+    model = sheets(('FieldWaterShader01', 0, 0, -50), ('FieldGroundShader01', 0, 0, 40), ('FieldGroundShader01', 1, 0, 100),
+                   ('FieldGroundShader01', 2, 0, -45), ('FieldTreeShader02', 0, 0, 200))
+    settings = [dict(name=m['name'], shader=m['shader'], switches={}, values={}, colors={}, render={}, maps=[dict(slot='Texture01', picture='rock', sampler={})])
+                for m in model['materials']]
+    pictures = make_zone.Pictures(str(tmp_path), folder(tmp_path / 'tex', rock=(90, 90, 90, 255)))
+    data, _ = make_zone.zone_glb(model, settings, pictures, 'a', {'a': (0, 0, 3, 1)}, banks={(0, 0): -0.5})
+    j, rows = read(data)
+    drawn = sorted((int(min(p[0] for p in tri)), round(tri[0][1], 2)) for mesh in j['meshes'] for prim in mesh['primitives']
+                   for tri in zip(*[iter(rows(prim['attributes']['POSITION'])[i[0]] for i in rows(prim['indices']))] * 3))
+    assert drawn == [(0, -0.5), (0, 2.0), (1, 1.0), (2, -0.45)]
+    zone = dict(cells=['~~~'])
+    surfaces = {}
+    assert make_zone.under_a_bank(zone, list(make_zone.triangles(model, (0, 0))), model, surfaces) == {(0, 0), (1, 0)}
+    assert surfaces == {(0, 0): -0.5, (1, 0): 0.0}
+
+
 def game_source(name):
     """The game's own source (the tests of one answer read its rules from it, so the maker's and the game's never part)."""
     with open(os.path.join(os.path.dirname(make_zone.__file__), '..', '..', '..', 'src', name), encoding='utf-8') as f:
