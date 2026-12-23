@@ -487,7 +487,7 @@ def make_things(asked, zone, model, materials, pictures, pieces, world, log):
 
 def place(zone, pieces, log):
     """(the pieces of models/<zone>.json, the files they are made of) for a zone file's spots that name a model."""
-    out, files = [], set()
+    out, files, stood = [], set(), set()
     for spot in zone.get('spots', []):
         if not spot.get('model'):
             continue
@@ -499,7 +499,12 @@ def place(zone, pieces, log):
         if missing:
             log('world: %s names picture(s) its files do not hold: %s' % (spot['model'], ', '.join(missing)))
         files.update([uri], pictures)
-        out.append(dict(model=uri, at=spot['at'], turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])))
+        at = [spot['at']]
+        if spot.get('cells'):      # a patch of tall grass: the clump on every cell of it, once, on that cell's floor
+            cells = [tuple(c) for c in spot['cells'] if (spot['model'], *c) not in stood]
+            stood.update((spot['model'], *c) for c in cells)
+            at = [[x + 0.5, zone['heights'][z][x] / 100 if 'heights' in zone else 0.0, z + 0.5] for x, z in cells]
+        out += [dict(model=uri, at=a, turn=spot.get('turn', 0), scale=spot.get('scale', [1, 1, 1])) for a in at]
     return out, files
 
 
