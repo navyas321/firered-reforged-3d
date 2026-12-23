@@ -13,7 +13,7 @@ use bevy::image::ImageLoaderSettings;
 use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode};
-use firered_native_prototype::made_move::{self, Anchor, Blend, Look, Shot};
+use firered_native_prototype::made_move::{self, Anchor, Blend, Combine, Look, Shot};
 
 /// The game's numbers for a Pokemon's points that Let's Go's models name. No file of either game says which number is which
 /// name: 2 is the mouth (every voice and breath starts there); 4 over the head (powders and stones fall from it), 5 the middle of
@@ -105,6 +105,34 @@ fn particle_mesh(data: &made_move::MeshData) -> Mesh {
         .with_inserted_indices(Indices::U32(data.tris.clone()))
 }
 
+/// A trail's strip about its first point, each cross-piece its width wide and turned to the eye (`back`: toward it).
+fn strip_mesh(s: &made_move::Sprite, back: Vec3) -> Mesh {
+    let head = Vec3::from(s.pos);
+    let points: Vec<Vec3> = s.strip.iter().map(|p| Vec3::from(p.0) - head).collect();
+    let (mut at, mut uv, mut colours, mut tris) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (i, point) in points.iter().enumerate() {
+        let way = points[(i + 1).min(points.len() - 1)] - points[i.saturating_sub(1)];
+        let side = way.cross(back).normalize_or_zero() * (s.size[0] / 2.);
+        let along = i as f32 / (points.len().max(2) - 1) as f32;
+        let [r, g, b, a] = s.strip[i].1;
+        let lit = |v: f32| if s.screen { v.powf(2.2) } else { v };
+        for (edge, v) in [(*point + side, 0.), (*point - side, 1.)] {
+            at.push(edge.to_array());
+            uv.push([along, v]);
+            colours.push([lit(r), lit(g), lit(b), a.min(1.)]);
+        }
+        if i + 1 < points.len() {
+            let base = 2 * i as u32;
+            tris.extend([base, base + 1, base + 2, base + 2, base + 1, base + 3]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+        .with_inserted_indices(Indices::U32(tris))
+}
+
 /// Holds each effect model's own animation at its step's moment: the players come with the scene, a few frames after it.
 pub(super) fn pose(
     mut c: Commands,
@@ -135,18 +163,43 @@ pub(super) struct Made {
     /// The meshes of mesh particles, by particle file and emitter.
     meshes: HashMap<(String, usize), Handle<Mesh>>,
     materials: HashMap<(String, u32, [u8; 4], Blend), Handle<StandardMaterial>>,
-    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend), Handle<TwoColour>>,
+    two: HashMap<(String, u32, [u8; 4], [u8; 3], Blend, Combine, bool, u8), Handle<TwoColour>>,
     bends: HashMap<(String, u32, u8), Handle<Bend>>,
 }
 
 /// A made move's picture, in the kit's own list, so a grey picture is widened and it is let go with the battle's others.
 pub(super) fn image_of(kit: &mut Kit, server: &AssetServer, picture: &made_move::Picture) -> Handle<Image> {
+    // Its stored values as they are: a mask's, and every picture whose colours are screen values.
+    let linear = picture.linear || picture.screen;
     let path = format!("letsgo_effects/{}", picture.file);
-    let linear = picture.linear;
     kit.external
         .entry(format!("made:{}", picture.file))
         .or_insert_with(|| if linear { server.load_with_settings(path, |s: &mut ImageLoaderSettings| s.is_srgb = false) } else { server.load(path) })
         .clone()
+}
+
+/// How a particle's quad stands: facing the eye (`eye`: the camera's turn) and turned by its own turn; `flat` in the ground
+/// plane; `upright` facing the eye and staying upright; `stretched` with its long side along its flight as seen (still: up).
+/// `pivot` moves it by shares of its size; `quarter` turns the picture's across to run along its length.
+fn drawn(draw: &str, pivot: [f32; 3], quarter: bool, s: &made_move::Sprite, eye: Quat) -> Transform {
+    let [wide, long] = s.size;
+    let back = eye * Vec3::Z;
+    let rotation = match draw {
+        "flat" => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2) * Quat::from_rotation_z(s.turn),
+        "upright" => Quat::from_rotation_y(back.x.atan2(back.z)) * Quat::from_rotation_z(s.turn),
+        "stretched" => {
+            let way = s.along.map_or(Vec3::Y, Vec3::from);
+            let up = (way - back * way.dot(back)).try_normalize().unwrap_or(eye * Vec3::Y);
+            Quat::from_mat3(&Mat3::from_cols(up.cross(back), up, back))
+        }
+        _ => eye * Quat::from_rotation_z(s.turn),
+    };
+    let translation = Vec3::from(s.pos) + rotation * (Vec3::from(pivot) * Vec3::new(wide, long, wide));
+    if quarter {
+        Transform { translation, rotation: rotation * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), scale: Vec3::new(long, wide, 1.) }
+    } else {
+        Transform { translation, rotation, scale: Vec3::new(wide, long, 1.) }
+    }
 }
 
 /// The size and corner of a cell of a picture's sheet, in shares of the picture.
@@ -323,20 +376,26 @@ pub(super) fn draw(
     for s in m.sprites(frame, anchor) {
         let Some(emitter) = m.files.get(&s.file).and_then(|f| f.get(s.emitter)) else { continue };
         let Some(picture) = emitter.picture.as_ref() else { continue };
+        let strip = !s.strip.is_empty();
         let step = s.rgba.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
         if step[3] == 0 {
             continue;
         }
-        // A sprite faces the eye; a mesh lies as it was made and turns about the upright.
+        // A mesh lies as it was made and turns about the upright, or as its whole start turn says; a sprite stands as its
+        // emitter says (`drawn`).
         let (shape, place) = match &emitter.mesh {
-            Some(data) => (
-                made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
-                Transform { translation: Vec3::from(s.pos), rotation: Quat::from_rotation_y(s.turn), scale: Vec3::splat(s.size[0]) },
-            ),
-            None => (quad.clone(), Transform { translation: Vec3::from(s.pos), rotation: turned * Quat::from_rotation_z(s.turn), scale: Vec3::new(s.size[0], s.size[1], 1.) }),
+            _ if strip => (meshes.add(strip_mesh(&s, turned * Vec3::Z)), Transform::from_translation(Vec3::from(s.pos))),
+            Some(data) => {
+                let rotation = s.turn3.map_or_else(|| Quat::from_rotation_y(s.turn), |[x, y, z]| Quat::from_rotation_y(y) * Quat::from_rotation_x(x) * Quat::from_rotation_z(z));
+                (
+                    made.meshes.entry((s.file.clone(), s.emitter)).or_insert_with(|| meshes.add(particle_mesh(data))).clone(),
+                    Transform { translation: Vec3::from(s.pos), rotation, scale: Vec3::splat(s.size[0]) },
+                )
+            }
+            None => (quad.clone(), drawn(&emitter.draw, emitter.pivot, picture.quarter, &s, turned)),
         };
         // What bends the scene behind it shows no colour of its own.
-        if let Some([x, y]) = emitter.bend {
+        if let Some([x, y]) = emitter.bend.filter(|_| !strip) {
             let material = made
                 .bends
                 .entry((picture.file.clone(), s.cell, step[3]))
@@ -360,19 +419,31 @@ pub(super) fn draw(
             }
             continue;
         }
-        // Two colours are laid on by the own material; subtracting and multiplying ones keep their one colour.
-        if let Some(second) = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen)) {
+        // Two colours are laid on by the own material, as is every particle whose colours are screen values (the picture and
+        // the colours meet there before they are made linear); subtracting and multiplying ones keep their one colour.
+        let second = s.second.filter(|_| matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        let own = !strip && (second.is_some() || s.screen && matches!(s.blend, Blend::Over | Blend::Add | Blend::Screen));
+        if own {
+            // With no second colour there is the first times the picture.
+            let combine = if second.is_some() { s.combine } else { Combine::Product };
+            let second = second.unwrap_or_default();
+            // How it is laid on (`made_material`): added, solid where it lies over with its alpha taken for 1, premultiplied.
+            let lay: u8 = match s.blend {
+                Blend::Over if emitter.premultiplied => 3,
+                Blend::Over if emitter.solid => 2,
+                Blend::Over => 0,
+                _ => 1,
+            };
             let dark = second.map(|v| (v.clamp(0., 15.) * 16.).round().min(255.) as u8);
             let material = made
                 .two
-                .entry((picture.file.clone(), s.cell, step, dark, s.blend))
+                .entry((picture.file.clone(), s.cell, step, dark, s.blend, combine, s.screen, lay))
                 .or_insert_with(|| {
                     let image = image_of(&mut kit, &server, picture);
                     let (size, corner) = cell_of(picture, s.cell);
                     let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
                     let [x, y, z] = dark.map(|v| f32::from(v) / 16.);
-                    let added = if s.blend == Blend::Over { 0. } else { 1. };
-                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(added, 0., 0., 0.) };
+                    let particle = Particle { first: Vec4::new(r, g, b, a), second: Vec4::new(x, y, z, 1.), cell: Vec4::new(corner.x, corner.y, size.x, size.y), added: Vec4::new(f32::from(lay), f32::from(combine as u8), f32::from(u8::from(s.screen)), 0.) };
                     twos.add(TwoColour { particle, picture: image })
                 })
                 .clone();
@@ -395,7 +466,10 @@ pub(super) fn draw(
             .or_insert_with(|| {
                 let image = image_of(&mut kit, &server, picture);
                 let (size, corner) = cell_of(picture, s.cell);
-                let [r, g, b, a] = step.map(|v| f32::from(v) / 16.);
+                let [mut r, mut g, mut b, a] = step.map(|v| f32::from(v) / 16.);
+                if s.screen {
+                    (r, g, b) = (r.powf(2.2), g.powf(2.2), b.powf(2.2));
+                }
                 // The material cannot take light away: a subtracting picture darkens by its shape instead.
                 let ([r, g, b], alpha_mode) = match s.blend {
                     Blend::Over => ([r, g, b], AlphaMode::Blend),
@@ -416,11 +490,13 @@ pub(super) fn draw(
             })
             .clone();
         match entities.next() {
-            Some((_, mut transform, mut worn, mut seen, mut drawn)) => {
+            Some((entity, mut transform, mut worn, mut seen, mut drawn)) => {
                 *transform = place;
                 worn.0 = material;
                 drawn.0 = shape;
                 *seen = Visibility::Visible;
+                // A strip's bounds are its own each frame, and the entity may have been a quad's.
+                c.entity(entity).try_insert_if_new(bevy::camera::visibility::NoFrustumCulling);
             }
             None => {
                 c.spawn((MadeSprite, Mesh3d(shape), MeshMaterial3d(material), place, bevy::light::NotShadowCaster, bevy::light::NotShadowReceiver));

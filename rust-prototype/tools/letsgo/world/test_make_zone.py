@@ -1169,6 +1169,10 @@ def test_an_added_room_wears_the_wall_of_let_s_go_s_room_of_its_own_kind():
     for kind, own in (('room_center', 't002pc01'), ('room_mart', 't002fs01'), ('room_gym', 't002gym01')):
         entry = table['kinds'][kind]
         assert kind in table['made'] and entry['from'] == entry['rock']['from'] == own and entry['rock']['faces'] == [0, 90, 270]
+    # the nine harbour halls wore the Viridian house: the design's row is Let's Go's dock room (the S.S. Anne's quay), once for all of them
+    harbor = table['kinds'].get('room_harbor', {})
+    assert of('island_harbor') == 'room_harbor' and 'room_harbor' in table['made'] and (harbor['from'], harbor['floor'], harbor['wall']) == (
+        't006r0301', 'asphalt01_area02', 'tile03_01_area09')
 
 
 def test_the_maker_counts_every_place_it_passes_kept_ones_too(tmp_path, monkeypatch):

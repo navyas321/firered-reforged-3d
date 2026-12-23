@@ -1129,7 +1129,7 @@ pub(super) struct ReelState {
     foe_hits: u32,
     faints: u32,
     last_hit: u32,
-    faints_seen: [u32; 2],
+    faints_seen: [u32; 4],
     won_at: Option<u32>,
     won: bool,
     talked: bool,
@@ -1755,7 +1755,7 @@ pub(super) fn act(
                     rs.marks.push((hit_mark(look.side, n), rs.asked));
                 }
             }
-            for side in 0..2 {
+            for side in 0..4 {
                 while rs.faints_seen[side] < director.player.faints_shown[side] {
                     rs.faints_seen[side] += 1;
                     rs.faints += 1;
