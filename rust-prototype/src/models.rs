@@ -3079,13 +3079,13 @@ pub(super) fn player_key(girl: bool, has: impl Fn(&str) -> bool) -> &'static str
 }
 /// The field's one player model is the save's: it is made at start as RED's, before a save is loaded, and made again here when the game
 /// loaded or begun says otherwise. (A model preview keeps the model it was asked for.)
-pub(super) fn dress_player(mut c: Commands, catalog: Option<Res<Catalog>>, session: Option<Res<super::persistence::Session>>, players: Query<(Entity, &Character)>) {
+pub(super) fn dress_player(mut c: Commands, catalog: Option<Res<Catalog>>, session: Option<Res<super::persistence::Session>>, title: Option<Res<super::launcher::Launcher>>, players: Query<(Entity, &Character)>) {
     let (Some(catalog), Some(session)) = (catalog, session) else { return };
     for (e, drawn) in &players {
         if !matches!(drawn.role, Role::Player) || drawn.key != PLAYER && drawn.key != GIRL {
             continue;
         }
-        let want = player_key(session.state.girl, |k| catalog.has(k));
+        let want = player_key(title.as_deref().and_then(|t| t.shown_girl()).unwrap_or(session.state.girl), |k| catalog.has(k));
         if drawn.key != want {
             c.entity(e).despawn();
             spawn(&mut c, &catalog, want, Role::Player, Vec3::ZERO);

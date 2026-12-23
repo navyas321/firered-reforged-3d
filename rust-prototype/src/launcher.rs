@@ -272,6 +272,14 @@ impl Launcher {
     pub fn selection(&self) -> String {
         format!("{}/{:?}/{}/{:?}", self.cursor, self.page, self.card_cursor, self.question)
     }
+    /// The player the title shows while it is up: the newest save's (the game behind it is a new one, a boy's); none without a save.
+    pub(super) fn shown_girl(&self) -> Option<bool> {
+        let newest = self.newest.filter(|_| self.open)?;
+        match self.card(newest) {
+            Some(files::Card::Game(summary) | files::Card::Damaged(summary)) => Some(summary.girl),
+            _ => None,
+        }
+    }
     /// Opens with every save's card read again; CONTINUE highlighted when it applies (H-1).
     pub fn open_on(&mut self, base: PathBuf, world: &firered_native_prototype::World) {
         self.base = base;
@@ -860,7 +868,7 @@ mod tests {
     }
 
     fn game() -> Card {
-        Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1], trainer_id: 7, player: "RED".into() })
+        Card::Game(Summary { place: "Pallet Town".into(), saved_at: 0, play_seconds: 60, badges: 0, pokedex: 1, team: vec![1], trainer_id: 7, player: "RED".into(), girl: false })
     }
 
     /// Design test 5: entries only when they apply.

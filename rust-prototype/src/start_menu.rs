@@ -1238,7 +1238,7 @@ mod tests {
     #[test]
     fn save_s_menu_asks_what_each_save_needs() {
         use super::super::files::{Card, Summary};
-        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5, player: "RED".into() };
+        let game = Summary { place: "Route 4".into(), saved_at: 0, play_seconds: 72 * 60, badges: 1, pokedex: 9, team: vec![1], trainer_id: 5, player: "RED".into(), girl: false };
         assert_eq!(pick(2, &Card::Empty, false), Pick::SaveNow);
         assert_eq!(pick(2, &Card::Game(game.clone()), true), Pick::Ask(SaveAsk::Firered(2)));
         assert_eq!(pick(2, &Card::Game(game.clone()), false), Pick::Ask(SaveAsk::Other(2, "(RED, ROUTE 4, 1:12)".into())));

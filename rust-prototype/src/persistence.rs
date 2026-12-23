@@ -291,6 +291,7 @@ pub(super) fn read_summary(path: &Path, data: &Data, world: &World) -> Result<su
         team: st.party.iter().map(|m| m.species).collect(),
         trainer_id: st.trainer_id,
         player: st.player_name().into(),
+        girl: st.girl,
     })
 }
 

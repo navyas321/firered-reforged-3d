@@ -83,6 +83,8 @@ pub(super) struct Summary {
     pub trainer_id: u32,
     /// The player's name the save holds (Y-6; RED for one made before names).
     pub player: String,
+    /// The player of the save is the girl: the title draws her.
+    pub girl: bool,
 }
 
 /// The card of one save. Reading a save never changes it.
