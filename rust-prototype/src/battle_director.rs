@@ -3087,7 +3087,7 @@ pub(super) fn run(
         d.player.begin(opening_beats);
         d.player.double = screen.battle.double;
         d.player.second_person = screen.second_person() && on[2];
-        d.player.release = release_times(&catalog, &screen, on, man);
+        d.player.release = release_times(&catalog, &screen, on, man.or(Some(super::models::player_key(session.state.girl, |k| catalog.has(k)))));
         d.player.wild = !trainer;
         d.player.snap(&screen.battle);
         // Their Pokemon come out of their balls in the opening's lines; a wild one is on the stage from the start.
@@ -3148,7 +3148,7 @@ pub(super) fn run(
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
-        d.player.release = release_times(&catalog, &screen, on, lesson.flatten());
+        d.player.release = release_times(&catalog, &screen, on, lesson.flatten().or(Some(super::models::player_key(session.state.girl, |k| catalog.has(k)))));
         if d.player.attack_release.is_empty() {
             d.player.attack_release = catalog.attack_releases();
         }

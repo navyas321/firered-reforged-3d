@@ -563,7 +563,7 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
 /// each room in a process of its own (D-1108). The other groups' scripts make their whole group.
 /// Brilliant Diamond's Pokémon (review of D-1291, proposal 4): a row names kinds by their national number ("282"), and only those are made again,
 /// over the game's models list, whose other entries are kept (the importer's `--kinds`). A row that changes nothing already installed names "none".
-const AREA_GROUPS: [(&str, &str); 3] = [("letsgo_scenery", "letsgo/scenery.json"), ("letsgo_rooms", "letsgo/rooms/rooms.json"), ("bdsp_pokemon", "models/slice-models.json")];
+const AREA_GROUPS: [(&str, &str); 4] = [("letsgo_scenery", "letsgo/scenery.json"), ("letsgo_rooms", "letsgo/rooms/rooms.json"), ("bdsp_pokemon", "models/slice-models.json"), ("letsgo_world", "letsgo/world/index.json")];
 /// What a row's `areas` says when the rows the install lacks change nothing in the files it already holds (only what a new install makes).
 pub const NO_AREAS: &str = "none";
 /// What a Brilliant Diamond row names when its change is written on the models already made (their numbers measured again, no game file opened):

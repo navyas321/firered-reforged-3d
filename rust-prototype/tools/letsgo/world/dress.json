@@ -7,8 +7,8 @@
     "room_center": {"from": "t002pc01", "floor": "floor04_com_pc", "wall": "wall01_com_pc", "rock": {"from": "t002pc01", "material": ["wall01_com_pc"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
     "room_mart": {"from": "t002fs01", "floor": "floor01_com_fs", "wall": "wall01_com_fs", "rock": {"from": "t002fs01", "material": ["wall01_com_fs", "wall02_com_fs"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
     "room_gym": {"from": "t002gym01", "floor": "floor02_01_t002gym", "wall": "wall01_01_t002gym", "rock": {"from": "t002gym01", "material": ["wall01_01_t002gym"], "lengths": [2, 1], "variants": 2, "tall": 3.0, "foot": 0, "top": 0, "faces": [0, 90, 270]}},
-    "route": {"from": "road001", "floor": "grass01_com_soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
-    "town": {"from": "road001", "floor": "grass01_com_soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
+    "route": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
+    "town": {"from": "road001", "floor": "grass01_com_soil01_com", "path": "soil01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_newsha1"}},
     "safari": {"from": "gogo_park01", "floor": "greenblend01_com", "tree": {"trunk": "area02_tree2_tree_miki", "crown": "tree001_sha"}}
   },
   "room_sets": {"pokemon_center": "room_center", "mart": "room_mart", "department_store": "room_mart", "trainer_tower": "room_gym", "_gym": "room_gym", "cave": "cave", "seafoam_islands": "cave"},

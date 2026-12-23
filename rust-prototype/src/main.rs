@@ -1457,6 +1457,7 @@ fn main() {
         .add_systems(Update, presentation::animate_water)
         .add_systems(Update, presentation::unsettle_modified_scenes)
         .add_systems(Startup, models::setup)
+        .add_systems(Update, models::dress_player.before(models::update))
         .insert_resource(zone_scene::ZoneScenes::new(zones.as_deref(), &asset_root))
         .add_systems(Startup, zone_scene::heights.after(models::setup))
         .add_systems(PostUpdate, zone_scene::show_gates.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate))
@@ -1935,6 +1936,8 @@ fn input(
     (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
     // Seconds since the player last turned the camera; none while he never has (a picture run's own angle stands).
     mut rested: Local<Option<f32>>,
+    // (optional: the screens' own tests run this system with no catalog)
+    catalog: Option<Res<models::Catalog>>,
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1979,9 +1982,9 @@ fn input(
                 // V-8 (0.9.0 C-2): every new game, Story or Free play, begins where FireRed's does, in the player's
                 // room upstairs, as the intro import says (Session::begin).
                 *session = persistence::Session::begin(files::path(&base, files::Slot::Manual(empty)), &mut s.game, &world, welcome.intro());
-                // S-3: a Story game begins with Oak's welcome, which names the player and the rival. One player
-                // model so far: no BOY or GIRL (Y-7). Its draw is FireRed's Random() for an empty player name.
-                welcome.open(false, session.state.rng.next16());
+                // S-3: a Story game begins with Oak's welcome, which names the player and the rival; BOY or GIRL is asked where both
+                // models are installed (Y-7). Its draw is FireRed's Random() for an empty player name.
+                welcome.open(welcome_screen::two_models(|key| catalog.as_ref().is_some_and(|c| c.has(key))), session.state.rng.next16());
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
